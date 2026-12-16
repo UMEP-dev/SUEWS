@@ -172,7 +172,7 @@ def _dls_half(cfg: dict) -> None:
 
 
 def _rsl_rst_hoegstrom(cfg: dict) -> None:
-    cfg["model"]["physics"]["roughness_sublayer"] = "rst"
+    cfg["model"]["physics"]["roughness_sublayer"] = "hf08"
     cfg["model"]["physics"]["stability"] = "hoegstrom"
 
 

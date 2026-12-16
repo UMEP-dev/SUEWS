@@ -974,12 +974,12 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         ),
         "z0m_in": (
             "``model.physics.roughness_length_momentum`` is ``1`` (fixed) or "
-            "``model.physics.roughness_sublayer`` is not ``1`` (non-RST; "
+            "``model.physics.roughness_sublayer`` is not ``1`` (non-HF08; "
             "gh#2856)"
         ),
         "zdm_in": (
             "``model.physics.roughness_length_momentum`` is ``1`` (fixed) or "
-            "``model.physics.roughness_sublayer`` is not ``1`` (non-RST; "
+            "``model.physics.roughness_sublayer`` is not ``1`` (non-HF08; "
             "gh#2856)"
         ),
         "pipecapacity": f"{_NON_WATER_PRESENT} (gh#2856)",

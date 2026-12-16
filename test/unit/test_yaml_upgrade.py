@@ -2550,3 +2550,122 @@ def test_dev28_to_dev29_migration_preserves_complete_and_rejects_omitted_coordin
     with pytest.raises(ValueError, match=r"Required field 'lng' is missing"):
         upgrade_yaml(src_bad, dst_bad)
     assert not dst_bad.exists()
+
+
+@pytest.mark.parametrize("alias", ["rst", " T19 ", " rSt\t", "t19"])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_dev31_upgrade_rewrites_only_the_roughness_sublayer_value(
+    sample_yaml_path, tmp_path, alias, wrapped
+):
+    """The saved file keeps the wrapper, reference and all unrelated content."""
+    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    document["schema_version"] = "2026.6.dev30"
+    ref = {"desc": "Original method name", "ID": alias.strip()}
+    document["model"]["physics"]["roughness_sublayer"] = (
+        {"value": alias, "ref": ref} if wrapped else alias
+    )
+    source, target = tmp_path / "old.yml", tmp_path / "new.yml"
+    source.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+    upgrade_yaml(source, target)
+
+    expected = deepcopy(document)
+    expected["schema_version"] = CURRENT_SCHEMA_VERSION
+    expected["model"]["physics"]["roughness_sublayer"] = (
+        {"value": "HF08", "ref": ref} if wrapped else "HF08"
+    )
+    assert yaml.safe_load(target.read_text(encoding="utf-8")) == expected
+    assert to_current_schema(document).document == expected
+    assert yaml.safe_load(source.read_text(encoding="utf-8")) == document
+
+
+@pytest.mark.parametrize("value", [0, 1, 2, "HF08", "most", "variable"])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_dev31_preserves_other_roughness_sublayer_values(value, wrapped):
+    """Numeric codes and other valid names retain their original representation."""
+    entry = {"value": value, "ref": {"desc": "Site choice"}} if wrapped else value
+    document = {
+        "schema_version": "2026.6.dev30",
+        "model": {"physics": {"roughness_sublayer": entry}},
+    }
+    expected = {**deepcopy(document), "schema_version": CURRENT_SCHEMA_VERSION}
+    assert SchemaMigrator().migrate(document) == expected
+
+
+def test_dev31_upgrade_from_legacy_version_metadata(sample_yaml_path):
+    """The pre-release metadata route also crosses the name change."""
+    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    del document["schema_version"]
+    document["config_version"] = "v1.0"
+    document["model"]["physics"]["roughness_sublayer"] = "rst"
+
+    upgraded = SchemaMigrator().migrate(document)
+
+    assert upgraded["model"]["physics"]["roughness_sublayer"] == "HF08"
+    assert upgraded["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert "config_version" not in upgraded
+
+
+def test_dev31_upgrade_from_released_yaml_preserves_dev30_target(tmp_path):
+    """The released 2026.5 input forms still identify the old selector."""
+    release = RELEASE_FIXTURE.with_name("2026.6.5.yml")
+    document = yaml.safe_load(release.read_text(encoding="utf-8"))
+    old = {"value": " t19 ", "ref": {"desc": "Original selection"}}
+    document["model"]["physics"]["roughness_sublayer"] = deepcopy(old)
+    source, target = tmp_path / "release.yml", tmp_path / "current.yml"
+    source.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+    with pytest.warns(UserWarning, match="2026.6.dev30"):
+        historical = SchemaMigrator().migrate(document, to_version="2026.6.dev30")
+    assert historical["model"]["physics"]["roughness_sublayer"] == old
+    upgrade_yaml(source, target)
+    upgraded = yaml.safe_load(target.read_text(encoding="utf-8"))
+    assert upgraded == SchemaMigrator().migrate(historical)
+    assert upgraded["model"]["physics"]["roughness_sublayer"] == {
+        **old,
+        "value": "HF08",
+    }
+
+
+def test_dev31_observed_soil_upgrade_renames_roughness_sublayer_once(tmp_path, capsys):
+    """Intermediate validation must see HF08 before the real dev31 step."""
+    fixtures = REPO_ROOT / "test" / "fixtures" / "soil_observation"
+    legacy = fixtures / "legacy_method1.yml"
+    document = yaml.safe_load(legacy.read_text(encoding="utf-8"))
+    physics = document["model"]["physics"]
+    del physics["roughness_sublayer"]
+    physics["rslmethod"] = "RST"
+    source, target = tmp_path / "legacy.yml", tmp_path / "upgraded.yml"
+    source.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+    upgrade_soil_observation(
+        source,
+        fixtures / "legacy_method1.txt",
+        target,
+        tmp_path / "forcing.txt",
+        tmp_path / "manifest.json",
+        layer_top=0,
+        layer_depth=0.2,
+    )
+
+    physics = yaml.safe_load(target.read_text(encoding="utf-8"))["model"]["physics"]
+    assert physics["roughness_sublayer"] == "HF08"
+    assert "rslmethod" not in physics
+    assert capsys.readouterr().err.count("HF08") == 1
+
+
+@pytest.mark.parametrize("entry", ["rst", {"value": " T19 "}])
+def test_current_upgrade_refuses_retired_roughness_sublayer_names(
+    sample_yaml_path, tmp_path, entry
+):
+    """A current label must never opt into the legacy rewrite."""
+    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    document["model"]["physics"]["roughness_sublayer"] = entry
+    source, target = tmp_path / "current.yml", tmp_path / "copy.yml"
+    source.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="roughness_sublayer"):
+        upgrade_yaml(source, target)
+    assert not target.exists()
+    with pytest.raises(ValueError, match="roughness_sublayer"):
+        SchemaMigrator().migrate(document)

@@ -531,6 +531,25 @@ def test_model_physics_accepts_orthogonal_narp_default_variant():
     assert int(_unwrap(phys.net_radiation)) == 3
 
 
+@pytest.mark.parametrize("name", ["HF08", "hf08", " Hf08 ", 1, "rst", "T19"])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_roughness_sublayer_current_yaml(sample_yaml_path, tmp_path, name, wrapped):
+    """Only migration translates legacy RSL names. Code 1 still selects HF08."""
+    sample_dir = shutil.copytree(sample_yaml_path.parent, tmp_path / "sample")
+    path = sample_dir / sample_yaml_path.name
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    config["model"]["physics"]["roughness_sublayer"] = (
+        {"value": name} if wrapped else name
+    )
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    if name in {"rst", "T19"}:
+        with pytest.raises(ValueError, match="roughness_sublayer"):
+            SUEWSConfig.from_yaml(str(path))
+    else:
+        loaded = SUEWSConfig.from_yaml(str(path))
+        assert int(_unwrap(loaded.model.physics.roughness_sublayer)) == 1
+
+
 def test_sample_config_prefers_nested_readable_physics_defaults():
     path = Path(__file__).resolve().parents[2] / "src/supy/sample_data/sample_config.yml"
     physics = yaml.safe_load(path.read_text(encoding="utf-8"))["model"]["physics"]

@@ -6,7 +6,7 @@ MODULE module_phys_rslprof
    USE module_ctrl_const_allocate, ONLY: &
       nsurf, BldgSurf, ConifSurf, DecidSurf, ncolumnsDataOutRSL
    USE module_ctrl_const_physconst, ONLY: eps_fp
-   USE module_ctrl_const_options, ONLY: RSL_METHOD_MOST, RSL_METHOD_RST, RSL_METHOD_VARIABLE
+   USE module_ctrl_const_options, ONLY: RSL_METHOD_MOST, RSL_METHOD_HF08, RSL_METHOD_VARIABLE
    USE module_ctrl_error_state, ONLY: set_supy_error, supy_error_flag
    USE module_ctrl_type, ONLY: error_state
    USE module_ctrl_error, ONLY: ErrorHint
@@ -324,7 +324,7 @@ CONTAINS
             IF (RSLMethod == RSL_METHOD_MOST) THEN
                ! force MOST to be used
                flag_RSL = .FALSE.
-            ELSEIF (RSLMethod == RSL_METHOD_RST) THEN
+            ELSEIF (RSLMethod == RSL_METHOD_HF08) THEN
                ! force RSL to be used
                flag_RSL = .TRUE.
             ELSEIF (RSLMethod == RSL_METHOD_VARIABLE) THEN

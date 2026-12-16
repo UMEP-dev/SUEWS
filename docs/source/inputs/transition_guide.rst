@@ -326,6 +326,30 @@ once the forcing it names is in place and covers the run period.
 If your file carries an unambiguous ``schema_version`` line,
 ``suews schema migrate`` upgrades it directly, as shown in the sections below.
 
+.. _schema_dev31_roughness_sublayer:
+
+Upgrading to Schema 2026.6.dev31
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Use ``HF08`` for method 1 of ``model.physics.roughness_sublayer``. The old
+names ``rst`` and ``t19`` selected the same method. If your file declares
+``2026.6.dev30`` or an earlier schema, keep its original label and run
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+   suews validate --dry-run site.migrated.yml
+
+The migration writes ``HF08`` in ``site.migrated.yml``, preserving any
+``ref`` alongside ``value``. Numeric codes stay unchanged. If your file
+already declares ``2026.6.dev31`` or has no schema label, replace either
+old name with ``HF08`` before loading it.
+
+The migration command may report ``Needs review`` for readable method
+names, including ``HF08``. Its JSON Schema check expects numeric codes
+for these selectors. Use the validation command above to check the
+migrated file with the SUEWS configuration reader.
+
 .. _schema_dev28_stebbs_parameters_retired:
 
 Upgrading to Schema 2026.6.dev28

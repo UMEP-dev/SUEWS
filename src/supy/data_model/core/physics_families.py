@@ -17,8 +17,8 @@ Users may also supply registered human-readable method names::
     stebbs:
       capacitance: provided
 
-Accept-only widening: no schema bump. Every previously-valid YAML
-continues to validate and round-trips byte-identically.
+This registry describes the current schema. The YAML converter upgrades
+retired method names before older configurations reach this reader.
 """
 
 from __future__ import annotations
@@ -178,7 +178,7 @@ _PHYSICS_NAME_SPECS: dict[str, list[tuple[int, str, tuple[str, ...]]]] = {
     "laimethod": [(0, "observed", ()), (1, "modelled", ())],
     "roughness_sublayer": [
         (0, "most", ()),
-        (1, "rst", ("t19",)),
+        (1, "hf08", ()),
         (2, "variable", ()),
     ],
     "frontal_area_index": [
@@ -289,7 +289,10 @@ _CITATION_PREFERRED_FIELDS = frozenset(
     }
 )
 _COMPATIBILITY_DISPLAY_NAMES = {
+    ("roughness_sublayer", 0): "MOST",
+    ("roughness_sublayer", 1): "HF08",
 }
+
 _PHYSICS_CANONICAL_TO_PUBLIC = {
     canonical_name: public_name
     for public_name, canonical_name in PHYSICS_PUBLIC_KEY_ALIASES.items()

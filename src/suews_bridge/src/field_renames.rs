@@ -942,8 +942,7 @@ pub const PHYSICS_NAME_ALIASES_RS: &[(&str, &[(&str, i64)])] = &[
         "roughness_sublayer",
         &[
             ("most", RslMethod::Most.as_i32() as i64),
-            ("rst", RslMethod::Rst.as_i32() as i64),
-            ("t19", RslMethod::Rst.as_i32() as i64),
+            ("hf08", RslMethod::HF08.as_i32() as i64),
             ("variable", RslMethod::Variable.as_i32() as i64),
         ],
     ),

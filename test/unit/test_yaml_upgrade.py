@@ -2621,7 +2621,10 @@ def test_dev31_upgrade_from_released_yaml_preserves_dev30_target(tmp_path):
     upgrade_yaml(source, target)
     upgraded = yaml.safe_load(target.read_text(encoding="utf-8"))
     assert upgraded == SchemaMigrator().migrate(historical)
-    assert upgraded["model"]["physics"]["roughness_sublayer"] == {**old, "value": "HF08"}
+    assert upgraded["model"]["physics"]["roughness_sublayer"] == {
+        **old,
+        "value": "HF08",
+    }
 
 
 def test_dev31_observed_soil_upgrade_renames_roughness_sublayer_once(tmp_path, capsys):

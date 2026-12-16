@@ -69,23 +69,23 @@
   },
   {
    "release": "source",
-   "lineage_point": "2026.6.dev30",
-   "commit": "a12d4feda",
-   "label": "2026.6.dev30",
-   "supy": "2026.12.16.dev9",
+   "lineage_point": "2026.6.dev31",
+   "commit": "77b42bc7b0203db0bfe2aa9ffce03b20f2415d4a",
+   "label": "2026.6.dev31",
+   "supy": "2026.12.16.dev20",
    "pydantic": "2.14.4",
    "pypi_cutoff": null,
    "schema_from": "export",
-   "schema_sha256": "f9f3c11300dafd6be3e5ae85be6d23b1081b894704024ac920bcb7f90f01c75d",
+   "schema_sha256": "0162d282b54eb0e6b943e0522957adbe41900a62ddee584c3e8531f9cc83c5cc",
    "models": 56,
    "fields": 742
   }
  ],
  "verdict_counts": {
   "NEEDS GUARD": 7,
-  "NOT DETECTABLE FROM THE SCHEMA": 13,
+  "NOT DETECTABLE FROM THE SCHEMA": 15,
   "NOT FOUND": 27,
-  "SAME": 336,
+  "SAME": 334,
   "SAME (accepted)": 12
  },
  "same_with_a_unit_unrecorded": 12,
@@ -12242,9 +12242,12 @@
        "default": "2"
       }
      }
-    }
+    },
+    "converter_functions": [
+     "_rename_roughness_sublayer_alias"
+    ]
    },
-   "verdict": "SAME"
+   "verdict": "NOT DETECTABLE FROM THE SCHEMA"
   },
   {
    "line": 157,
@@ -13838,9 +13841,12 @@
        "default": "2"
       }
      }
-    }
+    },
+    "converter_functions": [
+     "_rename_roughness_sublayer_alias"
+    ]
    },
-   "verdict": "SAME"
+   "verdict": "NOT DETECTABLE FROM THE SCHEMA"
   },
   {
    "line": 186,

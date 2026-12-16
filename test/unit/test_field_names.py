@@ -191,8 +191,10 @@ _NOT_FIELD_NAMES = {
     "yaml_upgrade:_LABEL_0_1_RELEASES": "release tag -> schema version",
     "yaml_upgrade:__all__": "exported names",
 }
-# Harvested tables whose values are reasons: only the keys are spellings.
+# Only the first element of these harvested pairs is a field name.
 _KEYS_ONLY = {
+    # The old table keyed each entry by (field, method name).
+    "physics_families:_DEPRECATED_PHYSICS_NAMES",
     "yaml_upgrade:_ARCH_DROPS_2026_1_TO_CURRENT",
     "yaml_upgrade:_ARCH_DROPS_TO_DEV11",
     "yaml_upgrade:_STEBBS_DROPS_2025_12_TO_2026_1",

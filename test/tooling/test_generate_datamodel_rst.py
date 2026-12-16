@@ -17,7 +17,12 @@ from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.human_activity import CO2Params
 from supy.data_model.core.hydro import StorageDrainParams, WaterDistribution
 from supy.data_model.core.model import ModelControl, OutputControl
-from supy.data_model.core.physics_families import PHYSICS_FAMILIES, resolve_scalar_name
+from supy.data_model.core.physics_families import (
+    PHYSICS_FAMILIES,
+    accepted_physics_names,
+    preferred_physics_name,
+    resolve_scalar_name,
+)
 from supy.data_model.core.physics_orthogonal import (
     coerce_orthogonal_to_flat,
     fold_storage_heat_ohm_inc_qf,
@@ -122,11 +127,6 @@ def test_modelphysics_selector_guide_lists_registered_edge_tokens() -> None:
 
 def test_roughness_sublayer_display_names() -> None:
     """Only current selectors are advertised, with capitalised acronyms."""
-    from supy.data_model.core.physics_families import (
-        accepted_physics_names,
-        preferred_physics_name,
-    )
-
     names = accepted_physics_names("roughness_sublayer")
     assert "hf08" in names
     assert "rst" not in names and "t19" not in names

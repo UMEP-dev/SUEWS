@@ -542,7 +542,7 @@ def test_roughness_sublayer_current_yaml(sample_yaml_path, tmp_path, name, wrapp
         {"value": name} if wrapped else name
     )
     path.write_text(yaml.safe_dump(config), encoding="utf-8")
-    if name in ("rst", "T19"):
+    if name in {"rst", "T19"}:
         with pytest.raises(ValueError, match="roughness_sublayer"):
             SUEWSConfig.from_yaml(str(path))
     else:

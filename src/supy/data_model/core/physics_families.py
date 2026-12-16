@@ -17,8 +17,8 @@ Users may also supply registered human-readable method names::
     stebbs:
       capacitance: provided
 
-Accept-only widening: no schema bump. Every previously-valid YAML
-continues to validate and round-trips byte-identically.
+This registry describes the current schema. The YAML converter upgrades
+retired method names before older configurations reach this reader.
 """
 
 from __future__ import annotations

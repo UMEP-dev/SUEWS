@@ -6,6 +6,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 
+import supy
 from supy._save import StreamedParquetParts, save_df_output, save_df_output_parquet
 from supy.data_model.output.registry import get_output_contract_catalogue
 from supy.data_model.output.version import CURRENT_OUTPUT_VERSION
@@ -81,6 +82,7 @@ def test_parquet_metadata_roundtrip(frames, tmp_path, frequency, interval, strea
             schema.metadata[b"output_contract_version"].decode()
             == CURRENT_OUTPUT_VERSION
         )
+        assert schema.metadata[b"supy_version"].decode() == supy.__version__
         for field, (_, name) in zip(schema, df_output.columns):
             metadata = {k.decode(): v.decode() for k, v in field.metadata.items()}
             check_metadata(metadata, name, interval)
@@ -103,6 +105,7 @@ def test_text_metadata_roundtrip(frames, tmp_path, frequency, interval):
             path.with_name(path.name + ".units.json").read_text(encoding="utf-8")
         )
         assert payload["output_contract_version"] == CURRENT_OUTPUT_VERSION
+        assert payload["supy_version"] == supy.__version__
         assert (
             list(payload["columns"])
             == path.read_text(encoding="utf-8").splitlines()[0].split()

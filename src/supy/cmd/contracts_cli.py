@@ -104,6 +104,15 @@ def info_cmd(
         raise SystemExit(EXIT_OK)
 
     click.echo(f"SUEWS Data Contracts ({info['contracts_url']})")
+    if info["releases"]:
+        click.echo("SuPy releases shipping the contracts:")
+        for release in info["releases"]:
+            click.echo(
+                f"  {release['supy_release']} ({release['released']}): "
+                f"forcing {release['forcing']}, output {release['output']}"
+            )
+    else:
+        click.echo("No formal SuPy release has shipped the contracts yet.")
     for iface_name, iface_data in info["interfaces"].items():
         click.echo("")
         click.echo(
@@ -118,7 +127,12 @@ def info_cmd(
         click.echo("  versions:")
         for entry in iface_data["versions"]:
             marker = "*" if entry["is_current"] else " "
-            note = "  (development, not published)" if entry["development"] else ""
+            if entry["development"]:
+                note = "  (development, not published)"
+            elif entry["first_release"]:
+                note = f"  (first released in {entry['first_release']})"
+            else:
+                note = ""
             click.echo(f"  {marker} {entry['version']}  {entry['digest']}{note}")
     raise SystemExit(EXIT_OK)
 

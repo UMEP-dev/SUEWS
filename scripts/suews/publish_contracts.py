@@ -16,7 +16,8 @@ import sys
 from types import ModuleType
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_DATA_MODEL_ROOT = PROJECT_ROOT / "src/supy/data_model"
+_SUPY_ROOT = PROJECT_ROOT / "src/supy"
+_DATA_MODEL_ROOT = _SUPY_ROOT / "data_model"
 _CHECKOUT_PACKAGE = "_suews_contracts_checkout"
 
 
@@ -32,15 +33,22 @@ def _register_namespace_package(name: str, directory: Path) -> ModuleType:
 
 
 def _load_contracts_module() -> ModuleType:
-    """Load the checkout-local ``contracts`` module deterministically."""
-    _register_namespace_package(_CHECKOUT_PACKAGE, _DATA_MODEL_ROOT)
+    """Load the checkout-local ``contracts`` module deterministically.
+
+    The checkout's ``src/supy`` is mirrored as a namespace package without
+    running ``supy/__init__.py`` or ``data_model/__init__.py``, so only the
+    contract modules and the model registry (``_model_registry``, which
+    ``contracts`` reads for the release map) are imported.
+    """
+    _register_namespace_package(_CHECKOUT_PACKAGE, _SUPY_ROOT)
+    _register_namespace_package(f"{_CHECKOUT_PACKAGE}.data_model", _DATA_MODEL_ROOT)
     _register_namespace_package(
-        f"{_CHECKOUT_PACKAGE}.forcing", _DATA_MODEL_ROOT / "forcing"
+        f"{_CHECKOUT_PACKAGE}.data_model.forcing", _DATA_MODEL_ROOT / "forcing"
     )
     _register_namespace_package(
-        f"{_CHECKOUT_PACKAGE}.output", _DATA_MODEL_ROOT / "output"
+        f"{_CHECKOUT_PACKAGE}.data_model.output", _DATA_MODEL_ROOT / "output"
     )
-    return importlib.import_module(f"{_CHECKOUT_PACKAGE}.contracts")
+    return importlib.import_module(f"{_CHECKOUT_PACKAGE}.data_model.contracts")
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+import dataclasses
 import gzip
 import importlib.resources
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -20,6 +22,7 @@ from click.testing import CliRunner
 from jsonschema import Draft202012Validator
 import pytest
 
+from supy._model_registry import list_model_versions
 from supy.cmd.suews_cli import cli
 import supy.data_model.contracts as contracts_mod
 from supy.data_model.contracts import (
@@ -1436,3 +1439,165 @@ def test_development_version_is_reported_but_never_published(
     assert f"{dev_version}  {_DEV_DIGEST}  (development, not published)" in (
         result.output
     )
+
+
+def test_unreleased_versions_carry_no_first_release(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no release naming a contract version, every published version says so."""
+    monkeypatch.setattr(contracts_mod, "list_model_versions", lambda: [])
+    root = tmp_path / "contracts"
+    publish_contracts_site(root, base_url="https://suews.io", validate=True)
+    root_index = json.loads((root / "index.json").read_text(encoding="ascii"))
+    assert root_index["releases"] == []
+    for iface in ("forcing", "output"):
+        iface_index = json.loads(
+            (root / iface / "index.json").read_text(encoding="ascii")
+        )
+        assert {entry["first_release"] for entry in iface_index["versions"]} == {None}
+    root_html = (root / "index.html").read_text(encoding="ascii")
+    assert "No formal SuPy release has shipped the data contracts yet" in root_html
+
+    result = CliRunner().invoke(cli, ["contracts", "info"])
+    assert result.exit_code == 0, result.output
+    assert "No formal SuPy release has shipped the contracts yet." in result.output
+
+
+def test_release_map_is_published_and_validated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A registry release naming its contract versions reaches the index, HTML and info."""
+    forcing = contracts_mod.get_published_contract_version("forcing")
+    output = contracts_mod.get_published_contract_version("output")
+    release = dataclasses.replace(
+        list_model_versions()[0],
+        tag="2099.1.1",
+        released="2099-01-01",
+        forcing_contract_version=forcing,
+        output_contract_version=output,
+    )
+    monkeypatch.setattr(contracts_mod, "list_model_versions", lambda: [release])
+    expected = [
+        {
+            "supy_release": "2099.1.1",
+            "released": "2099-01-01",
+            "forcing": forcing,
+            "output": output,
+        }
+    ]
+
+    root = tmp_path / "contracts"
+    publish_contracts_site(root, base_url="https://suews.io", validate=True)
+    root_index = json.loads((root / "index.json").read_text(encoding="ascii"))
+    assert root_index["releases"] == expected
+    output_index = json.loads((root / "output/index.json").read_text(encoding="ascii"))
+    first = {
+        entry["version"]: entry["first_release"] for entry in output_index["versions"]
+    }
+    assert {ver: rel for ver, rel in first.items() if rel is not None} == {
+        output: "2099.1.1"
+    }
+    assert "<code>2099.1.1</code>" in (root / "output/index.html").read_text(
+        encoding="ascii"
+    )
+    assert "SuPy <code>2099.1.1</code>" in (root / "index.html").read_text(
+        encoding="ascii"
+    )
+
+    info = contracts_mod.get_contract_info()
+    assert info["releases"] == expected
+    forcing_entries = info["interfaces"]["forcing"]["versions"]
+    assert {e["version"]: e["first_release"] for e in forcing_entries}[forcing] == (
+        "2099.1.1"
+    )
+    result = CliRunner().invoke(cli, ["contracts", "info", "output"])
+    assert result.exit_code == 0, result.output
+    assert f"2099.1.1 (2099-01-01): forcing {forcing}, output {output}" in (
+        result.output
+    )
+    assert "(first released in 2099.1.1)" in result.output
+
+    # A published index whose release map disagrees with the registry fails.
+    for path, mutate, message in (
+        (
+            root / "index.json",
+            lambda data: data.update(releases=[]),
+            "index.json: releases expected",
+        ),
+        (
+            root / "output/index.json",
+            lambda data: next(
+                entry for entry in data["versions"] if entry["version"] == output
+            ).update(first_release=None),
+            f"output/index.json[{output}]: first_release expected",
+        ),
+    ):
+        original = path.read_bytes()
+        data = json.loads(original)
+        mutate(data)
+        path.write_bytes(canonical_json_bytes(data))
+        with pytest.raises(ContractPublicationError, match=re.escape(message)):
+            validate_published_contracts(root, base_url="https://suews.io")
+        path.write_bytes(original)
+    validate_published_contracts(root, base_url="https://suews.io")
+
+
+def test_standalone_script_reads_the_checkout_registry(tmp_path: Path) -> None:
+    """The standalone publisher's release map comes from the checkout, not installed SuPy."""
+    checkout = tmp_path / "checkout"
+    shutil.copytree(
+        PROJECT_ROOT / "src/supy/data_model",
+        checkout / "src/supy/data_model",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    shutil.copytree(
+        PROJECT_ROOT / "src/supy/_model_registry",
+        checkout / "src/supy/_model_registry",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    (checkout / "scripts/suews").mkdir(parents=True)
+    shutil.copy2(SCRIPT_PATH, checkout / "scripts/suews/publish_contracts.py")
+    forcing = contracts_mod.get_published_contract_version("forcing")
+    output = contracts_mod.get_published_contract_version("output")
+    registry = checkout / "src/supy/_model_registry/registry.yaml"
+    registry.write_text(
+        registry.read_text(encoding="utf-8").replace(
+            "versions:\n",
+            "versions:\n"
+            '  - tag: "2099.1.1"\n'
+            '    released: "2099-01-01"\n'
+            "    schema_version: null\n"
+            '    physics_era: "rust-bridge"\n'
+            '    install_method: "pip"\n'
+            '    reproducibility: "pip-installable"\n'
+            "    reference_source: null\n"
+            "    version_history_anchor: null\n"
+            f'    forcing_contract_version: "{forcing}"\n'
+            f'    output_contract_version: "{output}"\n',
+            1,
+        ),
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "site"
+    build = subprocess.run(
+        [
+            sys.executable,
+            str(checkout / "scripts/suews/publish_contracts.py"),
+            "--output-dir",
+            str(out_dir),
+            "--base-url",
+            "https://suews.io",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert build.returncode == 0, build.stdout + build.stderr
+    root_index = json.loads((out_dir / "index.json").read_text(encoding="ascii"))
+    assert [rel["supy_release"] for rel in root_index["releases"]] == ["2099.1.1"]
+    # The installed SuPy's registry, read in this process, has no such release.
+    assert "2099.1.1" not in {
+        rel["supy_release"] for rel in contracts_mod.get_contract_releases()
+    }

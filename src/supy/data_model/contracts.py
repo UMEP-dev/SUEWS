@@ -18,6 +18,7 @@ from hashlib import sha256
 from html import escape as html_escape
 from html.parser import HTMLParser
 import importlib.resources
+from itertools import pairwise
 import json
 import os
 from pathlib import Path
@@ -47,6 +48,7 @@ from jsonschema.exceptions import SchemaError, ValidationError
 from referencing import Registry
 from referencing.exceptions import NoSuchResource, Unresolvable
 
+from .._model_registry import list_model_versions
 from .forcing.registry import ForcingRegistry
 from .forcing.version import CURRENT_FORCING_VERSION, FORCING_VERSIONS
 from .output.version import CURRENT_OUTPUT_VERSION, OUTPUT_VERSIONS
@@ -246,6 +248,160 @@ def get_published_contract_version(interface: ContractInterface) -> str:
     if not released:
         raise ContractError(f"the {iface} contract has no frozen release")
     return next(reversed(released))
+
+
+# The last version of each contract frozen before the release map existed
+# (gh#2908). It and every earlier version were frozen and published from
+# master between formal releases, and none shipped in a formal release: the
+# last release cut before then, 2026.6.5, predates the contracts. Every
+# version frozen after these must be shipped by a release in the model
+# registry (test/unit/test_contract_release_map.py).
+CONTRACTS_FROZEN_BEFORE_RELEASE_MAP: dict[str, str] = {
+    "forcing": "2.1.0",
+    "output": "7.0.0",
+}
+
+
+def _releases_from_records(records: Any) -> list[dict[str, Any]]:
+    return [
+        {
+            "supy_release": record.tag,
+            "released": record.released,
+            "forcing": record.forcing_contract_version,
+            "output": record.output_contract_version,
+        }
+        for record in records
+        if record.forcing_contract_version is not None
+        or record.output_contract_version is not None
+    ]
+
+
+def _first_releases_from(releases: list[dict[str, Any]], iface: str) -> dict[str, str]:
+    first: dict[str, str] = {}
+    for release in releases:
+        version = release[iface]
+        if version is not None:
+            first.setdefault(version, release["supy_release"])
+    return first
+
+
+def get_contract_releases() -> list[dict[str, Any]]:
+    """Return the SuPy releases that ship the data contracts, oldest first.
+
+    Read from the model registry (``supy/_model_registry/registry.yaml``):
+    each entry gives the release tag, its date and the frozen forcing and
+    output contract versions it ships. Releases cut before the contracts
+    existed record no contract version and are left out.
+    """
+    return _releases_from_records(list_model_versions())
+
+
+def get_contract_first_releases(interface: ContractInterface) -> dict[str, str]:
+    """Map each contract version a release ships to the first release shipping it.
+
+    A version missing from the result has not shipped in a formal SuPy
+    release.
+    """
+    return _first_releases_from(get_contract_releases(), _validate_interface(interface))
+
+
+def audit_contract_release_map(
+    records: Any = None,
+    histories: dict[str, dict[str, str]] | None = None,
+    *,
+    last_release_without_contracts: str = "2026.6.5",
+    frozen_before_map: dict[str, str] | None = None,
+) -> list[str]:
+    """Return the ways a release map breaks the one-version-per-release rule.
+
+    ``records`` are model-registry records sorted by release (default: the
+    shipped registry) and ``histories`` maps each interface to its
+    ``version -> digest`` history (default: the packaged histories). The rule
+    (gh#2908): no release up to ``last_release_without_contracts`` names a
+    contract version, since none shipped one; every SuPy release after it
+    names one frozen version of each contract; versions never go backwards
+    from one release to the next; the latest release ships the last frozen
+    version of each contract; and every version frozen after
+    ``frozen_before_map`` (default: :data:`CONTRACTS_FROZEN_BEFORE_RELEASE_MAP`)
+    is shipped by a release, so a version is frozen only in a release PR. An
+    empty list means the map is consistent.
+    """
+    frozen_before_map = frozen_before_map or CONTRACTS_FROZEN_BEFORE_RELEASE_MAP
+    if records is None:
+        records = list_model_versions()
+    if histories is None:
+        histories = {
+            iface: get_contract_versions(iface) for iface in CONTRACT_INTERFACES
+        }
+    frozen = {
+        iface: [
+            ver for ver in histories[iface] if not is_development_contract_version(ver)
+        ]
+        for iface in CONTRACT_INTERFACES
+    }
+    problems: list[str] = []
+    cutoff = next(
+        (rec.released for rec in records if rec.tag == last_release_without_contracts),
+        None,
+    )
+    if cutoff is None:
+        problems.append(
+            f"registry has no release {last_release_without_contracts!r} to date "
+            "the start of the release map"
+        )
+    for rec in records:
+        must_name = cutoff is not None and (rec.released, rec.tag) > (
+            cutoff,
+            last_release_without_contracts,
+        )
+        for iface in CONTRACT_INTERFACES:
+            version = getattr(rec, f"{iface}_contract_version")
+            if version is not None and cutoff is not None and not must_name:
+                problems.append(
+                    f"release {rec.tag}: records {iface} contract version "
+                    f"{version}, but releases up to "
+                    f"{last_release_without_contracts} predate the contracts"
+                )
+            elif version is None:
+                if must_name:
+                    problems.append(
+                        f"release {rec.tag}: records no {iface} contract version"
+                    )
+            elif version not in frozen[iface]:
+                problems.append(
+                    f"release {rec.tag}: {iface} contract version {version} is "
+                    "not a frozen version in the version history"
+                )
+    releases = _releases_from_records(records)
+    for iface in CONTRACT_INTERFACES:
+        shipped = [
+            (rel["supy_release"], rel[iface])
+            for rel in releases
+            if rel[iface] is not None and _is_valid_semver(rel[iface])
+        ]
+        for (tag_a, ver_a), (tag_b, ver_b) in pairwise(shipped):
+            if _semver_key(ver_b) < _semver_key(ver_a):
+                problems.append(
+                    f"{iface} contract goes backwards: {tag_a} ships {ver_a}, "
+                    f"{tag_b} ships {ver_b}"
+                )
+        if shipped and frozen[iface] and shipped[-1][1] != frozen[iface][-1]:
+            problems.append(
+                f"latest release {shipped[-1][0]} ships {iface} contract version "
+                f"{shipped[-1][1]}, but the last frozen version is "
+                f"{frozen[iface][-1]}"
+            )
+        first_releases = _first_releases_from(releases, iface)
+        baseline = _semver_key(frozen_before_map[iface])
+        for version in frozen[iface]:
+            if _semver_key(version) > baseline and version not in first_releases:
+                problems.append(
+                    f"{iface} contract version {version} is frozen but no release "
+                    "ships it: freeze a version only in the release PR, with the "
+                    "registry entry naming it; between releases use "
+                    "MAJOR.MINOR.PATCH-dev.N"
+                )
+    return problems
 
 
 def _package_resource_root(package_name: str):
@@ -457,6 +613,7 @@ def get_contract_info(
     for iface in selected:
         versions = get_contract_versions(iface)
         current = get_current_contract_version(iface)
+        first_releases = get_contract_first_releases(iface)
         # A development version is packaged but never published, so it has
         # no URLs; latest_urls serve the last frozen release.
         entries = [
@@ -465,6 +622,7 @@ def get_contract_info(
                 "digest": digest,
                 "is_current": ver == current,
                 "development": is_development_contract_version(ver),
+                "first_release": first_releases.get(ver),
                 "urls": {}
                 if is_development_contract_version(ver)
                 else {
@@ -493,6 +651,7 @@ def get_contract_info(
         "base_url": base,
         "contracts_url": f"{base}/{CONTRACTS_URL_PATH}/",
         "index_url": f"{base}/{CONTRACTS_URL_PATH}/index.json",
+        "releases": get_contract_releases(),
         "interfaces": interfaces_info,
     }
 
@@ -1048,6 +1207,10 @@ def _render_interface_index_html(
             badges.append('<span class="badge">preserved</span>')
         badge_html = (" " + " ".join(badges)) if badges else ""
         digest_short = entry["contract_digest"].removeprefix("sha256:")[:12]
+        first_release = entry.get("first_release")
+        first_release_html = (
+            f"<code>{html_escape(first_release)}</code>" if first_release else "none"
+        )
         rows.append(
             "      <tr>\n"
             f"        <td><code>{html_escape(ver)}</code>{badge_html}</td>\n"
@@ -1055,9 +1218,11 @@ def _render_interface_index_html(
             f'        <td><a href="{html_escape(ver)}/catalogue.schema.json">catalogue.schema.json</a></td>\n'
             f'        <td><a href="{html_escape(ver)}/manifest.json">manifest.json</a></td>\n'
             f'        <td><code title="{html_escape(entry["contract_digest"])}">sha256:{html_escape(digest_short)}...</code></td>\n'
+            f"        <td>{first_release_html}</td>\n"
             "      </tr>"
         )
     table_rows = "\n".join(rows)
+    frozen_before_map = CONTRACTS_FROZEN_BEFORE_RELEASE_MAP[interface]
     body = (
         '    <nav class="crumb"><a href="../index.html">SUEWS Data Contracts</a> / '
         f"{label}</nav>\n"
@@ -1079,6 +1244,11 @@ def _render_interface_index_html(
         "</code></pre>\n"
         "    </section>\n"
         "    <h2>Published Versions</h2>\n"
+        "    <p>First release names the SuPy release that first ships a version. "
+        f"Versions up to <code>{html_escape(frozen_before_map)}</code> were "
+        "frozen between formal releases, before each release shipped exactly "
+        "one version of each contract; a version marked <em>none</em> is "
+        "development history that has not shipped in a formal SuPy release.</p>\n"
         "    <table>\n"
         "      <thead>\n"
         "        <tr>\n"
@@ -1087,6 +1257,7 @@ def _render_interface_index_html(
         "          <th>JSON Schema</th>\n"
         "          <th>Manifest</th>\n"
         "          <th>Contract Digest</th>\n"
+        "          <th>First Release</th>\n"
         "        </tr>\n"
         "      </thead>\n"
         "      <tbody>\n"
@@ -1122,6 +1293,21 @@ def _render_root_index_html(root_index: dict[str, Any]) -> str:
             "    </section>"
         )
     cards_html = "\n".join(cards)
+    releases = root_index.get("releases") or []
+    if releases:
+        release_items = "\n".join(
+            f"        <li>SuPy <code>{html_escape(rel['supy_release'])}</code> "
+            f"({html_escape(rel['released'])}): forcing "
+            f"<code>{html_escape(str(rel['forcing']))}</code>, output "
+            f"<code>{html_escape(str(rel['output']))}</code></li>"
+            for rel in releases
+        )
+        releases_html = f"      <ul>\n{release_items}\n      </ul>\n"
+    else:
+        releases_html = (
+            "      <p>No formal SuPy release has shipped the data contracts "
+            "yet; every published version is development history.</p>\n"
+        )
     body = (
         '    <nav class="crumb"><a href="https://suews.io/">suews.io</a> / Data Contracts</nav>\n'
         "    <h1>SUEWS Data Contracts</h1>\n"
@@ -1129,6 +1315,10 @@ def _render_root_index_html(root_index: dict[str, Any]) -> str:
         "aliases for the SUEWS forcing and output data interfaces. "
         'Top-level index: <a href="index.json">index.json</a>.</p>\n'
         f"{cards_html}\n"
+        '    <section class="card">\n'
+        "      <h2>Contract Versions by SuPy Release</h2>\n"
+        f"{releases_html}"
+        "    </section>\n"
         '    <section class="card">\n'
         "      <h2>CLI Discovery and Export</h2>\n"
         "      <pre><code>suews contracts info --format json\n"
@@ -1184,6 +1374,7 @@ def _write_interface_dir(
 ) -> dict[str, Any]:
     """Write one interface's versioned bundles, ``latest`` mirror, and indices."""
     current_version = get_published_contract_version(iface)
+    first_releases = get_contract_first_releases(iface)
     preserved_set = set(preserved_only)
     ordered_versions = sorted(final_bundles, key=_semver_key)
 
@@ -1208,6 +1399,7 @@ def _write_interface_dir(
             "version": ver,
             "is_current": ver == current_version,
             "preserved": ver in preserved_set,
+            "first_release": first_releases.get(ver),
             "contract_digest": contract_digest,
             "manifest_digest": digests["manifest.json"],
             "digests": digests,
@@ -1712,6 +1904,7 @@ def publish_contracts_site(
             root_index = {
                 "base_url": base,
                 "contracts_url": f"{base}/{CONTRACTS_URL_PATH}/",
+                "releases": get_contract_releases(),
                 "interfaces": root_interfaces,
             }
             (staging_dir / "index.json").write_bytes(canonical_json_bytes(root_index))
@@ -1974,6 +2167,15 @@ def _validate_version_entry(
         )
     if not isinstance(idx_entry.get("preserved"), bool):
         errors.append(f"{iface}/index.json[{ver}]: preserved must be a boolean")
+    expected_first_release = get_contract_first_releases(iface).get(ver)
+    if (
+        "first_release" not in idx_entry
+        or idx_entry["first_release"] != expected_first_release
+    ):
+        errors.append(
+            f"{iface}/index.json[{ver}]: first_release expected "
+            f"{expected_first_release!r}, got {idx_entry.get('first_release')!r}"
+        )
     if idx_entry.get("contract_digest") != expected_contract_digest:
         errors.append(
             f"{iface}/index.json[{ver}]: contract_digest mismatch "
@@ -2361,6 +2563,14 @@ def validate_published_contracts(
             errors.append("index.json: 'interfaces' must be a JSON object")
         root_ifaces = {}
 
+    if root_index:
+        expected_releases = get_contract_releases()
+        if root_index.get("releases") != expected_releases:
+            errors.append(
+                f"index.json: releases expected {expected_releases!r}, "
+                f"got {root_index.get('releases')!r}"
+            )
+
     checked_versions: dict[str, list[str]] = {}
     for iface in CONTRACT_INTERFACES:
         checked_versions[iface] = _validate_interface_dir(
@@ -2407,7 +2617,9 @@ __all__ = [
     "canonical_json_bytes",
     "export_contract",
     "forcing_contract_json_schema",
+    "get_contract_first_releases",
     "get_contract_info",
+    "get_contract_releases",
     "get_contract_versions",
     "get_current_contract_version",
     "get_published_contract_version",

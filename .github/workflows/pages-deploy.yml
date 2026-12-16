@@ -24,6 +24,7 @@ on:
       - 'docs/**'
       - 'src/supy/data_model/**'
       - 'src/supy/_model_registry/registry.yaml'
+      - 'src/supy/_model_registry/__init__.py'
       - 'scripts/suews/publish_contracts.py'
       - 'scripts/suews/assemble_docs_site.py'
       - 'scripts/suews/check_docs_pdf.py'
@@ -515,7 +516,7 @@ jobs:
           elif [ -x .venv/bin/python ]; then
             RUN_PY=(.venv/bin/python)
           else
-            RUN_PY=(uv run --no-project --with 'jsonschema>=4.18' --with 'pydantic>=2.12' python)
+            RUN_PY=(uv run --no-project --with 'jsonschema>=4.18' --with 'pydantic>=2.12' --with 'pyyaml>=6.0.1' python)
           fi
           PUBLISH_ARGS=(
             scripts/suews/publish_contracts.py

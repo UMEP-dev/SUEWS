@@ -243,7 +243,7 @@ def test_only_numbered_water_use_is_removed_from_5_0_0():
     """6.0.0 removes the nine numbered DailyState water-use copies and shifts later DailyState ordinals; nothing else changes (gh#2818)."""
     artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
     v500 = json.loads(artefacts.joinpath("5.0.0/catalogue.json").read_text(encoding="utf-8"))
-    current = get_output_contract_catalogue().model_dump(mode="json")
+    current = json.loads(artefacts.joinpath("6.0.0/catalogue.json").read_text(encoding="utf-8"))
     numbered = {f"WU_{veg}{digit}" for veg in ("EveTr", "DecTr", "Grass") for digit in "123"}
 
     removed_ordinals = sorted(
@@ -263,6 +263,30 @@ def test_only_numbered_water_use_is_removed_from_5_0_0():
     assert current["variables"] == expected_vars
     assert {k: v for k, v in current.items() if k != "variables"} == {
         k: v for k, v in v500.items() if k != "variables"
+    }
+
+
+def test_only_qhinit_is_removed_from_6_0_0():
+    """7.0.0 removes SUEWS/QHinit and shifts later SUEWS ordinals by one; nothing else changes (gh#2819)."""
+    artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
+    v600 = json.loads(artefacts.joinpath("6.0.0/catalogue.json").read_text(encoding="utf-8"))
+    current = get_output_contract_catalogue().model_dump(mode="json")
+
+    qhinit_ordinal = next(
+        v["ordinal"] for v in v600["variables"] if (v["group"], v["name"]) == ("SUEWS", "QHinit")
+    )
+    expected_vars = []
+    for before in v600["variables"]:
+        if (before["group"], before["name"]) == ("SUEWS", "QHinit"):
+            continue
+        entry = dict(before)
+        if entry["group"] == "SUEWS" and entry["ordinal"] > qhinit_ordinal:
+            entry["ordinal"] -= 1
+        expected_vars.append(entry)
+
+    assert current["variables"] == expected_vars
+    assert {k: v for k, v in current.items() if k != "variables"} == {
+        k: v for k, v in v600.items() if k != "variables"
     }
 
 

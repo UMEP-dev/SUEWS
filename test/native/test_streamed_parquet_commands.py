@@ -1287,3 +1287,35 @@ def test_direct_provenance_resolution_and_sidecar_collision_safety(
         assert rc_u == 0 and env_u["status"] == "warning"
         assert not (target.parent / "diagnostics.json").exists()
     assert not (path_ds_unprov / "diagnostics.json").exists()
+
+
+def test_development_contract_version_is_read_as_a_label(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Accept parts sharing a development contract version, refuse mixed ones (gh#2908).
+
+    A development version (``X.Y.Z-dev.N``) is compared like any other version:
+    parts written by one build agree, and parts written by builds of different
+    development versions are refused as a mixed dataset.
+    """
+    ts1 = pd.date_range("2012-01-01 00:05", periods=4, freq="5min")
+    ts2 = pd.date_range("2012-01-01 00:25", periods=4, freq="5min")
+    metadata_module = importlib.import_module("supy._output_metadata")
+
+    ds_same = tmp_path / "same" / "site_SUEWS_output.parquet"
+    ds_same.mkdir(parents=True)
+    monkeypatch.setattr(metadata_module, "CURRENT_OUTPUT_VERSION", "4.1.0-dev.1")
+    write_output_parquet(_make_balanced_frame(ts1), ds_same / "part-2012-001.parquet", 300)
+    write_output_parquet(_make_balanced_frame(ts2), ds_same / "part-2012-002.parquet", 300)
+    rc, env = _invoke_cli(["summarise", str(ds_same), "--variables", "QH"])
+    assert rc == 0, env
+
+    ds_mixed = tmp_path / "mixed" / "site_SUEWS_output.parquet"
+    ds_mixed.mkdir(parents=True)
+    write_output_parquet(_make_balanced_frame(ts1), ds_mixed / "part-2012-001.parquet", 300)
+    monkeypatch.setattr(metadata_module, "CURRENT_OUTPUT_VERSION", "4.1.0-dev.2")
+    write_output_parquet(_make_balanced_frame(ts2), ds_mixed / "part-2012-002.parquet", 300)
+    rc, env = _invoke_cli(["summarise", str(ds_mixed), "--variables", "QH"])
+    assert rc == 1 and env["status"] == "error"
+    assert "output_contract_version" in env["errors"][0]["message"]

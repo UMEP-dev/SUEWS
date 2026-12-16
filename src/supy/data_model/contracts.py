@@ -80,12 +80,21 @@ _SEMVER_RE = re.compile(
     r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z",
     re.ASCII,
 )
+# Development version between releases, ``MAJOR.MINOR.PATCH-dev.N`` (gh#2908),
+# matching the same audit. Packaged and usable, but never published to the
+# contract site: only frozen releases get immutable versioned directories.
+_DEVELOPMENT_RE = re.compile(
+    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-dev\.[1-9][0-9]*\Z",
+    re.ASCII,
+)
 
 
-# Append-only trust anchor pinning the frozen manifest.json digest for every
-# published forcing release under src/supy/data_model/contract_artefacts/forcing/.
-# FORCING_VERSIONS continues to pin the canonical catalogue.json digest; this
-# map independently authenticates the paired schema and manifest bytes.
+# Trust anchor pinning the manifest.json digest for every forcing version under
+# src/supy/data_model/contract_artefacts/forcing/: append-only for frozen
+# releases, with the development version (if any) as its one mutable last
+# entry, exactly like FORCING_VERSIONS. FORCING_VERSIONS continues to pin the
+# canonical catalogue.json digest; this map independently authenticates the
+# paired schema and manifest bytes.
 FORCING_PUBLISHED_MANIFEST_DIGESTS: dict[str, str] = {
     "1.0.0": "sha256:2166fced59163156a0ebdbe43d2dba9b455ee1d2219b0a66261b042999d30cc9",
     "1.1.0": "sha256:2fb67f418895b136ffe40c139da1af427a47441bced2da3749fc805ec34bfb96",
@@ -134,6 +143,11 @@ def sha256_digest(content: bytes) -> str:
 
 def _is_valid_semver(version: str) -> bool:
     return _SEMVER_RE.fullmatch(version) is not None
+
+
+def is_development_contract_version(version: str) -> bool:
+    """Return whether ``version`` is a development version (``X.Y.Z-dev.N``)."""
+    return _DEVELOPMENT_RE.fullmatch(version) is not None
 
 
 def _semver_key(version: str) -> tuple[int, int, int]:
@@ -204,12 +218,34 @@ def get_contract_versions(interface: ContractInterface) -> dict[str, str]:
 
 
 def get_current_contract_version(interface: ContractInterface) -> str:
-    """Return the current published version for one interface."""
+    """Return the version this build implements for one interface.
+
+    Between releases this may be a development version (``X.Y.Z-dev.N``);
+    :func:`get_published_contract_version` gives the last frozen release.
+    """
     iface = _validate_interface(interface)
     version = CURRENT_FORCING_VERSION if iface == "forcing" else CURRENT_OUTPUT_VERSION
     if version is None:
         raise ContractError(f"the {iface} contract has no published version")
     return version
+
+
+def get_released_contract_versions(interface: ContractInterface) -> dict[str, str]:
+    """Return the ordered ``version -> digest`` registry of frozen releases only."""
+    return {
+        version: digest
+        for version, digest in get_contract_versions(interface).items()
+        if not is_development_contract_version(version)
+    }
+
+
+def get_published_contract_version(interface: ContractInterface) -> str:
+    """Return the last frozen release, the one the contract site serves as latest."""
+    iface = _validate_interface(interface)
+    released = get_released_contract_versions(iface)
+    if not released:
+        raise ContractError(f"the {iface} contract has no frozen release")
+    return next(reversed(released))
 
 
 def _package_resource_root(package_name: str):
@@ -304,16 +340,18 @@ def write_forcing_published_snapshot(
     version: str,
     project_root: Path,
 ) -> str:
-    """Write overwrite-protected schema and manifest snapshots for a forcing release.
+    """Write schema and manifest snapshots for a forcing release or development version.
 
     Reads the canonical catalogue at
     ``src/supy/data_model/forcing/artefacts/<version>.json`` and writes
     ``catalogue.schema.json`` and ``manifest.json`` under
     ``src/supy/data_model/contract_artefacts/forcing/<version>/``. Refuses to
-    overwrite differing bytes in an existing snapshot directory. Returns the
-    pinned ``manifest.json`` SHA-256 digest.
+    overwrite differing bytes in an existing frozen snapshot; a development
+    version (``X.Y.Z-dev.N``) is rewritten in place and replaces any other
+    development snapshot. Returns the pinned ``manifest.json`` SHA-256 digest.
     """
-    if not _is_valid_semver(version):
+    is_development = is_development_contract_version(version)
+    if not is_development and not _is_valid_semver(version):
         raise ContractError(f"invalid SemVer version: {version!r}")
     cat_path = project_root / f"src/supy/data_model/forcing/artefacts/{version}.json"
     if not cat_path.is_file():
@@ -351,15 +389,18 @@ def write_forcing_published_snapshot(
                 f"forcing/{version} snapshot path is not a directory: {target_dir}"
             )
         existing_names = {p.name for p in target_dir.iterdir()}
-        if existing_names != set(snapshot_files) or any(
+        differs = existing_names != set(snapshot_files) or any(
             not (target_dir / name).is_file()
             or (target_dir / name).read_bytes() != content
             for name, content in snapshot_files.items()
-        ):
+        )
+        if differs and not is_development:
             raise ContractPublicationError(
                 f"refusing to overwrite differing bytes in {target_dir}"
             )
-    else:
+        if differs:
+            shutil.rmtree(target_dir)
+    if not target_dir.exists():
         target_dir.parent.mkdir(parents=True, exist_ok=True)
         staging_dir = Path(
             tempfile.mkdtemp(prefix=f".{version}.staging-", dir=target_dir.parent)
@@ -372,6 +413,15 @@ def write_forcing_published_snapshot(
         finally:
             if staging_dir.exists():
                 shutil.rmtree(staging_dir)
+    # The development snapshot is the one mutable snapshot: writing one removes
+    # every other development snapshot, and freezing a release removes those
+    # that target it, so the stored snapshots keep matching the digest map.
+    for stale in sorted(target_dir.parent.iterdir()):
+        replaced = stale.name != version and is_development_contract_version(stale.name)
+        if not replaced or stale.is_symlink() or not stale.is_dir():
+            continue
+        if is_development or stale.name.split("-dev.")[0] == version:
+            shutil.rmtree(stale)
     return sha256_digest(manifest_bytes)
 
 
@@ -407,12 +457,17 @@ def get_contract_info(
     for iface in selected:
         versions = get_contract_versions(iface)
         current = get_current_contract_version(iface)
+        # A development version is packaged but never published, so it has
+        # no URLs; latest_urls serve the last frozen release.
         entries = [
             {
                 "version": ver,
                 "digest": digest,
                 "is_current": ver == current,
-                "urls": {
+                "development": is_development_contract_version(ver),
+                "urls": {}
+                if is_development_contract_version(ver)
+                else {
                     art: f"{base}/{CONTRACTS_URL_PATH}/{iface}/{ver}/{fname}"
                     for art, fname in ARTEFACT_FILENAMES.items()
                 },
@@ -422,6 +477,7 @@ def get_contract_info(
         interfaces_info[iface] = {
             "interface": iface,
             "current_version": current,
+            "published_version": get_published_contract_version(iface),
             "digest_target": "catalogue.json"
             if iface == "forcing"
             else "manifest.json",
@@ -1091,8 +1147,11 @@ def _resolve_interface_bundles(
     iface: ContractInterface,
     preserve_sources: list[Path],
 ) -> tuple[dict[str, dict[str, bytes]], list[str]]:
-    """Merge packaged and preserved release bundles while enforcing strict immutability."""
-    packaged_versions = get_contract_versions(iface)
+    """Merge packaged and preserved release bundles while enforcing strict immutability.
+
+    Only frozen releases are published; a packaged development version is not.
+    """
+    packaged_versions = get_released_contract_versions(iface)
     preserved_bundles = _collect_preserved_bundles(
         iface, preserve_sources, packaged_versions
     )
@@ -1124,7 +1183,7 @@ def _write_interface_dir(
     preserved_only: list[str],
 ) -> dict[str, Any]:
     """Write one interface's versioned bundles, ``latest`` mirror, and indices."""
-    current_version = get_current_contract_version(iface)
+    current_version = get_published_contract_version(iface)
     preserved_set = set(preserved_only)
     ordered_versions = sorted(final_bundles, key=_semver_key)
 
@@ -2120,8 +2179,8 @@ def _validate_interface_dir(
         errors.append(f"missing interface directory: {iface}/")
         return []
 
-    packaged_versions = get_contract_versions(iface)
-    current_version = get_current_contract_version(iface)
+    packaged_versions = get_released_contract_versions(iface)
+    current_version = get_published_contract_version(iface)
     iface_index = _load_json_object_file(
         iface_dir / "index.json", f"{iface}/index.json", errors
     )
@@ -2313,7 +2372,7 @@ def validate_published_contracts(
             root_ifaces,
             effective_base,
             checked_versions[iface],
-            get_current_contract_version(iface),
+            get_published_contract_version(iface),
             errors,
         )
 
@@ -2351,6 +2410,9 @@ __all__ = [
     "get_contract_info",
     "get_contract_versions",
     "get_current_contract_version",
+    "get_published_contract_version",
+    "get_released_contract_versions",
+    "is_development_contract_version",
     "load_contract_artefact_bytes",
     "load_contract_bundle_bytes",
     "publish_contracts_site",

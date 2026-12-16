@@ -110,13 +110,16 @@ def info_cmd(
             f"[{iface_name}] current: {iface_data['current_version']} "
             f"({iface_data['version_count']} version(s))"
         )
+        if iface_data["published_version"] != iface_data["current_version"]:
+            click.echo(f"  latest published release: {iface_data['published_version']}")
         click.echo(f"  latest catalogue: {iface_data['latest_urls']['catalogue']}")
         click.echo(f"  latest schema   : {iface_data['latest_urls']['schema']}")
         click.echo(f"  latest manifest : {iface_data['latest_urls']['manifest']}")
         click.echo("  versions:")
         for entry in iface_data["versions"]:
             marker = "*" if entry["is_current"] else " "
-            click.echo(f"  {marker} {entry['version']}  {entry['digest']}")
+            note = "  (development, not published)" if entry["development"] else ""
+            click.echo(f"  {marker} {entry['version']}  {entry['digest']}{note}")
     raise SystemExit(EXIT_OK)
 
 

@@ -1316,3 +1316,86 @@ def test_validation_caches_never_weaken_malformed_contract_rejections(
     )
     with pytest.raises(ContractError, match="fails schema validation"):
         load_contract_bundle_bytes("output", "1.0.0")
+
+
+# Development versions (gh#2908): packaged and usable between releases, never
+# published to the contract site.
+
+_DEV_DIGEST = f"sha256:{'d' * 64}"
+
+
+def test_write_forcing_published_snapshot_development_version_is_mutable(
+    tmp_path: Path,
+) -> None:
+    """Rewrite a development snapshot in place and drop it when its release is frozen."""
+    fake_repo = tmp_path / "repo"
+    art_dir = fake_repo / "src/supy/data_model/forcing/artefacts"
+    art_dir.mkdir(parents=True)
+    src_cat = (
+        PROJECT_ROOT / "src/supy/data_model/forcing/artefacts/2.1.0.json"
+    ).read_bytes()
+    for version in ("2.2.0-dev.1", "2.2.0-dev.2", "2.2.0"):
+        (art_dir / f"{version}.json").write_bytes(src_cat)
+    snap_root = fake_repo / "src/supy/data_model/contract_artefacts/forcing"
+
+    digest = write_forcing_published_snapshot("2.2.0-dev.1", fake_repo)
+    (snap_root / "2.2.0-dev.1/catalogue.schema.json").write_bytes(b"{}\n")
+    assert write_forcing_published_snapshot("2.2.0-dev.1", fake_repo) == digest
+
+    write_forcing_published_snapshot("2.2.0-dev.2", fake_repo)
+    assert sorted(p.name for p in snap_root.iterdir()) == ["2.2.0-dev.2"]
+
+    write_forcing_published_snapshot("2.2.0", fake_repo)
+    assert sorted(p.name for p in snap_root.iterdir()) == ["2.2.0"]
+
+    with pytest.raises(ContractError, match="invalid SemVer"):
+        write_forcing_published_snapshot("2.2.0-rc.1", fake_repo)
+
+
+def test_development_version_is_reported_but_never_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Show a development output version in info; publish only frozen releases."""
+    dev_version = "9.0.0-dev.1"
+    monkeypatch.setattr(
+        contracts_mod, "OUTPUT_VERSIONS", {**OUTPUT_VERSIONS, dev_version: _DEV_DIGEST}
+    )
+    monkeypatch.setattr(contracts_mod, "CURRENT_OUTPUT_VERSION", dev_version)
+
+    assert contracts_mod.is_development_contract_version(dev_version)
+    assert not contracts_mod.is_development_contract_version(CURRENT_OUTPUT_VERSION)
+    assert contracts_mod.get_current_contract_version("output") == dev_version
+    assert contracts_mod.get_published_contract_version("output") == (
+        CURRENT_OUTPUT_VERSION
+    )
+    assert dev_version not in contracts_mod.get_released_contract_versions("output")
+
+    info = contracts_mod.get_contract_info("output")["interfaces"]["output"]
+    assert info["current_version"] == dev_version
+    assert info["published_version"] == CURRENT_OUTPUT_VERSION
+    dev_entry = info["versions"][-1]
+    assert dev_entry["version"] == dev_version
+    assert dev_entry["development"] is True
+    assert dev_entry["is_current"] is True
+    assert dev_entry["urls"] == {}
+    assert all(not entry["development"] for entry in info["versions"][:-1])
+
+    root = tmp_path / "contracts"
+    publish_contracts_site(root, base_url="https://suews.io", validate=True)
+    output_index = json.loads((root / "output/index.json").read_text(encoding="ascii"))
+    assert output_index["current_version"] == CURRENT_OUTPUT_VERSION
+    assert [entry["version"] for entry in output_index["versions"]] == list(
+        OUTPUT_VERSIONS
+    )
+    assert not (root / "output" / dev_version).exists()
+    assert (root / "output/latest/manifest.json").read_bytes() == (
+        root / "output" / CURRENT_OUTPUT_VERSION / "manifest.json"
+    ).read_bytes()
+    validate_published_contracts(root, base_url="https://suews.io")
+
+    result = CliRunner().invoke(cli, ["contracts", "info", "output"])
+    assert result.exit_code == 0, result.output
+    assert f"latest published release: {CURRENT_OUTPUT_VERSION}" in result.output
+    assert f"{dev_version}  {_DEV_DIGEST}  (development, not published)" in (
+        result.output
+    )

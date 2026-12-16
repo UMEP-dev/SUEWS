@@ -84,6 +84,44 @@ stable ``MAJOR.MINOR.PATCH`` semantic versions independently:
 - ``MINOR`` for backwards-compatible additions;
 - ``PATCH`` for non-breaking corrections.
 
+Development versions
+--------------------
+
+A SuPy release ships at most one new version of each contract. Between
+releases a contract change does not freeze a new version. It sets the current
+version to a development version of the release it is heading for,
+``MAJOR.MINOR.PATCH-dev.N`` (for example ``4.1.0-dev.1``), in the same way
+that the YAML schema carries ``.devN`` labels between releases:
+
+- the first change after a release starts the cycle at ``-dev.1`` and names
+  the next version from the size of that change;
+- every later change in the cycle raises the counter (``-dev.2``,
+  ``-dev.3``, ...), and raises the target when the change is larger than any
+  before it (a breaking change in a ``4.1.0`` cycle moves it to
+  ``5.0.0-dev.N``), so the target is always the largest change of the cycle;
+- the release PR replaces the development version with its target, which
+  becomes the frozen, append-only entry for that release.
+
+The development version is the last history entry and the only mutable one.
+Its digest pins the committed development artefacts like any other entry, so
+the artefact freshness checks apply to it unchanged.
+
+A development version is packaged and usable but never published.
+``suews contracts show`` and ``suews contracts export`` serve it by default,
+and written output records it as ``output_contract_version``.
+``suews contracts info`` marks it as a development version with no URLs, and
+names the last frozen release as the latest published one. The contract site
+under ``https://suews.io/contracts/`` holds only frozen releases, and its
+``latest`` aliases mirror the last frozen release. A reader treats a
+development version like any other version label: parts of a streamed
+dataset written under different versions, development or not, are refused as
+a mixed dataset, which the per-change counter makes reliable.
+
+The versions frozen before development versions existed (forcing ``1.0.0`` to
+``2.1.0``, output ``1.0.0`` to ``4.0.1``) were each frozen by the pull request
+that changed the contract, and none of them shipped in a formal SuPy release.
+They remain frozen and immutable.
+
 Version histories
 -----------------
 
@@ -94,10 +132,12 @@ For output, it identifies the exact canonical ``manifest.json`` bytes; that
 manifest records the digests of ``catalogue.json`` and
 ``catalogue.schema.json``.
 
-The histories are append-only. A contributor may append a newer version and
-digest, but must not edit, reorder, or remove an existing entry. The current
-version pointer must name the last entry, and the pointer and history must move
-together.
+The frozen histories are append-only. A contributor may append a newer
+version and digest, but must not edit, reorder, or remove a frozen entry. The
+one exception is the development version at the end of the history, which
+each later change replaces and the release replaces with its frozen target.
+The current version pointer must name the last entry, and the pointer and
+history must move together.
 
 Output time and temperature metadata
 ------------------------------------
@@ -137,10 +177,15 @@ The ``data-interface-version-audit`` workflow runs
 ``scripts/lint/check_data_interface_version_history.py`` against the pull
 request's merge base. It checks that:
 
-- versions use stable SemVer and increase monotonically;
+- frozen versions use stable SemVer and increase monotonically;
+- at most one development version ``MAJOR.MINOR.PATCH-dev.N`` exists, as the
+  last entry, targeting a version above the last frozen one;
 - the first public version is ``1.0.0``;
 - digests have the expected SHA-256 form;
-- existing history remains unchanged;
+- frozen history remains unchanged;
+- a development version that changes content raises its counter, its counter
+  never falls and its target never falls;
+- freezing a development version appends exactly its target;
 - the current pointer and history are updated together.
 
 The audit does not decide whether a change requires a major, minor, or patch
@@ -153,10 +198,17 @@ comparison with its immutable release.
 Contributor workflow
 --------------------
 
+For a forcing change between releases, use the development version
+``<next>-dev.<N>`` (see "Development versions") as ``<version>`` in the steps
+below; the writers replace the previous development artefacts, so replace its
+entries in ``FORCING_VERSIONS`` and ``FORCING_PUBLISHED_MANIFEST_DIGESTS``
+instead of appending. The release PR repeats the steps with the plain target
+version.
+
 For a new forcing release:
 
 1. Choose the SemVer change from the forcing compatibility policy.
-2. Generate the immutable artefact and note the printed digest:
+2. Generate the artefact and note the printed digest:
 
    .. code-block:: bash
 
@@ -180,11 +232,16 @@ For a new forcing release:
       python docs/generate_forcing_variable_rst.py --check
       python scripts/lint/check_data_interface_version_history.py --base origin/master
 
+For an output change between releases, use the development version
+``<next>-dev.<N>`` as ``<version>`` in the same way, replacing the previous
+development entry in ``OUTPUT_VERSIONS``. The release PR repeats the steps
+with the plain target version.
+
 For a new output release:
 
 1. Choose the SemVer change from the output compatibility policy. This remains
    a maintainer decision; the audit does not infer compatibility.
-2. Generate a new immutable bundle and note the printed manifest digest:
+2. Generate the bundle and note the printed manifest digest:
 
    .. code-block:: bash
 
@@ -199,7 +256,7 @@ For a new output release:
       python scripts/lint/check_output_contract_artefacts.py
       python scripts/lint/check_data_interface_version_history.py --base origin/master
 
-The writers refuse to replace different bytes in an existing release. Never
+The writers refuse to replace different bytes in a frozen release. Never
 edit or regenerate a released artefact in place. After updating the version
 registry and running the audits above, verify the static contract publication
 layout locally:

@@ -52,6 +52,7 @@
 use rayon::prelude::*;
 use serde_yaml::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use suews_bridge::option_codes::StebbsMethod;
 use suews_bridge::{
     anthro_emis_prm_field_names, anthroemis_state_field_names, anthroemis_state_to_map,
     atm_state_field_names, atm_state_to_map, building_archetype_prm_field_names,
@@ -1500,7 +1501,7 @@ fn run_jacobian_sweep(orig_root: &Value, expected_opts: Option<ExpectedOptions>)
     let leaves_tested = leaves.len();
     let wrapped_array_leaves_tested = leaves.iter().filter(|l| l.in_wrapped_array).count();
     let profile_leaves_tested = leaves.iter().filter(|l| l.in_long_profile).count();
-    let stebbs_active = base_rc.config.stebbs_method != 0;
+    let stebbs_active = base_rc.config.stebbs_method != StebbsMethod::None.as_i32();
     let (_, inactive_stebbs_keys) = build_expected_receivers(
         base_rc.nlayer as usize,
         base_rc.ndepth as usize,

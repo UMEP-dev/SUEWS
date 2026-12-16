@@ -1122,7 +1122,6 @@ def test_unified_pipelines_report_ledger_ranked_clashes(tmp_path: Path) -> None:
     assert "net_radiation" in updated_cli["model"]["physics"]
 
 
-@pytest.mark.medium
 def test_clash_suppresses_science_fixes(tmp_path: Path) -> None:
     """Science-fix publication retains raw values when a spelling clash exists."""
     base = _load_sample()

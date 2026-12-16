@@ -1546,18 +1546,15 @@ def site_gridid_map(data: Any) -> dict[int, Any]:
     return mapping
 
 
-def format_pydantic_loc(
-    loc_tuple: Sequence[Any],
-    gridid_map: Mapping[int, Any] | None = None,
-) -> str:
-    """Convert a Pydantic error location tuple to a GRIDID-labelled dotted path.
+def format_pydantic_loc(loc_tuple: Sequence[Any]) -> str:
+    """Convert a Pydantic error location tuple to a public finding path.
 
-    Example: ``("sites", 0, "properties", "lat")`` with ``{0: 123}`` becomes
-    ``"sites.123.properties.lat"``.
+    A site is named by its position in ``sites``, never by its gridid
+    (gh#2871). Example: ``("sites", 0, "properties", "lat")`` becomes
+    ``"sites[0].properties.lat"``.
     """
     if not loc_tuple:
         return ""
-    gridids = gridid_map or {}
     parts: list[str] = []
     idx = 0
     while idx < len(loc_tuple):
@@ -1567,8 +1564,7 @@ def format_pydantic_loc(
             and idx + 1 < len(loc_tuple)
             and isinstance(loc_tuple[idx + 1], int)
         ):
-            site_idx = loc_tuple[idx + 1]
-            parts.append(f"sites.{gridids.get(site_idx, site_idx)}")
+            parts.append(f"sites[{loc_tuple[idx + 1]}]")
             idx += 2
             continue
         parts.append(str(part))

@@ -247,6 +247,7 @@ def validate_rslmethod_dependency(rslmethod, stabilitymethod):
             status="ERROR",
             category="MODEL_OPTIONS",
             parameter="rslmethod-stabilitymethod",
+            path="model.physics.stability",
             message="If rslmethod == 2, stabilitymethod must be 3",
             suggested_value="Set stabilitymethod to 3",
         )
@@ -256,6 +257,7 @@ def validate_rslmethod_dependency(rslmethod, stabilitymethod):
             status="ERROR",
             category="MODEL_OPTIONS",
             parameter="stabilitymethod-rslmethod",
+            path="model.physics.roughness_sublayer",
             message="If stabilitymethod == 1, rslmethod parameter is required for atmospheric stability calculations",
             suggested_value="Set rslmethod to appropriate value",
         )

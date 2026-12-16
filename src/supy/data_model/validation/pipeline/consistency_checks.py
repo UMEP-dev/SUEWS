@@ -319,7 +319,7 @@ def _collect_model_defaults(
                         raw_item, Mapping
                     ):
                         if current_path == "sites":
-                            item_path = f"sites.{gridid_map.get(idx, idx)}"
+                            item_path = f"sites[{idx}]"
                             child_site_index = idx
                         else:
                             item_path = f"{current_path}[{idx}]"
@@ -385,12 +385,11 @@ def _collect_land_cover_sum_issues(
         if sum_check.band == "pass" or sum_check.violation is None:
             continue
         site_gridid = gridid_map.get(site_idx, getattr(site, "gridiv", None))
-        site_label = site_gridid if site_gridid is not None else site_idx
         param = sum_check.violation.parameter
         if param.startswith("land_cover."):
-            yaml_path = f"sites.{site_label}.properties.{param}"
+            yaml_path = f"sites[{site_idx}].properties.{param}"
         else:
-            yaml_path = f"sites.{site_label}.properties.land_cover.{param}"
+            yaml_path = f"sites[{site_idx}].properties.land_cover.{param}"
         severity = SEVERITY_ERROR if sum_check.band == "error" else SEVERITY_WARNING
         issues.append(
             Issue(
@@ -562,7 +561,7 @@ def validate_phase_c(
         pydantic_err_count = 0
         for err in exc.errors():
             loc_tuple = err.get("loc", ())
-            gridid_path = format_pydantic_loc(loc_tuple, gridid_map)
+            gridid_path = format_pydantic_loc(loc_tuple)
             if _written_switch_paths:
                 gridid_path = _written_switch_paths.get(gridid_path, gridid_path)
             err_type = err.get("type", "value_error")
@@ -896,31 +895,14 @@ def collect_phase_c_issues(input_yaml_file: str) -> list[Issue]:
     return [issue for issue in result.issues if issue.severity == SEVERITY_ERROR]
 
 
-def convert_pydantic_location_to_gridid_path(
-    loc_tuple, input_yaml_file, *, gridid_map: Mapping[int, Any] | None = None
-):
-    """Convert Pydantic error location tuple to user-friendly GRIDID path.
+def convert_pydantic_location_to_path(loc_tuple):
+    """Convert a Pydantic error location tuple to a public finding path.
 
-    Args:
-        loc_tuple: Tuple of location elements from Pydantic error (e.g., ('sites', 0, 'properties', 'lat'))
-        input_yaml_file: Path to original YAML file to extract GRIDID values
-        gridid_map: Optional precomputed ``{site_index: gridiv}`` map to avoid re-reading disk.
-
-    Returns:
-        str: User-friendly path with GRIDID (e.g., "sites.123.properties.lat")
+    Example: ``('sites', 0, 'properties', 'lat')`` becomes
+    ``"sites[0].properties.lat"``; the site is named by its position, not its
+    gridid (gh#2871).
     """
-    if not loc_tuple:
-        return ""
-
-    if gridid_map is None and "sites" in loc_tuple and input_yaml_file:
-        try:
-            with open(input_yaml_file, encoding="utf-8") as f:
-                yaml_data = load_user_yaml(f)
-            gridid_map = site_gridid_map(yaml_data)
-        except Exception:
-            gridid_map = {}
-
-    return format_pydantic_loc(loc_tuple, gridid_map)
+    return format_pydantic_loc(tuple(loc_tuple or ()))
 
 
 def _parse_previous_phase_report(report_content: str):
@@ -1074,9 +1056,7 @@ def generate_phase_c_report(
             error_type = error.get("type", "unknown")
             # Convert Pydantic location to GRIDID-friendly path
             error_loc = error.get("loc", [])
-            field_path = convert_pydantic_location_to_gridid_path(
-                error_loc, input_yaml_file
-            )
+            field_path = convert_pydantic_location_to_path(error_loc)
             error_msg = error.get("msg", "Unknown error")
 
             if not field_path:
@@ -1086,32 +1066,14 @@ def generate_phase_c_report(
                 if field_match:
                     field_name = field_match.group(1)
                     if field_name in ["lat", "lon", "alt"]:
-                        # Try to get GRIDID for first site as fallback
-                        try:
-                            with open(input_yaml_file, "r", encoding="utf-8") as f:
-                                yaml_data = load_user_yaml(f)
-                            if (
-                                "sites" in yaml_data
-                                and isinstance(yaml_data["sites"], list)
-                                and len(yaml_data["sites"]) > 0
-                                and isinstance(yaml_data["sites"][0], dict)
-                                and "gridiv" in yaml_data["sites"][0]
-                            ):
-                                gridiv = yaml_data["sites"][0]["gridiv"]
-                                # Handle RefValue objects
-                                if isinstance(gridiv, dict) and "value" in gridiv:
-                                    gridid = gridiv["value"]
-                                else:
-                                    gridid = gridiv
-                                field_path = f"sites.{gridid}.properties.{field_name}"
-                            else:
-                                field_path = f"sites.0.properties.{field_name}"
-                        except Exception:
-                            field_path = f"sites.0.properties.{field_name}"
+                        # The error names no site: attribute it to the first
+                        # one, by position rather than gridid (gh#2871).
+                        field_path = f"sites[0].properties.{field_name}"
                     else:
                         field_path = f"model.{field_name}"
                 else:
-                    field_path = "root_validation"
+                    # A model-level error names no field: the finding has no path.
+                    field_path = ""
                     field_name = "configuration"
             else:
                 field_name = (

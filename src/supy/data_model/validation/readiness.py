@@ -1212,8 +1212,6 @@ def _merge_runtime_phase_records(
     phases: list[PhaseReport],
     runtime_issues: list[Issue],
     runtime_records: list[RuleEvaluationRecord],
-    *,
-    gridid_to_index: Mapping[int, int] | None = None,
 ) -> list[PhaseReport]:
     """Attach runtime evaluation records and issues to Phase C."""
     from .pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
@@ -1224,9 +1222,7 @@ def _merge_runtime_phase_records(
     if any(rec.rule_id == "forcing_data" for rec in runtime_records):
         _drop_phase_a_forcing_record(phases)
 
-    deduped_runtime = filter_duplicate_runtime_issues(
-        phases, runtime_issues, gridid_to_index=gridid_to_index
-    )
+    deduped_runtime = filter_duplicate_runtime_issues(phases, runtime_issues)
     target_phase = next((p for p in phases if p.phase == "C"), None)
     if target_phase is None:
         target_phase = PhaseReport(phase="C")
@@ -1237,7 +1233,7 @@ def _merge_runtime_phase_records(
         *(list(existing) if isinstance(existing, list) else []),
         *(rec.to_dict() for rec in runtime_records),
     ]
-    merge_phase_findings(phases, gridid_to_index=gridid_to_index)
+    merge_phase_findings(phases)
     return phases
 
 
@@ -1368,20 +1364,10 @@ def assess_simulation_readiness(
         runtime_issues.extend(issues)
         runtime_records.append(rec)
 
-    gridid_to_index: dict[int, int] = {}
-    for idx, site in enumerate(getattr(config_obj, "sites", ()) or ()):
-        raw_grid = getattr(site, "gridiv", None)
-        try:
-            if raw_grid is not None:
-                gridid_to_index[int(raw_grid)] = idx
-        except (TypeError, ValueError):
-            continue
-
     phases = _merge_runtime_phase_records(
         list(report.phases),
         runtime_issues,
         runtime_records,
-        gridid_to_index=gridid_to_index or None,
     )
     return ValidationReport(
         phases=phases,

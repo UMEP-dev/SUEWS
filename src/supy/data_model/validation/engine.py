@@ -2658,9 +2658,7 @@ class ValidationEngine:
                 written_switch_paths=written_switch_paths,
             )
             phases.append(phase_c_report)
-            merge_phase_findings(
-                phases, gridid_to_index=_site_gridid_to_index(checked_data)
-            )
+            merge_phase_findings(phases)
             previous_doc = (
                 document
                 if document is not None
@@ -2727,11 +2725,8 @@ class ValidationEngine:
                 profile=mode_norm,
             )
 
-        gridid_to_index = _site_gridid_to_index(checked_data)
-        rewrite_written_paths(
-            phases, written_paths, gridid_to_index=gridid_to_index
-        )
-        merge_phase_findings(phases, gridid_to_index=gridid_to_index)
+        rewrite_written_paths(phases, written_paths)
+        merge_phase_findings(phases)
 
         return (
             ValidationReport(
@@ -2865,24 +2860,6 @@ def validate_config(
     )
 
 
-def _site_gridid_to_index(data: Any) -> dict[int, int]:
-    """Invert ``site_gridid_map(data)`` when grid IDs are unique integers."""
-    if not isinstance(data, Mapping):
-        return {}
-    idx_to_grid = phase_c.site_gridid_map(data)
-    counts: dict[int, int] = {}
-    for gridid in idx_to_grid.values():
-        if isinstance(gridid, int) and not isinstance(gridid, bool):
-            counts[gridid] = counts.get(gridid, 0) + 1
-    return {
-        gridid: idx
-        for idx, gridid in idx_to_grid.items()
-        if isinstance(gridid, int)
-        and not isinstance(gridid, bool)
-        and counts.get(gridid) == 1
-    }
-
-
 def _append_engine_contract(
     phases: list[Any],
     working_data: Any,
@@ -2903,12 +2880,11 @@ def _append_engine_contract(
     """
     if run_alongside:
         reported = [issue for phase in phases for issue in phase.issues]
-        gridid_to_index = _site_gridid_to_index(working_data)
         ec_issues, ec_records = engine_contract_alongside_errors_with_records(
             working_data,
             source_path=source_path,
             reported_keys={
-                finding_identity_key(issue, gridid_to_index=gridid_to_index)
+                finding_identity_key(issue)
                 for issue in reported
                 if issue.severity == SEVERITY_ERROR and issue.rule_id
             },

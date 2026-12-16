@@ -53,6 +53,53 @@ VALID_SEVERITIES = frozenset({
 VALID_PHASES = frozenset({"A", "B", "C"})
 
 
+_SITE_HEAD_RE = re.compile(r"^sites(?:\.(\d+)|\[(\d+)\])(?=$|[.\[])")
+#: Top-level keys of a configuration document; a path starting with one of
+#: them is already rooted.
+_DOCUMENT_ROOT_KEYS = frozenset(
+    {"model", "sites", "schema_version", "name", "description"}
+)
+#: Keys that sit directly on a site rather than under its ``properties``.
+_SITE_LEVEL_KEYS = frozenset({"properties", "initial_states", "gridiv"})
+_LAND_COVER_SURFACES = frozenset(
+    {"paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"}
+)
+
+
+def public_yaml_path(
+    yaml_path: str | None, *, site_index: int | None = None
+) -> str | None:
+    """Return *yaml_path* in the one public form (gh#2871).
+
+    The public form is a full path from the document root, with list indices
+    in brackets: ``sites[0].properties.land_cover.paved.sfr``. A site is
+    always named by its position in ``sites``, never by its gridid. Paths
+    that rules write relative to a site (``lat``, ``paved.sfr``,
+    ``initial_states.paved``) are rooted at ``sites[<site_index>]`` when the
+    finding names its site. An empty path becomes ``None``: the finding is
+    about the document, not one field. Other list indices keep the form the
+    producer gave them.
+    """
+    raw = (yaml_path or "").strip()
+    if not raw:
+        return None
+    head = _SITE_HEAD_RE.match(raw)
+    if head is not None:
+        written = int(head.group(1) or head.group(2))
+        index = site_index if site_index is not None else written
+        return f"sites[{index}]{raw[head.end():]}"
+    first = re.split(r"[.\[]", raw, maxsplit=1)[0]
+    if site_index is None or first in _DOCUMENT_ROOT_KEYS:
+        return raw
+    if first in _SITE_LEVEL_KEYS:
+        prefix = f"sites[{site_index}]."
+    elif first in _LAND_COVER_SURFACES:
+        prefix = f"sites[{site_index}].properties.land_cover."
+    else:
+        prefix = f"sites[{site_index}].properties."
+    return prefix + raw
+
+
 @dataclass
 class Issue:
     """One discrete validator finding.
@@ -99,6 +146,7 @@ class Issue:
                 raise ValueError(
                     f"Invalid verdict {self.verdict!r}; expected one of {sorted(valid_verdicts)}"
                 )
+        self.yaml_path = public_yaml_path(self.yaml_path, site_index=self.site_index)
         if isinstance(self.rule_id, str) and self.rule_id.strip():
             rid = self.rule_id.strip()
             self.rule_id = rid
@@ -524,7 +572,6 @@ def _normalise_identity_path(
     yaml_path: str | None,
     *,
     site_index: int | None = None,
-    gridid_to_index: Mapping[int, int] | None = None,
 ) -> str:
     """Return a canonical dotted path for ``(rule_id, path)`` deduplication."""
     raw = (yaml_path or "").strip()
@@ -537,10 +584,6 @@ def _normalise_identity_path(
     if parts[0] == "sites" and len(parts) >= 2:
         if site_index is not None:
             parts[1] = str(site_index)
-        elif gridid_to_index and parts[1].isdecimal():
-            mapped = gridid_to_index.get(int(parts[1]))
-            if mapped is not None:
-                parts[1] = str(mapped)
         return ".".join(parts)
     if site_index is not None and parts[0] not in {"model", "schema_version", "sites"}:
         if parts[0] in {"properties", "initial_states"}:
@@ -562,8 +605,6 @@ _IDENTITY_RULE_ALIASES: Mapping[str, str] = {
 
 def finding_identity_key(
     issue: Issue,
-    *,
-    gridid_to_index: Mapping[int, int] | None = None,
 ) -> tuple[str, str]:
     """Return the ``(rule_id, normalised_path)`` deduplication key for *issue*."""
     rule_id = (issue.rule_id or "").strip()
@@ -571,7 +612,6 @@ def finding_identity_key(
     path = _normalise_identity_path(
         issue.yaml_path,
         site_index=issue.site_index,
-        gridid_to_index=gridid_to_index,
     )
     return (rule_id, path)
 
@@ -592,7 +632,6 @@ def _rewrite_one_path(
     written_paths: Mapping[str, str],
     *,
     site_index: int | None = None,
-    gridid_to_index: Mapping[int, int] | None = None,
 ) -> str:
     """Map *yaml_path* to the authored public-alias spelling when recorded."""
     if not yaml_path or not written_paths:
@@ -631,39 +670,21 @@ def _rewrite_one_path(
             return rewritten_full[len(rel_prefix):]
         return authored + suffix
 
-    gridid_token: str | None = None
-    index_bracket: str | None = None
     candidate = dotted
-    if dotted.startswith("sites."):
+    if site_index is not None and dotted.startswith("sites."):
         segs = dotted.split(".")
         if len(segs) >= 2 and segs[1].isdecimal():
-            raw_id = int(segs[1])
-            mapped = (
-                site_index
-                if site_index is not None
-                else (gridid_to_index.get(raw_id) if gridid_to_index else None)
-            )
-            if mapped is not None and str(mapped) != segs[1]:
-                gridid_token = segs[1]
-                index_bracket = f"sites[{mapped}]"
-                candidate = ".".join(["sites", str(mapped), *segs[2:]])
+            candidate = ".".join(["sites", str(site_index), *segs[2:]])
 
     hit = _match_written_prefix(candidate, norm_entries)
     if hit is None:
         return yaml_path
-    rewritten = hit[0] + hit[1]
-    if gridid_token is not None and index_bracket is not None and rewritten.startswith(
-        index_bracket
-    ):
-        return f"sites[{gridid_token}]" + rewritten[len(index_bracket):]
-    return rewritten
+    return hit[0] + hit[1]
 
 
 def rewrite_written_paths(
     phases: Sequence[PhaseReport],
     written_paths: Mapping[str, str],
-    *,
-    gridid_to_index: Mapping[int, int] | None = None,
 ) -> None:
     """Rewrite finding paths in *phases* to the user's authored public aliases."""
     if not written_paths:
@@ -676,10 +697,11 @@ def rewrite_written_paths(
                 issue.yaml_path,
                 written_paths,
                 site_index=issue.site_index,
-                gridid_to_index=gridid_to_index,
             )
             if rewritten != issue.yaml_path:
-                issue.yaml_path = rewritten
+                issue.yaml_path = public_yaml_path(
+                    rewritten, site_index=issue.site_index
+                )
 
 
 def _promote_duplicate_targets(targets: Sequence[Issue], incoming: Issue) -> bool:
@@ -732,8 +754,6 @@ def _hashable_token(value: Any) -> Any:
 
 def merge_phase_findings(
     phases: Sequence[PhaseReport],
-    *,
-    gridid_to_index: Mapping[int, int] | None = None,
 ) -> None:
     """Merge duplicate findings across *phases* by ``(rule_id, path)``.
 
@@ -752,7 +772,7 @@ def merge_phase_findings(
 
         for issue in phase_rep.issues:
             orig_rule_id = (issue.rule_id or "").strip()
-            key = finding_identity_key(issue, gridid_to_index=gridid_to_index)
+            key = finding_identity_key(issue)
             rule_id = key[0]
             if not rule_id:
                 kept.append(issue)
@@ -761,7 +781,6 @@ def merge_phase_findings(
             raw_path = _normalise_identity_path(
                 issue.yaml_path,
                 site_index=issue.site_index,
-                gridid_to_index=gridid_to_index,
             )
             exact_key = (
                 rule_id,
@@ -823,8 +842,6 @@ def merge_phase_findings(
 def filter_duplicate_runtime_issues(
     phases: Sequence[PhaseReport],
     runtime_issues: Sequence[Issue],
-    *,
-    gridid_to_index: Mapping[int, int] | None = None,
 ) -> list[Issue]:
     """Drop *runtime_issues* already reported in *phases* by ``(rule_id, path)``.
 
@@ -835,7 +852,7 @@ def filter_duplicate_runtime_issues(
     existing_by_key: dict[tuple[str, str], tuple[int, list[Issue]]] = {}
     for phase_idx, phase_rep in enumerate(phases):
         for issue in phase_rep.issues:
-            key = finding_identity_key(issue, gridid_to_index=gridid_to_index)
+            key = finding_identity_key(issue)
             if not key[0]:
                 continue
             entry = existing_by_key.get(key)
@@ -848,7 +865,7 @@ def filter_duplicate_runtime_issues(
     seen_runtime: set[tuple[str, str, int | None, Any, str]] = set()
     promoted_rules: dict[int, set[str]] = {}
     for issue in runtime_issues:
-        key = finding_identity_key(issue, gridid_to_index=gridid_to_index)
+        key = finding_identity_key(issue)
         rule_id = key[0]
         if not rule_id:
             kept.append(issue)
@@ -856,7 +873,6 @@ def filter_duplicate_runtime_issues(
         raw_path = _normalise_identity_path(
             issue.yaml_path,
             site_index=issue.site_index,
-            gridid_to_index=gridid_to_index,
         )
         exact_key = (
             rule_id,

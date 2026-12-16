@@ -2864,10 +2864,16 @@ class SUEWSConfig(DataModelBase):
                         {field_name: self._unwrap_ref_for_strict_validation(raw)}
                     )
                 except (ValidationError, ValueError) as exc:
+                    from ..validation.pipeline.consistency_checks import (  # ruff: ignore[import-outside-top-level]
+                        validation_error_code,
+                    )
+
                     findings.append(
                         RuleFinding(
                             rule_id="physics_scheme_fields_present",
-                            code="value.invalid",
+                            code=validation_error_code(
+                                exc, f"model.physics.{field_name}"
+                            ),
                             message=f"model.physics.{field_name}: {exc}",
                             path=f"model.physics.{field_name}",
                         )
@@ -2942,10 +2948,16 @@ class SUEWSConfig(DataModelBase):
                 try:
                     validated_sp = SPARTACUSParams.model_validate(sp_payload)
                 except (ValidationError, ValueError) as exc:
+                    from ..validation.pipeline.consistency_checks import (  # ruff: ignore[import-outside-top-level]
+                        validation_error_code,
+                    )
+
                     findings.append(
                         RuleFinding(
                             rule_id="spartacus_inputs_present",
-                            code="value.invalid",
+                            code=validation_error_code(
+                                exc, f"sites[{i}].properties.spartacus", nested=True
+                            ),
                             message=f"{site_name}: properties.spartacus: {exc}",
                             path=f"sites[{i}].properties.spartacus",
                             site_index=i,

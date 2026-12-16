@@ -1690,7 +1690,10 @@ class RulesRegistry:
                     category="STRUCTURE",
                     parameter=param,
                     site_index=site_idx,
-                    code="document.sites_invalid",
+                    # Each refusal is a value of the wrong type (``sites`` not
+                    # a list or mapping, an entry not a mapping), named as the
+                    # model check names it (gh#2870).
+                    code="value.wrong_type",
                     message=message,
                     suggested_value=(
                         "Provide a mapping of site properties for each entry in 'sites'."

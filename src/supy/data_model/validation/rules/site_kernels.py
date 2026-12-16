@@ -287,6 +287,45 @@ def scalar_value_code(value: Any, path: str, *, integer: bool = False) -> str:
     return "value.out_of_range"
 
 
+def switch_value_code(value: Any, path: str) -> str:
+    """Name the problem with a value an option selector refused (gh#2870).
+
+    Shared by the scheme resolution of the document check and the model
+    check, so one written value gets one code on every route, whichever
+    branch of the selector's type refused it. A number or a name that selects
+    nothing is ``scheme.unknown_name`` under ``model.physics`` and
+    ``value.not_allowed`` elsewhere; a value that cannot name an option at
+    all (a list, a boolean, a fractional number) is ``value.wrong_type``. A
+    null or non-finite value is named as :func:`scalar_value_code` names it.
+    """
+    value = _wrapped_value(value)
+    if value is None:
+        return absent_field_code(path)
+    if _is_non_finite_value(value):
+        return "value.not_finite"
+    if isinstance(value, (list, tuple)) or type(value).__name__ in {"bool", "bool_"}:
+        return "value.wrong_type"
+    if isinstance(value, Real) and exact_int(value) is None:
+        return "value.wrong_type"
+    if str(path).startswith("model.physics"):
+        return "scheme.unknown_name"
+    return "value.not_allowed"
+
+
+def boolean_value_code(value: Any, path: str) -> str:
+    """Name the problem with a value a boolean switch refused (gh#2870).
+
+    A null is named by its read condition and a non-finite number is
+    ``value.not_finite``, as the model check names them; anything else a
+    boolean switch refuses is ``value.wrong_type``.
+    """
+    if value is None:
+        return absent_field_code(path)
+    if _is_non_finite_value(value):
+        return "value.not_finite"
+    return "value.wrong_type"
+
+
 def site_scheme_scalar_code(name: str, value: Any) -> str:
     """Name the problem :func:`check_site_scheme_scalars` found with *name*."""
     rules = dict(SITE_SCHEME_SCALAR_RULES)

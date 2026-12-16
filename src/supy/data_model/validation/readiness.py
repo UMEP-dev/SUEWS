@@ -674,13 +674,16 @@ def _plain_error_code(exc: BaseException) -> str:
     """Name the problem of an engine-contract refusal that carries no finding.
 
     A null on a field that takes none names its field and is named by the
-    field's read condition (gh#2870); any other refusal is ``value.invalid``.
+    field's read condition (gh#2870); a refusal that names its problem
+    (``WrongTypeError``) keeps it; any other refusal is ``value.invalid``.
     """
-    from ..core.field_errors import NullValueError  # ruff: ignore[import-outside-top-level]
+    from ..core.field_errors import NullValueError, WrongTypeError  # ruff: ignore[import-outside-top-level]
     from .read_conditions import absent_field_code  # ruff: ignore[import-outside-top-level]
 
     if isinstance(exc, NullValueError):
         return absent_field_code(exc.path, unresolved=FIELD_MISSING)
+    if isinstance(exc, WrongTypeError):
+        return exc.code
     return "value.invalid"
 
 

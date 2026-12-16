@@ -572,3 +572,61 @@ def test_refused_site_scalars_have_one_code_on_every_route() -> None:
 
         assert _codes_for(report, path) == {expected}, path
         assert {"B", "C"} <= routes, (path, routes)
+
+
+def test_boolean_land_cover_fraction_is_wrong_type_on_every_route() -> None:
+    """The model validator's refusal of a boolean ``sfr`` names its type."""
+    path = "sites[0].properties.land_cover.paved.sfr"
+    doc = _sample()
+    _land_cover(doc)["paved"]["sfr"]["value"] = True
+
+    report = validate_config(doc, forcing="off", mode="dev")
+
+    assert _codes_at(report, path, "B") == {"value.wrong_type"}
+    assert _codes_at(report, path, "C") == {"value.wrong_type"}
+
+
+def test_malformed_sites_are_wrong_type_on_every_route() -> None:
+    """``sites`` that is not a list, or holds a non-mapping, is ``value.wrong_type``."""
+    for sites, path in (("x", "sites"), ([3], "sites[0]")):
+        doc = _sample()
+        doc["sites"] = sites
+
+        report = validate_config(doc, forcing="off", mode="dev")
+        rules = {issue.rule_id for issue in report.issues if issue.yaml_path == path}
+
+        assert _codes_for(report, path) == {"value.wrong_type"}, sites
+        assert {"site_structure", "pydantic_model"} <= rules, rules
+
+
+def test_refused_physics_switch_has_one_code_per_value() -> None:
+    """Each branch of a switch's type that refuses one value names it alike.
+
+    A number that selects no scheme is ``scheme.unknown_name``; a list or a
+    fractional number cannot name a scheme and is ``value.wrong_type``. The
+    model check still reports each refusing branch, as before gh#2870.
+    """
+    physics = "model.physics"
+    cases = (
+        ("net_radiation", 999, "scheme.unknown_name"),
+        ("net_radiation", {"value": 999}, "scheme.unknown_name"),
+        ("net_radiation", [1], "value.wrong_type"),
+        ("net_radiation", {"value": [1]}, "value.wrong_type"),
+        ("stability", 1.5, "value.wrong_type"),
+        ("stability", {"value": 1.5}, "value.wrong_type"),
+    )
+    for key, value, expected in cases:
+        doc = _sample()
+        doc["model"]["physics"][key] = value
+        path = f"{physics}.{key}"
+
+        report = validate_config(doc, forcing="off", mode="dev")
+        model_check = [
+            issue
+            for issue in report.issues
+            if issue.phase == "C"
+            and issue.yaml_path in {path, f"{path}.value"}
+        ]
+
+        assert _codes_for(report, path) == {expected}, (key, value)
+        assert len(model_check) == 2, (key, value, model_check)

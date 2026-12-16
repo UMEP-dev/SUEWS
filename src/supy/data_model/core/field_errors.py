@@ -88,6 +88,18 @@ class NullValueError(ValueError):
         self.path = path
 
 
+class WrongTypeError(ValueError):
+    """A field's own check refused a value of a type the field does not take.
+
+    Raised in place of a plain ``ValueError`` (for example a boolean written
+    into a numeric field), so the model check names the problem
+    ``value.wrong_type`` (gh#2870) while callers that catch ``ValueError``
+    and the message they see are unchanged.
+    """
+
+    code: str = "value.wrong_type"
+
+
 class ProfileKeyError(ValueError):
     """Invalid or colliding step key in a temporal profile mapping.
 

@@ -720,7 +720,7 @@ def _validate_suews_config_before_dump(
                         )
                     )
             else:
-                from ..core.field_errors import NullValueError  # ruff: ignore[import-outside-top-level]
+                from ..core.field_errors import NullValueError, WrongTypeError  # ruff: ignore[import-outside-top-level]
                 from .read_conditions import absent_field_code  # ruff: ignore[import-outside-top-level]
 
                 msg = str(exc).strip() or f"{type(exc).__name__}: invalid configuration state"
@@ -731,6 +731,8 @@ def _validate_suews_config_before_dump(
                         code=(
                             absent_field_code(exc.path, unresolved=FIELD_MISSING)
                             if isinstance(exc, NullValueError)
+                            else exc.code
+                            if isinstance(exc, WrongTypeError)
                             else suffix_codes[code_suffix]
                         ),
                         message=msg,

@@ -381,16 +381,19 @@ def reject_bool_input(value, field_name: str):
 
     Raises
     ------
-    ValueError
-        If the value, or any element of a list value, is a boolean.
+    WrongTypeError
+        If the value, or any element of a list value, is a boolean (a
+        ``ValueError`` that names the problem ``value.wrong_type``).
     """
+    from .field_errors import WrongTypeError  # ruff: ignore[import-outside-top-level]
+
     inner = value.value if isinstance(value, RefValue) else value
     if isinstance(inner, dict) and "value" in inner:
         inner = inner["value"]
     items = inner if isinstance(inner, (list, tuple)) else [inner]
     for item in items:
         if isinstance(item, (bool, np.bool_)):
-            raise ValueError(
+            raise WrongTypeError(
                 f"{field_name} must be numeric; boolean {item!r} is not accepted"
             )
     return value

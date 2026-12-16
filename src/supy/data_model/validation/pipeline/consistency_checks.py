@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 import logging
 import math
@@ -39,6 +39,7 @@ from ..rules.hard_invariants import (
     critical_physics_null_message,
     find_critical_physics_nulls,
 )
+from ..rules.site_kernels import switch_value_code
 from ..rules.typed_view import classify_entry, read_selector, selector_tree_valid
 from .document import (
     format_pydantic_loc,
@@ -160,6 +161,31 @@ _PYDANTIC_RANGE_TYPES = frozenset({
 
 _NO_INPUT = object()
 
+#: Error types pydantic raises for a value outside a selector's options.
+_SELECTOR_ERROR_TYPES = frozenset({"enum", "literal_error"})
+
+
+def selector_error_paths(errors: Sequence[tuple[Any, str]]) -> set[str]:
+    """Return the paths of option selectors refused by an enum or literal error.
+
+    *errors* pairs each pydantic error type with its formatted path. A
+    selector written bare is refused by every branch of its union type (the
+    options, and the ``{value: ...}`` wrapper); every error at such a path
+    reports the same written value, so it gets the code the selector's own
+    error gets (gh#2870).
+    """
+    return {
+        _selector_key(path)
+        for kind, path in errors
+        if str(kind) in _SELECTOR_ERROR_TYPES and path
+    }
+
+
+def _selector_key(path: str | None) -> str:
+    """Name the selector *path* belongs to, dropping a trailing ``value`` key."""
+    path = str(path or "")
+    return path[: -len(".value")] if path.endswith(".value") else path
+
 
 def pydantic_problem_code(
     err_type: Any, yaml_path: str | None, value: Any = _NO_INPUT
@@ -169,9 +195,9 @@ def pydantic_problem_code(
     The input *value* decides first (gh#2870): a null is named by the field's
     read condition (:func:`~..read_conditions.absent_field_code`), as a
     missing field is, and a non-finite float is ``value.not_finite``, whatever
-    the error type. Otherwise the error type decides: an enum or literal value
-    under ``model.physics`` names no scheme, and anywhere else it is a value
-    outside the allowed set.
+    the error type. Otherwise the error type decides; an enum or literal
+    error is named by :func:`~..rules.site_kernels.switch_value_code` (a
+    value that selects nothing, or one that cannot name an option at all).
     """
     kind = str(err_type)
     if (
@@ -192,12 +218,44 @@ def pydantic_problem_code(
         return "value.not_finite"
     if kind in _PYDANTIC_RANGE_TYPES:
         return "value.out_of_range"
-    if kind in {"enum", "literal_error"}:
-        physics = str(yaml_path or "").startswith("model.physics")
-        return "scheme.unknown_name" if physics else "value.not_allowed"
+    if kind in _SELECTOR_ERROR_TYPES:
+        return switch_value_code(value, yaml_path or "")
     if kind.endswith(("_type", "_parsing")) or kind == "int_from_float":
         return "value.wrong_type"
     return "value.invalid"
+
+
+def validation_error_code(
+    exc: BaseException, path: str, *, value: Any = _NO_INPUT, nested: bool = False
+) -> str:
+    """Name the problem of a model check that refused one written value (gh#2870).
+
+    A ``ValidationError`` is named as the model check names its errors
+    (:func:`pydantic_problem_code`), from its first error, or from a selector's
+    enum or literal error when there is one, so a value refused by several
+    branches of its type gets one code. *path* names the field, or with
+    *nested* the block whose field the first error's location names; *value*
+    overrides the error's own input. A ``WrongTypeError`` keeps its code; any
+    other refusal is ``value.invalid``.
+    """
+    from ...core.field_errors import WrongTypeError  # ruff: ignore[import-outside-top-level]
+
+    if isinstance(exc, WrongTypeError):
+        return exc.code
+    errors = exc.errors() if isinstance(exc, ValidationError) else []
+    if not errors:
+        return "value.invalid"
+    selector = next(
+        (err for err in errors if err["type"] in _SELECTOR_ERROR_TYPES), None
+    )
+    first = selector or errors[0]
+    if nested and first.get("loc"):
+        path = f"{path}.{first['loc'][0]}"
+    return pydantic_problem_code(
+        first["type"],
+        path,
+        first.get("input", _NO_INPUT) if value is _NO_INPUT else value,
+    )
 
 
 def pydantic_envelope_error(err_type: Any) -> str:
@@ -631,15 +689,22 @@ def validate_phase_c(
 
         has_extra_forbidden = False
         pydantic_err_count = 0
+        located = []
         for err in exc.errors():
-            loc_tuple = err.get("loc", ())
             gridid_path = format_pydantic_loc(
-                loc_tuple,
+                err.get("loc", ()),
                 prepared if prepared is not None else model_input,
                 error_type=err.get("type"),
             )
             if _written_switch_paths:
                 gridid_path = _written_switch_paths.get(gridid_path, gridid_path)
+            located.append((err, gridid_path))
+        selector_paths = selector_error_paths(
+            [(err.get("type", "value_error"), path) for err, path in located]
+        )
+        for err, formatted_path in located:
+            gridid_path = formatted_path
+            loc_tuple = err.get("loc", ())
             err_type = err.get("type", "value_error")
             envelope_error = pydantic_envelope_error(err_type)
             message = err.get("msg", str(err))
@@ -710,13 +775,18 @@ def validate_phase_c(
             from ...core.field_errors import (  # ruff: ignore[import-outside-top-level]
                 ProfileKeyError,
                 ProfileSlotValueError,
+                WrongTypeError,
             )
 
             inferred_rule_id = "pydantic_model"
             problem_code = pydantic_problem_code(
-                err_type, gridid_path, err.get("input", _NO_INPUT)
+                "enum" if _selector_key(gridid_path) in selector_paths else err_type,
+                gridid_path,
+                err.get("input", _NO_INPUT),
             )
-            if isinstance(cause, (ProfileKeyError, ProfileSlotValueError)):
+            if isinstance(cause, WrongTypeError):
+                problem_code = cause.code
+            elif isinstance(cause, (ProfileKeyError, ProfileSlotValueError)):
                 inferred_rule_id = cause.rule_id or inferred_rule_id
                 problem_code = (
                     cause.code

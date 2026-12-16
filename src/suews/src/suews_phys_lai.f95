@@ -1,6 +1,7 @@
 MODULE module_phys_lai
    USE, INTRINSIC :: ieee_arithmetic, ONLY: ieee_is_finite
    USE module_ctrl_const_allocate, ONLY: nvegsurf
+   USE module_ctrl_const_options, ONLY: LAI_OBSERVED
    USE module_ctrl_error_state, ONLY: set_supy_error, supy_error_flag
 
    IMPLICIT NONE
@@ -74,7 +75,7 @@ CONTAINS
       ! Where observed LAI is supplied, validate and assign it without reading
       ! inactive GDD/SDD phenology parameters (base_t_gdd, base_t_sdd,
       ! gdd_base, sdd_base, lai_min, lai_max, lai_power) (#2363).
-      IF (lai_calc_yes == 0) THEN
+      IF (lai_calc_yes == LAI_OBSERVED) THEN
          CALL observed_lai( &
             lai_obs=lai_obs, &
             lai_id_next=lai_id_next, &
@@ -154,7 +155,7 @@ CONTAINS
             sdd_id=sdd_id(iv) &
          )
 
-         IF (lai_calc_yes /= 0) THEN
+         IF (lai_calc_yes /= LAI_OBSERVED) THEN
             ! For absent surfaces (sfr == 0), skip only the specific singular
             ! zero-base negative-exponent case if the active season/threshold
             ! would actually fire, preserving valid zero-LAI growth when the

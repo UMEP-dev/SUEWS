@@ -5,7 +5,8 @@ MODULE module_phys_waterdist
                             PavSurf, BldgSurf, &
                             ConifSurf, DecidSurf, GrassSurf, &
                             BSoilSurf, WaterSurf, ExcessSurf
-   USE module_ctrl_const_options, ONLY: SHM_EHC
+   USE module_ctrl_const_options, ONLY: SHM_EHC, SMD_MODELLED, SNOW_DISABLED, &
+                                        WATER_USE_MODELLED, WATER_USE_OBSERVED
    USE module_ctrl_error_state, ONLY: supy_error_flag, set_supy_error
    USE module_ctrl_error, ONLY: ErrorHint
    USE module_ctrl_type, ONLY: SUEWS_STATE
@@ -564,7 +565,7 @@ CONTAINS
       LOGICAL :: flag
 
       flag = storage_heat_method == SHM_EHC .AND. net_radiation_method > 1000 &
-             .AND. snow_use == 0 .AND. sfr_bldg > 0.0D0
+             .AND. snow_use == SNOW_DISABLED .AND. sfr_bldg > 0.0D0
    END FUNCTION use_building_facet_hydrology
 
    FUNCTION cal_building_facet_soilstore_cap( &
@@ -961,7 +962,7 @@ CONTAINS
 
             IF (sfr_surf(i_receiver) /= 0) THEN !Water movement takes place only if surface fraction exists
 
-               IF (SnowUse == 0) THEN
+               IF (SnowUse == SNOW_DISABLED) THEN
                   !No snow calculations!
                   AddWater(i_receiver) = AddWater(i_receiver) + &
                                          (Drain(i_contributor)*sfr_surf(i_contributor) &
@@ -1155,7 +1156,7 @@ CONTAINS
          tot_chang_per_tstep = tot_chang_per_tstep + ((soilstore_surf(is) - soilstore_surf_in(is))*sfr_surf(is)) !Add change in soil state_id
       END DO
 
-      IF (SMDMethod > 0) THEN ! use observed value
+      IF (SMDMethod > SMD_MODELLED) THEN ! use observed value
          !  smd_nsurf=NAN
          smd_surf = NAN
          smd = xsmd
@@ -1527,7 +1528,7 @@ CONTAINS
                ! --------------------------------------------------------------------------------
                ! Resolved per-surface observed water-use inputs passed to the kernel
                ! are depths [mm] accumulated over the forcing interval.
-               IF (WaterUseMethod == 1) THEN !If water use is observed
+               IF (WaterUseMethod == WATER_USE_OBSERVED) THEN !If water use is observed
                   ! Reset per-surface observed water use each timestep so a
                   ! surface whose forcing column is missing (-999 sentinel)
                   ! contributes zero rather than inheriting the previous
@@ -1558,7 +1559,7 @@ CONTAINS
 
                ! --------------------------------------------------------------------------------
                ! If water use is modelled, calculate at timestep of model resolution [mm]
-               ELSEIF (WaterUseMethod == 0) THEN !If water use is modelled
+               ELSEIF (WaterUseMethod == WATER_USE_MODELLED) THEN !If water use is modelled
 
                   ! Profile-hour (daylight saving) and delivery-day weekday/weekend index
                   ! (GH#1559, GH#2381, GH#2333: derived once per step in SUEWS_cal_clock

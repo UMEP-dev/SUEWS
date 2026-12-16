@@ -4,6 +4,7 @@ MODULE module_phys_resist
    USE module_ctrl_error_state, ONLY: set_supy_error, supy_error_flag
    USE module_ctrl_const_physconst, ONLY: eps_fp
    USE module_ctrl_const_mathconst, ONLY: pi
+   USE module_ctrl_const_options, ONLY: SMD_MODELLED
    IMPLICIT NONE
 
    ! Tree crown morphology for the roughness scheme (gh#192, gh#754). Values from
@@ -358,7 +359,7 @@ CONTAINS
          ! - G_sm holds the meaning of the sensitivity of the response to soil moisture - larger values --> stronger sensitivity
          ! - use MIN(xsmd - sdp, 0.0) to ensure g_smd is non-negative
          ! =======================================================================================
-         IF (SMDMethod > 0) THEN !Modified from ==1 to > 0 by HCW 31/07/2014
+         IF (SMDMethod > SMD_MODELLED) THEN !Modified from ==1 to > 0 by HCW 31/07/2014
             ! Measured soil moisture deficit is used
             ! g_smd = 1 - EXP(G_sm*(xsmd - sdp))
             g_smd = 1 - EXP(G_sm*(MIN(xsmd - sdp, 0.0)))
@@ -442,7 +443,7 @@ CONTAINS
          END IF
          ! ---- g(smd) ----
          sdp = S1/G_sm + S2
-         IF (SMDMethod > 0) THEN !Modified from ==1 to > 0 by HCW 31/07/2014
+         IF (SMDMethod > SMD_MODELLED) THEN !Modified from ==1 to > 0 by HCW 31/07/2014
             g_smd = (1 - EXP(G_sm*(xsmd - sdp)))/(1 - EXP(G_sm*(-sdp))) !Use measured smd
          ELSE
             !gs=1-EXP(g6*(vsmd-sdp))   !Use modelled smd

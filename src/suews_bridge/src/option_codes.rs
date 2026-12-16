@@ -168,6 +168,119 @@ impl TryFrom<i32> for SetpointMethod {
     }
 }
 
+/// `SnowUse`, mirroring `SNOW_*` in `module_ctrl_const_options`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum SnowUse {
+    Disabled = 0,
+    Enabled = 1,
+}
+
+impl SnowUse {
+    pub const fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+/// `SMDMethod`, mirroring `SMD_*`. The kernel reads the deficit from forcing
+/// for any code above `Modelled`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum SmdMethod {
+    Modelled = 0,
+    Observed = 1,
+}
+
+impl SmdMethod {
+    pub const fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+/// `WaterUseMethod`, mirroring `WATER_USE_*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum WaterUseMethod {
+    Modelled = 0,
+    Observed = 1,
+}
+
+impl WaterUseMethod {
+    pub const fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+/// `EvapMethod`, mirroring `EVAP_*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum EvapMethod {
+    Rutter = 1,
+    Shuttleworth = 2,
+}
+
+impl EvapMethod {
+    pub const fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+/// `LAImethod`, mirroring `LAI_*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum LaiMethod {
+    Observed = 0,
+    Modelled = 1,
+}
+
+impl LaiMethod {
+    pub const fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+/// `EHCSurfaceCoupling`, mirroring `EHC_COUPLING_*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum EhcSurfaceCoupling {
+    Explicit = 0,
+    Implicit = 1,
+}
+
+impl EhcSurfaceCoupling {
+    pub const fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+/// `control_ehc_stability`, mirroring `EHC_STABILITY_*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum EhcStabilityControl {
+    Off = 0,
+    Relax = 1,
+    Secant = 2,
+}
+
+impl EhcStabilityControl {
+    pub const fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+impl TryFrom<i32> for EhcStabilityControl {
+    type Error = i32;
+
+    fn try_from(code: i32) -> Result<Self, Self::Error> {
+        match code {
+            0 => Ok(Self::Off),
+            1 => Ok(Self::Relax),
+            2 => Ok(Self::Secant),
+            _ => Err(code),
+        }
+    }
+}
+
 /// Whether the storage scheme uses DyOHM on any surface.
 pub fn is_dyohm(code: i32) -> bool {
     matches!(
@@ -351,6 +464,22 @@ mod tests {
             if !variants.iter().any(|(_, known)| *known == code) {
                 assert_eq!(StebbsMethod::try_from(code), Err(code));
             }
+        }
+    }
+
+    #[test]
+    fn ehc_stability_control_round_trip_and_reject_unknown() {
+        let variants = [
+            (EhcStabilityControl::Off, 0),
+            (EhcStabilityControl::Relax, 1),
+            (EhcStabilityControl::Secant, 2),
+        ];
+        for (variant, code) in variants {
+            assert_eq!(variant.as_i32(), code);
+            assert_eq!(EhcStabilityControl::try_from(code), Ok(variant));
+        }
+        for code in [i32::MIN, -999, -1, 3, 4, i32::MAX] {
+            assert_eq!(EhcStabilityControl::try_from(code), Err(code));
         }
     }
 

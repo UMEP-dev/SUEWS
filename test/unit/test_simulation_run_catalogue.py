@@ -388,6 +388,15 @@ def test_run_refuses_mixed_canopy_rsl_height_above_bldgh(
     assert len(rust_calls) == 1
 
 
+def _error_rule_ids(report: Any) -> set[str]:
+    """Return the rule ids of the ERROR findings in a readiness report.
+
+    Tests read rule ids rather than the overall verdict, which also depends
+    on whether the lane's build has the Rust backend.
+    """
+    return {f["rule_id"] for f in report.findings if f["severity"] == "ERROR"}
+
+
 def _clipped_calendar_sim(
     monkeypatch: pytest.MonkeyPatch, request_year: int, forcing_year: int
 ) -> tuple[SUEWSSimulation, list[int]]:
@@ -418,7 +427,7 @@ def test_run_judges_clipped_run_on_non_leap_forcing_year(
     """A request from leap-year 2012 clipped to 2013 forcing is judged on 2013 (#2836)."""
     sim, rust_calls = _clipped_calendar_sim(monkeypatch, 2012, 2013)
     # check_readiness() with the same clipping reaches the same verdict.
-    assert not sim.check_readiness(clip_to_forcing=True).is_config_runnable
+    assert "irrigation" in _error_rule_ids(sim.check_readiness(clip_to_forcing=True))
     with pytest.raises(ValueError, match=r"366|ie_end|irrigation"):
         sim.run(clip_to_forcing=True, _validate_forcing=False)
     assert rust_calls == []
@@ -429,7 +438,9 @@ def test_run_judges_clipped_run_on_leap_forcing_year(
 ) -> None:
     """A request from non-leap 2011 clipped to 2012 forcing is judged on 2012 (#2836)."""
     sim, rust_calls = _clipped_calendar_sim(monkeypatch, 2011, 2012)
-    assert sim.check_readiness(clip_to_forcing=True).is_config_runnable
+    assert "irrigation" not in _error_rule_ids(
+        sim.check_readiness(clip_to_forcing=True)
+    )
     sim.run(clip_to_forcing=True, _validate_forcing=False)
     assert rust_calls == [1]
 
@@ -443,11 +454,11 @@ def test_check_readiness_judges_explicit_run_dates(
         {"model": {"control": {"start_time": "2011-01-01", "end_time": "2011-12-31"}}}
     )
     forcing = sim.forcing.df
-    assert not sim.check_readiness().is_config_runnable
+    assert "irrigation" in _error_rule_ids(sim.check_readiness())
     report = sim.check_readiness(
         start_date=str(forcing.index[0]), end_date=str(forcing.index[-1])
     )
-    assert report.is_config_runnable
+    assert "irrigation" not in _error_rule_ids(report)
 
 
 def test_check_readiness_keeps_omitted_dates_for_run_period_check() -> None:
@@ -467,9 +478,12 @@ def test_check_readiness_keeps_omitted_dates_for_run_period_check() -> None:
     sim = SUEWSSimulation(data)
     sim.update_forcing(forcing)
     report = sim.check_readiness()
-    assert report.verdict == "run_ready", [
-        (f["rule_id"], f["message"]) for f in report.findings if f["severity"] == "ERROR"
-    ]
+    # The runtime run-period check ran (the configuration pass skips it).
+    assert any(
+        r["rule_id"] == "run_period" and r["status"] == "completed"
+        for r in report.rule_evaluations
+    )
+    assert "run_period" not in _error_rule_ids(report)
 
 def _forcing_height_errors(cfg: dict[str, Any]) -> list[str]:
     """Return the forcing_height error messages ``validate_config`` reports."""

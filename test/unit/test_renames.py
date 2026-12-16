@@ -96,7 +96,7 @@ CO2PARAMS_RENAMES = bridge_renames("CO2Params", own_only=True)
 SURFACEPROPERTIES_ANOHM_RENAMES = {
     old: new
     for old, new in unguarded_renames(
-        "SurfaceProperties", own_only=True, version="2026.6.dev29"
+        "SurfaceProperties", own_only=True, version="2026.5"
     ).items()
     if old in {"chanohm", "cpanohm", "kkanohm"}
 }

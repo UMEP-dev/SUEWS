@@ -22,6 +22,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from supy import validate_config
 from supy._load import load_SUEWS_table
 from supy.data_model import SUEWSConfig
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION, SchemaMigrator
@@ -187,8 +188,8 @@ RETIRED = "storage_heat=3 (AnOHM) has been retired"
 
 @pytest.mark.parametrize(
     "value",
-    [{"value": "anohm"}, "AnOHM", {"value": "AnOHM"}, 3.0],
-    ids=["refvalue-token", "mixed-case", "refvalue-mixed-case", "float"],
+    [{"value": "anohm"}, "AnOHM", {"value": "AnOHM"}, "S17", 3.0],
+    ids=["refvalue-token", "mixed-case", "refvalue-mixed-case", "s17-upper", "float"],
 )
 def test_c2_other_spellings_of_method_3_are_refused(value) -> None:
     with pytest.raises(ValidationError, match=re.escape(RETIRED)):
@@ -322,3 +323,51 @@ def test_suews_convert_of_legacy_df_state_warns_about_anohm_columns(caplog) -> N
     messages = [r.getMessage() for r in caplog.records if "AnOHM" in r.getMessage()]
     assert len(messages) == 1
     assert "gh#2907" in messages[0]
+
+
+# -- The rule's own examples, run as ``supy.validate_config`` does by default -
+#
+# The specification on gh#2907 gives its examples with no settings beside
+# them, so they run with validate_config's defaults, passed explicitly here
+# (validation-rules.md, "What an example states"). The check has no catalogue
+# entry, so its findings are told apart by path and message.
+
+_VALIDATE_DEFAULTS = {"mode": "public", "forcing": "off", "science_fixes": "suggest"}
+
+
+def _validate_with_storage_heat(value, **physics):
+    data = deepcopy(_load_sample_raw())
+    data["model"]["physics"]["storage_heat"] = value
+    data["model"]["physics"].update(physics)
+    return validate_config(data, **_VALIDATE_DEFAULTS)
+
+
+def _retirement_findings(report):
+    return [f for f in report.findings if RETIRED in str(f.get("message", ""))]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [{"value": 3}, "anohm", "S17", {"value": "anohm"}, {"value": "s17"}],
+    ids=["refvalue-3", "token", "s17-upper", "refvalue-token", "refvalue-s17"],
+)
+def test_rule_example_method_3_must_fail(value) -> None:
+    report = _validate_with_storage_heat(value)
+    findings = _retirement_findings(report)
+    assert findings, "no retirement finding"
+    for finding in findings:
+        assert finding["severity"] == "ERROR"
+        assert (
+            "model.physics.storage_heat"
+            in f"{finding.get('yaml_path')} {finding['message']}"
+        )
+        for text in ("AnOHM", "retired", "OHM (1)", "EHC (5)", "DyOHM (6)"):
+            assert text in finding["message"]
+    assert report.verdict == "cannot_run"
+    assert not report.is_config_runnable
+
+
+def test_rule_example_method_1_must_pass() -> None:
+    report = _validate_with_storage_heat({"value": 1}, ohm_inc_qf={"value": 0})
+    assert _retirement_findings(report) == []
+    assert report.is_config_runnable

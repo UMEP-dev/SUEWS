@@ -860,21 +860,26 @@ def validate_conductance_parameters_present(
         conductance = _block(props, "conductance")
         if conductance is None:
             continue
-        missing = find_missing_conductance_params({
+        values = {
             name: (
                 unwrap_entry(conductance[name])
                 if name in conductance
                 else _default("conductance", name)
             )
             for name in CONDUCTANCE_CRITICAL_PARAMS
-        })
+        }
+        missing = find_missing_conductance_params(values)
         if missing:
             results.append(
                 _warning(
                     site,
                     "CONDUCTANCE",
                     "conductance",
-                    absent_fields_code(f"conductance.{name}" for name in missing),
+                    absent_fields_code(
+                        f"conductance.{name}"
+                        for name, value in values.items()
+                        if value is None
+                    ),
                     conductance_missing_message(missing),
                 )
             )

@@ -877,7 +877,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "conductance_parameters_present": RuleCaseSpec(
         reports=_run_in_memory(_set(("conductance", "g_max"), {"value": None}, _props)),
         severity="WARNING",
-        code="field.needed_by_scheme",
+        code="field.missing",
         # A null g_max also fails the model's vegetated-surface check.
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,

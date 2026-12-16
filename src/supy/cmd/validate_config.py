@@ -137,12 +137,18 @@ def _older_schema_errors(file_path: Path, schema: dict) -> list:
             path = " -> ".join(str(p) for p in error.path) if error.path else "root"
             if "required" in error.message.lower():
                 code = ErrorCode.MISSING_REQUIRED_FIELD
-                problem = _required_error_problem(error)
             elif "type" in error.message.lower():
                 code = ErrorCode.TYPE_ERROR
-                problem = "value.wrong_type"
             else:
                 code = ErrorCode.INVALID_VALUE
+            # The integer code keeps its message-based mapping; the problem
+            # code is named from the failing keyword, not from the message,
+            # which can quote the user's own value (gh#2870).
+            if error.validator == "required":
+                problem = _required_error_problem(error)
+            elif error.validator == "type":
+                problem = "value.wrong_type"
+            else:
                 problem = "value.invalid"
             errors.append(
                 ValidationError(

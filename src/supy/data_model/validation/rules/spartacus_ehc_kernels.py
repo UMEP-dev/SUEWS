@@ -291,6 +291,17 @@ def _count_code(raw: Any, count: int | None) -> str:
     return "vertical_layers.too_many" if count > 15 else "value.out_of_range"
 
 
+def layer_count_code(raw: Any) -> str:
+    """Code for an ``nlayer`` value the structure pass refused (gh#2870).
+
+    Names the value as :func:`layer_inputs` does: a value that is not a whole
+    number is classified by :func:`~.site_kernels.scalar_value_code`, and a
+    whole number outside ``[1, 15]`` is ``vertical_layers.too_many`` above the
+    limit and ``value.out_of_range`` below it.
+    """
+    return _count_code(raw, exact_int(_value(raw)))
+
+
 def layer_inputs(site: LayerSite, *, active: bool, spartacus: bool) -> list[Finding]:
     """Check selectors, finite lists and the scalars read from each facet."""
     path = "properties.vertical_layers"

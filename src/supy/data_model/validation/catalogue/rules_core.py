@@ -41,6 +41,8 @@ from ..rules.readonly_model import ReadOnlyModelProxy, freeze_model
 from ...core.field_errors import InvalidFieldValue
 from ..problem_codes import RULE_FAILED, RULE_SKIPPED
 from ..rules.typed_view import TypedConfigView, stebbs_switch as _switch
+from ..read_conditions import absent_field_code
+from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import deep_freeze, thaw_copy
 
 
@@ -897,6 +899,18 @@ def resolve_rule_execution_order(
     return tuple(result)
 
 
+def _site_structure_value(yaml_data: Any, site_idx: int | None, param: str) -> Any:
+    """Return the value a ``site_structure`` refusal names, ``None`` when null."""
+    sites = yaml_data.get("sites") if isinstance(yaml_data, Mapping) else None
+    if site_idx is None:
+        return sites
+    if isinstance(sites, Mapping):
+        return list(sites.values())[site_idx]
+    if isinstance(sites, (list, tuple)):
+        return sites[site_idx]
+    return sites
+
+
 def _when_stebbs_capacitance_default(view: TypedConfigView) -> bool:
     """Guard: STEBBS capacitance selects default mode (``capacitance == 0``)."""
     from ..core.yaml_helpers import read_stebbs_master  # ruff: ignore[import-outside-top-level]
@@ -909,7 +923,7 @@ def _when_stebbs_capacitance_default(view: TypedConfigView) -> bool:
         raise InvalidFieldValue(
             "model.physics.stebbs.capacitance",
             f"model.physics.stebbs.capacitance has invalid value {raw_cap!r}.",
-            code="scheme.unknown_name",
+            code=switch_value_code(raw_cap, "model.physics.stebbs.capacitance"),
         )
     return code == 0
 
@@ -1392,6 +1406,7 @@ class ValidationResult:
         return {
             f.name: thaw_copy(getattr(self, f.name))
             for f in fields(self)
+            if not f.name.startswith("_")
         }
 
     @classmethod
@@ -1684,6 +1699,7 @@ class RulesRegistry:
             view = TypedConfigView.from_mapping(context.yaml_data)
 
         for site_idx, param, message in view.site_structure_errors:
+            refused = _site_structure_value(context.yaml_data, site_idx, param)
             validation_results.append(
                 ValidationResult(
                     status="ERROR",
@@ -1691,9 +1707,13 @@ class RulesRegistry:
                     parameter=param,
                     site_index=site_idx,
                     # Each refusal is a value of the wrong type (``sites`` not
-                    # a list or mapping, an entry not a mapping), named as the
-                    # model check names it (gh#2870).
-                    code="value.wrong_type",
+                    # a list or mapping, an entry not a mapping), or a null,
+                    # named as the model check names it (gh#2870).
+                    code=(
+                        absent_field_code(param)
+                        if refused is None
+                        else "value.wrong_type"
+                    ),
                     message=message,
                     suggested_value=(
                         "Provide a mapping of site properties for each entry in 'sites'."

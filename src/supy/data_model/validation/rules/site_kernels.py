@@ -253,9 +253,9 @@ def check_site_scheme_scalars(
 
 def _wrapped_value(value: Any) -> Any:
     """Return the value a ``{value, ref}`` wrapper carries, else *value*."""
-    from ..pipeline.document import unwrap_entry  # noqa: PLC0415
+    from ..pipeline.document import wrapped_value  # noqa: PLC0415
 
-    return unwrap_entry(value, value)
+    return wrapped_value(value)
 
 
 def scalar_value_code(value: Any, path: str, *, integer: bool = False) -> str:

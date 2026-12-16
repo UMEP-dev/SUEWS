@@ -28,7 +28,7 @@ from ...core.model import (
     REQUIRED_STEBBS_SWITCHES,
 )
 from ...core.type import NULL_REJECTED_FIELDS, RefValue
-from ..rules.spartacus_ehc_kernels import valid_count
+from ..rules.spartacus_ehc_kernels import layer_count_code, valid_count
 from ..rules.typed_view import model_integer
 from ..problem_codes import FIELD_MISSING, LAYER_INPUT, LAYER_LENGTH, LAYER_LIMIT
 from ..read_conditions import absent_field_code, compile_activation_graph, pattern_of
@@ -3425,11 +3425,11 @@ def _issues_from_phase_a_state(
         ))
 
     for entry in nlayer_limit_errors or []:
-        path, _value, err_message = entry
+        path, value, err_message = entry
         issues.append(Issue(
             phase="A",
             severity=SEVERITY_ERROR,
-            code="vertical_layers.too_many",
+            code=layer_count_code(value),
             message=err_message,
             yaml_path=str(path),
             category="STRUCTURE",

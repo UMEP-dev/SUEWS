@@ -1374,7 +1374,14 @@ def test_phase_a_skips_inactive_vertical_layers_nlayer_and_dimensions(
         data_active, mode="public", forcing="off", science_fixes="off"
     )
     assert not rep_active.is_valid
-    assert any(i.code == "vertical_layers.too_many" for i in rep_active.errors)
+    # nlayer -1 is a whole number below the range, so its code is
+    # value.out_of_range; vertical_layers.too_many is kept for a count above 15.
+    assert any(
+        i.rule_id == "vertical_layer_dimensions"
+        and i.code == "value.out_of_range"
+        and str(i.yaml_path).endswith("vertical_layers.nlayer")
+        for i in rep_active.errors
+    )
 
 
 def test_run_ready_requires_explicit_four_part_readiness_evidence(

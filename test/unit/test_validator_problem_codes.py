@@ -630,3 +630,111 @@ def test_refused_physics_switch_has_one_code_per_value() -> None:
 
         assert _codes_for(report, path) == {expected}, (key, value)
         assert len(model_check) == 2, (key, value, model_check)
+
+
+def test_null_conductance_parameter_is_field_missing_on_every_route() -> None:
+    """A null ``g_max`` is ``field.missing`` in the block finding too.
+
+    ``g_max`` is read whatever the schemes, so every finding about it, the
+    conductance rule's summary of the block included, gives one code.
+    """
+    doc = _sample()
+    doc["sites"][0]["properties"]["conductance"]["g_max"] = {"value": None}
+    path = "sites[0].properties.conductance"
+
+    report = validate_config(doc, forcing="off", mode="dev")
+
+    assert _codes_for(report, path, ("conductance_parameters_present",)) == {
+        "field.missing"
+    }
+
+
+def test_null_stebbs_capacitance_is_absent_on_every_route() -> None:
+    """A null STEBBS capacitance switch is named as an absent field, not a name."""
+    doc = _sample()
+    stebbs = doc["model"]["physics"].setdefault("stebbs", {})
+    stebbs["enabled"] = 1
+    stebbs["capacitance"] = None
+    path = "model.physics.stebbs.capacitance"
+
+    report = validate_config(doc, forcing="off", mode="dev")
+    rules = {issue.rule_id for issue in report.issues if issue.yaml_path == path}
+
+    assert _codes_for(report, path) == {"field.needed_by_scheme"}
+    assert "invalid_field_value" in rules, rules
+
+
+def test_refused_nlayer_is_named_by_its_value_in_the_structure_pass() -> None:
+    """The structure pass names a refused ``nlayer`` as the model check does.
+
+    A count above 15 keeps its domain code ``vertical_layers.too_many``; a
+    whole number below the range, a non-number and a non-finite value are
+    named by the value.
+    """
+    path = "sites[0].properties.vertical_layers.nlayer"
+    cases = (
+        (0, "value.out_of_range"),
+        ("abc", "value.wrong_type"),
+        (2.5, "value.wrong_type"),
+        (20, "vertical_layers.too_many"),
+    )
+    for value, expected in cases:
+        doc = _sample()
+        doc["model"]["physics"]["net_radiation"] = {"value": 1003}
+        doc["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": value}
+
+        report = validate_config(doc, forcing="off", mode="dev")
+        structure = {
+            issue.code
+            for issue in report.issues
+            if issue.rule_id == "vertical_layer_dimensions"
+            and issue.yaml_path == path
+            and issue.code != "validator.rule_skipped"
+        }
+
+        assert structure == {expected}, value
+
+
+def test_unknown_key_holding_nan_is_field_unknown() -> None:
+    """An unknown key is ``field.unknown`` whatever value it holds."""
+    doc = _sample()
+    doc["sites"][0]["properties"]["typo"] = float("nan")
+    path = "sites[0].properties.typo"
+
+    report = validate_config(doc, forcing="off", mode="dev")
+
+    assert _codes_for(report, path) == {"field.unknown"}
+
+
+def test_null_sites_is_absent_on_every_route() -> None:
+    """``sites: null`` is an absent field for ``site_structure`` too."""
+    doc = _sample()
+    doc["sites"] = None
+
+    report = validate_config(doc, forcing="off", mode="dev")
+    rules = {issue.rule_id for issue in report.issues if issue.yaml_path == "sites"}
+
+    assert _codes_for(report, "sites") == {"field.missing"}
+    assert {"site_structure", "pydantic_model"} <= rules, rules
+
+
+def test_older_schema_problem_code_follows_the_failing_keyword(tmp_path) -> None:
+    """A type error whose value quotes ``required`` is still ``value.wrong_type``."""
+    import json
+
+    from click.testing import CliRunner
+
+    from supy.cmd.validate_config import cli as validate_cli
+
+    path = tmp_path / "older_type.yml"
+    path.write_text("sites: required\n", encoding="utf-8")
+
+    result = CliRunner().invoke(
+        validate_cli,
+        ["--dry-run", "--schema-version", "2026.5", "--format", "json", str(path)],
+    )
+    findings = json.loads(result.stdout)["data"]["files"][0]["findings"]
+    sites = [f for f in findings if f.get("yaml_path") == "sites"]
+
+    assert sites, findings
+    assert {f["code"] for f in sites} == {"value.wrong_type"}, sites

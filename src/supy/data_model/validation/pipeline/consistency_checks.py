@@ -192,7 +192,8 @@ def pydantic_problem_code(
 ) -> str:
     """Name the problem a raw pydantic error *err_type* reports at *yaml_path*.
 
-    The input *value* decides first (gh#2870): a null is named by the field's
+    An unknown key is ``field.unknown`` whatever it holds. Otherwise the
+    input *value* decides first (gh#2870): a null is named by the field's
     read condition (:func:`~..read_conditions.absent_field_code`), as a
     missing field is, and a non-finite float is ``value.not_finite``, whatever
     the error type. Otherwise the error type decides; an enum or literal
@@ -208,12 +209,13 @@ def pydantic_problem_code(
         value = value["value"]
     if kind == "missing":
         return absent_field_code(yaml_path or "", unresolved=FIELD_MISSING)
-    if value is None and kind != "extra_forbidden":
+    if kind == "extra_forbidden":
+        # The key itself is the problem, whatever value it holds.
+        return "field.unknown"
+    if value is None:
         return absent_field_code(yaml_path or "")
     if isinstance(value, float) and not math.isfinite(value):
         return "value.not_finite"
-    if kind == "extra_forbidden":
-        return "field.unknown"
     if kind == "finite_number":
         return "value.not_finite"
     if kind in _PYDANTIC_RANGE_TYPES:

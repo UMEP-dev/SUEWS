@@ -48,6 +48,16 @@ PARSE_FAILURE_CODES = frozenset({
 })
 
 
+#: Private marks on ``vertical_layer_dimensions`` findings, not problem codes
+#: (``Issue._layer_check``): an array whose length does not match ``nlayer``,
+#: an ``nlayer`` above its limit (structure pass only), and any other layer
+#: input (science pass only). Deduplication of the two passes reads these, so
+#: renaming a code cannot change which findings it drops.
+LAYER_LENGTH = "length"
+LAYER_LIMIT = "limit"
+LAYER_INPUT = "input"
+
+
 def is_problem_code(code: object) -> bool:
     """Whether *code* has the form of a problem code."""
     return isinstance(code, str) and PROBLEM_CODE_RE.fullmatch(code) is not None

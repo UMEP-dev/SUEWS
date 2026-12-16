@@ -30,7 +30,7 @@ from ...core.model import (
 from ...core.type import NULL_REJECTED_FIELDS, RefValue
 from ..rules.spartacus_ehc_kernels import valid_count
 from ..rules.typed_view import model_integer
-from ..problem_codes import FIELD_MISSING
+from ..problem_codes import FIELD_MISSING, LAYER_INPUT, LAYER_LENGTH, LAYER_LIMIT
 from ..read_conditions import absent_field_code, compile_activation_graph, pattern_of
 from ...core.surface import (
     normalise_vertical_layer_optical_keys_in_raw_config,
@@ -1373,40 +1373,23 @@ def combine_vertical_checks(structure, science) -> None:
     first, second = record(structure), record(science)
     if first is None or second is None:
         return
-    mismatch = "vertical_layers.dimension_mismatch"
-
-    def structure_finding(issue, *, code: str) -> bool:
-        return issue.rule_id == rule and issue.code == code
-
-    def layer_input(issue) -> bool:
-        # The science pass's own findings for this rule (not a skip or a
-        # crash, which the validator reports under its own category).
-        return issue.rule_id == rule and issue.category == "STRUCTURE"
-
+    # Matched on the private ``_layer_check`` marks, never on ``code``.
     repaired = {
         issue.yaml_path
         for issue in structure.issues
-        if structure_finding(issue, code=mismatch)
+        if issue._layer_check == LAYER_LENGTH
     }
     limits = {
         issue.yaml_path
         for issue in structure.issues
-        if structure_finding(issue, code="vertical_layers.too_many")
+        if issue._layer_check == LAYER_LIMIT
     }
     science.issues = [
         issue
         for issue in science.issues
         if not (
-            (
-                layer_input(issue)
-                and issue.code == mismatch
-                and issue.yaml_path in repaired
-            )
-            or (
-                layer_input(issue)
-                and issue.code != mismatch
-                and issue.yaml_path in limits
-            )
+            (issue._layer_check == LAYER_LENGTH and issue.yaml_path in repaired)
+            or (issue._layer_check == LAYER_INPUT and issue.yaml_path in limits)
             or (
                 issue.rule_id == rule
                 and first.get("blocked_by")
@@ -3438,6 +3421,7 @@ def _issues_from_phase_a_state(
             category="STRUCTURE",
             verdict="needs_input",
             rule_id="vertical_layer_dimensions",
+            _layer_check=LAYER_LENGTH,
         ))
 
     for entry in nlayer_limit_errors or []:
@@ -3451,6 +3435,7 @@ def _issues_from_phase_a_state(
             category="STRUCTURE",
             verdict="needs_input",
             rule_id="vertical_layer_dimensions",
+            _layer_check=LAYER_LIMIT,
         ))
 
     for err_message in forcing_errors or []:

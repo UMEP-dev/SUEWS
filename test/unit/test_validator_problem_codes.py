@@ -353,3 +353,51 @@ def test_thermal_layer_list_of_wrong_length_is_dimension_mismatch() -> None:
     report = validate_config(doc, forcing="off", science_fixes="off")
 
     assert _codes_at(report, path, "B") == {"vertical_layers.dimension_mismatch"}
+
+
+# --- Vertical-layer deduplication reads a private mark, not the code ---------
+
+
+def _vertical_layer_findings(edit) -> list[tuple[str, str, str]]:
+    doc = _sample()
+    doc["model"]["physics"]["storage_heat"] = {"value": 5}
+    doc["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+    edit(doc["sites"][0]["properties"]["vertical_layers"])
+    report = validate_config(doc, mode="public", forcing="off", science_fixes="off")
+    return sorted(
+        (issue.phase, issue.code, issue.yaml_path)
+        for issue in report.issues
+        if issue.rule_id == "vertical_layer_dimensions" and issue.severity == "ERROR"
+    )
+
+
+def test_vertical_layer_dedup_keeps_the_findings_it_kept_before_codes() -> None:
+    """The structure and science passes merge as they did before problem codes.
+
+    A short array is reported once, by the structure pass that pads it; a
+    non-finite element in the same array is a different problem and stays.
+    The expected lists are what the validator reported before gh#2870.
+    """
+    height = "sites[0].properties.vertical_layers.height"
+
+    def short(layers) -> None:
+        layers["height"]["value"] = layers["height"]["value"][:-1]
+
+    def short_with_nan(layers) -> None:
+        values = layers["height"]["value"][:-1]
+        values[1] = float("nan")
+        layers["height"]["value"] = values
+
+    def too_many(layers) -> None:
+        layers["nlayer"] = {"value": 20}
+
+    assert _vertical_layer_findings(short) == [
+        ("A", "vertical_layers.dimension_mismatch", height)
+    ]
+    assert _vertical_layer_findings(short_with_nan) == [
+        ("A", "vertical_layers.dimension_mismatch", height),
+        ("B", "value.not_finite", height),
+    ]
+    assert _vertical_layer_findings(too_many) == [
+        ("A", "vertical_layers.too_many", "sites[0].properties.vertical_layers.nlayer")
+    ]

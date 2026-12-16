@@ -123,11 +123,16 @@ class LayerSite:
 
 @dataclass(frozen=True)
 class Finding:
-    """Site-relative field path, the message shared with the model and the problem code."""
+    """Site-relative field path, the message shared with the model and the problem code.
+
+    ``length_mismatch`` marks an array whose length does not match ``nlayer``;
+    deduplication reads it, not ``code``.
+    """
 
     path: str
     message: str
     code: str
+    length_mismatch: bool = False
 
 
 def _number_code(raw: Any) -> str:
@@ -397,6 +402,7 @@ def dimensions(site: LayerSite, *, spartacus: bool) -> list[Finding]:
                 f"properties.vertical_layers.{field}",
                 f"{site.name}: {detail}",
                 code or "vertical_layers.dimension_mismatch",
+                length_mismatch=code is None,
             )
         )
 
@@ -465,6 +471,7 @@ def dimensions(site: LayerSite, *, spartacus: bool) -> list[Finding]:
                             f"initial_states.{kind}",
                             f"{site.name}: Initial state {kind} count ({len(layers)}) must match nlayer ({count})",
                             "vertical_layers.dimension_mismatch",
+                            length_mismatch=True,
                         )
                     )
     return findings

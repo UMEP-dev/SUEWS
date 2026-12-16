@@ -2,6 +2,7 @@
 
 import re
 
+from ..problem_codes import LAYER_INPUT, LAYER_LENGTH
 from ..rules import spartacus_ehc_kernels as checks
 from ..rules.typed_view import TypedConfigView, model_bool
 from .rules_core import STATIC_RULE_CATALOGUE, RulesRegistry, ValidationResult
@@ -24,7 +25,7 @@ def _inputs(site):
     )
 
 
-def _result(site, finding, category):
+def _result(site, finding, category, *, layer_check=None):
     return ValidationResult(
         status="ERROR",
         category=category,
@@ -35,6 +36,7 @@ def _result(site, finding, category):
         message=finding.message,
         code=finding.code,
         verdict="needs_input",
+        _layer_check=layer_check,
     )
 
 
@@ -61,12 +63,17 @@ def validate_dimensions(context):
     for site in view.sites:
         inputs = _inputs(site)
         findings = checks.layer_inputs(inputs, active=sp or ehc, spartacus=sp)
-        results.extend(_result(site, f, "STRUCTURE") for f in findings)
         if (sp or ehc) and checks.valid_count(inputs.count):
-            results.extend(
-                _result(site, f, "STRUCTURE")
-                for f in checks.dimensions(inputs, spartacus=sp)
+            findings.extend(checks.dimensions(inputs, spartacus=sp))
+        results.extend(
+            _result(
+                site,
+                f,
+                "STRUCTURE",
+                layer_check=LAYER_LENGTH if f.length_mismatch else LAYER_INPUT,
             )
+            for f in findings
+        )
     return results
 
 

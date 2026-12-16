@@ -30,7 +30,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, List, Optional, Union
 
-from ..problem_codes import PARSE_FAILURE_CODES, RULE_FAILED
+from ..problem_codes import LAYER_LENGTH, PARSE_FAILURE_CODES, RULE_FAILED
 
 if TYPE_CHECKING:  # pragma: no cover - import only for annotations (cycle at runtime)
     from ..readiness import ReadinessSummary
@@ -198,6 +198,11 @@ class Issue:
     #: Set by a producer whose path is read off the document as written, from
     #: its root (``public_yaml_path``, *rooted*).
     _rooted: bool = field(default=False, repr=False, compare=False)
+    #: What a ``vertical_layer_dimensions`` finding reports (``LAYER_LENGTH``,
+    #: ``LAYER_LIMIT`` or ``LAYER_INPUT`` in ``problem_codes``). Deduplication
+    #: of the structure and science passes reads it instead of ``code``, so
+    #: renaming a code cannot change which findings are dropped.
+    _layer_check: Optional[str] = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.phase not in VALID_PHASES:
@@ -855,7 +860,7 @@ def merge_phase_findings(
                     rule_id == "vertical_layer_dimensions"
                     and phases[existing[0]].phase == "A"
                     and phase_rep.phase == "B"
-                    and issue.code != "vertical_layers.dimension_mismatch"
+                    and issue._layer_check != LAYER_LENGTH
                 )
             ):
                 if _promote_duplicate_targets(existing[1], issue):

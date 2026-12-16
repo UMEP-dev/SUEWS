@@ -1341,6 +1341,8 @@ class ValidationResult:
     verdict: Optional[str] = None
     rule_id: Optional[str] = None
     covered_switches: tuple[str, ...] = ()
+    #: Carried to ``Issue._layer_check`` (see there).
+    _layer_check: Optional[str] = field(default=None, repr=False, compare=False)
 
     def __setattr__(self, name, value):
         if name in {"status", "severity"} and isinstance(value, str):
@@ -1452,6 +1454,7 @@ class ValidationResult:
             verdict=self.verdict,
             rule_id=self.rule_id,
             _source_path=source_path,
+            _layer_check=self._layer_check,
         )
 
 
@@ -1852,6 +1855,7 @@ class RulesRegistry:
                             if raw_result.rule_id is not None
                             else rule_id
                         ),
+                        _layer_check=raw_result._layer_check,
                     )
                     # Canonical blocking policy controls actual blocking across
                     # records, issues, and reports (Decision 37): an ERROR or

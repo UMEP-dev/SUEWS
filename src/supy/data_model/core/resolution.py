@@ -368,19 +368,26 @@ def _walk_document_node(
 def capture_provenance_from_document(
     raw_doc: Any,
     *,
+    model: BaseModel | Any | None = None,
     admission: str = exit_gate.ADMISSION_VALIDATED,
 ) -> UserProvenance:
     """Capture leaf-level authorship from a plain configuration document.
 
     Call this after schema migration and spelling-clash stripping, before
     Pydantic default expansion, so every recorded path reflects what the user
-    actually authored.
+    actually authored. When *model* is supplied, authored leaves whose
+    physical value matches the schema default are also classified in
+    ``authored_default_paths`` so document and live-model inputs classify
+    identically.
 
     Parameters
     ----------
     raw_doc : Any
         Plain YAML-loaded mapping (or ``None`` / non-mapping, yielding empty
         provenance).
+    model : BaseModel or ReadOnlyModelProxy, optional
+        Validated configuration model built from *raw_doc* used to enrich
+        ``authored_default_paths`` against schema defaults.
     admission : str, optional
         Exit-gate admission level to attach, by default ``"validated"``.
 
@@ -393,7 +400,102 @@ def capture_provenance_from_document(
         return UserProvenance(admission=admission)
     acc = _ProvenanceAccumulator()
     _walk_document_node(raw_doc, "", acc)
-    return acc.freeze(admission=admission)
+    provenance = acc.freeze(admission=admission)
+    if model is not None:
+        return enrich_provenance_with_model_defaults(provenance, model)
+    return provenance
+
+
+_PATH_SEGMENT_RE = re.compile(r"([A-Za-z0-9_]+)|\[(\d+)\]")
+
+
+def _lookup_path_value_and_default(
+    model: BaseModel, path: str
+) -> tuple[bool, Any, Any]:
+    """Resolve *path* on *model*, returning ``(found, live_value, default_value)``."""
+    tokens = _PATH_SEGMENT_RE.findall(path)
+    if not tokens:
+        return False, None, exit_gate._NO_DEFAULT
+    cur: Any = model
+    default_cur: Any = None
+    has_default = False
+    for key, idx_str in tokens:
+        if idx_str:
+            idx = int(idx_str)
+            if not isinstance(cur, (list, tuple)) or idx >= len(cur):
+                return False, None, exit_gate._NO_DEFAULT
+            cur = cur[idx]
+            if (
+                has_default
+                and isinstance(default_cur, (list, tuple))
+                and idx < len(default_cur)
+            ):
+                default_cur = default_cur[idx]
+            else:
+                default_cur = None
+                has_default = False
+            continue
+        if isinstance(cur, BaseModel) and key in type(cur).model_fields:
+            field_info = type(cur).model_fields[key]
+            parent_default = default_cur if isinstance(default_cur, BaseModel) else None
+            default_cur = _resolve_field_default(
+                type(cur), key, field_info, parent_default
+            )
+            has_default = default_cur is not exit_gate._NO_DEFAULT
+            cur = cur.__dict__.get(key)
+            continue
+        if isinstance(cur, Mapping) and key in cur:
+            cur = cur[key]
+            if has_default and isinstance(default_cur, Mapping) and key in default_cur:
+                default_cur = default_cur[key]
+            else:
+                default_cur = exit_gate._NO_DEFAULT
+                has_default = False
+            continue
+        return False, None, exit_gate._NO_DEFAULT
+    return True, cur, default_cur if has_default else exit_gate._NO_DEFAULT
+
+
+def enrich_provenance_with_model_defaults(
+    provenance: UserProvenance,
+    model: BaseModel | Any,
+) -> UserProvenance:
+    """Enrich *provenance* with ``authored_default_paths`` using *model*'s schema defaults.
+
+    Preserves ``user_set_paths`` and all other provenance buckets intact while
+    ensuring YAML/dict document provenance classifies authored defaults
+    identically to :func:`capture_provenance_from_model`.
+    """
+    unwrapped = _unwrap_readonly_proxy(model)
+    if not isinstance(unwrapped, BaseModel):
+        return provenance
+    candidates = (
+        provenance.user_set_paths
+        - provenance.explicit_null_paths
+        - provenance.authored_default_paths
+    )
+    if not candidates:
+        return provenance
+    matched: set[str] = set()
+    for path in candidates:
+        found, live_val, default_val = _lookup_path_value_and_default(unwrapped, path)
+        if (
+            found
+            and default_val is not exit_gate._NO_DEFAULT
+            and _same_physical_value(live_val, default_val)
+        ):
+            matched.add(path)
+    if not matched:
+        return provenance
+    return UserProvenance(
+        user_set_paths=provenance.user_set_paths,
+        explicit_null_paths=provenance.explicit_null_paths,
+        authored_default_paths=provenance.authored_default_paths | frozenset(matched),
+        container_paths=provenance.container_paths,
+        metadata_only_paths=provenance.metadata_only_paths,
+        applied_fix_paths=provenance.applied_fix_paths,
+        admission=provenance.admission,
+    )
 
 
 def _resolve_field_default(
@@ -520,7 +622,13 @@ def _walk_model_sequence_field(
                 else None
             )
             if isinstance(item, BaseModel):
-                if _walk_model_node(item, item_path, default_item, acc):
+                if _walk_model_node(
+                    item,
+                    item_path,
+                    default_item,
+                    acc,
+                    parent_explicit=explicit,
+                ):
                     acc.containers.add(item_path)
                     seq_found = True
             elif _walk_document_node(item, item_path, acc):
@@ -572,7 +680,13 @@ def _walk_model_field(
         return _record_ref_leaf(field_path, child, default, explicit=explicit, acc=acc)
     if isinstance(child, BaseModel):
         sub_default = default if isinstance(default, BaseModel) else None
-        sub_found = _walk_model_node(child, field_path, sub_default, acc)
+        sub_found = _walk_model_node(
+            child,
+            field_path,
+            sub_default,
+            acc,
+            parent_explicit=explicit,
+        )
         if explicit or sub_found:
             acc.containers.add(field_path)
         return sub_found
@@ -592,10 +706,28 @@ def _walk_model_node(
     prefix: str,
     default_node: BaseModel | None,
     acc: _ProvenanceAccumulator,
+    *,
+    parent_explicit: bool = True,
 ) -> bool:
-    """Walk a live Pydantic model and record leaf-level physical authorship."""
+    """Walk a live Pydantic model and record leaf-level physical authorship.
+
+    When *parent_explicit* is False (inside a default-built sub-model), fields
+    already present in ``default_node.__pydantic_fields_set__`` (for example
+    factory-populated ``WaterDistribution`` destinations or ``HourlyProfile``
+    dictionaries) are treated as factory defaults rather than user authorship
+    unless their physical values were subsequently changed.
+    """
     node_cls = type(node)
     fields_set = node.__pydantic_fields_set__
+    factory_fields: AbstractSet[str] = (
+        default_node.__pydantic_fields_set__
+        if (
+            not parent_explicit
+            and isinstance(default_node, BaseModel)
+            and type(default_node) is node_cls
+        )
+        else frozenset()
+    )
     found_any = False
 
     for name, field_info in node_cls.model_fields.items():
@@ -603,7 +735,7 @@ def _walk_model_node(
             continue
         field_path = _join_path(prefix, name)
         child = node.__dict__.get(name)
-        explicit = name in fields_set
+        explicit = name in fields_set and name not in factory_fields
         if name == "ref":
             if explicit or child is not None:
                 acc.metadata_only.add(field_path)
@@ -1130,11 +1262,12 @@ def resolve_config_parameters(
     tuple of (SUEWSConfig, ResolutionReport)
         The resolved configuration copy and its structured report.
     """
-    adm = (
-        provenance.admission
-        if provenance is not None
-        else exit_gate.admission(config)
-    )
+    adm = exit_gate.admission(config)
+    if provenance is not None and provenance.admission != adm:
+        raise ValueError(
+            f"Supplied provenance admission {provenance.admission!r} does not "
+            f"match configuration admission {adm!r}"
+        )
     if adm == exit_gate.ADMISSION_LEGACY_DF_STATE:
         eff_prov = (
             provenance
@@ -1179,7 +1312,9 @@ def resolve_config_parameters(
     )
 
     eff_prov = (
-        provenance if provenance is not None else capture_provenance_from_model(config)
+        enrich_provenance_with_model_defaults(provenance, config)
+        if provenance is not None
+        else capture_provenance_from_model(config)
     )
     if applied_fix_paths:
         eff_prov = eff_prov.with_applied_fix_paths(applied_fix_paths)
@@ -1293,6 +1428,7 @@ __all__ = [
     "UserProvenance",
     "capture_provenance_from_document",
     "capture_provenance_from_model",
+    "enrich_provenance_with_model_defaults",
     "get_default_registry",
     "raise_on_blocking_conflicts",
     "resolution_registry_signature",

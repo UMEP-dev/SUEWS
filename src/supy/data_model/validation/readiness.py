@@ -1404,14 +1404,16 @@ def assess_simulation_readiness(
         phases=phases,
         _render_mode=mode,
         _render_science_fixes="off",
+        resolution_report=report.resolution_report,
     )
 
 
+_RunCatalogueCacheKey = tuple[str, str, str, tuple[str, ...]]
 _RUN_CATALOGUE_CACHE_MAXSIZE = 256
 _RUN_CATALOGUE_CACHE_LOCK = threading.Lock()
-_RUN_CATALOGUE_CACHE: OrderedDict[tuple[str, str], tuple[str, bool, tuple[str, ...]]] = (
-    OrderedDict()
-)
+_RUN_CATALOGUE_CACHE: OrderedDict[
+    _RunCatalogueCacheKey, tuple[str, bool, tuple[str, ...]]
+] = OrderedDict()
 
 
 class _UncacheableConfig(Exception):

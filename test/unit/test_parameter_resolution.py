@@ -8,10 +8,13 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import pandas as pd
 import pytest
 import yaml
 
 from supy._env import trv_supy_module  # ruff: ignore[import-private-name]
+from supy._provenance import json_sha256  # ruff: ignore[import-private-name]
+from supy._run_period import canonicalise_resolved_bound  # ruff: ignore[import-private-name]
 from supy._run_rust import (  # ruff: ignore[import-private-name]
     _engine_config_dict,
     _grid_config_jsons,
@@ -187,9 +190,19 @@ def test_resolve_parameters_returns_independent_copy_without_mutation() -> None:
     assert resolved.model_dump(mode="json") == before_dump
 
 
+def _load_two_site_sample_config() -> SUEWSConfig:
+    raw = _load_sample_dict()
+    site0 = deepcopy(raw["sites"][0])
+    site1 = deepcopy(raw["sites"][0])
+    site1["gridiv"] = 2
+    site1["name"] = "KCL_2"
+    raw["sites"] = [site0, site1]
+    return SUEWSConfig.from_dict(raw)
+
+
 def test_export_routes_unchanged_with_empty_registry() -> None:
-    """All export routes produce identical payloads while no relation is registered."""
-    cfg = _load_sample_config()
+    """Engine dict, engine YAML, and multi-site JSON are unchanged with empty registry."""
+    cfg = _load_two_site_sample_config()
     expected_dump = cfg.model_dump(exclude_none=True, mode="json")
 
     assert _engine_config_dict(cfg) == expected_dump
@@ -197,17 +210,50 @@ def test_export_routes_unchanged_with_empty_registry() -> None:
     assert report.status == "resolved"
     assert resolved.model_dump(exclude_none=True, mode="json") == expected_dump
 
-    yaml_text = config_to_engine_yaml(cfg, for_file_output=False)
-    assert yaml.safe_load(yaml_text)["sites"][0]["name"] == "KCL"
-
-    grid_ids, grid_jsons = _grid_config_jsons(cfg)
-    assert grid_ids == [1]
-    assert json.loads(grid_jsons[0])["sites"][0]["properties"]["lat"]["value"] == (
-        pytest.approx(51.51)
+    expected_yaml_dict = deepcopy(expected_dump)
+    for key in ("start_time", "end_time"):
+        expected_yaml_dict["model"]["control"][key] = canonicalise_resolved_bound(
+            expected_yaml_dict["model"]["control"][key],
+            f"model.control.{key}",
+        )
+    assert (
+        yaml.safe_load(config_to_engine_yaml(cfg, for_file_output=False))
+        == expected_yaml_dict
     )
 
-    df_state = cfg.to_df_state()
-    assert df_state.loc[1, ("lat", "0")] == pytest.approx(51.51)
+    grid_ids, grid_jsons = _grid_config_jsons(cfg)
+    assert grid_ids == [1, 2]
+    for idx, payload_str in enumerate(grid_jsons):
+        expected_site_payload = deepcopy(expected_dump)
+        expected_site_payload["sites"] = [deepcopy(expected_dump["sites"][idx])]
+        assert json.loads(payload_str) == expected_site_payload
+
+
+def test_df_state_and_simulation_digest_unchanged_with_empty_registry() -> None:
+    """DataFrame export, effective SHA-256, and unrelated update_config stay unchanged."""
+    cfg = _load_two_site_sample_config()
+    resolved, _ = cfg.resolve_parameters()
+
+    df_resolved = cfg.to_df_state()
+    df_rebuilt = resolved.to_df_state()
+    pd.testing.assert_frame_equal(
+        df_resolved, df_rebuilt, check_exact=True, check_dtype=True
+    )
+    assert list(df_resolved.index) == [1, 2]
+    assert df_resolved.shape[1] > 100
+
+    sim = SUEWSSimulation(cfg)
+    df_empty_forcing = pd.DataFrame(index=pd.DatetimeIndex([]))
+    captured_inputs = sim._snapshot_input_identity(df_empty_forcing)
+    assert captured_inputs["config"]["effective_sha256"] == json_sha256(
+        cfg.model_dump(mode="json")
+    )
+
+    sim.update_config({"sites": {0: {"properties": {"lat": 51.52}}}})
+    assert sim.config.sites[0].properties.lat.value == pytest.approx(51.52)
+    assert sim.config.sites[1].model_dump(mode="json") == cfg.sites[1].model_dump(
+        mode="json"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -363,6 +409,39 @@ def test_capture_provenance_from_readonly_proxy() -> None:
     prov_model = capture_provenance_from_model(cfg)
     prov_proxy = capture_provenance_from_model(proxy)
     assert prov_proxy.user_set_paths == prov_model.user_set_paths
+
+
+def test_factory_generated_defaults_not_attributed_to_user() -> None:
+    """Omitted WaterDistribution and HourlyProfile blocks stay unauthored."""
+    raw = _load_sample_dict()
+    raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop("waterdist", None)
+    raw["sites"][0]["properties"]["anthropogenic_emissions"]["co2"].pop(
+        "profile_traffic_24hr", None
+    )
+    cfg = SUEWSConfig.from_dict(raw)
+    prov = capture_provenance_from_model(cfg)
+
+    waterdist_prefix = "sites[0].properties.land_cover.bldgs.waterdist."
+    profile_prefix = (
+        "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr."
+    )
+    assert not any(p.startswith(waterdist_prefix) for p in prov.user_set_paths)
+    assert not any(p.startswith(profile_prefix) for p in prov.user_set_paths)
+
+    # Metadata-only edit on a factory-populated RefValue stays metadata-only.
+    cfg.sites[0].properties.land_cover.bldgs.waterdist.to_runoff.ref = Reference(
+        desc="factory note"
+    )
+    prov_meta = capture_provenance_from_model(cfg)
+    runoff_path = f"{waterdist_prefix}to_runoff"
+    assert not prov_meta.is_user_set(runoff_path)
+    assert prov_meta.is_metadata_only(runoff_path)
+
+    # Subsequent physical edit marks only the edited destination.
+    cfg.sites[0].properties.land_cover.bldgs.waterdist.to_runoff.value = 0.75
+    prov_mut = capture_provenance_from_model(cfg)
+    assert prov_mut.is_user_set(runoff_path)
+    assert not prov_mut.is_user_set(f"{waterdist_prefix}to_paved")
 
 
 # ---------------------------------------------------------------------------
@@ -643,6 +722,23 @@ def test_unchecked_config_is_skipped_with_explicit_reason() -> None:
     assert report.already_resolved is False
 
 
+def test_mismatched_provenance_admission_is_refused() -> None:
+    """Caller-supplied provenance cannot spoof or downgrade config admission."""
+    cfg = _load_sample_config()
+    rebuilt = SUEWSConfig.from_df_state(cfg.to_df_state())
+    prov_validated = capture_provenance_from_model(cfg)
+    prov_legacy = capture_provenance_from_model(rebuilt)
+    assert prov_validated.admission == exit_gate.ADMISSION_VALIDATED
+    assert prov_legacy.admission == exit_gate.ADMISSION_LEGACY_DF_STATE
+
+    with pytest.raises(ValueError, match="does not match configuration admission"):
+        cfg.resolve_parameters(provenance=prov_legacy)
+    with pytest.raises(ValueError, match="does not match configuration admission"):
+        resolve_for_export(cfg, contract="engine", provenance=prov_legacy)
+    with pytest.raises(ValueError, match="does not match configuration admission"):
+        rebuilt.resolve_parameters(provenance=prov_validated)
+
+
 def test_to_yaml_preserves_authored_values_not_derived_values(tmp_path: Path) -> None:
     """to_yaml persists authored inputs and never writes back derived values."""
     cfg = _load_sample_config()
@@ -740,10 +836,33 @@ def test_all_validator_input_routes_attach_resolution_report() -> None:
         assert "sites[0].properties.land_cover.bldgs.alb" in (
             rep.resolution_report.user_set_paths
         )
+        assert rep.resolution_report.provenance is not None
+        # Authored default (tstep=300) classifies identically across all 5 routes.
+        assert rep.resolution_report.provenance.leaf_state("model.control.tstep") == (
+            "authored_default"
+        )
         assert not any(
             f.get("category") == "PARAMETER_RESOLUTION"
             for f in rep.to_dict()["findings"]
         )
+
+
+def test_simulation_check_readiness_preserves_resolution_report() -> None:
+    """SUEWSSimulation.check_readiness forwards resolution_report for live configs."""
+    cfg = _load_sample_config()
+    rep_valid = SUEWSSimulation(cfg).check_readiness(mode="public")
+    assert rep_valid.resolution_report is not None
+    assert rep_valid.resolution_report.status == "resolved"
+    assert rep_valid.resolution_report.provenance is not None
+    assert rep_valid.resolution_report.provenance.leaf_state("model.control.tstep") == (
+        "authored_default"
+    )
+
+    rebuilt = SUEWSConfig.from_df_state(cfg.to_df_state())
+    rep_legacy = SUEWSSimulation(rebuilt).check_readiness(mode="dev")
+    assert rep_legacy.resolution_report is not None
+    assert rep_legacy.resolution_report.status == "already_resolved"
+    assert rep_legacy.resolution_report.already_resolved is True
 
 
 def test_conflicts_route_into_findings_eval_records_and_staged_report(
@@ -873,12 +992,26 @@ def test_catalogue_cache_key_distinguishes_admission_defaults_and_registry() -> 
     clear_simulation_validation_cache()
     raw_explicit = _load_sample_dict()
     raw_omitted = deepcopy(raw_explicit)
-    # Remove bldgs.alb so it falls back to its identical default (0.12) while
-    # differing in model_fields_set.
-    raw_omitted["sites"][0]["properties"]["land_cover"]["bldgs"].pop("alb", None)
+    # Remove model.control.tstep (300 == schema default, no ref metadata) so
+    # both configs have identical effective values and metadata, differing only
+    # in model_fields_set.
+    raw_omitted["model"]["control"].pop("tstep", None)
 
     cfg_explicit = SUEWSConfig.from_dict(raw_explicit)
     cfg_omitted = SUEWSConfig.from_dict(raw_omitted)
+    public_explicit = {
+        k: v
+        for k, v in cfg_explicit.model_dump(mode="json").items()
+        if not k.startswith("_")
+    }
+    public_omitted = {
+        k: v
+        for k, v in cfg_omitted.model_dump(mode="json").items()
+        if not k.startswith("_")
+    }
+    assert public_explicit == public_omitted
+    assert "tstep" in cfg_explicit.model.control.model_fields_set
+    assert "tstep" not in cfg_omitted.model.control.model_fields_set
     rebuilt = SUEWSConfig.from_df_state(cfg_explicit.to_df_state())
 
     call_count = 0

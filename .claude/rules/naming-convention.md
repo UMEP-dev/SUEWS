@@ -215,14 +215,13 @@ the schema-version bump that ships each rename.
 
 ### Numeric option codes
 
-Numeric option codes (`1`, `2`, `3`) are not accepted at the YAML
-surface -- they were always a leaky abstraction over Fortran integer
-flags. From the schema version that retires them (#2913), migration
-converts the integer, bare or as `{value: N}`, to the option's written
-form, and the loader rejects a numeric code with a message that names
-the converter; until that version ships, numeric codes still load and
-saved configurations still write `{value: N}`. Each option has one
-written form, from the option name table agreed on #2890
+Numeric option codes (`1`, `2`, `3`) do not belong at the YAML surface
+-- they were always a leaky abstraction over Fortran integer flags.
+From the schema version that retires them (#2913), the loader rejects a
+numeric code, bare or as `{value: N}`, with a message that names the
+converter, and migration converts it to the option's written form;
+until that version ships, numeric codes still load. The written form of
+each option is the one in the option name table agreed on #2890
 (https://github.com/UMEP-dev/SUEWS/issues/2890#issuecomment-7762179958);
 other registered names for the same option (for example
 `campbell_norman` for `CN98`) are still read, and the converter
@@ -321,13 +320,12 @@ Use snake_case for all string-valued enum values:
 - `net_radiation: narp_plus_spartacus` [OK]
 - `net_radiation: NARP+SPARTACUS` [X]
 
-Exception: a scheme known by its citation tag (author initials and a
-two-digit year) keeps the published upper-case tag as its written form,
-for example `stability: CN98`, `roughness_length_heat: K09`,
-`surface_conductance: W16` and the emissions heat bases `L11`, `J11` and
-`L11_UPDATED`, because that is how the 2026.6.5 sample configuration and
-the files built from it write them. The lower-case and descriptive names
-stay readable (Rule 3). [decision: software maintainer, 2026-12-16]
+Exception: where the option name table agreed on #2890 keeps a
+published upper-case citation tag as an option's written form (for
+example `stability: CN98`, `surface_conductance: W16`,
+`emissions: {heat: J11}`), that tag is the written form. For physics
+option values the table is authoritative.
+[decision: software maintainer, 2026-12-16]
 
 ### Units do not appear in field names
 
@@ -393,25 +391,28 @@ reusing the name would. [decision: software maintainer, 2026-12-08]
   holds the review procedure for Rule 7.
   [fact: git grep -n -A 2 "^## Step 5" .claude/agents/schema-migration-checker.md]
 
-### Respelling values is not a change of type
+### Retiring numeric option codes is not a change of type
 
-Respelling a key's values is not a change of type or meaning when all of
-the following hold:
+The physics option keys (`MODEL_PHYSICS_ENUM_FIELDS` and
+`STEBBS_PHYSICS_ENUM_FIELDS` in
+`src/supy/data_model/core/physics_families.py`) may change from numeric
+codes to their written forms (Rule 3) under the same names, because each
+value keeps its meaning, provided that:
 
-- every value the loader of the latest formal release accepted at that
-  path maps to exactly one value of the new spelling, with the same
-  meaning;
-- a handler in `src/supy/util/converter/yaml_upgrade.py` performs that
-  mapping under a `CURRENT_SCHEMA_VERSION` bump;
-- a test shows that each old value and its new spelling load to the same
-  model configuration;
-- the loader rejects each retired spelling with a message that names the
-  converter.
+- a handler in `src/supy/util/converter/yaml_upgrade.py`, under a
+  `CURRENT_SCHEMA_VERSION` bump, converts each numeric code to its
+  written form in the option name table agreed on #2890, and rejects
+  with an explanation the placeholder codes that the table leaves
+  without a name;
+- a test shows that each converted value loads to the same model
+  configuration as its numeric code did before the change;
+- the loader rejects numeric codes, bare or as `{value: N}`, with a
+  message that names the converter.
 
-Retiring numeric option codes in favour of the named form (Rule 3) is
-the case this covers. Origin: software maintainer decision of
-2026-12-16, recorded on #2890 and in the #2325 delta table.
-[decision: software maintainer, 2026-12-16]
+This covers only those keys and only this change; any other change of
+type, unit or meaning still takes a new key name. Origin: software
+maintainer decision of 2026-12-16, recorded on #2890 and in the #2325
+delta table. [decision: software maintainer, 2026-12-16]
 
 ---
 

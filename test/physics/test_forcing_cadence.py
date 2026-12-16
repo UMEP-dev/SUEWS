@@ -223,7 +223,7 @@ def test_readiness_reports_same_cadence_error(sample_config_loaded, original_hou
     uncovered = sim.check_readiness(start_date="2011-12-31", end_date="2012-01-01")
     assert uncovered.verdict == "cannot_run"
     (issue,) = uncovered.errors
-    assert issue.rule_id == "run_period"
+    assert issue.code == "forcing.run_period"
     assert issue.yaml_path == "model.control.start_time"
     assert issue.rule_id == "run_period"
 

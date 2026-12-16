@@ -1003,7 +1003,7 @@ def test_r11_clock_and_selectors(frozen, wrapped, clock):
             ValidationContext(data)
         )
         return [
-            (r.rule_id, r.status, r.severity, r.rule_id, r.message)
+            (r.rule_id, r.status, r.severity, r.code, r.message)
             for r in results
             if r.rule_id
             in {

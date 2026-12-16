@@ -814,7 +814,7 @@ def test_r1_review_regressions_older_schema_dry_run_findings(tmp_path: Path) -> 
     older_findings = env_older["data"]["files"][0]["findings"]
     assert older_findings
     assert older_findings[0]["rule_id"] == "invalid_document"
-    assert older_findings[0]["rule_id"] == "invalid_document"
+    assert older_findings[0]["code"] == "document.invalid"
     assert older_findings[0]["yaml_path"] is None
     assert all("phase" not in f for f in older_findings)
 
@@ -836,7 +836,7 @@ def test_r1_review_regressions_older_schema_dry_run_findings(tmp_path: Path) -> 
     malformed_findings = env_older_bad["data"]["files"][0]["findings"]
     assert malformed_findings
     assert malformed_findings[0]["rule_id"] == "yaml_parse_error"
-    assert malformed_findings[0]["rule_id"] == "yaml_parse_error"
+    assert malformed_findings[0]["code"] == "document.yaml_syntax"
     assert "legacy_code" not in malformed_findings[0]
     assert malformed_findings[0]["yaml_path"] is None
     assert all("phase" not in f for f in malformed_findings)

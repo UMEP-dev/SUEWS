@@ -724,3 +724,158 @@ def test_cli_accepts_introducing_manifest_digests_from_historical_base(
 
     assert audit.main(["--base", "master"]) == 0
     assert "forcing-manifest" in capsys.readouterr().out
+
+
+# Development versions (gh#2908): between releases the last history entry may
+# be one mutable ``MAJOR.MINOR.PATCH-dev.N`` entry; frozen entries stay
+# append-only and the release replaces the development entry with its target.
+
+_FROZEN = (("1.0.0", _DIGEST_A), ("1.1.0", _DIGEST_B))
+
+
+def test_development_tail_is_a_valid_state() -> None:
+    audit._validate_state(
+        "output", _state("1.2.0-dev.1", *_FROZEN, ("1.2.0-dev.1", _DIGEST_C))
+    )
+    audit._validate_state("output", _state("1.0.0-dev.2", ("1.0.0-dev.2", _DIGEST_A)))
+
+
+@pytest.mark.parametrize(
+    ("versions", "message"),
+    [
+        (
+            (("1.0.0", _DIGEST_A), ("1.1.0-dev.1", _DIGEST_B), ("1.1.0", _DIGEST_C)),
+            "must be the last entry",
+        ),
+        ((*_FROZEN, ("1.1.0-dev.1", _DIGEST_C)), "above the last frozen release"),
+        ((*_FROZEN, ("1.0.5-dev.1", _DIGEST_C)), "above the last frozen release"),
+        ((("2.0.0-dev.1", _DIGEST_A),), "first public version"),
+        ((*_FROZEN, ("1.2.0-dev.0", _DIGEST_C)), "MAJOR.MINOR.PATCH"),
+        ((*_FROZEN, ("1.2.0-dev.01", _DIGEST_C)), "MAJOR.MINOR.PATCH"),
+        ((*_FROZEN, ("1.2.0-rc.1", _DIGEST_C)), "MAJOR.MINOR.PATCH"),
+        ((*_FROZEN, ("1.2.0-dev.1", "not-a-digest")), "SHA-256"),
+    ],
+)
+def test_invalid_development_entries_are_rejected(
+    versions: tuple[tuple[str, str], ...],
+    message: str,
+) -> None:
+    with pytest.raises(audit.AuditFailure, match=message):
+        audit._validate_state("forcing", _state(versions[-1][0], *versions))
+
+
+@pytest.mark.parametrize(
+    ("base_versions", "current_versions"),
+    [
+        # Start a development cycle.
+        (_FROZEN, (*_FROZEN, ("1.2.0-dev.1", _DIGEST_C))),
+        # Another change in the cycle raises the counter.
+        (
+            (*_FROZEN, ("1.2.0-dev.1", _DIGEST_C)),
+            (*_FROZEN, ("1.2.0-dev.2", _DIGEST_A)),
+        ),
+        # A breaking change raises the target as well.
+        (
+            (*_FROZEN, ("1.2.0-dev.1", _DIGEST_C)),
+            (*_FROZEN, ("2.0.0-dev.2", _DIGEST_A)),
+        ),
+        # The release freezes the target.
+        (
+            (*_FROZEN, ("1.2.0-dev.3", _DIGEST_C)),
+            (*_FROZEN, ("1.2.0", _DIGEST_A)),
+        ),
+        # A revert removes the development version.
+        ((*_FROZEN, ("1.2.0-dev.1", _DIGEST_C)), _FROZEN),
+    ],
+)
+def test_development_transitions_are_accepted(
+    base_versions: tuple[tuple[str, str], ...],
+    current_versions: tuple[tuple[str, str], ...],
+) -> None:
+    base = _state(base_versions[-1][0], *base_versions)
+    current = _state(current_versions[-1][0], *current_versions)
+
+    assert audit._validate_transition("output", base, current)
+    assert audit._validate_manifest_digests_transition(base_versions, current_versions)
+
+
+@pytest.mark.parametrize(
+    ("base_versions", "current_versions", "message"),
+    [
+        (
+            (*_FROZEN, ("1.2.0-dev.1", _DIGEST_C)),
+            (*_FROZEN, ("1.2.0-dev.1", _DIGEST_A)),
+            "increase its counter",
+        ),
+        (
+            (*_FROZEN, ("1.2.0-dev.2", _DIGEST_C)),
+            (*_FROZEN, ("1.2.0-dev.2", _DIGEST_C), ("1.2.0-dev.3", _DIGEST_A)),
+            "must be the last entry",
+        ),
+        (
+            (*_FROZEN, ("1.2.0-dev.2", _DIGEST_C)),
+            (*_FROZEN, ("1.2.0-dev.1", _DIGEST_A)),
+            "move forward",
+        ),
+        (
+            (*_FROZEN, ("2.0.0-dev.2", _DIGEST_C)),
+            (*_FROZEN, ("1.2.0-dev.3", _DIGEST_A)),
+            "move forward",
+        ),
+        (
+            (*_FROZEN, ("2.0.0-dev.2", _DIGEST_C)),
+            (*_FROZEN, ("1.2.0", _DIGEST_A)),
+            "must append exactly '2.0.0'",
+        ),
+        (
+            (*_FROZEN, ("1.2.0-dev.2", _DIGEST_C)),
+            (("1.0.0", _DIGEST_A), ("1.1.0", _DIGEST_C), ("1.2.0", _DIGEST_A)),
+            "append-only",
+        ),
+    ],
+)
+def test_invalid_development_transitions_are_rejected(
+    base_versions: tuple[tuple[str, str], ...],
+    current_versions: tuple[tuple[str, str], ...],
+    message: str,
+) -> None:
+    base = _state(base_versions[-1][0], *base_versions)
+    current = _state(current_versions[-1][0], *current_versions)
+
+    with pytest.raises(audit.AuditFailure, match=message):
+        audit._validate_state("output", current)
+        audit._validate_transition("output", base, current)
+
+
+def test_cli_accepts_a_development_cycle_and_its_release(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "master")
+    _write_versions(repo, "forcing", None, {})
+    _write_versions(repo, "output", "1.0.0", {"1.0.0": _DIGEST_A})
+    _commit(repo, "publish output")
+    monkeypatch.chdir(repo)
+
+    _git(repo, "checkout", "-qb", "dev1")
+    _write_versions(
+        repo, "output", "1.1.0-dev.1", {"1.0.0": _DIGEST_A, "1.1.0-dev.1": _DIGEST_B}
+    )
+    assert audit.main(["--base", "master"]) == 0
+    _commit(repo, "start development")
+    _git(repo, "checkout", "-q", "master")
+    _git(repo, "merge", "-q", "--ff-only", "dev1")
+
+    _git(repo, "checkout", "-qb", "release")
+    _write_versions(repo, "output", "1.1.0", {"1.0.0": _DIGEST_A, "1.1.0": _DIGEST_C})
+    assert audit.main(["--base", "master"]) == 0
+    assert "output" in capsys.readouterr().out
+
+    _write_versions(
+        repo, "output", "1.1.0-dev.1", {"1.0.0": _DIGEST_A, "1.1.0-dev.1": _DIGEST_C}
+    )
+    assert audit.main(["--base", "master"]) == 1
+    assert "increase its counter" in capsys.readouterr().err

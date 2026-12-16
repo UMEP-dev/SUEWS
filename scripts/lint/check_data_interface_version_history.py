@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Check that forcing, output, and forcing-manifest histories remain append-only.
 
+Frozen releases (``MAJOR.MINOR.PATCH``) are append-only. Between releases the
+last entry may be one development version (``MAJOR.MINOR.PATCH-dev.N``), the
+only mutable entry: each later contract change replaces it with a higher
+counter, and the release replaces it with its frozen target.
+
 This audit enforces append-only immutability for the version registries in
 ``src/supy/data_model/{forcing,output}/version.py`` and the pinned forcing
 manifest digest map ``FORCING_PUBLISHED_MANIFEST_DIGESTS`` in
@@ -51,6 +56,12 @@ _FORCING_MANIFEST_PATH = "src/supy/data_model/contracts.py"
 _FORCING_MANIFEST_SYMBOL = "FORCING_PUBLISHED_MANIFEST_DIGESTS"
 _READONLY_DICT_METHODS = frozenset({"copy", "get", "items", "keys", "values"})
 _SEMVER = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
+# A development version names the release it is heading for and counts the
+# contract changes made towards it: ``4.1.0-dev.3``. It may only be the last
+# history entry, and it is replaced (never kept) when the release freezes it.
+_DEVELOPMENT = re.compile(
+    r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-dev\.([1-9][0-9]*)$"
+)
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
@@ -875,14 +886,43 @@ def _parse_manifest_digests(
     return _parse_string_dict_literal(value_node, symbol_name)
 
 
+def _parse_development(version: str) -> tuple[tuple[int, int, int], int] | None:
+    match = _DEVELOPMENT.fullmatch(version)
+    if match is None:
+        return None
+    major, minor, patch, counter = (int(part) for part in match.groups())
+    return (major, minor, patch), counter
+
+
+def _development_parts(version: str) -> tuple[tuple[int, int, int], int]:
+    parsed = _parse_development(version)
+    if parsed is None:
+        raise ValueError(f"{version!r} is not a development version")
+    return parsed
+
+
+def _split_development(
+    versions: tuple[tuple[str, str], ...],
+) -> tuple[tuple[tuple[str, str], ...], tuple[str, str] | None]:
+    """Split a history into its frozen entries and its development tail."""
+    if versions and _parse_development(versions[-1][0]) is not None:
+        return versions[:-1], versions[-1]
+    return versions, None
+
+
 def _validate_version_entries(
     label: str,
     versions: tuple[tuple[str, str], ...],
 ) -> None:
+    frozen, development = _split_development(versions)
     previous: tuple[int, int, int] | None = None
-    for index, (version, digest) in enumerate(versions):
+    for index, (version, digest) in enumerate(frozen):
         match = _SEMVER.fullmatch(version)
         if match is None:
+            if _parse_development(version) is not None:
+                raise AuditFailure(
+                    f"{label}: development version {version!r} must be the last entry"
+                )
             raise AuditFailure(
                 f"{label}: version {version!r} must use stable MAJOR.MINOR.PATCH SemVer"
             )
@@ -897,6 +937,22 @@ def _validate_version_entries(
             )
         previous = parsed
 
+    if development is None:
+        return
+    version, digest = development
+    target, _ = _development_parts(version)
+    if previous is None and target != (1, 0, 0):
+        raise AuditFailure(f"{label}: the first public version must be '1.0.0'")
+    if previous is not None and target <= previous:
+        raise AuditFailure(
+            f"{label}: development version {version!r} must target a version "
+            "above the last frozen release"
+        )
+    if _DIGEST.fullmatch(digest) is None:
+        raise AuditFailure(
+            f"{label}: version {version!r} needs a lowercase SHA-256 digest"
+        )
+
 
 def _validate_state(kind: InterfaceKind, state: VersionState) -> None:
     if not state.versions:
@@ -910,25 +966,74 @@ def _validate_state(kind: InterfaceKind, state: VersionState) -> None:
     _validate_version_entries(kind, state.versions)
 
 
+def _validate_history_transition(
+    label: str,
+    base: tuple[tuple[str, str], ...],
+    current: tuple[tuple[str, str], ...],
+    append_only_message: str,
+) -> bool:
+    """Check one history change; return whether the history changed.
+
+    Frozen entries are append-only. The development tail is the one
+    mutable entry: a later change replaces it with a higher counter (and a
+    target that never falls), the release replaces it with its frozen
+    target, and a revert may remove it.
+    """
+    base_frozen, base_development = _split_development(base)
+    current_frozen, current_development = _split_development(current)
+    base_length = len(base_frozen)
+    if len(current_frozen) < base_length or current_frozen[:base_length] != base_frozen:
+        raise AuditFailure(append_only_message)
+
+    newly_frozen = current_frozen[base_length:]
+    if base_development is not None and newly_frozen:
+        base_target, _ = _development_parts(base_development[0])
+        target_text = ".".join(str(part) for part in base_target)
+        if tuple(version for version, _ in newly_frozen) != (target_text,):
+            raise AuditFailure(
+                f"{label}: freezing development version {base_development[0]!r} "
+                f"must append exactly {target_text!r}"
+            )
+
+    if (
+        base_development is not None
+        and current_development is not None
+        and not newly_frozen
+        and current_development != base_development
+    ):
+        base_target, base_counter = _development_parts(base_development[0])
+        current_target, current_counter = _development_parts(current_development[0])
+        if current_development[0] == base_development[0]:
+            raise AuditFailure(
+                f"{label}: development version {base_development[0]!r} changed "
+                "content; increase its counter"
+            )
+        if current_counter <= base_counter or current_target < base_target:
+            raise AuditFailure(
+                f"{label}: development version must move forward from "
+                f"{base_development[0]!r}; got {current_development[0]!r}"
+            )
+
+    return current != base
+
+
 def _validate_transition(
     kind: InterfaceKind,
     base: VersionState,
     current: VersionState,
 ) -> bool:
-    base_length = len(base.versions)
-    if (
-        len(current.versions) < base_length
-        or current.versions[:base_length] != base.versions
-    ):
-        raise AuditFailure(f"{kind}: released version history is append-only")
-
-    appended = len(current.versions) > base_length
+    changed = _validate_history_transition(
+        kind,
+        base.versions,
+        current.versions,
+        f"{kind}: released version history is append-only",
+    )
     current_changed = current.current != base.current
-    if appended != current_changed:
+    if changed != current_changed:
         raise AuditFailure(
             f"{kind}: current version and version history must change together"
         )
-    return appended
+    return changed
 
 
 def _validate_manifest_digests(digests: tuple[tuple[str, str], ...]) -> None:
@@ -941,12 +1046,12 @@ def _validate_manifest_digests_transition(
     base: tuple[tuple[str, str], ...],
     current: tuple[tuple[str, str], ...],
 ) -> bool:
-    base_length = len(base)
-    if len(current) < base_length or current[:base_length] != base:
-        raise AuditFailure(
-            "forcing-manifest: FORCING_PUBLISHED_MANIFEST_DIGESTS is append-only"
-        )
-    return len(current) > base_length
+    return _validate_history_transition(
+        "forcing-manifest",
+        base,
+        current,
+        "forcing-manifest: FORCING_PUBLISHED_MANIFEST_DIGESTS is append-only",
+    )
 
 
 def _validate_manifest_digests_parity(
@@ -1044,7 +1149,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if changed:
         print(
-            "[data-interface-version-history] appended version history: "
+            "[data-interface-version-history] changed version history: "
             + ", ".join(changed)
         )
     else:

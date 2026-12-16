@@ -8,6 +8,7 @@ from hashlib import sha256
 import importlib
 import json
 from pathlib import Path
+import re
 import sys
 from types import ModuleType
 from typing import Any
@@ -28,6 +29,10 @@ CURRENT_FORCING_VERSION = version_registry.CURRENT_FORCING_VERSION
 FORCING_VERSIONS = version_registry.FORCING_VERSIONS
 
 ARTEFACT_ROOT = SOURCE_ROOT / "supy/data_model/forcing/artefacts"
+_RELEASE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z", re.ASCII)
+_DEVELOPMENT = re.compile(
+    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-dev\.[1-9][0-9]*\Z", re.ASCII
+)
 
 
 class ForcingContractAuditError(RuntimeError):
@@ -110,16 +115,34 @@ def write_forcing_contract_artefact(
     version: str,
     project_root: Path = PROJECT_ROOT,
 ) -> str:
-    """Write a new release without overwriting different bytes."""
+    """Write a release or development artefact and return its digest.
+
+    A frozen release is never overwritten with different bytes. A development
+    version (``MAJOR.MINOR.PATCH-dev.N``) is the one mutable artefact: writing
+    any version removes every other development artefact, so that the stored
+    files keep matching ``FORCING_VERSIONS`` once its entry is replaced.
+    """
+    is_development = _DEVELOPMENT.fullmatch(version) is not None
+    if not is_development and _RELEASE.fullmatch(version) is None:
+        raise ForcingContractAuditError(
+            f"{version!r} is neither MAJOR.MINOR.PATCH nor MAJOR.MINOR.PATCH-dev.N"
+        )
     content = build_forcing_contract_artefact()
-    path = project_root / f"src/supy/data_model/forcing/artefacts/{version}.json"
-    if path.exists() and path.read_bytes() != content:
+    artefact_root = project_root / "src/supy/data_model/forcing/artefacts"
+    path = artefact_root / f"{version}.json"
+    if path.exists() and path.read_bytes() != content and not is_development:
         raise ForcingContractAuditError(
             f"refusing to overwrite different bytes in {path}"
         )
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
+    if is_development or not path.exists():
+        artefact_root.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
+    for stale in sorted(artefact_root.glob("*.json")):
+        if (
+            stale.name != path.name
+            and _DEVELOPMENT.fullmatch(stale.name.removesuffix(".json")) is not None
+        ):
+            stale.unlink()
     return _digest(content)
 
 

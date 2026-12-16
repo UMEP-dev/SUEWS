@@ -62,3 +62,26 @@ def test_published_catalogue_is_packaged(version: str) -> None:
         f"artefacts/{version}/catalogue.json"
     )
     assert catalogue.is_file()
+
+
+def test_development_bundle_is_the_one_mutable_bundle(tmp_path: Path) -> None:
+    """Rewrite development bundles freely, remove stale ones, never overwrite a release (gh#2908)."""
+    artefacts = tmp_path / "src/supy/data_model/output/artefacts"
+    released = artefacts / "1.0.0"
+    released.mkdir(parents=True)
+    (released / "manifest.json").write_text("{}\n", encoding="ascii")
+
+    first = audit.write_output_contract_bundle("1.1.0-dev.1", tmp_path)
+    (artefacts / "1.1.0-dev.1/catalogue.json").write_text("{}\n", encoding="ascii")
+    assert audit.write_output_contract_bundle("1.1.0-dev.1", tmp_path) == first
+    audit.write_output_contract_bundle("1.1.0-dev.2", tmp_path)
+    assert sorted(path.name for path in artefacts.iterdir()) == ["1.0.0", "1.1.0-dev.2"]
+
+    audit.write_output_contract_bundle("1.1.0", tmp_path)
+    assert sorted(path.name for path in artefacts.iterdir()) == ["1.0.0", "1.1.0"]
+
+    with pytest.raises(audit.OutputContractAuditError, match="refusing to overwrite"):
+        audit.write_output_contract_bundle("1.0.0", tmp_path)
+    for version in ("1.1", "1.1.0-rc.1", "1.1.0-dev.0", "../1.1.0"):
+        with pytest.raises(audit.OutputContractAuditError, match="neither"):
+            audit.write_output_contract_bundle(version, tmp_path)

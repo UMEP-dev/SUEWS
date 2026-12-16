@@ -23,6 +23,7 @@ from validator_parity_corpus import case_names, load_snapshot, write_case
 import yaml
 
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.validation.pipeline.document import format_pydantic_loc
 from supy.data_model.validation.pipeline.report_schema import public_yaml_path
 from supy.data_model.validation.read_conditions import schema_has_path
 
@@ -173,8 +174,16 @@ def test_every_reported_path_resolves_in_the_document(
         # surface name suggests: alb_id is an initial state.
         ("grass.alb_id", 0, "sites[0].initial_states.grass.alb_id"),
         ("name", 3, "sites[3].name"),
+        # A key the user wrote is kept as written, whatever it is made of.
+        ("sites[0].properties.bad[red]x", 0, "sites[0].properties.bad[red]x"),
+        ("model.<<.x", None, "model.<<.x"),
+        # A finding that belongs to no site names a key at the top of the
+        # file: a legacy version key, or a duplicated key that stops parsing.
+        ("config_version", None, "config_version"),
+        ("1.0", None, "1.0"),
         # Not a field the schema places under a site, or not a path at all.
         ("same_albedo_roof", 0, None),
+        ("ie_end in site KCL", None, None),
         ("storageheatmethod-ohmincqf", None, None),
         ("anthropogenic_emissions.startdls,enddls", 0, None),
         ("lat", None, None),
@@ -191,3 +200,42 @@ def test_public_yaml_path_form(
     field.
     """
     assert public_yaml_path(raw, site_index=site_index) == expected
+
+
+def _site_props(**props: Any) -> dict[str, Any]:
+    return {"sites": [{"properties": props}]}
+
+
+@pytest.mark.parametrize(
+    ("loc", "document", "expected"),
+    [
+        # A wrong-type value: Pydantic names the union arms after the field.
+        (
+            ("sites", 0, "properties", "lat", "RefValue[float]"),
+            _site_props(lat="abc"),
+            "sites[0].properties.lat",
+        ),
+        (
+            ("sites", 0, "properties", "lat", "float"),
+            _site_props(lat="abc"),
+            "sites[0].properties.lat",
+        ),
+        (
+            ("sites", 0, "properties", "lat", "RefValue[float]", "value"),
+            _site_props(lat={"value": "abc"}),
+            "sites[0].properties.lat.value",
+        ),
+        # A missing field and a key the schema does not know are kept.
+        (("sites", 0, "properties", "lat"), _site_props(), "sites[0].properties.lat"),
+        (
+            ("sites", 0, "properties", "bad[red]x"),
+            _site_props(**{"bad[red]x": 42}),
+            "sites[0].properties.bad[red]x",
+        ),
+    ],
+)
+def test_pydantic_location_ends_at_the_written_key(
+    loc: tuple[Any, ...], document: dict[str, Any], expected: str
+) -> None:
+    """A Pydantic location reads as the path of the key the user wrote."""
+    assert format_pydantic_loc(loc, document) == expected

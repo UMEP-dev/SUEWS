@@ -131,6 +131,14 @@ def _stebbs_anthropogenic_heat(cfg: dict) -> None:
     cfg["model"]["physics"]["emissions"]["heat"] = "stebbs"
 
 
+def _storage_heat_stebbs(cfg: dict) -> None:
+    cfg["model"]["physics"]["storage_heat"] = "stebbs"
+
+
+def _lat_wrong_type(cfg: dict) -> None:
+    _props(cfg)["lat"] = "abc"
+
+
 def _dls_half(cfg: dict) -> None:
     _props(cfg)["anthropogenic_emissions"]["enddls"] = None
 
@@ -206,6 +214,8 @@ SAMPLE_CASES: dict[str, Mutation | None] = {
     "dls_half": _dls_half,
     "ohm_include_qf": _ohm_include_qf,
     "stebbs_anthropogenic_heat": _stebbs_anthropogenic_heat,
+    "storage_heat_stebbs": _storage_heat_stebbs,
+    "lat_wrong_type": _lat_wrong_type,
     "rsl_rst_hoegstrom": _rsl_rst_hoegstrom,
     "rsl_variable_bh71": _rsl_variable_bh71,
     "bad_rsl_name": _bad_rsl_name,

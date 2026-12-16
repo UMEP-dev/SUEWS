@@ -2525,8 +2525,8 @@ def test_omitted_soilstore_over_capacity_proposes_repair_with_omission_provenanc
         forcing="off",
         science_fixes="suggest",
     )
-    assert any("paved.soilstore" in s.yaml_path for s in rep_map.suggestions)
-    assert any("paved.soilstore" in s.yaml_path for s in rep_model.suggestions)
+    assert any("paved.soilstore" in (s.yaml_path or "") for s in rep_map.suggestions)
+    assert any("paved.soilstore" in (s.yaml_path or "") for s in rep_model.suggestions)
 
     cfg100_path = _write_yaml(tmp_path / "cap100_omitted.yml", cap100)
     cli_100 = CliRunner().invoke(

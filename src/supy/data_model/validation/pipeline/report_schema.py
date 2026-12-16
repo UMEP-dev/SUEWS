@@ -55,12 +55,15 @@ VALID_PHASES = frozenset({"A", "B", "C"})
 
 
 _SITE_HEAD_RE = re.compile(r"^sites(?:\.(\d+)|\[(\d+)\])(?=$|[.\[])")
-#: One path segment: a field name, or a list index in brackets. A mapping key
-#: after a dot may be all digits (a profile slot such as ``working_day.1``).
-_SEGMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|\[\d+\]")
+#: A path a rule wrote relative to a site: field names, list indices in
+#: brackets, and all-digit mapping keys after a dot (a profile slot such as
+#: ``working_day.1``).
 _PATH_FORM_RE = re.compile(
     r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+|\[\d+\])*"
 )
+#: A rule label rather than a path: option names joined by ``-`` or ``,``
+#: (``storageheatmethod-ohmincqf``, ``startdls,enddls``) or prose.
+_LABEL_RE = re.compile(r"[-,\s]")
 #: Where under a site a path written relative to that site can sit, nearest
 #: first. ``public_yaml_path`` keeps the one place the schema declares.
 _SITE_RELATIVE_ROOTS = ("", "properties.", "properties.land_cover.", "initial_states.")
@@ -84,40 +87,57 @@ def public_yaml_path(
     in brackets: ``sites[0].properties.land_cover.paved.sfr``. A site is
     always named by its position in ``sites``, never by its gridid.
 
-    A path a rule wrote relative to a site (``lat``, ``paved.sfr``,
-    ``grass.alb_id``) is rooted at ``sites[<site_index>]`` under the one
-    place the configuration schema declares it; it is never guessed. A value
-    that is not a path (an empty string, a rule label such as
-    ``storageheatmethod-ohmincqf``), or a relative path the schema places
-    nowhere or in more than one place, gives ``None``: the finding then names
-    no field, and its message says what it is about.
+    - A path under ``sites`` keeps its keys as written; only the site is
+      renamed to ``sites[<site_index>]``.
+    - A path whose first key is a top-level key of the configuration
+      (``model.physics.net_radiation``) is kept as written.
+    - A path a rule wrote relative to a site (``lat``, ``paved.sfr``,
+      ``grass.alb_id``) is rooted at ``sites[<site_index>]`` under the one
+      place the configuration schema declares it; it is never guessed.
+    - A finding that belongs to no site names a key at the top of the file as
+      written (``config_version``, a duplicated key in a file that does not
+      parse); that path is kept.
+
+    A value that is not a path (an empty string, a rule label such as
+    ``storageheatmethod-ohmincqf``), a relative path the schema places
+    nowhere or in more than one place, or a site field with no site gives
+    ``None``: the finding then names no field, and its message says what it
+    is about.
     """
     raw = (yaml_path or "").strip()
+    if not raw:
+        return None
     head = _SITE_HEAD_RE.match(raw)
     if head is not None:
         written = int(head.group(1) or head.group(2))
         index = site_index if site_index is not None else written
-        raw = f"sites[{index}]{raw[head.end():]}"
-    if not _PATH_FORM_RE.fullmatch(raw):
-        return None
-    first = _SEGMENT_RE.match(raw).group(0)
+        return f"sites[{index}]{raw[head.end():]}"
+    first = re.split(r"[.\[]", raw, maxsplit=1)[0]
     root_keys, site_keys = _document_root_keys()
-    if first == "sites" or (
-        first in root_keys and (site_index is None or first not in site_keys)
-    ):
+    if first in root_keys and (site_index is None or first not in site_keys):
         return raw
+    relative = _PATH_FORM_RE.fullmatch(raw) is not None
     if site_index is None:
+        if _LABEL_RE.search(raw) or (relative and _site_places(raw)):
+            return None
+        return raw
+    if not relative:
         return None
+    places = _site_places(raw)
+    if len(places) != 1:
+        return None
+    return f"sites[{site_index}].{places[0]}{raw}"
+
+
+def _site_places(raw: str) -> list[str]:
+    """Return where under a site the configuration schema declares *raw*."""
     from ..read_conditions import schema_has_path  # ruff: ignore[import-outside-top-level]
 
-    places = [
+    return [
         root
         for root in _SITE_RELATIVE_ROOTS
         if schema_has_path(f"sites.*.{root}{raw}")
     ]
-    if len(places) != 1:
-        return None
-    return f"sites[{site_index}].{places[0]}{raw}"
 
 
 @dataclass

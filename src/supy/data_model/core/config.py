@@ -4237,7 +4237,7 @@ class SUEWSConfig(DataModelBase):
                 RuleFinding(
                     rule_id="option_dependencies",
                     message=v.message,
-                    path="storageheatmethod-netradiationmethod",
+                    path=v.path or v.parameter,
                     site_index=None,
                 )
                 for v in netrad_violations

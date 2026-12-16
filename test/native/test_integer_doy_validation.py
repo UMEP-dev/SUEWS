@@ -68,6 +68,11 @@ pytestmark = [
 ]
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+# Findings name a site by position, with the full path below it (gh#2871);
+# the start/end daylight-saving pair is reported against the block holding
+# both days.
+_SITE0 = "sites[0].properties"
+_DLS_PATH = "properties.anthropogenic_emissions"
 _KEEP_DOY = object()
 _OMIT_DOY = object()
 _SOIL_MIGRATION_CTX = SoilMigrationContext(
@@ -1296,15 +1301,15 @@ def test_half_specified_dst_policy_and_site_dst_matrix(
         forcing="off",
         science_fixes=science_fixes,
     )
-    b_issues = [i for i in report.phases[1].issues if "startdls,enddls" in (i.yaml_path or "")]
+    b_issues = [i for i in report.phases[1].issues if (i.yaml_path or "").endswith(_DLS_PATH)]
 
     if has_dst and science_fixes == "apply":
         assert report.is_valid, report.to_text()
         assert not report.has_errors
         assert any(i.severity == "INFO" for i in b_issues)
         applied_params = {i.yaml_path for i in report.applied_fixes}
-        assert f"anthropogenic_emissions.{missing_key}" in applied_params
-        assert f"anthropogenic_emissions.{present_key}" not in applied_params
+        assert f"{_SITE0}.anthropogenic_emissions.{missing_key}" in applied_params
+        assert f"{_SITE0}.anthropogenic_emissions.{present_key}" not in applied_params
 
         cfg_path = _write_yaml(tmp_path / "half_dst.yml", cfg)
         cli_res = CliRunner().invoke(
@@ -1333,7 +1338,7 @@ def test_half_specified_dst_policy_and_site_dst_matrix(
     else:
         assert not report.is_valid
         assert report.has_errors
-        dls_errors = [i for i in report.phases[1].issues if i.severity == "ERROR" and "startdls,enddls" in (i.yaml_path or "")]
+        dls_errors = [i for i in report.phases[1].issues if i.severity == "ERROR" and (i.yaml_path or "").endswith(_DLS_PATH)]
         assert len(dls_errors) == 1
         if has_dst:
             assert dls_errors[0].suggested_value == expected_missing
@@ -1357,7 +1362,7 @@ def test_half_specified_dst_apply_without_year_still_errors(
     )
     assert not report.is_valid
     assert any(
-        i.severity == "ERROR" and "startdls,enddls" in (i.yaml_path or "")
+        i.severity == "ERROR" and (i.yaml_path or "").endswith(_DLS_PATH)
         for i in report.errors
     )
 
@@ -1438,7 +1443,7 @@ def test_half_dst_unavailable_timezone_lookup_does_not_claim_no_dst(
     )
     assert not report.is_valid
     dls_errors = [
-        i for i in report.errors if "startdls,enddls" in (i.yaml_path or "")
+        i for i in report.errors if (i.yaml_path or "").endswith(_DLS_PATH)
     ]
     assert len(dls_errors) == 1
     msg = dls_errors[0].message.lower()
@@ -1512,7 +1517,7 @@ def test_half_dst_partial_lookup_and_first_of_month_transition(
     )
     assert not partial_missing.is_valid
     dls_errs = [
-        i for i in partial_missing.errors if "startdls,enddls" in (i.yaml_path or "")
+        i for i in partial_missing.errors if (i.yaml_path or "").endswith(_DLS_PATH)
     ]
     assert len(dls_errs) == 1
     assert "no daylight saving transition" not in dls_errs[0].message.lower()
@@ -1564,7 +1569,7 @@ def test_multi_period_dst_africa_casablanca_2012_public_api_and_cli(
         )
         assert not rep_half.is_valid, (science_fixes, rep_half.to_text())
         dls_errs = [
-            i for i in rep_half.errors if "startdls,enddls" in (i.yaml_path or "")
+            i for i in rep_half.errors if (i.yaml_path or "").endswith(_DLS_PATH)
         ]
         assert len(dls_errs) == 1, rep_half.errors
         err_msg = dls_errs[0].message
@@ -1631,7 +1636,7 @@ def test_multi_period_dst_africa_casablanca_2012_public_api_and_cli(
     )
     assert rep_paired.is_valid, rep_paired.to_text()
     dls_warns = [
-        i for i in rep_paired.warnings if "startdls,enddls" in (i.yaml_path or "")
+        i for i in rep_paired.warnings if (i.yaml_path or "").endswith(_DLS_PATH)
     ]
     assert len(dls_warns) == 1, rep_paired.warnings
     assert "Africa/Casablanca" in dls_warns[0].message
@@ -1722,8 +1727,8 @@ def test_dst_base_offset_and_transitions_derived_together_for_casablanca_2019(
     )
     assert rep.is_valid, rep.to_text()
     applied = {fix.yaml_path: str(fix.suggested_value) for fix in rep.applied_fixes}
-    assert applied.get("anthropogenic_emissions.enddls") == "125"
-    assert applied.get("timezone") == "0"
+    assert applied.get(f"{_SITE0}.anthropogenic_emissions.enddls") == "125"
+    assert applied.get(f"{_SITE0}.timezone") == "0"
 
 
 def test_dst_failed_daily_localisation_marks_scan_incomplete_and_blocks_auto_patch(
@@ -1800,7 +1805,7 @@ def test_dst_timezone_lookup_exception_preserves_valid_pair_and_reports_half_pai
     assert not rep_half.is_valid
     assert not any(i._internal_code.startswith("VALIDATOR.RULE_FAILED") for i in rep_half.issues)
     assert any(
-        "startdls,enddls" in (e.yaml_path or "") and "unavailable" in e.message.lower()
+        (e.yaml_path or "").endswith(_DLS_PATH) and "unavailable" in e.message.lower()
         for e in rep_half.errors
     ), rep_half.errors
 

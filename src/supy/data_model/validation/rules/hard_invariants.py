@@ -809,6 +809,7 @@ def check_irrigation_doy_pair(
                     code=f"IRRIGATION.{param_name.upper()}.INVALID_TYPE",
                     category="IRRIGATION",
                     parameter=f"{param_name}{site_suffix}",
+                    path=f"irrigation.{param_name}",
                     message=str(exc),
                     suggested_value=(
                         f"Replace decimal or non-integer values with an integer "
@@ -841,6 +842,7 @@ def check_irrigation_doy_pair(
                     code=f"IRRIGATION.{param_name.upper()}.OUT_OF_RANGE",
                     category="IRRIGATION",
                     parameter=f"{param_name}{site_suffix}",
+                    path=f"irrigation.{param_name}",
                     message=(
                         f"{param_name}={param_value} is invalid. "
                         f"Must be an integer day of year between 1 and {max_doy}"
@@ -860,6 +862,7 @@ def check_irrigation_doy_pair(
                 code="IRRIGATION.WINDOW_UNPAIRED",
                 category="IRRIGATION",
                 parameter=f"irrigation{site_suffix}",
+                path="irrigation",
                 message=(
                     f"{prefix}Both ie_start and ie_end must be specified together "
                     "(both set to valid integer DOY), "

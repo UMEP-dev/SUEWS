@@ -167,9 +167,13 @@ def _extract_site_gridids(raw_data: Any) -> list[int]:
 
 
 def _make_restart_issue(
-    code: str, message: str, *, yaml_path: str = "checkpoint"
+    code: str, message: str, *, yaml_path: str | None = None
 ) -> Issue:
-    """Build a blocking restart/runtime-readiness issue."""
+    """Build a blocking restart/runtime-readiness issue.
+
+    The checkpoint is a command argument, not a configuration field, so a
+    finding about it names no path (gh#2871).
+    """
     return Issue(
         phase="C",
         severity=SEVERITY_ERROR,
@@ -183,7 +187,7 @@ def _make_restart_issue(
 
 
 def _restart_error_result(
-    code: str, message: str, *, yaml_path: str = "checkpoint"
+    code: str, message: str, *, yaml_path: str | None = None
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Build a blocking restart-readiness issue and rule evaluation record."""
     issue = _make_restart_issue(code, message, yaml_path=yaml_path)
@@ -1129,7 +1133,6 @@ def _check_sim_restart(
             _make_restart_issue(
                 "C.RUNTIME.RESTART_INVALID",
                 "No initial state loaded. Use update_config() first.",
-                yaml_path="checkpoint",
             )
         )
 
@@ -1166,7 +1169,7 @@ def _check_sim_restart(
         except Exception as exc:
             restart_issues.append(
                 _make_restart_issue(
-                    "C.RUNTIME.RESTART_INVALID", str(exc), yaml_path="checkpoint"
+                    "C.RUNTIME.RESTART_INVALID", str(exc)
                 )
             )
 

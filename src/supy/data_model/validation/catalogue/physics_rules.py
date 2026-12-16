@@ -571,6 +571,7 @@ def validate_smdmethod_dependency(smdmethod, yaml_data):
                     status="ERROR",
                     category="MODEL_OPTIONS",
                     parameter="smdmethod-soil_observation",
+                    path="model.physics.soil_moisture",
                     message=(
                         f"SMDMethod is set to {smdmethod} (observed soil moisture), "
                         f"but site(s) {sites_missing_soil_obs} are missing the required "

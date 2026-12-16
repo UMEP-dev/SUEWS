@@ -726,6 +726,7 @@ def _half_configured_dls_result(
                 status="ERROR",
                 category="GEOGRAPHY",
                 parameter="anthropogenic_emissions.startdls,enddls",
+                path="anthropogenic_emissions",
                 site_index=site_idx,
                 site_gridid=site_gridid,
                 message=(
@@ -746,6 +747,7 @@ def _half_configured_dls_result(
                 status="ERROR",
                 category="GEOGRAPHY",
                 parameter="anthropogenic_emissions.startdls,enddls",
+                path="anthropogenic_emissions",
                 site_index=site_idx,
                 site_gridid=site_gridid,
                 message=(
@@ -768,6 +770,7 @@ def _half_configured_dls_result(
                     status="INFO",
                     category="GEOGRAPHY",
                     parameter="anthropogenic_emissions.startdls,enddls",
+                    path="anthropogenic_emissions",
                     site_index=site_idx,
                     site_gridid=site_gridid,
                     message=(
@@ -781,6 +784,7 @@ def _half_configured_dls_result(
                 status="ERROR",
                 category="GEOGRAPHY",
                 parameter="anthropogenic_emissions.startdls,enddls",
+                path="anthropogenic_emissions",
                 site_index=site_idx,
                 site_gridid=site_gridid,
                 message=(
@@ -796,6 +800,7 @@ def _half_configured_dls_result(
                 status="ERROR",
                 category="GEOGRAPHY",
                 parameter="anthropogenic_emissions.startdls,enddls",
+                path="anthropogenic_emissions",
                 site_index=site_idx,
                 site_gridid=site_gridid,
                 message=(
@@ -814,6 +819,7 @@ def _half_configured_dls_result(
         status="ERROR",
         category="GEOGRAPHY",
         parameter="anthropogenic_emissions.startdls,enddls",
+        path="anthropogenic_emissions",
         site_index=site_idx,
         site_gridid=site_gridid,
         message=(
@@ -1047,6 +1053,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                             status="WARNING",
                             category="GEOGRAPHY",
                             parameter="anthropogenic_emissions.startdls,enddls",
+                            path="anthropogenic_emissions",
                             site_index=site_idx,
                             site_gridid=site_gridid,
                             message=(
@@ -1068,6 +1075,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                             status="WARNING",
                             category="GEOGRAPHY",
                             parameter="anthropogenic_emissions.startdls,enddls",
+                            path="anthropogenic_emissions",
                             site_index=site_idx,
                             site_gridid=site_gridid,
                             message=(
@@ -1089,6 +1097,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                             status="INFO",
                             category="GEOGRAPHY",
                             parameter="anthropogenic_emissions.startdls,enddls",
+                            path="anthropogenic_emissions",
                             site_index=site_idx,
                             site_gridid=site_gridid,
                             message=(
@@ -1304,9 +1313,14 @@ def validate_irrigation_parameters(context) -> List[ValidationResult]:
         lat = _as_float(site.scalar(props, "lat"), allow_bool=True)
         ie_start = site.scalar(irrigation, "ie_start")
         ie_end = site.scalar(irrigation, "ie_end")
-        results.extend(
-            validate_irrigation_doy(ie_start, ie_end, lat, model_year, site_name)
-        )
+        for result in validate_irrigation_doy(
+            ie_start, ie_end, lat, model_year, site_name
+        ):
+            # The shared kernel names the site only in its labels; the
+            # finding's path is placed under this site (gh#2871).
+            if result.site_index is None:
+                result.site_index = site.index
+            results.append(result)
 
     return results
 

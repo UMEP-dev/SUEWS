@@ -1546,30 +1546,65 @@ def site_gridid_map(data: Any) -> dict[int, Any]:
     return mapping
 
 
-def format_pydantic_loc(loc_tuple: Sequence[Any]) -> str:
+_NOT_GIVEN = object()
+
+
+def format_pydantic_loc(loc_tuple: Sequence[Any], data: Any = _NOT_GIVEN) -> str:
     """Convert a Pydantic error location tuple to a public finding path.
 
     A site is named by its position in ``sites``, never by its gridid
     (gh#2871). Example: ``("sites", 0, "properties", "lat")`` becomes
     ``"sites[0].properties.lat"``.
+
+    Given *data*, the input the model was validated from, the location is
+    walked through it and the union arm names Pydantic adds after a field
+    (``lat.RefValue[float]``, ``lat.float``) are dropped, so the path ends at
+    the key the user wrote, or below it (``lat.value``). A key the input does
+    not hold is kept: it is a missing field or one the user wrote that the
+    schema does not know.
     """
     if not loc_tuple:
         return ""
     parts: list[str] = []
-    idx = 0
-    while idx < len(loc_tuple):
-        part = loc_tuple[idx]
-        if (
-            part == "sites"
-            and idx + 1 < len(loc_tuple)
-            and isinstance(loc_tuple[idx + 1], int)
-        ):
-            parts.append(f"sites[{loc_tuple[idx + 1]}]")
-            idx += 2
+    node = data
+    tracking = data is not _NOT_GIVEN
+    for idx, part in enumerate(loc_tuple):
+        if isinstance(part, int) and parts == ["sites"]:
+            parts[-1] = f"sites[{part}]"
+            if tracking:
+                node = node[part] if _holds_index(node, part) else _NOT_GIVEN
+                tracking = node is not _NOT_GIVEN
             continue
+        if tracking:
+            if isinstance(node, Mapping) and part in node:
+                node = node[part]
+            elif _is_union_arm(part, node, loc_tuple[idx + 1 :]):
+                continue
+            elif _holds_index(node, part):
+                node = node[part]
+            else:
+                node = _NOT_GIVEN
+            tracking = node is not _NOT_GIVEN
         parts.append(str(part))
-        idx += 1
     return ".".join(parts)
+
+
+def _holds_index(node: Any, part: Any) -> bool:
+    return isinstance(part, int) and isinstance(node, list) and 0 <= part < len(node)
+
+
+def _is_union_arm(part: Any, node: Any, rest: Sequence[Any]) -> bool:
+    """Return whether *part* names a union arm rather than a key of *node*."""
+    if not isinstance(part, str):
+        return False
+    if not isinstance(node, (Mapping, list)):
+        # Below a scalar the user wrote there are no keys, only arm names.
+        return True
+    if not isinstance(node, Mapping):
+        return False
+    # A mapping that lacks *part* but holds the next key, or a name no field
+    # has (``RefValue[float]``): *part* is the arm.
+    return "[" in part or (bool(rest) and rest[0] in node)
 
 
 def parse_path_tokens(path: str) -> list[str | int]:

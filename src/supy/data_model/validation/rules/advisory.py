@@ -72,6 +72,7 @@ def check_irrigation_season_advisory(
                 status="WARNING",
                 category="IRRIGATION",
                 parameter=f"irrigation in site {site_name}",
+                path="irrigation",
                 message=(
                     f"Irrigation period (DOY {int(ie_start)} to {int(ie_end)}) falls outside "
                     f"the typical warm season for {hemisphere} Hemisphere sites (lat={lat:.2f}). "
@@ -91,6 +92,7 @@ def check_irrigation_season_advisory(
                 status="WARNING",
                 category="IRRIGATION",
                 parameter=f"irrigation in site {site_name}",
+                path="irrigation",
                 message=(
                     f"Irrigation period wraps year boundary (DOY {int(ie_start)} to {int(ie_end)}). "
                     f"This means irrigation spans {days_in_year - int(ie_start) + int(ie_end)} days "
@@ -106,6 +108,7 @@ def check_irrigation_season_advisory(
                 status="WARNING",
                 category="IRRIGATION",
                 parameter=f"irrigation in site {site_name}",
+                path="irrigation",
                 message=(
                     f"Irrigation period does not wrap year boundary (DOY {int(ie_start)} to {int(ie_end)}). "
                     "In Southern Hemisphere, warm season typically spans November-March (year-wrapping)."

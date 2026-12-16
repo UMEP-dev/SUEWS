@@ -157,7 +157,7 @@ def test_only_tsurf_is_removed_from_3_1_1():
     """4.0.0 removes SUEWS/Tsurf and shifts subsequent SUEWS ordinals by one; nothing else changes (gh#2448)."""
     artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
     v311 = json.loads(artefacts.joinpath("3.1.1/catalogue.json").read_text(encoding="utf-8"))
-    current = get_output_contract_catalogue().model_dump(mode="json")
+    current = json.loads(artefacts.joinpath("4.0.0/catalogue.json").read_text(encoding="utf-8"))
 
     v311_tsurf = next(
         v for v in v311["variables"] if (v["group"], v["name"]) == ("SUEWS", "Tsurf")
@@ -177,6 +177,33 @@ def test_only_tsurf_is_removed_from_3_1_1():
     assert {k: v for k, v in current.items() if k != "variables"} == {
         k: v for k, v in v311.items() if k != "variables"
     }
+
+
+DAILYSTATE_RENAMES_5_0_0 = {
+    "HDD3_Tmean": "Tmean",
+    "HDD4_T5d": "Tmean_5d",
+    "P_day": "Rain_daily",
+    "DaysSR": "DaysSinceRain",
+}
+
+
+def test_only_dailystate_renames_change_from_4_0_0():
+    """5.0.0 renames four DailyState columns in place and rewrites their descriptions; nothing else changes (gh#2816)."""
+    artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
+    v400 = json.loads(artefacts.joinpath("4.0.0/catalogue.json").read_text(encoding="utf-8"))
+    current = get_output_contract_catalogue().model_dump(mode="json")
+
+    assert {k: v for k, v in current.items() if k != "variables"} == {
+        k: v for k, v in v400.items() if k != "variables"
+    }
+    assert len(current["variables"]) == len(v400["variables"])
+    for before, after in zip(v400["variables"], current["variables"]):
+        if before["group"] == "DailyState" and before["name"] in DAILYSTATE_RENAMES_5_0_0:
+            assert after["name"] == DAILYSTATE_RENAMES_5_0_0[before["name"]]
+            assert {k for k in before if before[k] != after[k]} == {"name", "description"}
+            assert f"formerly {before['name']}" in after["description"]
+        else:
+            assert after == before
 
 
 @pytest.mark.parametrize("name", ["Tg", "Tw"])
@@ -237,8 +264,8 @@ def test_unknown_cf_metadata_is_rejected(invalid):
     [
         ("HDD1_h", "time: mean", "temperature: difference"),
         ("HDD2_c", "time: mean", "temperature: difference"),
-        ("HDD3_Tmean", "time: mean", "temperature: on_scale"),
-        ("P_day", "time: sum", None),
+        ("Tmean", "time: mean", "temperature: on_scale"),
+        ("Rain_daily", "time: sum", None),
         ("DLHrs", "time: sum", None),
         ("Tmin", "time: minimum", "temperature: on_scale"),
         ("Tmax", "time: maximum", "temperature: on_scale"),
@@ -251,7 +278,7 @@ def test_daily_statistics_describe_the_producer(name, method, temperature):
         for v in OUTPUT_REGISTRY.variables
         if v.group == "DailyState" and v.name == name
     )
-    assert variable.aggregation == ("S" if name == "P_day" else "L")
+    assert variable.aggregation == ("S" if name == "Rain_daily" else "L")
     assert variable.cell_methods == method
     assert variable.units_metadata == temperature
 

@@ -1301,6 +1301,19 @@ class TestGetVariable:
         with pytest.raises(ValueError, match="appears in multiple groups"):
             target.get_variable("QS")
 
+    @pytest.mark.parametrize("accessor", ["simulation", "output"])
+    def test_get_variable_former_name_names_replacement(
+        self, completed_sample_sim, accessor
+    ):
+        """A name retired by an output contract is answered with its replacement (gh#2816)."""
+        output = completed_sample_sim.output
+        assert "P_day" not in output.df.columns.get_level_values("var")
+        target = completed_sample_sim if accessor == "simulation" else output
+        with pytest.raises(ValueError, match="renamed to 'Rain_daily'"):
+            target.get_variable("P_day")
+        with pytest.raises(ValueError, match="renamed to 'Rain_daily'"):
+            target.get_variable("P_day", group="DailyState")
+
     def test_get_variable_single_group(self, completed_sample_sim):
         """Resolve QH without a group while retaining simulation result columns."""
         df_output = completed_sample_sim.output.df

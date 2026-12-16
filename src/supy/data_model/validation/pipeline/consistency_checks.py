@@ -320,7 +320,7 @@ def _collect_model_defaults(
             Issue(
                 phase="C",
                 severity=SEVERITY_INFO,
-                code="field.default_applied",
+                code="field.omitted",
                 message=(
                     "schema_version found missing in user YAML at level schema_version. "
                     f"The validation system will interpret that as default value: "
@@ -366,7 +366,7 @@ def _collect_model_defaults(
                     Issue(
                         phase="C",
                         severity=SEVERITY_INFO,
-                        code="field.default_applied",
+                        code="field.omitted",
                         message=(
                             f"{field_name} found missing in user YAML at level "
                             f"{current_path}. The validation system will interpret "
@@ -414,7 +414,7 @@ def _collect_model_defaults(
                             Issue(
                                 phase="C",
                                 severity=SEVERITY_INFO,
-                                code="field.default_applied",
+                                code="field.omitted",
                                 message=(
                                     f"{field_name} found null in user YAML at level "
                                     f"{current_path}. The validation system will "

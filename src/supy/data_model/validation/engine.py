@@ -1084,7 +1084,7 @@ def _convert_source_to_current(
             Issue(
                 phase=first_phase,
                 severity=SEVERITY_WARNING,
-                code="document.schema_converted",
+                code="document.schema_older",
                 message=notice,
                 yaml_path="schema_version",
                 category="PIPELINE",

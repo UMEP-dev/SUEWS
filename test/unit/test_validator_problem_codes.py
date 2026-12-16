@@ -209,6 +209,20 @@ def test_null_scheme_dependent_field_is_needed_by_scheme_on_every_route() -> Non
 # --- Land-cover fractions ---------------------------------------------------
 
 
+def test_land_cover_fraction_drift_fix_is_fraction_drift() -> None:
+    """The automatic closure of a tiny fraction drift is not a fraction-sum error."""
+    doc = _sample()
+    _land_cover(doc)["paved"]["sfr"]["value"] += 5e-5
+
+    report = validate_config(doc, forcing="off", science_fixes="apply")
+    fixes = [
+        issue for issue in report.issues if issue.rule_id == "land_cover_fraction_fix"
+    ]
+
+    assert fixes, report.issues
+    assert {issue.code for issue in fixes} == {"land_cover.fraction_drift"}
+
+
 def test_land_cover_fraction_kernel_names_null_non_finite_and_wrong_type() -> None:
     """The fraction-sum kernel splits a null, a non-finite and a non-number."""
     from supy.data_model.validation.rules.hard_invariants import (  # ruff: ignore[import-outside-top-level]
@@ -282,6 +296,50 @@ def test_hourly_profile_bad_key_is_profile_bad_keys_on_every_route() -> None:
 
 
 # --- Codes name the problem in the input, not the action taken --------------
+
+
+def test_omitted_field_is_field_omitted() -> None:
+    """A field left out, which the validator fills, is ``field.omitted``."""
+    doc = _sample()
+    del doc["schema_version"]
+
+    report = validate_config(doc, forcing="off")
+
+    assert any(
+        issue.code == "field.omitted" and issue.yaml_path == "schema_version"
+        for issue in report.issues
+    ), report.issues
+
+
+def test_older_schema_is_document_schema_older() -> None:
+    """A document written against an older schema is ``document.schema_older``."""
+    doc = _sample()
+    doc["schema_version"] = "2026.6.dev28"
+
+    report = validate_config(doc, forcing="off")
+
+    assert {
+        issue.code for issue in report.issues if issue.rule_id == "schema_converted"
+    } == {"document.schema_older"}
+
+
+def test_science_fixes_name_the_condition_they_correct() -> None:
+    """Suggested corrections are coded by what is wrong with the input."""
+    doc = _sample()
+    doc["sites"][0]["properties"]["timezone"] = {"value": 5}
+    doc["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": 1.0e6}
+
+    report = validate_config(doc, forcing="off", science_fixes="apply")
+
+    def codes(rule_id: str) -> set[str]:
+        return {issue.code for issue in report.issues if issue.rule_id == rule_id}
+
+    # A supplied offset that differs from the site's own.
+    assert codes("dls_timezone_fix") == {"geography.timezone_mismatch"}
+    # An initial store above the store's capacity.
+    assert codes("soilstore_initialisation") == {"value.out_of_range"}
+    # Initial temperatures that differ from the climate at the start date.
+    assert codes("initial_state_temperatures") == {"initial_state.seasonal_value"}
 
 
 def test_thermal_layer_list_of_wrong_length_is_dimension_mismatch() -> None:

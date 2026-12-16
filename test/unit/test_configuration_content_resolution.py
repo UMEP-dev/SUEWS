@@ -546,7 +546,7 @@ def test_explicit_label_loader_routes(label, release, tmp_path):
             issue
             for issue in result.warnings
             if issue.rule_id == "schema_converted"
-            and issue.code == "document.schema_converted"
+            and issue.code == "document.schema_older"
         ]
         assert len(notices) == 1
         assert notices[0].message.splitlines()[0] == expected_notice
@@ -763,7 +763,7 @@ def test_null_label_current_success_and_legacy_refusal(tmp_path):
             )
             assert not any(
                 issue.rule_id == "schema_converted"
-                or issue.code == "document.schema_converted"
+                or issue.code == "document.schema_older"
                 for issue in report.warnings
             )
 
@@ -880,7 +880,7 @@ def test_qf_wrapper_reference_inference_and_preservation(shape, key, tmp_path):
             issue.message
             for issue in report.warnings
             if issue.rule_id == "schema_converted"
-            and issue.code == "document.schema_converted"
+            and issue.code == "document.schema_older"
         ]
         assert len(notices) == 1
         assert notices[0].splitlines().count(expected_advisory) == 1

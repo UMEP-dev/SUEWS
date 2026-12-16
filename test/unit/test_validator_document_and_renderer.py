@@ -289,7 +289,7 @@ def test_phase_c_runs_single_pydantic_pass_and_emits_schema_version_default(
     assert not phase_report.has_errors
     assert any(
         issue.rule_id == "default_applied"
-        and issue.code == "field.default_applied"
+        and issue.code == "field.omitted"
         and "schema_version" in issue.message
         and issue.severity == SEVERITY_INFO
         for issue in phase_report.issues
@@ -539,7 +539,7 @@ def test_applied_updates_renderer_preserves_old_and_new_values() -> None:
 
     adj = ScientificAdjustment(
         parameter="initial_states.paved.temperature",
-        code="initial_state.temperature_from_forcing",
+        code="initial_state.seasonal_value",
         old_value=10.0,
         new_value=14.5,
         reason="Initialised from CRU TS4.06 mean air temperature",

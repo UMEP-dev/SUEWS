@@ -1308,7 +1308,7 @@ def test_policy_clashes_rank_raw_spellings_once(
                 ) == bool(snow)
             assert not any(
                 i.code == "document.schema_unsupported"
-                or (i.code == "field.default_applied" and i.yaml_path == "schema_version")
+                or (i.code == "field.omitted" and i.yaml_path == "schema_version")
                 for i in issues
             )
             assert "".join(p.phase for p in report.phases) == (
@@ -1380,7 +1380,7 @@ def test_old_schema_clashes_survive_conversion(
     assert not any(
         i.rule_id == "schema_version"
         or i.code == "document.schema_unsupported"
-        or (i.code == "field.default_applied" and i.yaml_path == "schema_version")
+        or (i.code == "field.omitted" and i.yaml_path == "schema_version")
         for i in issues
     )
 

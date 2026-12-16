@@ -1099,7 +1099,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "land_cover_fraction_fix": RuleCaseSpec(
         reports=_run_in_memory(_bump_paved_sfr(5e-5)),
         severity="SUGGESTION",
-        code="land_cover.fraction_sum",
+        code="land_cover.fraction_drift",
         verdict="config_runnable",
         yaml_path="sites[0].properties.land_cover.paved.sfr",
         applies_quiet=_QUIET_DEFAULT,
@@ -1107,7 +1107,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "initial_state_temperatures": RuleCaseSpec(
         reports=_run_in_memory(_enable_stebbs),
         severity="SUGGESTION",
-        code="initial_state.temperature_from_forcing",
+        code="initial_state.seasonal_value",
         verdict="config_runnable",
         yaml_path="sites[0].properties.stebbs.temperature_air_outdoor_initial",
         applies_quiet=_run_in_memory(
@@ -1129,7 +1129,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _set(("paved", "soilstore"), {"value": 1.0e6}, _states)
         ),
         severity="SUGGESTION",
-        code="initial_state.soilstore_set",
+        code="value.out_of_range",
         verdict="config_runnable",
         yaml_path="sites[0].initial_states.paved.soilstore",
         applies_quiet=_QUIET_DEFAULT,
@@ -1137,7 +1137,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "dls_timezone_fix": RuleCaseSpec(
         reports=_run_in_memory(_set(("timezone",), {"value": 5}, _props)),
         severity="SUGGESTION",
-        code="geography.dls_derived",
+        code="geography.timezone_mismatch",
         verdict="config_runnable",
         yaml_path="sites[0].properties.timezone",
         applies_quiet=_QUIET_DEFAULT,
@@ -1153,7 +1153,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             stebbs=True,
         ),
         severity="SUGGESTION",
-        code="stebbs.capacity_fraction_set",
+        code="field.unused_value",
         verdict="config_runnable",
         applies_quiet=_QUIET_STEBBS,
         not_applicable=_SKIP_STEBBS_OFF,

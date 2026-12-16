@@ -1049,7 +1049,7 @@ def _plan_stebbs_temperature_patches(
                     ),
                     physics=True,
                     rule_id="initial_state_temperatures",
-                    code="initial_state.temperature_from_forcing",
+                    code="initial_state.seasonal_value",
                 )
             )
 
@@ -1075,7 +1075,7 @@ def _plan_stebbs_temperature_patches(
                     reason=f"Set from CRU data for coordinates ({lat:.2f}, {lng:.2f})",
                     physics=True,
                     rule_id="initial_state_temperatures",
-                    code="initial_state.temperature_from_forcing",
+                    code="initial_state.seasonal_value",
                 )
             )
 
@@ -1103,7 +1103,7 @@ def _plan_stebbs_temperature_patches(
                     ),
                     physics=True,
                     rule_id="initial_state_temperatures",
-                    code="initial_state.temperature_from_forcing",
+                    code="initial_state.seasonal_value",
                 )
             )
 
@@ -1146,7 +1146,7 @@ def _plan_roof_wall_temperature_patches(
                         ),
                         physics=True,
                         rule_id="initial_state_temperatures",
-                        code="initial_state.temperature_from_forcing",
+                        code="initial_state.seasonal_value",
                     )
                 )
 
@@ -1264,7 +1264,7 @@ def plan_surface_temperature_patches(
                         ),
                         physics=True,
                         rule_id="initial_state_temperatures",
-                        code="initial_state.temperature_from_forcing",
+                        code="initial_state.seasonal_value",
                     )
                 )
 
@@ -1376,7 +1376,7 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                 physics=False,
                 destructive=False,
                 rule_id="land_cover_fraction_fix",
-                code="land_cover.fraction_sum",
+                code="land_cover.fraction_drift",
             )
         )
 
@@ -1880,7 +1880,8 @@ def _plan_site_dls_and_tz_patches(
                         ),
                         physics=True,
                         rule_id="dls_timezone_fix",
-                        code="geography.dls_derived",
+                        # One of startdls/enddls is absent; the other is set.
+                        code="field.omitted",
                     )
                 )
 
@@ -1908,7 +1909,13 @@ def _plan_site_dls_and_tz_patches(
                     ),
                     physics=True,
                     rule_id="dls_timezone_fix",
-                    code="geography.dls_derived",
+                    # Absent or null: the validator supplies it; a supplied
+                    # offset that differs is a mismatch with the site.
+                    code=(
+                        "field.omitted"
+                        if current_timezone is None
+                        else "geography.timezone_mismatch"
+                    ),
                 )
             )
 
@@ -2031,7 +2038,12 @@ def plan_rcmethod_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                             reason=f"capacitance == 0, set {key} to 0.5",
                             physics=True,
                             rule_id="rcmethod_capacity_fix",
-                            code="stebbs.capacity_fraction_set",
+                            # capacitance 0 uses 0.5 whatever is given.
+                            code=(
+                                "field.omitted"
+                                if old_frac is None
+                                else "field.unused_value"
+                            ),
                         )
                     )
 
@@ -2214,6 +2226,7 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
             if not had_original:
                 if DEFAULT_SOILSTORE_MM > cap:
                     target_val = cap
+                    problem = "value.out_of_range"
                     reason = (
                         f"Clamp omitted {state_key} (effective default "
                         f"{DEFAULT_SOILSTORE_MM:g} mm) on {surface_type} to "
@@ -2223,6 +2236,7 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                     continue
             elif cur_raw is None:
                 target_val = init_val
+                problem = "field.omitted"
                 reason = (
                     f"Initialise null {state_key} on {surface_type} to "
                     f"{target_val:g} mm (within [{SOILSTORE_MIN_MM:g}, {cap:g}] mm)"
@@ -2233,6 +2247,7 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                     continue
                 if cur_f > cap:
                     target_val = cap
+                    problem = "value.out_of_range"
                     reason = (
                         f"Clamp {state_key} ({cur_f:g}) on {surface_type} to "
                         f"soil_store_capacity ({cap:g} mm)"
@@ -2265,7 +2280,7 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                     physics=True,
                     destructive=False,
                     rule_id="soilstore_initialisation",
-                    code="initial_state.soilstore_set",
+                    code=problem,
                 )
             )
     return plan

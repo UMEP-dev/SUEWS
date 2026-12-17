@@ -995,7 +995,11 @@ def evaluate_engine_contract_alongside_errors(
             if key[0]:
                 seen_keys.add(key)
     for result in results:
-        if result.rule_id not in rule_ids or is_invalid_field_finding(result):
+        if (
+            result.rule_id not in rule_ids
+            or is_invalid_field_finding(result)
+            or (result.severity or result.status or "").upper() == "PASS"
+        ):
             # Structure errors and refused switches are the main pass's to report.
             continue
         is_skip = result.code == RULE_SKIPPED

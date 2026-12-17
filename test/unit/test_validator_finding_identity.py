@@ -772,6 +772,11 @@ def test_r1_review_regressions_invalid_utf8_cli_findings(tmp_path: Path) -> None
         cli as validate_cli,
     )
 
+    from supy.data_model.validation.catalogue import (  # ruff: ignore[import-outside-top-level]
+        RulesRegistry,
+    )
+
+    read_error_category = RulesRegistry.catalogue()["read_error"].category
     runner = CliRunner()
     bad_utf8 = tmp_path / "invalid_utf8.yml"
     bad_utf8.write_bytes(b"\xff\xfe\x00invalid")
@@ -781,6 +786,7 @@ def test_r1_review_regressions_invalid_utf8_cli_findings(tmp_path: Path) -> None
     assert res_utf8_full.exit_code == 1, res_utf8_full.output
     env_utf8_full = json.loads(res_utf8_full.stdout)
     assert env_utf8_full["data"]["findings"][0]["rule_id"] == "read_error"
+    assert env_utf8_full["data"]["findings"][0]["category"] == read_error_category
     assert "phase" not in env_utf8_full["data"]["findings"][0]
 
     res_utf8_dry = runner.invoke(
@@ -789,6 +795,10 @@ def test_r1_review_regressions_invalid_utf8_cli_findings(tmp_path: Path) -> None
     assert res_utf8_dry.exit_code == 1, res_utf8_dry.output
     env_utf8_dry = json.loads(res_utf8_dry.stdout)
     assert env_utf8_dry["data"]["files"][0]["findings"][0]["rule_id"] == "read_error"
+    assert (
+        env_utf8_dry["data"]["files"][0]["findings"][0]["category"]
+        == read_error_category
+    )
     assert "phase" not in env_utf8_dry["data"]["files"][0]["findings"][0]
 
 

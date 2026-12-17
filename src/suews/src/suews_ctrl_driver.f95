@@ -2252,6 +2252,14 @@ CONTAINS
                         qn_surf, & ! output:
                         qn, qn_snowfree, qn_snow, kclear, kup, lup, tsurf, & ! output:
                         qn_ind_snow, kup_ind_snow, Tsurf_ind_snow, Tsurf_ind, albedo_snowfree)
+                  ELSE
+                     ! When NARP doesn't run (SPARTACUS without snow): define NARP-only state outputs
+                     ! (tsurf is read by STEBBS but unused there)
+                     tsurf = NAN
+                     Tsurf_ind = NAN
+                     qn_ind_snow = NAN
+                     kup_ind_snow = NAN
+                     Tsurf_ind_snow = NAN
                   END IF
                   
                   IF (use_spartacus) THEN
@@ -2324,7 +2332,13 @@ CONTAINS
                            ' tair=', Tair_C, &
                            ' qn_surf=', qn_surf
                      END IF
-                  
+
+                     IF (.NOT. use_narp) THEN
+                        ! no NARP snow partition: snow-free and snow Q* equal the SPARTACUS
+                        ! total, as in the observed-Q* branch
+                        qn_snowfree = qn
+                        qn_snow = qn
+                     END IF
                   ELSE
                      ! roof and wall irradiances must come from qn_surf if SPARATCUS not used
                      qn_roof = qn_surf(BldgSurf)

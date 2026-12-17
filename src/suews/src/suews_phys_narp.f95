@@ -42,27 +42,41 @@ MODULE module_phys_narp
    USE module_ctrl_const_options, ONLY: SNOW_ENABLED
    IMPLICIT NONE
 
+   ! Source of incoming longwave radiation, decoded from NetRadiationMethod by
+   ! RadMethod. Internal to the kernel: these are not user-facing option codes.
+   INTEGER, PARAMETER, PUBLIC :: LDOWN_NONE = 0 ! not needed, or no source for this code
+   INTEGER, PARAMETER, PUBLIC :: LDOWN_OBSERVED = 1 ! read from forcing
+   INTEGER, PARAMETER, PUBLIC :: LDOWN_CLOUD = 2 ! NARP, from observed cloud fraction
+   INTEGER, PARAMETER, PUBLIC :: LDOWN_AIR = 3 ! NARP, cloud fraction from air temperature and RH
+
+   PRIVATE :: ldown_source_from_digit
+
 CONTAINS
    !==============================================================================
    SUBROUTINE RadMethod( &
       NetRadiationMethod, & !input
       SnowUse, & !input
-      NetRadiationMethod_use, AlbedoChoice) !output
-      ! The incoming longwave source is decided by set_flag_states
-      ! (suews_ctrl_driver.f95), not here.
+      NetRadiationMethod_use, AlbedoChoice, ldown_source) !output
       IMPLICIT NONE
       INTEGER, INTENT(in) :: NetRadiationMethod ! the one from RunControl setting
       INTEGER, INTENT(in) :: SnowUse
       INTEGER, INTENT(out) :: NetRadiationMethod_use ! processed NetRadiationMethod to be used for other radiation calculations
       INTEGER, INTENT(out) :: AlbedoChoice
+      INTEGER, INTENT(out) :: ldown_source ! incoming longwave source, one of LDOWN_* [-]
+
       !Determine what should be done with respect to radiation
       AlbedoChoice = 0
+      ldown_source = LDOWN_NONE
+
       IF (NetRadiationMethod == 0) THEN !Observed Q* from the met input file will be used
          NetRadiationMethod_use = 0
 
          IF (SnowUse == SNOW_ENABLED) THEN !If snow is modelled, NARP is needed for surface temperature
             ! NetRadiationMethod=3000
             NetRadiationMethod_use = 3000
+            ! NARP models ldown from air temperature and RH for the snow
+            ! partition, even when ldown is observed (gh#2865).
+            ldown_source = LDOWN_AIR
             !NetRadiationMethod=NetRadiationMethod/1000
          END IF
 
@@ -71,6 +85,7 @@ CONTAINS
          IF (NetRadiationMethod < 100) THEN
             AlbedoChoice = 0
             ! after the introduction of iteration-based tsurf, TS 20 Sep 2019
+            ldown_source = ldown_source_from_digit(MOD(NetRadiationMethod, 10))
             NetRadiationMethod_use = NetRadiationMethod
 
             ! prior to introduction of iteration-based tsurf, TS 20 Sep 2019
@@ -81,10 +96,14 @@ CONTAINS
 
          ELSEIF (NetRadiationMethod >= 100 .AND. NetRadiationMethod < 1000) THEN
             AlbedoChoice = 1
+            IF (NetRadiationMethod == 100) ldown_source = LDOWN_OBSERVED
+            IF (NetRadiationMethod == 200) ldown_source = LDOWN_CLOUD
+            IF (NetRadiationMethod == 300) ldown_source = LDOWN_AIR
             NetRadiationMethod_use = NetRadiationMethod/100
 
          ELSEIF (NetRadiationMethod > 1000) THEN
             AlbedoChoice = 0
+            ldown_source = ldown_source_from_digit(MOD(NetRadiationMethod, 10))
             NetRadiationMethod_use = NetRadiationMethod
             !If bad NetRadiationMethod value
             IF (MOD(NetRadiationMethod, 10) > 3 .OR. AlbedoChoice == -9) THEN
@@ -111,23 +130,39 @@ CONTAINS
 
    END SUBROUTINE RadMethod
 
+   ! Incoming longwave source named by one digit of a NetRadiationMethod code
+   ! (1 observed, 2 observed cloud fraction, 3 air temperature and RH), or
+   ! LDOWN_NONE for any other digit.
+   PURE INTEGER FUNCTION ldown_source_from_digit(digit)
+      INTEGER, INTENT(IN) :: digit
+      SELECT CASE (digit)
+      CASE (1)
+         ldown_source_from_digit = LDOWN_OBSERVED
+      CASE (2)
+         ldown_source_from_digit = LDOWN_CLOUD
+      CASE (3)
+         ldown_source_from_digit = LDOWN_AIR
+      CASE DEFAULT
+         ldown_source_from_digit = LDOWN_NONE
+      END SELECT
+   END FUNCTION ldown_source_from_digit
+
    !==============================================================================
    SUBROUTINE NARP_cal_ldown( &
-      narp_ldown_method, Temp_C, ea_hPa, RH, fcld_obs, & ! input
+      ldown_source, Temp_C, ea_hPa, RH, fcld_obs, & ! input
       ldown, fcld) ! output
       ! Incoming longwave radiation from the NARP parameterisation (Loridan et al. 2011; offerle et al., 2003):
       ! The Prata (1996) clear-sky emissivity, adjusted for cloud fraction, times
       ! sigma*T_air**4. Depends on air temperature and humidity only, not on the
       ! surface, so it is computed once per timestep before NARP.
       ! Observed incoming longwave needs no parameterisation and is assigned by the caller.
-      USE module_ctrl_const_options, ONLY: NARP_LDOWN_CLOUD, NARP_LDOWN_AIR
       IMPLICIT NONE
 
-      INTEGER, INTENT(in) :: narp_ldown_method ! NARP_LDOWN_CLOUD or NARP_LDOWN_AIR [-]
+      INTEGER, INTENT(in) :: ldown_source ! LDOWN_CLOUD or LDOWN_AIR [-]
       REAL(KIND(1D0)), INTENT(in) :: Temp_C ! air temperature [degC]
       REAL(KIND(1D0)), INTENT(in) :: ea_hPa ! vapour pressure [hPa]
       REAL(KIND(1D0)), INTENT(in) :: RH ! relative humidity [%]
-      REAL(KIND(1D0)), INTENT(in) :: fcld_obs ! observed cloud fraction, used by NARP_LDOWN_CLOUD [-]
+      REAL(KIND(1D0)), INTENT(in) :: fcld_obs ! observed cloud fraction, used by LDOWN_CLOUD [-]
       REAL(KIND(1D0)), INTENT(out) :: ldown ! incoming longwave radiation [W m-2]
       REAL(KIND(1D0)), INTENT(out) :: fcld ! cloud fraction used for ldown [-]
 
@@ -135,13 +170,13 @@ CONTAINS
       REAL(KIND(1D0)) :: SIGMATK4 ! black-body emission at air temperature [W m-2]
       REAL(KIND(1D0)) :: EMIS_A ! atmospheric emissivity [-]
 
-      SELECT CASE (narp_ldown_method)
-      CASE (NARP_LDOWN_CLOUD)
+      SELECT CASE (ldown_source)
+      CASE (LDOWN_CLOUD)
          fcld = fcld_obs
-      CASE (NARP_LDOWN_AIR)
+      CASE (LDOWN_AIR)
          fcld = WC_fraction(RH, Temp_C)
       CASE DEFAULT
-         CALL set_supy_error(100, 'NARP_cal_ldown: narp_ldown_method value not usable')
+         CALL set_supy_error(100, 'NARP_cal_ldown: ldown_source value not usable')
          ldown = -999.0D0
          fcld = -999.0D0
          RETURN

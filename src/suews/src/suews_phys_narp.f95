@@ -65,6 +65,9 @@ CONTAINS
       INTEGER, INTENT(out) :: ldown_source ! incoming longwave source, one of LDOWN_* [-]
 
       !Determine what should be done with respect to radiation
+      ! Every output is defined before any branch, so an unusable code
+      ! (negative, or 1000) cannot return an undefined value.
+      NetRadiationMethod_use = -999
       AlbedoChoice = 0
       ldown_source = LDOWN_NONE
 
@@ -99,7 +102,8 @@ CONTAINS
             ldown_source = ldown_source_from_digit(MOD(NetRadiationMethod, 10))
             NetRadiationMethod_use = NetRadiationMethod
             !If bad NetRadiationMethod value
-            IF (MOD(NetRadiationMethod, 10) > 3 .OR. AlbedoChoice == -9) THEN
+            IF (MOD(NetRadiationMethod, 10) > 3 .OR. AlbedoChoice == -9 .OR. & 
+                                                      ldown_source = LDOWN_NONE) THEN
 #ifdef wrf
                WRITE (*, *) 'NetRadiationMethod=', NetRadiationMethod_use
                WRITE (*, *) 'Value not usable'
@@ -107,6 +111,11 @@ CONTAINS
                CALL set_supy_error(100, 'NARP: NetRadiationMethod value not usable')
                RETURN
             END IF
+
+         ELSE ! NetRadiationMethod = 1000 which isn't supported
+            CALL set_supy_error(100, 'NARP: NetRadiationMethod value not usable')
+            RETURN
+
          END IF
 
          !If bad NetRadiationMethod value
@@ -118,6 +127,10 @@ CONTAINS
             CALL set_supy_error(100, 'NARP: NetRadiationMethod value not usable')
             RETURN
          END IF
+
+      ELSE ! negative NetRadiationMethod
+         CALL set_supy_error(100, 'NARP: NetRadiationMethod value not usable')
+         RETURN
       END IF
 
    END SUBROUTINE RadMethod
@@ -143,10 +156,10 @@ CONTAINS
    SUBROUTINE NARP_cal_ldown( &
       ldown_source, Temp_C, ea_hPa, RH, fcld_obs, & ! input
       ldown, fcld) ! output
-      ! Incoming longwave radiation from the NARP parameterisation (Loridan et al. 2011; offerle et al., 2003):
+      ! Incoming longwave radiation from the NARP parameterisation (Loridan et al. 2011; Offerle et al., 2003):
       ! The Prata (1996) clear-sky emissivity, adjusted for cloud fraction, times
       ! sigma*T_air**4. Depends on air temperature and humidity only, not on the
-      ! surface, so it is computed once per timestep before NARP.
+      ! surface, so it is computed once per radiation evaluation before NARP.
       ! Observed incoming longwave needs no parameterisation and is assigned by the caller.
       IMPLICIT NONE
 
@@ -168,14 +181,14 @@ CONTAINS
       CASE (LDOWN_AIR)
          fcld = WC_fraction(RH, Temp_C)
       CASE DEFAULT
-         CALL set_supy_error(100, 'NARP_cal_ldown: ldown_source value not usable')
+         CALL set_supy_error(122, 'NARP_cal_ldown: ldown_source value not usable')
          ldown = -999.0D0
          fcld = -999.0D0
          RETURN
       END SELECT
 
       ! Same operations, in the same order, as the former in-loop code in NARP
-      ! Compute black body emmission from atmospshere, then emissivity, then resulting ldown
+      ! Compute black body emission from atmospshere, then emissivity, then resulting ldown
       Temp_K = Temp_C + C2K
       SIGMATK4 = SBConst*Temp_K**4
       EMIS_A = PRATA_EMIS(Temp_K, ea_hPa)

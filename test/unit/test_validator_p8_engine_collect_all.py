@@ -165,6 +165,17 @@ def _reported(entries: list[Entry], text: str) -> bool:
     return any(e.severity == "ERROR" and text in e.message for e in entries)
 
 
+def _rule_evaluations(route: str, path) -> list[dict[str, Any]]:
+    """Return ``rule_evaluations`` for routes that expose them (dry-run is #2874)."""
+    if route == "library":
+        return list(validate_config(path, forcing="on").rule_evaluations)
+    result = CliRunner().invoke(
+        cli, ["validate", str(path), "--forcing", "on", "--format", "json"]
+    )
+    assert result.exit_code in {0, 1}, result.output
+    return list(json.loads(result.stdout)["data"]["validation_report"]["rule_evaluations"])
+
+
 def _skip_notices(entries: list[Entry], rule_id: str) -> list[str]:
     """Return paths of blocking error findings that list *rule_id* in ``blocked_rules``."""
     return [
@@ -823,11 +834,9 @@ def test_r4_owner_validator(tmp_path, route):
     assert _reported(entries, expected)
     if route == "dry_run_apply":
         assert "lambda_c" in "".join(_skip_notices(entries, "dyohm_storage_inputs"))
-    elif route == "library":
-        rep = validate_config(cfg_path, forcing="on")
-        rec = next(
-            r for r in rep.rule_evaluations if r["rule_id"] == "dyohm_storage_inputs"
-        )
+    elif route in {"library", "command"}:
+        evals = _rule_evaluations(route, cfg_path)
+        rec = next(r for r in evals if r["rule_id"] == "dyohm_storage_inputs")
         assert rec["status"] == "blocked" and any(
             "lambda_c" in p for p in rec.get("blocked_by", ())
         )
@@ -856,11 +865,9 @@ def test_r4_root_field(tmp_path, route):
     cfg_path = _write(tmp_path, (mutate,))
     passed, entries = _run(route, cfg_path)
     assert not passed
-    if route == "library":
-        rep = validate_config(cfg_path, forcing="on")
-        rec = next(
-            r for r in rep.rule_evaluations if r["rule_id"] == "vegetation_albedo_range"
-        )
+    if route in {"library", "command"}:
+        evals = _rule_evaluations(route, cfg_path)
+        rec = next(r for r in evals if r["rule_id"] == "vegetation_albedo_range")
         assert rec["status"] == "blocked" and "strict_initial_state_bounds" in (
             rec.get("blocked_by") or ()
         )

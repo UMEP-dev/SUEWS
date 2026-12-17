@@ -16,7 +16,7 @@ Phase B assumes Phase A has completed successfully and builds upon clean YAML ou
 without duplicating parameter detection or YAML structure validation.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -140,6 +140,7 @@ def evaluate_skipped_planner_applicability(
     written_paths: Mapping[str, str] | None = None,
     already_reported_paths: frozenset[str] = frozenset(),
     skip_reason: str = "disabled",
+    invalid_start_paths: Sequence[str] = (),
 ) -> Tuple[List[RuleEvaluationRecord], List[ValidationResult]]:
     """Record three-valued applicability for planners when planner execution is skipped.
 
@@ -176,7 +177,17 @@ def evaluate_skipped_planner_applicability(
             )
         elif decision.value == "does_not_apply":
             if rid in _START_DATE_PLANNER_RULES and start_date is None:
-                if skip_reason == "disabled":
+                if invalid_start_paths:
+                    records.append(
+                        RuleEvaluationRecord(
+                            rule_id=rid,
+                            status="blocked",
+                            reason="invalid_input",
+                            issue_count=0,
+                            blocked_by=tuple(invalid_start_paths),
+                        )
+                    )
+                elif skip_reason == "disabled":
                     records.append(
                         RuleEvaluationRecord(
                             rule_id=rid,
@@ -2416,6 +2427,7 @@ def run_science_check(
     science_fixes: str = "suggest",
     *,
     written_switch_paths: Mapping[str, str] | None = None,
+    planner_skip_reason: str | None = None,
 ) -> Tuple[dict, PhaseReport]:
     """
     Main Phase B workflow: perform scientific validation and scientific adjustments.
@@ -2641,22 +2653,46 @@ def run_science_check(
             )
             science_checked_data = deepcopy(uptodate_data)
         else:
+            invalid_start_paths = tuple(
+                dict.fromkeys(
+                    r.path
+                    for r in bound_notes
+                    if r.status == "ERROR" and r.path and "start_time" in r.path
+                )
+            )
+            effective_skip_reason = (
+                planner_skip_reason if planner_skip_reason is not None else "disabled"
+            )
             planner_records, planner_notices = evaluate_skipped_planner_applicability(
                 uptodate_data,
                 start_date,
                 written_paths=effective_written_paths,
                 already_reported_paths=already_reported_paths,
-                skip_reason="disabled",
+                skip_reason=effective_skip_reason,
+                invalid_start_paths=invalid_start_paths,
             )
             adjustment_errors.extend(planner_notices)
             science_checked_data = deepcopy(uptodate_data)
     else:
+        invalid_start_paths = tuple(
+            dict.fromkeys(
+                r.path
+                for r in bound_notes
+                if r.status == "ERROR" and r.path and "start_time" in r.path
+            )
+        )
+        effective_skip_reason = (
+            planner_skip_reason
+            if planner_skip_reason is not None
+            else ("disabled" if science_fixes == "off" else "upstream_failed")
+        )
         planner_records, planner_notices = evaluate_skipped_planner_applicability(
             uptodate_data,
             start_date,
             written_paths=effective_written_paths,
             already_reported_paths=already_reported_paths,
-            skip_reason="disabled" if science_fixes == "off" else "upstream_failed",
+            skip_reason=effective_skip_reason,
+            invalid_start_paths=invalid_start_paths,
         )
         adjustment_errors.extend(planner_notices)
         science_checked_data = deepcopy(uptodate_data)

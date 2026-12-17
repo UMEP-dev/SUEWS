@@ -377,3 +377,92 @@ def test_text_report_header_and_runtime_readiness_states(tmp_path: Path) -> None
         },
     )
     assert "Checks that could not run" not in render_text_report(bare)
+
+
+def test_combine_vertical_checks_recomputes_blocks_and_verdict() -> None:
+    """Merged blocked vertical-layer record retains blocking state from Phase A error."""
+    from supy.data_model.validation.pipeline.structure_checks import (
+        combine_vertical_checks,
+    )
+
+    phase_a = PhaseReport(
+        phase="A",
+        issues=[
+            Issue(
+                phase="A",
+                severity=SEVERITY_ERROR,
+                code="vertical_layers.too_many",
+                message="nlayer exceeds maximum",
+                yaml_path="sites[0].properties.vertical_layers.nlayer",
+                verdict="needs_input",
+                rule_id="vertical_layer_dimensions",
+            )
+        ],
+        extra={
+            "rule_evaluations": [
+                RuleEvaluationRecord(
+                    rule_id="vertical_layer_dimensions",
+                    status="completed",
+                    verdict="needs_input",
+                    blocks=True,
+                    issue_count=1,
+                ).to_dict()
+            ]
+        },
+    )
+    phase_b = PhaseReport(
+        phase="B",
+        extra={
+            "rule_evaluations": [
+                RuleEvaluationRecord(
+                    rule_id="vertical_layer_dimensions",
+                    status="blocked",
+                    reason="invalid_input",
+                    blocked_by=("sites[0].properties.vertical_layers.nlayer",),
+                    issue_count=0,
+                ).to_dict()
+            ]
+        },
+    )
+    combine_vertical_checks(phase_a, phase_b)
+    (merged,) = phase_a.rule_evaluations + phase_b.rule_evaluations
+    assert merged["status"] == "blocked"
+    assert merged["reason"] == "invalid_input"
+    assert merged["blocked_by"] == ["sites[0].properties.vertical_layers.nlayer"]
+    assert merged["issue_count"] == 1
+    assert merged["blocks"] is True
+    assert merged["verdict"] == "needs_input"
+
+
+def test_invalid_start_time_and_staged_apply_suppression(tmp_path: Path) -> None:
+    """Invalid start_time blocks seasonal planners with invalid_input; staged apply suppression uses upstream_failed."""
+    bad_start = _sample_dict()
+    bad_start["model"]["control"]["start_time"] = "not-a-date"
+    rep = validate_config(bad_start, mode="public", forcing="off", science_fixes="suggest")
+    recs = _records_by_id(rep)
+    for rid in ("initial_state_temperatures", "seasonal_lai_albedo", "dls_timezone_fix"):
+        assert recs[rid]["status"] == "blocked", rid
+        assert recs[rid]["reason"] == "invalid_input", rid
+        assert "model.control.start_time" in (recs[rid].get("blocked_by") or ()), rid
+
+    # Staged write_outputs=True with an upstream error and science_fixes="apply"
+    # must mark applicable planners blocked/upstream_failed, matching in-memory.
+    upstream_err = _sample_dict()
+    upstream_err["model"]["physics"]["net_radiation"] = "not_a_real_scheme"
+    cfg_path = tmp_path / "upstream.yml"
+    cfg_path.write_text(yaml.safe_dump(upstream_err, sort_keys=False), encoding="utf-8")
+    staged = validate_config(
+        cfg_path, mode="public", forcing="off", science_fixes="apply", write_outputs=True
+    )
+    mem = validate_config(
+        upstream_err, mode="public", forcing="off", science_fixes="apply"
+    )
+    assert _records_by_id(staged)["land_cover_fraction_fix"]["status"] == "blocked"
+    assert (
+        _records_by_id(staged)["land_cover_fraction_fix"]["reason"] == "upstream_failed"
+    )
+    assert (
+        _records_by_id(staged)["land_cover_fraction_fix"]
+        == _records_by_id(mem)["land_cover_fraction_fix"]
+    )
+

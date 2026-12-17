@@ -1417,11 +1417,25 @@ def combine_vertical_checks(structure, science) -> None:
         )
         if merged_blocked_by:
             kept_rec["blocked_by"] = merged_blocked_by
-    kept_rec["issue_count"] = sum(
-        issue.rule_id == rule
+    retained = [
+        issue
         for report in (structure, science)
         for issue in report.issues
-    )
+        if issue.rule_id == rule
+    ]
+    kept_rec["issue_count"] = len(retained)
+    if kept_rec["status"] != "incomplete":
+        has_blocking = any(
+            issue.severity == "ERROR" or issue.verdict == "needs_input"
+            for issue in retained
+        )
+        kept_rec["blocks"] = has_blocking
+        if has_blocking:
+            kept_rec["verdict"] = "needs_input"
+        elif retained:
+            kept_rec["verdict"] = kept_rec.get("verdict") or "notice"
+        else:
+            kept_rec["verdict"] = None
     drop.extra["rule_evaluations"] = [
         r for r in drop.rule_evaluations if r["rule_id"] != rule
     ]

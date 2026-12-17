@@ -1074,12 +1074,10 @@ def _run_pipeline_staged(
     if "B" in phases_requested and can_continue:
         progress("Scientific checks...")
         upstream_failed = any(r.has_errors for r in reports)
-        effective_science_fixes = (
-            "off"
-            if (upstream_policy_error or has_clash_errors or upstream_failed)
-            and science_fixes == "apply"
-            else science_fixes
-        )
+        upstream_suppressed = (
+            upstream_policy_error or has_clash_errors or upstream_failed
+        ) and science_fixes == "apply"
+        effective_science_fixes = "off" if upstream_suppressed else science_fixes
         phase_b_report = _run_phase_b(
             user_yaml_file,
             current_input,
@@ -1093,6 +1091,7 @@ def _run_pipeline_staged(
             silent=True,
             science_fixes=effective_science_fixes,
             _written_switch_paths=effective_written_paths,
+            _planner_skip_reason="upstream_failed" if upstream_suppressed else None,
         )
         if phase_a_ran:
             combine_vertical_checks(phase_a_report, phase_b_report)
@@ -1501,6 +1500,7 @@ def _run_phase_a(
     _publication_text=_PHASE_A_MISSING,
     _invalid_fields_out: dict[str, Any] | None = None,
     _written_switch_paths: Mapping[str, str] | None = None,
+    _planner_skip_reason: str | None = None,
 ) -> "PhaseReport":
     """Execute internal structure-check stage and parameter updates.
 
@@ -1632,6 +1632,7 @@ def _run_phase_b(
     science_fixes: str = "suggest",
     *,
     _written_switch_paths: Mapping[str, str] | None = None,
+    _planner_skip_reason: str | None = None,
 ) -> "PhaseReport":
     """Execute internal scientific checks and optional scientific fixes.
 
@@ -1659,6 +1660,7 @@ def _run_phase_b(
                 phase=phase,
                 science_fixes=science_fixes,
                 written_switch_paths=_written_switch_paths,
+                planner_skip_reason=_planner_skip_reason,
             )
     except Exception as exc:
         phase_report = PhaseReport(

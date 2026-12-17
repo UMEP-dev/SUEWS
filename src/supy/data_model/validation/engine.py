@@ -2118,6 +2118,13 @@ def _run_phase_b_in_memory(
                 already_reported_paths=already_reported_paths,
             )
         else:
+            invalid_start_paths = tuple(
+                dict.fromkeys(
+                    r.path
+                    for r in bound_notes
+                    if r.status == "ERROR" and r.path and "start_time" in r.path
+                )
+            )
             planner_records, planner_notices = (
                 phase_b.evaluate_skipped_planner_applicability(
                     data,
@@ -2127,10 +2134,18 @@ def _run_phase_b_in_memory(
                     skip_reason=(
                         "disabled" if science_fixes == "off" else "upstream_failed"
                     ),
+                    invalid_start_paths=invalid_start_paths,
                 )
             )
             adjustment_errors.extend(planner_notices)
     else:
+        invalid_start_paths = tuple(
+            dict.fromkeys(
+                r.path
+                for r in bound_notes
+                if r.status == "ERROR" and r.path and "start_time" in r.path
+            )
+        )
         planner_records, planner_notices = (
             phase_b.evaluate_skipped_planner_applicability(
                 data,
@@ -2140,6 +2155,7 @@ def _run_phase_b_in_memory(
                 skip_reason=(
                     "disabled" if science_fixes == "off" else "upstream_failed"
                 ),
+                invalid_start_paths=invalid_start_paths,
             )
         )
         adjustment_errors.extend(planner_notices)
@@ -2976,7 +2992,7 @@ def validate_config(
     continue_on_error : bool, default True
         Collect every issue: later checks still run after an earlier one
         reports a blocking error, so one run lists everything to correct.
-        A check that depends on a field found invalid is recorded as skipped
+        A check that depends on a field found invalid is recorded as ``blocked``
         (``blocked_by`` on its rule evaluation) rather than failing. Pass
         ``False`` to stop once a group of checks (structural, scientific or
         model) has reported a blocking error; the rest of that group still

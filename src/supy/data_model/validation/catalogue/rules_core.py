@@ -2395,8 +2395,10 @@ class RulesRegistry:
         """Execute the selected rules, returning ``(results, evaluation_records)``.
 
         Invalid inputs hold back only the instances that read them. A partial
-        evaluation counts its notice alongside the surviving findings. A fully
-        blocked rule records the invalid fields in ``blocked_by``.
+        evaluation records ``status="blocked"`` with ``reason="invalid_input"``
+        and ``blocked_by`` while retaining the surviving findings and their
+        count. A fully blocked rule records the invalid fields in ``blocked_by``
+        with ``issue_count=0``.
         """
         validation_results: list[ValidationResult] = []
         evaluation_records: list[RuleEvaluationRecord] = []

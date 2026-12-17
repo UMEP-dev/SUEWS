@@ -56,7 +56,8 @@ CONTAINS
    SUBROUTINE RadMethod( &
       NetRadiationMethod, & !input
       SnowUse, & !input
-      NetRadiationMethod_use, AlbedoChoice, ldown_source, use_narp_kup_lup) !output
+      NetRadiationMethod_use, AlbedoChoice, ldown_source, & !output
+      use_narp_kup_lup, use_spartacus) !output
       IMPLICIT NONE
       INTEGER, INTENT(in) :: NetRadiationMethod ! config net radiation option
       INTEGER, INTENT(in) :: SnowUse ! config flag for whether snow is used
@@ -64,6 +65,7 @@ CONTAINS
       INTEGER, INTENT(out) :: AlbedoChoice
       INTEGER, INTENT(out) :: ldown_source ! incoming longwave source, one of LDOWN_* [-]
       LOGICAL, INTENT(out) :: use_narp_kup_lup ! flag determining whether kup and lup to be computed via NARP 
+      LOGICAL, INTENT(out) :: use_spartacus ! flag determing whether to run SPARTACUS
 
       ! Every output is defined before any branch, so an unusable code
       ! (negative, or 1000) cannot return an undefined value.
@@ -71,8 +73,9 @@ CONTAINS
       AlbedoChoice = 0
       ldown_source = LDOWN_NONE
 
-      ! set use_narp to false initially
+      ! set use_narp and use_spartacus to false initially
       use_narp_kup_lup = 0
+      use_spartacus = 0
 
       IF (NetRadiationMethod == 0) THEN !Observed Q* is read from forcing file
          NetRadiationMethod_use = 0
@@ -124,6 +127,9 @@ CONTAINS
             AlbedoChoice = 0
             ldown_source = ldown_source_from_digit(MOD(NetRadiationMethod, 10))
             NetRadiationMethod_use = NetRadiationMethod
+
+            ! kup and lup to be computed via SPARTACUS-surface
+            use_spartacus = 1
 
             !If bad NetRadiationMethod value
             IF (MOD(NetRadiationMethod, 10) > 3 .OR. AlbedoChoice == -9) THEN

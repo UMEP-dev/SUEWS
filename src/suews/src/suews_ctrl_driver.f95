@@ -282,6 +282,11 @@ CONTAINS
          CALL sync_error_to_state(modState, clock%timer)
          RETURN
       END IF
+
+      ! Scheme-selection flags depend only on config. Setting them on every
+      ! step ensures don't get lost when loading from model checkpoint
+      CALL set_flag_states(config, modState%flagState)
+
       ehcDiag%ehc_dudt = -999.0D0
       ehcDiag%ehc_q_bottom = -999.0D0
       ehcDiag%ehc_q_indoor = -999.0D0

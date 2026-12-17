@@ -154,12 +154,6 @@ MODULE module_ctrl_type
       ! flag for iteration safety - YES - as we this should be updated every iteration
       LOGICAL :: iter_safe = .TRUE.
 
-      ! Scheme selection derived from config by set_flag_states at the start of
-      ! every timestep; not carried by checkpoints, as config alone determines it.
-      LOGICAL :: use_observed_ldown = .FALSE. ! incoming longwave read from forcing
-      LOGICAL :: use_narp_ldown = .FALSE. ! incoming longwave from the NARP parameterisation
-      INTEGER :: narp_ldown_method = 0 ! NARP_LDOWN_* (module_ctrl_const_options)
-
    END TYPE flag_STATE
 
    ! Error state for thread-safe error handling (replaces module-level SAVE variables)

@@ -175,12 +175,6 @@ MODULE module_ctrl_const_options
    INTEGER, PARAMETER, PUBLIC :: SNOW_DISABLED = 0
    INTEGER, PARAMETER, PUBLIC :: SNOW_ENABLED = 1
 
-   ! Incoming longwave parameterisation used by NARP (flag_STATE%narp_ldown_method),
-   ! set from NetRadiationMethod by set_flag_states.
-   INTEGER, PARAMETER, PUBLIC :: NARP_LDOWN_NONE = 0 ! ldown observed or not needed 
-   INTEGER, PARAMETER, PUBLIC :: NARP_LDOWN_CLOUD = 2 ! from observed cloud fraction
-   INTEGER, PARAMETER, PUBLIC :: NARP_LDOWN_AIR = 3 ! cloud fraction from air temperature and RH
-
    ! SMDMethod: the kernel models the soil moisture deficit for SMD_MODELLED
    ! and reads it from forcing for any code above it.
    INTEGER, PARAMETER, PUBLIC :: SMD_MODELLED = 0

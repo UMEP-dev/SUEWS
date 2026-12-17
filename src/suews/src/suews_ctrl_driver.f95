@@ -1998,7 +1998,7 @@ CONTAINS
       clock, config, forcing, siteInfo, & ! input
       modState, & ! input/output:
       dataOutLineSPARTACUS) ! output
-      USE module_phys_narp, ONLY: RadMethod, NARP
+      USE module_phys_narp, ONLY: RadMethod, NARP, NARP_cal_ldown
       USE module_phys_spartacus, ONLY: SPARTACUS, split_shortwave_perez, split_shortwave_forcing, split_shortwave_reindl
       USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_CLOCK, SUEWS_CONFIG, SUEWS_FORCING
       USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_CLOCK, SNOW_STATE, SNOW_PRM, &
@@ -2032,7 +2032,7 @@ CONTAINS
 
       REAL(KIND(1D0)), PARAMETER :: NAN = -999
       INTEGER :: NetRadiationMethod_use
-      INTEGER :: AlbedoChoice, ldown_option
+      INTEGER :: AlbedoChoice
 
       ! REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(out) :: qn_wall ! net all-wave radiation on the wall [W m-2]
       ! REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(out) :: qn_roof ! net all-wave radiation on the roof [W m-2]
@@ -2056,7 +2056,8 @@ CONTAINS
          snowState => modState%snowState, &
          heatState => modState%heatState, &
          ohmState => modState%ohmState, &
-         stebbsState => modState%stebbsState &
+         stebbsState => modState%stebbsState, &
+         flagState => modState%flagState &
          )
 
          ! Reject StorageHeatMethod == SHM_STEBBS when STEBBS is disabled
@@ -2222,7 +2223,7 @@ CONTAINS
                CALL RadMethod( &
                   NetRadiationMethod, & !input
                   SnowUse, & !input
-                  NetRadiationMethod_use, AlbedoChoice, ldown_option) !output
+                  NetRadiationMethod_use, AlbedoChoice) !output
 
                SnowFrac = snowFrac_prev
                IF (NetRadiationMethod_use > 0) THEN
@@ -2243,17 +2244,29 @@ CONTAINS
                   ! IF (Diagqn == 1) WRITE (*, *) 'NetRadiationMethodX:', NetRadiationMethod_use
                   ! IF (Diagqn == 1) WRITE (*, *) 'AlbedoChoice:', AlbedoChoice
 
+                  ! Incoming longwave, used by NARP and SPARTACUS: observed values
+                  ! need no correction; otherwise NARP parameterises it.
+                  IF (flagState%use_observed_ldown) THEN
+                     ldown = ldown_obs
+                     fcld = NAN
+                  ELSE IF (flagState%use_narp_ldown) THEN
+                     CALL NARP_cal_ldown( &
+                        flagState%narp_ldown_method, Tair_C, ea_hPa, avRH, fcld_obs, & ! input
+                        ldown, fcld) ! output
+                     IF (supy_error_flag()) RETURN
+                  END IF
+
                   ! TODO: TS 14 Feb 2022, ESTM development:
                   ! here we use uniform `tsurf_0` for all land covers, which should be distinguished in future developments
 
                   CALL NARP( &
                      nsurf, sfr_surf, tsfc_surf, SnowFrac, alb, emis, IceFrac, & !
                      NARP_EMIS_SNOW, &
-                     ZENITH_deg, kdown, Tair_C, avRH, ea_hPa, qn1_obs, ldown_obs, fcld_obs, &
+                     ZENITH_deg, kdown, Tair_C, qn1_obs, ldown, &
                      SnowAlb, &
-                     AlbedoChoice, ldown_option, NetRadiationMethod_use, DiagQN, &
+                     AlbedoChoice, NetRadiationMethod_use, DiagQN, &
                      qn_surf, & ! output:
-                     qn, qn_snowfree, qn_snow, kclear, kup, LDown, lup, fcld, tsurf, & ! output:
+                     qn, qn_snowfree, qn_snow, kclear, kup, lup, tsurf, & ! output:
                      qn_ind_snow, kup_ind_snow, Tsurf_ind_snow, Tsurf_ind, albedo_snowfree)
 
                   IF (Diagqn == 1) WRITE (*, *) 'Calling SPARTACUS:'
@@ -2349,10 +2362,6 @@ CONTAINS
                   qn_wall = qn_surf(BldgSurf)
                END IF
                ! snowFrac_next = SnowFrac
-
-               IF (ldown_option == 1) THEN
-                  Fcld = NAN
-               END IF
 
                ! translate values
                ! alb_next = alb

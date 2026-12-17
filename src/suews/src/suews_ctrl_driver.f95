@@ -128,44 +128,6 @@ MODULE module_ctrl_driver
 
 CONTAINS
 
-   SUBROUTINE set_flag_states(config, flags)
-      ! Derive the scheme-selection flags from the user configuration.
-      ! Called at the start of every timestep, so the flags depend only on
-      ! config and never on checkpointed state. Each flag reproduces the
-      ! current behaviour of RadMethod (suews_phys_narp.f95) for the same
-      ! NetRadiationMethod and SnowUse; invalid NetRadiationMethod values are
-      ! still rejected by RadMethod.
-      USE module_ctrl_const_options, ONLY: SNOW_ENABLED, &
-                                           NARP_LDOWN_NONE, NARP_LDOWN_CLOUD, NARP_LDOWN_AIR
-      IMPLICIT NONE
-
-      TYPE(SUEWS_CONFIG), INTENT(IN) :: config
-      TYPE(flag_STATE), INTENT(INOUT) :: flags
-
-      ASSOCIATE (netrad => config%NetRadiationMethod)
-
-         ! Incoming longwave: read from forcing, parameterised by NARP, or not
-         ! needed (observed Q* without snow). The two logicals are never both true.
-         flags%use_observed_ldown = ANY(netrad == [1, 11, 100, 1001])
-
-         IF (ANY(netrad == [2, 12, 200, 1002])) THEN
-            flags%narp_ldown_method = NARP_LDOWN_CLOUD
-         ELSE IF (ANY(netrad == [3, 13, 300, 1003])) THEN
-            flags%narp_ldown_method = NARP_LDOWN_AIR
-         ELSE IF (netrad == 0 .AND. config%SnowUse == SNOW_ENABLED) THEN
-            ! Observed Q* with snow still runs NARP for the snow partition, and
-            ! models ldown from air temperature and RH even when ldown is
-            ! observed (gh#2865).
-            flags%narp_ldown_method = NARP_LDOWN_AIR
-         ELSE
-            flags%narp_ldown_method = NARP_LDOWN_NONE
-         END IF
-         flags%use_narp_ldown = flags%narp_ldown_method /= NARP_LDOWN_NONE
-
-      END ASSOCIATE
-
-   END SUBROUTINE set_flag_states
-
 ! ===================MAIN CALCULATION WRAPPER FOR ENERGY AND WATER FLUX===========
 
    SUBROUTINE SUEWS_cal_Main( &
@@ -282,11 +244,6 @@ CONTAINS
          CALL sync_error_to_state(modState, clock%timer)
          RETURN
       END IF
-
-      ! Scheme-selection flags depend only on config. Setting them on every
-      ! step ensures don't get lost when loading from model checkpoint
-      CALL set_flag_states(config, modState%flagState)
-
       ehcDiag%ehc_dudt = -999.0D0
       ehcDiag%ehc_q_bottom = -999.0D0
       ehcDiag%ehc_q_indoor = -999.0D0
@@ -1998,7 +1955,8 @@ CONTAINS
       clock, config, forcing, siteInfo, & ! input
       modState, & ! input/output:
       dataOutLineSPARTACUS) ! output
-      USE module_phys_narp, ONLY: RadMethod, NARP, NARP_cal_ldown
+      USE module_phys_narp, ONLY: RadMethod, NARP, NARP_cal_ldown, &
+                                  LDOWN_OBSERVED, LDOWN_CLOUD, LDOWN_AIR
       USE module_phys_spartacus, ONLY: SPARTACUS, split_shortwave_perez, split_shortwave_forcing, split_shortwave_reindl
       USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_CLOCK, SUEWS_CONFIG, SUEWS_FORCING
       USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_CLOCK, SNOW_STATE, SNOW_PRM, &
@@ -2033,6 +1991,7 @@ CONTAINS
       REAL(KIND(1D0)), PARAMETER :: NAN = -999
       INTEGER :: NetRadiationMethod_use
       INTEGER :: AlbedoChoice
+      INTEGER :: ldown_source ! incoming longwave source from RadMethod, one of LDOWN_* [-]
 
       ! REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(out) :: qn_wall ! net all-wave radiation on the wall [W m-2]
       ! REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(out) :: qn_roof ! net all-wave radiation on the roof [W m-2]
@@ -2056,8 +2015,7 @@ CONTAINS
          snowState => modState%snowState, &
          heatState => modState%heatState, &
          ohmState => modState%ohmState, &
-         stebbsState => modState%stebbsState, &
-         flagState => modState%flagState &
+         stebbsState => modState%stebbsState &
          )
 
          ! Reject StorageHeatMethod == SHM_STEBBS when STEBBS is disabled
@@ -2223,7 +2181,7 @@ CONTAINS
                CALL RadMethod( &
                   NetRadiationMethod, & !input
                   SnowUse, & !input
-                  NetRadiationMethod_use, AlbedoChoice) !output
+                  NetRadiationMethod_use, AlbedoChoice, ldown_source) !output
 
                SnowFrac = snowFrac_prev
                IF (NetRadiationMethod_use > 0) THEN
@@ -2246,15 +2204,21 @@ CONTAINS
 
                   ! Incoming longwave, used by NARP and SPARTACUS: observed values
                   ! need no correction; otherwise NARP parameterises it.
-                  IF (flagState%use_observed_ldown) THEN
+                  SELECT CASE (ldown_source)
+                  CASE (LDOWN_OBSERVED)
                      ldown = ldown_obs
                      fcld = NAN
-                  ELSE IF (flagState%use_narp_ldown) THEN
+                  CASE (LDOWN_CLOUD, LDOWN_AIR)
                      CALL NARP_cal_ldown( &
-                        flagState%narp_ldown_method, Tair_C, ea_hPa, avRH, fcld_obs, & ! input
+                        ldown_source, Tair_C, ea_hPa, avRH, fcld_obs, & ! input
                         ldown, fcld) ! output
                      IF (supy_error_flag()) RETURN
-                  END IF
+                  CASE DEFAULT
+                     ! LDOWN_NONE: codes that name no ldown source (e.g. 110);
+                     ! zero matches the behaviour before NARP_cal_ldown existed.
+                     ldown = 0.0D0
+                     fcld = 0.0D0
+                  END SELECT
 
                   ! TODO: TS 14 Feb 2022, ESTM development:
                   ! here we use uniform `tsurf_0` for all land covers, which should be distinguished in future developments

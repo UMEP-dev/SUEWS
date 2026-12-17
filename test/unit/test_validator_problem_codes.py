@@ -300,6 +300,9 @@ def test_hourly_profile_bad_key_is_profile_bad_keys_on_every_route() -> None:
 
     assert catalogue == {"profile.bad_keys"}
     assert model_check == {"profile.bad_keys"}
+    from supy.data_model.validation.catalogue import RulesRegistry  # noqa: PLC0415
+
+    assert catalogue <= RulesRegistry.catalogue()["hourly_profile_complete"].effective_codes
 
     missing = _sample()
     day = missing["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][

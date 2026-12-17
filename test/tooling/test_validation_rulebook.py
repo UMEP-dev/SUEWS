@@ -146,3 +146,7 @@ def test_rulebook_documents_problem_codes_and_glossary() -> None:
     assert "     - none\n" not in glossary
     for code in sorted(PROBLEM_CODES):
         assert f"   * - ``{code}``\n" in glossary, code
+    for crash_id in ("apply_patches", "apply_science_suggestions", "fix_loop_fingerprint"):
+        label = f".. _{docs._label(crash_id)}:"
+        section = rendered.split(label, 1)[1].split(".. _validation-", 1)[0]
+        assert ":Verdict on an error: ``incomplete`` (all profiles)" in section, crash_id

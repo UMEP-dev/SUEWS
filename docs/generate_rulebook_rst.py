@@ -162,8 +162,9 @@ def _description(
 
 
 def _verdict(meta: RuleMetadata, profile: str) -> str | None:
+    status = "incomplete" if meta.kind == "diagnostic" and not meta.codes else "completed"
     return compute_rule_verdict(
-        status="completed",
+        status=status,
         has_issue=True,
         fix=meta.fix,
         physics=meta.physics,

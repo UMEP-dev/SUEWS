@@ -175,6 +175,7 @@ def _when_hourly(view):
     when=_when_hourly,
     when_description="An hourly profile is active or a supplied inactive profile is malformed.",
     codes=(
+        "profile.bad_keys",
         "profile.incomplete",
         "value.not_finite",
     ),

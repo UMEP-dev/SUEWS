@@ -2157,6 +2157,7 @@ def test_r14_replay(rule):
     )
     assert data == expected
     assert [(e.category, e.rule_id) for e in errors] == [("OSCILLATION", rule)]
+    assert errors[0].code in RulesRegistry.catalogue()[rule].effective_codes
     assert [s.rule_id for s in applied] == [valid.rule_id]
     apply_patches_in_place(expected, valid.patches)
     assert result == expected

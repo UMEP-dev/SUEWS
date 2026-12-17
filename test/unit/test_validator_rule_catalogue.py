@@ -1692,17 +1692,19 @@ def _diag_older_schema(valid: bool) -> DiagnosticRunner:
         tmp_path.mkdir(parents=True, exist_ok=True)
         cfg_file = tmp_path / ("ok.yml" if valid else "bad.yml")
         cfg_file.write_text("model: {}\n" if valid else "other: 1\n", encoding="utf-8")
-        errs = cmd_mod._older_schema_errors(cfg_file, schema)
+        result = cmd_mod._dry_run_older_schema_result(cfg_file, schema)
+        assert result["valid"] is valid, result
+        assert result["error_count"] == (0 if valid else len(result["errors"])), result
         findings = tuple(
             DiagnosticFinding(
-                rule_id=(err.details or {}).get("rule_id"),
-                severity="ERROR",
-                code=(err.details or {}).get("issue_code", ""),
-                yaml_path=None if err.field == "root" else err.field,
+                rule_id=item.get("rule_id"),
+                severity=item["severity"],
+                code=item["code"],
+                yaml_path=None if item.get("yaml_path") == "root" else item.get("yaml_path"),
             )
-            for err in errs
+            for item in result["findings"]
         )
-        return DiagnosticObservation(findings=findings)
+        return DiagnosticObservation(findings=findings, report_verdict=result["verdict"])
 
     return _run
 
@@ -1742,32 +1744,33 @@ def _diag_default_applied_clean(
     return _observe_report(supy.validate_config(dumped, mode="dev", science_fixes="off"))
 
 
-def _diag_profile_key_error(cfg: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        type(cfg),
-        "validate_hourly_profile_hours",
-        lambda _self: (_ for _ in ()).throw(ValueError("bad hour key")),
+def _diag_profile_key_error_report(
+    _tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    from supy.data_model.core import SUEWSConfig  # noqa: PLC0415
+
+    doc = _load_sample_dict()
+    cfg = SUEWSConfig.from_dict(copy.deepcopy(doc))
+    site_dict = copy.deepcopy(doc["sites"][0])
+    site_dict["properties"]["anthropogenic_emissions"]["heat"]["ahprof_24hr"][
+        "working_day"
+    ]["25"] = 1.0
+    dict_backed = SUEWSConfig.model_construct(
+        model=cfg.model,
+        sites=[site_dict],
+        schema_version=cfg.schema_version,
+    )
+    return _observe_report(
+        supy.validate_config(dict_backed, mode="dev", science_fixes="off")
     )
 
 
-def _diag_senescence_state_error(cfg: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        type(cfg),
-        "_validate_senescence_states",
-        lambda _self: (_ for _ in ()).throw(ValueError("bad sdd_id")),
-    )
+def _diag_senescence_state_error(cfg: Any, _monkeypatch: pytest.MonkeyPatch) -> None:
+    object.__setattr__(cfg.sites[0].initial_states.dectr.sdd_id, "value", float("nan"))
 
 
-def _diag_non_null_value_error(cfg: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    from supy.data_model.core.field_errors import NullValueError  # noqa: PLC0415
-
-    monkeypatch.setattr(
-        type(cfg),
-        "validate_non_null_ref_values",
-        lambda _self, _path="": (_ for _ in ()).throw(
-            NullValueError("sites[0].properties.lat", "null lat")
-        ),
-    )
+def _diag_non_null_value_error(cfg: Any, _monkeypatch: pytest.MonkeyPatch) -> None:
+    object.__setattr__(cfg.sites[0].properties.land_cover.paved.sfr, "value", None)
 
 
 def _diag_simulation_bounds(data: dict[str, Any]) -> None:
@@ -1888,9 +1891,16 @@ def _diag_apply_science_suggestions(fail: bool) -> DiagnosticRunner:
                 {"a": 0}, [sugg], "2012-01-01", 2012, errors=errors
             )
         else:
-            sc_mod.apply_science_suggestions(
-                {"a": 0}, [], "2012-01-01", 2012, errors=errors
+            drifted = _load_sample_dict()
+            _bump_paved_sfr(5e-5)(drifted)
+            real_suggs = sc_mod.collect_science_suggestions(drifted, "2012-01-01", 2012)
+            lc_sugg = next(
+                s for s in real_suggs if s.rule_id == "land_cover_fraction_fix"
             )
+            _updated, applied = sc_mod.apply_science_suggestions(
+                drifted, [lc_sugg], "2012-01-01", 2012, errors=errors
+            )
+            assert [adj.rule_id for adj in applied] == ["land_cover_fraction_fix"]
         return _observe_results(errors)
 
     return _run
@@ -1911,21 +1921,13 @@ def _diag_validation_initialization(
 
 
 def _diag_validation_summary_clean(
-    _tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    _tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
 ) -> DiagnosticObservation:
-    from supy.data_model.core import SUEWSConfig  # noqa: PLC0415
-
-    orig_validate = SUEWSConfig._validate_raw_mapping
-
-    def _without_summary(cls: type[SUEWSConfig], *args: Any, **kwargs: Any) -> SUEWSConfig:
-        cfg = orig_validate(*args, **kwargs)
-        object.__setattr__(cfg, "_validation_summary", {"info_messages": []})
-        return cfg
-
-    monkeypatch.setattr(SUEWSConfig, "_validate_raw_mapping", classmethod(_without_summary))
-    return _observe_report(
-        supy.validate_config(_load_sample_dict(), mode="dev", science_fixes="off")
-    )
+    data = _load_sample_dict()
+    ae = _props(data)["anthropogenic_emissions"]
+    ae["startdls"] = {"value": 85}
+    ae["enddls"] = {"value": 302}
+    return _observe_report(supy.validate_config(data, mode="dev", science_fixes="off"))
 
 
 def _diag_cleanup_warning(with_warning: bool) -> DiagnosticRunner:
@@ -1955,16 +1957,22 @@ def _diag_temporary_cleanup_failed(with_warning: bool) -> DiagnosticRunner:
                 cleanup_warning="could not remove temp dir" if with_warning else None,
             )
         payload = json.loads(buf.getvalue())
+        assert payload["status"] == ("warning" if with_warning else "success"), payload
+        assert payload["errors"] == [], payload
+        raw_warnings = payload["warnings"]
+        assert len(raw_warnings) == (1 if with_warning else 0), raw_warnings
         findings = tuple(
             DiagnosticFinding(
-                rule_id=item.get("rule_id"),
+                rule_id=item["rule_id"],
                 severity="WARNING",
-                code=item.get("code", ""),
+                code=item["code"],
                 yaml_path=item.get("path"),
             )
-            for item in payload.get("warnings", [])
+            for item in raw_warnings
         )
-        return DiagnosticObservation(findings=findings)
+        return DiagnosticObservation(
+            findings=findings, report_verdict=payload["data"]["verdict"]
+        )
 
     return _run
 
@@ -2094,7 +2102,7 @@ DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
         clean=_diag_older_schema(valid=True),
         severity="ERROR",
         code="field.missing",
-        verdict=None,
+        verdict="cannot_run",
         allow_pathless=True,
     ),
     # --- Live model & runner diagnostics ------------------------------------
@@ -2133,7 +2141,7 @@ DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
         yaml_path="schema_version",
     ),
     "profile_key_error": DiagnosticCaseSpec(
-        reports=_diag_live_model(_diag_profile_key_error),
+        reports=_diag_profile_key_error_report,
         clean=_diag_live_model(),
         severity="ERROR",
         code="profile.bad_keys",
@@ -2262,7 +2270,7 @@ DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
         clean=_diag_temporary_cleanup_failed(with_warning=False),
         severity="WARNING",
         code="validator.cleanup_warning",
-        verdict=None,
+        verdict="partial",
         allow_pathless=True,
     ),
     # --- Staged orchestrator diagnostics ------------------------------------
@@ -2561,8 +2569,7 @@ def _assert_rule_reporting_contract(
     assert pathless == [], (rule_id, pathless)
     catalogue = RulesRegistry.catalogue()
     for issue in report.issues:
-        if issue.rule_id not in catalogue:
-            continue
+        assert issue.rule_id in catalogue, (rule_id, issue.rule_id, issue.code)
         if issue.severity == "PASS":
             assert issue.code == CHECK_PASSED, (rule_id, issue.rule_id, issue.code)
         else:
@@ -2676,8 +2683,7 @@ def test_every_diagnostic_rule_reports_and_stays_absent_on_clean_route(
     ]
     assert hits, (rule_id, obs.findings)
     for finding in obs.findings:
-        if finding.rule_id not in catalogue:
-            continue
+        assert finding.rule_id in catalogue, (rule_id, finding)
         if finding.severity == "PASS":
             assert finding.code == CHECK_PASSED, (rule_id, finding)
         else:
@@ -2749,6 +2755,28 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
     with pytest.raises(TypeError, match="sequence"):
         RulesRegistry.add_rule("probe", codes="field.missing")  # type: ignore[arg-type]
 
+    # Positional construction of RuleMetadata remains backwards-compatible
+    pos_meta = RuleMetadata(
+        "probe",
+        "GENERAL",
+        "invariant",
+        "none",
+        False,
+        False,
+        (),
+        (),
+        (),
+        (),
+        (),
+        None,
+        "always",
+        "config_runnable",
+        "legacy description",
+    )
+    assert pos_meta.description == "legacy description"
+    assert pos_meta.kind == "check"
+    assert pos_meta.codes == ()
+
     repo_root = Path(__file__).resolve().parents[2]
     unregistered: list[tuple[str, str]] = []
     positional_rule_id_calls = {
@@ -2759,6 +2787,34 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
         "RuleFinding": 0,
         "RuleEvaluationRecord": 0,
     }
+    allowed_adjustment_forwarders = frozenset({
+        (
+            "src/supy/data_model/validation/pipeline/patches.py",
+            "normalised",
+            "PlannedAdjustment",
+            "adj.rule_id",
+        ),
+        (
+            "src/supy/data_model/validation/pipeline/science_checks.py",
+            "_adjustment_to_suggestion",
+            "ScienceSuggestion",
+            "adjustment.rule_id",
+        ),
+        (
+            "src/supy/data_model/validation/pipeline/science_checks.py",
+            "_to_scientific_adjustments",
+            "ScientificAdjustment",
+            "item.rule_id",
+        ),
+        (
+            "src/supy/data_model/validation/pipeline/science_checks.py",
+            "apply_science_suggestions",
+            "ScientificAdjustment",
+            "item.rule_id",
+        ),
+    })
+    fallback_sites: list[tuple[str, str, int]] = []
+    observed_forwarders: set[tuple[str, str, str, str]] = set()
     adjustment_sites_checked = 0
     for base in (repo_root / "src" / "supy", repo_root / "mcp"):
         if not base.exists():
@@ -2766,12 +2822,36 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
         for path in sorted(base.rglob("*.py")):
             rel = path.relative_to(repo_root).as_posix()
             tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Call):
+
+            class _RuleIdVisitor(ast.NodeVisitor):
+                def __init__(self) -> None:
+                    self.fn_stack: list[str] = []
+
+                def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+                    self.fn_stack.append(node.name)
+                    self.generic_visit(node)
+                    self.fn_stack.pop()
+
+                def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+                    self.fn_stack.append(node.name)
+                    self.generic_visit(node)
+                    self.fn_stack.pop()
+
+                def visit_Constant(self, node: ast.Constant) -> None:
+                    if isinstance(node.value, str) and node.value in {
+                        "science_suggestion",
+                        "scientific_adjustment",
+                    }:
+                        fallback_sites.append((rel, node.value, node.lineno))
+
+                def visit_Call(self, node: ast.Call) -> None:
+                    nonlocal adjustment_sites_checked
                     fn_name = (
                         node.func.id
                         if isinstance(node.func, ast.Name)
-                        else (node.func.attr if isinstance(node.func, ast.Attribute) else None)
+                        else (
+                            node.func.attr if isinstance(node.func, ast.Attribute) else None
+                        )
                     )
                     if fn_name in positional_rule_id_calls:
                         idx = positional_rule_id_calls[fn_name]
@@ -2811,13 +2891,17 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
                                 val.value,
                             )
                         else:
-                            unparsed = ast.unparse(val)
-                            assert unparsed.endswith(".rule_id"), (
+                            enclosing = self.fn_stack[-1] if self.fn_stack else ""
+                            key = (rel, enclosing, fn_name, ast.unparse(val))
+                            assert key in allowed_adjustment_forwarders, (
                                 rel,
                                 node.lineno,
-                                unparsed,
+                                key,
                             )
-                elif isinstance(node, ast.Dict):
+                            observed_forwarders.add(key)
+                    self.generic_visit(node)
+
+                def visit_Dict(self, node: ast.Dict) -> None:
                     for key, val in zip(node.keys, node.values):
                         if (
                             isinstance(key, ast.Constant)
@@ -2827,7 +2911,9 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
                             and val.value not in catalogue
                         ):
                             unregistered.append((val.value, f"{rel}:{node.lineno}"))
-                elif isinstance(node, ast.AnnAssign):
+                    self.generic_visit(node)
+
+                def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
                     if (
                         isinstance(node.target, ast.Name)
                         and node.target.id == "rule_id"
@@ -2836,9 +2922,43 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
                         and node.value.value not in catalogue
                     ):
                         unregistered.append((node.value.value, f"{rel}:{node.lineno}"))
+                    self.generic_visit(node)
+
+            _RuleIdVisitor().visit(tree)
 
     assert unregistered == [], sorted(unregistered)
     assert adjustment_sites_checked > 0
+    assert observed_forwarders == allowed_adjustment_forwarders
+    assert {(rel, val) for rel, val, _ in fallback_sites} == {
+        ("src/supy/data_model/validation/pipeline/science_checks.py", "science_suggestion"),
+        (
+            "src/supy/data_model/validation/pipeline/science_checks.py",
+            "scientific_adjustment",
+        ),
+    }
+
+    # Exercise both fallback-bearing adapters on a shipped adjustment.
+    from supy.data_model.validation.pipeline import science_checks as sc_mod  # noqa: PLC0415
+
+    drifted = _load_sample_dict()
+    _bump_paved_sfr(5e-5)(drifted)
+    shipped_sugg = next(
+        s
+        for s in sc_mod.collect_science_suggestions(drifted, "2012-01-01", 2012)
+        if s.rule_id == "land_cover_fraction_fix"
+    )
+    sugg_issue = shipped_sugg.to_issue()
+    assert sugg_issue.rule_id == "land_cover_fraction_fix"
+    assert sugg_issue.rule_id in catalogue
+    assert sugg_issue.code in catalogue[sugg_issue.rule_id].effective_codes
+    _updated, shipped_adjs = sc_mod.apply_science_suggestions(
+        drifted, [shipped_sugg], "2012-01-01", 2012, errors=[]
+    )
+    assert len(shipped_adjs) == 1
+    adj_issue = sc_mod._adjustment_to_issue(shipped_adjs[0])
+    assert adj_issue.rule_id == "land_cover_fraction_fix"
+    assert adj_issue.rule_id in catalogue
+    assert adj_issue.code in catalogue[adj_issue.rule_id].effective_codes
 
     snapshot_path = (
         repo_root / "test" / "fixtures" / "validator_parity" / "snapshot.json"

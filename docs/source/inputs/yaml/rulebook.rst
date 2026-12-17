@@ -1043,7 +1043,7 @@ calculation reads) and the biogenic CO2 parameters of the vegetated surfaces.
 :Category: ``MODEL_OPTIONS``
 :Kind: ``check``
 :Blocking class: ``advisory``
-:Problem codes: ``field.unused_value``
+:Problem codes: ``field.unused_value``, ``validator.fix_oscillation``
 :Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
@@ -1319,7 +1319,7 @@ pair is never overwritten. Needs a start date.
 :Category: ``GEOGRAPHY``
 :Kind: ``check``
 :Blocking class: ``advisory``
-:Problem codes: ``field.omitted``, ``geography.timezone_mismatch``
+:Problem codes: ``field.omitted``, ``geography.timezone_mismatch``, ``validator.fix_oscillation``
 :Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
@@ -1618,7 +1618,7 @@ refused before a run. The values inside a supplied block are checked by
 :Category: ``LAND_COVER``
 :Kind: ``check``
 :Blocking class: ``invariant``
-:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1853,7 +1853,7 @@ fractions sum to exactly 1.0.
 :Category: ``LAND_COVER``
 :Kind: ``check``
 :Blocking class: ``advisory``
-:Problem codes: ``land_cover.fraction_drift``
+:Problem codes: ``land_cover.fraction_drift``, ``validator.fix_oscillation``
 :Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``auto_fix`` (all profiles)
@@ -1904,7 +1904,7 @@ Check hourly coverage, slot values and day/night bounds for all four owners.
 :Category: ``EMISSIONS``
 :Kind: ``check``
 :Blocking class: ``invariant``
-:Problem codes: ``profile.incomplete``, ``value.not_finite``
+:Problem codes: ``profile.bad_keys``, ``profile.incomplete``, ``value.not_finite``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -2404,7 +2404,7 @@ setting the archetype's external heat-capacity fractions of roof and wall,
 :Category: ``MODEL_OPTIONS``
 :Kind: ``check``
 :Blocking class: ``advisory``
-:Problem codes: ``field.omitted``, ``field.unused_value``
+:Problem codes: ``field.omitted``, ``field.unused_value``, ``validator.fix_oscillation``
 :Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
@@ -2431,7 +2431,7 @@ corresponding ``profile_setpoint_temperature_*`` profiles.
 :Category: ``MODEL_OPTIONS``
 :Kind: ``check``
 :Blocking class: ``advisory``
-:Problem codes: ``field.unused_value``
+:Problem codes: ``field.unused_value``, ``validator.fix_oscillation``
 :Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
@@ -2561,7 +2561,7 @@ Only fields that are present and differ from the target are changed.
 :Category: ``SEASONAL``
 :Kind: ``check``
 :Blocking class: ``advisory``
-:Problem codes: ``initial_state.seasonal_value``
+:Problem codes: ``initial_state.seasonal_value``, ``validator.fix_oscillation``
 :Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
@@ -2592,7 +2592,7 @@ In summer and in the tropics, proposes removing the initial snow albedo
 :Category: ``SEASONAL``
 :Kind: ``check``
 :Blocking class: ``advisory``
-:Problem codes: ``initial_state.seasonal_value``
+:Problem codes: ``initial_state.seasonal_value``, ``validator.fix_oscillation``
 :Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
@@ -2621,7 +2621,7 @@ start.
 :Category: ``INITIAL_STATES``
 :Kind: ``check``
 :Blocking class: ``advisory``
-:Problem codes: ``field.omitted``, ``value.out_of_range``
+:Problem codes: ``field.omitted``, ``validator.fix_oscillation``, ``value.out_of_range``
 :Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
@@ -2642,8 +2642,8 @@ Entry and validator diagnostics
 ``file_not_found``
 ~~~~~~~~~~~~~~~~~~
 
-Reports when the requested configuration file path does not exist or cannot be
-opened before YAML loading begins.
+Reports when the requested configuration file path does not exist before YAML
+loading begins.
 
 :Category: ``PIPELINE``
 :Kind: ``diagnostic``
@@ -2886,8 +2886,8 @@ checks or cannot be safely snapshotted or serialised for validation.
 ``site_structure``
 ~~~~~~~~~~~~~~~~~~
 
-Reports when the ``sites`` section is missing, null, or not a list or mapping,
-or when an entry in ``sites`` is not a mapping of site properties.
+Reports when a present ``sites`` section is null or not a list or mapping, or
+when an entry in ``sites`` is not a mapping of site properties.
 
 :Category: ``STRUCTURE``
 :Kind: ``diagnostic``
@@ -2953,7 +2953,7 @@ invalid vegetation senescence degree-day (``sdd_id``) value.
 :Category: ``CONFIG_CONSISTENCY``
 :Kind: ``diagnostic``
 :Blocking class: ``invariant``
-:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.invalid``, ``value.wrong_type``
+:Problem codes: ``value.invalid``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -3100,7 +3100,7 @@ patches. Emits only the shared execution code ``validator.rule_failed``.
 :Problem codes: none (shared execution codes only)
 :Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on an error: ``needs_input`` (all profiles)
+:Verdict on an error: ``incomplete`` (all profiles)
 :Applies when: applying scientific fix patches raises an exception
 :Readiness level: ``config_runnable``
 :Reads: none
@@ -3120,7 +3120,7 @@ suggestions. Emits only the shared execution code ``validator.rule_failed``.
 :Problem codes: none (shared execution codes only)
 :Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on an error: ``needs_input`` (all profiles)
+:Verdict on an error: ``incomplete`` (all profiles)
 :Applies when: applying selected science suggestions raises an exception
 :Readiness level: ``config_runnable``
 :Reads: none
@@ -3141,7 +3141,7 @@ inside the fix-recheck loop. Emits only the shared execution code
 :Problem codes: none (shared execution codes only)
 :Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on an error: ``needs_input`` (all profiles)
+:Verdict on an error: ``incomplete`` (all profiles)
 :Applies when: computing the fix-loop state fingerprint raises an exception
 :Readiness level: ``config_runnable``
 :Reads: none
@@ -3375,10 +3375,10 @@ omitted from individual rule entries above.
      - :ref:`schema_completeness <validation-rule-schema-completeness>`
    * - ``field.missing``
      - Required configuration field read in every run is absent or null.
-     - :ref:`active_scheme_nulls <validation-rule-active-scheme-nulls>`, :ref:`anthropogenic_emission_inputs_present <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`archetype_properties <validation-rule-archetype-properties>`, :ref:`biogenic_co2_inputs_present <validation-rule-biogenic-co2-inputs-present>`, :ref:`co2_parameters_present <validation-rule-co2-parameters-present>`, :ref:`conductance_parameters_present <validation-rule-conductance-parameters-present>`, :ref:`critical_physics_nulls <validation-rule-critical-physics-nulls>`, :ref:`daylight_control <validation-rule-daylight-control>`, :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`, :ref:`dls_schedule_mismatch <validation-rule-dls-schedule-mismatch>`, :ref:`drainage_blocks_present <validation-rule-drainage-blocks-present>`, :ref:`drainage_coefficients <validation-rule-drainage-coefficients>`, :ref:`dyohm_storage_inputs <validation-rule-dyohm-storage-inputs>`, :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`, :ref:`forcing_height <validation-rule-forcing-height>`, :ref:`geographic <validation-rule-geographic>`, :ref:`internal_shading <validation-rule-internal-shading>`, :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`irrigation <validation-rule-irrigation>`, :ref:`irrigation_engine_inputs_present <validation-rule-irrigation-engine-inputs-present>`, :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`, :ref:`non_null_value_error <validation-rule-non-null-value-error>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`option_dependencies <validation-rule-option-dependencies>`, :ref:`physics_params <validation-rule-physics-params>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`profile_key_error <validation-rule-profile-key-error>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`rcmethod <validation-rule-rcmethod>`, :ref:`rsl_building_frontal_area <validation-rule-rsl-building-frontal-area>`, :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`, :ref:`schema_completeness <validation-rule-schema-completeness>`, :ref:`senescence_state_error <validation-rule-senescence-state-error>`, :ref:`setpoint <validation-rule-setpoint>`, :ref:`site_required_scheme_fields <validation-rule-site-required-scheme-fields>`, :ref:`site_scheme_scalars_present <validation-rule-site-scheme-scalars-present>`, :ref:`site_structure <validation-rule-site-structure>`, :ref:`snow_block_present <validation-rule-snow-block-present>`, :ref:`snow_engine_inputs_present <validation-rule-snow-engine-inputs-present>`, :ref:`snow_initial_states_range <validation-rule-snow-initial-states-range>`, :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_blocks_present <validation-rule-stebbs-blocks-present>`, :ref:`stebbs_required_parameters <validation-rule-stebbs-required-parameters>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`, :ref:`vegetation_lai_max_positive <validation-rule-vegetation-lai-max-positive>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`active_scheme_nulls <validation-rule-active-scheme-nulls>`, :ref:`anthropogenic_emission_inputs_present <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`archetype_properties <validation-rule-archetype-properties>`, :ref:`biogenic_co2_inputs_present <validation-rule-biogenic-co2-inputs-present>`, :ref:`co2_parameters_present <validation-rule-co2-parameters-present>`, :ref:`conductance_parameters_present <validation-rule-conductance-parameters-present>`, :ref:`critical_physics_nulls <validation-rule-critical-physics-nulls>`, :ref:`daylight_control <validation-rule-daylight-control>`, :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`, :ref:`dls_schedule_mismatch <validation-rule-dls-schedule-mismatch>`, :ref:`drainage_blocks_present <validation-rule-drainage-blocks-present>`, :ref:`drainage_coefficients <validation-rule-drainage-coefficients>`, :ref:`dyohm_storage_inputs <validation-rule-dyohm-storage-inputs>`, :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`, :ref:`forcing_height <validation-rule-forcing-height>`, :ref:`geographic <validation-rule-geographic>`, :ref:`internal_shading <validation-rule-internal-shading>`, :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`irrigation <validation-rule-irrigation>`, :ref:`irrigation_engine_inputs_present <validation-rule-irrigation-engine-inputs-present>`, :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`, :ref:`non_null_value_error <validation-rule-non-null-value-error>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`option_dependencies <validation-rule-option-dependencies>`, :ref:`physics_params <validation-rule-physics-params>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`profile_key_error <validation-rule-profile-key-error>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`rcmethod <validation-rule-rcmethod>`, :ref:`rsl_building_frontal_area <validation-rule-rsl-building-frontal-area>`, :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`, :ref:`schema_completeness <validation-rule-schema-completeness>`, :ref:`setpoint <validation-rule-setpoint>`, :ref:`site_required_scheme_fields <validation-rule-site-required-scheme-fields>`, :ref:`site_scheme_scalars_present <validation-rule-site-scheme-scalars-present>`, :ref:`site_structure <validation-rule-site-structure>`, :ref:`snow_block_present <validation-rule-snow-block-present>`, :ref:`snow_engine_inputs_present <validation-rule-snow-engine-inputs-present>`, :ref:`snow_initial_states_range <validation-rule-snow-initial-states-range>`, :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_blocks_present <validation-rule-stebbs-blocks-present>`, :ref:`stebbs_required_parameters <validation-rule-stebbs-required-parameters>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`, :ref:`vegetation_lai_max_positive <validation-rule-vegetation-lai-max-positive>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``field.needed_by_scheme``
      - Configuration field required by an active physics or model option is absent or null.
-     - :ref:`active_scheme_nulls <validation-rule-active-scheme-nulls>`, :ref:`anthropogenic_emission_inputs_present <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`archetype_properties <validation-rule-archetype-properties>`, :ref:`biogenic_co2_inputs_present <validation-rule-biogenic-co2-inputs-present>`, :ref:`co2_parameters_present <validation-rule-co2-parameters-present>`, :ref:`conductance_parameters_present <validation-rule-conductance-parameters-present>`, :ref:`critical_physics_nulls <validation-rule-critical-physics-nulls>`, :ref:`daylight_control <validation-rule-daylight-control>`, :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`, :ref:`dls_schedule_mismatch <validation-rule-dls-schedule-mismatch>`, :ref:`drainage_blocks_present <validation-rule-drainage-blocks-present>`, :ref:`drainage_coefficients <validation-rule-drainage-coefficients>`, :ref:`dyohm_storage_inputs <validation-rule-dyohm-storage-inputs>`, :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`, :ref:`forcing_height <validation-rule-forcing-height>`, :ref:`geographic <validation-rule-geographic>`, :ref:`internal_shading <validation-rule-internal-shading>`, :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`irrigation <validation-rule-irrigation>`, :ref:`irrigation_engine_inputs_present <validation-rule-irrigation-engine-inputs-present>`, :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`, :ref:`non_null_value_error <validation-rule-non-null-value-error>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`option_dependencies <validation-rule-option-dependencies>`, :ref:`physics_params <validation-rule-physics-params>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`profile_key_error <validation-rule-profile-key-error>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`rcmethod <validation-rule-rcmethod>`, :ref:`rsl_building_frontal_area <validation-rule-rsl-building-frontal-area>`, :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`, :ref:`schema_completeness <validation-rule-schema-completeness>`, :ref:`senescence_state_error <validation-rule-senescence-state-error>`, :ref:`setpoint <validation-rule-setpoint>`, :ref:`site_required_scheme_fields <validation-rule-site-required-scheme-fields>`, :ref:`site_scheme_scalars_present <validation-rule-site-scheme-scalars-present>`, :ref:`site_structure <validation-rule-site-structure>`, :ref:`snow_block_present <validation-rule-snow-block-present>`, :ref:`snow_engine_inputs_present <validation-rule-snow-engine-inputs-present>`, :ref:`snow_initial_states_range <validation-rule-snow-initial-states-range>`, :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_blocks_present <validation-rule-stebbs-blocks-present>`, :ref:`stebbs_required_parameters <validation-rule-stebbs-required-parameters>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`, :ref:`vegetation_lai_max_positive <validation-rule-vegetation-lai-max-positive>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`active_scheme_nulls <validation-rule-active-scheme-nulls>`, :ref:`anthropogenic_emission_inputs_present <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`archetype_properties <validation-rule-archetype-properties>`, :ref:`biogenic_co2_inputs_present <validation-rule-biogenic-co2-inputs-present>`, :ref:`co2_parameters_present <validation-rule-co2-parameters-present>`, :ref:`conductance_parameters_present <validation-rule-conductance-parameters-present>`, :ref:`critical_physics_nulls <validation-rule-critical-physics-nulls>`, :ref:`daylight_control <validation-rule-daylight-control>`, :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`, :ref:`dls_schedule_mismatch <validation-rule-dls-schedule-mismatch>`, :ref:`drainage_blocks_present <validation-rule-drainage-blocks-present>`, :ref:`drainage_coefficients <validation-rule-drainage-coefficients>`, :ref:`dyohm_storage_inputs <validation-rule-dyohm-storage-inputs>`, :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`, :ref:`forcing_height <validation-rule-forcing-height>`, :ref:`geographic <validation-rule-geographic>`, :ref:`internal_shading <validation-rule-internal-shading>`, :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`irrigation <validation-rule-irrigation>`, :ref:`irrigation_engine_inputs_present <validation-rule-irrigation-engine-inputs-present>`, :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`, :ref:`non_null_value_error <validation-rule-non-null-value-error>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`option_dependencies <validation-rule-option-dependencies>`, :ref:`physics_params <validation-rule-physics-params>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`profile_key_error <validation-rule-profile-key-error>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`rcmethod <validation-rule-rcmethod>`, :ref:`rsl_building_frontal_area <validation-rule-rsl-building-frontal-area>`, :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`, :ref:`schema_completeness <validation-rule-schema-completeness>`, :ref:`setpoint <validation-rule-setpoint>`, :ref:`site_required_scheme_fields <validation-rule-site-required-scheme-fields>`, :ref:`site_scheme_scalars_present <validation-rule-site-scheme-scalars-present>`, :ref:`site_structure <validation-rule-site-structure>`, :ref:`snow_block_present <validation-rule-snow-block-present>`, :ref:`snow_engine_inputs_present <validation-rule-snow-engine-inputs-present>`, :ref:`snow_initial_states_range <validation-rule-snow-initial-states-range>`, :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_blocks_present <validation-rule-stebbs-blocks-present>`, :ref:`stebbs_required_parameters <validation-rule-stebbs-required-parameters>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`, :ref:`vegetation_lai_max_positive <validation-rule-vegetation-lai-max-positive>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``field.omitted``
      - Optional or defaulted field was omitted and supplied with its model default or derived value.
      - :ref:`default_applied <validation-rule-default-applied>`, :ref:`dls_timezone_fix <validation-rule-dls-timezone-fix>`, :ref:`rcmethod_capacity_fix <validation-rule-rcmethod-capacity-fix>`, :ref:`soilstore_initialisation <validation-rule-soilstore-initialisation>`
@@ -3483,7 +3483,7 @@ omitted from individual rule entries above.
      - :ref:`output_daylight_timezone <validation-rule-output-daylight-timezone>`
    * - ``profile.bad_keys``
      - Diurnal or sub-hourly profile contains invalid or unrecognised slot keys.
-     - :ref:`profile_key_error <validation-rule-profile-key-error>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`ten_minute_profile_keys <validation-rule-ten-minute-profile-keys>`
+     - :ref:`hourly_profile_complete <validation-rule-hourly-profile-complete>`, :ref:`profile_key_error <validation-rule-profile-key-error>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`ten_minute_profile_keys <validation-rule-ten-minute-profile-keys>`
    * - ``profile.incomplete``
      - Diurnal or sub-hourly profile is missing required slots, malformed, or contains invalid or prohibited values.
      - :ref:`hourly_profile_complete <validation-rule-hourly-profile-complete>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`
@@ -3549,7 +3549,7 @@ omitted from individual rule entries above.
      - :ref:`cleanup_warning <validation-rule-cleanup-warning>`, :ref:`temporary_cleanup_failed <validation-rule-temporary-cleanup-failed>`
    * - ``validator.fix_oscillation``
      - Iterative scientific fix planner detected oscillating patches and stopped.
-     - :ref:`fix_oscillation <validation-rule-fix-oscillation>`, :ref:`fix_round_cap <validation-rule-fix-round-cap>`, :ref:`wwr_wall_window_cleanup <validation-rule-wwr-wall-window-cleanup>`
+     - :ref:`disabled_scheme_nullification <validation-rule-disabled-scheme-nullification>`, :ref:`dls_timezone_fix <validation-rule-dls-timezone-fix>`, :ref:`fix_oscillation <validation-rule-fix-oscillation>`, :ref:`fix_round_cap <validation-rule-fix-round-cap>`, :ref:`initial_state_temperatures <validation-rule-initial-state-temperatures>`, :ref:`land_cover_fraction_fix <validation-rule-land-cover-fraction-fix>`, :ref:`rcmethod_capacity_fix <validation-rule-rcmethod-capacity-fix>`, :ref:`seasonal_lai_albedo <validation-rule-seasonal-lai-albedo>`, :ref:`setpoint_cleanup <validation-rule-setpoint-cleanup>`, :ref:`soilstore_initialisation <validation-rule-soilstore-initialisation>`, :ref:`wwr_wall_window_cleanup <validation-rule-wwr-wall-window-cleanup>`
    * - ``validator.init_failed``
      - Validation pipeline could not initialise from the supplied input.
      - :ref:`validation_initialization <validation-rule-validation-initialization>`
@@ -3579,16 +3579,16 @@ omitted from individual rule entries above.
      - :ref:`daylight_control <validation-rule-daylight-control>`, :ref:`internal_shading <validation-rule-internal-shading>`, :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`irrigation_weekday_flags <validation-rule-irrigation-weekday-flags>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_props <validation-rule-stebbs-props>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``value.not_finite``
      - Numeric parameter value is NaN, infinite, or overflows float range.
-     - :ref:`anthropogenic_emission_inputs_present <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`archetype_properties <validation-rule-archetype-properties>`, :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`, :ref:`dls_schedule_mismatch <validation-rule-dls-schedule-mismatch>`, :ref:`drainage_blocks_present <validation-rule-drainage-blocks-present>`, :ref:`drainage_coefficients <validation-rule-drainage-coefficients>`, :ref:`dyohm_storage_inputs <validation-rule-dyohm-storage-inputs>`, :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`, :ref:`forcing_height <validation-rule-forcing-height>`, :ref:`geographic <validation-rule-geographic>`, :ref:`hourly_profile_complete <validation-rule-hourly-profile-complete>`, :ref:`internal_shading <validation-rule-internal-shading>`, :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`irrigation <validation-rule-irrigation>`, :ref:`irrigation_engine_inputs_present <validation-rule-irrigation-engine-inputs-present>`, :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`rcmethod <validation-rule-rcmethod>`, :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`, :ref:`site_scheme_scalars_present <validation-rule-site-scheme-scalars-present>`, :ref:`snow_initial_states_range <validation-rule-snow-initial-states-range>`, :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_blocks_present <validation-rule-stebbs-blocks-present>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`, :ref:`vegetation_lai_max_positive <validation-rule-vegetation-lai-max-positive>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`anthropogenic_emission_inputs_present <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`archetype_properties <validation-rule-archetype-properties>`, :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`, :ref:`dls_schedule_mismatch <validation-rule-dls-schedule-mismatch>`, :ref:`drainage_coefficients <validation-rule-drainage-coefficients>`, :ref:`dyohm_storage_inputs <validation-rule-dyohm-storage-inputs>`, :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`, :ref:`forcing_height <validation-rule-forcing-height>`, :ref:`geographic <validation-rule-geographic>`, :ref:`hourly_profile_complete <validation-rule-hourly-profile-complete>`, :ref:`internal_shading <validation-rule-internal-shading>`, :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`irrigation <validation-rule-irrigation>`, :ref:`irrigation_engine_inputs_present <validation-rule-irrigation-engine-inputs-present>`, :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`rcmethod <validation-rule-rcmethod>`, :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`, :ref:`site_scheme_scalars_present <validation-rule-site-scheme-scalars-present>`, :ref:`snow_initial_states_range <validation-rule-snow-initial-states-range>`, :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_blocks_present <validation-rule-stebbs-blocks-present>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`, :ref:`vegetation_lai_max_positive <validation-rule-vegetation-lai-max-positive>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``value.out_of_range``
      - Numeric or sequence parameter value lies outside its permitted bounds.
-     - :ref:`anthropogenic_emission_inputs_present <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`archetype_properties <validation-rule-archetype-properties>`, :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`, :ref:`dls_schedule_mismatch <validation-rule-dls-schedule-mismatch>`, :ref:`drainage_blocks_present <validation-rule-drainage-blocks-present>`, :ref:`drainage_coefficients <validation-rule-drainage-coefficients>`, :ref:`dyohm_storage_inputs <validation-rule-dyohm-storage-inputs>`, :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`, :ref:`forcing_height <validation-rule-forcing-height>`, :ref:`geographic <validation-rule-geographic>`, :ref:`internal_shading <validation-rule-internal-shading>`, :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`irrigation <validation-rule-irrigation>`, :ref:`irrigation_engine_inputs_present <validation-rule-irrigation-engine-inputs-present>`, :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`, :ref:`morphology <validation-rule-morphology>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`rcmethod <validation-rule-rcmethod>`, :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`, :ref:`site_scheme_scalars_present <validation-rule-site-scheme-scalars-present>`, :ref:`snow_initial_states_range <validation-rule-snow-initial-states-range>`, :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`, :ref:`soilstore_initialisation <validation-rule-soilstore-initialisation>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_blocks_present <validation-rule-stebbs-blocks-present>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`, :ref:`vegetation_lai_max_positive <validation-rule-vegetation-lai-max-positive>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`anthropogenic_emission_inputs_present <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`archetype_properties <validation-rule-archetype-properties>`, :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`, :ref:`dls_schedule_mismatch <validation-rule-dls-schedule-mismatch>`, :ref:`drainage_coefficients <validation-rule-drainage-coefficients>`, :ref:`dyohm_storage_inputs <validation-rule-dyohm-storage-inputs>`, :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`, :ref:`forcing_height <validation-rule-forcing-height>`, :ref:`geographic <validation-rule-geographic>`, :ref:`internal_shading <validation-rule-internal-shading>`, :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`irrigation <validation-rule-irrigation>`, :ref:`irrigation_engine_inputs_present <validation-rule-irrigation-engine-inputs-present>`, :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`, :ref:`morphology <validation-rule-morphology>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`rcmethod <validation-rule-rcmethod>`, :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`, :ref:`site_scheme_scalars_present <validation-rule-site-scheme-scalars-present>`, :ref:`snow_initial_states_range <validation-rule-snow-initial-states-range>`, :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`, :ref:`soilstore_initialisation <validation-rule-soilstore-initialisation>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_blocks_present <validation-rule-stebbs-blocks-present>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`, :ref:`vegetation_lai_max_positive <validation-rule-vegetation-lai-max-positive>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``value.wrong_order``
      - Paired parameter values violate a required ordering constraint.
      - :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`, :ref:`land_cover_parameters_present <validation-rule-land-cover-parameters-present>`, :ref:`roughness_length_order <validation-rule-roughness-length-order>`, :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`, :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``value.wrong_type``
      - Parameter value has the wrong data type for its schema field.
-     - :ref:`anthropogenic_emission_inputs_present <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`archetype_properties <validation-rule-archetype-properties>`, :ref:`critical_physics_nulls <validation-rule-critical-physics-nulls>`, :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`, :ref:`dls_schedule_mismatch <validation-rule-dls-schedule-mismatch>`, :ref:`drainage_blocks_present <validation-rule-drainage-blocks-present>`, :ref:`drainage_coefficients <validation-rule-drainage-coefficients>`, :ref:`dyohm_storage_inputs <validation-rule-dyohm-storage-inputs>`, :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`, :ref:`forcing_height <validation-rule-forcing-height>`, :ref:`geographic <validation-rule-geographic>`, :ref:`internal_shading <validation-rule-internal-shading>`, :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`irrigation <validation-rule-irrigation>`, :ref:`irrigation_engine_inputs_present <validation-rule-irrigation-engine-inputs-present>`, :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`, :ref:`non_null_value_error <validation-rule-non-null-value-error>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`physics_params <validation-rule-physics-params>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`profile_key_error <validation-rule-profile-key-error>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`rcmethod <validation-rule-rcmethod>`, :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`, :ref:`senescence_state_error <validation-rule-senescence-state-error>`, :ref:`site_scheme_scalars_present <validation-rule-site-scheme-scalars-present>`, :ref:`site_structure <validation-rule-site-structure>`, :ref:`snow_initial_states_range <validation-rule-snow-initial-states-range>`, :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_blocks_present <validation-rule-stebbs-blocks-present>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`, :ref:`vegetation_lai_max_positive <validation-rule-vegetation-lai-max-positive>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`anthropogenic_emission_inputs_present <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`archetype_properties <validation-rule-archetype-properties>`, :ref:`critical_physics_nulls <validation-rule-critical-physics-nulls>`, :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`, :ref:`dls_schedule_mismatch <validation-rule-dls-schedule-mismatch>`, :ref:`drainage_coefficients <validation-rule-drainage-coefficients>`, :ref:`dyohm_storage_inputs <validation-rule-dyohm-storage-inputs>`, :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`, :ref:`forcing_height <validation-rule-forcing-height>`, :ref:`geographic <validation-rule-geographic>`, :ref:`internal_shading <validation-rule-internal-shading>`, :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`irrigation <validation-rule-irrigation>`, :ref:`irrigation_engine_inputs_present <validation-rule-irrigation-engine-inputs-present>`, :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`, :ref:`non_null_value_error <validation-rule-non-null-value-error>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`physics_params <validation-rule-physics-params>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`profile_key_error <validation-rule-profile-key-error>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`rcmethod <validation-rule-rcmethod>`, :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`, :ref:`site_scheme_scalars_present <validation-rule-site-scheme-scalars-present>`, :ref:`site_structure <validation-rule-site-structure>`, :ref:`snow_initial_states_range <validation-rule-snow-initial-states-range>`, :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_blocks_present <validation-rule-stebbs-blocks-present>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`, :ref:`vegetation_lai_max_positive <validation-rule-vegetation-lai-max-positive>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``vertical_layers.dimension_mismatch``
      - Vertical or thermal layer array length does not match the required layer count.
      - :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`

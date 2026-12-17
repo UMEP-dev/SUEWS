@@ -151,9 +151,6 @@ def _when_active_non_water(view):
     codes=(
         "field.missing",
         "field.needed_by_scheme",
-        "value.not_finite",
-        "value.out_of_range",
-        "value.wrong_type",
     ),
 )
 def validate_drainage_blocks_present(context) -> list[ValidationResult]:

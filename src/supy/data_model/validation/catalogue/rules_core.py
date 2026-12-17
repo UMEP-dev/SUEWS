@@ -209,9 +209,9 @@ class RuleMetadata:
     when: Callable[[TypedConfigView], bool] | None = None
     when_description: str = "always"
     level: RuleLevel = "config_runnable"
+    description: str = ""
     kind: RuleKind = "check"
     codes: tuple[str, ...] = ()
-    description: str = ""
 
     def __post_init__(self) -> None:
         if self.blocking_class not in VALID_BLOCKING_CLASSES:
@@ -1257,7 +1257,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         depends_on=("land_cover",),
         when_description="land-cover sum drift within 1e-4",
         level="config_runnable",
-        codes=("land_cover.fraction_drift",),
+        codes=("land_cover.fraction_drift", "validator.fix_oscillation"),
     ),
     "initial_state_temperatures": RuleMetadata(
         rule_id="initial_state_temperatures",
@@ -1288,7 +1288,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         switch_paths=("model.physics.stebbs.enabled",),
         when_description="start_date and site coordinates available",
         level="config_runnable",
-        codes=("initial_state.seasonal_value",),
+        codes=("initial_state.seasonal_value", "validator.fix_oscillation"),
     ),
     "seasonal_lai_albedo": RuleMetadata(
         rule_id="seasonal_lai_albedo",
@@ -1314,7 +1314,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         depends_on=("geographic", "land_cover"),
         when_description="start_date and site latitude available",
         level="config_runnable",
-        codes=("initial_state.seasonal_value",),
+        codes=("initial_state.seasonal_value", "validator.fix_oscillation"),
     ),
     "soilstore_initialisation": RuleMetadata(
         rule_id="soilstore_initialisation",
@@ -1337,7 +1337,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         depends_on=("land_cover",),
         when_description="active non-water surfaces with a null or over-capacity soilstore",
         level="config_runnable",
-        codes=("field.omitted", "value.out_of_range"),
+        codes=("field.omitted", "validator.fix_oscillation", "value.out_of_range"),
     ),
     "dls_timezone_fix": RuleMetadata(
         rule_id="dls_timezone_fix",
@@ -1359,7 +1359,11 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         depends_on=("geographic",),
         when_description="start date set; timezone differs from the computed offset or DST pair half-specified (never overwrites a full DST pair)",
         level="config_runnable",
-        codes=("field.omitted", "geography.timezone_mismatch"),
+        codes=(
+            "field.omitted",
+            "geography.timezone_mismatch",
+            "validator.fix_oscillation",
+        ),
     ),
     "rcmethod_capacity_fix": RuleMetadata(
         rule_id="rcmethod_capacity_fix",
@@ -1382,7 +1386,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         when=_when_stebbs_capacitance_default,
         when_description="STEBBS active and capacitance == 0",
         level="config_runnable",
-        codes=("field.omitted", "field.unused_value"),
+        codes=("field.omitted", "field.unused_value", "validator.fix_oscillation"),
     ),
     "disabled_scheme_nullification": RuleMetadata(
         rule_id="disabled_scheme_nullification",
@@ -1410,7 +1414,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         ),
         when_description="disabled STEBBS or CO2 options with populated unused blocks",
         level="config_runnable",
-        codes=("field.unused_value",),
+        codes=("field.unused_value", "validator.fix_oscillation"),
     ),
     "setpoint_cleanup": RuleMetadata(
         rule_id="setpoint_cleanup",
@@ -1434,7 +1438,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         switch_paths=("model.physics.stebbs.setpoint",),
         when_description="STEBBS active with unused setpoint scalars or profiles",
         level="config_runnable",
-        codes=("field.unused_value",),
+        codes=("field.unused_value", "validator.fix_oscillation"),
     ),
     "wwr_wall_window_cleanup": RuleMetadata(
         rule_id="wwr_wall_window_cleanup",
@@ -1473,7 +1477,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         rule_id="file_not_found",
         description=(
             "Reports when the requested configuration file path does not exist "
-            "or cannot be opened before YAML loading begins."
+            "before YAML loading begins."
         ),
         category="PIPELINE",
         blocking_class="invariant",
@@ -1667,8 +1671,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     "site_structure": RuleMetadata(
         rule_id="site_structure",
         description=(
-            "Reports when the ``sites`` section is missing, null, or not a list "
-            "or mapping, or when an entry in ``sites`` is not a mapping of site "
+            "Reports when a present ``sites`` section is null or not a list or "
+            "mapping, or when an entry in ``sites`` is not a mapping of site "
             "properties."
         ),
         category="STRUCTURE",
@@ -1727,12 +1731,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         when_description="live model senescence-state check raises an error",
         level="config_runnable",
         kind="diagnostic",
-        codes=(
-            "field.missing",
-            "field.needed_by_scheme",
-            "value.invalid",
-            "value.wrong_type",
-        ),
+        codes=("value.invalid",),
     ),
     "non_null_value_error": RuleMetadata(
         rule_id="non_null_value_error",

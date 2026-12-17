@@ -926,6 +926,7 @@ def evaluate_engine_contract_alongside_errors(
     reported_rule_ids: Iterable[str] = (),
     skipped_rule_ids: Iterable[str] = (),
     profile: str = "public",
+    raw_issues_out: list[Issue] | None = None,
 ) -> tuple[list[Issue], list[RuleEvaluationRecord]]:
     """Run the engine-contract rules on a document that has other errors.
 
@@ -985,6 +986,8 @@ def evaluate_engine_contract_alongside_errors(
         # ``(rule_id, path)`` key, and the rules below add only what its
         # stop-at-first pass did not reach.
         for issue in _check_config_engine_contract(config_obj, None):
+            if raw_issues_out is not None:
+                raw_issues_out.append(issue)
             key = finding_identity_key(issue)
             if key[0] and key in seen_keys:
                 continue
@@ -997,8 +1000,12 @@ def evaluate_engine_contract_alongside_errors(
             continue
         is_skip = result.code == RULE_SKIPPED
         if is_skip and result.rule_id in skipped_rule_ids:
+            if raw_issues_out is not None:
+                raw_issues_out.append(_as_issue(result))
             continue
         issue = _as_issue(result)
+        if raw_issues_out is not None:
+            raw_issues_out.append(issue)
         key = finding_identity_key(issue)
         if not is_skip and (
             result.rule_id in reported_rule_ids

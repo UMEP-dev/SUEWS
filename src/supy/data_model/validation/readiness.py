@@ -878,6 +878,7 @@ def engine_contract_alongside_errors_with_records(
     reported_rule_ids: Iterable[str] = (),
     skipped_rule_ids: Iterable[str] = (),
     profile: str = "public",
+    raw_issues_out: list[Issue] | None = None,
 ) -> tuple[list[Issue], list[RuleEvaluationRecord]]:
     """Return the engine-contract issues and evaluation records beside other errors.
 
@@ -915,6 +916,7 @@ def engine_contract_alongside_errors_with_records(
         reported_rule_ids=reported_rule_ids,
         skipped_rule_ids=skipped_rule_ids,
         profile=profile,
+        raw_issues_out=raw_issues_out,
     )
 
 

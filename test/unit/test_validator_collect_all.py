@@ -848,7 +848,7 @@ def test_reported_findings_are_merged_by_rule_id_and_path() -> None:
     first_b = Issue(
         phase="B",
         severity=SEVERITY_ERROR,
-        code="LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR",
+        code="land_cover.fraction_sum",
         message="first finding",
         yaml_path="paved.sfr",
         site_index=0,
@@ -857,7 +857,7 @@ def test_reported_findings_are_merged_by_rule_id_and_path() -> None:
     dup_c = Issue(
         phase="C",
         severity=SEVERITY_ERROR,
-        code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+        code="config.invalid_state",
         message="sites[0] (North; East, gridiv=1): Surface fractions sum to 1.1000",
         yaml_path="paved.sfr",
         site_index=0,
@@ -866,7 +866,7 @@ def test_reported_findings_are_merged_by_rule_id_and_path() -> None:
     other_c = Issue(
         phase="C",
         severity=SEVERITY_ERROR,
-        code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+        code="value.out_of_range",
         message="site B: lambda_c must be positive",
         yaml_path="sites[1].properties.lambda_c",
         site_index=1,

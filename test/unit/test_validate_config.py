@@ -1740,7 +1740,7 @@ def test_emit_pipeline_result_warning_status_matches_inner_report(
             Issue(
                 phase="A",
                 severity=SEVERITY_WARNING,
-                code="A.TEST.WARNING",
+                code="forcing.runtime_warning",
                 message="warning message",
                 yaml_path="model.physics",
             )
@@ -1760,7 +1760,7 @@ def test_emit_pipeline_result_warning_status_matches_inner_report(
     envelope = json.loads(capsys.readouterr().out)
     assert envelope["status"] == "warning"
     assert envelope["errors"] == []
-    assert envelope["warnings"][0]["code"] == "A.TEST.WARNING"
+    assert envelope["warnings"][0]["code"] == "forcing.runtime_warning"
     assert envelope["data"]["validation_report"]["overall_status"] == "WARNING"
 
 
@@ -1804,7 +1804,7 @@ def test_final_text_report_matches_failed_structured_phase(
                 Issue(
                     phase=phase,
                     severity=SEVERITY_ERROR,
-                    code=f"{phase}.TEST.ERROR",
+                    code="value.invalid",
                     message="blocking error",
                 )
             )
@@ -1871,7 +1871,7 @@ def test_completed_pipeline_reports_omit_stopping_phase(
             Issue(
                 phase=phase,
                 severity=SEVERITY_WARNING,
-                code=f"{phase}.TEST.WARNING",
+                code="forcing.runtime_warning",
                 message="review this",
             )
         )
@@ -2050,12 +2050,12 @@ def test_emit_pipeline_result_writes_consolidated_sidecar(
     phases = [
         PhaseReport(
             phase="A",
-            issues=[Issue(phase="A", severity=SEVERITY_INFO, code="A.INFO.NOTE",
+            issues=[Issue(phase="A", severity=SEVERITY_INFO, code="field.omitted",
                           message="informational note", yaml_path="model.physics")],
         ),
         PhaseReport(
             phase="C",
-            issues=[Issue(phase="C", severity=SEVERITY_ERROR, code="C.PYDANTIC.X",
+            issues=[Issue(phase="C", severity=SEVERITY_ERROR, code="value.wrong_type",
                           message="bad value", yaml_path="sites.1.properties.lat")],
         ),
     ]
@@ -2077,8 +2077,8 @@ def test_emit_pipeline_result_writes_consolidated_sidecar(
     assert payload["overall_status"] == "FAILED"
     assert "phases" not in payload
     info_codes = [i["code"] for i in payload["findings"]]
-    assert "A.INFO.NOTE" in info_codes  # non-error info survived
-    assert "C.PYDANTIC.X" in info_codes
+    assert "field.omitted" in info_codes  # non-error info survived
+    assert "value.wrong_type" in info_codes
     capsys.readouterr()  # drain captured table output
 
 
@@ -2110,7 +2110,7 @@ def test_emit_pipeline_result_clears_missing_phase_yaml_paths(
         # Failed Phase B that never produced an output YAML.
         PhaseReport(
             phase="B",
-            issues=[Issue(phase="B", severity=SEVERITY_ERROR, code="B.X", message="boom")],
+            issues=[Issue(phase="B", severity=SEVERITY_ERROR, code="value.out_of_range", message="boom")],
             yaml_out=str(tmp_path / "updatedB_x.yml"),
         ),
     ]
@@ -2370,6 +2370,7 @@ def test_missing_block_gets_no_null_for_null_rejecting_field() -> None:
     assert not any("state" in line for line in lines), lines
 
 
+@pytest.mark.medium
 def test_default_export_survives_annual_mean_science_fix(tmp_path, monkeypatch):
     """A default export carries no stale ``deep_soil_temperature`` (gh#2001).
 

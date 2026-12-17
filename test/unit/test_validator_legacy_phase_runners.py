@@ -156,7 +156,7 @@ def test_issue_and_report_json_omit_phase_and_legacy_code_keys(tmp_path: Path) -
     issue = Issue(
         phase="B",
         severity=SEVERITY_ERROR,
-        code="B.PHYSICS.TEST",
+        code="value.invalid",
         message="example",
         rule_id="example_rule",
     )

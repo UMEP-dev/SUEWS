@@ -182,7 +182,7 @@ def test_render_text_report_emits_all_sections_without_stage_names() -> None:
                     Issue(
                         phase="A",
                         severity=SEVERITY_WARNING,
-                        code="A.MISSING_PARAM",
+                        code="field.missing",
                         message="Missing parameter: sites[0].properties.optional_field",
                         yaml_path="sites[0].properties.optional_field",
                     ),
@@ -194,7 +194,7 @@ def test_render_text_report_emits_all_sections_without_stage_names() -> None:
                     Issue(
                         phase="B",
                         severity=SEVERITY_WARNING,
-                        code="LAND_COVER.EVETR",
+                        code="land_cover.surface_inactive",
                         message="evetr fraction is 0",
                         yaml_path="land_cover.evetr",
                         site_gridid=1,
@@ -202,7 +202,7 @@ def test_render_text_report_emits_all_sections_without_stage_names() -> None:
                     Issue(
                         phase="B",
                         severity=SEVERITY_SUGGESTION,
-                        code="SCIENCE.PAVED_SFR",
+                        code="land_cover.fraction_drift",
                         message="Auto-correct paved.sfr",
                         yaml_path="paved.sfr",
                         site_gridid=1,
@@ -210,7 +210,7 @@ def test_render_text_report_emits_all_sections_without_stage_names() -> None:
                     Issue(
                         phase="B",
                         severity=SEVERITY_APPLIED_FIX,
-                        code="SCIENCE.GRASS_SFR",
+                        code="land_cover.fraction_sum",
                         message="grass.sfr adjusted to close the fractions",
                         yaml_path="grass.sfr",
                         site_gridid=1,
@@ -224,14 +224,14 @@ def test_render_text_report_emits_all_sections_without_stage_names() -> None:
                     Issue(
                         phase="C",
                         severity=SEVERITY_ERROR,
-                        code="C.PYDANTIC.EXTRA_FORBIDDEN",
+                        code="field.unknown",
                         message="Extra inputs are not permitted",
                         yaml_path="sites.1.properties.bogus",
                     ),
                     Issue(
                         phase="C",
                         severity=SEVERITY_INFO,
-                        code="C.DEFAULT_APPLIED.SCHEMA_VERSION",
+                        code="field.omitted",
                         message="schema_version found missing in user YAML",
                         yaml_path="schema_version",
                     ),

@@ -538,6 +538,7 @@ def _route_codes_for_case(
     return {k: frozenset(v) for k, v in by_route.items() if v}, public_report
 
 
+@pytest.mark.medium
 def test_pre_merge_cross_route_agreement_ratchet() -> None:
     """Observed cross-route disagreements must match the checked-in ratchet exactly."""
     assert set(KNOWN_DISAGREEMENT_REASONS) == KNOWN_CROSS_ROUTE_DISAGREEMENTS

@@ -1992,7 +1992,7 @@ CONTAINS
       INTEGER :: NetRadiationMethod_use
       INTEGER :: AlbedoChoice
       INTEGER :: ldown_source ! incoming longwave source from RadMethod, one of LDOWN_* [-]
-      LOGICAL :: use_narp_kup_lup ! flag to use NARP to compute upwards shortwave and longwave radiative fluxes
+      LOGICAL :: use_narp ! flag to use NARP to compute upwards shortwave and longwave radiative fluxes
       LOGICAL :: use_spartacus ! flag to use spartacus surface to compute QN
 
       ! REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(out) :: qn_wall ! net all-wave radiation on the wall [W m-2]
@@ -2188,7 +2188,7 @@ CONTAINS
                   NetRadiationMethod, & !input
                   SnowUse, & !input
                   NetRadiationMethod_use, AlbedoChoice, ldown_source, & !output
-                  use_narp_kup_lup, use_spartacus) !output
+                  use_narp, use_spartacus) !output
 
                IF (supy_error_flag()) RETURN
 
@@ -2233,7 +2233,7 @@ CONTAINS
 
                   ! TODO: TS 14 Feb 2022, ESTM development:
                   ! here we use uniform `tsurf_0` for all land covers, which should be distinguished in future developments
-                  IF (use_narp_kup_lup) THEN
+                  IF (use_narp) THEN
                      CALL NARP( &
                         nsurf, sfr_surf, tsfc_surf, SnowFrac, alb, emis, IceFrac, & !
                         NARP_EMIS_SNOW, &
@@ -2243,12 +2243,9 @@ CONTAINS
                         qn_surf, & ! output:
                         qn, qn_snowfree, qn_snow, kclear, kup, lup, tsurf, & ! output:
                         qn_ind_snow, kup_ind_snow, Tsurf_ind_snow, Tsurf_ind, albedo_snowfree)
-                     
-                     ! roof and wall irradiances must come from qn_surf if SPARATCUS not used
-                     qn_roof = qn_surf(BldgSurf)
-                     qn_wall = qn_surf(BldgSurf)
+                  END IF
                   
-                  ELSE IF (use_spartacus) THEN
+                  IF (use_spartacus) THEN
 
                      IF (Diagqn == 1) WRITE (*, *) 'Calling SPARTACUS:'
                      SELECT CASE (KdownSplitMethod)
@@ -2318,9 +2315,17 @@ CONTAINS
                            ' tair=', Tair_C, &
                            ' qn_surf=', qn_surf
                      END IF
+                  
                   ELSE
+                     ! roof and wall irradiances must come from qn_surf if SPARATCUS not used
+                     qn_roof = qn_surf(BldgSurf)
+                     qn_wall = qn_surf(BldgSurf)
+                  END IF 
+                  
+                  IF (.NOT. use_narp .AND. .NOT. use_spartacus) THEN
                      CALL set_supy_error(123, 'SUEWS_cal_Qn: NetRadiationMethod did not ' &
                                          //'specify a source for kup and lup')
+                     RETURN
                   END IF
 
                ELSE ! NetRadiationMethod==0

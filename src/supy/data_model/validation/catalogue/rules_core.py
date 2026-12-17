@@ -1077,6 +1077,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         when=lambda view: len(view.sites) > 1,
         when_description="when two or more sites are configured",
         level="config_runnable",
+        codes=("site.duplicate_gridiv",),
     ),
     "forcing_data": RuleMetadata(
         rule_id="forcing_data",

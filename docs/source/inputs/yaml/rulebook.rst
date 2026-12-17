@@ -6,7 +6,7 @@
 Validation rulebook
 ===================
 
-This page lists all 110 rules in the validator's rule catalogue,
+This page lists all 111 rules in the validator's rule catalogue,
 generated from the rule metadata and rule docstrings in SuPy. For how to run
 the validator and read its report, see :ref:`validation`. Every finding
 emitted by the validator carries one of these rule identifiers together with
@@ -98,6 +98,11 @@ Rule summary
    * - :ref:`schema_completeness <validation-rule-schema-completeness>`
      - Whole configuration
      - ``STRUCTURE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`site_gridiv_unique <validation-rule-site-gridiv-unique>`
+     - Whole configuration
+     - ``SITE``
      - ``invariant``
      - ``none``
    * - :ref:`pydantic_model <validation-rule-pydantic-model>`
@@ -672,6 +677,30 @@ legacy way is a blocking error until the configuration is converted.
 :Readiness level: ``config_runnable``
 :Reads: ``model``, ``sites``
 :Writes: ``model``, ``sites``
+:Runs after: none
+
+.. _validation-rule-site-gridiv-unique:
+
+``site_gridiv_unique``
+~~~~~~~~~~~~~~~~~~~~~~
+
+In a configuration with two or more sites, every site must have a distinct
+effective ``gridiv`` (where an omitted ``gridiv`` takes the model default of
+``1``). Duplicate effective ``gridiv`` values are rejected at configuration
+level before forcing checks run, naming each conflicting ID and all site
+indices that share it once. Explicit ``null`` or non-integer ``gridiv`` values
+are left to schema/model field validation.
+
+:Category: ``SITE``
+:Kind: ``check``
+:Blocking class: ``invariant``
+:Problem codes: ``site.duplicate_gridiv``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: when two or more sites are configured
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.gridiv``
 :Runs after: none
 
 .. _validation-rule-pydantic-model:
@@ -3514,6 +3543,9 @@ omitted from individual rule entries above.
    * - ``scheme.unknown_name``
      - Physics option specifies an unrecognised scheme name or code.
      - :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`
+   * - ``site.duplicate_gridiv``
+     - Two or more configured sites share the same effective gridiv identifier.
+     - :ref:`site_gridiv_unique <validation-rule-site-gridiv-unique>`
    * - ``soil_observation.inconsistent``
      - Observed soil moisture configuration is internally inconsistent.
      - :ref:`soil_observation_consistency <validation-rule-soil-observation-consistency>`

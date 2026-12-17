@@ -34,7 +34,6 @@ from supy.data_model.validation.problem_codes import (
     PROBLEM_CODE_RE,
     PROBLEM_CODES,
     RULE_FAILED,
-    RULE_SKIPPED,
     is_known_problem_code,
     is_problem_code,
 )
@@ -157,9 +156,7 @@ def _codes_at(report, path: str, phase: str) -> set[str]:
     return {
         issue.code
         for issue in report.issues
-        if issue.phase == phase
-        and issue.yaml_path == path
-        and issue.code != "validator.rule_skipped"
+        if issue.phase == phase and issue.yaml_path == path
     }
 
 
@@ -433,8 +430,7 @@ def _codes_for(report, path: str, rule_ids: tuple[str, ...] = ()) -> set[str]:
     return {
         issue.code
         for issue in report.issues
-        if issue.code != "validator.rule_skipped"
-        and (
+        if (
             issue.rule_id in rule_ids
             or issue.yaml_path == path
             or str(issue.yaml_path).startswith(f"{path}.")
@@ -711,7 +707,6 @@ def test_refused_nlayer_is_named_by_its_value_in_the_structure_pass() -> None:
             for issue in report.issues
             if issue.rule_id == "vertical_layer_dimensions"
             and issue.yaml_path == path
-            and issue.code != "validator.rule_skipped"
         }
 
         assert structure == {expected}, value
@@ -991,7 +986,6 @@ def test_problem_codes_table_is_frozen_unique_formatted_and_ascii() -> None:
     for const in (
         *ABSENT_FIELD_CODES,
         RULE_FAILED,
-        RULE_SKIPPED,
         CHECK_PASSED,
         INTERNAL_ERROR,
         *PARSE_FAILURE_CODES,
@@ -1100,7 +1094,6 @@ _CONST_NAME_TO_CODE = {
     "FIELD_MISSING": "field.missing",
     "FIELD_NEEDED_BY_SCHEME": "field.needed_by_scheme",
     "RULE_FAILED": "validator.rule_failed",
-    "RULE_SKIPPED": "validator.rule_skipped",
     "CHECK_PASSED": "validator.check_passed",
     "INTERNAL_ERROR": "validator.internal_error",
 }

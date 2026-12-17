@@ -3326,10 +3326,10 @@ def test_r27_phase_c_integer(tmp_path, file_input):
         result = validate_phase_c(raw_data=source)
     [issue] = validate_config(source).errors
     assert [i.rule_id for i in result.issues] == [issue.rule_id] == ["invalid_document"]
-    assert [(r.rule_id, r.status) for r in result.rule_evaluations] == [
-        ("pydantic_model", "skipped"),
-        ("critical_physics_nulls", "skipped"),
-        ("land_cover_sum_kernel", "skipped"),
+    assert [(r.rule_id, r.status, r.reason) for r in result.rule_evaluations] == [
+        ("pydantic_model", "blocked", "parse_failed"),
+        ("critical_physics_nulls", "blocked", "parse_failed"),
+        ("land_cover_sum_kernel", "blocked", "parse_failed"),
     ]
 
 
@@ -3338,7 +3338,8 @@ def test_r27_live_phase_c_integer():
     model.__pydantic_extra__ = {"x": 10**5000}
     result = validate_phase_c(raw_data=model)
     assert [i.rule_id for i in result.issues] == ["invalid_document"]
-    assert [r.status for r in result.rule_evaluations] == ["skipped"] * 3
+    assert [r.status for r in result.rule_evaluations] == ["blocked"] * 3
+    assert [r.reason for r in result.rule_evaluations] == ["parse_failed"] * 3
 
 
 def test_r27_integer_label():

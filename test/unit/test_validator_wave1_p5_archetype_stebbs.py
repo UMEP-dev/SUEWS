@@ -57,7 +57,8 @@ def _one(items, rule):
 def test_inactive_keys_always_apply(document):
     results, records = _run(document)
     for rule in (BLOCKS, PROFILES, REQUIRED, SURFACES):
-        assert _one(records, rule).status == "skipped"
+        assert _one(records, rule).status == "not_applicable"
+        assert _one(records, rule).reason == "inapplicable_physics"
         assert rule not in [r.rule_id for r in results]
     assert _one(records, KEYS).status == "completed"
     assert KEYS not in [r.rule_id for r in results]
@@ -164,7 +165,8 @@ def test_shared_temperature_without_stebbs(document):
     assert "temperature_air_annual_mean" in _one(results, BLOCKS).message
     physics["storage_heat"] = 8
     _, records = _run(document)
-    assert _one(records, BLOCKS).status == "skipped"
+    assert _one(records, BLOCKS).status == "not_applicable"
+    assert _one(records, BLOCKS).reason == "inapplicable_physics"
 
 
 def test_profile_kernel_preserves_input():
@@ -231,7 +233,8 @@ def test_r3_inactive_switch_placeholders(document, mode, master, placeholders):
     )
     results, records = _run(document, mode)
     for rule in (PROFILES, REQUIRED, SURFACES):
-        assert _one(records, rule).status == "skipped"
+        assert _one(records, rule).status == "not_applicable"
+        assert _one(records, rule).reason == "inapplicable_physics"
         assert rule not in [r.rule_id for r in results]
     assert not any((r.rule_id == "invalid_field_value" and r.category == "VALIDATOR") for r in results)
 
@@ -245,7 +248,8 @@ def test_document_inactive_ehc(document, method):
     if method == 6:
         assert "temperature_air_annual_mean" in _one(results, BLOCKS).message
     else:
-        assert _one(records, BLOCKS).status == "skipped"
+        assert _one(records, BLOCKS).status == "not_applicable"
+        assert _one(records, BLOCKS).reason == "inapplicable_physics"
         assert BLOCKS not in [r.rule_id for r in results]
 
 

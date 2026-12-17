@@ -338,7 +338,8 @@ def test_valid_checkpoint_does_not_duplicate_gridiv_error(
         _assert_site_gridiv_blocked(rep, expected_count=2)
         assert _restart_findings(rep) == [], rep.errors
         restart_rec = _rule_eval(rep, "restart_readiness")
-        assert restart_rec["status"] == "skipped", restart_rec
+        assert restart_rec["status"] == "blocked", restart_rec
+        assert restart_rec["reason"] == "upstream_failed", restart_rec
 
 
 def test_checkpoint_timestep_and_continuity_errors_remain_reported_beside_duplicate_gridiv(
@@ -439,7 +440,8 @@ def test_single_site_with_or_without_gridiv_skips_rule() -> None:
         )
         assert _site_gridiv_findings(rep) == []
         eval_rec = _rule_eval(rep, "site_gridiv_unique")
-        assert eval_rec["status"] == "skipped"
+        assert eval_rec["status"] == "not_applicable"
+        assert eval_rec["reason"] == "inapplicable_physics"
         assert not eval_rec.get("blocked_by")
         assert eval_rec["blocks"] is False
         assert eval_rec["issue_count"] == 0

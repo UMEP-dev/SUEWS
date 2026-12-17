@@ -50,7 +50,6 @@ from supy.data_model.validation.pipeline.report_schema import (
 from supy.data_model.validation.problem_codes import (
     PROBLEM_CODES,
     RULE_FAILED,
-    RULE_SKIPPED,
 )
 
 pytestmark = [
@@ -495,8 +494,6 @@ def _route_codes_for_case(
         code = finding["code"]
         assert code in PROBLEM_CODES, (case.case_id, route, finding)
         assert code != RULE_FAILED, (case.case_id, route, finding)
-        if code == RULE_SKIPPED:
-            continue
         f_path = finding.get("yaml_path")
         if f_path == case.canonical_path or (
             route == "phase_c"
@@ -514,8 +511,6 @@ def _route_codes_for_case(
     for path, code, message in direct:
         assert code in PROBLEM_CODES, (case.case_id, "model_direct", path, code)
         assert code != RULE_FAILED, (case.case_id, "model_direct", path, code, message)
-        if code == RULE_SKIPPED:
-            continue
         if path == case.canonical_path or (
             path in fallback_str_paths
             and _matches_fallback(message, case.fallback_message_tokens)
@@ -560,7 +555,6 @@ def test_pre_merge_cross_route_agreement_ratchet() -> None:
             for issue in public_report.issues
             if issue.yaml_path == case.canonical_path
             and issue.severity == "ERROR"
-            and issue.code != RULE_SKIPPED
         ]
         assert blocking_at_path, (
             case.case_id,

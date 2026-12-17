@@ -42,7 +42,6 @@ from ...core.field_errors import InvalidFieldValue
 from ..problem_codes import (
     CHECK_PASSED,
     RULE_FAILED,
-    RULE_SKIPPED,
     SHARED_EXECUTION_CODES,
     is_known_problem_code,
 )
@@ -67,7 +66,16 @@ VALID_SEVERITIES = {
 FixKind = Literal["none", "unique", "multiple"]
 RuleKind = Literal["check", "diagnostic"]
 RuleLevel = Literal["config_runnable", "run_ready"]
-EvaluationStatus = Literal["completed", "incomplete", "skipped"]
+EvaluationStatus = Literal["completed", "incomplete", "not_applicable", "blocked"]
+EvaluationReason = Literal[
+    "inapplicable_physics",
+    "disabled",
+    "invalid_input",
+    "deferred_input",
+    "backend_unavailable",
+    "parse_failed",
+    "upstream_failed",
+]
 RuleVerdict = Literal[
     "auto_fix",
     "suggest",
@@ -96,8 +104,22 @@ VALID_RULE_LEVELS: frozenset[str] = frozenset({"config_runnable", "run_ready"})
 VALID_EVALUATION_STATUSES: frozenset[str] = frozenset({
     "completed",
     "incomplete",
-    "skipped",
+    "not_applicable",
+    "blocked",
 })
+VALID_REASONS_BY_STATUS: Mapping[str, frozenset[str]] = MappingProxyType({
+    "not_applicable": frozenset({"inapplicable_physics", "disabled"}),
+    "blocked": frozenset({
+        "invalid_input",
+        "deferred_input",
+        "backend_unavailable",
+        "parse_failed",
+        "upstream_failed",
+    }),
+})
+VALID_EVALUATION_REASONS: frozenset[str] = frozenset().union(
+    *VALID_REASONS_BY_STATUS.values()
+)
 VALID_RULE_VERDICTS: frozenset[str] = frozenset({
     "auto_fix",
     "suggest",
@@ -319,21 +341,50 @@ class RuleEvaluationRecord:
     issue_count: int = 0
     error: str | None = None
     blocked_by: tuple[str, ...] = ()
+    reason: EvaluationReason | None = None
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "blocked_by", tuple(self.blocked_by))
-        if self.blocked_by and self.status != "skipped":
-            raise ValueError("blocked_by is only recorded on a skipped rule")
         if self.status not in VALID_EVALUATION_STATUSES:
             raise ValueError(
                 f"Invalid evaluation status {self.status!r}; "
                 f"expected one of {sorted(VALID_EVALUATION_STATUSES)}"
             )
+        object.__setattr__(self, "blocked_by", tuple(self.blocked_by))
         if self.verdict is not None and self.verdict not in VALID_RULE_VERDICTS:
             raise ValueError(
                 f"Invalid rule verdict {self.verdict!r}; "
                 f"expected one of {sorted(VALID_RULE_VERDICTS)}"
             )
+        if self.status in VALID_REASONS_BY_STATUS:
+            allowed = VALID_REASONS_BY_STATUS[self.status]
+            if self.reason not in allowed:
+                raise ValueError(
+                    f"Evaluation status {self.status!r} requires reason in "
+                    f"{sorted(allowed)}; got {self.reason!r}"
+                )
+            if self.status == "not_applicable" and self.blocked_by:
+                raise ValueError(
+                    "blocked_by is only recorded on a blocked rule"
+                )
+            if (
+                self.status == "blocked"
+                and self.reason == "invalid_input"
+                and not self.blocked_by
+            ):
+                raise ValueError(
+                    "blocked_by must be non-empty when status='blocked' "
+                    "and reason='invalid_input'"
+                )
+        else:
+            if self.reason is not None:
+                raise ValueError(
+                    f"reason must be None when status={self.status!r}; "
+                    f"got {self.reason!r}"
+                )
+            if self.blocked_by:
+                raise ValueError(
+                    "blocked_by is only recorded on a blocked rule"
+                )
         if self.status == "incomplete":
             object.__setattr__(self, "verdict", "incomplete")
             object.__setattr__(self, "blocks", True)
@@ -341,8 +392,8 @@ class RuleEvaluationRecord:
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serialisable dictionary representation.
 
-        ``blocked_by`` appears only on a rule skipped because a field it
-        reads is invalid, so every other record keeps its earlier shape.
+        ``reason`` is included only when set, and ``blocked_by`` only when
+        non-empty on a blocked rule.
         """
         out: dict[str, Any] = {
             "rule_id": self.rule_id,
@@ -352,6 +403,8 @@ class RuleEvaluationRecord:
             "issue_count": self.issue_count,
             "error": self.error,
         }
+        if self.reason is not None:
+            out["reason"] = self.reason
         if self.blocked_by:
             out["blocked_by"] = list(self.blocked_by)
         return out
@@ -371,7 +424,7 @@ def compute_rule_verdict(
     Decision tree (#2348 Tree 1):
     1. Did the rule finish? If ``status == "incomplete"``, return ``"incomplete"``
        (always blocks; never treated as a pass).
-    2. If skipped or no issue found, return ``None``.
+    2. If not applicable, blocked, or no issue found, return ``None``.
     3. Fix cardinality:
        - ``"none"`` -> ``"needs_input"`` if blocking else ``"notice"``.
        - ``"multiple"`` -> ``"choose"``.
@@ -380,7 +433,7 @@ def compute_rule_verdict(
     """
     if status == "incomplete":
         return "incomplete"
-    if status == "skipped" or not has_issue:
+    if status in {"not_applicable", "blocked"} or not has_issue:
         return None
     if fix == "none":
         return "needs_input" if blocks else "notice"
@@ -466,23 +519,17 @@ def _has_full_config_completion_evidence(
     must have ``status == "completed"``. Conditional checks
     (``vertical_layer_dimensions`` and predicate-gated Phase B validation rules
     with ``when is not None``) must be explicitly accounted for with ``status``
-    in ``{"completed", "skipped"}``. A rule skipped because a field it reads
-    is invalid (``blocked_by``) counts as neither.
+    in ``{"completed", "not_applicable"}``. A rule recorded as ``blocked``
+    counts as neither.
     """
     statuses: dict[str, set[str]] = {}
     for record in rule_evaluations:
         if isinstance(record, RuleEvaluationRecord):
             status = record.status
             rid = record.rule_id
-            blocked = bool(record.blocked_by)
         else:
             status = record.get("status")
             rid = record.get("rule_id")
-            blocked = bool(record.get("blocked_by"))
-        if blocked:
-            # A rule skipped because a field it reads is invalid was never
-            # judged, so it neither completes nor accounts for its check.
-            status = "blocked"
         if isinstance(rid, str) and isinstance(status, str):
             statuses.setdefault(rid, set()).add(status)
     if not statuses:
@@ -499,7 +546,7 @@ def _has_full_config_completion_evidence(
         if "completed" not in statuses.get(rid, ()):
             return False
     for rid in required_accounted:
-        if not (statuses.get(rid, set()) & {"completed", "skipped"}):
+        if not (statuses.get(rid, set()) & {"completed", "not_applicable"}):
             return False
     return True
 
@@ -1088,7 +1135,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "from ``model.control.start_time`` to ``model.control.end_time``. "
             "Failures are blocking errors. A null file entry means forcing is "
             "supplied at run time; it is reported as a warning and the check is "
-            "skipped."
+            "deferred (recorded as ``blocked`` with reason ``deferred_input``)."
         ),
         category="FORCING",
         blocking_class="invariant",
@@ -1152,7 +1199,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         description=(
             "Checks that the compiled simulation backend can be imported and that "
             "its output layout is compatible. When validating a YAML file, a "
-            "missing backend marks the check as skipped; when assessing a loaded "
+            "missing backend marks the check as ``blocked`` "
+            "(``backend_unavailable``); when assessing a loaded "
             "simulation, it is a blocking error."
         ),
         category="RUNTIME",
@@ -1634,7 +1682,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "Reports when a field's own value cannot be read or resolved (for "
             "example an unknown physics scheme name, wrong type, non-finite "
             "number, or disallowed null). Reported once per field while rules "
-            "that depend on that field are skipped."
+            "that depend on that field are marked as ``blocked`` and listed in "
+            "``blocked_rules`` on this finding."
         ),
         category="VALIDATOR",
         blocking_class="invariant",
@@ -1769,7 +1818,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         description=(
             "Emits a non-blocking warning when ``model.control.start_time`` is "
             "not set and the forcing bounds cannot be read, so season-dependent "
-            "checks and suggestions are skipped."
+            "checks and suggestions cannot run."
         ),
         category="SEASONAL",
         blocking_class="advisory",
@@ -2136,6 +2185,7 @@ class ValidationResult:
             rule_id=self.rule_id,
             _source_path=source_path,
             _layer_check=self._layer_check,
+            _covered_switches=self.covered_switches,
         )
 
 
@@ -2345,8 +2395,10 @@ class RulesRegistry:
         """Execute the selected rules, returning ``(results, evaluation_records)``.
 
         Invalid inputs hold back only the instances that read them. A partial
-        evaluation counts its notice alongside the surviving findings. A fully
-        blocked rule records the invalid fields in ``blocked_by``.
+        evaluation records ``status="blocked"`` with ``reason="invalid_input"``
+        and ``blocked_by`` while retaining the surviving findings and their
+        count. A fully blocked rule records the invalid fields in ``blocked_by``
+        with ``issue_count=0``.
         """
         validation_results: list[ValidationResult] = []
         evaluation_records: list[RuleEvaluationRecord] = []
@@ -2500,14 +2552,12 @@ class RulesRegistry:
 
             decision = applicability_map[rule_id]
             if decision.value == "unknown":
-                validation_results.append(
-                    rule_blocked_result(rule_id, decision.blocked_by)
-                )
                 evaluation_records.append(
                     RuleEvaluationRecord(
                         rule_id=rule_id,
-                        status="skipped",
-                        issue_count=1,
+                        status="blocked",
+                        reason="invalid_input",
+                        issue_count=0,
                         blocked_by=decision.blocked_by,
                     )
                 )
@@ -2517,7 +2567,8 @@ class RulesRegistry:
                 evaluation_records.append(
                     RuleEvaluationRecord(
                         rule_id=rule_id,
-                        status="skipped",
+                        status="not_applicable",
+                        reason="inapplicable_physics",
                         verdict=None,
                         blocks=False,
                         issue_count=0,
@@ -2548,6 +2599,7 @@ class RulesRegistry:
                             if raw_result.rule_id is not None
                             else rule_id
                         ),
+                        covered_switches=raw_result.covered_switches,
                         _layer_check=raw_result._layer_check,
                     )
                     # Canonical blocking policy controls actual blocking across
@@ -2591,15 +2643,19 @@ class RulesRegistry:
                     for existing in invalid_fields
                 ):
                     invalid_fields[rewritten.path] = rewritten
-                validation_results.append(rule_blocked_result(rule_id, rewritten))
+                non_pass, has_blocking, rec_verdict = _summarise_rule_outputs(
+                    rule_outputs, meta, rule_blocks_profile
+                )
+                blocked_paths = tuple(dict.fromkeys((*scope.paths, rewritten.path)))
                 evaluation_records.append(
                     RuleEvaluationRecord(
                         rule_id=rule_id,
-                        status="skipped",
-                        issue_count=(
-                            sum(1 for r in rule_outputs if r.status != "PASS") + 1
-                        ),
-                        blocked_by=(rewritten.path,),
+                        status="blocked",
+                        reason="invalid_input",
+                        verdict=rec_verdict,
+                        blocks=has_blocking,
+                        issue_count=len(non_pass),
+                        blocked_by=blocked_paths,
                     )
                 )
                 continue
@@ -2624,43 +2680,31 @@ class RulesRegistry:
                 )
                 continue
 
-            non_pass = [r for r in rule_outputs if r.status != "PASS"]
-            has_blocking = any(
-                r.status == "ERROR" for r in non_pass
-            ) and rule_blocks_profile
-            _VERDICT_PRIORITY = {
-                "incomplete": 6,
-                "needs_input": 5,
-                "choose": 4,
-                "suggest": 3,
-                "auto_fix": 2,
-                "notice": 1,
-            }
-            explicit_verdicts = [
-                r.verdict for r in non_pass if r.verdict in _VERDICT_PRIORITY
-            ]
-            if explicit_verdicts:
-                rec_verdict = max(
-                    explicit_verdicts, key=lambda v: _VERDICT_PRIORITY[v]
+            non_pass, has_blocking, rec_verdict = _summarise_rule_outputs(
+                rule_outputs, meta, rule_blocks_profile
+            )
+            if scope.paths:
+                evaluation_records.append(
+                    RuleEvaluationRecord(
+                        rule_id=rule_id,
+                        status="blocked",
+                        reason="invalid_input",
+                        verdict=rec_verdict,
+                        blocks=has_blocking,
+                        issue_count=len(non_pass),
+                        blocked_by=scope.paths,
+                    )
                 )
             else:
-                rec_verdict = compute_rule_verdict(
-                    status="completed",
-                    has_issue=bool(non_pass),
-                    fix=meta.fix,
-                    physics=meta.physics,
-                    destructive=meta.destructive,
-                    blocks=has_blocking,
+                evaluation_records.append(
+                    RuleEvaluationRecord(
+                        rule_id=rule_id,
+                        status="completed",
+                        verdict=rec_verdict,
+                        blocks=has_blocking,
+                        issue_count=len(non_pass),
+                    )
                 )
-            evaluation_records.append(
-                RuleEvaluationRecord(
-                    rule_id=rule_id,
-                    status="completed",
-                    verdict=rec_verdict,
-                    blocks=has_blocking,
-                    issue_count=len(non_pass),
-                )
-            )
 
         # Keep unknown applicability, but report a refused switch only once.
         # Only a blocking result covering that exact path replaces the generic error.
@@ -2695,40 +2739,41 @@ class RulesRegistry:
 _DEFAULT_RUN_VALIDATION = RulesRegistry.run_validation
 
 
-def rule_blocked_result(
-    rule_id: str, blocked_by: InvalidFieldValue | Sequence[str], *, partial: bool = False
-) -> ValidationResult:
-    """Build the notice reported when a rule is skipped over an invalid field.
+_VERDICT_PRIORITY: Mapping[str, int] = MappingProxyType({
+    "incomplete": 6,
+    "needs_input": 5,
+    "choose": 4,
+    "suggest": 3,
+    "auto_fix": 2,
+    "notice": 1,
+})
 
-    The notice does not block: the invalid field is reported, and blocks,
-    once (``invalid_field_result``). It tells the user which check could not
-    run until that field is corrected.
-    """
-    if isinstance(blocked_by, InvalidFieldValue):
-        paths: tuple[str, ...] = (blocked_by.path,)
+
+def _summarise_rule_outputs(
+    rule_outputs: Sequence[ValidationResult],
+    meta: RuleMetadata,
+    rule_blocks_profile: bool,
+) -> tuple[list[ValidationResult], bool, RuleVerdict | None]:
+    """Return ``(non_pass, has_blocking, verdict)`` for a rule's emitted findings."""
+    non_pass = [r for r in rule_outputs if r.status != "PASS"]
+    has_blocking = any(r.status == "ERROR" for r in non_pass) and rule_blocks_profile
+    explicit_verdicts = [
+        r.verdict for r in non_pass if r.verdict in _VERDICT_PRIORITY
+    ]
+    if explicit_verdicts:
+        rec_verdict: RuleVerdict | None = max(
+            explicit_verdicts, key=lambda v: _VERDICT_PRIORITY[v]
+        )
     else:
-        paths = tuple(blocked_by)
-    path_text = ", ".join(paths)
-    subject = f"Part of check '{rule_id}'" if partial else f"Check '{rule_id}'"
-    return ValidationResult(
-        status="WARNING",
-        category="VALIDATOR",
-        parameter=str(rule_id),
-        # The notice points at the field that held the check back, so its
-        # path is a real document path (gh#2871).
-        path=paths[0] if paths else None,
-        code=RULE_SKIPPED,
-        message=(
-            f"{subject} was skipped because it depends on "
-            f"{path_text}, whose value is invalid (the error for that field "
-            "says why). Correct that field and validate again to run this "
-            "check."
-        ),
-        suggested_value=None,
-        severity="WARNING",
-        verdict="notice",
-        rule_id=str(rule_id),
-    )
+        rec_verdict = compute_rule_verdict(
+            status="completed",
+            has_issue=bool(non_pass),
+            fix=meta.fix,
+            physics=meta.physics,
+            destructive=meta.destructive,
+            blocks=has_blocking,
+        )
+    return non_pass, has_blocking, rec_verdict
 
 
 def invalid_field_result(exc: InvalidFieldValue) -> ValidationResult:

@@ -75,7 +75,7 @@ where applicable) from event-driven ``diagnostic`` entries (emitted only
 when an entry, intake, model-input, or planner condition occurs, such as
 a missing file or a conflicting fix). *Problem codes* lists each rule's
 own domain problem codes; any rule may also report the shared execution
-codes ``validator.rule_failed`` or ``validator.rule_skipped``.
+code ``validator.rule_failed``.
 
 These fields state each rule's declared policy in the catalogue.
 Built-in structural, forcing, model-compatibility, and scientific fix
@@ -840,7 +840,8 @@ When forcing checks are enabled, each forcing file named in
 selected physics, and the forcing must cover the run from
 ``model.control.start_time`` to ``model.control.end_time``. Failures are
 blocking errors. A null file entry means forcing is supplied at run time; it is
-reported as a warning and the check is skipped.
+reported as a warning and the check is deferred (recorded as ``blocked`` with
+reason ``deferred_input``).
 
 :Category: ``FORCING``
 :Kind: ``check``
@@ -1023,7 +1024,8 @@ profile and a non-blocking warning in the ``dev`` profile.
 
 Checks that the compiled simulation backend can be imported and that its output
 layout is compatible. When validating a YAML file, a missing backend marks the
-check as skipped; when assessing a loaded simulation, it is a blocking error.
+check as ``blocked`` (``backend_unavailable``); when assessing a loaded
+simulation, it is a blocking error.
 
 :Category: ``RUNTIME``
 :Kind: ``check``
@@ -2877,8 +2879,8 @@ checking a file explicitly against a saved older schema version via the CLI.
 
 Reports when a field's own value cannot be read or resolved (for example an
 unknown physics scheme name, wrong type, non-finite number, or disallowed
-null). Reported once per field while rules that depend on that field are
-skipped.
+null). Reported once per field while rules that depend on that field are marked
+as ``blocked`` and listed in ``blocked_rules`` on this finding.
 
 :Category: ``VALIDATOR``
 :Kind: ``diagnostic``
@@ -3042,7 +3044,7 @@ simulation period.
 
 Emits a non-blocking warning when ``model.control.start_time`` is not set and
 the forcing bounds cannot be read, so season-dependent checks and suggestions
-are skipped.
+cannot run.
 
 :Category: ``SEASONAL``
 :Kind: ``diagnostic``
@@ -3345,9 +3347,8 @@ Problem codes
 
 Every finding emitted by the validator carries a lowercase
 ``domain.problem`` code from the frozen ``PROBLEM_CODES`` table.
-Shared execution codes (``validator.rule_failed`` and
-``validator.rule_skipped``) may be emitted for any rule and are
-omitted from individual rule entries above.
+The shared execution code (``validator.rule_failed``) may be emitted
+for any rule and is omitted from individual rule entries above.
 
 .. list-table:: Problem codes
    :header-rows: 1
@@ -3596,9 +3597,6 @@ omitted from individual rule entries above.
      - :ref:`patch_conflict <validation-rule-patch-conflict>`
    * - ``validator.rule_failed``
      - A validation rule raised an unexpected exception and did not finish.
-     - any rule (shared execution code)
-   * - ``validator.rule_skipped``
-     - A validation rule was skipped because a field it reads is invalid.
      - any rule (shared execution code)
    * - ``validator.schema_drift_hint``
      - Unknown fields suggest the configuration was written for a different SUEWS schema version.

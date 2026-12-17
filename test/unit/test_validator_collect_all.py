@@ -94,19 +94,10 @@ def test_rule_reading_an_invalid_scheme_is_skipped_not_failed() -> None:
     report = validate_config(_config(bad_scheme=True))
 
     # ASSERT
-    rule_ids = _rule_ids(report)
     issues = [issue for phase in report.phases for issue in phase.issues]
     assert not [i for i in issues if i.code == "validator.rule_failed"]
     blocked = [r for r in _records(report) if r.get("blocked_by")]
-    assert blocked, "no rule recorded as skipped over the invalid field"
-    for record in blocked:
-        assert record["status"] == "skipped"
-        assert record["blocked_by"] == [INVALID_FIELD]
-        assert record["rule_id"] in rule_ids
-        assert any(
-            i.rule_id == record["rule_id"] and i.code == "validator.rule_skipped"
-            for i in issues
-        )
+    assert blocked, "no rule recorded as blocked over the invalid field"
     field_errors = [
         issue
         for phase in report.phases
@@ -114,23 +105,38 @@ def test_rule_reading_an_invalid_scheme_is_skipped_not_failed() -> None:
         if issue.severity == "ERROR" and issue.yaml_path == INVALID_FIELD
     ]
     assert field_errors, "the invalid field itself is not reported"
+    invalid_finding = next(i for i in field_errors if i.rule_id == "invalid_field_value")
+    for record in blocked:
+        assert record["status"] == "blocked"
+        assert record["reason"] == "invalid_input"
+        assert record["blocked_by"] == [INVALID_FIELD]
+        assert record["rule_id"] in invalid_finding.blocked_rules
     assert report.verdict == "cannot_run"
 
 
 def test_skip_notice_names_the_field_and_does_not_block() -> None:
-    """The skip notice is a warning that tells the user which field to correct."""
+    """Blocked checks are not emitted as findings; they appear on the invalid-field error."""
     report = validate_config(_config(bad_scheme=True))
 
-    notices = [
+    assert not [
         issue
         for phase in report.phases
         for issue in phase.issues
         if issue.code == "validator.rule_skipped"
     ]
-    assert notices
-    for notice in notices:
-        assert notice.severity == "WARNING"
-        assert INVALID_FIELD in notice.message
+    invalid_finding = next(
+        issue
+        for phase in report.phases
+        for issue in phase.issues
+        if issue.rule_id == "invalid_field_value" and issue.yaml_path == INVALID_FIELD
+    )
+    blocked_ids = sorted(
+        r["rule_id"]
+        for r in _records(report)
+        if r.get("status") == "blocked" and INVALID_FIELD in (r.get("blocked_by") or ())
+    )
+    assert list(invalid_finding.blocked_rules) == blocked_ids
+    assert invalid_finding.to_finding_dict()["blocked_rules"] == blocked_ids
 
 
 @pytest.mark.parametrize("continue_on_error", [None, True])
@@ -216,7 +222,8 @@ def test_an_invalid_emissions_name_skips_the_option_dependency_check() -> None:
     report = validate_config(cfg)
 
     records = {r["rule_id"]: r for r in _records(report)}
-    assert records["option_dependencies"]["status"] == "skipped"
+    assert records["option_dependencies"]["status"] == "blocked"
+    assert records["option_dependencies"]["reason"] == "invalid_input"
     assert records["option_dependencies"]["blocked_by"] == ["model.physics.emissions"]
 
 
@@ -912,17 +919,23 @@ def test_stop_on_error_keeps_first_failure_behaviour() -> None:
 
 def test_blocked_by_is_recorded_only_on_a_skipped_rule() -> None:
     """``blocked_by`` belongs to a skip; other records keep their earlier shape."""
-    skipped = RuleEvaluationRecord(
-        rule_id="r", status="skipped", blocked_by=(INVALID_FIELD,)
+    blocked_rec = RuleEvaluationRecord(
+        rule_id="r",
+        status="blocked",
+        reason="invalid_input",
+        blocked_by=(INVALID_FIELD,),
     )
-    assert skipped.to_dict()["blocked_by"] == [INVALID_FIELD]
-    assert "blocked_by" not in RuleEvaluationRecord(
-        rule_id="r", status="completed"
-    ).to_dict()
-    with pytest.raises(ValueError, match="skipped"):
+    assert blocked_rec.to_dict()["blocked_by"] == [INVALID_FIELD]
+    assert blocked_rec.to_dict()["reason"] == "invalid_input"
+    completed_dict = RuleEvaluationRecord(rule_id="r", status="completed").to_dict()
+    assert "blocked_by" not in completed_dict
+    assert "reason" not in completed_dict
+    with pytest.raises(ValueError, match="blocked"):
         RuleEvaluationRecord(
             rule_id="r", status="completed", blocked_by=(INVALID_FIELD,)
         )
+    with pytest.raises(ValueError, match="Invalid evaluation status"):
+        RuleEvaluationRecord(rule_id="r", status="skipped")  # type: ignore[arg-type]
 
 
 def test_a_blocked_rule_does_not_count_as_checked() -> None:
@@ -937,12 +950,17 @@ def test_a_blocked_rule_does_not_count_as_checked() -> None:
 
     plain = [
         RuleEvaluationRecord(rule_id="a", status="completed"),
-        RuleEvaluationRecord(rule_id="cond", status="skipped"),
+        RuleEvaluationRecord(
+            rule_id="cond", status="not_applicable", reason="inapplicable_physics"
+        ),
     ]
     blocked = [
         RuleEvaluationRecord(rule_id="a", status="completed"),
         RuleEvaluationRecord(
-            rule_id="cond", status="skipped", blocked_by=(INVALID_FIELD,)
+            rule_id="cond",
+            status="blocked",
+            reason="invalid_input",
+            blocked_by=(INVALID_FIELD,),
         ),
     ]
     assert _has_full_config_completion_evidence(

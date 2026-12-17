@@ -213,6 +213,7 @@ class Issue:
     applied_fix: bool = False
     verdict: Optional[str] = None
     rule_id: Optional[str] = None
+    blocked_rules: tuple[str, ...] = ()
     #: The ``ErrorCode`` name the CLI envelope reports when this finding is an
     #: error, for a model-check finding whose envelope code depends on how the
     #: model check refused the input rather than on the problem (``None``: the
@@ -231,6 +232,9 @@ class Issue:
     #: of the structure and science passes reads it instead of ``code``, so
     #: renaming a code cannot change which findings are dropped.
     _layer_check: Optional[str] = field(default=None, repr=False, compare=False)
+    #: Canonical/written switch paths whose ``invalid_field_value`` error was
+    #: suppressed by this blocking finding (e.g. ``irrigation_weekday_flags``).
+    _covered_switches: tuple[str, ...] = field(default=(), repr=False, compare=False)
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name == "code" and not is_known_problem_code(value):
@@ -275,6 +279,7 @@ class Issue:
         )
         if isinstance(self.rule_id, str) and self.rule_id.strip():
             self.rule_id = self.rule_id.strip()
+        self.blocked_rules = tuple(self.blocked_rules)
         resolved_category = catalogue_category(self.rule_id)
         if resolved_category is not None:
             self.category = resolved_category
@@ -283,7 +288,7 @@ class Issue:
         """Return the phase-free unified finding representation (gh#2681, gh#2624)."""
         resolved_category = catalogue_category(self.rule_id)
         category = resolved_category if resolved_category is not None else self.category
-        return {
+        out: dict[str, Any] = {
             "code": self.code,
             "rule_id": self.rule_id,
             "severity": self.severity,
@@ -296,6 +301,9 @@ class Issue:
             "applied_fix": self.applied_fix,
             "verdict": self.verdict,
         }
+        if self.blocked_rules:
+            out["blocked_rules"] = list(self.blocked_rules)
+        return out
 
     def to_dict(self) -> dict:
         """Return the JSON-serialisable finding representation without phase keys."""
@@ -815,6 +823,98 @@ def rewrite_written_paths(
                 issue.yaml_path = public_yaml_path(
                     rewritten, site_index=issue.site_index, rooted=issue._rooted
                 )
+        evals = phase_rep.extra.get("rule_evaluations")
+        if isinstance(evals, list):
+            for rec in evals:
+                if not isinstance(rec, dict):
+                    continue
+                blocked_by = rec.get("blocked_by")
+                if not blocked_by:
+                    continue
+                rewritten_paths = [
+                    _rewrite_one_path(path, written_paths, site_index=None)
+                    if isinstance(path, str) and path
+                    else path
+                    for path in blocked_by
+                ]
+                if rewritten_paths != list(blocked_by):
+                    rec["blocked_by"] = rewritten_paths
+
+
+def populate_blocked_rules(phases: Sequence[PhaseReport]) -> None:
+    """Derive ``Issue.blocked_rules`` solely from ``blocked`` rule evaluations.
+
+    Resets ``blocked_rules`` on every issue first so repeated calls after
+    finding merges or runtime-readiness attachment stay idempotent. Matches
+    ``blocked_by`` entries against blocking ``ERROR`` findings using
+    ``public_yaml_path`` and ``canonical_switch_path``, attaching once to
+    ``invalid_field_value`` findings (preferring non-Phase-C when both survive
+    deduplication), falling back to matching blocking ``ERROR`` findings on the
+    same path or declaring the path in ``_covered_switches``.
+    """
+    from ..applicability import (  # ruff: ignore[import-outside-top-level]
+        canonical_switch_path,
+    )
+
+    def _norm(path: str) -> str:
+        return canonical_switch_path(public_yaml_path(path) or path)
+
+    for phase_rep in phases:
+        for issue in phase_rep.issues:
+            issue.blocked_rules = ()
+
+    by_path: dict[str, set[str]] = {}
+    for phase_rep in phases:
+        for rec in phase_rep.rule_evaluations:
+            if not isinstance(rec, Mapping) or rec.get("status") != "blocked":
+                continue
+            rid = rec.get("rule_id")
+            blocked_by = rec.get("blocked_by")
+            if not isinstance(rid, str) or not rid or not blocked_by:
+                continue
+            for path in blocked_by:
+                if isinstance(path, str) and path:
+                    by_path.setdefault(_norm(path), set()).add(rid)
+
+    if not by_path:
+        return
+
+    errors_by_path: dict[str, list[Issue]] = {}
+    errors_by_covered: dict[str, list[Issue]] = {}
+    for phase_rep in phases:
+        for issue in phase_rep.issues:
+            if issue.severity != SEVERITY_ERROR:
+                continue
+            if issue.yaml_path:
+                errors_by_path.setdefault(_norm(issue.yaml_path), []).append(issue)
+            for covered in issue._covered_switches:
+                if covered:
+                    errors_by_covered.setdefault(_norm(covered), []).append(issue)
+
+    accum: dict[int, tuple[Issue, set[str]]] = {}
+    for cpath, rids in by_path.items():
+        matching = errors_by_path.get(cpath)
+        if matching:
+            invalid_hits = [
+                issue for issue in matching if is_invalid_field_finding(issue)
+            ]
+            if invalid_hits:
+                targets = [
+                    issue for issue in invalid_hits if issue.phase != "C"
+                ] or invalid_hits
+            else:
+                targets = matching
+        else:
+            targets = errors_by_covered.get(cpath, [])
+        for issue in targets:
+            slot = accum.get(id(issue))
+            if slot is None:
+                accum[id(issue)] = (issue, set(rids))
+            else:
+                slot[1].update(rids)
+
+    for issue, rids in accum.values():
+        issue.blocked_rules = tuple(sorted(rids))
 
 
 def _promote_duplicate_targets(targets: Sequence[Issue], incoming: Issue) -> bool:

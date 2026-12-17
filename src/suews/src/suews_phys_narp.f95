@@ -101,10 +101,9 @@ CONTAINS
             AlbedoChoice = 0
             ldown_source = ldown_source_from_digit(MOD(NetRadiationMethod, 10))
             NetRadiationMethod_use = NetRadiationMethod
-            
+
             !If bad NetRadiationMethod value
-            IF (MOD(NetRadiationMethod, 10) > 3 .OR. AlbedoChoice == -9 .OR. &
-                ldown_source == LDOWN_NONE) THEN
+            IF (MOD(NetRadiationMethod, 10) > 3 .OR. AlbedoChoice == -9) THEN
 #ifdef wrf
                WRITE (*, *) 'NetRadiationMethod=', NetRadiationMethod_use
                WRITE (*, *) 'Value not usable'
@@ -120,7 +119,8 @@ CONTAINS
          END IF
 
          !If bad NetRadiationMethod value
-         IF (MOD(NetRadiationMethod, 10) > 3 .OR. AlbedoChoice == -9) THEN
+         IF (MOD(NetRadiationMethod, 10) > 3 .OR. AlbedoChoice == -9 .OR. &
+                ldown_source == LDOWN_NONE) THEN
 #ifdef wrf
             WRITE (*, *) 'NetRadiationMethod=', NetRadiationMethod_use
             WRITE (*, *) 'Value not usable'
@@ -189,7 +189,7 @@ CONTAINS
       END SELECT
 
       ! Same operations, in the same order, as the former in-loop code in NARP
-      ! Compute black body emission from atmospshere, then emissivity, then resulting ldown
+      ! Compute black body emission from atmosphere, then emissivity, then resulting ldown
       Temp_K = Temp_C + C2K
       SIGMATK4 = SBConst*Temp_K**4
       EMIS_A = PRATA_EMIS(Temp_K, ea_hPa)

@@ -128,6 +128,44 @@ MODULE module_ctrl_driver
 
 CONTAINS
 
+   SUBROUTINE set_flag_states(config, flags)
+      ! Derive the scheme-selection flags from the user configuration.
+      ! Called at the start of every timestep, so the flags depend only on
+      ! config and never on checkpointed state. Each flag reproduces the
+      ! current behaviour of RadMethod (suews_phys_narp.f95) for the same
+      ! NetRadiationMethod and SnowUse; invalid NetRadiationMethod values are
+      ! still rejected by RadMethod.
+      USE module_ctrl_const_options, ONLY: SNOW_ENABLED, &
+                                           NARP_LDOWN_NONE, NARP_LDOWN_CLOUD, NARP_LDOWN_AIR
+      IMPLICIT NONE
+
+      TYPE(SUEWS_CONFIG), INTENT(IN) :: config
+      TYPE(flag_STATE), INTENT(INOUT) :: flags
+
+      ASSOCIATE (netrad => config%NetRadiationMethod)
+
+         ! Incoming longwave: read from forcing, parameterised by NARP, or not
+         ! needed (observed Q* without snow). The two logicals are never both true.
+         flags%use_observed_ldown = ANY(netrad == [1, 11, 100, 1001])
+
+         IF (ANY(netrad == [2, 12, 200, 1002])) THEN
+            flags%narp_ldown_method = NARP_LDOWN_CLOUD
+         ELSE IF (ANY(netrad == [3, 13, 300, 1003])) THEN
+            flags%narp_ldown_method = NARP_LDOWN_AIR
+         ELSE IF (netrad == 0 .AND. config%SnowUse == SNOW_ENABLED) THEN
+            ! Observed Q* with snow still runs NARP for the snow partition, and
+            ! models ldown from air temperature and RH even when ldown is
+            ! observed (gh#2865).
+            flags%narp_ldown_method = NARP_LDOWN_AIR
+         ELSE
+            flags%narp_ldown_method = NARP_LDOWN_NONE
+         END IF
+         flags%use_narp_ldown = flags%narp_ldown_method /= NARP_LDOWN_NONE
+
+      END ASSOCIATE
+
+   END SUBROUTINE set_flag_states
+
 ! ===================MAIN CALCULATION WRAPPER FOR ENERGY AND WATER FLUX===========
 
    SUBROUTINE SUEWS_cal_Main( &

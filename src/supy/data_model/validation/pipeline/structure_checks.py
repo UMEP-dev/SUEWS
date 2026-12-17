@@ -3427,11 +3427,14 @@ def _build_phase_a_rule_evaluations(
         )
     elif not forcing_ran:
         if stop_reason == "parse_failed":
-            f_status, f_reason = "blocked", "parse_failed"
+            f_status = "blocked"
+            f_reason = "parse_failed"
         elif forcing_enabled:
-            f_status, f_reason = "blocked", "deferred_input"
+            f_status = "blocked"
+            f_reason = "deferred_input"
         else:
-            f_status, f_reason = "not_applicable", "disabled"
+            f_status = "not_applicable"
+            f_reason = "disabled"
         records.append(
             RuleEvaluationRecord(
                 rule_id="forcing_data",

@@ -71,6 +71,7 @@ DEFAULT_RULE_ORDER = (
     "snow_engine_inputs_present",
     "irrigation_weekday_flags",
     "irrigation",
+    "site_gridiv_unique",
     "site_required_scheme_fields",
     "roughness_length_order",
     "site_scheme_scalars_present",

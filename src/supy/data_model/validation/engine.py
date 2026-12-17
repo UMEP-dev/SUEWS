@@ -1532,6 +1532,7 @@ def _run_phase_a_in_memory(
         )
 
     working = thaw_copy(raw_data)
+    gridiv_applies, gridiv_issues = phase_a._evaluate_site_gridiv_unique(working)
     forcing_snapshot = (
         phase_a._snapshot_forcing_user_data(working)
         if forcing == "on" and source_path is not None
@@ -1567,12 +1568,17 @@ def _run_phase_a_in_memory(
                         verdict="needs_input",
                         rule_id="normalisation_error",
                     ),
+                    *gridiv_issues,
                     *forcing_issues,
                 ],
                 yaml_in=str(source_path) if source_path is not None else None,
                 extra={
                     "rule_evaluations": _with_forcing_record(
-                        phase_a._build_phase_a_rule_evaluations(), forcing_record
+                        phase_a._build_phase_a_rule_evaluations(
+                            gridiv_applies=gridiv_applies,
+                            gridiv_issues=gridiv_issues,
+                        ),
+                        forcing_record,
                     )
                 },
             ),
@@ -1602,6 +1608,14 @@ def _run_phase_a_in_memory(
             RuleEvaluationRecord,
         )
 
+        gridiv_rec = next(
+            rec
+            for rec in phase_a._build_phase_a_rule_evaluations(
+                gridiv_applies=gridiv_applies,
+                gridiv_issues=gridiv_issues,
+            )
+            if rec["rule_id"] == "site_gridiv_unique"
+        )
         forcing_issues, forcing_record = _early_phase_a_forcing(
             working,
             source_path=source_path,
@@ -1623,6 +1637,7 @@ def _run_phase_a_in_memory(
                         verdict="incomplete",
                         rule_id="vertical_layer_dimensions",
                     ),
+                    *gridiv_issues,
                     *forcing_issues,
                 ],
                 yaml_in=str(source_path) if source_path is not None else None,
@@ -1636,6 +1651,7 @@ def _run_phase_a_in_memory(
                             status="incomplete",
                             error=f"{type(exc).__name__}: {exc}",
                         ).to_dict(),
+                        gridiv_rec,
                         forcing_record,
                     ]
                 },
@@ -1669,6 +1685,7 @@ def _run_phase_a_in_memory(
                             verdict="incomplete",
                             rule_id="vertical_layer_dimensions",
                         ),
+                        *gridiv_issues,
                         *forcing_issues,
                     ],
                     yaml_in=str(source_path) if source_path is not None else None,
@@ -1677,6 +1694,8 @@ def _run_phase_a_in_memory(
                             phase_a._build_phase_a_rule_evaluations(
                                 vl_active=vl_active,
                                 dimension_error_exc=exc,
+                                gridiv_applies=gridiv_applies,
+                                gridiv_issues=gridiv_issues,
                             ),
                             forcing_record,
                         )
@@ -1731,6 +1750,7 @@ def _run_phase_a_in_memory(
         nlayer_limit_errors=nlayer_limit_errors,
         forcing_warnings=forcing_warnings,
         migration_errors=migration_errors,
+        gridiv_issues=gridiv_issues,
     )
     if vl_blocked_by:
         issues.append(
@@ -1754,6 +1774,8 @@ def _run_phase_a_in_memory(
         missing_params=missing_params,
         extra_params=extra_params,
         migration_errors=migration_errors,
+        gridiv_applies=gridiv_applies,
+        gridiv_issues=gridiv_issues,
     )
     if findings_out is not None:
         findings_out.update(
@@ -1767,6 +1789,7 @@ def _run_phase_a_in_memory(
                 or nlayer_limit_errors
                 or forcing_warnings
                 or migration_errors
+                or gridiv_issues
             ),
             dimension_errors=dimension_errors,
             missing_params=missing_params,

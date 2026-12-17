@@ -64,7 +64,6 @@ CONTAINS
       INTEGER, INTENT(out) :: AlbedoChoice
       INTEGER, INTENT(out) :: ldown_source ! incoming longwave source, one of LDOWN_* [-]
 
-      !Determine what should be done with respect to radiation
       ! Every output is defined before any branch, so an unusable code
       ! (negative, or 1000) cannot return an undefined value.
       NetRadiationMethod_use = -999
@@ -98,9 +97,11 @@ CONTAINS
             NetRadiationMethod_use = NetRadiationMethod/100
 
          ELSEIF (NetRadiationMethod > 1000) THEN
+            ! SPARTACUS options
             AlbedoChoice = 0
             ldown_source = ldown_source_from_digit(MOD(NetRadiationMethod, 10))
             NetRadiationMethod_use = NetRadiationMethod
+            
             !If bad NetRadiationMethod value
             IF (MOD(NetRadiationMethod, 10) > 3 .OR. AlbedoChoice == -9 .OR. &
                 ldown_source == LDOWN_NONE) THEN

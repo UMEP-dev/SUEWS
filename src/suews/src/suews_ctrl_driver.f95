@@ -2182,6 +2182,7 @@ CONTAINS
                   NetRadiationMethod, & !input
                   SnowUse, & !input
                   NetRadiationMethod_use, AlbedoChoice, ldown_source) !output
+               IF (supy_error_flag()) RETURN
 
                SnowFrac = snowFrac_prev
                IF (NetRadiationMethod_use > 0) THEN
@@ -2215,9 +2216,12 @@ CONTAINS
                      IF (supy_error_flag()) RETURN
                   CASE DEFAULT
                      ! LDOWN_NONE: codes that name no ldown source (e.g. 110);
-                     ! zero matches the behaviour before NARP_cal_ldown existed.
-                     ldown = 0.0D0
-                     fcld = 0.0D0
+                     ! these should error because an ldowns ource should be provided. 
+                     CALL set_supy_error(122, 'SUEWS_cal_Qn: NetRadiationMethod did not &
+                                          specify a ldown_source value')
+                     ldown = -999.0D0
+                     fcld = -999.0D0
+                     RETURN
                   END SELECT
 
                   ! TODO: TS 14 Feb 2022, ESTM development:

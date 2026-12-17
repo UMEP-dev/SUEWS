@@ -466,7 +466,6 @@ def _run_one(cfg_path: Path, profile: dict[str, Any]) -> dict[str, Any]:
         _issue_row(issue, case_dir)
         for phase in report.phases
         for issue in phase.issues
-        if issue.severity != "PASS"
     )
     messages = {
         _issue_row(issue, case_dir): _scrub(issue.message, case_dir)
@@ -477,8 +476,8 @@ def _run_one(cfg_path: Path, profile: dict[str, Any]) -> dict[str, Any]:
     return {
         "verdict": report.verdict,
         "issues": issues,
-        # The whole public serialisation (PASS issues, categories, rule
-        # evaluations), so a field the rows above leave out still counts.
+        # The whole public serialisation (categories, rule evaluations, and
+        # findings), so a field the rows above leave out still counts.
         "report_digest": _digest(report.to_dict(), case_dir),
         "input_unchanged": _byte_digest(cfg_path) == input_digest,
         # The engine writes nothing unless asked to.
@@ -602,7 +601,6 @@ def _run_cli(cfg_path: Path, args: list[str]) -> dict[str, Any]:
     issues = sorted(
         _issue_row(issue, case_dir)
         for issue in findings
-        if issue.get("severity") != "PASS"
     )
     _LAST_MESSAGES.update({
         _issue_row(issue, case_dir): _scrub(issue.get("message"), case_dir)

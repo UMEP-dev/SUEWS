@@ -2034,7 +2034,11 @@ def _run_phase_b_in_memory(
                     rule_id="validation_initialization",
                 )
             ]
-        issues = [r.to_issue() for r in validation_results]
+        issues = [
+            r.to_issue()
+            for r in validation_results
+            if (r.severity or r.status or "").upper() != "PASS"
+        ]
         return (
             working_data,
             PhaseReport(
@@ -2143,7 +2147,11 @@ def _run_phase_b_in_memory(
         adjustments = []
         data = thaw_copy(working_data) if isinstance(working_data, Mapping) else {}
 
-    issues = [r.to_issue() for r in validation_results]
+    issues = [
+        r.to_issue()
+        for r in validation_results
+        if (r.severity or r.status or "").upper() != "PASS"
+    ]
     issues.extend(phase_b._adjustment_to_issue(a) for a in adjustments)
     if effective_fixes == "suggest":
         issues.extend(s.to_issue() for s in suggestions)

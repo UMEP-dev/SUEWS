@@ -2481,7 +2481,11 @@ def run_science_check(
 
         from .report_schema import PhaseReport
 
-        issues = [r.to_issue() for r in validation_results]
+        issues = [
+            r.to_issue()
+            for r in validation_results
+            if (r.severity or r.status or "").upper() != "PASS"
+        ]
         phase_report = PhaseReport(
             phase="B",
             issues=issues,
@@ -2612,7 +2616,11 @@ def run_science_check(
 
     from .report_schema import PhaseReport
 
-    issues = [r.to_issue() for r in validation_results]
+    issues = [
+        r.to_issue()
+        for r in validation_results
+        if (r.severity or r.status or "").upper() != "PASS"
+    ]
     issues.extend(_adjustment_to_issue(a) for a in adjustments)
     if science_fixes == "suggest":
         issues.extend(s.to_issue() for s in suggestions)

@@ -440,10 +440,17 @@ def test_every_gating_switch_invalid_holds_back_dependent_rules(
         assert ("scheme.experimental", "ERROR") not in found, found
     assert not [r for r in report.rule_evaluations if r["status"] == "incomplete"]
 
+    # Select the rule-runner's invalid-field report (excluding Phase C model-check
+    # findings, whose category is now also resolved to VALIDATOR from the catalogue
+    # under gh#2875; cross-phase alias dedup for laimethod/snow_use stays in gh#2876).
     invalid_issues = [
         i
         for i in issues
-        if (i.rule_id == "invalid_field_value" and i.category == "VALIDATOR")
+        if (
+            i.phase != "C"
+            and i.rule_id == "invalid_field_value"
+            and i.category == "VALIDATOR"
+        )
         or (i.rule_id == "irrigation_weekday_flags" and i.code == "value.not_allowed")
     ]
     assert len(invalid_issues) == 1, [(i.phase, i.yaml_path) for i in invalid_issues]

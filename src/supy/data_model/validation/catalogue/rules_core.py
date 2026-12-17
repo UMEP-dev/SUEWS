@@ -2616,7 +2616,9 @@ class RulesRegistry:
                         status="incomplete",
                         verdict="incomplete",
                         blocks=True,
-                        issue_count=len(rule_outputs) + 1,
+                        issue_count=(
+                            sum(1 for r in rule_outputs if r.status != "PASS") + 1
+                        ),
                         error=f"{type(exc).__name__}: {exc}",
                     )
                 )

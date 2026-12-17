@@ -62,12 +62,13 @@ VALID_PHASES = frozenset({"A", "B", "C"})
 
 
 def is_invalid_field_finding(finding: Any) -> bool:
-    """Whether *finding* is the rules' one report of a field whose value is invalid.
+    """Whether *finding* is an ``invalid_field_value`` report with catalogue category ``VALIDATOR``.
 
-    Such a finding is reported once per field by the rule runner
-    (``invalid_field_result``), however many rules read the field; its
-    ``code`` names the problem with the value. Works on an ``Issue`` and on a
-    ``ValidationResult``.
+    Matches both the rule runner's ``invalid_field_result`` and Phase C
+    model-check ``Issue`` instances whose ``rule_id`` is ``invalid_field_value``
+    (now that ``Issue.category`` is resolved from the rule catalogue, gh#2875).
+    Works on an ``Issue`` and on a ``ValidationResult``; callers that need to
+    separate the rule runner from Phase C inspect ``phase``.
     """
     return (
         getattr(finding, "rule_id", None) == "invalid_field_value"
@@ -169,6 +170,26 @@ def _site_places(raw: str) -> list[str]:
     ]
 
 
+def catalogue_category(rule_id: str | None) -> str | None:
+    """Return the declared rule-catalogue category for *rule_id*, or ``None`` if absent."""
+    if not isinstance(rule_id, str):
+        return None
+    rid = rule_id.strip()
+    if not rid:
+        return None
+    from ..catalogue import (  # ruff: ignore[import-outside-top-level]
+        STATIC_RULE_CATALOGUE,
+        RulesRegistry,
+    )
+
+    meta = RulesRegistry.rule_metadata.get(rid) or STATIC_RULE_CATALOGUE.get(rid)
+    if meta is not None:
+        return meta.category
+    if rid in RulesRegistry.rules:
+        return RulesRegistry.get_metadata(rid).category
+    return None
+
+
 @dataclass
 class Issue:
     """One discrete validator finding.
@@ -254,9 +275,14 @@ class Issue:
         )
         if isinstance(self.rule_id, str) and self.rule_id.strip():
             self.rule_id = self.rule_id.strip()
+        resolved_category = catalogue_category(self.rule_id)
+        if resolved_category is not None:
+            self.category = resolved_category
 
     def to_finding_dict(self) -> dict:
         """Return the phase-free unified finding representation (gh#2681, gh#2624)."""
+        resolved_category = catalogue_category(self.rule_id)
+        category = resolved_category if resolved_category is not None else self.category
         return {
             "code": self.code,
             "rule_id": self.rule_id,
@@ -265,7 +291,7 @@ class Issue:
             "yaml_path": self.yaml_path,
             "site_gridid": self.site_gridid,
             "site_index": self.site_index,
-            "category": self.category,
+            "category": category,
             "suggested_value": self.suggested_value,
             "applied_fix": self.applied_fix,
             "verdict": self.verdict,
@@ -365,7 +391,7 @@ class PhaseReport:
         return [
             issue
             for issue in self.issues
-            if issue.severity != SEVERITY_ERROR
+            if issue.severity not in {SEVERITY_ERROR, SEVERITY_PASS}
             and (
                 issue.verdict in {"needs_input", "incomplete"}
                 or issue.code == RULE_FAILED
@@ -415,7 +441,9 @@ class PhaseReport:
     def to_dict(self) -> dict:
         return {
             "status": self.status,
-            "issues": [i.to_dict() for i in self.issues],
+            "issues": [
+                i.to_dict() for i in self.issues if i.severity != SEVERITY_PASS
+            ],
             "yaml_in": self.yaml_in,
             "yaml_out": self.yaml_out,
             "text_report_path": self.text_report_path,
@@ -548,8 +576,13 @@ class ValidationReport:
 
     @property
     def issues(self) -> List[Issue]:
-        """Flat list of every issue emitted across all executed phases."""
-        return [issue for phase in self.phases for issue in phase.issues]
+        """Flat list of every non-PASS issue emitted across all executed phases."""
+        return [
+            issue
+            for phase in self.phases
+            for issue in phase.issues
+            if issue.severity != SEVERITY_PASS
+        ]
 
     @property
     def errors(self) -> List[Issue]:
@@ -610,7 +643,7 @@ class ValidationReport:
 
     @property
     def findings(self) -> list[dict[str, Any]]:
-        """Phase-free unified findings list across all executed checks (gh#2681)."""
+        """Phase-free unified findings list across all executed checks (gh#2681, gh#2875)."""
         return [issue.to_finding_dict() for issue in self.issues]
 
     def to_dict(self) -> dict:

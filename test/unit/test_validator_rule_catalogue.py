@@ -179,10 +179,6 @@ def _rule_issues(report: ValidationReport, rule_id: str) -> list[Any]:
     return [i for i in report.issues if i.rule_id == rule_id]
 
 
-def _non_pass_rule_issues(report: ValidationReport, rule_id: str) -> list[Any]:
-    return [i for i in _rule_issues(report, rule_id) if i.severity != "PASS"]
-
-
 def _matches(issue: Any, severity: str, code: str) -> bool:
     return issue.severity == severity and issue.code == code
 
@@ -2543,8 +2539,7 @@ def _assert_rule_reporting_contract(
 ) -> None:
     """Assert the shared reporting contract on a catalogue rule's report."""
     blocking = severity == "ERROR"
-    non_pass = _non_pass_rule_issues(report, rule_id)
-    hits = [i for i in non_pass if _matches(i, severity, code)]
+    hits = [i for i in _rule_issues(report, rule_id) if _matches(i, severity, code)]
     assert hits, (
         rule_id,
         [(i.rule_id, i.severity, i.code, i.yaml_path) for i in report.issues],
@@ -2563,23 +2558,32 @@ def _assert_rule_reporting_contract(
         (i.rule_id, i.severity, i.message)
         for i in report.issues
         if i.yaml_path is None
-        and i.severity != "PASS"
         and i.rule_id not in _PATHLESS_RULES
     ]
     assert pathless == [], (rule_id, pathless)
     catalogue = RulesRegistry.catalogue()
     for issue in report.issues:
+        assert issue.severity != "PASS", (rule_id, issue.rule_id, issue.code)
         assert issue.rule_id in catalogue, (rule_id, issue.rule_id, issue.code)
-        if issue.severity == "PASS":
-            assert issue.code == CHECK_PASSED, (rule_id, issue.rule_id, issue.code)
-        else:
-            allowed = catalogue[issue.rule_id].effective_codes
-            assert issue.code in allowed, (
-                rule_id,
-                issue.rule_id,
-                issue.code,
-                sorted(allowed),
-            )
+        assert issue.category == catalogue[issue.rule_id].category, (
+            rule_id,
+            issue.rule_id,
+            issue.category,
+            catalogue[issue.rule_id].category,
+        )
+        allowed = catalogue[issue.rule_id].effective_codes
+        assert issue.code in allowed, (
+            rule_id,
+            issue.rule_id,
+            issue.code,
+            sorted(allowed),
+        )
+    for finding in report.findings:
+        assert finding["severity"] != "PASS", (rule_id, finding)
+        assert finding["category"] == catalogue[finding["rule_id"]].category, (
+            rule_id,
+            finding,
+        )
     assert report.verdict == verdict, (rule_id, report.verdict, report.errors)
     if blocking:
         assert any(e.rule_id == rule_id for e in report.errors)
@@ -2621,7 +2625,11 @@ def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
 
     # 2. Case where the rule applies and does not report
     quiet_report = spec.applies_quiet(tmp_path / "quiet", monkeypatch)
-    quiet_findings = _non_pass_rule_issues(quiet_report, rule_id)
+    assert all(f["severity"] != "PASS" for f in quiet_report.findings), (
+        rule_id,
+        [f for f in quiet_report.findings if f["severity"] == "PASS"],
+    )
+    quiet_findings = _rule_issues(quiet_report, rule_id)
     assert quiet_findings == [], (
         rule_id,
         [(i.severity, i.code, i.yaml_path, i.message) for i in quiet_findings],
@@ -2683,12 +2691,10 @@ def test_every_diagnostic_rule_reports_and_stays_absent_on_clean_route(
     ]
     assert hits, (rule_id, obs.findings)
     for finding in obs.findings:
+        assert finding.severity != "PASS", (rule_id, finding)
         assert finding.rule_id in catalogue, (rule_id, finding)
-        if finding.severity == "PASS":
-            assert finding.code == CHECK_PASSED, (rule_id, finding)
-        else:
-            allowed = catalogue[finding.rule_id].effective_codes
-            assert finding.code in allowed, (rule_id, finding, sorted(allowed))
+        allowed = catalogue[finding.rule_id].effective_codes
+        assert finding.code in allowed, (rule_id, finding, sorted(allowed))
     assert spec.code in meta.effective_codes, (rule_id, spec.code, sorted(meta.effective_codes))
 
     if spec.yaml_path is not None:
@@ -2709,6 +2715,10 @@ def test_every_diagnostic_rule_reports_and_stays_absent_on_clean_route(
 
     with monkeypatch.context() as mp:
         clean_obs = spec.clean(tmp_path / "clean", mp)
+    assert all(f.severity != "PASS" for f in clean_obs.findings), (
+        rule_id,
+        [f for f in clean_obs.findings if f.severity == "PASS"],
+    )
     clean_hits = [f for f in clean_obs.findings if f.rule_id == rule_id]
     assert clean_hits == [], (rule_id, clean_hits)
 
@@ -2973,10 +2983,14 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
                 snapshot_findings += 1
                 rid, code, sev = obj["rule_id"], obj["code"], obj["severity"]
                 assert rid in catalogue, (loc, rid, code)
-                if sev == "PASS":
-                    assert code == CHECK_PASSED, (loc, rid, code)
-                else:
-                    assert code in catalogue[rid].effective_codes, (loc, rid, code)
+                assert sev != "PASS", (loc, rid, code)
+                assert code in catalogue[rid].effective_codes, (loc, rid, code)
+                assert obj.get("category") == catalogue[rid].category, (
+                    loc,
+                    rid,
+                    obj.get("category"),
+                    catalogue[rid].category,
+                )
             for key, val in obj.items():
                 _walk_snapshot(val, f"{loc}.{key}" if loc else str(key))
         elif isinstance(obj, list):

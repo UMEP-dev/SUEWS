@@ -56,19 +56,23 @@ CONTAINS
    SUBROUTINE RadMethod( &
       NetRadiationMethod, & !input
       SnowUse, & !input
-      NetRadiationMethod_use, AlbedoChoice, ldown_source) !output
+      NetRadiationMethod_use, AlbedoChoice, ldown_source, use_narp_kup_lup) !output
       IMPLICIT NONE
       INTEGER, INTENT(in) :: NetRadiationMethod ! config net radiation option
       INTEGER, INTENT(in) :: SnowUse ! config flag for whether snow is used
       INTEGER, INTENT(out) :: NetRadiationMethod_use ! processed NetRadiationMethod to be used for radiation calculations
       INTEGER, INTENT(out) :: AlbedoChoice
       INTEGER, INTENT(out) :: ldown_source ! incoming longwave source, one of LDOWN_* [-]
+      LOGICAL, INTENT(out) :: use_narp_kup_lup ! flag determining whether kup and lup to be computed via NARP 
 
       ! Every output is defined before any branch, so an unusable code
       ! (negative, or 1000) cannot return an undefined value.
       NetRadiationMethod_use = -999
       AlbedoChoice = 0
       ldown_source = LDOWN_NONE
+
+      ! set use_narp to false initially
+      use_narp_kup_lup = 0
 
       IF (NetRadiationMethod == 0) THEN !Observed Q* is read from forcing file
          NetRadiationMethod_use = 0
@@ -78,12 +82,28 @@ CONTAINS
             ! NARP models ldown from air temperature and RH for the snow
             ! partition, even when ldown is observed (gh#2865).
             ldown_source = LDOWN_AIR
+
+            ! kup and lup should be computed via NARP
+            use_narp_kup_lup = 0
          END IF
 
       ELSEIF (NetRadiationMethod > 0) THEN !Q* is modelled
+         
          AlbedoChoice = -9
+
+         ! for now always use NARP for kup/lup when snow is enabled,
+         ! to maintain existing model behaviour
+
+         IF (SnowUse == SNOW_ENABLED) THEN
+            ! kup and lup should be computed via NARP
+            use_narp_kup_lup = 1
+
          IF (NetRadiationMethod < 100) THEN
             AlbedoChoice = 0
+
+            ! kup and lup should be computed via NARP
+            use_narp_kup_lup = 1
+
             ! after the introduction of iteration-based tsurf, TS 20 Sep 2019
             ldown_source = ldown_source_from_digit(MOD(NetRadiationMethod, 10))
             NetRadiationMethod_use = NetRadiationMethod
@@ -95,6 +115,9 @@ CONTAINS
             IF (NetRadiationMethod == 200) ldown_source = LDOWN_CLOUD
             IF (NetRadiationMethod == 300) ldown_source = LDOWN_AIR
             NetRadiationMethod_use = NetRadiationMethod/100
+
+            ! kup and lup should be computed via NARP
+            use_narp_kup_lup = 1
 
          ELSEIF (NetRadiationMethod > 1000) THEN
             ! SPARTACUS options

@@ -102,8 +102,8 @@ CONTAINS
             ldown_source = ldown_source_from_digit(MOD(NetRadiationMethod, 10))
             NetRadiationMethod_use = NetRadiationMethod
             !If bad NetRadiationMethod value
-            IF (MOD(NetRadiationMethod, 10) > 3 .OR. AlbedoChoice == -9 .OR. & 
-                                                      ldown_source = LDOWN_NONE) THEN
+            IF (MOD(NetRadiationMethod, 10) > 3 .OR. AlbedoChoice == -9 .OR. &
+                ldown_source == LDOWN_NONE) THEN
 #ifdef wrf
                WRITE (*, *) 'NetRadiationMethod=', NetRadiationMethod_use
                WRITE (*, *) 'Value not usable'

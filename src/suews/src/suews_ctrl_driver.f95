@@ -2217,8 +2217,8 @@ CONTAINS
                   CASE DEFAULT
                      ! LDOWN_NONE: codes that name no ldown source (e.g. 110);
                      ! these should error because an ldowns ource should be provided. 
-                     CALL set_supy_error(122, 'SUEWS_cal_Qn: NetRadiationMethod did not &
-                                          specify a ldown_source value')
+                     CALL set_supy_error(122, 'SUEWS_cal_Qn: NetRadiationMethod did not ' &
+                                         //'specify a ldown_source value')
                      ldown = -999.0D0
                      fcld = -999.0D0
                      RETURN

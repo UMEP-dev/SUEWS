@@ -217,3 +217,26 @@ def test_tool_declaration_overrides_copied_metadata(source_tree, tmp_path):
     cli = _cli(source_tree, tmp_path)
     assert cli.returncode == 0, cli.stdout
     assert "generated (Sphinx tools): 2" in cli.stdout
+
+
+def test_tocdepth_metadata_is_preserved_as_int_and_hidden(source_tree, tmp_path):
+    """Top-of-file :tocdepth: survives rst_prolog as an int and stays out of HTML."""
+    pytest.importorskip("sphinx", reason="Sphinx integration requires the docs extra")
+    (source_tree / "page.rst").write_text(
+        ":doc-source: hand-written\n:tocdepth: 2\n\n"
+        "Page\n====\n\nSection\n-------\n\nSub\n~~~\n",
+        encoding="utf-8",
+    )
+    (source_tree / "index.rst").write_text(
+        ":doc-source: hand-written\n\nTitle\n=====\n\n.. toctree::\n\n   page\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "html"
+    result = _sphinx(source_tree, output)
+    assert result.returncode == 0, result.stdout + result.stderr
+    with (output / ".doctrees/environment.pickle").open("rb") as stream:
+        environment = pickle.load(stream)
+    assert environment.metadata["page"]["tocdepth"] == 2
+    assert isinstance(environment.metadata["page"]["tocdepth"], int)
+    html = (output / "page.html").read_text(encoding="utf-8")
+    assert "tocdepth" not in html.lower()

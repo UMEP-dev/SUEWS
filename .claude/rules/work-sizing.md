@@ -1,9 +1,21 @@
+---
+paths:
+  - .agents/skills/**/*
+  - .claude/agents/**/*
+  - .claude/rules/**/*
+  - .github/ISSUE_TEMPLATE/**/*
+  - .github/PULL_REQUEST_TEMPLATE.md
+  - dev-ref/**/*.md
+---
+
 # Right-Sizing Issues and Pull Requests
 
 Criteria for scoping a GitHub issue or pull request to a single, reviewable,
 revertible unit of work. Used by the issue and PR skills (`triage-issue`,
 `fix-issue`, `audit-pr`, `split-pr`) and applicable to any session that opens an
-issue or PR.
+issue or PR. It loads automatically only when a matching skill, rule, template or
+`dev-ref/` file is read; a session that opens an issue or PR without a skill reads
+it directly. [decision: software maintainer, 2026-12-17]
 
 This is guidance, not a mechanical gate. The goal is work that one person can
 understand, review, and revert in isolation. Prefer small and coherent over large

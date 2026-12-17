@@ -79,6 +79,7 @@ from .engine_contract import (
 from .readiness import (
     engine_contract_alongside_errors_with_records,
     evaluate_runtime_readiness_for_config,
+    missing_run_ready_records,
 )
 from .catalogue import (
     _DEFAULT_RUN_VALIDATION,
@@ -2663,6 +2664,25 @@ class ValidationEngine:
         if load_error is not None:
             if _early_stop_out is not None:
                 _early_stop_out.append(True)
+            missing_rt = missing_run_ready_records(
+                [load_error], forcing=forcing_norm, parse_failed=True
+            )
+            if missing_rt:
+                existing_evals = load_error.extra.get("rule_evaluations", [])
+                load_error = replace(
+                    load_error,
+                    extra={
+                        **load_error.extra,
+                        "rule_evaluations": [
+                            *(
+                                list(existing_evals)
+                                if isinstance(existing_evals, list)
+                                else []
+                            ),
+                            *missing_rt,
+                        ],
+                    },
+                )
             return (
                 ValidationReport(
                     phases=[load_error],
@@ -2718,6 +2738,9 @@ class ValidationEngine:
                 issues=early_issues,
                 yaml_in=str(source_path) if source_path else None,
                 extra={"rule_evaluations": [policy_record.to_dict()]},
+            )
+            early_phase.extra["rule_evaluations"].extend(
+                missing_run_ready_records([early_phase], forcing=forcing_norm)
             )
             populate_blocked_rules([early_phase])
             return (
@@ -2875,6 +2898,14 @@ class ValidationEngine:
                 phases[-1].extra["rule_evaluations"] = [
                     *(list(existing_evals) if isinstance(existing_evals, list) else []),
                     *(rec.to_dict() for rec in rt_records),
+                ]
+        elif phases:
+            missing_rt = missing_run_ready_records(phases, forcing=forcing_norm)
+            if missing_rt:
+                existing_evals = phases[-1].extra.get("rule_evaluations", [])
+                phases[-1].extra["rule_evaluations"] = [
+                    *(list(existing_evals) if isinstance(existing_evals, list) else []),
+                    *missing_rt,
                 ]
         if phases:
             _append_engine_contract(

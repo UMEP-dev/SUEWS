@@ -34,6 +34,8 @@ from pydantic import BaseModel
 
 from .catalogue.rules_core import (
     ConfigVerdict,
+    EvaluationReason,
+    EvaluationStatus,
     RuleEvaluationRecord,
     compute_rule_verdict,
 )
@@ -682,6 +684,56 @@ def _phase_a_forcing_deferred(phases: Sequence[PhaseReport]) -> bool:
     return False
 
 
+def _phase_a_forcing_parse_failed(phases: Sequence[PhaseReport]) -> bool:
+    """Return True when Phase A recorded ``forcing_data`` as blocked by parse failure."""
+    for phase_rep in phases:
+        if phase_rep.phase != "A":
+            continue
+        for rec in phase_rep.rule_evaluations:
+            if (
+                rec.get("rule_id") == "forcing_data"
+                and rec.get("status") == "blocked"
+                and rec.get("reason") == "parse_failed"
+            ):
+                return True
+    return False
+
+
+def missing_run_ready_records(
+    phases: Sequence[PhaseReport],
+    *,
+    forcing: str,
+    parse_failed: bool = False,
+) -> list[dict[str, Any]]:
+    """Return serialised records for any ``RUN_READY_RULE_IDS`` absent from *phases*.
+
+    Used on load/parse-failure, early policy-stop, and error-gated paths where
+    :func:`evaluate_runtime_readiness_for_config` does not run.
+    """
+    present = {
+        rec.get("rule_id")
+        for phase_rep in phases
+        for rec in phase_rep.rule_evaluations
+        if isinstance(rec, Mapping)
+    }
+    missing = [rid for rid in RUN_READY_RULE_IDS if rid not in present]
+    if not missing:
+        return []
+    if parse_failed or _phase_a_forcing_parse_failed(phases):
+        status: EvaluationStatus = "blocked"
+        reason: EvaluationReason = "parse_failed"
+    elif forcing != "on":
+        status = "not_applicable"
+        reason = "disabled"
+    else:
+        status = "blocked"
+        reason = "upstream_failed"
+    return [
+        RuleEvaluationRecord(rule_id=rid, status=status, reason=reason).to_dict()
+        for rid in missing
+    ]
+
+
 def _plain_error_code(exc: BaseException) -> str:
     """Name the problem of an engine-contract refusal that carries no finding.
 
@@ -980,12 +1032,18 @@ def evaluate_runtime_readiness_for_config(
         and source_path is not None
         and _phase_a_forcing_completed_clean(phases)
     ):
-        if forcing != "on":
-            gate_status, gate_reason = "not_applicable", "disabled"
+        if _phase_a_forcing_parse_failed(phases):
+            gate_status: EvaluationStatus = "blocked"
+            gate_reason: EvaluationReason = "parse_failed"
+        elif forcing != "on":
+            gate_status = "not_applicable"
+            gate_reason = "disabled"
         elif source_path is None or _phase_a_forcing_deferred(phases):
-            gate_status, gate_reason = "blocked", "deferred_input"
+            gate_status = "blocked"
+            gate_reason = "deferred_input"
         else:
-            gate_status, gate_reason = "blocked", "upstream_failed"
+            gate_status = "blocked"
+            gate_reason = "upstream_failed"
         restart_record = RuleEvaluationRecord(
             rule_id="restart_readiness", status=gate_status, reason=gate_reason
         )
@@ -1033,7 +1091,7 @@ def evaluate_runtime_readiness_for_config(
     issues.extend(backend_issues)
     records = [period_record]
     if period_record.rule_id == "forcing_data":
-        _drop_phase_a_forcing_record(phases)
+        _drop_rule_evaluation_records(phases, ("forcing_data",))
         records.append(
             RuleEvaluationRecord(
                 rule_id="run_period", status="blocked", reason="upstream_failed"
@@ -1279,15 +1337,21 @@ def _check_sim_restart(
     return restart_issues, rec
 
 
-def _drop_phase_a_forcing_record(phases: Sequence[PhaseReport]) -> None:
-    """Let the effective forcing result supersede the raw file check."""
+def _drop_rule_evaluation_records(
+    phases: Sequence[PhaseReport],
+    rule_ids: Iterable[str],
+) -> None:
+    """Drop prior evaluation records for *rule_ids* across *phases*."""
+    drop = frozenset(rule_ids)
+    if not drop:
+        return
     for phase_rep in phases:
-        if phase_rep.phase != "A":
-            continue
         evals = phase_rep.extra.get("rule_evaluations", [])
         if isinstance(evals, list):
             phase_rep.extra["rule_evaluations"] = [
-                rec for rec in evals if rec.get("rule_id") != "forcing_data"
+                rec
+                for rec in evals
+                if not (isinstance(rec, Mapping) and rec.get("rule_id") in drop)
             ]
 
 
@@ -1303,8 +1367,7 @@ def _merge_runtime_phase_records(
         populate_blocked_rules,
     )
 
-    if any(rec.rule_id == "forcing_data" for rec in runtime_records):
-        _drop_phase_a_forcing_record(phases)
+    _drop_rule_evaluation_records(phases, (rec.rule_id for rec in runtime_records))
 
     deduped_runtime = filter_duplicate_runtime_issues(phases, runtime_issues)
     target_phase = next((p for p in phases if p.phase == "C"), None)
@@ -1467,14 +1530,23 @@ def assess_simulation_readiness(
         runtime_issues.extend(issues)
         runtime_records.append(rec)
 
-        # On a cadence failure the config-only pass already marks the period
-        # skipped. Do not replace the failure with a check on unsliced data.
+        # On a cadence failure, record run_period as blocked by the upstream
+        # forcing mismatch (superseding the inner forcing="off" record) and do
+        # not replace the failure with a check on unsliced data.
         if rec.rule_id != "forcing_data":
             issues, rec = _check_sim_forcing(
                 config_obj, df_slice if df_slice is not None else df_forcing
             )
             runtime_issues.extend(issues)
             runtime_records.append(rec)
+        else:
+            runtime_records.append(
+                RuleEvaluationRecord(
+                    rule_id="run_period",
+                    status="blocked",
+                    reason="upstream_failed",
+                )
+            )
 
         issues, rec = _check_sim_restart(
             sim,

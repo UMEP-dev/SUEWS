@@ -949,6 +949,7 @@ def _run_pipeline_staged(
     from .report_schema import merge_phase_findings
     from ..readiness import (
         evaluate_runtime_readiness_for_config,
+        missing_run_ready_records,
     )
     from .renderers import render_text_report
     from .report_schema import JSON_REPORT_WRITER, SEVERITY_ERROR, ValidationReport
@@ -1181,48 +1182,58 @@ def _run_pipeline_staged(
             yaml_in=user_yaml_file,
         )
 
-    if (
-        pipeline == "ABC"
-        and reports
-        and not conversion_failed
-        and (not any(report.has_errors for report in reports) or checkpoint is not None)
-    ):
-        # Evaluate the actual staged configuration (including Phase A/B
-        # repairs) for configuration-only engine invariants and (when
-        # forcing == "on" or checkpoint is provided) runtime readiness, while
-        # keeping source_path=user_path so relative forcing paths still resolve
-        # against the user's original directory.
-        raw_for_readiness = conversion.checked_document if has_clash_errors else None
-        staged_cfg_candidate = (
-            source_yaml
-            if source_yaml and Path(source_yaml).is_file()
-            else (current_input if Path(current_input).is_file() else None)
-        )
-        if raw_for_readiness is None and staged_cfg_candidate is not None:
-            try:
-                raw_for_readiness = safe_load_yaml(
-                    Path(staged_cfg_candidate).read_text(encoding="utf-8")
-                )
-            except Exception:
-                raw_for_readiness = None
-        if raw_for_readiness is None:
-            raw_for_readiness = conversion.checked_document
-        rt_issues, rt_records = evaluate_runtime_readiness_for_config(
-            raw_for_readiness,
-            source_path=user_path,
-            forcing=forcing,
-            phases=reports,
-            checkpoint=checkpoint,
-            _entry_prepared=True,
-        )
-        if rt_issues:
-            reports[-1].issues.extend(rt_issues)
-        if rt_records:
-            existing_tail = reports[-1].extra.get("rule_evaluations", [])
-            reports[-1].extra["rule_evaluations"] = [
-                *(list(existing_tail) if isinstance(existing_tail, list) else []),
-                *(rec.to_dict() for rec in rt_records),
-            ]
+    if pipeline == "ABC" and reports:
+        if not conversion_failed and (
+            not any(report.has_errors for report in reports) or checkpoint is not None
+        ):
+            # Evaluate the actual staged configuration (including Phase A/B
+            # repairs) for configuration-only engine invariants and (when
+            # forcing == "on" or checkpoint is provided) runtime readiness, while
+            # keeping source_path=user_path so relative forcing paths still resolve
+            # against the user's original directory.
+            raw_for_readiness = conversion.checked_document if has_clash_errors else None
+            staged_cfg_candidate = (
+                source_yaml
+                if source_yaml and Path(source_yaml).is_file()
+                else (current_input if Path(current_input).is_file() else None)
+            )
+            if raw_for_readiness is None and staged_cfg_candidate is not None:
+                try:
+                    raw_for_readiness = safe_load_yaml(
+                        Path(staged_cfg_candidate).read_text(encoding="utf-8")
+                    )
+                except Exception:
+                    raw_for_readiness = None
+            if raw_for_readiness is None:
+                raw_for_readiness = conversion.checked_document
+            rt_issues, rt_records = evaluate_runtime_readiness_for_config(
+                raw_for_readiness,
+                source_path=user_path,
+                forcing=forcing,
+                phases=reports,
+                checkpoint=checkpoint,
+                _entry_prepared=True,
+            )
+            if rt_issues:
+                reports[-1].issues.extend(rt_issues)
+            if rt_records:
+                existing_tail = reports[-1].extra.get("rule_evaluations", [])
+                reports[-1].extra["rule_evaluations"] = [
+                    *(list(existing_tail) if isinstance(existing_tail, list) else []),
+                    *(rec.to_dict() for rec in rt_records),
+                ]
+        else:
+            missing_rt = missing_run_ready_records(
+                reports,
+                forcing=forcing,
+                parse_failed=conversion_failed,
+            )
+            if missing_rt:
+                existing_tail = reports[-1].extra.get("rule_evaluations", [])
+                reports[-1].extra["rule_evaluations"] = [
+                    *(list(existing_tail) if isinstance(existing_tail, list) else []),
+                    *missing_rt,
+                ]
 
     populate_blocked_rules(reports)
     failed = any(report.has_errors for report in reports)

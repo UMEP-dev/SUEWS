@@ -161,16 +161,6 @@ def _disable_stebbs(data: dict[str, Any]) -> None:
 
 def _evaluation(report: ValidationReport, rule_id: str) -> dict[str, Any] | None:
     records = [r for r in report.rule_evaluations if r["rule_id"] == rule_id]
-    # ``SUEWSSimulation.check_readiness()`` runs an inner ``forcing="off"``
-    # config pass (recording runtime rules as ``skipped``) before appending
-    # the live simulation readiness record for the same ``rule_id``.
-    if (
-        len(records) == 2
-        and records[0]["status"] == "not_applicable"
-        and records[0]["issue_count"] == 0
-        and not records[0].get("blocked_by")
-    ):
-        return records[1]
     assert len(records) <= 1, f"{rule_id} evaluated more than once: {records}"
     return records[0] if records else None
 

@@ -478,3 +478,217 @@ def test_invalid_start_time_and_staged_apply_suppression(tmp_path: Path) -> None
     assert staged_rec["status"] == "blocked"
     assert staged_rec["reason"] == "upstream_failed"
     assert staged_rec == _records_by_id(mem)["land_cover_fraction_fix"]
+
+
+def _unique_run_ready(report_or_phases: Any) -> dict[str, dict[str, Any]]:
+    from supy.data_model.validation.readiness import RUN_READY_RULE_IDS
+
+    evals = (
+        report_or_phases.rule_evaluations
+        if hasattr(report_or_phases, "rule_evaluations")
+        else [
+            rec
+            for phase in report_or_phases
+            for rec in phase.rule_evaluations
+        ]
+    )
+    by_id: dict[str, dict[str, Any]] = {}
+    for rid in RUN_READY_RULE_IDS:
+        matches = [
+            rec for rec in evals if isinstance(rec, dict) and rec.get("rule_id") == rid
+        ]
+        assert len(matches) == 1, f"{rid} count={len(matches)}: {matches}"
+        by_id[rid] = matches[0]
+    return by_id
+
+
+def test_run_ready_records_emitted_on_parse_and_load_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Load, YAML-syntax, and non-mapping failures emit all four run_ready records as parse_failed."""
+    from supy.data_model.validation.engine import PreparedEntry, ValidationEngine
+    from supy.data_model.validation.pipeline.orchestrator import run_pipeline
+
+    missing = tmp_path / "does_not_exist.yml"
+    bad_yaml = tmp_path / "bad.yml"
+    bad_yaml.write_text("model: [unterminated\n", encoding="utf-8")
+    not_mapping = tmp_path / "list.yml"
+    not_mapping.write_text("- 1\n- 2\n", encoding="utf-8")
+
+    for target in (missing, bad_yaml, not_mapping):
+        for forcing in ("off", "on"):
+            rep = validate_config(target, mode="public", forcing=forcing)
+            assert rep.verdict == "cannot_run"
+            rr = _unique_run_ready(rep)
+            for rid, rec in rr.items():
+                assert (rec["status"], rec["reason"]) == ("blocked", "parse_failed"), (
+                    target.name,
+                    forcing,
+                    rid,
+                    rec,
+                )
+
+    # Prepared load_error PhaseReport is not mutated across calls.
+    refusal = PhaseReport(
+        phase="A",
+        issues=[
+            Issue(
+                phase="A",
+                severity=SEVERITY_ERROR,
+                code="document.yaml_syntax",
+                message="bad yaml",
+                rule_id="yaml_parse_error",
+            )
+        ],
+    )
+    entry = PreparedEntry(refusal=refusal)
+    rep1, _ = ValidationEngine()._validate_in_memory(
+        bad_yaml,
+        mode_norm="public",
+        forcing_norm="off",
+        fixes_norm="off",
+        continue_on_error=True,
+        _prepared_entry=entry,
+    )
+    assert refusal.rule_evaluations == []
+    assert len(_unique_run_ready(rep1)) == 4
+
+    # Staged ABC pipeline emits all four parse_failed records on conversion failure
+    # and when Phase A returns _phase_a_failure_report.
+    staged_bad = run_pipeline(str(bad_yaml), mode="public", forcing="off")
+    for rid, rec in _unique_run_ready(staged_bad.phases).items():
+        assert (rec["status"], rec["reason"]) == ("blocked", "parse_failed"), (rid, rec)
+
+    from supy.data_model.validation.pipeline.structure_checks import (
+        _phase_a_failure_report,
+    )
+
+    sample_path = tmp_path / "sample_for_phase_a_fail.yml"
+    sample_path.write_text(yaml.safe_dump(_sample_dict(), sort_keys=False), encoding="utf-8")
+    monkeypatch.setattr(
+        "supy.data_model.validation.pipeline.orchestrator._run_phase_a",
+        lambda user_file, _std, uptodate_file, report_file, **_kw: _phase_a_failure_report(
+            user_file=user_file,
+            uptodate_file=uptodate_file,
+            report_file=report_file,
+            code="document.yaml_syntax",
+            message="simulated parse failure",
+            rule_id="yaml_parse_error",
+        ),
+    )
+    staged_pa_fail = run_pipeline(str(sample_path), mode="public", forcing="off")
+    for rid, rec in _unique_run_ready(staged_pa_fail.phases).items():
+        assert (rec["status"], rec["reason"]) == ("blocked", "parse_failed"), (rid, rec)
+
+
+def test_run_ready_records_emitted_on_early_policy_stop_and_error_gate(
+    tmp_path: Path,
+) -> None:
+    """Early policy stop and checks_failed without checkpoint emit accurate run_ready states."""
+    from supy.data_model.validation.pipeline.orchestrator import run_pipeline
+
+    # Early policy stop (experimental feature under mode="public", continue_on_error=False).
+    exp = _sample_dict()
+    exp["model"]["physics"]["stebbs"]["enabled"] = True
+    exp_path = tmp_path / "exp.yml"
+    exp_path.write_text(yaml.safe_dump(exp, sort_keys=False), encoding="utf-8")
+
+    for forcing, expected in (
+        ("off", ("not_applicable", "disabled")),
+        ("on", ("blocked", "upstream_failed")),
+    ):
+        rep = validate_config(
+            exp_path, mode="public", forcing=forcing, continue_on_error=False
+        )
+        assert rep.verdict == "cannot_run"
+        rr = _unique_run_ready(rep)
+        for rid, rec in rr.items():
+            assert (rec["status"], rec["reason"]) == expected, (forcing, rid, rec)
+
+    # checks_failed without checkpoint: invalid net_radiation scheme.
+    bad = _sample_dict()
+    bad["model"]["physics"]["net_radiation"] = "not_a_real_scheme"
+    bad["model"]["control"]["forcing"]["file"] = str(
+        trv_supy_module / "sample_data" / "Kc_2012_data_60.txt"
+    )
+    bad_path = tmp_path / "bad_netrad.yml"
+    bad_path.write_text(yaml.safe_dump(bad, sort_keys=False), encoding="utf-8")
+
+    for runner in (
+        lambda f: validate_config(bad_path, mode="public", forcing=f),
+        lambda f: run_pipeline(str(bad_path), mode="public", forcing=f).phases,
+    ):
+        rr_off = _unique_run_ready(runner("off"))
+        for rid, rec in rr_off.items():
+            assert (rec["status"], rec["reason"]) == ("not_applicable", "disabled"), rid
+
+        rr_on = _unique_run_ready(runner("on"))
+        assert rr_on["forcing_data"]["status"] in {"completed", "blocked"}
+        for rid in ("run_period", "restart_readiness", "backend_readiness"):
+            assert (rr_on[rid]["status"], rr_on[rid]["reason"]) == (
+                "blocked",
+                "upstream_failed",
+            ), rid
+
+
+def test_assess_simulation_readiness_deduplicates_inner_runtime_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Live simulation readiness emits exactly one record per run_ready rule."""
+    from supy import SUEWSSimulation
+    from supy.data_model.core.config import SUEWSConfig
+    from supy.data_model.validation.readiness import (
+        evaluate_runtime_readiness_for_config,
+    )
+
+    cfg_dict = _sample_dict()
+    cfg_dict["model"]["control"]["forcing"]["file"] = None
+    sim = SUEWSSimulation(SUEWSConfig.from_dict(cfg_dict))
+    assert getattr(sim, "_df_forcing", None) is None
+    rep_no_forcing = sim.check_readiness()
+    rr = _unique_run_ready(rep_no_forcing)
+    for rid in ("run_period", "restart_readiness", "backend_readiness"):
+        assert (rr[rid]["status"], rr[rid]["reason"]) == (
+            "blocked",
+            "deferred_input",
+        ), rid
+
+    # When forcing is loaded, runtime records supersede the inner forcing="off" ones.
+    sim_ready = SUEWSSimulation.from_sample_data()
+    rr_ready = _unique_run_ready(sim_ready.check_readiness())
+    assert all(rec["status"] == "completed" for rec in rr_ready.values())
+
+    # With checkpoint present on a parse-failed Phase A, gate uses blocked/parse_failed
+    # even when forcing="off".
+    phase_a_pf = PhaseReport(
+        phase="A",
+        extra={
+            "rule_evaluations": [
+                RuleEvaluationRecord(
+                    rule_id="forcing_data",
+                    status="blocked",
+                    reason="parse_failed",
+                ).to_dict()
+            ]
+        },
+    )
+    monkeypatch.setattr(
+        "supy.data_model.validation.readiness._check_checkpoint_compatibility",
+        lambda *a, **kw: (
+            [],
+            RuleEvaluationRecord(
+                rule_id="restart_readiness", status="blocked", reason="parse_failed"
+            ),
+        ),
+    )
+    _, rt_records = evaluate_runtime_readiness_for_config(
+        None,
+        source_path=None,
+        forcing="off",
+        phases=[phase_a_pf],
+        checkpoint=object(),
+        _entry_prepared=True,
+    )
+    rt_map = {r.rule_id: r for r in rt_records}
+    for rid in ("run_period", "backend_readiness"):
+        assert (rt_map[rid].status, rt_map[rid].reason) == ("blocked", "parse_failed")

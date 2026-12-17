@@ -127,6 +127,52 @@ CONTAINS
    END SUBROUTINE RadMethod
 
    !==============================================================================
+   SUBROUTINE NARP_cal_ldown( &
+      narp_ldown_method, Temp_C, ea_hPa, RH, fcld_obs, & ! input
+      ldown, fcld) ! output
+      ! Incoming longwave radiation from the NARP parameterisation (Loridan et al. 2011; offerle et al., 2003):
+      ! The Prata (1996) clear-sky emissivity, adjusted for cloud fraction, times
+      ! sigma*T_air**4. Depends on air temperature and humidity only, not on the
+      ! surface, so it is computed once per timestep before NARP.
+      ! Observed incoming longwave needs no parameterisation and is assigned by the caller.
+      USE module_ctrl_const_options, ONLY: NARP_LDOWN_CLOUD, NARP_LDOWN_AIR
+      IMPLICIT NONE
+
+      INTEGER, INTENT(in) :: narp_ldown_method ! NARP_LDOWN_CLOUD or NARP_LDOWN_AIR [-]
+      REAL(KIND(1D0)), INTENT(in) :: Temp_C ! air temperature [degC]
+      REAL(KIND(1D0)), INTENT(in) :: ea_hPa ! vapour pressure [hPa]
+      REAL(KIND(1D0)), INTENT(in) :: RH ! relative humidity [%]
+      REAL(KIND(1D0)), INTENT(in) :: fcld_obs ! observed cloud fraction, used by NARP_LDOWN_CLOUD [-]
+      REAL(KIND(1D0)), INTENT(out) :: ldown ! incoming longwave radiation [W m-2]
+      REAL(KIND(1D0)), INTENT(out) :: fcld ! cloud fraction used for ldown [-]
+
+      REAL(KIND(1D0)) :: Temp_K ! air temperature [K]
+      REAL(KIND(1D0)) :: SIGMATK4 ! black-body emission at air temperature [W m-2]
+      REAL(KIND(1D0)) :: EMIS_A ! atmospheric emissivity [-]
+
+      SELECT CASE (narp_ldown_method)
+      CASE (NARP_LDOWN_CLOUD)
+         fcld = fcld_obs
+      CASE (NARP_LDOWN_AIR)
+         fcld = WC_fraction(RH, Temp_C)
+      CASE DEFAULT
+         CALL set_supy_error(100, 'NARP_cal_ldown: narp_ldown_method value not usable')
+         ldown = -999.0D0
+         fcld = -999.0D0
+         RETURN
+      END SELECT
+
+      ! Same operations, in the same order, as the former in-loop code in NARP
+      ! Compute black body emmission from atmospshere, then emissivity, then resulting ldown
+      Temp_K = Temp_C + C2K
+      SIGMATK4 = SBConst*Temp_K**4
+      EMIS_A = PRATA_EMIS(Temp_K, ea_hPa)
+      EMIS_A = EMIS_CLOUD(EMIS_A, fcld)
+      ldown = EMIS_A*SIGMATK4
+
+   END SUBROUTINE NARP_cal_ldown
+
+   !==============================================================================
    SUBROUTINE NARP( &
       nsurf, sfr_surf, tsfc_surf, SnowFrac, alb, emis, IceFrac, & ! input:
       NARP_EMIS_SNOW, &

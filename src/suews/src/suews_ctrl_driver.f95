@@ -2230,6 +2230,15 @@ CONTAINS
                      fcld = -999.0D0
                      RETURN
                   END SELECT
+                  
+                  ! currently, if neither NARP nor SPARTACUS, nor observed QN to be used, then raise error
+                  ! (a means to get lup and kup must be specified)
+                  IF (.NOT. use_narp .AND. .NOT. use_spartacus) THEN
+                     CALL set_supy_error(123, 'SUEWS_cal_Qn: NetRadiationMethod did not ' &
+                                         //'specify a source for kup and lup')
+                     RETURN
+                  END IF
+
 
                   ! TODO: TS 14 Feb 2022, ESTM development:
                   ! here we use uniform `tsurf_0` for all land covers, which should be distinguished in future developments
@@ -2320,13 +2329,7 @@ CONTAINS
                      ! roof and wall irradiances must come from qn_surf if SPARATCUS not used
                      qn_roof = qn_surf(BldgSurf)
                      qn_wall = qn_surf(BldgSurf)
-                  END IF 
-                  
-                  IF (.NOT. use_narp .AND. .NOT. use_spartacus) THEN
-                     CALL set_supy_error(123, 'SUEWS_cal_Qn: NetRadiationMethod did not ' &
-                                         //'specify a source for kup and lup')
-                     RETURN
-                  END IF
+                  END IF                  
 
                ELSE ! NetRadiationMethod==0
                   ! SnowFrac = snowFrac_obs

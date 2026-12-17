@@ -411,7 +411,10 @@ def _specialist_errors(context, view):
         "sites.*.initial_states",
     ),
     depends_on=("physics_params",),
-    when_description="always",
+    when_description=(
+        "always (per-site surface scanning runs when land_cover is valid "
+        "and model.physics is resolved)"
+    ),
     level="config_runnable",
 )
 def validate_land_cover_consistency(context) -> List[ValidationResult]:
@@ -445,8 +448,11 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
       a larger deviation, or all fractions zero or missing, is an error.
     - A required parameter missing from a surface with ``sfr > 0`` is an
       error.
-    - Parameters under a surface with ``sfr == 0`` are not validated; a
-      warning notes that they are present but unused.
+    - When a surface has ``sfr == 0`` and carries parameters beyond ``sfr``,
+      a non-blocking warning (no ``suggested_value``) notes that
+      active-surface completeness checks skip it while active schemes may
+      still validate or read parameters under it; it never recommends
+      raising ``sfr`` or removing parameters.
     - On an active non-water surface, an initial ``soilstore`` from zero to
       ``soil_store_capacity`` is valid. A supplied value below 10 mm on a
       positive capacity is kept and reported as a dry start (warning). When
@@ -693,9 +699,13 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                     collect_param_names(surf_props)
 
                 if param_list:
-                    message = f"Parameters under sites[{site_idx}].properties.land_cover.{surf_type} are not checked because '{surf_type}' surface fraction is 0."
-                    param_names = ", ".join(map(str, param_list))
-                    suggested_fix = f"Either set {surf_type} surface fraction > 0 to activate validation, or remove unused parameters: {param_names}"
+                    message = (
+                        f"Surface '{surf_type}' at "
+                        f"sites[{site_idx}].properties.land_cover.{surf_type} has "
+                        "surface fraction 0; active-surface completeness checks "
+                        "skip it, though active schemes may still validate or read "
+                        "parameters under it."
+                    )
 
                     results.append(
                         ValidationResult(
@@ -706,7 +716,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                             site_index=site_idx,
                             site_gridid=site_gridid,
                             message=message,
-                            suggested_value=suggested_fix,
+                            suggested_value=None,
                         )
                     )
 

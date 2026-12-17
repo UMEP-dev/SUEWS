@@ -363,20 +363,14 @@ def _observed_water_use_without_internal_use(data: dict[str, Any]) -> None:
 
 
 def _all_surfaces_active_clean_land_cover(data: dict[str, Any]) -> None:
-    """Give every land-cover surface a positive fraction summing to 1.0 with valid soilstore."""
+    """Apply the gh#2883 pass example 1: all seven surfaces active, summing to 1.0."""
     land_cover = _props(data)["land_cover"]
     initial_states = _states(data)
-    transferred = 0.0
-    for surf in ("bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
-        props = land_cover[surf]
-        if float(props["sfr"]["value"]) <= 0.0:
-            props["sfr"]["value"] = 0.01
-            transferred += 0.01
-            if surf != "water" and surf in initial_states:
-                initial_states[surf]["soilstore"] = {"value": 50.0}
-    land_cover["paved"]["sfr"]["value"] = round(
-        float(land_cover["paved"]["sfr"]["value"]) - transferred, 6
-    )
+    land_cover["evetr"]["sfr"]["value"] = 0.01
+    land_cover["bsoil"]["sfr"]["value"] = 0.01
+    land_cover["paved"]["sfr"]["value"] = 0.41
+    initial_states["evetr"]["soilstore"]["value"] = 50.0
+    initial_states["bsoil"]["soilstore"]["value"] = 50.0
 
 
 def _geometry_consistent_faibldg(data: dict[str, Any]) -> None:
@@ -801,13 +795,21 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         ),
     ),
     "land_cover": RuleCaseSpec(
-        reports=_run_in_memory(_bump_paved_sfr(0.2)),
-        severity="ERROR",
-        code="land_cover.fraction_sum",
-        verdict="cannot_run",
-        yaml_path="sites[0].properties.land_cover.paved.sfr",
+        # Built from the gh#2883 specification examples (fail example 1 / pass
+        # example 1) with explicit public/off/suggest settings; verdict
+        # ``config_runnable`` is recorded as observed on the packaged sample.
+        reports=_run_in_memory(
+            kwargs={"mode": "public", "forcing": "off", "science_fixes": "suggest"},
+            cacheable=True,
+        ),
+        severity="WARNING",
+        code="land_cover.surface_inactive",
+        verdict="config_runnable",
+        yaml_path="sites[0].properties.land_cover.evetr",
         applies_quiet=_run_in_memory(
-            _all_surfaces_active_clean_land_cover, cacheable=True
+            _all_surfaces_active_clean_land_cover,
+            kwargs={"mode": "public", "forcing": "off", "science_fixes": "suggest"},
+            cacheable=True,
         ),
     ),
     "geographic": RuleCaseSpec(
@@ -1603,29 +1605,25 @@ _PATHLESS_RULES = frozenset({
 })
 
 
-@pytest.mark.parametrize("rule_id", sorted(RulesRegistry.catalogue()))
-def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
+def _assert_rule_reporting_contract(
+    report: ValidationReport,
     rule_id: str,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    *,
+    severity: str,
+    code: str,
+    verdict: str,
+    yaml_path: str | None = None,
 ) -> None:
-    """Every catalogue rule reports when triggered, stays quiet when applicable, and skips when not applicable."""
-    catalogue = RulesRegistry.catalogue()
-    assert rule_id in RULE_CASES, f"Missing RULE_CASES entry for {rule_id!r}"
-    meta = catalogue[rule_id]
-    spec = RULE_CASES[rule_id]
-    blocking = spec.severity == "ERROR"
-
-    # 1. Case where the rule reports
-    report = spec.reports(tmp_path / "reports", monkeypatch)
+    """Assert the shared reporting contract on a catalogue rule's report."""
+    blocking = severity == "ERROR"
     non_pass = _non_pass_rule_issues(report, rule_id)
-    hits = [i for i in non_pass if _matches(i, spec.severity, spec.code)]
+    hits = [i for i in non_pass if _matches(i, severity, code)]
     assert hits, (
         rule_id,
         [(i.rule_id, i.severity, i.code, i.yaml_path) for i in report.issues],
     )
-    if spec.yaml_path is not None:
-        assert spec.yaml_path in {i.yaml_path for i in hits}
+    if yaml_path is not None:
+        assert yaml_path in {i.yaml_path for i in hits}
     # Every finding of the case, from any rule, points at a position the
     # schema declares, or at nothing (gh#2871).
     unplaced = [
@@ -1642,10 +1640,10 @@ def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
         and i.rule_id not in _PATHLESS_RULES
     ]
     assert pathless == [], (rule_id, pathless)
-    assert report.verdict == spec.verdict, (rule_id, report.verdict, report.errors)
+    assert report.verdict == verdict, (rule_id, report.verdict, report.errors)
     if blocking:
         assert any(e.rule_id == rule_id for e in report.errors)
-    if spec.severity == "SUGGESTION":
+    if severity == "SUGGESTION":
         assert all(i.suggested_value is not None for i in hits)
         assert all(not i.applied_fix for i in hits)
 
@@ -1653,6 +1651,30 @@ def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
     assert record is not None and record["status"] == "completed", (rule_id, record)
     assert record["issue_count"] >= len(hits) >= 1, (rule_id, record)
     assert record["blocks"] is blocking, (rule_id, record)
+
+
+@pytest.mark.parametrize("rule_id", sorted(RulesRegistry.catalogue()))
+def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
+    rule_id: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every catalogue rule reports when triggered, stays quiet when applicable, and skips when not applicable."""
+    catalogue = RulesRegistry.catalogue()
+    assert rule_id in RULE_CASES, f"Missing RULE_CASES entry for {rule_id!r}"
+    meta = catalogue[rule_id]
+    spec = RULE_CASES[rule_id]
+
+    # 1. Case where the rule reports
+    report = spec.reports(tmp_path / "reports", monkeypatch)
+    _assert_rule_reporting_contract(
+        report,
+        rule_id,
+        severity=spec.severity,
+        code=spec.code,
+        verdict=spec.verdict,
+        yaml_path=spec.yaml_path,
+    )
 
     # 2. Case where the rule applies and does not report
     quiet_report = spec.applies_quiet(tmp_path / "quiet", monkeypatch)
@@ -1889,3 +1911,18 @@ def test_catalogue_lives_under_validation_catalogue_without_phase_metadata_or_mo
         )
     ]
     assert phase_modules == []
+
+
+def test_land_cover_fraction_sum_error_blocks_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Preserves the full land_cover fraction-sum ERROR reporting contract alongside gh#2883."""
+    report = _run_in_memory(_bump_paved_sfr(0.2))(tmp_path, monkeypatch)
+    _assert_rule_reporting_contract(
+        report,
+        "land_cover",
+        severity="ERROR",
+        code="land_cover.fraction_sum",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.land_cover.paved.sfr",
+    )

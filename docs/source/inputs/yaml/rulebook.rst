@@ -1219,8 +1219,11 @@ enables biogenic CO2.
   a larger deviation, or all fractions zero or missing, is an error.
 - A required parameter missing from a surface with ``sfr > 0`` is an
   error.
-- Parameters under a surface with ``sfr == 0`` are not validated; a
-  warning notes that they are present but unused.
+- When a surface has ``sfr == 0`` and carries parameters beyond ``sfr``,
+  a non-blocking warning (no ``suggested_value``) notes that
+  active-surface completeness checks skip it while active schemes may
+  still validate or read parameters under it; it never recommends
+  raising ``sfr`` or removing parameters.
 - On an active non-water surface, an initial ``soilstore`` from zero to
   ``soil_store_capacity`` is valid. A supplied value below 10 mm on a
   positive capacity is kept and reported as a dry start (warning). When
@@ -1233,7 +1236,7 @@ enables biogenic CO2.
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
-:Applies when: always
+:Applies when: always (per-site surface scanning runs when land_cover is valid and model.physics is resolved)
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics``, ``sites.*.properties.land_cover``, ``sites.*.properties.vertical_layers``, ``sites.*.initial_states``
 :Runs after: :ref:`physics_params <validation-rule-physics-params>`

@@ -174,6 +174,10 @@ def _when_hourly(view):
     switch_paths=(_SWITCH, "model.physics.snow_use", "model.physics.water_use"),
     when=_when_hourly,
     when_description="An hourly profile is active or a supplied inactive profile is malformed.",
+    codes=(
+        "profile.incomplete",
+        "value.not_finite",
+    ),
 )
 def validate_hourly_profile_complete(context):
     """Check hourly coverage, slot values and day/night bounds for all four owners."""
@@ -235,6 +239,13 @@ def _when_emissions(view):
     switch_paths=(_SWITCH,),
     when=_when_emissions,
     when_description="Anthropogenic emissions are active or a supplied input is non-finite.",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_anthropogenic_emission_inputs(context):
     """Check population, fossil fuel fractions and emissions profile finiteness."""
@@ -253,6 +264,10 @@ def validate_anthropogenic_emission_inputs(context):
     switch_paths=(_SWITCH,),
     when=_emissions_active,
     when_description="Anthropogenic emissions are active.",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_co2_parameters(context):
     """Warn about missing CO2 fuel factors and fossil fuel fractions."""
@@ -309,6 +324,10 @@ def _when_vegetated(view):
     switch_paths=(_SWITCH, "model.physics.laimethod"),
     when=_when_vegetated,
     when_description="Vegetation is present and biogenic CO2 or modelled LAI reads its parameters.",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_biogenic_co2_inputs(context):
     """Check photosynthesis, respiration and LAI powers above their area thresholds."""

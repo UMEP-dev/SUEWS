@@ -128,6 +128,14 @@ def check_archetype_radiation_properties(archetype_data, facet):
     read_when_paths=("sites.*.properties.building_archetype",),
     when_description="STEBBS active",
     level="config_runnable",
+    codes=(
+        "building.facet_radiation_sum",
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def check_archetype_properties(context):
     """Validate the radiation properties of the building archetype.
@@ -179,6 +187,7 @@ def check_archetype_properties(context):
     read_when_paths=("sites.*.properties.building_archetype",),
     when_description="STEBBS active",
     level="config_runnable",
+    codes=("stebbs.metabolism_without_occupants",),
 )
 def check_occupants_metabolism(context):
     """Check that occupancy and the metabolism profile agree.
@@ -252,6 +261,11 @@ def check_occupants_metabolism(context):
     read_when_paths=("sites.*.properties.stebbs.daylight_control",),
     when_description="STEBBS active",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_allowed",
+    ),
 )
 def check_daylight_control(context):
     """Validate the STEBBS daylight-control switch.
@@ -330,6 +344,14 @@ def check_daylight_control(context):
     read_when_paths=("sites.*.properties.stebbs.internal_shading",),
     when_description="STEBBS active",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_allowed",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def check_internal_shading(context):
     """Validate the STEBBS internal window-shading controls.
@@ -397,6 +419,7 @@ def check_internal_shading(context):
     read_when_paths=("sites.*.properties.stebbs.profile_flow_hot_water",),
     when_description="STEBBS active",
     level="config_runnable",
+    codes=("value.not_allowed",),
 )
 def check_stebbs_properties(context):
     """Validate the STEBBS hot-water flow profile.
@@ -488,6 +511,11 @@ def _unusual_setpoints(profile, *, heating):
     switch_paths=("model.physics.stebbs.setpoint",),
     when_description="STEBBS active",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "stebbs.setpoint_unusual",
+    ),
 )
 def validate_model_option_setpoint(context) -> List[ValidationResult]:
     """Validate the heating and cooling setpoint configuration.
@@ -750,6 +778,13 @@ def _findings(site, parameter, code, errors):
     ),
     when=lambda view: _active(view) or bool(_shared(view)),
     when_description="STEBBS active or storage heat consumes shared temperatures",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def check_blocks(context):
     """Require both active STEBBS blocks or the temperatures consumed by storage heat."""
@@ -823,6 +858,7 @@ def _scheduled_setpoints(view):
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     reads=_STEBBS_READS,
+    codes=("profile.bad_keys",),
 )
 def check_profile_keys(context):
     """Require unambiguous 10-minute step keys even in inactive profiles."""
@@ -853,6 +889,19 @@ def check_profile_keys(context):
     switch_paths=(_STEBBS_MASTER,),
     when=_active,
     when_description="STEBBS active",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "field.unknown",
+        "profile.bad_keys",
+        "profile.incomplete",
+        "scheme.unknown_name",
+        "value.invalid",
+        "value.not_allowed",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def check_profiles(context):
     """Require 144 finite values on both days of each consumed profile.
@@ -911,6 +960,10 @@ def check_profiles(context):
     switch_paths=(_STEBBS_MASTER,),
     when=_active,
     when_description="STEBBS active",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def check_required_parameters(context):
     """Require consumed STEBBS inputs whose presence no other rule checks.
@@ -963,6 +1016,16 @@ def check_required_parameters(context):
         _active(view) and any(_switch(view, key) == 1 for key in _SURFACES)
     ),
     when_description="STEBBS active and a same-surface switch enabled",
+    codes=(
+        "building.same_value_archetype_differs",
+        "building.same_value_layers_differ",
+        "building.same_value_no_layers",
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def check_uniform_surfaces(context):
     """Require uniform wall or roof layer values equal to the archetype."""

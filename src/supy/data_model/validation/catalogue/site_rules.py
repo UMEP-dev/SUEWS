@@ -285,6 +285,10 @@ _SCHEME_SWITCHES = (
     switch_paths=_SCHEME_SWITCHES,
     when_description="always; scheme blocks only where their scheme reads them",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_site_required_scheme_fields(
     context: ValidationContext,
@@ -379,6 +383,7 @@ def _roughness_inputs_read(view: TypedConfigView) -> bool:
     ),
     when_description="z0m_in and zdm_in are read (fixed momentum roughness or RSL other than HF08)",
     level="config_runnable",
+    codes=("value.wrong_order",),
 )
 def validate_roughness_length_order(
     context: ValidationContext,
@@ -453,6 +458,13 @@ def validate_roughness_length_order(
     ),
     when_description="always; range checks only where the scheme reads the scalar",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_site_scheme_scalars_present(
     context: ValidationContext,
@@ -583,6 +595,14 @@ def _has_valid_coordinates(lat: float | None, lng: float | None) -> bool:
     when=_when_dls_comparable,
     when_description="start date set and a site gives both startdls and enddls",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "geography.dls_schedule_mismatch",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_dls_schedule_mismatch(
     context: ValidationContext,
@@ -706,6 +726,13 @@ def _null_fraction_surfaces(props: Mapping[str, Any]) -> list[str]:
     switch_paths=("model.physics.water_use",),
     when_description="always; each input only where water use reads it",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_irrigation_engine_inputs_present(
     context: ValidationContext,
@@ -826,6 +853,10 @@ def validate_irrigation_engine_inputs_present(
     reads=("sites.*.properties.conductance", *_SITE_IDENTITY_READS),
     when_description="always",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_conductance_parameters_present(
     context: ValidationContext,

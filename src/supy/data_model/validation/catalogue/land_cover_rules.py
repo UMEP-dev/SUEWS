@@ -126,6 +126,15 @@ def _issue_result(
     ),
     when_description="always",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "initial_state.albedo_relaxed_bound",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_order",
+        "value.wrong_type",
+    ),
 )
 def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
     """Check the albedo range of evergreen trees, deciduous trees and grass.
@@ -211,6 +220,14 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
     ),
     when_description="always",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_order",
+        "value.wrong_type",
+    ),
 )
 def validate_deciduous_porosity_range(context) -> list[ValidationResult]:
     """Check the deciduous-tree porosity range.
@@ -289,6 +306,7 @@ def _waterdist_values(block: Mapping[str, Any]) -> Mapping[str, Any]:
     ),
     when_description="always",
     level="config_runnable",
+    codes=("land_cover.water_routing",),
 )
 def validate_water_distribution_routing(context) -> list[ValidationResult]:
     """Check each surface's within-grid water routing (``waterdist``).
@@ -390,6 +408,7 @@ def _iter_active_surfaces(
     when=_when_active_non_water,
     when_description="active non-water surfaces (sfr > 0)",
     level="config_runnable",
+    codes=("land_cover.soil_depth_zero",),
 )
 def validate_soil_depth_capacity(context) -> list[ValidationResult]:
     """Reject ``soil_depth = 0`` under a positive soil-store capacity.
@@ -445,6 +464,13 @@ def validate_soil_depth_capacity(context) -> list[ValidationResult]:
     when=_when_active_vegetation,
     when_description="active vegetated surfaces (sfr > 0)",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_vegetation_lai_max_positive(context) -> list[ValidationResult]:
     """Require a positive finite ``lai_max`` on active vegetated surfaces.
@@ -511,6 +537,13 @@ def drain_equation(params: Any):
     when=_when_active_non_water,
     when_description="active non-water surfaces (sfr > 0)",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_drainage_coefficients(context) -> list[ValidationResult]:
     """Check the drainage block of active non-water surfaces.
@@ -582,6 +615,7 @@ def validate_drainage_coefficients(context) -> list[ValidationResult]:
     when=_when_active_vegetation,
     when_description="active vegetated surfaces (sfr > 0)",
     level="config_runnable",
+    codes=("value.wrong_order",),
 )
 def check_land_cover_lai_ranges(context) -> list[ValidationResult]:
     """Warn about inconsistent LAI parameters on vegetated surfaces.
@@ -713,6 +747,7 @@ def _soil_observation_site(site) -> SoilObservationSite:
     when=_when_observed_soil_moisture,
     when_description="soil_moisture == observed (1)",
     level="config_runnable",
+    codes=("soil_observation.inconsistent",),
 )
 def validate_soil_observation_consistency(context) -> list[ValidationResult]:
     """Check that observed soil moisture describes every contributing soil store.

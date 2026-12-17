@@ -53,6 +53,10 @@ def _findings(site, parameter, errors):
     switch_paths=(_SWITCH,),
     when=_active,
     when_description="snow_use is enabled",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_snow_block(context):
     """Require snow parameters and a profile where non-water surfaces are active."""
@@ -86,6 +90,14 @@ def validate_snow_block(context):
     switch_paths=(_SWITCH,),
     when=_active,
     when_description="snow_use is enabled",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_order",
+        "value.wrong_type",
+    ),
 )
 def validate_snow_parameters(context):
     """Check snow water retention, albedo, emissivity and reset thresholds."""
@@ -113,6 +125,13 @@ def validate_snow_parameters(context):
     switch_paths=(_SWITCH,),
     when=_active,
     when_description="snow_use is enabled",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_snow_states(context):
     """Check initial snow albedo, fractions, stores and density."""
@@ -146,6 +165,10 @@ def validate_snow_states(context):
     switch_paths=(_SWITCH, _STORAGE),
     when=_active,
     when_description="snow_use is enabled",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_snow_inputs(context):
     """Require active snow scalars, surface limits and winter wet OHM inputs."""

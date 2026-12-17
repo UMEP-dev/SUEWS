@@ -85,6 +85,17 @@ def validate_dimensions(context):
     switch_paths=(_NET,),
     when=_check_parameters,
     when_description="SPARTACUS active or non-finite SPARTACUS input",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "field.unknown",
+        "scheme.unknown_name",
+        "value.invalid",
+        "value.not_allowed",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_spartacus_inputs(context):
     """Require finite SPARTACUS inputs and valid stream and vegetation counts."""
@@ -111,6 +122,12 @@ def validate_spartacus_inputs(context):
     switch_paths=(_NET,),
     when=_spartacus,
     when_description="SPARTACUS active",
+    codes=(
+        "spartacus.fraction_sum",
+        "spartacus.ground_veg_missing",
+        "spartacus.height_exceeds_domain",
+        "spartacus.veg_above_canopy",
+    ),
 )
 def validate_geometry(context):
     """Check the radiation domain, combined occupancy and vegetation canopy."""
@@ -162,6 +179,14 @@ def _check_thermal(view):
     switch_paths=(_STORAGE, _NET),
     when=_check_thermal,
     when_description="EHC active or invalid thermal inputs read by another scheme",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+        "vertical_layers.dimension_mismatch",
+    ),
 )
 def validate_thermal_inputs(context):
     """Check material layers, exposed facet soil stores and initial temperatures."""

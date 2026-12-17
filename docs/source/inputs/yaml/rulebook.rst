@@ -6,12 +6,11 @@
 Validation rulebook
 ===================
 
-This page lists all 78 rules in the validator's rule catalogue,
+This page lists all 110 rules in the validator's rule catalogue,
 generated from the rule metadata and rule docstrings in SuPy. For how to run
-the validator and read its report, see :ref:`validation`. A few guards built
-into the validation engine itself, such as the checks on the shape of the
-``sites`` list and on conflicting or non-converging fixes, report findings
-without a catalogue entry and are not listed here.
+the validator and read its report, see :ref:`validation`. Every finding
+emitted by the validator carries one of these rule identifiers together with
+a lowercase ``domain.problem`` code listed in :ref:`Problem codes <validation-problem-codes>`.
 
 Reading the rulebook
 --------------------
@@ -70,6 +69,13 @@ need the forcing data and run-time environment. *Reads* and *Writes* are
 the configuration paths a rule inspects and may change (``*`` matches any
 site); *Runs after* lists the rules whose results it depends on.
 
+*Kind* distinguishes scheduled ``check`` rules (evaluated on every run
+where applicable) from event-driven ``diagnostic`` entries (emitted only
+when an entry, intake, model-input, or planner condition occurs, such as
+a missing file or a conflicting fix). *Problem codes* lists each rule's
+own domain problem codes; any rule may also report the shared execution
+codes ``validator.rule_failed`` or ``validator.rule_skipped``.
+
 These fields state each rule's declared policy in the catalogue.
 Built-in structural, forcing, model-compatibility, and scientific fix
 checks set the verdict of their own findings, which can differ for an
@@ -92,11 +98,6 @@ Rule summary
    * - :ref:`schema_completeness <validation-rule-schema-completeness>`
      - Whole configuration
      - ``STRUCTURE``
-     - ``invariant``
-     - ``none``
-   * - :ref:`site_gridiv_unique <validation-rule-site-gridiv-unique>`
-     - Whole configuration
-     - ``SITE``
      - ``invariant``
      - ``none``
    * - :ref:`pydantic_model <validation-rule-pydantic-model>`
@@ -479,6 +480,171 @@ Rule summary
      - ``INITIAL_STATES``
      - ``advisory``
      - ``unique``
+   * - :ref:`file_not_found <validation-rule-file-not-found>`
+     - Entry and validator diagnostics
+     - ``PIPELINE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`read_error <validation-rule-read-error>`
+     - Entry and validator diagnostics
+     - ``PIPELINE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`yaml_parse_error <validation-rule-yaml-parse-error>`
+     - Entry and validator diagnostics
+     - ``PIPELINE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`yaml_not_mapping <validation-rule-yaml-not-mapping>`
+     - Entry and validator diagnostics
+     - ``STRUCTURE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`invalid_document <validation-rule-invalid-document>`
+     - Entry and validator diagnostics
+     - ``PIPELINE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`spelling_clash <validation-rule-spelling-clash>`
+     - Entry and validator diagnostics
+     - ``PIPELINE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`normalisation_error <validation-rule-normalisation-error>`
+     - Entry and validator diagnostics
+     - ``STRUCTURE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`schema_version <validation-rule-schema-version>`
+     - Entry and validator diagnostics
+     - ``PIPELINE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`schema_converted <validation-rule-schema-converted>`
+     - Entry and validator diagnostics
+     - ``PIPELINE``
+     - ``advisory``
+     - ``none``
+   * - :ref:`older_schema_validation <validation-rule-older-schema-validation>`
+     - Entry and validator diagnostics
+     - ``PIPELINE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`invalid_field_value <validation-rule-invalid-field-value>`
+     - Entry and validator diagnostics
+     - ``VALIDATOR``
+     - ``invariant``
+     - ``none``
+   * - :ref:`invalid_model_state <validation-rule-invalid-model-state>`
+     - Entry and validator diagnostics
+     - ``CONFIG_CONSISTENCY``
+     - ``invariant``
+     - ``none``
+   * - :ref:`site_structure <validation-rule-site-structure>`
+     - Entry and validator diagnostics
+     - ``STRUCTURE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`default_applied <validation-rule-default-applied>`
+     - Entry and validator diagnostics
+     - ``DEFAULTS``
+     - ``advisory``
+     - ``none``
+   * - :ref:`profile_key_error <validation-rule-profile-key-error>`
+     - Entry and validator diagnostics
+     - ``CONFIG_CONSISTENCY``
+     - ``invariant``
+     - ``none``
+   * - :ref:`senescence_state_error <validation-rule-senescence-state-error>`
+     - Entry and validator diagnostics
+     - ``CONFIG_CONSISTENCY``
+     - ``invariant``
+     - ``none``
+   * - :ref:`non_null_value_error <validation-rule-non-null-value-error>`
+     - Entry and validator diagnostics
+     - ``CONFIG_CONSISTENCY``
+     - ``invariant``
+     - ``none``
+   * - :ref:`simulation_bounds <validation-rule-simulation-bounds>`
+     - Entry and validator diagnostics
+     - ``INITIALIZATION``
+     - ``invariant``
+     - ``none``
+   * - :ref:`seasonal_bounds_unavailable <validation-rule-seasonal-bounds-unavailable>`
+     - Entry and validator diagnostics
+     - ``SEASONAL``
+     - ``advisory``
+     - ``none``
+   * - :ref:`patch_conflict <validation-rule-patch-conflict>`
+     - Entry and validator diagnostics
+     - ``PATCH_CONFLICT``
+     - ``invariant``
+     - ``none``
+   * - :ref:`fix_oscillation <validation-rule-fix-oscillation>`
+     - Entry and validator diagnostics
+     - ``OSCILLATION``
+     - ``invariant``
+     - ``none``
+   * - :ref:`fix_round_cap <validation-rule-fix-round-cap>`
+     - Entry and validator diagnostics
+     - ``OSCILLATION``
+     - ``invariant``
+     - ``none``
+   * - :ref:`apply_patches <validation-rule-apply-patches>`
+     - Entry and validator diagnostics
+     - ``VALIDATOR``
+     - ``invariant``
+     - ``none``
+   * - :ref:`apply_science_suggestions <validation-rule-apply-science-suggestions>`
+     - Entry and validator diagnostics
+     - ``VALIDATOR``
+     - ``invariant``
+     - ``none``
+   * - :ref:`fix_loop_fingerprint <validation-rule-fix-loop-fingerprint>`
+     - Entry and validator diagnostics
+     - ``VALIDATOR``
+     - ``invariant``
+     - ``none``
+   * - :ref:`validation_initialization <validation-rule-validation-initialization>`
+     - Entry and validator diagnostics
+     - ``INITIALIZATION``
+     - ``invariant``
+     - ``none``
+   * - :ref:`validation_summary <validation-rule-validation-summary>`
+     - Entry and validator diagnostics
+     - ``CONFIG_CONSISTENCY``
+     - ``advisory``
+     - ``none``
+   * - :ref:`cleanup_warning <validation-rule-cleanup-warning>`
+     - Entry and validator diagnostics
+     - ``PIPELINE``
+     - ``advisory``
+     - ``none``
+   * - :ref:`temporary_cleanup_failed <validation-rule-temporary-cleanup-failed>`
+     - Entry and validator diagnostics
+     - ``PIPELINE``
+     - ``advisory``
+     - ``none``
+   * - :ref:`pipeline_exception <validation-rule-pipeline-exception>`
+     - Entry and validator diagnostics
+     - ``PIPELINE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`missing_yaml <validation-rule-missing-yaml>`
+     - Entry and validator diagnostics
+     - ``PIPELINE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`malformed_yaml_header <validation-rule-malformed-yaml-header>`
+     - Entry and validator diagnostics
+     - ``PIPELINE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`missing_report <validation-rule-missing-report>`
+     - Entry and validator diagnostics
+     - ``PIPELINE``
+     - ``invariant``
+     - ``none``
 
 Whole configuration
 -------------------
@@ -496,7 +662,9 @@ the model check refuses them as the loader does. Observed soil moisture set the
 legacy way is a blocking error until the configuration is converted.
 
 :Category: ``STRUCTURE``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``config.unavailable``, ``field.legacy_name``, ``field.missing``, ``field.needed_by_scheme``, ``field.unknown``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -504,28 +672,6 @@ legacy way is a blocking error until the configuration is converted.
 :Readiness level: ``config_runnable``
 :Reads: ``model``, ``sites``
 :Writes: ``model``, ``sites``
-:Runs after: none
-
-.. _validation-rule-site-gridiv-unique:
-
-``site_gridiv_unique``
-~~~~~~~~~~~~~~~~~~~~~~
-
-In a configuration with two or more sites, every site must have a distinct
-effective ``gridiv`` (where an omitted ``gridiv`` takes the model default of
-``1``). Duplicate effective ``gridiv`` values are rejected at configuration
-level before forcing checks run, naming each conflicting ID and all site
-indices that share it once. Explicit ``null`` or non-integer ``gridiv`` values
-are left to schema/model field validation.
-
-:Category: ``SITE``
-:Blocking class: ``invariant``
-:Errors block: yes (all profiles)
-:Fix: ``none``
-:Verdict on an error: ``needs_input`` (all profiles)
-:Applies when: when two or more sites are configured
-:Readiness level: ``config_runnable``
-:Reads: ``sites.*.gridiv``
 :Runs after: none
 
 .. _validation-rule-pydantic-model:
@@ -539,7 +685,9 @@ field is reported with its new name. Input rejected while preparing the model,
 and failures of the final engine-contract check, are blocking errors too.
 
 :Category: ``CONFIG_CONSISTENCY``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``config.unavailable``, ``field.missing``, ``field.needed_by_scheme``, ``field.unknown``, ``profile.bad_keys``, ``profile.incomplete``, ``scheme.unknown_name``, ``validator.internal_error``, ``validator.schema_drift_hint``, ``value.invalid``, ``value.not_allowed``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -559,7 +707,9 @@ and failures of the final engine-contract check, are blocking errors too.
 Check the output interval and both clocks in model validation order.
 
 :Category: ``MODEL_CONTROL``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``output.stream_chunk``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -577,7 +727,9 @@ Check the output interval and both clocks in model validation order.
 Warn when provisional output groups are requested without opt-in.
 
 :Category: ``MODEL_CONTROL``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``output.provisional_groups``
 :Errors block: no (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``notice`` (all profiles)
@@ -595,7 +747,9 @@ Warn when provisional output groups are requested without opt-in.
 Check output frequency against the model timestep.
 
 :Category: ``MODEL_CONTROL``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``output.frequency_timestep``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -613,7 +767,9 @@ Check output frequency against the model timestep.
 Report zero offsets and missing daylight-saving dates together.
 
 :Category: ``MODEL_CONTROL``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``output.timestamp_reference``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -631,7 +787,9 @@ Report zero offsets and missing daylight-saving dates together.
 Check the forcing filename for observed longwave radiation.
 
 :Category: ``MODEL_CONTROL``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``forcing.sample_lacks_ldown``
 :Errors block: no (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``notice`` (all profiles)
@@ -654,7 +812,9 @@ blocking errors. A null file entry means forcing is supplied at run time; it is
 reported as a warning and the check is skipped.
 
 :Category: ``FORCING``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``forcing.invalid``, ``forcing.runtime_warning``, ``forcing.timestep_mismatch``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -675,7 +835,9 @@ forcing checks on that period. Any failure is a blocking error. Runs only when
 forcing checks are enabled and ``forcing_data`` passed.
 
 :Category: ``FORCING``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``forcing.run_period``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -696,7 +858,9 @@ supplied, it must match the sites' grids, use the timestep
 simulation backend's preflight check. Each failure is a blocking error.
 
 :Category: ``RUNTIME``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``config.unavailable``, ``runtime.restart_grid_mismatch``, ``runtime.restart_invalid``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -724,7 +888,9 @@ and reports each one that is missing or null.
 - A pass result is returned when every required option is set.
 
 :Category: ``PHYSICS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``scheme.section_empty``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -757,7 +923,9 @@ that need supporting inputs.
   heat, an enabled STEBBS model and SPARTACUS radiation.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``scheme.incompatible``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -784,7 +952,9 @@ does not read them they must still not be NaN or infinite.
   required physics switches, so this rule does not repeat it.
 
 :Category: ``PHYSICS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``field.unknown``, ``scheme.unknown_name``, ``value.invalid``, ``value.not_allowed``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -804,7 +974,9 @@ snow with ``snow_use`` not 0). Each one is a blocking error in the ``public``
 profile and a non-blocking warning in the ``dev`` profile.
 
 :Category: ``POLICY``
+:Kind: ``check``
 :Blocking class: ``experimental_feature``
+:Problem codes: ``scheme.experimental``
 :Errors block: yes in ``public``; no in ``dev``
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
@@ -823,7 +995,9 @@ layout is compatible. When validating a YAML file, a missing backend marks the
 check as skipped; when assessing a loaded simulation, it is a blocking error.
 
 :Category: ``RUNTIME``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``runtime.backend_unavailable``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -844,7 +1018,9 @@ error. Options missing altogether are reported here only when
 ``schema_completeness`` did not run, as it reports them otherwise.
 
 :Category: ``CONFIG_CONSISTENCY``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -865,7 +1041,9 @@ read. When CO2 emissions are disabled, proposes nulling
 calculation reads) and the biogenic CO2 parameters of the vegetated surfaces.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``field.unused_value``
 :Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
@@ -889,7 +1067,9 @@ calculation reads) and the biogenic CO2 parameters of the vegetated surfaces.
 Check population, fossil fuel fractions and emissions profile finiteness.
 
 :Category: ``EMISSIONS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -907,7 +1087,9 @@ Check population, fossil fuel fractions and emissions profile finiteness.
 Warn about missing CO2 fuel factors and fossil fuel fractions.
 
 :Category: ``EMISSIONS``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``
 :Errors block: no (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``notice`` (all profiles)
@@ -939,7 +1121,9 @@ is reported.
 - A pass result is added for a site with no geographic errors.
 
 :Category: ``GEOGRAPHY``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``geography.dls_incomplete``, ``geography.dls_lookup_unavailable``, ``geography.dls_unsupported_schedule``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -957,7 +1141,9 @@ is reported.
 Check snow water retention, albedo, emissivity and reset thresholds.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``experimental_feature``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_order``, ``value.wrong_type``
 :Errors block: yes in ``public``; no in ``dev``
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
@@ -990,7 +1176,9 @@ is present and ``runofftowater`` when such surfaces drain to open water.
 - ``lat``, ``lng`` and ``timezone`` are reported by ``geographic``.
 
 :Category: ``SITE``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1012,7 +1200,9 @@ Missing or null ``z0m_in`` / ``zdm_in`` values are reported by
 left to their fields.
 
 :Category: ``SITE``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``value.wrong_order``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1035,7 +1225,9 @@ whose schedule has several periods or a shift other than one hour, are
 reported by ``geographic`` and not compared here.
 
 :Category: ``GEOGRAPHY``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``geography.dls_schedule_mismatch``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: no (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``notice`` (all profiles)
@@ -1059,7 +1251,9 @@ A null ``conductance`` block is reported by
 ``site_required_scheme_fields`` instead.
 
 :Category: ``CONDUCTANCE``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``
 :Errors block: no (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``notice`` (all profiles)
@@ -1099,7 +1293,9 @@ schemes are active), give warnings.
   ``sfr`` is reported as a warning.
 
 :Category: ``FORCING``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``forcing.height_below_canopy``, ``forcing.height_unchecked``, ``forcing.height_unusual``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1121,7 +1317,9 @@ set under ``anthropogenic_emissions``, proposes the missing day; a complete
 pair is never overwritten. Needs a start date.
 
 :Category: ``GEOGRAPHY``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``field.omitted``, ``geography.timezone_mismatch``
 :Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
@@ -1149,7 +1347,9 @@ the building frontal area index of every site with buildings, so each
 site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1178,7 +1378,9 @@ finite numbers, and a ``properties.lambda_c`` above 0.
   DyOHM refuses.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1196,7 +1398,9 @@ finite numbers, and a ``properties.lambda_c`` above 0.
 Require finite SPARTACUS inputs and valid stream and vegetation counts.
 
 :Category: ``PHYSICS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``field.unknown``, ``scheme.unknown_name``, ``value.invalid``, ``value.not_allowed``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1214,7 +1418,9 @@ Require finite SPARTACUS inputs and valid stream and vegetation counts.
 Check material layers, exposed facet soil stores and initial temperatures.
 
 :Category: ``PHYSICS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``, ``vertical_layers.dimension_mismatch``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1259,7 +1465,9 @@ enables biogenic CO2.
   error that needs user input.
 
 :Category: ``LAND_COVER``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``initial_state.soil_dry_start``, ``land_cover.all_fractions_zero``, ``land_cover.fraction_drift``, ``land_cover.fraction_sum``, ``land_cover.surface_inactive``, ``spartacus.lowest_layer_mismatch``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1280,7 +1488,9 @@ Check the deciduous-tree porosity range.
 [0.1, 0.9], and the minimum must be strictly below the maximum.
 
 :Category: ``LAND_COVER``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_order``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1305,7 +1515,9 @@ no block. An explicit zero on a destination the surface does not own is
 accepted, as on load, and an omitted block takes the model's defaults.
 
 :Category: ``LAND_COVER``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``land_cover.water_routing``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1327,7 +1539,9 @@ On an active (``sfr > 0``) non-water surface whose
 capacity with no soil to hold it.
 
 :Category: ``LAND_COVER``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``land_cover.soil_depth_zero``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1349,7 +1563,9 @@ deciduous-tree or grass surface must be a finite number above zero. A
 missing value is left to the missing-parameter checks.
 
 :Category: ``LAND_COVER``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1375,7 +1591,9 @@ A missing block on an active surface is accepted here, as on load; the
 engine handoff check refuses it before a run.
 
 :Category: ``LAND_COVER``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1398,7 +1616,9 @@ refused before a run. The values inside a supplied block are checked by
 ``drainage_coefficients``.
 
 :Category: ``LAND_COVER``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1423,7 +1643,9 @@ Missing land-cover parameters on active surfaces are errors of the
 ``land_cover`` rule and are not repeated here.
 
 :Category: ``LAND_COVER``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``value.wrong_order``
 :Errors block: no (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``notice`` (all profiles)
@@ -1451,7 +1673,9 @@ can hold the capacity. Sites sharing one forcing file must have
 matching bounds and bulk capacity.
 
 :Category: ``SOIL_OBSERVATION``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``soil_observation.inconsistent``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1469,7 +1693,9 @@ matching bounds and bulk capacity.
 Check photosynthesis, respiration and LAI powers above their area thresholds.
 
 :Category: ``EMISSIONS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1487,7 +1713,9 @@ Check photosynthesis, respiration and LAI powers above their area thresholds.
 Require snow parameters and a profile where non-water surfaces are active.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``experimental_feature``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``
 :Errors block: yes in ``public``; no in ``dev``
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
@@ -1505,7 +1733,9 @@ Require snow parameters and a profile where non-water surfaces are active.
 Require active snow scalars, surface limits and winter wet OHM inputs.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``experimental_feature``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``
 :Errors block: yes in ``public``; no in ``dev``
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
@@ -1537,7 +1767,9 @@ are read, and must not be NaN or infinite anywhere.
   ``runofftowater`` values are reported by ``site_required_scheme_fields``.
 
 :Category: ``SITE``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1574,7 +1806,9 @@ value.
   have no plan-geometry estimate comparable to the building one.
 
 :Category: ``LAND_COVER``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``land_cover.frontal_area``, ``value.out_of_range``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1595,7 +1829,9 @@ For each site, sums the surface fractions (``sfr``) under
 All-zero, non-finite or out-of-range fractions are also blocking errors.
 
 :Category: ``LAND_COVER``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``land_cover.all_fractions_zero``, ``land_cover.fraction_drift``, ``land_cover.fraction_sum``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1615,7 +1851,9 @@ adjustment does not cross a building- or canopy-fraction threshold, so that the
 fractions sum to exactly 1.0.
 
 :Category: ``LAND_COVER``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``land_cover.fraction_drift``
 :Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``auto_fix`` (all profiles)
@@ -1644,7 +1882,9 @@ input instead of keeping the default, so the run is refused (gh#2087,
 gh#2309). The kernels are shared with ``SUEWSConfig.validate_for_engine``.
 
 :Category: ``LAND_COVER``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1662,7 +1902,9 @@ gh#2309). The kernels are shared with ``SUEWSConfig.validate_for_engine``.
 Check hourly coverage, slot values and day/night bounds for all four owners.
 
 :Category: ``EMISSIONS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``profile.incomplete``, ``value.not_finite``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1683,7 +1925,9 @@ The engine reads each flag as an on/off switch. Each must be 0 or 1,
 even when no other weekday enables irrigation.
 
 :Category: ``IRRIGATION``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``value.not_allowed``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1710,7 +1954,9 @@ Outside the tropics, an advisory is added when a window falls outside
 the local warm season.
 
 :Category: ``IRRIGATION``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``irrigation.season_unusual``, ``irrigation.window_incomplete``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1739,7 +1985,9 @@ An omitted field takes its model default (``h_maintain`` and
 ``"TBD"`` is not reported.
 
 :Category: ``IRRIGATION``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1766,7 +2014,9 @@ are checked too. Every length mismatch is a blocking error; arrays that are too
 short are padded with nulls for the user to fill in.
 
 :Category: ``STRUCTURE``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.not_allowed``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_order``, ``value.wrong_type``, ``vertical_layers.dimension_mismatch``, ``vertical_layers.too_many``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1787,7 +2037,9 @@ short are padded with nulls for the user to fill in.
 Check the radiation domain, combined occupancy and vegetation canopy.
 
 :Category: ``PHYSICS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``spartacus.fraction_sum``, ``spartacus.ground_veg_missing``, ``spartacus.height_exceeds_domain``, ``spartacus.veg_above_canopy``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1809,7 +2061,9 @@ roof of each site's ``building_archetype``, the external reflectivity,
 absorptivity and transmissivity must sum to 1.
 
 :Category: ``Archetype``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``building.facet_radiation_sum``, ``field.missing``, ``field.needed_by_scheme``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1832,7 +2086,9 @@ Applies when STEBBS is active. When a site's
 must be 0 or null; nonzero entries are errors.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``stebbs.metabolism_without_occupants``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1855,7 +2111,9 @@ Applies when STEBBS is active. When set,
 not reported by this rule.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.not_allowed``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1881,7 +2139,9 @@ model applies.
 An unset mode is not reported by this rule.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.not_allowed``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1903,7 +2163,9 @@ Applies when STEBBS is active. Every entry of
 must be 0 or 1.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``value.not_allowed``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1921,7 +2183,9 @@ must be 0 or 1.
 Require unambiguous 10-minute step keys even in inactive profiles.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``profile.bad_keys``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -1939,7 +2203,9 @@ Require unambiguous 10-minute step keys even in inactive profiles.
 Require both active STEBBS blocks or the temperatures consumed by storage heat.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``experimental_feature``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes in ``public``; no in ``dev``
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
@@ -1962,7 +2228,9 @@ reported here once. An explicit ``null`` profile is left to
 profile to ``setpoint``, so each malformed container gives one finding.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``experimental_feature``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``field.unknown``, ``profile.bad_keys``, ``profile.incomplete``, ``scheme.unknown_name``, ``value.invalid``, ``value.not_allowed``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes in ``public``; no in ``dev``
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
@@ -1984,7 +2252,9 @@ or capacitance option is invalid. Only checks that need the invalid
 option are skipped.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``experimental_feature``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``
 :Errors block: yes in ``public``; no in ``dev``
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
@@ -2002,7 +2272,9 @@ option are skipped.
 Require uniform wall or roof layer values equal to the archetype.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``experimental_feature``
+:Problem codes: ``building.same_value_archetype_differs``, ``building.same_value_layers_differ``, ``building.same_value_no_layers``, ``field.missing``, ``field.needed_by_scheme``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes in ``public``; no in ``dev``
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
@@ -2030,7 +2302,9 @@ depend on the STEBBS ``setpoint`` option.
   for finite heating values >= 30.0 degC and cooling values <= 15.0 degC.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``stebbs.setpoint_unusual``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -2055,7 +2329,9 @@ roof and wall must be provided and non-null, and the values that will be
 used are listed for review.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``stebbs.facet_parameters_used``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -2078,7 +2354,9 @@ vertical-layer wall (or roof) albedos and the archetype's external
 reflectivity, because their consistency is then not checked.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``building.same_value_unchecked``
 :Errors block: no (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``notice`` (all profiles)
@@ -2101,7 +2379,9 @@ the vertical-layer wall (or roof) emissivities and the archetype's
 external emissivity, because their consistency is then not checked.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``building.same_value_unchecked``
 :Errors block: no (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``notice`` (all profiles)
@@ -2122,7 +2402,9 @@ setting the archetype's external heat-capacity fractions of roof and wall,
 ``fraction_heat_capacity_wall_external``, to 0.5.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``field.omitted``, ``field.unused_value``
 :Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
@@ -2147,7 +2429,9 @@ proposes nulling the scalar ``setpoint_temperature_heating_air`` and
 corresponding ``profile_setpoint_temperature_*`` profiles.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``field.unused_value``
 :Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
@@ -2174,7 +2458,9 @@ together with ``same_albedo_wall`` or ``same_emissivity_wall`` set to 1 is a
 blocking contradiction, and no fixes are applied.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``field.unused_value``, ``validator.fix_oscillation``
 :Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
@@ -2203,7 +2489,9 @@ them. With ``strict_initial_state_bounds: false`` (legacy table sets),
 an ``alb_id`` outside the range is a warning instead of an error.
 
 :Category: ``LAND_COVER``
+:Kind: ``check``
 :Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``initial_state.albedo_relaxed_bound``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_order``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -2221,7 +2509,9 @@ an ``alb_id`` outside the range is a warning instead of an error.
 Check initial snow albedo, fractions, stores and density.
 
 :Category: ``MODEL_OPTIONS``
+:Kind: ``check``
 :Blocking class: ``experimental_feature``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes in ``public``; no in ``dev``
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
@@ -2244,7 +2534,9 @@ notice states that the albedo will be derived from the leaf area index
 state when the configuration is loaded.
 
 :Category: ``SEASONAL``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``initial_state.computed_at_run``
 :Errors block: no (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``notice`` (all profiles)
@@ -2267,7 +2559,9 @@ outdoor air temperatures and the monthly and annual air-temperature metrics.
 Only fields that are present and differ from the target are changed.
 
 :Category: ``SEASONAL``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``initial_state.seasonal_value``
 :Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
@@ -2296,7 +2590,9 @@ In summer and in the tropics, proposes removing the initial snow albedo
 ``snowalb``.
 
 :Category: ``SEASONAL``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``initial_state.seasonal_value``
 :Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
@@ -2323,7 +2619,9 @@ including one below 10 mm, which the ``land_cover`` rule reports as a dry
 start.
 
 :Category: ``INITIAL_STATES``
+:Kind: ``check``
 :Blocking class: ``advisory``
+:Problem codes: ``field.omitted``, ``value.out_of_range``
 :Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
@@ -2335,3 +2633,965 @@ start.
 :Reads: ``sites.*.properties.land_cover``, ``sites.*.initial_states``
 :Writes: ``sites.*.initial_states``
 :Runs after: :ref:`land_cover <validation-rule-land-cover>`
+
+Entry and validator diagnostics
+-------------------------------
+
+.. _validation-rule-file-not-found:
+
+``file_not_found``
+~~~~~~~~~~~~~~~~~~
+
+Reports when the requested configuration file path does not exist or cannot be
+opened before YAML loading begins.
+
+:Category: ``PIPELINE``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``document.not_found``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: configuration path does not exist
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-read-error:
+
+``read_error``
+~~~~~~~~~~~~~~
+
+Reports when an existing configuration file cannot be read from disk or decoded
+as UTF-8 text.
+
+:Category: ``PIPELINE``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``document.unreadable``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: configuration file cannot be read or decoded
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-yaml-parse-error:
+
+``yaml_parse_error``
+~~~~~~~~~~~~~~~~~~~~
+
+Reports when the configuration text cannot be parsed as valid YAML, including
+syntax errors and duplicate mapping keys detected during loading.
+
+:Category: ``PIPELINE``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``document.yaml_syntax``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: YAML parsing fails
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-yaml-not-mapping:
+
+``yaml_not_mapping``
+~~~~~~~~~~~~~~~~~~~~
+
+Reports when the top-level YAML document is not a key-value mapping (for
+example a list, scalar, or empty file).
+
+:Category: ``STRUCTURE``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``document.not_mapping``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: top-level YAML document is not a mapping
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-invalid-document:
+
+``invalid_document``
+~~~~~~~~~~~~~~~~~~~~
+
+Reports when a YAML document or in-memory configuration violates document-graph
+constraints, such as disallowed aliases or aliased shared containers.
+
+:Category: ``PIPELINE``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``document.invalid``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: document graph contains disallowed aliases or cycles
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-spelling-clash:
+
+``spelling_clash``
+~~~~~~~~~~~~~~~~~~
+
+Reports when a configuration supplies two conflicting spellings or aliases for
+the same field within the same mapping (for example both a canonical field name
+and a retired legacy alias).
+
+:Category: ``PIPELINE``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``field.spelling_clash``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: conflicting field spellings or aliases appear together
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-normalisation-error:
+
+``normalisation_error``
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Reports when the loaded configuration cannot be normalised into the canonical
+representation expected by the validator (for example a malformed physics
+selector block).
+
+:Category: ``STRUCTURE``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``document.normalisation_failed``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: configuration normalisation raises an error
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-schema-version:
+
+``schema_version``
+~~~~~~~~~~~~~~~~~~
+
+Reports when the configuration declares a ``schema_version`` (or legacy version
+metadata) that the validator cannot read or convert.
+
+:Category: ``PIPELINE``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``document.schema_unsupported``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: declared schema version is unsupported or invalid
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-schema-converted:
+
+``schema_converted``
+~~~~~~~~~~~~~~~~~~~~
+
+Emits a non-blocking warning when an older supported schema version is
+converted in memory to the current schema before running checks.
+
+:Category: ``PIPELINE``
+:Kind: ``diagnostic``
+:Blocking class: ``advisory``
+:Problem codes: ``document.schema_older``
+:Errors block: no (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``notice`` (all profiles)
+:Applies when: input uses an older supported schema version
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-older-schema-validation:
+
+``older_schema_validation``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Reports structural JSON Schema errors (or an unexpected validation error) when
+checking a file explicitly against a saved older schema version via the CLI.
+
+:Category: ``PIPELINE``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``field.unknown``, ``scheme.unknown_name``, ``validator.internal_error``, ``value.invalid``, ``value.not_allowed``, ``value.out_of_range``, ``value.wrong_type``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: validating against a saved older JSON Schema
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-invalid-field-value:
+
+``invalid_field_value``
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Reports when a field's own value cannot be read or resolved (for example an
+unknown physics scheme name, wrong type, non-finite number, or disallowed
+null). Reported once per field while rules that depend on that field are
+skipped.
+
+:Category: ``VALIDATOR``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``field.unknown``, ``scheme.unknown_name``, ``value.invalid``, ``value.not_allowed``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: a read or gating field has an invalid value
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-invalid-model-state:
+
+``invalid_model_state``
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Reports when a live ``SUEWSConfig`` instance fails pre-serialisation shape
+checks or cannot be safely snapshotted or serialised for validation.
+
+:Category: ``CONFIG_CONSISTENCY``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``config.invalid_state``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: a live SUEWSConfig cannot be snapshotted or serialised
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-site-structure:
+
+``site_structure``
+~~~~~~~~~~~~~~~~~~
+
+Reports when the ``sites`` section is missing, null, or not a list or mapping,
+or when an entry in ``sites`` is not a mapping of site properties.
+
+:Category: ``STRUCTURE``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.wrong_type``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: sites container or a site entry has the wrong shape
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-default-applied:
+
+``default_applied``
+~~~~~~~~~~~~~~~~~~~
+
+Emits an informational notice for each omitted or null scalar field in a valid
+configuration that ``SUEWSConfig`` interprets using its model default value.
+
+:Category: ``DEFAULTS``
+:Kind: ``diagnostic``
+:Blocking class: ``advisory``
+:Problem codes: ``field.omitted``
+:Errors block: no (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``notice`` (all profiles)
+:Applies when: an omitted or null scalar field receives a model default
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-profile-key-error:
+
+``profile_key_error``
+~~~~~~~~~~~~~~~~~~~~~
+
+Reports when pre-serialisation validation of a live ``SUEWSConfig`` detects
+invalid or colliding diurnal or sub-hourly profile keys without a more specific
+structured rule finding.
+
+:Category: ``CONFIG_CONSISTENCY``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``profile.bad_keys``, ``value.wrong_type``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: live model profile-key check raises an error
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-senescence-state-error:
+
+``senescence_state_error``
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Reports when pre-serialisation validation of a live ``SUEWSConfig`` detects an
+invalid vegetation senescence degree-day (``sdd_id``) value.
+
+:Category: ``CONFIG_CONSISTENCY``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.invalid``, ``value.wrong_type``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: live model senescence-state check raises an error
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-non-null-value-error:
+
+``non_null_value_error``
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Reports when pre-serialisation validation of a live ``SUEWSConfig`` detects a
+null value on a non-optional field without a more specific structured rule
+finding.
+
+:Category: ``CONFIG_CONSISTENCY``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``field.missing``, ``field.needed_by_scheme``, ``value.wrong_type``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: live model non-null reference check raises an error
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-simulation-bounds:
+
+``simulation_bounds``
+~~~~~~~~~~~~~~~~~~~~~
+
+Reports when ``model.control.start_time`` or ``model.control.end_time`` is
+malformed or unordered, preventing the scientific checks from reading the
+simulation period.
+
+:Category: ``INITIALIZATION``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``run.bounds_invalid``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: simulation start or end time is malformed or unordered
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-seasonal-bounds-unavailable:
+
+``seasonal_bounds_unavailable``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Emits a non-blocking warning when ``model.control.start_time`` is not set and
+the forcing bounds cannot be read, so season-dependent checks and suggestions
+are skipped.
+
+:Category: ``SEASONAL``
+:Kind: ``diagnostic``
+:Blocking class: ``advisory``
+:Problem codes: ``run.season_unknown``
+:Errors block: no (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``notice`` (all profiles)
+:Applies when: start_time is unset and forcing bounds are unavailable
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-patch-conflict:
+
+``patch_conflict``
+~~~~~~~~~~~~~~~~~~
+
+Reports when two proposed scientific fixes target the same or overlapping YAML
+paths with conflicting values; fix application is aborted without mutating the
+configuration.
+
+:Category: ``PATCH_CONFLICT``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``validator.patch_conflict``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: proposed scientific fix patches conflict
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-fix-oscillation:
+
+``fix_oscillation``
+~~~~~~~~~~~~~~~~~~~
+
+Reports when the iterative scientific fix-recheck loop returns to a previously
+visited configuration state; fix application is aborted.
+
+:Category: ``OSCILLATION``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``validator.fix_oscillation``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: fix-recheck loop repeats a prior state
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-fix-round-cap:
+
+``fix_round_cap``
+~~~~~~~~~~~~~~~~~
+
+Reports when the iterative scientific fix-recheck loop reaches its maximum
+round limit without converging; fix application is aborted.
+
+:Category: ``OSCILLATION``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``validator.fix_oscillation``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: fix-recheck loop exhausts max_rounds without converging
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-apply-patches:
+
+``apply_patches``
+~~~~~~~~~~~~~~~~~
+
+Reports an unexpected failure while applying a planned batch of scientific fix
+patches. Emits only the shared execution code ``validator.rule_failed``.
+
+:Category: ``VALIDATOR``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: none (shared execution codes only)
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: applying scientific fix patches raises an exception
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-apply-science-suggestions:
+
+``apply_science_suggestions``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Reports an unexpected failure while applying caller-selected scientific
+suggestions. Emits only the shared execution code ``validator.rule_failed``.
+
+:Category: ``VALIDATOR``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: none (shared execution codes only)
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: applying selected science suggestions raises an exception
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-fix-loop-fingerprint:
+
+``fix_loop_fingerprint``
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Reports an unexpected failure while computing a canonical state fingerprint
+inside the fix-recheck loop. Emits only the shared execution code
+``validator.rule_failed``.
+
+:Category: ``VALIDATOR``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: none (shared execution codes only)
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: computing the fix-loop state fingerprint raises an exception
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-validation-initialization:
+
+``validation_initialization``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Reports when the scientific checks cannot initialise from the supplied
+configuration input.
+
+:Category: ``INITIALIZATION``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``validator.init_failed``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: scientific-check initialisation raises an error
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-validation-summary:
+
+``validation_summary``
+~~~~~~~~~~~~~~~~~~~~~~
+
+Emits informational summary messages attached to a validated ``SUEWSConfig``
+once consistency checks finish with no errors.
+
+:Category: ``CONFIG_CONSISTENCY``
+:Kind: ``diagnostic``
+:Blocking class: ``advisory``
+:Problem codes: ``validator.summary``
+:Errors block: no (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``notice`` (all profiles)
+:Applies when: validated model attaches summary info messages
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-cleanup-warning:
+
+``cleanup_warning``
+~~~~~~~~~~~~~~~~~~~
+
+Emits a non-blocking warning when the staged validation engine cannot remove
+its temporary working directory after publishing outputs.
+
+:Category: ``PIPELINE``
+:Kind: ``diagnostic``
+:Blocking class: ``advisory``
+:Problem codes: ``validator.cleanup_warning``
+:Errors block: no (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``notice`` (all profiles)
+:Applies when: staged engine cannot remove temporary working files
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-temporary-cleanup-failed:
+
+``temporary_cleanup_failed``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Emits a non-blocking warning in the CLI JSON envelope when outputs were
+published but removing the temporary working directory failed.
+
+:Category: ``PIPELINE``
+:Kind: ``diagnostic``
+:Blocking class: ``advisory``
+:Problem codes: ``validator.cleanup_warning``
+:Errors block: no (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``notice`` (all profiles)
+:Applies when: CLI fails to remove temporary working files
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-pipeline-exception:
+
+``pipeline_exception``
+~~~~~~~~~~~~~~~~~~~~~~
+
+Reports an unexpected internal exception raised inside a staged pipeline
+runner.
+
+:Category: ``PIPELINE``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``validator.internal_error``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: a staged pipeline runner raises an unhandled exception
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-missing-yaml:
+
+``missing_yaml``
+~~~~~~~~~~~~~~~~
+
+Reports when a staged pipeline runner finishes without errors yet fails to
+write its expected updated YAML output file.
+
+:Category: ``PIPELINE``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``validator.internal_error``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: staged pipeline runner omits expected YAML output
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-malformed-yaml-header:
+
+``malformed_yaml_header``
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Reports when the updated YAML file produced by the staged structure runner is
+missing its expected header marker.
+
+:Category: ``PIPELINE``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``validator.internal_error``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: staged updated YAML output lacks expected header
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-rule-missing-report:
+
+``missing_report``
+~~~~~~~~~~~~~~~~~~
+
+Reports when a staged pipeline runner finishes without errors yet fails to
+write its expected text report file.
+
+:Category: ``PIPELINE``
+:Kind: ``diagnostic``
+:Blocking class: ``invariant``
+:Problem codes: ``validator.internal_error``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: staged pipeline runner omits expected text report
+:Readiness level: ``config_runnable``
+:Reads: none
+:Runs after: none
+
+.. _validation-problem-codes:
+
+Problem codes
+-------------
+
+Every finding emitted by the validator carries a lowercase
+``domain.problem`` code from the frozen ``PROBLEM_CODES`` table.
+Shared execution codes (``validator.rule_failed`` and
+``validator.rule_skipped``) may be emitted for any rule and are
+omitted from individual rule entries above.
+
+.. list-table:: Problem codes
+   :header-rows: 1
+   :widths: 28 44 28
+
+   * - Code
+     - Meaning
+     - Reported by
+   * - ``building.facet_radiation_sum``
+     - Building facet reflectivity, absorptivity, and transmissivity do not sum to 1.0.
+     - :ref:`archetype_properties <validation-rule-archetype-properties>`
+   * - ``building.same_value_archetype_differs``
+     - Building archetype facet property differs from the uniform vertical layer value while same-value mode is enabled.
+     - :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`
+   * - ``building.same_value_layers_differ``
+     - Vertical layer wall or roof properties are not uniform across layers while same-value mode is enabled.
+     - :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`
+   * - ``building.same_value_no_layers``
+     - Same-value facade uniformity check cannot run because no vertical layers with valid property values are configured.
+     - :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`
+   * - ``building.same_value_unchecked``
+     - Same-value facade uniformity check was not run because the active scheme or input state leaves it unchecked.
+     - :ref:`same_albedo <validation-rule-same-albedo>`, :ref:`same_emissivity <validation-rule-same-emissivity>`
+   * - ``config.invalid_state``
+     - Configuration fails a cross-field or model-level consistency invariant.
+     - :ref:`invalid_model_state <validation-rule-invalid-model-state>`
+   * - ``config.unavailable``
+     - Validated configuration model could not be constructed for readiness or runtime checks.
+     - :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`restart_readiness <validation-rule-restart-readiness>`, :ref:`schema_completeness <validation-rule-schema-completeness>`
+   * - ``document.invalid``
+     - Configuration document fails structural document-level constraints (such as duplicate YAML keys or disallowed graph aliases).
+     - :ref:`invalid_document <validation-rule-invalid-document>`
+   * - ``document.normalisation_failed``
+     - Configuration document could not be normalised to the current schema representation.
+     - :ref:`normalisation_error <validation-rule-normalisation-error>`
+   * - ``document.not_found``
+     - Configuration file path does not exist or cannot be located.
+     - :ref:`file_not_found <validation-rule-file-not-found>`
+   * - ``document.not_mapping``
+     - Top-level YAML configuration document is not a key-value mapping.
+     - :ref:`yaml_not_mapping <validation-rule-yaml-not-mapping>`
+   * - ``document.schema_older``
+     - Configuration declares an older schema version that requires migration or compatibility handling.
+     - :ref:`schema_converted <validation-rule-schema-converted>`
+   * - ``document.schema_unsupported``
+     - Configuration declares a schema version unsupported by this validator.
+     - :ref:`schema_version <validation-rule-schema-version>`
+   * - ``document.unreadable``
+     - Configuration file could not be read or decoded as UTF-8 text.
+     - :ref:`read_error <validation-rule-read-error>`
+   * - ``document.yaml_syntax``
+     - Configuration file contains invalid YAML syntax.
+     - :ref:`yaml_parse_error <validation-rule-yaml-parse-error>`
+   * - ``field.legacy_name``
+     - Configuration uses a retired or legacy parameter name instead of the current canonical name.
+     - :ref:`schema_completeness <validation-rule-schema-completeness>`
+   * - ``field.missing``
+     - Required configuration field read in every run is absent or null.
+     - :ref:`active_scheme_nulls <validation-rule-active-scheme-nulls>`, :ref:`anthropogenic_emission_inputs_present <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`archetype_properties <validation-rule-archetype-properties>`, :ref:`biogenic_co2_inputs_present <validation-rule-biogenic-co2-inputs-present>`, :ref:`co2_parameters_present <validation-rule-co2-parameters-present>`, :ref:`conductance_parameters_present <validation-rule-conductance-parameters-present>`, :ref:`critical_physics_nulls <validation-rule-critical-physics-nulls>`, :ref:`daylight_control <validation-rule-daylight-control>`, :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`, :ref:`dls_schedule_mismatch <validation-rule-dls-schedule-mismatch>`, :ref:`drainage_blocks_present <validation-rule-drainage-blocks-present>`, :ref:`drainage_coefficients <validation-rule-drainage-coefficients>`, :ref:`dyohm_storage_inputs <validation-rule-dyohm-storage-inputs>`, :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`, :ref:`forcing_height <validation-rule-forcing-height>`, :ref:`geographic <validation-rule-geographic>`, :ref:`internal_shading <validation-rule-internal-shading>`, :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`irrigation <validation-rule-irrigation>`, :ref:`irrigation_engine_inputs_present <validation-rule-irrigation-engine-inputs-present>`, :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`, :ref:`non_null_value_error <validation-rule-non-null-value-error>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`option_dependencies <validation-rule-option-dependencies>`, :ref:`physics_params <validation-rule-physics-params>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`profile_key_error <validation-rule-profile-key-error>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`rcmethod <validation-rule-rcmethod>`, :ref:`rsl_building_frontal_area <validation-rule-rsl-building-frontal-area>`, :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`, :ref:`schema_completeness <validation-rule-schema-completeness>`, :ref:`senescence_state_error <validation-rule-senescence-state-error>`, :ref:`setpoint <validation-rule-setpoint>`, :ref:`site_required_scheme_fields <validation-rule-site-required-scheme-fields>`, :ref:`site_scheme_scalars_present <validation-rule-site-scheme-scalars-present>`, :ref:`site_structure <validation-rule-site-structure>`, :ref:`snow_block_present <validation-rule-snow-block-present>`, :ref:`snow_engine_inputs_present <validation-rule-snow-engine-inputs-present>`, :ref:`snow_initial_states_range <validation-rule-snow-initial-states-range>`, :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_blocks_present <validation-rule-stebbs-blocks-present>`, :ref:`stebbs_required_parameters <validation-rule-stebbs-required-parameters>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`, :ref:`vegetation_lai_max_positive <validation-rule-vegetation-lai-max-positive>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
+   * - ``field.needed_by_scheme``
+     - Configuration field required by an active physics or model option is absent or null.
+     - :ref:`active_scheme_nulls <validation-rule-active-scheme-nulls>`, :ref:`anthropogenic_emission_inputs_present <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`archetype_properties <validation-rule-archetype-properties>`, :ref:`biogenic_co2_inputs_present <validation-rule-biogenic-co2-inputs-present>`, :ref:`co2_parameters_present <validation-rule-co2-parameters-present>`, :ref:`conductance_parameters_present <validation-rule-conductance-parameters-present>`, :ref:`critical_physics_nulls <validation-rule-critical-physics-nulls>`, :ref:`daylight_control <validation-rule-daylight-control>`, :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`, :ref:`dls_schedule_mismatch <validation-rule-dls-schedule-mismatch>`, :ref:`drainage_blocks_present <validation-rule-drainage-blocks-present>`, :ref:`drainage_coefficients <validation-rule-drainage-coefficients>`, :ref:`dyohm_storage_inputs <validation-rule-dyohm-storage-inputs>`, :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`, :ref:`forcing_height <validation-rule-forcing-height>`, :ref:`geographic <validation-rule-geographic>`, :ref:`internal_shading <validation-rule-internal-shading>`, :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`irrigation <validation-rule-irrigation>`, :ref:`irrigation_engine_inputs_present <validation-rule-irrigation-engine-inputs-present>`, :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`, :ref:`non_null_value_error <validation-rule-non-null-value-error>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`option_dependencies <validation-rule-option-dependencies>`, :ref:`physics_params <validation-rule-physics-params>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`profile_key_error <validation-rule-profile-key-error>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`rcmethod <validation-rule-rcmethod>`, :ref:`rsl_building_frontal_area <validation-rule-rsl-building-frontal-area>`, :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`, :ref:`schema_completeness <validation-rule-schema-completeness>`, :ref:`senescence_state_error <validation-rule-senescence-state-error>`, :ref:`setpoint <validation-rule-setpoint>`, :ref:`site_required_scheme_fields <validation-rule-site-required-scheme-fields>`, :ref:`site_scheme_scalars_present <validation-rule-site-scheme-scalars-present>`, :ref:`site_structure <validation-rule-site-structure>`, :ref:`snow_block_present <validation-rule-snow-block-present>`, :ref:`snow_engine_inputs_present <validation-rule-snow-engine-inputs-present>`, :ref:`snow_initial_states_range <validation-rule-snow-initial-states-range>`, :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_blocks_present <validation-rule-stebbs-blocks-present>`, :ref:`stebbs_required_parameters <validation-rule-stebbs-required-parameters>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`, :ref:`vegetation_lai_max_positive <validation-rule-vegetation-lai-max-positive>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
+   * - ``field.omitted``
+     - Optional or defaulted field was omitted and supplied with its model default or derived value.
+     - :ref:`default_applied <validation-rule-default-applied>`, :ref:`dls_timezone_fix <validation-rule-dls-timezone-fix>`, :ref:`rcmethod_capacity_fix <validation-rule-rcmethod-capacity-fix>`, :ref:`soilstore_initialisation <validation-rule-soilstore-initialisation>`
+   * - ``field.spelling_clash``
+     - Configuration specifies two conflicting spellings or aliases for the same parameter.
+     - :ref:`spelling_clash <validation-rule-spelling-clash>`
+   * - ``field.unknown``
+     - Configuration contains an unrecognised field not permitted by the schema.
+     - :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`schema_completeness <validation-rule-schema-completeness>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`
+   * - ``field.unused_value``
+     - Field carries a value that is unused under the selected model options and can be cleared.
+     - :ref:`disabled_scheme_nullification <validation-rule-disabled-scheme-nullification>`, :ref:`rcmethod_capacity_fix <validation-rule-rcmethod-capacity-fix>`, :ref:`setpoint_cleanup <validation-rule-setpoint-cleanup>`, :ref:`wwr_wall_window_cleanup <validation-rule-wwr-wall-window-cleanup>`
+   * - ``forcing.height_below_canopy``
+     - Forcing measurement height lies at or below the urban canopy or displacement height.
+     - :ref:`forcing_height <validation-rule-forcing-height>`
+   * - ``forcing.height_unchecked``
+     - Forcing measurement height could not be checked against canopy height from the supplied inputs.
+     - :ref:`forcing_height <validation-rule-forcing-height>`
+   * - ``forcing.height_unusual``
+     - Forcing measurement height is outside the typical range for the configured canopy.
+     - :ref:`forcing_height <validation-rule-forcing-height>`
+   * - ``forcing.invalid``
+     - Forcing file reference or forcing data fails structural or content validation.
+     - :ref:`forcing_data <validation-rule-forcing-data>`
+   * - ``forcing.run_period``
+     - Forcing preparation, run-period coverage, or physics validation failed for the configured simulation period.
+     - :ref:`run_period <validation-rule-run-period>`
+   * - ``forcing.runtime_warning``
+     - Forcing check deferred or issued a non-blocking runtime warning.
+     - :ref:`forcing_data <validation-rule-forcing-data>`
+   * - ``forcing.sample_lacks_ldown``
+     - Observed incoming longwave radiation is selected with the bundled sample forcing file, which lacks Ldown.
+     - :ref:`net_radiation_observed_ldown_sample_forcing <validation-rule-net-radiation-observed-ldown-sample-forcing>`
+   * - ``forcing.timestep_mismatch``
+     - Forcing data cadence does not match the configured model timestep.
+     - :ref:`forcing_data <validation-rule-forcing-data>`
+   * - ``geography.dls_incomplete``
+     - Daylight saving configuration specifies only one of startdls and enddls.
+     - :ref:`geographic <validation-rule-geographic>`
+   * - ``geography.dls_lookup_unavailable``
+     - Daylight saving schedule lookup could not run for the site coordinates.
+     - :ref:`geographic <validation-rule-geographic>`
+   * - ``geography.dls_schedule_mismatch``
+     - Configured daylight saving dates do not match the expected schedule for the site location and year.
+     - :ref:`dls_schedule_mismatch <validation-rule-dls-schedule-mismatch>`
+   * - ``geography.dls_unsupported_schedule``
+     - Site timezone observes a daylight saving schedule not representable by a single startdls/enddls pair.
+     - :ref:`geographic <validation-rule-geographic>`
+   * - ``geography.timezone_mismatch``
+     - Site UTC timezone offset is inconsistent with the location's standard UTC offset for the simulation year.
+     - :ref:`dls_timezone_fix <validation-rule-dls-timezone-fix>`
+   * - ``initial_state.albedo_relaxed_bound``
+     - Initial surface albedo lies outside [alb_min, alb_max] while strict initial-state bounds are disabled.
+     - :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`
+   * - ``initial_state.computed_at_run``
+     - Initial state value is computed at run time and need not be supplied manually.
+     - :ref:`veg_albedo <validation-rule-veg-albedo>`
+   * - ``initial_state.seasonal_value``
+     - Initial state (LAI, albedo, or temperature) does not match the expected seasonal value for the start date.
+     - :ref:`initial_state_temperatures <validation-rule-initial-state-temperatures>`, :ref:`seasonal_lai_albedo <validation-rule-seasonal-lai-albedo>`
+   * - ``initial_state.soil_dry_start``
+     - Initial soil water store starts unusually dry relative to soil store capacity.
+     - :ref:`land_cover <validation-rule-land-cover>`
+   * - ``irrigation.season_unusual``
+     - Irrigation start or end day of year is unusual for the site hemisphere.
+     - :ref:`irrigation <validation-rule-irrigation>`
+   * - ``irrigation.window_incomplete``
+     - Irrigation window specifies only one of ie_start and ie_end.
+     - :ref:`irrigation <validation-rule-irrigation>`
+   * - ``land_cover.all_fractions_zero``
+     - All seven land-cover surface fractions are zero or missing.
+     - :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`
+   * - ``land_cover.fraction_drift``
+     - Land-cover surface fractions deviate slightly from 1.0 within the normalisable drift tolerance.
+     - :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_fraction_fix <validation-rule-land-cover-fraction-fix>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`
+   * - ``land_cover.fraction_sum``
+     - Land-cover surface fractions do not sum to 1.0 within tolerance.
+     - :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`
+   * - ``land_cover.frontal_area``
+     - Frontal area index is inconsistent with building or tree plan geometry.
+     - :ref:`morphology <validation-rule-morphology>`
+   * - ``land_cover.soil_depth_zero``
+     - Soil depth is zero on an active surface with positive soil store capacity.
+     - :ref:`soil_depth_capacity <validation-rule-soil-depth-capacity>`
+   * - ``land_cover.surface_inactive``
+     - Surface has zero fraction while carrying parameters beyond sfr.
+     - :ref:`land_cover <validation-rule-land-cover>`
+   * - ``land_cover.water_routing``
+     - Surface water distribution fractions fail routing or sum constraints.
+     - :ref:`water_distribution_routing <validation-rule-water-distribution-routing>`
+   * - ``output.frequency_timestep``
+     - Output frequency is not a positive integer multiple of the model timestep.
+     - :ref:`output_frequency_timestep <validation-rule-output-frequency-timestep>`
+   * - ``output.provisional_groups``
+     - Output configuration selects provisional variable groups without explicitly enabling include_provisional.
+     - :ref:`output_provisional_groups <validation-rule-output-provisional-groups>`
+   * - ``output.stream_chunk``
+     - Streaming output chunk configuration is invalid or incompatible with other output settings.
+     - :ref:`output_stream_chunk <validation-rule-output-stream-chunk>`
+   * - ``output.timestamp_reference``
+     - Output timestamp reference conflicts with the site timezone or daylight saving configuration.
+     - :ref:`output_daylight_timezone <validation-rule-output-daylight-timezone>`
+   * - ``profile.bad_keys``
+     - Diurnal or sub-hourly profile contains invalid or unrecognised slot keys.
+     - :ref:`profile_key_error <validation-rule-profile-key-error>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`ten_minute_profile_keys <validation-rule-ten-minute-profile-keys>`
+   * - ``profile.incomplete``
+     - Diurnal or sub-hourly profile is missing required slots, malformed, or contains invalid or prohibited values.
+     - :ref:`hourly_profile_complete <validation-rule-hourly-profile-complete>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`
+   * - ``run.bounds_invalid``
+     - Simulation start or end date bounds are malformed or unordered.
+     - :ref:`simulation_bounds <validation-rule-simulation-bounds>`
+   * - ``run.season_unknown``
+     - Simulation season could not be determined from the configured start date and latitude.
+     - :ref:`seasonal_bounds_unavailable <validation-rule-seasonal-bounds-unavailable>`
+   * - ``runtime.backend_unavailable``
+     - Compiled SUEWS execution backend is unavailable in this environment.
+     - :ref:`backend_readiness <validation-rule-backend-readiness>`
+   * - ``runtime.restart_grid_mismatch``
+     - Checkpoint grid IDs do not match the configured site grid IDs.
+     - :ref:`restart_readiness <validation-rule-restart-readiness>`
+   * - ``runtime.restart_invalid``
+     - Restart checkpoint, site grid IDs, or runtime preflight checks failed.
+     - :ref:`restart_readiness <validation-rule-restart-readiness>`
+   * - ``scheme.experimental``
+     - Configuration enables an experimental physics or model scheme.
+     - :ref:`experimental_features <validation-rule-experimental-features>`
+   * - ``scheme.incompatible``
+     - Selected physics or model options are incompatible with each other.
+     - :ref:`option_dependencies <validation-rule-option-dependencies>`
+   * - ``scheme.section_empty``
+     - Physics configuration section is empty or missing required scheme selectors.
+     - :ref:`physics_params <validation-rule-physics-params>`
+   * - ``scheme.unknown_name``
+     - Physics option specifies an unrecognised scheme name or code.
+     - :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`
+   * - ``soil_observation.inconsistent``
+     - Observed soil moisture configuration is internally inconsistent.
+     - :ref:`soil_observation_consistency <validation-rule-soil-observation-consistency>`
+   * - ``spartacus.fraction_sum``
+     - SPARTACUS building and vegetation layer fractions exceed 1.0 in a vertical layer.
+     - :ref:`spartacus_geometry <validation-rule-spartacus-geometry>`
+   * - ``spartacus.ground_veg_missing``
+     - SPARTACUS upper layers contain vegetation while the ground-level vegetation fraction is zero.
+     - :ref:`spartacus_geometry <validation-rule-spartacus-geometry>`
+   * - ``spartacus.height_exceeds_domain``
+     - Building or tree height exceeds the top of the SPARTACUS vertical layer domain.
+     - :ref:`spartacus_geometry <validation-rule-spartacus-geometry>`
+   * - ``spartacus.lowest_layer_mismatch``
+     - Lowest SPARTACUS vertical layer fraction does not match the surface plan fraction.
+     - :ref:`land_cover <validation-rule-land-cover>`
+   * - ``spartacus.veg_above_canopy``
+     - SPARTACUS layer contains nonzero vegetation fraction above the tallest configured tree height.
+     - :ref:`spartacus_geometry <validation-rule-spartacus-geometry>`
+   * - ``stebbs.facet_parameters_used``
+     - STEBBS is active alongside supplied facet material parameters that should be reviewed.
+     - :ref:`rcmethod <validation-rule-rcmethod>`
+   * - ``stebbs.metabolism_without_occupants``
+     - STEBBS metabolism profile is nonzero while building occupant count is zero.
+     - :ref:`occupants_metabolism <validation-rule-occupants-metabolism>`
+   * - ``stebbs.setpoint_unusual``
+     - STEBBS heating or cooling setpoint lies outside the typical comfort range.
+     - :ref:`setpoint <validation-rule-setpoint>`
+   * - ``validator.check_passed``
+     - Validation check completed without reporting a problem.
+     - any rule (passing check marker)
+   * - ``validator.cleanup_warning``
+     - Validator could not remove a temporary working artefact after a run.
+     - :ref:`cleanup_warning <validation-rule-cleanup-warning>`, :ref:`temporary_cleanup_failed <validation-rule-temporary-cleanup-failed>`
+   * - ``validator.fix_oscillation``
+     - Iterative scientific fix planner detected oscillating patches and stopped.
+     - :ref:`fix_oscillation <validation-rule-fix-oscillation>`, :ref:`fix_round_cap <validation-rule-fix-round-cap>`, :ref:`wwr_wall_window_cleanup <validation-rule-wwr-wall-window-cleanup>`
+   * - ``validator.init_failed``
+     - Validation pipeline could not initialise from the supplied input.
+     - :ref:`validation_initialization <validation-rule-validation-initialization>`
+   * - ``validator.internal_error``
+     - Unexpected internal validator error prevented normal check execution.
+     - :ref:`malformed_yaml_header <validation-rule-malformed-yaml-header>`, :ref:`missing_report <validation-rule-missing-report>`, :ref:`missing_yaml <validation-rule-missing-yaml>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`pipeline_exception <validation-rule-pipeline-exception>`, :ref:`pydantic_model <validation-rule-pydantic-model>`
+   * - ``validator.patch_conflict``
+     - Two scientific fix proposals targeted the same YAML path with conflicting values.
+     - :ref:`patch_conflict <validation-rule-patch-conflict>`
+   * - ``validator.rule_failed``
+     - A validation rule raised an unexpected exception and did not finish.
+     - any rule (shared execution code)
+   * - ``validator.rule_skipped``
+     - A validation rule was skipped because a field it reads is invalid.
+     - any rule (shared execution code)
+   * - ``validator.schema_drift_hint``
+     - Unknown fields suggest the configuration was written for a different SUEWS schema version.
+     - :ref:`pydantic_model <validation-rule-pydantic-model>`
+   * - ``validator.summary``
+     - Summary record emitted at the end of a validation pass.
+     - :ref:`validation_summary <validation-rule-validation-summary>`
+   * - ``value.invalid``
+     - Parameter value fails a domain validation constraint.
+     - :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`senescence_state_error <validation-rule-senescence-state-error>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`
+   * - ``value.not_allowed``
+     - Parameter value is not among the allowed discrete values.
+     - :ref:`daylight_control <validation-rule-daylight-control>`, :ref:`internal_shading <validation-rule-internal-shading>`, :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`irrigation_weekday_flags <validation-rule-irrigation-weekday-flags>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_props <validation-rule-stebbs-props>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
+   * - ``value.not_finite``
+     - Numeric parameter value is NaN, infinite, or overflows float range.
+     - :ref:`anthropogenic_emission_inputs_present <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`archetype_properties <validation-rule-archetype-properties>`, :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`, :ref:`dls_schedule_mismatch <validation-rule-dls-schedule-mismatch>`, :ref:`drainage_blocks_present <validation-rule-drainage-blocks-present>`, :ref:`drainage_coefficients <validation-rule-drainage-coefficients>`, :ref:`dyohm_storage_inputs <validation-rule-dyohm-storage-inputs>`, :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`, :ref:`forcing_height <validation-rule-forcing-height>`, :ref:`geographic <validation-rule-geographic>`, :ref:`hourly_profile_complete <validation-rule-hourly-profile-complete>`, :ref:`internal_shading <validation-rule-internal-shading>`, :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`irrigation <validation-rule-irrigation>`, :ref:`irrigation_engine_inputs_present <validation-rule-irrigation-engine-inputs-present>`, :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`rcmethod <validation-rule-rcmethod>`, :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`, :ref:`site_scheme_scalars_present <validation-rule-site-scheme-scalars-present>`, :ref:`snow_initial_states_range <validation-rule-snow-initial-states-range>`, :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_blocks_present <validation-rule-stebbs-blocks-present>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`, :ref:`vegetation_lai_max_positive <validation-rule-vegetation-lai-max-positive>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
+   * - ``value.out_of_range``
+     - Numeric or sequence parameter value lies outside its permitted bounds.
+     - :ref:`anthropogenic_emission_inputs_present <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`archetype_properties <validation-rule-archetype-properties>`, :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`, :ref:`dls_schedule_mismatch <validation-rule-dls-schedule-mismatch>`, :ref:`drainage_blocks_present <validation-rule-drainage-blocks-present>`, :ref:`drainage_coefficients <validation-rule-drainage-coefficients>`, :ref:`dyohm_storage_inputs <validation-rule-dyohm-storage-inputs>`, :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`, :ref:`forcing_height <validation-rule-forcing-height>`, :ref:`geographic <validation-rule-geographic>`, :ref:`internal_shading <validation-rule-internal-shading>`, :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`irrigation <validation-rule-irrigation>`, :ref:`irrigation_engine_inputs_present <validation-rule-irrigation-engine-inputs-present>`, :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`, :ref:`morphology <validation-rule-morphology>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`rcmethod <validation-rule-rcmethod>`, :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`, :ref:`site_scheme_scalars_present <validation-rule-site-scheme-scalars-present>`, :ref:`snow_initial_states_range <validation-rule-snow-initial-states-range>`, :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`, :ref:`soilstore_initialisation <validation-rule-soilstore-initialisation>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_blocks_present <validation-rule-stebbs-blocks-present>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`, :ref:`vegetation_lai_max_positive <validation-rule-vegetation-lai-max-positive>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
+   * - ``value.wrong_order``
+     - Paired parameter values violate a required ordering constraint.
+     - :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`, :ref:`land_cover_parameters_present <validation-rule-land-cover-parameters-present>`, :ref:`roughness_length_order <validation-rule-roughness-length-order>`, :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`, :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
+   * - ``value.wrong_type``
+     - Parameter value has the wrong data type for its schema field.
+     - :ref:`anthropogenic_emission_inputs_present <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`archetype_properties <validation-rule-archetype-properties>`, :ref:`critical_physics_nulls <validation-rule-critical-physics-nulls>`, :ref:`deciduous_porosity_range <validation-rule-deciduous-porosity-range>`, :ref:`dls_schedule_mismatch <validation-rule-dls-schedule-mismatch>`, :ref:`drainage_blocks_present <validation-rule-drainage-blocks-present>`, :ref:`drainage_coefficients <validation-rule-drainage-coefficients>`, :ref:`dyohm_storage_inputs <validation-rule-dyohm-storage-inputs>`, :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`, :ref:`forcing_height <validation-rule-forcing-height>`, :ref:`geographic <validation-rule-geographic>`, :ref:`internal_shading <validation-rule-internal-shading>`, :ref:`invalid_field_value <validation-rule-invalid-field-value>`, :ref:`irrigation <validation-rule-irrigation>`, :ref:`irrigation_engine_inputs_present <validation-rule-irrigation-engine-inputs-present>`, :ref:`land_cover <validation-rule-land-cover>`, :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`, :ref:`non_null_value_error <validation-rule-non-null-value-error>`, :ref:`older_schema_validation <validation-rule-older-schema-validation>`, :ref:`physics_params <validation-rule-physics-params>`, :ref:`physics_scheme_fields_present <validation-rule-physics-scheme-fields-present>`, :ref:`profile_key_error <validation-rule-profile-key-error>`, :ref:`pydantic_model <validation-rule-pydantic-model>`, :ref:`rcmethod <validation-rule-rcmethod>`, :ref:`same_surface_property_uniform <validation-rule-same-surface-property-uniform>`, :ref:`senescence_state_error <validation-rule-senescence-state-error>`, :ref:`site_scheme_scalars_present <validation-rule-site-scheme-scalars-present>`, :ref:`site_structure <validation-rule-site-structure>`, :ref:`snow_initial_states_range <validation-rule-snow-initial-states-range>`, :ref:`snow_parameter_order <validation-rule-snow-parameter-order>`, :ref:`spartacus_inputs_present <validation-rule-spartacus-inputs-present>`, :ref:`stebbs_blocks_present <validation-rule-stebbs-blocks-present>`, :ref:`stebbs_ten_minute_profiles_complete <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`vegetation_albedo_range <validation-rule-vegetation-albedo-range>`, :ref:`vegetation_lai_max_positive <validation-rule-vegetation-lai-max-positive>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
+   * - ``vertical_layers.dimension_mismatch``
+     - Vertical or thermal layer array length does not match the required layer count.
+     - :ref:`ehc_facet_inputs_present <validation-rule-ehc-facet-inputs-present>`, :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
+   * - ``vertical_layers.too_many``
+     - Number of vertical layers exceeds the model maximum.
+     - :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`

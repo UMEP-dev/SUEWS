@@ -72,12 +72,10 @@ CONTAINS
          NetRadiationMethod_use = 0
 
          IF (SnowUse == SNOW_ENABLED) THEN !If snow is modelled, NARP is needed for surface temperature
-            ! NetRadiationMethod=3000
             NetRadiationMethod_use = 3000
             ! NARP models ldown from air temperature and RH for the snow
             ! partition, even when ldown is observed (gh#2865).
             ldown_source = LDOWN_AIR
-            !NetRadiationMethod=NetRadiationMethod/1000
          END IF
 
       ELSEIF (NetRadiationMethod > 0) THEN !Modelled Q* is used (NARP)
@@ -87,12 +85,6 @@ CONTAINS
             ! after the introduction of iteration-based tsurf, TS 20 Sep 2019
             ldown_source = ldown_source_from_digit(MOD(NetRadiationMethod, 10))
             NetRadiationMethod_use = NetRadiationMethod
-
-            ! prior to introduction of iteration-based tsurf, TS 20 Sep 2019
-            ! IF (NetRadiationMethod == 1) ldown_option = 1
-            ! IF (NetRadiationMethod == 2) ldown_option = 2
-            ! IF (NetRadiationMethod == 3) ldown_option = 3
-            ! NetRadiationMethod_use = NetRadiationMethod
 
          ELSEIF (NetRadiationMethod >= 100 .AND. NetRadiationMethod < 1000) THEN
             AlbedoChoice = 1
@@ -114,7 +106,6 @@ CONTAINS
                CALL set_supy_error(100, 'NARP: NetRadiationMethod value not usable')
                RETURN
             END IF
-
          END IF
 
          !If bad NetRadiationMethod value

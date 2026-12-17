@@ -36,11 +36,9 @@ ABSENT_FIELD_CODES = frozenset({FIELD_MISSING, FIELD_NEEDED_BY_SCHEME})
 
 #: A rule that could not run to completion.
 RULE_FAILED = "validator.rule_failed"
-#: A rule skipped because a field it reads is invalid.
-RULE_SKIPPED = "validator.rule_skipped"
 #: Shared execution-lifecycle codes emitted by the validator runner rather than
 #: a rule's own domain logic.
-SHARED_EXECUTION_CODES: frozenset[str] = frozenset({RULE_FAILED, RULE_SKIPPED})
+SHARED_EXECUTION_CODES: frozenset[str] = frozenset({RULE_FAILED})
 #: A passing check.
 CHECK_PASSED = "validator.check_passed"
 #: The validator itself failed, rather than finding a problem in the input.
@@ -350,9 +348,6 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
     ),
     "validator.rule_failed": (
         "A validation rule raised an unexpected exception and did not finish."
-    ),
-    "validator.rule_skipped": (
-        "A validation rule was skipped because a field it reads is invalid."
     ),
     "validator.schema_drift_hint": (
         "Unknown fields suggest the configuration was written for a different "

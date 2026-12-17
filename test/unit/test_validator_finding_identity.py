@@ -719,7 +719,8 @@ def test_r1_review_regressions_blocked_ec_and_startup_json(
     ]
     assert drainage_evals, blocked_report.rule_evaluations
     assert any(
-        rec.get("status") == "skipped"
+        rec.get("status") == "blocked"
+        and rec.get("reason") == "invalid_input"
         and "sites[0].properties.land_cover" in (rec.get("blocked_by") or [])
         for rec in drainage_evals
     ), drainage_evals

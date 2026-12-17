@@ -658,9 +658,13 @@ def test_r4_weekday_type_error(value):
         "invalid_field_value",
         "pydantic_model",
     ]
-    assert any(
-        i.rule_id == "irrigation" and "skipped" in i.message.lower()
-        for i in report.warnings
+    irr_rec = next(
+        r for r in report.rule_evaluations if r["rule_id"] == "irrigation"
+    )
+    assert irr_rec["status"] == "blocked"
+    assert irr_rec["reason"] == "invalid_input"
+    assert not any(
+        i.rule_id == "irrigation" for i in report.warnings
     )
 
 
@@ -688,12 +692,12 @@ def test_r3_dyohm_owners(method):
     layers.update(k=[], dz=[1.0])
     report = validate_config(data, mode="dev")
     # The schema rejects a negative ratio before DyOHM can use it.
-    assert any(
-        i.rule_id == "dyohm_storage_inputs"
-        and "skipped" in i.message.lower()
-        and "lambda_c" in i.message
-        for i in report.warnings
+    dyohm_rec = next(
+        r for r in report.rule_evaluations if r["rule_id"] == "dyohm_storage_inputs"
     )
+    assert dyohm_rec["status"] == "blocked"
+    assert dyohm_rec["reason"] == "invalid_input"
+    assert any("lambda_c" in p for p in dyohm_rec.get("blocked_by", ()))
     assert not any(i.rule_id == "dyohm_storage_inputs" and "lambda_c" in i.message
                    for i in report.errors)
     for field, owner in (

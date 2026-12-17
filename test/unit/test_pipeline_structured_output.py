@@ -182,8 +182,8 @@ def test_findings_exclude_pass_and_use_catalogue_category(tmp_path, sample_yaml_
                     Issue(
                         phase="B",
                         severity=SEVERITY_WARNING,
-                        code="validator.rule_skipped",
-                        message="Skipped",
+                        code="value.invalid",
+                        message="Warning",
                         category="VALIDATOR",
                         rule_id="physics_params",
                     ),

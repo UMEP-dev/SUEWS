@@ -1390,11 +1390,6 @@ def combine_vertical_checks(structure, science) -> None:
         if not (
             (issue._layer_check == LAYER_LENGTH and issue.yaml_path in repaired)
             or (issue._layer_check == LAYER_INPUT and issue.yaml_path in limits)
-            or (
-                issue.rule_id == rule
-                and first.get("blocked_by")
-                and second.get("blocked_by")
-            )
         )
     ]
 
@@ -1402,6 +1397,7 @@ def combine_vertical_checks(structure, science) -> None:
     def priority(entry):
         return (
             entry["status"] == "incomplete",
+            entry["status"] == "blocked",
             bool(entry.get("blocked_by")),
             entry["blocks"],
         )
@@ -1411,7 +1407,17 @@ def combine_vertical_checks(structure, science) -> None:
         if priority(first) >= priority(second)
         else (science, structure)
     )
-    record(keep)["issue_count"] = sum(
+    kept_rec = record(keep)
+    if first["status"] == "blocked" and second["status"] == "blocked":
+        merged_blocked_by = list(
+            dict.fromkeys([
+                *(first.get("blocked_by") or ()),
+                *(second.get("blocked_by") or ()),
+            ])
+        )
+        if merged_blocked_by:
+            kept_rec["blocked_by"] = merged_blocked_by
+    kept_rec["issue_count"] = sum(
         issue.rule_id == rule
         for report in (structure, science)
         for issue in report.issues
@@ -1851,7 +1857,7 @@ def _validate_single_forcing_file(
 
 
 RUNTIME_FORCING_WARNING = (
-    "model.control.forcing.file is null: forcing-file checks were skipped. "
+    "model.control.forcing.file is null: forcing-file checks were deferred. "
     "Supply forcing with SUEWSSimulation.update_forcing() before run()."
 )
 
@@ -3154,29 +3160,22 @@ def annotate_missing_parameters(
         migration_errors=migration_errors,
         gridiv_issues=gridiv_issues,
     )
-    if vl_blocked_by:
-        from ..catalogue.rules_core import invalid_field_result, rule_blocked_result
+    if vl_blocked_by and _invalid_fields_out is None:
+        from ..catalogue.rules_core import invalid_field_result
 
-        issues.append(
-            replace(
-                rule_blocked_result(
-                    "vertical_layer_dimensions", vl_blocked_by
-                ).to_issue(),
-                phase="A",
+        for exc in vl_invalid.values():
+            issues.append(
+                replace(invalid_field_result(exc).to_issue(), phase="A")
             )
-        )
-        if _invalid_fields_out is None:
-            for exc in vl_invalid.values():
-                issues.append(
-                    replace(invalid_field_result(exc).to_issue(), phase="A")
-                )
     forcing_deferred = forcing == "on" and forcing_file_is_runtime(user_data)
     rule_evals = _build_phase_a_rule_evaluations(
+        vl_checked=True,
         vl_active=vl_active,
         vl_blocked_by=vl_blocked_by,
         nlayer_limit_errors=nlayer_limit_errors,
         dimension_errors=dimension_errors,
         forcing_ran=(forcing == "on"),
+        forcing_enabled=(forcing == "on"),
         forcing_deferred=forcing_deferred,
         forcing_errors=forcing_errors,
         forcing_warnings=forcing_warnings,
@@ -3184,6 +3183,7 @@ def annotate_missing_parameters(
         missing_params=missing_params,
         extra_params=extra_params,
         migration_errors=migration_errors,
+        gridiv_checked=True,
         gridiv_applies=gridiv_applies,
         gridiv_issues=gridiv_issues,
     )
@@ -3231,12 +3231,14 @@ def _evaluate_site_gridiv_unique(raw_data) -> tuple[bool, list]:
 
 def _build_phase_a_rule_evaluations(
     *,
+    vl_checked: bool = False,
     vl_active: bool = False,
     vl_blocked_by: Sequence[str] = (),
     nlayer_limit_errors=None,
     dimension_errors=None,
     dimension_error_exc: BaseException | None = None,
     forcing_ran: bool = False,
+    forcing_enabled: bool = False,
     forcing_deferred: bool = False,
     forcing_errors=None,
     forcing_warnings=None,
@@ -3244,8 +3246,10 @@ def _build_phase_a_rule_evaluations(
     missing_params=None,
     extra_params=None,
     migration_errors=None,
+    gridiv_checked: bool = False,
     gridiv_applies: bool = False,
     gridiv_issues=None,
+    stop_reason: str = "upstream_failed",
 ) -> list[dict]:
     """Build ``RuleEvaluationRecord`` dicts for Phase A's static catalogue rules."""
     from ..catalogue.rules_core import (  # ruff: ignore[import-outside-top-level]
@@ -3260,7 +3264,8 @@ def _build_phase_a_rule_evaluations(
         records.append(
             RuleEvaluationRecord(
                 rule_id="schema_completeness",
-                status="skipped",
+                status="blocked",
+                reason=stop_reason,  # type: ignore[arg-type]
                 verdict=None,
                 blocks=False,
                 issue_count=0,
@@ -3305,16 +3310,29 @@ def _build_phase_a_rule_evaluations(
         records.append(
             RuleEvaluationRecord(
                 rule_id="vertical_layer_dimensions",
-                status="skipped",
-                issue_count=1,
+                status="blocked",
+                reason="invalid_input",
+                issue_count=0,
                 blocked_by=tuple(vl_blocked_by),
+            )
+        )
+    elif not vl_checked:
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="vertical_layer_dimensions",
+                status="blocked",
+                reason=stop_reason,  # type: ignore[arg-type]
+                verdict=None,
+                blocks=False,
+                issue_count=0,
             )
         )
     elif not vl_active:
         records.append(
             RuleEvaluationRecord(
                 rule_id="vertical_layer_dimensions",
-                status="skipped",
+                status="not_applicable",
+                reason="inapplicable_physics",
                 verdict=None,
                 blocks=False,
                 issue_count=0,
@@ -3340,11 +3358,23 @@ def _build_phase_a_rule_evaluations(
 
     # 3. site_gridiv_unique (evaluated before forcing checks; gh#2885)
     dup_list = list(gridiv_issues or ())
-    if not gridiv_applies:
+    if not gridiv_checked:
         records.append(
             RuleEvaluationRecord(
                 rule_id="site_gridiv_unique",
-                status="skipped",
+                status="blocked",
+                reason=stop_reason,  # type: ignore[arg-type]
+                verdict=None,
+                blocks=False,
+                issue_count=0,
+            )
+        )
+    elif not gridiv_applies:
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="site_gridiv_unique",
+                status="not_applicable",
+                reason="inapplicable_physics",
                 verdict=None,
                 blocks=False,
                 issue_count=0,
@@ -3370,14 +3400,32 @@ def _build_phase_a_rule_evaluations(
     # 4. forcing_data
     f_errs = list(forcing_errors or ())
     f_warns = list(forcing_warnings or ())
-    if not forcing_ran or (forcing_deferred and not f_errs):
+    if forcing_deferred and not f_errs:
         records.append(
             RuleEvaluationRecord(
                 rule_id="forcing_data",
-                status="skipped",
+                status="blocked",
+                reason="deferred_input",
                 verdict=None,
                 blocks=False,
-                issue_count=len(f_warns) if forcing_deferred else 0,
+                issue_count=len(f_warns),
+            )
+        )
+    elif not forcing_ran:
+        if stop_reason == "parse_failed":
+            f_status, f_reason = "blocked", "parse_failed"
+        elif forcing_enabled:
+            f_status, f_reason = "blocked", "deferred_input"
+        else:
+            f_status, f_reason = "not_applicable", "disabled"
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="forcing_data",
+                status=f_status,  # type: ignore[arg-type]
+                reason=f_reason,  # type: ignore[arg-type]
+                verdict=None,
+                blocks=False,
+                issue_count=0,
             )
         )
     else:
@@ -3427,7 +3475,11 @@ def _phase_a_failure_report(
         yaml_in=user_file,
         yaml_out=uptodate_file,
         text_report_path=report_file,
-        extra={"rule_evaluations": _build_phase_a_rule_evaluations()},
+        extra={
+            "rule_evaluations": _build_phase_a_rule_evaluations(
+                stop_reason="parse_failed"
+            )
+        },
     )
 
 

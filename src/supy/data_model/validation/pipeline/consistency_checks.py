@@ -545,7 +545,7 @@ def _collect_land_cover_sum_issues(
 
 def _phase_c_skipped_records() -> list[RuleEvaluationRecord]:
     return [
-        RuleEvaluationRecord(rule_id=rid, status="skipped")
+        RuleEvaluationRecord(rule_id=rid, status="blocked", reason="parse_failed")
         for rid in ("pydantic_model", "critical_physics_nulls", "land_cover_sum_kernel")
     ]
 
@@ -620,9 +620,15 @@ def validate_phase_c(
                     error=f"{type(exc).__name__}: {exc}",
                 ),
                 RuleEvaluationRecord(
-                    rule_id="critical_physics_nulls", status="skipped"
+                    rule_id="critical_physics_nulls",
+                    status="blocked",
+                    reason="upstream_failed",
                 ),
-                RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
+                RuleEvaluationRecord(
+                    rule_id="land_cover_sum_kernel",
+                    status="blocked",
+                    reason="upstream_failed",
+                ),
             ],
         )
 
@@ -860,9 +866,15 @@ def validate_phase_c(
                     issue_count=pydantic_err_count,
                 ),
                 RuleEvaluationRecord(
-                    rule_id="critical_physics_nulls", status="skipped"
+                    rule_id="critical_physics_nulls",
+                    status="blocked",
+                    reason="upstream_failed",
                 ),
-                RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
+                RuleEvaluationRecord(
+                    rule_id="land_cover_sum_kernel",
+                    status="blocked",
+                    reason="upstream_failed",
+                ),
             ],
         )
     except ValueError as exc:
@@ -896,9 +908,15 @@ def validate_phase_c(
                     issue_count=1,
                 ),
                 RuleEvaluationRecord(
-                    rule_id="critical_physics_nulls", status="skipped"
+                    rule_id="critical_physics_nulls",
+                    status="blocked",
+                    reason="upstream_failed",
                 ),
-                RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
+                RuleEvaluationRecord(
+                    rule_id="land_cover_sum_kernel",
+                    status="blocked",
+                    reason="upstream_failed",
+                ),
             ],
         )
     except (TypeError, AttributeError) as exc:
@@ -931,9 +949,15 @@ def validate_phase_c(
                     error=f"{type(drift_exc).__name__}: {drift_exc}",
                 ),
                 RuleEvaluationRecord(
-                    rule_id="critical_physics_nulls", status="skipped"
+                    rule_id="critical_physics_nulls",
+                    status="blocked",
+                    reason="upstream_failed",
                 ),
-                RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
+                RuleEvaluationRecord(
+                    rule_id="land_cover_sum_kernel",
+                    status="blocked",
+                    reason="upstream_failed",
+                ),
             ],
         )
     except Exception as exc:
@@ -961,9 +985,15 @@ def validate_phase_c(
                     error=f"{type(exc).__name__}: {exc}",
                 ),
                 RuleEvaluationRecord(
-                    rule_id="critical_physics_nulls", status="skipped"
+                    rule_id="critical_physics_nulls",
+                    status="blocked",
+                    reason="upstream_failed",
                 ),
-                RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
+                RuleEvaluationRecord(
+                    rule_id="land_cover_sum_kernel",
+                    status="blocked",
+                    reason="upstream_failed",
+                ),
             ],
         )
     finally:

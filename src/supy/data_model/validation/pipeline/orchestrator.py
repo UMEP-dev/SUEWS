@@ -27,8 +27,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .report_writer import REPORT_WRITER, sync_text_report_stopping_phase
-from .report_schema import Issue, PhaseReport, is_invalid_field_finding
-from ..problem_codes import INTERNAL_ERROR, RULE_SKIPPED
+from .report_schema import (
+    Issue,
+    PhaseReport,
+    is_invalid_field_finding,
+    populate_blocked_rules,
+)
+from ..problem_codes import INTERNAL_ERROR
 from ...core._yaml_io import load_user_yaml, safe_load_yaml
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
 from ...core.profile import (
@@ -1220,6 +1225,7 @@ def _run_pipeline_staged(
                 *(rec.to_dict() for rec in rt_records),
             ]
 
+    populate_blocked_rules(reports)
     failed = any(report.has_errors for report in reports)
 
     yaml_available = bool(source_yaml) and Path(source_yaml).is_file()
@@ -1240,7 +1246,7 @@ def _run_pipeline_staged(
         and not extra_issues
         and not combined_invalid
         and not any(
-            i.code == RULE_SKIPPED for i in reports[0].issues
+            rec.get("status") == "blocked" for rec in reports[0].rule_evaluations
         )
         and Path(report_a_file).is_file()
     ):
@@ -1577,16 +1583,16 @@ def _run_phase_a(
             rule_id="missing_report",
         ))
 
+    populate_blocked_rules([phase_report])
     if report_file:
         if not Path(uptodate_file).is_file():
             phase_report.yaml_out = None
-        if _invalid_fields_out is None and any(
-            is_invalid_field_finding(issue)
-            or (
-                issue.code == RULE_SKIPPED
-                and issue.rule_id == "vertical_layer_dimensions"
+        if _invalid_fields_out is None and (
+            any(is_invalid_field_finding(issue) for issue in phase_report.issues)
+            or any(
+                rec.get("status") == "blocked"
+                for rec in phase_report.rule_evaluations
             )
-            for issue in phase_report.issues
         ):
             from .renderers import render_text_report
             from .report_schema import ValidationReport
@@ -1688,6 +1694,7 @@ def _run_phase_b(
             rule_id="missing_yaml",
         ))
 
+    populate_blocked_rules([phase_report])
     if science_report_file:
         if not science_yaml_file or not Path(science_yaml_file).is_file():
             phase_report.yaml_out = None

@@ -532,7 +532,8 @@ def test_backend_readiness_checks_output_layout_compatibility(
             if rec.get("rule_id") == "backend_readiness"
         ]
         assert backend_recs
-        assert backend_recs[-1].get("status") == "skipped"
+        assert backend_recs[-1].get("status") == "blocked"
+        assert backend_recs[-1].get("reason") == "backend_unavailable"
         assert "output column counts" in (backend_recs[-1].get("error") or "").lower()
     finally:
         run_rust._validate_output_layout.cache_clear()

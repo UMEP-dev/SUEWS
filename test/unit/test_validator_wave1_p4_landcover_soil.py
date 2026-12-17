@@ -508,7 +508,8 @@ def test_guarded_rule_skips_when_not_applicable(rule_id: str) -> None:
     """Guarded rules skip, unblocked and silent, when their guard is false."""
     report = _validate(_apply(NOT_APPLICABLE[rule_id]))
     record = _evaluation(report, rule_id)
-    assert record["status"] == "skipped"
+    assert record["status"] == "not_applicable"
+    assert record["reason"] == "inapplicable_physics"
     assert not record.get("blocked_by")
     assert _messages(report, rule_id) == []
 
@@ -579,13 +580,11 @@ def test_r3_endpoint(state, rule, key, default, other, value):
     refusal = _model_refusal(data)
     if state == "null":
         assert key in refusal
-        assert len(messages) == 1 and key in messages[0]
-        assert any(
-            i.rule_id == rule
-            and i.severity == "WARNING"
-            and "skipped" in i.message.lower()
-            for i in report.issues
-        )
+        assert messages == []
+        record = _evaluation(report, rule)
+        assert record["status"] == "blocked"
+        assert record["reason"] == "invalid_input"
+        assert any(key in p for p in record.get("blocked_by", ()))
     else:
         assert messages and messages[0] in refusal
 

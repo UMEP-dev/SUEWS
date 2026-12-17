@@ -704,7 +704,8 @@ def test_checkpoint_duplicate_gridiv_oop_check_readiness_skips_restart_preflight
         r for r in rep_ok.rule_evaluations if r["rule_id"] == "restart_readiness"
     ]
     assert len(restart_recs) == 1, restart_recs
-    assert restart_recs[0]["status"] == "skipped", restart_recs
+    assert restart_recs[0]["status"] == "blocked", restart_recs
+    assert restart_recs[0]["reason"] == "upstream_failed", restart_recs
 
     # Independent continuity failure still surfaces alongside duplicate gridiv.
     sim_dup_gap = SUEWSSimulation.from_checkpoint(dup_cfg, ckpt)

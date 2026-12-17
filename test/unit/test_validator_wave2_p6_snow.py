@@ -85,7 +85,8 @@ def test_inactive_placeholders(document, physics):
     site["initial_states"] = {"snowalb": "TBD"}
     results, records = _run(document)
     for key in RULES:
-        assert records[key].status == "skipped"
+        assert records[key].status == "not_applicable"
+        assert records[key].reason == "inapplicable_physics"
         assert not records[key].blocked_by
         assert not results[key]
 

@@ -166,7 +166,7 @@ def _evaluation(report: ValidationReport, rule_id: str) -> dict[str, Any] | None
     # the live simulation readiness record for the same ``rule_id``.
     if (
         len(records) == 2
-        and records[0]["status"] == "skipped"
+        and records[0]["status"] == "not_applicable"
         and records[0]["issue_count"] == 0
         and not records[0].get("blocked_by")
     ):
@@ -2656,11 +2656,25 @@ def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
                 _rule_issues(skip_report, rule_id),
             )
             skip_record = _evaluation(skip_report, rule_id)
-            assert skip_record is not None and skip_record["status"] == "skipped", (
+            expected_status = (
+                "blocked"
+                if skip_runner is _SKIP_NO_START_TIME and meta.fix != "none"
+                else "not_applicable"
+            )
+            assert (
+                skip_record is not None
+                and skip_record["status"] == expected_status
+            ), (
                 rule_id,
                 idx,
                 skip_record,
             )
+            if expected_status == "blocked":
+                assert skip_record["reason"] == "deferred_input", (
+                    rule_id,
+                    idx,
+                    skip_record,
+                )
             assert not skip_record.get("blocked_by"), (rule_id, idx, skip_record)
             assert skip_record["issue_count"] == 0, (rule_id, idx, skip_record)
             assert skip_record["blocks"] is False, (rule_id, idx, skip_record)
@@ -2791,7 +2805,6 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
     unregistered: list[tuple[str, str]] = []
     positional_rule_id_calls = {
         "rule_crash_result": 1,
-        "rule_blocked_result": 0,
         "_finding_from_issue_dict": 0,
         "_record_or_raise_oscillation": 2,
         "RuleFinding": 0,
@@ -3048,7 +3061,8 @@ def test_backend_readiness_non_blocking_on_yaml_validation(
     )
     no_backend = _evaluation(rep_no_backend, "backend_readiness")
     assert no_backend is not None
-    assert no_backend["status"] == "skipped"
+    assert no_backend["status"] == "blocked"
+    assert no_backend["reason"] == "backend_unavailable"
     assert "deliberately unavailable" in no_backend["error"]
     assert rep_no_backend.verdict == "config_runnable"
     assert _rule_issues(rep_no_backend, "backend_readiness") == []

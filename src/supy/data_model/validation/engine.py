@@ -94,7 +94,6 @@ from .catalogue import (
 from .catalogue.rules_core import MAIN_PASS_LEVELS
 from .catalogue.rules_core import (
     invalid_field_result,
-    rule_blocked_result,
     start_failure_message,
 )
 from .pipeline.report_schema import (
@@ -106,9 +105,10 @@ from .pipeline.report_schema import (
     finding_identity_key,
     is_invalid_field_finding,
     merge_phase_findings,
+    populate_blocked_rules,
     rewrite_written_paths,
 )
-from .problem_codes import FIELD_MISSING, RULE_FAILED, RULE_SKIPPED
+from .problem_codes import FIELD_MISSING, RULE_FAILED
 from .rules.readonly_model import (
     ReadOnlyModelProxy,
     _dump_with_vetted_serializers,
@@ -1471,6 +1471,7 @@ def _early_phase_a_forcing(
         rec
         for rec in phase_a._build_phase_a_rule_evaluations(
             forcing_ran=ran,
+            forcing_enabled=(forcing == "on"),
             forcing_deferred=deferred,
             forcing_errors=errors,
             forcing_warnings=warnings,
@@ -1527,7 +1528,11 @@ def _run_phase_a_in_memory(
                     )
                 ],
                 yaml_in=str(source_path) if source_path is not None else None,
-                extra={"rule_evaluations": phase_a._build_phase_a_rule_evaluations()},
+                extra={
+                    "rule_evaluations": phase_a._build_phase_a_rule_evaluations(
+                        stop_reason="parse_failed"
+                    )
+                },
             ),
         )
 
@@ -1575,6 +1580,8 @@ def _run_phase_a_in_memory(
                 extra={
                     "rule_evaluations": _with_forcing_record(
                         phase_a._build_phase_a_rule_evaluations(
+                            stop_reason="upstream_failed",
+                            gridiv_checked=True,
                             gridiv_applies=gridiv_applies,
                             gridiv_issues=gridiv_issues,
                         ),
@@ -1611,6 +1618,7 @@ def _run_phase_a_in_memory(
         gridiv_rec = next(
             rec
             for rec in phase_a._build_phase_a_rule_evaluations(
+                gridiv_checked=True,
                 gridiv_applies=gridiv_applies,
                 gridiv_issues=gridiv_issues,
             )
@@ -1644,7 +1652,9 @@ def _run_phase_a_in_memory(
                 extra={
                     "rule_evaluations": [
                         RuleEvaluationRecord(
-                            rule_id="schema_completeness", status="skipped"
+                            rule_id="schema_completeness",
+                            status="blocked",
+                            reason="upstream_failed",
                         ).to_dict(),
                         RuleEvaluationRecord(
                             rule_id="vertical_layer_dimensions",
@@ -1692,8 +1702,11 @@ def _run_phase_a_in_memory(
                     extra={
                         "rule_evaluations": _with_forcing_record(
                             phase_a._build_phase_a_rule_evaluations(
+                                stop_reason="upstream_failed",
+                                vl_checked=True,
                                 vl_active=vl_active,
                                 dimension_error_exc=exc,
+                                gridiv_checked=True,
                                 gridiv_applies=gridiv_applies,
                                 gridiv_issues=gridiv_issues,
                             ),
@@ -1752,21 +1765,14 @@ def _run_phase_a_in_memory(
         migration_errors=migration_errors,
         gridiv_issues=gridiv_issues,
     )
-    if vl_blocked_by:
-        issues.append(
-            replace(
-                rule_blocked_result(
-                    "vertical_layer_dimensions", vl_blocked_by
-                ).to_issue(),
-                phase="A",
-            )
-        )
     phase_a_evals = phase_a._build_phase_a_rule_evaluations(
+        vl_checked=True,
         vl_active=vl_active,
         vl_blocked_by=vl_blocked_by,
         nlayer_limit_errors=nlayer_limit_errors,
         dimension_errors=dimension_errors,
         forcing_ran=forcing_ran,
+        forcing_enabled=(forcing == "on"),
         forcing_deferred=forcing_deferred,
         forcing_errors=forcing_errors,
         forcing_warnings=forcing_warnings,
@@ -1774,6 +1780,7 @@ def _run_phase_a_in_memory(
         missing_params=missing_params,
         extra_params=extra_params,
         migration_errors=migration_errors,
+        gridiv_checked=True,
         gridiv_applies=gridiv_applies,
         gridiv_issues=gridiv_issues,
     )
@@ -2117,6 +2124,9 @@ def _run_phase_b_in_memory(
                     start_date,
                     written_paths=written_switch_paths,
                     already_reported_paths=already_reported_paths,
+                    skip_reason=(
+                        "disabled" if science_fixes == "off" else "upstream_failed"
+                    ),
                 )
             )
             adjustment_errors.extend(planner_notices)
@@ -2127,6 +2137,9 @@ def _run_phase_b_in_memory(
                 start_date,
                 written_paths=written_switch_paths,
                 already_reported_paths=already_reported_paths,
+                skip_reason=(
+                    "disabled" if science_fixes == "off" else "upstream_failed"
+                ),
             )
         )
         adjustment_errors.extend(planner_notices)
@@ -2288,18 +2301,13 @@ def _evaluate_experimental_features_policy(
             invalid_out=invalid_fields,
         )
         if decision.value == "unknown":
-            skip_issue = replace(
-                rule_blocked_result(
-                    "experimental_features", decision.blocked_by
-                ).to_issue(),
-                phase=first_phase,
-            )
             return (
-                [skip_issue],
+                [],
                 RuleEvaluationRecord(
                     rule_id="experimental_features",
-                    status="skipped",
-                    issue_count=1,
+                    status="blocked",
+                    reason="invalid_input",
+                    issue_count=0,
                     blocked_by=decision.blocked_by,
                 ),
                 invalid_fields,
@@ -2309,7 +2317,8 @@ def _evaluate_experimental_features_policy(
                 [],
                 RuleEvaluationRecord(
                     rule_id="experimental_features",
-                    status="skipped",
+                    status="not_applicable",
+                    reason="inapplicable_physics",
                 ),
                 invalid_fields,
             )
@@ -2688,16 +2697,16 @@ class ValidationEngine:
                     for exc in policy_invalid_fields.values()
                 ),
             ]
+            early_phase = PhaseReport(
+                phase=first_phase,
+                issues=early_issues,
+                yaml_in=str(source_path) if source_path else None,
+                extra={"rule_evaluations": [policy_record.to_dict()]},
+            )
+            populate_blocked_rules([early_phase])
             return (
                 ValidationReport(
-                    phases=[
-                        PhaseReport(
-                            phase=first_phase,
-                            issues=early_issues,
-                            yaml_in=str(source_path) if source_path else None,
-                            extra={"rule_evaluations": [policy_record.to_dict()]},
-                        )
-                    ],
+                    phases=[early_phase],
                     _render_mode=mode_norm,
                     _render_science_fixes=fixes_norm,
                     _run_ready_checked=False,
@@ -2863,6 +2872,7 @@ class ValidationEngine:
 
         rewrite_written_paths(phases, written_paths)
         merge_phase_findings(phases)
+        populate_blocked_rules(phases)
 
         return (
             ValidationReport(
@@ -3034,12 +3044,6 @@ def _append_engine_contract(
                     or issue.code == "config.invalid_state"
                 )
             ],
-            skipped_rule_ids=[
-                issue.rule_id
-                for issue in reported
-                if issue.code == RULE_SKIPPED
-                and issue.rule_id
-            ],
             profile=profile,
             raw_issues_out=raw_ec_issues,
         )
@@ -3068,22 +3072,18 @@ def _append_engine_contract(
                 )
             )
             continue
-        substantive = [
-            i
-            for i in hits
-            if i.code != RULE_SKIPPED
-        ]
-        if rec.status == "skipped" and not substantive:
+        blocking = any(i.severity == SEVERITY_ERROR for i in hits)
+        if rec.status == "blocked":
+            blocked_blocks = rec.blocks or blocking
             reconciled.append(
                 replace(
                     rec,
-                    blocks=rec.blocks
-                    or any(i.severity == SEVERITY_ERROR for i in hits),
+                    blocks=blocked_blocks,
+                    verdict="needs_input" if blocked_blocks else "notice",
                     issue_count=len(hits),
                 )
             )
             continue
-        blocking = any(i.severity == SEVERITY_ERROR for i in hits)
         reconciled.append(
             RuleEvaluationRecord(
                 rule_id=rec.rule_id,

@@ -58,9 +58,9 @@ CONTAINS
       SnowUse, & !input
       NetRadiationMethod_use, AlbedoChoice, ldown_source) !output
       IMPLICIT NONE
-      INTEGER, INTENT(in) :: NetRadiationMethod ! the one from RunControl setting
-      INTEGER, INTENT(in) :: SnowUse
-      INTEGER, INTENT(out) :: NetRadiationMethod_use ! processed NetRadiationMethod to be used for other radiation calculations
+      INTEGER, INTENT(in) :: NetRadiationMethod ! config net radiation option
+      INTEGER, INTENT(in) :: SnowUse ! config flag for whether snow is used
+      INTEGER, INTENT(out) :: NetRadiationMethod_use ! processed NetRadiationMethod to be used for radiation calculations
       INTEGER, INTENT(out) :: AlbedoChoice
       INTEGER, INTENT(out) :: ldown_source ! incoming longwave source, one of LDOWN_* [-]
 
@@ -68,7 +68,7 @@ CONTAINS
       AlbedoChoice = 0
       ldown_source = LDOWN_NONE
 
-      IF (NetRadiationMethod == 0) THEN !Observed Q* from the met input file will be used
+      IF (NetRadiationMethod == 0) THEN !Observed Q* is read from forcing file
          NetRadiationMethod_use = 0
 
          IF (SnowUse == SNOW_ENABLED) THEN !If snow is modelled, NARP is needed for surface temperature
@@ -78,7 +78,7 @@ CONTAINS
             ldown_source = LDOWN_AIR
          END IF
 
-      ELSEIF (NetRadiationMethod > 0) THEN !Modelled Q* is used (NARP)
+      ELSEIF (NetRadiationMethod > 0) THEN !Q* is modelled
          AlbedoChoice = -9
          IF (NetRadiationMethod < 100) THEN
             AlbedoChoice = 0
@@ -87,6 +87,7 @@ CONTAINS
             NetRadiationMethod_use = NetRadiationMethod
 
          ELSEIF (NetRadiationMethod >= 100 .AND. NetRadiationMethod < 1000) THEN
+            ! experimental zenith angle-correction options
             AlbedoChoice = 1
             IF (NetRadiationMethod == 100) ldown_source = LDOWN_OBSERVED
             IF (NetRadiationMethod == 200) ldown_source = LDOWN_CLOUD

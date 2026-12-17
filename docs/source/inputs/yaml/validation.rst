@@ -10,6 +10,11 @@ an updated YAML file plus a validation report. It is a validator first: structur
 updates are applied where they are mechanical, while scientific initialisation
 changes are only applied when explicitly requested.
 
+.. toctree::
+   :maxdepth: 1
+
+   rulebook
+
 What the Validator Does
 -----------------------
 
@@ -51,11 +56,6 @@ to completion). Which findings block is set by each rule's blocking class and
 the validation mode (selected with ``--mode``; see :ref:`api_command_line` for
 the CLI options and defaults); the :ref:`validation_rulebook` explains the
 classes and the per-finding verdicts.
-
-.. toctree::
-   :maxdepth: 1
-
-   rulebook
 
 Basic Usage
 -----------

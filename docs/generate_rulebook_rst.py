@@ -392,6 +392,7 @@ def _render_summary(
         ".. list-table:: All rules",
         "   :header-rows: 1",
         "   :widths: 26 28 16 18 12",
+        "   :class: rulebook-table",
         "",
         "   * - Rule",
         "     - Section",
@@ -434,6 +435,7 @@ def _render_problem_codes_glossary(
         ".. list-table:: Problem codes",
         "   :header-rows: 1",
         "   :widths: 28 44 28",
+        "   :class: rulebook-table",
         "",
         "   * - Code",
         "     - Meaning",
@@ -465,6 +467,7 @@ def render_rulebook() -> str:
     lines = [
         ":doc-source: generated",
         f":doc-generator: {GENERATOR}",
+        ":tocdepth: 2",
         "",
         ".. _validation_rulebook:",
         "",

@@ -1,5 +1,6 @@
 :doc-source: generated
 :doc-generator: docs/generate_rulebook_rst.py
+:tocdepth: 2
 
 .. _validation_rulebook:
 
@@ -89,6 +90,7 @@ Rule summary
 .. list-table:: All rules
    :header-rows: 1
    :widths: 26 28 16 18 12
+   :class: rulebook-table
 
    * - Rule
      - Section
@@ -3350,6 +3352,7 @@ omitted from individual rule entries above.
 .. list-table:: Problem codes
    :header-rows: 1
    :widths: 28 44 28
+   :class: rulebook-table
 
    * - Code
      - Meaning

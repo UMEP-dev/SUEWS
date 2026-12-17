@@ -134,10 +134,19 @@ def _preserve_metadata(app: Any, docname: str, source: list[str]) -> None:
     if not fields:
         return
     # conf.py and rst_prolog prepend content: record metadata before that happens.
-    hidden = _SOURCE_FIELDS | {"orphan"}
+    hidden = _SOURCE_FIELDS | {"orphan", "tocdepth"}
     for name, values in fields.items():
         if name == "orphan" or (not tool_output and name in _SOURCE_FIELDS):
             metadata[name] = values[0]
+        elif name == "tocdepth":
+            try:
+                metadata[name] = int(values[0])
+            except ValueError:
+                from sphinx.util import logging  # noqa: PLC0415
+
+                logging.getLogger(__name__).warning(
+                    "Invalid :tocdepth: value %r in %s", values[0], docname
+                )
     lines = source[0].splitlines(keepends=True)
     kept = []
     discard = False

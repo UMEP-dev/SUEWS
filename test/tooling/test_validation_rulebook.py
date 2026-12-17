@@ -98,7 +98,7 @@ def test_rulebook_rst_is_sphinx_safe() -> None:
     rendered = docs.render_rulebook()
     rendered.encode("ascii")
     assert rendered.startswith(
-        ":doc-source: generated\n:doc-generator: docs/generate_rulebook_rst.py\n"
+        ":doc-source: generated\n:doc-generator: docs/generate_rulebook_rst.py\n:tocdepth: 2\n"
     )
     assert ":orphan:" not in rendered
     without_double = rendered.replace("``", "")

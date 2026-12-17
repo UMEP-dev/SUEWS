@@ -580,6 +580,24 @@ def test_run_ready_records_emitted_on_parse_and_load_failures(
     for rid, rec in _unique_run_ready(staged_pa_fail.phases).items():
         assert (rec["status"], rec["reason"]) == ("blocked", "parse_failed"), (rid, rec)
 
+    # Unsupported schema_version is a schema refusal, not a YAML parse failure.
+    bad_schema = _sample_dict()
+    bad_schema["schema_version"] = "9999.9"
+    bad_schema_path = tmp_path / "bad_schema.yml"
+    bad_schema_path.write_text(
+        yaml.safe_dump(bad_schema, sort_keys=False), encoding="utf-8"
+    )
+    for forcing, expected in (
+        ("off", ("not_applicable", "disabled")),
+        ("on", ("blocked", "upstream_failed")),
+    ):
+        for runner in (
+            lambda f: validate_config(bad_schema_path, mode="public", forcing=f),
+            lambda f: run_pipeline(str(bad_schema_path), mode="public", forcing=f).phases,
+        ):
+            for rid, rec in _unique_run_ready(runner(forcing)).items():
+                assert (rec["status"], rec["reason"]) == expected, (forcing, rid, rec)
+
 
 def test_run_ready_records_emitted_on_early_policy_stop_and_error_gate(
     tmp_path: Path,
@@ -630,14 +648,35 @@ def test_run_ready_records_emitted_on_early_policy_stop_and_error_gate(
                 "upstream_failed",
             ), rid
 
+    # Deferred forcing preserves deferred_input on error-gated paths (both
+    # in-memory mapping and file-backed config with forcing.file: null).
+    bad_deferred = copy.deepcopy(bad)
+    bad_deferred["model"]["control"]["forcing"]["file"] = None
+    bad_deferred_path = tmp_path / "bad_deferred.yml"
+    bad_deferred_path.write_text(
+        yaml.safe_dump(bad_deferred, sort_keys=False), encoding="utf-8"
+    )
+    for src in (bad, bad_deferred_path):
+        rr_def = _unique_run_ready(validate_config(src, mode="public", forcing="on"))
+        for rid, rec in rr_def.items():
+            assert (rec["status"], rec["reason"]) == ("blocked", "deferred_input"), (
+                type(src).__name__,
+                rid,
+                rec,
+            )
+
 
 def test_assess_simulation_readiness_deduplicates_inner_runtime_records(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Live simulation readiness emits exactly one record per run_ready rule."""
+    from types import SimpleNamespace
+
     from supy import SUEWSSimulation
     from supy.data_model.core.config import SUEWSConfig
+    from supy.data_model.validation.pipeline.orchestrator import run_pipeline
     from supy.data_model.validation.readiness import (
+        assess_simulation_readiness,
         evaluate_runtime_readiness_for_config,
     )
 
@@ -647,11 +686,24 @@ def test_assess_simulation_readiness_deduplicates_inner_runtime_records(
     assert getattr(sim, "_df_forcing", None) is None
     rep_no_forcing = sim.check_readiness()
     rr = _unique_run_ready(rep_no_forcing)
-    for rid in ("run_period", "restart_readiness", "backend_readiness"):
-        assert (rr[rid]["status"], rr[rid]["reason"]) == (
-            "blocked",
-            "deferred_input",
-        ), rid
+    for rid, rec in rr.items():
+        assert (rec["status"], rec["reason"]) == ("blocked", "deferred_input"), (rid, rec)
+
+    # Config-resolution failures (no config loaded, failed state reconstruction)
+    # emit all four run_ready records as blocked/upstream_failed.
+    for rid, rec in _unique_run_ready(SUEWSSimulation().check_readiness()).items():
+        assert (rec["status"], rec["reason"]) == ("blocked", "upstream_failed"), (rid, rec)
+
+    monkeypatch.setattr(
+        SUEWSSimulation,
+        "_reconstruct_config_from_state",
+        staticmethod(lambda _state: (_ for _ in ()).throw(RuntimeError("boom"))),
+    )
+    bad_state_rep = assess_simulation_readiness(
+        SimpleNamespace(_config=None, _df_state_init=object())
+    )
+    for rid, rec in _unique_run_ready(bad_state_rep).items():
+        assert (rec["status"], rec["reason"]) == ("blocked", "upstream_failed"), (rid, rec)
 
     # When forcing is loaded, runtime records supersede the inner forcing="off" ones.
     sim_ready = SUEWSSimulation.from_sample_data()
@@ -692,3 +744,16 @@ def test_assess_simulation_readiness_deduplicates_inner_runtime_records(
     rt_map = {r.rule_id: r for r in rt_records}
     for rid in ("run_period", "backend_readiness"):
         assert (rt_map[rid].status, rt_map[rid].reason) == ("blocked", "parse_failed")
+
+    # Staged ABC pipeline with a Phase A crash (no Phase A evaluations) and an
+    # explicit checkpoint still backfills forcing_data.
+    null_model = tmp_path / "null_model.yml"
+    null_model.write_text("model: null\n", encoding="utf-8")
+    staged_ckpt = run_pipeline(
+        str(null_model), mode="public", forcing="on", checkpoint=object()
+    )
+    rr_ckpt = _unique_run_ready(staged_ckpt.phases)
+    assert (rr_ckpt["forcing_data"]["status"], rr_ckpt["forcing_data"]["reason"]) == (
+        "blocked",
+        "upstream_failed",
+    )

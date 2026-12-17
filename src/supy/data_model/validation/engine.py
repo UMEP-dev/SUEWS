@@ -2664,9 +2664,7 @@ class ValidationEngine:
         if load_error is not None:
             if _early_stop_out is not None:
                 _early_stop_out.append(True)
-            missing_rt = missing_run_ready_records(
-                [load_error], forcing=forcing_norm, parse_failed=True
-            )
+            missing_rt = missing_run_ready_records([load_error], forcing=forcing_norm)
             if missing_rt:
                 existing_evals = load_error.extra.get("rule_evaluations", [])
                 load_error = replace(
@@ -2899,7 +2897,7 @@ class ValidationEngine:
                     *(list(existing_evals) if isinstance(existing_evals, list) else []),
                     *(rec.to_dict() for rec in rt_records),
                 ]
-        elif phases:
+        if phases:
             missing_rt = missing_run_ready_records(phases, forcing=forcing_norm)
             if missing_rt:
                 existing_evals = phases[-1].extra.get("rule_evaluations", [])

@@ -45,7 +45,7 @@ from .pipeline.report_schema import (
     PhaseReport,
     ValidationReport,
 )
-from .problem_codes import FIELD_MISSING
+from .problem_codes import FIELD_MISSING, PARSE_FAILURE_CODES
 
 if TYPE_CHECKING:
     from ...suews_sim import SUEWSSimulation
@@ -684,6 +684,12 @@ def _phase_a_forcing_deferred(phases: Sequence[PhaseReport]) -> bool:
     return False
 
 
+_LOAD_PARSE_FAILURE_CODES: frozenset[str] = PARSE_FAILURE_CODES | frozenset({
+    "document.unreadable",
+    "document.invalid",
+})
+
+
 def _phase_a_forcing_parse_failed(phases: Sequence[PhaseReport]) -> bool:
     """Return True when Phase A recorded ``forcing_data`` as blocked by parse failure."""
     for phase_rep in phases:
@@ -699,16 +705,25 @@ def _phase_a_forcing_parse_failed(phases: Sequence[PhaseReport]) -> bool:
     return False
 
 
+def _has_parse_failure_issue(phases: Sequence[PhaseReport]) -> bool:
+    """Return True when *phases* records a read, parse, or graph-refusal error."""
+    return any(
+        issue.code in _LOAD_PARSE_FAILURE_CODES
+        for phase_rep in phases
+        for issue in phase_rep.issues
+    )
+
+
 def missing_run_ready_records(
     phases: Sequence[PhaseReport],
     *,
     forcing: str,
-    parse_failed: bool = False,
 ) -> list[dict[str, Any]]:
     """Return serialised records for any ``RUN_READY_RULE_IDS`` absent from *phases*.
 
     Used on load/parse-failure, early policy-stop, and error-gated paths where
-    :func:`evaluate_runtime_readiness_for_config` does not run.
+    :func:`evaluate_runtime_readiness_for_config` does not run (or when a
+    preceding phase aborted before emitting ``forcing_data``).
     """
     present = {
         rec.get("rule_id")
@@ -719,12 +734,15 @@ def missing_run_ready_records(
     missing = [rid for rid in RUN_READY_RULE_IDS if rid not in present]
     if not missing:
         return []
-    if parse_failed or _phase_a_forcing_parse_failed(phases):
+    if _phase_a_forcing_parse_failed(phases) or _has_parse_failure_issue(phases):
         status: EvaluationStatus = "blocked"
         reason: EvaluationReason = "parse_failed"
     elif forcing != "on":
         status = "not_applicable"
         reason = "disabled"
+    elif _phase_a_forcing_deferred(phases):
+        status = "blocked"
+        reason = "deferred_input"
     else:
         status = "blocked"
         reason = "upstream_failed"
@@ -1032,7 +1050,7 @@ def evaluate_runtime_readiness_for_config(
         and source_path is not None
         and _phase_a_forcing_completed_clean(phases)
     ):
-        if _phase_a_forcing_parse_failed(phases):
+        if _phase_a_forcing_parse_failed(phases) or _has_parse_failure_issue(phases):
             gate_status: EvaluationStatus = "blocked"
             gate_reason: EvaluationReason = "parse_failed"
         elif forcing != "on":
@@ -1405,6 +1423,15 @@ def assess_simulation_readiness(
 
     config_obj, cfg_error = _resolve_sim_config(sim, mode)
     if cfg_error is not None:
+        if cfg_error.phases:
+            missing_rt = missing_run_ready_records(cfg_error.phases, forcing="on")
+            if missing_rt:
+                tail = cfg_error.phases[-1]
+                existing = tail.extra.get("rule_evaluations", [])
+                tail.extra["rule_evaluations"] = [
+                    *(list(existing) if isinstance(existing, list) else []),
+                    *missing_rt,
+                ]
         return cfg_error
 
     # Judge the configuration on the period run() would, so both paths reach
@@ -1492,6 +1519,11 @@ def assess_simulation_readiness(
     )
     df_forcing = getattr(sim, "_df_forcing", None)
     if df_forcing is None:
+        runtime_records.append(
+            RuleEvaluationRecord(
+                rule_id="forcing_data", status="blocked", reason="deferred_input"
+            )
+        )
         runtime_records.append(
             RuleEvaluationRecord(
                 rule_id="run_period", status="blocked", reason="deferred_input"

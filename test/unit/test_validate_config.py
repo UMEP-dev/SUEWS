@@ -2999,3 +2999,307 @@ def test_dry_run_reports_an_engine_that_could_not_finish(
     lib_valid, lib_errors = validate_command.validate_single_file(bad, {})
     assert not lib_valid
     assert [err.details["issue_code"] for err in lib_errors] == [expected]
+
+
+# ---------------------------------------------------------------------------
+# Legacy version metadata alongside schema_version (gh#2912)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("legacy_fields", "expected_keys"),
+    [
+        ({"config_version": "1.0"}, ["config_version"]),
+        ({"config_version": "v1.0"}, ["config_version"]),
+        ({"version": "2025.8.1"}, ["version"]),
+        ({"version": "2026.4"}, ["version"]),
+        (
+            {"version": "2025.8.1", "config_version": "1.0"},
+            ["version", "config_version"],
+        ),
+    ],
+)
+def test_legacy_version_metadata_beside_schema_version_reports_blocking_finding(
+    tmp_path: Path,
+    legacy_fields: dict[str, Any],
+    expected_keys: list[str],
+) -> None:
+    """Conflicting legacy version keys report blocking findings across API and CLI."""
+    from supy.cmd import validate_config as validate_command
+    from supy.cmd.json_output import ErrorCode
+    from supy.data_model.validation import validate_config
+
+    payload = _load_sample_dict()
+    payload.update(legacy_fields)
+    path = tmp_path / "half_migrated.yml"
+    _write_yaml(path, payload)
+
+    for report in (
+        validate_config(path),
+        validate_config(payload),
+        validate_config(path, write_outputs=True),
+    ):
+        assert report.verdict == "cannot_run"
+        assert not report.is_valid
+        assert report.has_errors
+        assert [issue.yaml_path for issue in report.errors] == expected_keys
+        for key, issue in zip(expected_keys, report.errors, strict=True):
+            assert issue.code == "document.schema_unsupported"
+            assert issue.rule_id == "schema_version"
+            assert issue.severity == "ERROR"
+            assert issue.verdict == "needs_input"
+            assert key in issue.message
+            assert "schema_version" in issue.message
+            assert "remove" in issue.message.lower()
+
+    # Full CLI mode (`suews validate --format json`)
+    full_result = CliRunner().invoke(
+        validate_command.cli, ["--format", "json", str(path)]
+    )
+    assert full_result.exit_code == 1, full_result.output
+    full_env = json.loads(full_result.stdout)
+    assert full_env["status"] == "error"
+    assert full_env["data"]["verdict"] == "cannot_run"
+    assert [f["yaml_path"] for f in full_env["data"]["findings"]] == expected_keys
+    assert [e["field"] for e in full_env["errors"]] == expected_keys
+    assert [e["schema_path"] for e in full_env["errors"]] == expected_keys
+    assert [e["yaml_path"] for e in full_env["errors"]] == expected_keys
+    assert all(
+        e.get("code") == "document.schema_unsupported"
+        and e.get("rule_id") == "schema_version"
+        for e in full_env["errors"]
+    )
+
+    # Full CLI table mode (`suews validate <path>`)
+    full_table_result = CliRunner().invoke(validate_command.cli, [str(path)])
+    assert full_table_result.exit_code == 1, full_table_result.output
+    assert "cannot_run" in full_table_result.stdout
+    for key in expected_keys:
+        assert f"legacy '{key}'" in full_table_result.stdout
+    assert "'schema_version'" in full_table_result.stdout
+    assert "remove" in full_table_result.stdout.lower()
+
+    # Dry-run CLI mode (`suews validate --dry-run --format json`)
+    dry_result = CliRunner().invoke(
+        validate_command.cli, ["--dry-run", "--format", "json", str(path)]
+    )
+    assert dry_result.exit_code == 1, dry_result.output
+    dry_env = json.loads(dry_result.stdout)
+    assert dry_env["status"] == "error"
+    assert dry_env["data"]["verdict"] == "cannot_run"
+    assert dry_env["data"]["files"][0]["verdict"] == "cannot_run"
+    assert [
+        f["yaml_path"] for f in dry_env["data"]["files"][0]["findings"]
+    ] == expected_keys
+    assert [e["field"] for e in dry_env["errors"]] == expected_keys
+    assert [e["schema_path"] for e in dry_env["errors"]] == expected_keys
+    assert all(
+        e.get("code_name") == ErrorCode.SCHEMA_VERSION_MISMATCH.name
+        and e.get("issue_code") == "document.schema_unsupported"
+        and e.get("rule_id") == "schema_version"
+        for e in dry_env["errors"]
+    )
+
+    # Dry-run CLI table mode (`suews validate --dry-run <path>`)
+    dry_table_result = CliRunner().invoke(
+        validate_command.cli, ["--dry-run", str(path)]
+    )
+    assert dry_table_result.exit_code == 1, dry_table_result.output
+    assert "cannot_run" in dry_table_result.stdout
+    for key in expected_keys:
+        assert f"'{key}'" in dry_table_result.stdout
+    assert "'schema_version'" in dry_table_result.stdout
+    assert "remove" in dry_table_result.stdout.lower()
+
+    # Library UMEP entry (`validate_single_file`)
+    lib_valid, lib_errors = validate_command.validate_single_file(path, {})
+    assert not lib_valid
+    assert [err.field for err in lib_errors] == expected_keys
+    assert all(
+        err.code == ErrorCode.SCHEMA_VERSION_MISMATCH
+        and err.details.get("issue_code") == "document.schema_unsupported"
+        and err.details.get("rule_id") == "schema_version"
+        for err in lib_errors
+    )
+
+
+def test_legacy_version_metadata_beside_null_schema_version_reports_finding(
+    tmp_path: Path,
+) -> None:
+    """Explicit null ``schema_version`` beside ``config_version`` still reports cleanly."""
+    from supy.data_model.validation import validate_config
+
+    payload = _load_sample_dict()
+    payload["schema_version"] = None
+    payload["config_version"] = "1.0"
+    path = tmp_path / "null_schema_with_legacy.yml"
+    _write_yaml(path, payload)
+
+    report = validate_config(path)
+
+    assert report.verdict == "cannot_run"
+    assert not report.is_valid
+    [issue] = report.errors
+    assert issue.code == "document.schema_unsupported"
+    assert issue.rule_id == "schema_version"
+    assert issue.yaml_path == "config_version"
+    assert "config_version" in issue.message
+    assert "schema_version" in issue.message
+    assert "remove" in issue.message.lower()
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [float("nan"), float("inf"), float("-inf"), 10**5000, "9" * 5000],
+    ids=["nan", "inf", "neg_inf", "oversized_int", "oversized_quoted"],
+)
+def test_conflicting_nonfinite_or_oversized_legacy_labels_report_all_conflicts(
+    bad_value: Any,
+) -> None:
+    """Presence-based conflicts still report every conflicting key even with bad label values."""
+    from supy.data_model.validation import validate_config
+
+    payload = _load_sample_dict()
+    payload["version"] = "2025.8.1"
+    payload["config_version"] = bad_value
+
+    report = validate_config(payload)
+
+    assert report.verdict == "cannot_run"
+    assert not report.is_valid
+    assert [issue.yaml_path for issue in report.errors] == ["version", "config_version"]
+    for key, issue in zip(("version", "config_version"), report.errors, strict=True):
+        assert issue.code == "document.schema_unsupported"
+        assert issue.rule_id == "schema_version"
+        assert key in issue.message
+        assert "schema_version" in issue.message
+        assert "remove" in issue.message.lower()
+
+
+@pytest.mark.parametrize(
+    "yaml_scalar",
+    [".nan", ".inf", "0x" + "f" * 4000, '"' + "9" * 5000 + '"'],
+    ids=["yaml_nan", "yaml_inf", "yaml_hex_oversized", "yaml_quoted_oversized"],
+)
+def test_conflicting_nonfinite_or_oversized_yaml_legacy_labels(
+    tmp_path: Path, yaml_scalar: str
+) -> None:
+    """YAML files with non-finite or oversized legacy labels beside schema_version report both keys."""
+    from supy.data_model.validation import validate_config
+
+    path = tmp_path / "bad_conflict.yml"
+    path.write_text(
+        f'schema_version: "2026.6"\nversion: "2025.8.1"\nconfig_version: {yaml_scalar}\n',
+        encoding="utf-8",
+    )
+
+    report = validate_config(path)
+
+    assert report.verdict == "cannot_run"
+    assert [issue.yaml_path for issue in report.errors] == ["version", "config_version"]
+    assert all(issue.code == "document.schema_unsupported" for issue in report.errors)
+    assert all("remove" in issue.message.lower() for issue in report.errors)
+
+
+@pytest.mark.parametrize(
+    ("legacy_fields", "expected_keys"),
+    [
+        ({"config_version": "1.0"}, ["config_version"]),
+        ({"version": "2026.4"}, ["version"]),
+        ({"version": "2026.4", "config_version": "1.0"}, ["version", "config_version"]),
+    ],
+)
+def test_unrecognised_legacy_version_metadata_without_schema_version_reports_finding(
+    tmp_path: Path,
+    legacy_fields: dict[str, Any],
+    expected_keys: list[str],
+) -> None:
+    """Unrecognised legacy version keys without ``schema_version`` do not raise."""
+    from supy.data_model.validation import validate_config
+
+    payload = _load_sample_dict()
+    payload.pop("schema_version", None)
+    payload.update(legacy_fields)
+    path = tmp_path / "unrecognised_legacy.yml"
+    _write_yaml(path, payload)
+
+    report = validate_config(path)
+
+    assert report.verdict == "cannot_run"
+    assert not report.is_valid
+    assert [issue.yaml_path for issue in report.errors] == expected_keys
+    for key, issue in zip(expected_keys, report.errors, strict=True):
+        assert issue.code == "document.schema_unsupported"
+        assert issue.rule_id == "schema_version"
+        assert issue.severity == "ERROR"
+        assert issue.verdict == "needs_input"
+        assert key in issue.message
+
+
+def test_unrecognised_non_ascii_legacy_version_renders_ascii_only(
+    tmp_path: Path,
+) -> None:
+    """Non-ASCII unrecognised legacy values are escaped to ASCII in findings and JSON."""
+    from supy.cmd import validate_config as validate_command
+    from supy.data_model.validation import validate_config
+
+    payload = _load_sample_dict()
+    payload.pop("schema_version", None)
+    payload["version"] = "\u00e9t\u00e9"
+    path = tmp_path / "non_ascii_legacy.yml"
+    _write_yaml(path, payload)
+
+    report = validate_config(path)
+    [issue] = report.errors
+    assert issue.code == "document.schema_unsupported"
+    assert issue.yaml_path == "version"
+    assert issue.message.isascii()
+
+    cli_result = CliRunner().invoke(
+        validate_command.cli, ["--format", "json", str(path)]
+    )
+    assert cli_result.exit_code == 1, cli_result.output
+    assert cli_result.stdout.isascii()
+
+
+def test_array_valued_config_version_without_schema_version_reports_finding() -> None:
+    """Array-valued ``config_version`` reports a finding rather than raising."""
+    import numpy as np
+
+    from supy.data_model.validation import validate_config
+
+    report = validate_config({"config_version": np.array(["v1.0", "v2.0"])})
+
+    assert report.verdict == "cannot_run"
+    assert not report.is_valid
+    [issue] = report.errors
+    assert issue.code == "document.schema_unsupported"
+    assert issue.rule_id == "schema_version"
+    assert issue.yaml_path == "config_version"
+    assert "config_version" in issue.message
+
+
+def test_valid_config_and_legacy_migration_paths_remain_intact(tmp_path: Path) -> None:
+    """Valid current configs and genuine pre-0.1 migration paths stay working."""
+    from supy.data_model.configuration.migration import SchemaMigrator
+    from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
+    from supy.data_model.validation import validate_config
+
+    sample = _load_sample_dict()
+    report = validate_config(sample)
+    assert report.verdict == "config_runnable"
+    assert report.is_valid
+
+    legacy = dict(sample)
+    legacy.pop("schema_version", None)
+    legacy["config_version"] = "v1.0"
+    migrated = SchemaMigrator().migrate(legacy)
+    assert migrated["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert "config_version" not in migrated
+
+    legacy_path = tmp_path / "legacy_v1.yml"
+    _write_yaml(legacy_path, legacy)
+    legacy_report = validate_config(legacy_path)
+    assert legacy_report.verdict == "cannot_run"
+    assert not legacy_report.is_valid
+    assert any("config_version" in issue.message for issue in legacy_report.errors)

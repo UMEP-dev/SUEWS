@@ -8,7 +8,7 @@ memory with zero disk writes, executing the same Phase A (structural), Phase B
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -1024,7 +1024,11 @@ def _load_source_in_memory(
     )
 
 
-def _schema_refusal(first_phase: str, exc: ValueError, yaml_in: str | None) -> PhaseReport:
+def _schema_refusal_issues(
+    first_phase: str,
+    entries: Sequence[tuple[str, str]],
+    yaml_in: str | None,
+) -> PhaseReport:
     return PhaseReport(
         phase=first_phase,
         issues=[
@@ -1032,14 +1036,24 @@ def _schema_refusal(first_phase: str, exc: ValueError, yaml_in: str | None) -> P
                 phase=first_phase,
                 severity=SEVERITY_ERROR,
                 code="document.schema_unsupported",
-                message=str(exc),
-                yaml_path=getattr(exc, "key", "schema_version"),
+                message=message,
+                yaml_path=key,
                 category="PIPELINE",
                 verdict="needs_input",
                 rule_id="schema_version",
+                _rooted=True,
             )
+            for key, message in entries
         ],
         yaml_in=yaml_in,
+    )
+
+
+def _schema_refusal(first_phase: str, exc: ValueError, yaml_in: str | None) -> PhaseReport:
+    return _schema_refusal_issues(
+        first_phase,
+        [(getattr(exc, "key", "schema_version"), str(exc))],
+        yaml_in,
     )
 
 
@@ -1150,7 +1164,23 @@ def _prepare_validation_entry(
     first_phase: str,
     live_error: PhaseReport | None = None,
 ) -> PreparedEntry:
-    """Scan the captured input once and convert only the ranked winners."""
+    """Scan the captured input once and convert only the ranked winners.
+
+    Entry-level legacy version-metadata refusal (not catalogued because it
+    runs during document admission before schema resolution, conversion, or
+    any post-admission catalogue rule can execute):
+
+    - When it applies: any configuration mapping entering validation that
+      declares top-level ``version`` or ``config_version``.
+    - What the check says: if ``schema_version`` is also present, report one
+      blocking ``document.schema_unsupported`` (``rule_id="schema_version"``)
+      finding per conflicting legacy key at its top-level path naming the key
+      and instructing the user to remove it or ``schema_version`` (verdict
+      ``cannot_run``); without ``schema_version``, report unrecognised legacy
+      ``version`` or ``config_version`` values at their top-level key path
+      instead of raising ``YamlUpgradeError``.
+    """
+    yaml_in = str(source_path) if source_path is not None else None
     try:
         # JSON-mode model dumps are already detached. They still need
         # bounded admission, but contain no proxies that require thawing.
@@ -1161,10 +1191,27 @@ def _prepare_validation_entry(
         check_renderable_int_values(raw_data)
     except GraphError as exc:
         return PreparedEntry(refusal=_graph_refusal(first_phase, exc))
+    if isinstance(raw_data, Mapping):
+        from ...util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
+            _conflicting_legacy_version_errors,
+            _legacy_version_metadata_errors,
+        )
+
+        conflict_errors = _conflicting_legacy_version_errors(raw_data)
+        if conflict_errors:
+            return PreparedEntry(
+                refusal=_schema_refusal_issues(first_phase, conflict_errors, yaml_in)
+            )
     try:
         check_entry_label(raw_data)
     except ValueError as exc:
-        return PreparedEntry(refusal=_schema_refusal(first_phase, exc, None))
+        return PreparedEntry(refusal=_schema_refusal(first_phase, exc, yaml_in))
+    if isinstance(raw_data, Mapping):
+        version_errors = _legacy_version_metadata_errors(raw_data)
+        if version_errors:
+            return PreparedEntry(
+                refusal=_schema_refusal_issues(first_phase, version_errors, yaml_in)
+            )
     clashes = ()
     try:
         clashes = _scan_entry(raw_data)

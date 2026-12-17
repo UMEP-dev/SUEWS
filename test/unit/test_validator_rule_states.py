@@ -553,11 +553,20 @@ def test_run_ready_records_emitted_on_parse_and_load_failures(
     assert refusal.rule_evaluations == []
     assert len(_unique_run_ready(rep1)) == 4
 
-    # Staged ABC pipeline emits all four parse_failed records on conversion failure
-    # and when Phase A returns _phase_a_failure_report.
-    staged_bad = run_pipeline(str(bad_yaml), mode="public", forcing="off")
-    for rid, rec in _unique_run_ready(staged_bad.phases).items():
-        assert (rec["status"], rec["reason"]) == ("blocked", "parse_failed"), (rid, rec)
+    # Staged ABC pipeline emits all four parse_failed records on conversion failure,
+    # non-mapping/empty YAML roots, and when Phase A returns _phase_a_failure_report.
+    empty_yaml = tmp_path / "empty.yml"
+    empty_yaml.write_text("# comment only\n", encoding="utf-8")
+    for target in (bad_yaml, empty_yaml, not_mapping):
+        for forcing in ("off", "on"):
+            staged = run_pipeline(str(target), mode="public", forcing=forcing)
+            for rid, rec in _unique_run_ready(staged.phases).items():
+                assert (rec["status"], rec["reason"]) == ("blocked", "parse_failed"), (
+                    target.name,
+                    forcing,
+                    rid,
+                    rec,
+                )
 
     from supy.data_model.validation.pipeline.structure_checks import (
         _phase_a_failure_report,
@@ -757,3 +766,21 @@ def test_assess_simulation_readiness_deduplicates_inner_runtime_records(
         "blocked",
         "upstream_failed",
     )
+
+    # Live model that fails admission reports blocked/upstream_failed (not
+    # not_applicable/disabled from the inner forcing="off" pass), while a bare
+    # mapping retains its config-only disabled contract.
+    malformed_cfg = SUEWSConfig.from_dict(copy.deepcopy(cfg_dict))
+    object.__setattr__(malformed_cfg, "sites", "not_a_list")
+    for target in (
+        SimpleNamespace(_config=malformed_cfg),
+        malformed_cfg,
+    ):
+        for rid, rec in _unique_run_ready(assess_simulation_readiness(target)).items():
+            assert (rec["status"], rec["reason"]) == (
+                "blocked",
+                "upstream_failed",
+            ), (type(target).__name__, rid, rec)
+
+    for rid, rec in _unique_run_ready(assess_simulation_readiness(_sample_dict())).items():
+        assert (rec["status"], rec["reason"]) == ("not_applicable", "disabled"), (rid, rec)

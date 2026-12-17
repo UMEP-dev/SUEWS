@@ -1457,6 +1457,36 @@ def assess_simulation_readiness(
         _preserve_resolved_defaults=True,
     )
     if not admitted:
+        if not isinstance(sim, Mapping) and report.phases:
+            disabled_rt = [
+                rid
+                for rid in RUN_READY_RULE_IDS
+                if any(
+                    isinstance(rec, Mapping)
+                    and rec.get("rule_id") == rid
+                    and rec.get("status") == "not_applicable"
+                    and rec.get("reason") == "disabled"
+                    for phase_rep in report.phases
+                    for rec in phase_rep.rule_evaluations
+                )
+            ]
+            if disabled_rt:
+                phases = list(report.phases)
+                _drop_rule_evaluation_records(phases, disabled_rt)
+                missing_rt = missing_run_ready_records(phases, forcing="on")
+                if missing_rt:
+                    tail = phases[-1]
+                    existing = tail.extra.get("rule_evaluations", [])
+                    tail.extra["rule_evaluations"] = [
+                        *(list(existing) if isinstance(existing, list) else []),
+                        *missing_rt,
+                    ]
+                return ValidationReport(
+                    phases=phases,
+                    _render_mode=mode,
+                    _render_science_fixes="off",
+                    _run_ready_checked=False,
+                )
         return report
     [admitted_obj] = admitted
     # The runtime checks below resolve the run period themselves, so they

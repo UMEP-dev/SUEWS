@@ -988,6 +988,31 @@ def _run_pipeline_staged(
             user_yaml_file, _preloaded_user_data, first_phase=phases_requested[0]
         )
     )
+    if (
+        pipeline == "ABC"
+        and conversion.error is None
+        and not isinstance(conversion.checked_document, Mapping)
+    ):
+        conversion = _StagedConversion(
+            error=PhaseReport(
+                phase=phases_requested[0],
+                issues=[
+                    Issue(
+                        phase=phases_requested[0],
+                        severity=SEVERITY_ERROR,
+                        code="document.not_mapping",
+                        message=(
+                            "YAML root must be a mapping (got "
+                            f"{type(conversion.checked_document).__name__})"
+                        ),
+                        category="STRUCTURE",
+                        rule_id="yaml_not_mapping",
+                    )
+                ],
+                yaml_in=user_yaml_file,
+            ),
+            source_text=conversion.source_text,
+        )
     conversion_failed = conversion.error is not None
     has_clash_errors = bool(conversion.entry_issues)
     if has_clash_errors:

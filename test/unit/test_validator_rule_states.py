@@ -445,24 +445,36 @@ def test_invalid_start_time_and_staged_apply_suppression(tmp_path: Path) -> None
         assert recs[rid]["reason"] == "invalid_input", rid
         assert "model.control.start_time" in (recs[rid].get("blocked_by") or ()), rid
 
-    # Staged write_outputs=True with an upstream error and science_fixes="apply"
+    # Staged run_pipeline with a Phase A error (duplicate gridiv, no Phase B
+    # critical_errors) and science_fixes="apply" suppresses apply to "off" and
     # must mark applicable planners blocked/upstream_failed, matching in-memory.
-    upstream_err = _sample_dict()
-    upstream_err["model"]["physics"]["net_radiation"] = "not_a_real_scheme"
-    cfg_path = tmp_path / "upstream.yml"
-    cfg_path.write_text(yaml.safe_dump(upstream_err, sort_keys=False), encoding="utf-8")
-    staged = validate_config(
-        cfg_path, mode="public", forcing="off", science_fixes="apply", write_outputs=True
+    from supy.data_model.validation.pipeline.orchestrator import run_pipeline
+
+    dup_gridiv = _sample_dict()
+    second_site = copy.deepcopy(dup_gridiv["sites"][0])
+    second_site["name"] = "Second"
+    dup_gridiv["sites"].append(second_site)
+    cfg_path = tmp_path / "dup_gridiv.yml"
+    cfg_path.write_text(yaml.safe_dump(dup_gridiv, sort_keys=False), encoding="utf-8")
+    staged_res = run_pipeline(
+        str(cfg_path),
+        mode="public",
+        forcing="off",
+        science_fixes="apply",
+        continue_on_error=True,
+    )
+    phase_a = next(p for p in staged_res.phases if p.phase == "A")
+    phase_b = next(p for p in staged_res.phases if p.phase == "B")
+    assert phase_a.has_errors
+    assert not phase_b.has_errors
+    staged_rec = next(
+        r
+        for r in phase_b.rule_evaluations
+        if r.get("rule_id") == "land_cover_fraction_fix"
     )
     mem = validate_config(
-        upstream_err, mode="public", forcing="off", science_fixes="apply"
+        dup_gridiv, mode="public", forcing="off", science_fixes="apply"
     )
-    assert _records_by_id(staged)["land_cover_fraction_fix"]["status"] == "blocked"
-    assert (
-        _records_by_id(staged)["land_cover_fraction_fix"]["reason"] == "upstream_failed"
-    )
-    assert (
-        _records_by_id(staged)["land_cover_fraction_fix"]
-        == _records_by_id(mem)["land_cover_fraction_fix"]
-    )
-
+    assert staged_rec["status"] == "blocked"
+    assert staged_rec["reason"] == "upstream_failed"
+    assert staged_rec == _records_by_id(mem)["land_cover_fraction_fix"]

@@ -38,6 +38,9 @@ ABSENT_FIELD_CODES = frozenset({FIELD_MISSING, FIELD_NEEDED_BY_SCHEME})
 RULE_FAILED = "validator.rule_failed"
 #: A rule skipped because a field it reads is invalid.
 RULE_SKIPPED = "validator.rule_skipped"
+#: Shared execution-lifecycle codes emitted by the validator runner rather than
+#: a rule's own domain logic.
+SHARED_EXECUTION_CODES: frozenset[str] = frozenset({RULE_FAILED, RULE_SKIPPED})
 #: A passing check.
 CHECK_PASSED = "validator.check_passed"
 #: The validator itself failed, rather than finding a problem in the input.

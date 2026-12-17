@@ -11,6 +11,7 @@ import sys
 import pytest
 
 from supy.data_model.validation.catalogue import RulesRegistry
+from supy.data_model.validation.problem_codes import PROBLEM_CODES
 
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-VALID", "C-TOOLING")]
 
@@ -74,8 +75,9 @@ def test_every_catalogue_rule_has_one_section_and_resolving_dependencies() -> No
     )
     assert sorted(labels) == sorted(docs._label(rule_id) for rule_id in rule_ids)
     assert len(labels) == len(set(labels))
+    valid_targets = set(labels) | {"validation-problem-codes"}
     for target in re.findall(r":ref:`[^<`]+<([^>]+)>`", rendered):
-        assert target in labels, target
+        assert target in valid_targets, target
     catalogue = RulesRegistry.catalogue()
     for rule_id in rule_ids:
         for dependency in catalogue[rule_id].depends_on:
@@ -128,5 +130,23 @@ def test_rulebook_orders_by_configuration_section_without_phases() -> None:
     headings = re.findall(r"^([^\n]+)\n-{3,}$", rendered, re.MULTILINE)
     assert headings[:2] == ["Reading the rulebook", "Rule summary"]
     expected_sections = [title for title, _ in docs._grouped(docs._catalogue())]
-    assert headings[2:] == expected_sections
+    assert headings[2:-1] == expected_sections
     assert expected_sections == list(docs._SECTION_ORDER)
+    assert headings[-1] == "Problem codes"
+
+
+def test_rulebook_documents_problem_codes_and_glossary() -> None:
+    """Every rule renders its problem codes and the glossary covers PROBLEM_CODES."""
+    rendered = docs.render_rulebook()
+    assert "without a catalogue entry and are not listed here" not in rendered
+    assert rendered.count(":Problem codes: ") == len(docs._catalogue())
+    assert rendered.count(":Kind: ") == len(docs._catalogue())
+    assert ".. _validation-problem-codes:" in rendered
+    glossary = rendered.split(".. _validation-problem-codes:", 1)[1]
+    assert "     - none\n" not in glossary
+    for code in sorted(PROBLEM_CODES):
+        assert f"   * - ``{code}``\n" in glossary, code
+    for crash_id in ("apply_patches", "apply_science_suggestions", "fix_loop_fingerprint"):
+        label = f".. _{docs._label(crash_id)}:"
+        section = rendered.split(label, 1)[1].split(".. _validation-", 1)[0]
+        assert ":Verdict on an error: ``incomplete`` (all profiles)" in section, crash_id

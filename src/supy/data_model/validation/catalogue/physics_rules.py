@@ -139,6 +139,12 @@ def validate_spartacus_dependencies(
     ),
     when_description="always",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "scheme.section_empty",
+        "value.wrong_type",
+    ),
 )
 def validate_physics_parameters(context) -> List[ValidationResult]:
     """Validate that the required physics options are present and set.
@@ -660,6 +666,11 @@ def _locate_displaced_ohm_error(results, written_paths):
     ),
     when_description="always",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "scheme.incompatible",
+    ),
 )
 def validate_model_option_dependencies(context) -> List[ValidationResult]:
     """Validate the consistency of interdependent physics options.
@@ -807,6 +818,10 @@ def _when_rsl_variable(view: TypedConfigView) -> bool:
     when=_when_rsl_variable,
     when_description="roughness_sublayer set to the variable RSL method (2)",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_rsl_building_frontal_area(context) -> list[ValidationResult]:
     """Require the building frontal area index under the variable RSL method.
@@ -879,6 +894,13 @@ def _when_building_dyohm(view: TypedConfigView) -> bool:
     when=_when_building_dyohm,
     when_description="storage_heat set to building DyOHM (dyohm or dyohm_building)",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_dyohm_storage_inputs(context) -> list[ValidationResult]:
     """Require the building inputs of building DyOHM storage heat.
@@ -1010,6 +1032,17 @@ def _when_scheme_fields(view):
     ),
     when_description="an OHM or EHC field is read or non-finite",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "field.unknown",
+        "scheme.unknown_name",
+        "value.invalid",
+        "value.not_allowed",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_physics_scheme_fields_present(context) -> list[ValidationResult]:
     """Refuse null or non-finite scheme-gated physics fields.
@@ -1153,6 +1186,14 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
     switch_paths=("model.physics.stebbs.capacitance",),
     when_description="STEBBS enabled",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "stebbs.facet_parameters_used",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_model_option_rcmethod(context) -> List[ValidationResult]:
     """Validate building-material inputs for the STEBBS capacitance option.
@@ -1272,6 +1313,7 @@ def validate_model_option_same_albedo_facet(site_data, facet, *, site_view=None)
     ),
     when_description="STEBBS enabled",
     level="config_runnable",
+    codes=("building.same_value_unchecked",),
 )
 def validate_model_option_same_albedo(context) -> List[ValidationResult]:
     """Advise when facet albedos are not checked against the archetype.
@@ -1337,6 +1379,7 @@ def validate_model_option_same_albedo(context) -> List[ValidationResult]:
     ),
     when_description="STEBBS enabled",
     level="config_runnable",
+    codes=("building.same_value_unchecked",),
 )
 def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
     """Advise when facet emissivities are not checked against the archetype.
@@ -1496,6 +1539,16 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
     ),
     when_description="sites with buildings (bldgs.sfr > 0) or with the RSL branch active",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "forcing.height_below_canopy",
+        "forcing.height_unchecked",
+        "forcing.height_unusual",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     """Validate the forcing height against building and effective RSL canopy height.
@@ -1768,6 +1821,10 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     switch_paths=("model.physics.frontal_area_index",),
     when_description="sites with buildings or trees (sfr > 0)",
     level="config_runnable",
+    codes=(
+        "land_cover.frontal_area",
+        "value.out_of_range",
+    ),
 )
 def validate_roughness_element_morphology(context) -> list[ValidationResult]:
     """Check plan fraction, height and frontal area index of buildings and trees.

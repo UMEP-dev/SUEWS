@@ -13,14 +13,19 @@ through public entry points for:
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Callable, Mapping
+import contextlib
 import copy
 from dataclasses import dataclass, field, fields
 from functools import lru_cache
 from importlib import import_module
 from importlib.resources import files
+import io
+import json
 from pathlib import Path
 import pkgutil
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -38,6 +43,12 @@ from supy.data_model.validation import (
     resolve_rule_execution_order,
 )
 from supy.data_model.validation.catalogue import RulesRegistry
+from supy.data_model.validation.problem_codes import (
+    CHECK_PASSED,
+    PROBLEM_CODES,
+    RULE_FAILED,
+    SHARED_EXECUTION_CODES,
+)
 from supy.data_model.validation.core.yaml_helpers import (
     get_mean_annual_air_temperature,
     get_mean_monthly_air_temperature,
@@ -1480,18 +1491,852 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
 }
 
 
+def _shipped_catalogue() -> dict[str, RuleMetadata]:
+    """Return the shipped catalogue (excluding any test-registered rules)."""
+    shipped_fns = {
+        rid
+        for rid, fn in RulesRegistry.rules.items()
+        if fn.__module__.startswith("supy.data_model.validation.")
+    }
+    return {
+        rid: meta
+        for rid, meta in RulesRegistry.catalogue().items()
+        if rid in shipped_fns or rid not in RulesRegistry.rules
+    }
+
+
+@dataclass(frozen=True)
+class DiagnosticFinding:
+    """Normalised finding captured from a diagnostic's real emission route."""
+
+    rule_id: str | None
+    severity: str
+    code: str
+    yaml_path: str | None = None
+    verdict: str | None = None
+
+
+@dataclass(frozen=True)
+class DiagnosticObservation:
+    """Findings and optional whole-report verdict from one diagnostic run."""
+
+    findings: tuple[DiagnosticFinding, ...]
+    report_verdict: str | None = None
+
+
+DiagnosticRunner = Callable[[Path, pytest.MonkeyPatch], DiagnosticObservation]
+
+
+@dataclass(frozen=True)
+class DiagnosticCaseSpec:
+    """Emission and matching clean route for one event-driven diagnostic."""
+
+    reports: DiagnosticRunner
+    clean: DiagnosticRunner
+    severity: str
+    code: str
+    verdict: str | None
+    yaml_path: str | None = None
+    allow_pathless: bool = False
+    finding_verdict: str | None = None
+    requires_schema_path: bool = True
+
+
+def _observe_report(report: ValidationReport) -> DiagnosticObservation:
+    return DiagnosticObservation(
+        findings=tuple(
+            DiagnosticFinding(
+                rule_id=issue.rule_id,
+                severity=issue.severity,
+                code=issue.code,
+                yaml_path=issue.yaml_path,
+                verdict=issue.verdict,
+            )
+            for issue in report.issues
+        ),
+        report_verdict=report.verdict,
+    )
+
+
+def _observe_results(results: list[Any]) -> DiagnosticObservation:
+    return DiagnosticObservation(
+        findings=tuple(
+            DiagnosticFinding(
+                rule_id=res.rule_id,
+                severity=(res.severity or res.status).upper(),
+                code=res.code,
+                yaml_path=res.path if hasattr(res, "path") else res.yaml_path,
+                verdict=res.verdict,
+            )
+            for res in results
+        ),
+        report_verdict=None,
+    )
+
+
+def _diag_clean_dict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    return _observe_report(_QUIET_DEFAULT(tmp_path, monkeypatch))
+
+
+def _diag_clean_file(
+    tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    cfg_path = _copy_short_sample_case(tmp_path / "clean_file", _load_sample_dict())
+    return _observe_report(supy.validate_config(cfg_path, mode="dev", science_fixes="off"))
+
+
+def _diag_mutated_dict(
+    mutate: Mutation, *, kwargs: Mapping[str, Any] | None = None
+) -> DiagnosticRunner:
+    extra = {"mode": "dev", "science_fixes": "off", **(kwargs or {})}
+
+    def _run(_tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        data = _load_sample_dict()
+        mutate(data)
+        return _observe_report(supy.validate_config(data, **extra))
+
+    return _run
+
+
+def _diag_file_not_found(
+    tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    return _observe_report(supy.validate_config(tmp_path / "does_not_exist.yml"))
+
+
+def _diag_read_error(
+    tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    bad = tmp_path / "invalid_utf8.yml"
+    bad.write_bytes(b"\xff\xfe\x00")
+    return _observe_report(supy.validate_config(bad))
+
+
+def _diag_yaml_parse_error(
+    tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    bad = tmp_path / "syntax.yml"
+    bad.write_text("model:\n  - [\n", encoding="utf-8")
+    return _observe_report(supy.validate_config(bad))
+
+
+def _diag_yaml_not_mapping(
+    tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    bad = tmp_path / "list.yml"
+    bad.write_text("- item1\n- item2\n", encoding="utf-8")
+    return _observe_report(supy.validate_config(bad))
+
+
+def _diag_invalid_document(
+    tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    bad = tmp_path / "alias.yml"
+    bad.write_text("a: &a\n  self: *a\n", encoding="utf-8")
+    return _observe_report(supy.validate_config(bad))
+
+
+def _diag_spelling_clash(data: dict[str, Any]) -> None:
+    _physics(data)["netradiationmethod"] = _physics(data)["net_radiation"]
+
+
+def _diag_normalisation_error(
+    _tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    engine_mod = import_module("supy.data_model.validation.engine")
+
+    def _boom(_data: Any, *, repair: bool = False) -> Any:
+        raise ValueError("synthetic normalisation failure")
+
+    monkeypatch.setattr(engine_mod, "normalise_config", _boom)
+    return _observe_report(
+        supy.validate_config(_load_sample_dict(), mode="dev", science_fixes="off")
+    )
+
+
+def _diag_schema_version(data: dict[str, Any]) -> None:
+    data["schema_version"] = "99.99"
+
+
+def _diag_schema_converted(
+    _tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    fixture = (
+        Path(__file__).resolve().parents[2]
+        / "test"
+        / "fixtures"
+        / "release_configs"
+        / "2026.6.5.yml"
+    )
+    return _observe_report(
+        supy.validate_config(fixture, mode="dev", science_fixes="off", forcing="off")
+    )
+
+
+def _diag_older_schema(valid: bool) -> DiagnosticRunner:
+    schema = {
+        "type": "object",
+        "required": ["model"],
+        "additionalProperties": False,
+        "properties": {"model": {"type": "object"}},
+    }
+
+    def _run(tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        cmd_mod = import_module("supy.cmd.validate_config")
+        tmp_path.mkdir(parents=True, exist_ok=True)
+        cfg_file = tmp_path / ("ok.yml" if valid else "bad.yml")
+        cfg_file.write_text("model: {}\n" if valid else "other: 1\n", encoding="utf-8")
+        result = cmd_mod._dry_run_older_schema_result(cfg_file, schema)
+        assert result["valid"] is valid, result
+        assert result["error_count"] == (0 if valid else len(result["errors"])), result
+        findings = tuple(
+            DiagnosticFinding(
+                rule_id=item.get("rule_id"),
+                severity=item["severity"],
+                code=item["code"],
+                yaml_path=None if item.get("yaml_path") == "root" else item.get("yaml_path"),
+            )
+            for item in result["findings"]
+        )
+        return DiagnosticObservation(findings=findings, report_verdict=result["verdict"])
+
+    return _run
+
+
+def _diag_invalid_field_value(data: dict[str, Any]) -> None:
+    _physics(data)["stebbs"]["enabled"] = "maybe"
+
+
+def _diag_live_model(
+    mutate: Callable[[Any, pytest.MonkeyPatch], None] | None = None,
+) -> DiagnosticRunner:
+    def _run(_tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        from supy.data_model.core import SUEWSConfig  # noqa: PLC0415
+
+        cfg = SUEWSConfig.from_dict(_load_sample_dict())
+        if mutate is not None:
+            mutate(cfg, monkeypatch)
+        return _observe_report(supy.validate_config(cfg, mode="dev", science_fixes="off"))
+
+    return _run
+
+
+def _diag_site_structure(data: dict[str, Any]) -> None:
+    data["sites"] = "not-a-list"
+
+
+def _diag_default_applied(data: dict[str, Any]) -> None:
+    data.pop("schema_version", None)
+
+
+def _diag_default_applied_clean(
+    _tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    from supy.data_model.core import SUEWSConfig  # noqa: PLC0415
+
+    dumped = SUEWSConfig.from_dict(_load_sample_dict()).model_dump(mode="python")
+    return _observe_report(supy.validate_config(dumped, mode="dev", science_fixes="off"))
+
+
+def _diag_profile_key_error_report(
+    _tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    from supy.data_model.core import SUEWSConfig  # noqa: PLC0415
+
+    doc = _load_sample_dict()
+    cfg = SUEWSConfig.from_dict(copy.deepcopy(doc))
+    site_dict = copy.deepcopy(doc["sites"][0])
+    site_dict["properties"]["anthropogenic_emissions"]["heat"]["ahprof_24hr"][
+        "working_day"
+    ]["25"] = 1.0
+    dict_backed = SUEWSConfig.model_construct(
+        model=cfg.model,
+        sites=[site_dict],
+        schema_version=cfg.schema_version,
+    )
+    return _observe_report(
+        supy.validate_config(dict_backed, mode="dev", science_fixes="off")
+    )
+
+
+def _diag_senescence_state_error(cfg: Any, _monkeypatch: pytest.MonkeyPatch) -> None:
+    object.__setattr__(cfg.sites[0].initial_states.dectr.sdd_id, "value", float("nan"))
+
+
+def _diag_non_null_value_error(cfg: Any, _monkeypatch: pytest.MonkeyPatch) -> None:
+    object.__setattr__(cfg.sites[0].properties.land_cover.paved.sfr, "value", None)
+
+
+def _diag_simulation_bounds(data: dict[str, Any]) -> None:
+    data["model"]["control"]["start_time"] = "not-a-date"
+
+
+def _diag_seasonal_bounds_unavailable(data: dict[str, Any]) -> None:
+    data["model"]["control"].pop("start_time", None)
+    data["model"]["control"].pop("end_time", None)
+    data["model"]["control"]["forcing"] = {"file": "missing_forcing_file.txt"}
+
+
+def _diag_fix_loop(kind: str) -> DiagnosticRunner:
+    def _run(_tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        from supy.data_model.validation.pipeline import patches as patches_mod  # noqa: PLC0415
+        from supy.data_model.validation.pipeline import science_checks as sc_mod  # noqa: PLC0415
+
+        errors: list[Any] = []
+        if kind == "conflict":
+            p1 = patches_mod.ConfigPatch(path="a", action="set", new_value=1, source="r1")
+            p2 = patches_mod.ConfigPatch(path="a", action="set", new_value=2, source="r2")
+
+            def _planner(_d: dict[str, Any]) -> Any:
+                return patches_mod.PatchPlan(patches=[p1, p2])
+
+            sc_mod.run_fix_recheck_loop({"a": 0}, _planner, max_rounds=2, errors=errors)
+        elif kind == "oscillation":
+            def _planner(d: dict[str, Any]) -> Any:
+                nxt = 2 if d["a"] == 1 else 1
+                return patches_mod.PatchPlan(
+                    patches=[patches_mod.ConfigPatch(path="a", action="set", new_value=nxt, source="r")]
+                )
+
+            sc_mod.run_fix_recheck_loop({"a": 1}, _planner, max_rounds=4, errors=errors)
+        elif kind == "round_cap":
+            def _planner(d: dict[str, Any]) -> Any:
+                return patches_mod.PatchPlan(
+                    patches=[
+                        patches_mod.ConfigPatch(
+                            path="a", action="set", new_value=d["a"] + 1, source="r"
+                        )
+                    ]
+                )
+
+            sc_mod.run_fix_recheck_loop({"a": 0}, _planner, max_rounds=2, errors=errors)
+        elif kind == "fingerprint":
+            monkeypatch.setattr(
+                sc_mod,
+                "_canonical_state_fingerprint",
+                lambda _d: (_ for _ in ()).throw(RuntimeError("fp boom")),
+            )
+            sc_mod.run_fix_recheck_loop(
+                {"a": 0}, lambda _d: patches_mod.PatchPlan(), max_rounds=2, errors=errors
+            )
+        elif kind == "clean":
+            def _planner(d: dict[str, Any]) -> Any:
+                if d["a"] == 1:
+                    return patches_mod.PatchPlan()
+                return patches_mod.PatchPlan(
+                    patches=[patches_mod.ConfigPatch(path="a", action="set", new_value=1, source="r")]
+                )
+
+            sc_mod.run_fix_recheck_loop({"a": 0}, _planner, max_rounds=2, errors=errors)
+        else:
+            raise AssertionError(kind)
+        return _observe_results(errors)
+
+    return _run
+
+
+def _diag_apply_patches(fail: bool) -> DiagnosticRunner:
+    def _run(_tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        from supy.data_model.validation.pipeline import science_checks as sc_mod  # noqa: PLC0415
+
+        errors: list[Any] = []
+        if fail:
+            monkeypatch.setattr(
+                sc_mod,
+                "run_fix_recheck_loop",
+                lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("patch boom")),
+            )
+        sc_mod._plan_all_scientific_patches(
+            _load_sample_dict(),
+            "2012-01-01",
+            2012,
+            errors=errors,
+            apply_changes=True,
+            selected_rules={"land_cover_fraction_fix"},
+        )
+        return _observe_results(errors)
+
+    return _run
+
+
+def _diag_apply_science_suggestions(fail: bool) -> DiagnosticRunner:
+    def _run(_tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        from supy.data_model.validation.pipeline import patches as patches_mod  # noqa: PLC0415
+        from supy.data_model.validation.pipeline import science_checks as sc_mod  # noqa: PLC0415
+
+        errors: list[Any] = []
+        patch = patches_mod.ConfigPatch(
+            path="a", action="set", new_value=1, source="land_cover_fraction_fix"
+        )
+        sugg = sc_mod.ScienceSuggestion(
+            parameter="a",
+            code="land_cover.fraction_drift",
+            patches=(patch,),
+            suggested_value=1,
+            rule_id="land_cover_fraction_fix",
+        )
+        if fail:
+            monkeypatch.setattr(
+                sc_mod,
+                "_current_suggestions",
+                lambda *_a, **_k: (_ for _ in ()).throw(ValueError("apply boom")),
+            )
+            sc_mod.apply_science_suggestions(
+                {"a": 0}, [sugg], "2012-01-01", 2012, errors=errors
+            )
+        else:
+            drifted = _load_sample_dict()
+            _bump_paved_sfr(5e-5)(drifted)
+            real_suggs = sc_mod.collect_science_suggestions(drifted, "2012-01-01", 2012)
+            lc_sugg = next(
+                s for s in real_suggs if s.rule_id == "land_cover_fraction_fix"
+            )
+            _updated, applied = sc_mod.apply_science_suggestions(
+                drifted, [lc_sugg], "2012-01-01", 2012, errors=errors
+            )
+            assert [adj.rule_id for adj in applied] == ["land_cover_fraction_fix"]
+        return _observe_results(errors)
+
+    return _run
+
+
+def _diag_validation_initialization(
+    _tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    sc_mod = import_module("supy.data_model.validation.pipeline.science_checks")
+    monkeypatch.setattr(
+        sc_mod,
+        "resolve_simulation_parameters",
+        lambda *_a, **_k: (_ for _ in ()).throw(ValueError("init boom")),
+    )
+    return _observe_report(
+        supy.validate_config(_load_sample_dict(), mode="dev", science_fixes="off")
+    )
+
+
+def _diag_validation_summary_clean(
+    _tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    data = _load_sample_dict()
+    ae = _props(data)["anthropogenic_emissions"]
+    ae["startdls"] = {"value": 85}
+    ae["enddls"] = {"value": 302}
+    return _observe_report(supy.validate_config(data, mode="dev", science_fixes="off"))
+
+
+def _diag_cleanup_warning(with_warning: bool) -> DiagnosticRunner:
+    def _run(_tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        engine_mod = import_module("supy.data_model.validation.engine")
+        staged = SimpleNamespace(
+            phases=[],
+            cleanup_warning="could not remove temp dir" if with_warning else None,
+            evidence_dir=None,
+        )
+        report = engine_mod.ValidationEngine._staged_report(staged, "cfg.yml", "dev", "off")
+        return _observe_report(report)
+
+    return _run
+
+
+def _diag_temporary_cleanup_failed(with_warning: bool) -> DiagnosticRunner:
+    def _run(_tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        cmd_mod = import_module("supy.cmd.validate_config")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cmd_mod._render_pipeline_result(
+                [],
+                None,
+                None,
+                out_format="json",
+                cleanup_warning="could not remove temp dir" if with_warning else None,
+            )
+        payload = json.loads(buf.getvalue())
+        assert payload["status"] == ("warning" if with_warning else "success"), payload
+        assert payload["errors"] == [], payload
+        raw_warnings = payload["warnings"]
+        assert len(raw_warnings) == (1 if with_warning else 0), raw_warnings
+        findings = tuple(
+            DiagnosticFinding(
+                rule_id=item["rule_id"],
+                severity="WARNING",
+                code=item["code"],
+                yaml_path=item.get("path"),
+            )
+            for item in raw_warnings
+        )
+        return DiagnosticObservation(
+            findings=findings, report_verdict=payload["data"]["verdict"]
+        )
+
+    return _run
+
+
+def _diag_staged_phase_a(mode: str) -> DiagnosticRunner:
+    def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        from supy.data_model.validation.pipeline import orchestrator as orch_mod  # noqa: PLC0415
+        from supy.data_model.validation.pipeline.report_schema import PhaseReport  # noqa: PLC0415
+
+        tmp_path.mkdir(parents=True, exist_ok=True)
+        user_file = tmp_path / "user.yml"
+        uptodate_file = tmp_path / "updated.yml"
+        report_file = tmp_path / "report.txt"
+        user_file.write_text("model: {}\n", encoding="utf-8")
+
+        def _stub(**_kwargs: Any) -> PhaseReport:
+            if mode == "exception":
+                raise RuntimeError("staged boom")
+            if mode == "clean":
+                uptodate_file.write_text("# Updated YAML\nmodel: {}\n", encoding="utf-8")
+                report_file.write_text("ok\n", encoding="utf-8")
+            elif mode == "missing_yaml":
+                report_file.write_text("ok\n", encoding="utf-8")
+            elif mode == "malformed_header":
+                uptodate_file.write_text("model: {}\n", encoding="utf-8")
+                report_file.write_text("ok\n", encoding="utf-8")
+            elif mode == "missing_report":
+                uptodate_file.write_text("# Updated YAML\nmodel: {}\n", encoding="utf-8")
+            else:
+                raise AssertionError(mode)
+            return PhaseReport(
+                phase="A",
+                issues=[],
+                yaml_in=str(user_file),
+                yaml_out=str(uptodate_file),
+                text_report_path=str(report_file),
+            )
+
+        monkeypatch.setattr(orch_mod, "annotate_missing_parameters", _stub)
+        phase_report = orch_mod._run_phase_a(
+            str(user_file), None, str(uptodate_file), str(report_file), silent=True
+        )
+        report = ValidationReport(phases=[phase_report])
+        return _observe_report(report)
+
+    return _run
+
+
+DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
+    # --- Document / entry diagnostics ---------------------------------------
+    "file_not_found": DiagnosticCaseSpec(
+        reports=_diag_file_not_found,
+        clean=_diag_clean_file,
+        severity="ERROR",
+        code="document.not_found",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "read_error": DiagnosticCaseSpec(
+        reports=_diag_read_error,
+        clean=_diag_clean_file,
+        severity="ERROR",
+        code="document.unreadable",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "yaml_parse_error": DiagnosticCaseSpec(
+        reports=_diag_yaml_parse_error,
+        clean=_diag_clean_file,
+        severity="ERROR",
+        code="document.yaml_syntax",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "yaml_not_mapping": DiagnosticCaseSpec(
+        reports=_diag_yaml_not_mapping,
+        clean=_diag_clean_file,
+        severity="ERROR",
+        code="document.not_mapping",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "invalid_document": DiagnosticCaseSpec(
+        reports=_diag_invalid_document,
+        clean=_diag_clean_file,
+        severity="ERROR",
+        code="document.invalid",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "spelling_clash": DiagnosticCaseSpec(
+        reports=_diag_mutated_dict(_diag_spelling_clash),
+        clean=_diag_clean_dict,
+        severity="ERROR",
+        code="field.spelling_clash",
+        verdict="cannot_run",
+        yaml_path="model.physics.netradiationmethod",
+        requires_schema_path=False,
+    ),
+    "normalisation_error": DiagnosticCaseSpec(
+        reports=_diag_normalisation_error,
+        clean=_diag_clean_dict,
+        severity="ERROR",
+        code="document.normalisation_failed",
+        verdict="cannot_run",
+        yaml_path="model.physics",
+    ),
+    "schema_version": DiagnosticCaseSpec(
+        reports=_diag_mutated_dict(_diag_schema_version),
+        clean=_diag_clean_dict,
+        severity="ERROR",
+        code="document.schema_unsupported",
+        verdict="cannot_run",
+        yaml_path="schema_version",
+    ),
+    "schema_converted": DiagnosticCaseSpec(
+        reports=_diag_schema_converted,
+        clean=_diag_clean_dict,
+        severity="WARNING",
+        code="document.schema_older",
+        verdict=None,
+        yaml_path="schema_version",
+        finding_verdict="notice",
+    ),
+    "older_schema_validation": DiagnosticCaseSpec(
+        reports=_diag_older_schema(valid=False),
+        clean=_diag_older_schema(valid=True),
+        severity="ERROR",
+        code="field.missing",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    # --- Live model & runner diagnostics ------------------------------------
+    "invalid_field_value": DiagnosticCaseSpec(
+        reports=_diag_mutated_dict(_diag_invalid_field_value),
+        clean=_diag_clean_dict,
+        severity="ERROR",
+        code="value.wrong_type",
+        verdict="cannot_run",
+        yaml_path="model.physics.stebbs.enabled",
+    ),
+    "invalid_model_state": DiagnosticCaseSpec(
+        reports=_diag_live_model(
+            lambda cfg, _mp: object.__setattr__(cfg, "sites", "bad")
+        ),
+        clean=_diag_live_model(),
+        severity="ERROR",
+        code="config.invalid_state",
+        verdict="cannot_run",
+        yaml_path="sites",
+    ),
+    "site_structure": DiagnosticCaseSpec(
+        reports=_diag_mutated_dict(_diag_site_structure),
+        clean=_diag_clean_dict,
+        severity="ERROR",
+        code="value.wrong_type",
+        verdict="cannot_run",
+        yaml_path="sites",
+    ),
+    "default_applied": DiagnosticCaseSpec(
+        reports=_diag_mutated_dict(_diag_default_applied),
+        clean=_diag_default_applied_clean,
+        severity="INFO",
+        code="field.omitted",
+        verdict="config_runnable",
+        yaml_path="schema_version",
+    ),
+    "profile_key_error": DiagnosticCaseSpec(
+        reports=_diag_profile_key_error_report,
+        clean=_diag_live_model(),
+        severity="ERROR",
+        code="profile.bad_keys",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "senescence_state_error": DiagnosticCaseSpec(
+        reports=_diag_live_model(_diag_senescence_state_error),
+        clean=_diag_live_model(),
+        severity="ERROR",
+        code="value.invalid",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "non_null_value_error": DiagnosticCaseSpec(
+        reports=_diag_live_model(_diag_non_null_value_error),
+        clean=_diag_live_model(),
+        severity="ERROR",
+        code="field.missing",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    # --- Planner & lifecycle diagnostics ------------------------------------
+    "simulation_bounds": DiagnosticCaseSpec(
+        reports=_diag_mutated_dict(_diag_simulation_bounds),
+        clean=_diag_clean_dict,
+        severity="ERROR",
+        code="run.bounds_invalid",
+        verdict="cannot_run",
+        yaml_path="model.control.start_time",
+    ),
+    "seasonal_bounds_unavailable": DiagnosticCaseSpec(
+        reports=_diag_mutated_dict(
+            _diag_seasonal_bounds_unavailable,
+            kwargs={"science_fixes": "suggest"},
+        ),
+        clean=_diag_clean_dict,
+        severity="WARNING",
+        code="run.season_unknown",
+        verdict="config_runnable",
+        yaml_path="model.control.start_time",
+    ),
+    "patch_conflict": DiagnosticCaseSpec(
+        reports=_diag_fix_loop("conflict"),
+        clean=_diag_fix_loop("clean"),
+        severity="ERROR",
+        code="validator.patch_conflict",
+        verdict=None,
+        yaml_path="a",
+        finding_verdict="needs_input",
+        requires_schema_path=False,
+    ),
+    "fix_oscillation": DiagnosticCaseSpec(
+        reports=_diag_fix_loop("oscillation"),
+        clean=_diag_fix_loop("clean"),
+        severity="ERROR",
+        code="validator.fix_oscillation",
+        verdict=None,
+        yaml_path="validation.fix_loop",
+        finding_verdict="needs_input",
+        requires_schema_path=False,
+    ),
+    "fix_round_cap": DiagnosticCaseSpec(
+        reports=_diag_fix_loop("round_cap"),
+        clean=_diag_fix_loop("clean"),
+        severity="ERROR",
+        code="validator.fix_oscillation",
+        verdict=None,
+        yaml_path="validation.fix_loop",
+        finding_verdict="needs_input",
+        requires_schema_path=False,
+    ),
+    "apply_patches": DiagnosticCaseSpec(
+        reports=_diag_apply_patches(fail=True),
+        clean=_diag_apply_patches(fail=False),
+        severity="ERROR",
+        code=RULE_FAILED,
+        verdict=None,
+        finding_verdict="incomplete",
+        requires_schema_path=False,
+    ),
+    "apply_science_suggestions": DiagnosticCaseSpec(
+        reports=_diag_apply_science_suggestions(fail=True),
+        clean=_diag_apply_science_suggestions(fail=False),
+        severity="ERROR",
+        code=RULE_FAILED,
+        verdict=None,
+        finding_verdict="incomplete",
+        requires_schema_path=False,
+    ),
+    "fix_loop_fingerprint": DiagnosticCaseSpec(
+        reports=_diag_fix_loop("fingerprint"),
+        clean=_diag_fix_loop("clean"),
+        severity="ERROR",
+        code=RULE_FAILED,
+        verdict=None,
+        finding_verdict="incomplete",
+        requires_schema_path=False,
+    ),
+    "validation_initialization": DiagnosticCaseSpec(
+        reports=_diag_validation_initialization,
+        clean=_diag_clean_dict,
+        severity="ERROR",
+        code="validator.init_failed",
+        verdict="cannot_run",
+        yaml_path="model.control",
+    ),
+    "validation_summary": DiagnosticCaseSpec(
+        reports=_diag_clean_dict,
+        clean=_diag_validation_summary_clean,
+        severity="INFO",
+        code="validator.summary",
+        verdict="config_runnable",
+        allow_pathless=True,
+    ),
+    "cleanup_warning": DiagnosticCaseSpec(
+        reports=_diag_cleanup_warning(with_warning=True),
+        clean=_diag_cleanup_warning(with_warning=False),
+        severity="WARNING",
+        code="validator.cleanup_warning",
+        verdict="partial",
+        allow_pathless=True,
+    ),
+    "temporary_cleanup_failed": DiagnosticCaseSpec(
+        reports=_diag_temporary_cleanup_failed(with_warning=True),
+        clean=_diag_temporary_cleanup_failed(with_warning=False),
+        severity="WARNING",
+        code="validator.cleanup_warning",
+        verdict="partial",
+        allow_pathless=True,
+    ),
+    # --- Staged orchestrator diagnostics ------------------------------------
+    "pipeline_exception": DiagnosticCaseSpec(
+        reports=_diag_staged_phase_a("exception"),
+        clean=_diag_staged_phase_a("clean"),
+        severity="ERROR",
+        code="validator.internal_error",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "missing_yaml": DiagnosticCaseSpec(
+        reports=_diag_staged_phase_a("missing_yaml"),
+        clean=_diag_staged_phase_a("clean"),
+        severity="ERROR",
+        code="validator.internal_error",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "malformed_yaml_header": DiagnosticCaseSpec(
+        reports=_diag_staged_phase_a("malformed_header"),
+        clean=_diag_staged_phase_a("clean"),
+        severity="ERROR",
+        code="validator.internal_error",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "missing_report": DiagnosticCaseSpec(
+        reports=_diag_staged_phase_a("missing_report"),
+        clean=_diag_staged_phase_a("clean"),
+        severity="ERROR",
+        code="validator.internal_error",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+}
+
+
 def verify_catalogue_case_table(
     catalogue: Mapping[str, RuleMetadata],
     cases: Mapping[str, RuleCaseSpec],
+    diagnostic_cases: Mapping[str, DiagnosticCaseSpec] = (),  # type: ignore[assignment]
 ) -> None:
-    """Assert that *cases* covers every rule in *catalogue* with all required cases."""
-    catalogue_ids = set(catalogue)
+    """Assert that *cases* and *diagnostic_cases* partition *catalogue* by kind."""
+    diag_map = dict(diagnostic_cases)
     case_ids = set(cases)
-    assert case_ids == catalogue_ids, {
-        "missing_cases": sorted(catalogue_ids - case_ids),
-        "stale_cases": sorted(case_ids - catalogue_ids),
+    diag_ids = set(diag_map)
+    overlap = sorted(case_ids & diag_ids)
+    assert not overlap, f"RULE_CASES and DIAGNOSTIC_CASES overlap: {overlap}"
+
+    expected_checks = {rid for rid, meta in catalogue.items() if meta.kind == "check"}
+    expected_diags = {
+        rid for rid, meta in catalogue.items() if meta.kind == "diagnostic"
     }
-    for rule_id, meta in catalogue.items():
+    assert case_ids == expected_checks, {
+        "missing_check_cases": sorted(expected_checks - case_ids),
+        "stale_or_misclassified_check_cases": sorted(case_ids - expected_checks),
+    }
+    assert diag_ids == expected_diags, {
+        "missing_diagnostic_cases": sorted(expected_diags - diag_ids),
+        "stale_or_misclassified_diagnostic_cases": sorted(diag_ids - expected_diags),
+    }
+    assert (case_ids | diag_ids) == set(catalogue)
+
+    for rule_id in sorted(expected_checks):
+        meta = catalogue[rule_id]
         spec = cases[rule_id]
         assert callable(spec.reports), f"{rule_id}: missing reporting case"
         assert callable(spec.applies_quiet), (
@@ -1511,6 +2356,11 @@ def verify_catalogue_case_table(
                 f"{rule_id}: unconditional rule should not declare extra non-applicable cases"
             )
 
+    for rule_id in sorted(expected_diags):
+        spec = diag_map[rule_id]
+        assert callable(spec.reports), f"{rule_id}: missing diagnostic reporting case"
+        assert callable(spec.clean), f"{rule_id}: missing diagnostic clean case"
+
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -1518,13 +2368,13 @@ def verify_catalogue_case_table(
 
 
 def test_every_catalogue_rule_has_required_cases() -> None:
-    """Every rule in ``RulesRegistry.catalogue()`` has reporting, quiet, and guard cases."""
-    catalogue = RulesRegistry.catalogue()
-    verify_catalogue_case_table(catalogue, RULE_CASES)
+    """Every shipped catalogue rule is covered by RULE_CASES or DIAGNOSTIC_CASES."""
+    catalogue = _shipped_catalogue()
+    verify_catalogue_case_table(catalogue, RULE_CASES, DIAGNOSTIC_CASES)
 
     sample_view = TypedConfigView.from_mapping(_load_sample_dict())
     for rule_id, meta in catalogue.items():
-        if not _has_read_condition_or_guard(rule_id, meta):
+        if meta.kind == "check" and not _has_read_condition_or_guard(rule_id, meta):
             assert decide_rule_applicability(meta, sample_view) == RuleApplicability(
                 "applies"
             ), rule_id
@@ -1615,13 +2465,51 @@ def test_verify_catalogue_case_table_rejects_omissions() -> None:
             {"uncond_rule": full_spec},
         )
 
-    # Complete synthetic table passes
+    # Complete synthetic table passes (including a diagnostic entry)
+    diagnostic_meta = RuleMetadata(
+        rule_id="diag_rule", kind="diagnostic", codes=("document.not_found",)
+    )
+    diag_spec = DiagnosticCaseSpec(
+        reports=_diag_clean_dict,
+        clean=_diag_clean_dict,
+        severity="ERROR",
+        code="document.not_found",
+        verdict="cannot_run",
+        allow_pathless=True,
+    )
+    with pytest.raises(AssertionError, match="overlap"):
+        verify_catalogue_case_table(
+            {"uncond_rule": unconditional},
+            {"uncond_rule": uncond_spec},
+            {"uncond_rule": diag_spec},
+        )
+    with pytest.raises(AssertionError):
+        verify_catalogue_case_table(
+            {"diag_rule": diagnostic_meta},
+            {"diag_rule": uncond_spec},
+            {},
+        )
+    with pytest.raises(AssertionError, match="clean"):
+        verify_catalogue_case_table(
+            {"diag_rule": diagnostic_meta},
+            {},
+            {
+                "diag_rule": DiagnosticCaseSpec(
+                    reports=_diag_clean_dict,
+                    clean=None,  # type: ignore[arg-type]
+                    severity="ERROR",
+                    code="document.not_found",
+                    verdict="cannot_run",
+                )
+            },
+        )
     verify_catalogue_case_table(
         {
             "uncond_rule": unconditional,
             "read_when_rule": read_when_rule,
             "guarded_rule": guarded_rule,
             "run_ready_rule": run_ready_rule,
+            "diag_rule": diagnostic_meta,
         },
         {
             "uncond_rule": uncond_spec,
@@ -1629,6 +2517,7 @@ def test_verify_catalogue_case_table_rejects_omissions() -> None:
             "guarded_rule": full_spec,
             "run_ready_rule": full_spec,
         },
+        {"diag_rule": diag_spec},
     )
 
 
@@ -1678,6 +2567,19 @@ def _assert_rule_reporting_contract(
         and i.rule_id not in _PATHLESS_RULES
     ]
     assert pathless == [], (rule_id, pathless)
+    catalogue = RulesRegistry.catalogue()
+    for issue in report.issues:
+        assert issue.rule_id in catalogue, (rule_id, issue.rule_id, issue.code)
+        if issue.severity == "PASS":
+            assert issue.code == CHECK_PASSED, (rule_id, issue.rule_id, issue.code)
+        else:
+            allowed = catalogue[issue.rule_id].effective_codes
+            assert issue.code in allowed, (
+                rule_id,
+                issue.rule_id,
+                issue.code,
+                sorted(allowed),
+            )
     assert report.verdict == verdict, (rule_id, report.verdict, report.errors)
     if blocking:
         assert any(e.rule_id == rule_id for e in report.errors)
@@ -1691,7 +2593,10 @@ def _assert_rule_reporting_contract(
     assert record["blocks"] is blocking, (rule_id, record)
 
 
-@pytest.mark.parametrize("rule_id", sorted(RulesRegistry.catalogue()))
+@pytest.mark.parametrize(
+    "rule_id",
+    sorted(rid for rid, meta in _shipped_catalogue().items() if meta.kind == "check"),
+)
 def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
     rule_id: str,
     tmp_path: Path,
@@ -1751,6 +2656,335 @@ def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
             assert not skip_record.get("blocked_by"), (rule_id, idx, skip_record)
             assert skip_record["issue_count"] == 0, (rule_id, idx, skip_record)
             assert skip_record["blocks"] is False, (rule_id, idx, skip_record)
+
+
+@pytest.mark.parametrize(
+    "rule_id",
+    sorted(
+        rid for rid, meta in _shipped_catalogue().items() if meta.kind == "diagnostic"
+    ),
+)
+def test_every_diagnostic_rule_reports_and_stays_absent_on_clean_route(
+    rule_id: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every event-driven diagnostic emits on its real route and stays absent on its clean route."""
+    catalogue = _shipped_catalogue()
+    spec = DIAGNOSTIC_CASES[rule_id]
+    meta = catalogue[rule_id]
+
+    with monkeypatch.context() as mp:
+        obs = spec.reports(tmp_path / "reports", mp)
+    hits = [
+        f
+        for f in obs.findings
+        if f.rule_id == rule_id and f.severity == spec.severity and f.code == spec.code
+    ]
+    assert hits, (rule_id, obs.findings)
+    for finding in obs.findings:
+        assert finding.rule_id in catalogue, (rule_id, finding)
+        if finding.severity == "PASS":
+            assert finding.code == CHECK_PASSED, (rule_id, finding)
+        else:
+            allowed = catalogue[finding.rule_id].effective_codes
+            assert finding.code in allowed, (rule_id, finding, sorted(allowed))
+    assert spec.code in meta.effective_codes, (rule_id, spec.code, sorted(meta.effective_codes))
+
+    if spec.yaml_path is not None:
+        assert spec.yaml_path in {f.yaml_path for f in hits}, (rule_id, hits)
+    if not spec.allow_pathless:
+        assert all(f.yaml_path is not None for f in hits), (rule_id, hits)
+    if spec.requires_schema_path:
+        unplaced = [
+            f.yaml_path
+            for f in hits
+            if f.yaml_path is not None and not schema_has_path(f.yaml_path)
+        ]
+        assert unplaced == [], (rule_id, unplaced)
+    if spec.verdict is not None:
+        assert obs.report_verdict == spec.verdict, (rule_id, obs.report_verdict)
+    if spec.finding_verdict is not None:
+        assert any(f.verdict == spec.finding_verdict for f in hits), (rule_id, hits)
+
+    with monkeypatch.context() as mp:
+        clean_obs = spec.clean(tmp_path / "clean", mp)
+    clean_hits = [f for f in clean_obs.findings if f.rule_id == rule_id]
+    assert clean_hits == [], (rule_id, clean_hits)
+
+
+_CRASH_ONLY_DIAGNOSTICS = frozenset({
+    "apply_patches",
+    "apply_science_suggestions",
+    "fix_loop_fingerprint",
+})
+
+
+def test_catalogue_codes_metadata_and_ast_coverage() -> None:
+    """Validate RuleMetadata.codes, PROBLEM_CODES coverage, and shipped rule_id literals."""
+    catalogue = _shipped_catalogue()
+    declared_union: set[str] = set()
+    for rule_id, meta in catalogue.items():
+        assert isinstance(meta.codes, tuple), rule_id
+        assert list(meta.codes) == sorted(meta.codes), (rule_id, meta.codes)
+        assert set(meta.codes) <= set(PROBLEM_CODES), (rule_id, meta.codes)
+        assert not (set(meta.codes) & SHARED_EXECUTION_CODES), (rule_id, meta.codes)
+        assert CHECK_PASSED not in meta.codes, (rule_id, meta.codes)
+        if rule_id in _CRASH_ONLY_DIAGNOSTICS:
+            assert meta.codes == (), (rule_id, meta.codes)
+        else:
+            assert meta.codes, f"{rule_id!r} must declare at least one problem code"
+        declared_union.update(meta.codes)
+
+    uncovered = (
+        set(PROBLEM_CODES) - declared_union - SHARED_EXECUTION_CODES - {CHECK_PASSED}
+    )
+    assert uncovered == set(), sorted(uncovered)
+
+    with pytest.raises(ValueError, match="unknown problem code"):
+        RuleMetadata(rule_id="probe", codes=("not.a_code",))
+    with pytest.raises(ValueError, match="duplicate problem code"):
+        RuleMetadata(rule_id="probe", codes=("field.missing", "field.missing"))
+    for reserved in (*SHARED_EXECUTION_CODES, CHECK_PASSED):
+        with pytest.raises(ValueError, match="shared lifecycle"):
+            RuleMetadata(rule_id="probe", codes=(reserved,))
+    with pytest.raises(TypeError, match="sequence"):
+        RuleMetadata(rule_id="probe", codes="field.missing")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="invalid kind"):
+        RuleMetadata(rule_id="probe", kind="bogus")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="sequence"):
+        RulesRegistry.add_rule("probe", codes="field.missing")  # type: ignore[arg-type]
+
+    # Positional construction of RuleMetadata remains backwards-compatible
+    pos_meta = RuleMetadata(
+        "probe",
+        "GENERAL",
+        "invariant",
+        "none",
+        False,
+        False,
+        (),
+        (),
+        (),
+        (),
+        (),
+        None,
+        "always",
+        "config_runnable",
+        "legacy description",
+    )
+    assert pos_meta.description == "legacy description"
+    assert pos_meta.kind == "check"
+    assert pos_meta.codes == ()
+
+    repo_root = Path(__file__).resolve().parents[2]
+    unregistered: list[tuple[str, str]] = []
+    positional_rule_id_calls = {
+        "rule_crash_result": 1,
+        "rule_blocked_result": 0,
+        "_finding_from_issue_dict": 0,
+        "_record_or_raise_oscillation": 2,
+        "RuleFinding": 0,
+        "RuleEvaluationRecord": 0,
+    }
+    allowed_adjustment_forwarders = frozenset({
+        (
+            "src/supy/data_model/validation/pipeline/patches.py",
+            "normalised",
+            "PlannedAdjustment",
+            "adj.rule_id",
+        ),
+        (
+            "src/supy/data_model/validation/pipeline/science_checks.py",
+            "_adjustment_to_suggestion",
+            "ScienceSuggestion",
+            "adjustment.rule_id",
+        ),
+        (
+            "src/supy/data_model/validation/pipeline/science_checks.py",
+            "_to_scientific_adjustments",
+            "ScientificAdjustment",
+            "item.rule_id",
+        ),
+        (
+            "src/supy/data_model/validation/pipeline/science_checks.py",
+            "apply_science_suggestions",
+            "ScientificAdjustment",
+            "item.rule_id",
+        ),
+    })
+    fallback_sites: list[tuple[str, str, int]] = []
+    observed_forwarders: set[tuple[str, str, str, str]] = set()
+    adjustment_sites_checked = 0
+    for base in (repo_root / "src" / "supy", repo_root / "mcp"):
+        if not base.exists():
+            continue
+        for path in sorted(base.rglob("*.py")):
+            rel = path.relative_to(repo_root).as_posix()
+            tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+
+            class _RuleIdVisitor(ast.NodeVisitor):
+                def __init__(self) -> None:
+                    self.fn_stack: list[str] = []
+
+                def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+                    self.fn_stack.append(node.name)
+                    self.generic_visit(node)
+                    self.fn_stack.pop()
+
+                def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+                    self.fn_stack.append(node.name)
+                    self.generic_visit(node)
+                    self.fn_stack.pop()
+
+                def visit_Constant(self, node: ast.Constant) -> None:
+                    if isinstance(node.value, str) and node.value in {
+                        "science_suggestion",
+                        "scientific_adjustment",
+                    }:
+                        fallback_sites.append((rel, node.value, node.lineno))
+
+                def visit_Call(self, node: ast.Call) -> None:
+                    nonlocal adjustment_sites_checked
+                    fn_name = (
+                        node.func.id
+                        if isinstance(node.func, ast.Name)
+                        else (
+                            node.func.attr if isinstance(node.func, ast.Attribute) else None
+                        )
+                    )
+                    if fn_name in positional_rule_id_calls:
+                        idx = positional_rule_id_calls[fn_name]
+                        if len(node.args) > idx:
+                            arg = node.args[idx]
+                            if (
+                                isinstance(arg, ast.Constant)
+                                and isinstance(arg.value, str)
+                                and arg.value not in catalogue
+                            ):
+                                unregistered.append((arg.value, f"{rel}:{node.lineno}"))
+                    for kw in node.keywords:
+                        if kw.arg in ("rule_id", "rule_id_on_missing"):
+                            if (
+                                isinstance(kw.value, ast.Constant)
+                                and isinstance(kw.value.value, str)
+                                and kw.value.value not in catalogue
+                            ):
+                                unregistered.append(
+                                    (kw.value.value, f"{rel}:{node.lineno}")
+                                )
+                    # Prove fallback IDs ("science_suggestion", "scientific_adjustment")
+                    # are unreachable by shipped producers.
+                    if fn_name in {
+                        "PlannedAdjustment",
+                        "ScientificAdjustment",
+                        "ScienceSuggestion",
+                    }:
+                        adjustment_sites_checked += 1
+                        kw_map = {kw.arg: kw.value for kw in node.keywords}
+                        assert "rule_id" in kw_map, f"{rel}:{node.lineno} missing rule_id"
+                        val = kw_map["rule_id"]
+                        if isinstance(val, ast.Constant):
+                            assert isinstance(val.value, str) and val.value in catalogue, (
+                                rel,
+                                node.lineno,
+                                val.value,
+                            )
+                        else:
+                            enclosing = self.fn_stack[-1] if self.fn_stack else ""
+                            key = (rel, enclosing, fn_name, ast.unparse(val))
+                            assert key in allowed_adjustment_forwarders, (
+                                rel,
+                                node.lineno,
+                                key,
+                            )
+                            observed_forwarders.add(key)
+                    self.generic_visit(node)
+
+                def visit_Dict(self, node: ast.Dict) -> None:
+                    for key, val in zip(node.keys, node.values):
+                        if (
+                            isinstance(key, ast.Constant)
+                            and key.value == "rule_id"
+                            and isinstance(val, ast.Constant)
+                            and isinstance(val.value, str)
+                            and val.value not in catalogue
+                        ):
+                            unregistered.append((val.value, f"{rel}:{node.lineno}"))
+                    self.generic_visit(node)
+
+                def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+                    if (
+                        isinstance(node.target, ast.Name)
+                        and node.target.id == "rule_id"
+                        and isinstance(node.value, ast.Constant)
+                        and isinstance(node.value.value, str)
+                        and node.value.value not in catalogue
+                    ):
+                        unregistered.append((node.value.value, f"{rel}:{node.lineno}"))
+                    self.generic_visit(node)
+
+            _RuleIdVisitor().visit(tree)
+
+    assert unregistered == [], sorted(unregistered)
+    assert adjustment_sites_checked > 0
+    assert observed_forwarders == allowed_adjustment_forwarders
+    assert {(rel, val) for rel, val, _ in fallback_sites} == {
+        ("src/supy/data_model/validation/pipeline/science_checks.py", "science_suggestion"),
+        (
+            "src/supy/data_model/validation/pipeline/science_checks.py",
+            "scientific_adjustment",
+        ),
+    }
+
+    # Exercise both fallback-bearing adapters on a shipped adjustment.
+    from supy.data_model.validation.pipeline import science_checks as sc_mod  # noqa: PLC0415
+
+    drifted = _load_sample_dict()
+    _bump_paved_sfr(5e-5)(drifted)
+    shipped_sugg = next(
+        s
+        for s in sc_mod.collect_science_suggestions(drifted, "2012-01-01", 2012)
+        if s.rule_id == "land_cover_fraction_fix"
+    )
+    sugg_issue = shipped_sugg.to_issue()
+    assert sugg_issue.rule_id == "land_cover_fraction_fix"
+    assert sugg_issue.rule_id in catalogue
+    assert sugg_issue.code in catalogue[sugg_issue.rule_id].effective_codes
+    _updated, shipped_adjs = sc_mod.apply_science_suggestions(
+        drifted, [shipped_sugg], "2012-01-01", 2012, errors=[]
+    )
+    assert len(shipped_adjs) == 1
+    adj_issue = sc_mod._adjustment_to_issue(shipped_adjs[0])
+    assert adj_issue.rule_id == "land_cover_fraction_fix"
+    assert adj_issue.rule_id in catalogue
+    assert adj_issue.code in catalogue[adj_issue.rule_id].effective_codes
+
+    snapshot_path = (
+        repo_root / "test" / "fixtures" / "validator_parity" / "snapshot.json"
+    )
+    snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    snapshot_findings = 0
+
+    def _walk_snapshot(obj: Any, loc: str = "") -> None:
+        nonlocal snapshot_findings
+        if isinstance(obj, dict):
+            if "rule_id" in obj and "code" in obj and "severity" in obj:
+                snapshot_findings += 1
+                rid, code, sev = obj["rule_id"], obj["code"], obj["severity"]
+                assert rid in catalogue, (loc, rid, code)
+                if sev == "PASS":
+                    assert code == CHECK_PASSED, (loc, rid, code)
+                else:
+                    assert code in catalogue[rid].effective_codes, (loc, rid, code)
+            for key, val in obj.items():
+                _walk_snapshot(val, f"{loc}.{key}" if loc else str(key))
+        elif isinstance(obj, list):
+            for idx, val in enumerate(obj):
+                _walk_snapshot(val, f"{loc}[{idx}]")
+
+    _walk_snapshot(snapshot)
+    assert snapshot_findings > 0
 
 
 def test_critical_physics_nulls_and_sum_kernel_fire_in_consistency_kernel() -> None:

@@ -31,6 +31,11 @@ from supy.data_model.validation.catalogue import (
     compute_rule_verdict,
     resolve_rule_execution_order,
 )
+from supy.data_model.validation.problem_codes import (
+    CHECK_PASSED,
+    PROBLEM_CODES,
+    SHARED_EXECUTION_CODES,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 REFERENCE_PATH = PROJECT_ROOT / "docs/source/inputs/yaml/rulebook.rst"
@@ -54,6 +59,7 @@ _SECTION_BUILDING_STEBBS = (
     "``sites[*].properties.building_archetype`` and ``stebbs``"
 )
 _SECTION_INITIAL_STATES = "``sites[*].initial_states``"
+_SECTION_DIAGNOSTICS = "Entry and validator diagnostics"
 
 _SECTION_ORDER: tuple[str, ...] = (
     _SECTION_WHOLE,
@@ -65,6 +71,7 @@ _SECTION_ORDER: tuple[str, ...] = (
     _SECTION_VERTICAL_LAYERS,
     _SECTION_BUILDING_STEBBS,
     _SECTION_INITIAL_STATES,
+    _SECTION_DIAGNOSTICS,
 )
 
 _BLOCKING_CLASS_MEANINGS = {
@@ -155,8 +162,9 @@ def _description(
 
 
 def _verdict(meta: RuleMetadata, profile: str) -> str | None:
+    status = "incomplete" if meta.kind == "diagnostic" and not meta.codes else "completed"
     return compute_rule_verdict(
-        status="completed",
+        status=status,
         has_issue=True,
         fix=meta.fix,
         physics=meta.physics,
@@ -169,6 +177,14 @@ def _per_profile(values: Mapping[str, str]) -> str:
     if len(set(values.values())) == 1:
         return f"{next(iter(values.values()))} (all profiles)"
     return "; ".join(f"{value} in ``{profile}``" for profile, value in values.items())
+
+
+def _format_codes(meta: RuleMetadata) -> str:
+    if meta.codes:
+        return _literal_list(meta.codes)
+    if meta.kind == "diagnostic":
+        return "none (shared execution codes only)"
+    return "none"
 
 
 def _render_rule(
@@ -188,7 +204,9 @@ def _render_rule(
     lines.extend([
         "",
         f":Category: ``{meta.category}``",
+        f":Kind: ``{meta.kind}``",
         f":Blocking class: ``{meta.blocking_class}``",
+        f":Problem codes: {_format_codes(meta)}",
         f":Errors block: {_per_profile(blocks)}",
         f":Fix: ``{meta.fix}``",
         f":{verdict_label}: {_per_profile(verdicts)}",
@@ -311,6 +329,8 @@ def _section_from_reads(meta: RuleMetadata) -> str:
 
 def _section_for_rule(meta: RuleMetadata) -> str:
     """Derive a rule's YAML configuration section from its declared footprint."""
+    if meta.kind == "diagnostic":
+        return _SECTION_DIAGNOSTICS
     if set(meta.reads) == {"model", "sites"} or (not meta.reads and not meta.writes):
         return _SECTION_WHOLE
     return _section_from_writes(meta) if meta.writes else _section_from_reads(meta)
@@ -393,6 +413,50 @@ def _render_summary(
     return lines
 
 
+def _render_problem_codes_glossary(
+    catalogue: Mapping[str, RuleMetadata],
+) -> list[str]:
+    owners: dict[str, list[str]] = {code: [] for code in PROBLEM_CODES}
+    for rule_id, meta in sorted(catalogue.items()):
+        for code in meta.codes:
+            owners.setdefault(code, []).append(rule_id)
+
+    lines = [
+        ".. _validation-problem-codes:",
+        "",
+        *_heading("Problem codes", "-"),
+        "Every finding emitted by the validator carries a lowercase",
+        "``domain.problem`` code from the frozen ``PROBLEM_CODES`` table.",
+        "Shared execution codes (``validator.rule_failed`` and",
+        "``validator.rule_skipped``) may be emitted for any rule and are",
+        "omitted from individual rule entries above.",
+        "",
+        ".. list-table:: Problem codes",
+        "   :header-rows: 1",
+        "   :widths: 28 44 28",
+        "",
+        "   * - Code",
+        "     - Meaning",
+        "     - Reported by",
+    ]
+    for code in sorted(PROBLEM_CODES):
+        meaning = _SINGLE_BACKTICK.sub(r"``\1``", " ".join(PROBLEM_CODES[code].split()))
+        if code in SHARED_EXECUTION_CODES:
+            reported_by = "any rule (shared execution code)"
+        elif code == CHECK_PASSED:
+            reported_by = "any rule (passing check marker)"
+        else:
+            rule_refs = [f":ref:`{rid} <{_label(rid)}>`" for rid in sorted(owners[code])]
+            reported_by = ", ".join(rule_refs) if rule_refs else "none"
+        lines.extend([
+            f"   * - ``{code}``",
+            f"     - {meaning}",
+            f"     - {reported_by}",
+        ])
+    lines.append("")
+    return lines
+
+
 def render_rulebook() -> str:
     """Return the complete deterministic RST rulebook page."""
     catalogue = _catalogue()
@@ -409,10 +473,9 @@ def render_rulebook() -> str:
         "",
         f"This page lists all {len(catalogue)} rules in the validator's rule catalogue,",
         "generated from the rule metadata and rule docstrings in SuPy. For how to run",
-        "the validator and read its report, see :ref:`validation`. A few guards built",
-        "into the validation engine itself, such as the checks on the shape of the",
-        "``sites`` list and on conflicting or non-converging fixes, report findings",
-        "without a catalogue entry and are not listed here.",
+        "the validator and read its report, see :ref:`validation`. Every finding",
+        "emitted by the validator carries one of these rule identifiers together with",
+        "a lowercase ``domain.problem`` code listed in :ref:`Problem codes <validation-problem-codes>`.",
         "",
     ]
     lines.extend(_heading("Reading the rulebook", "-"))
@@ -440,6 +503,13 @@ def render_rulebook() -> str:
         "the configuration paths a rule inspects and may change (``*`` matches any",
         "site); *Runs after* lists the rules whose results it depends on.",
         "",
+        "*Kind* distinguishes scheduled ``check`` rules (evaluated on every run",
+        "where applicable) from event-driven ``diagnostic`` entries (emitted only",
+        "when an entry, intake, model-input, or planner condition occurs, such as",
+        "a missing file or a conflicting fix). *Problem codes* lists each rule's",
+        "own domain problem codes; any rule may also report the shared execution",
+        "codes ``validator.rule_failed`` or ``validator.rule_skipped``.",
+        "",
         "These fields state each rule's declared policy in the catalogue.",
         "Built-in structural, forcing, model-compatibility, and scientific fix",
         "checks set the verdict of their own findings, which can differ for an",
@@ -454,6 +524,7 @@ def render_rulebook() -> str:
         lines.extend(_heading(title, "-"))
         for rule_id in rule_ids:
             lines.extend(_render_rule(rule_id, catalogue[rule_id], functions))
+    lines.extend(_render_problem_codes_glossary(catalogue))
     return "\n".join(lines).rstrip() + "\n"
 
 

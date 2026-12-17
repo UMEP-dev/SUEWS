@@ -148,6 +148,10 @@ def _when_active_non_water(view):
     when=_when_active_non_water,
     when_description="active non-water surfaces (sfr > 0)",
     level="run_ready",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_drainage_blocks_present(context) -> list[ValidationResult]:
     """Check that each active non-water surface has a drainage block.
@@ -360,6 +364,10 @@ def _null_category(issue: Mapping[str, str]) -> str:
     switch_paths=_SWITCHES,
     when_description="always",
     level="run_ready",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_active_scheme_nulls(context) -> list[ValidationResult]:
     """Check for explicit nulls that an active scheme reads.

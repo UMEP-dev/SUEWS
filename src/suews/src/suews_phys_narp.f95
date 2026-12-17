@@ -121,7 +121,7 @@ CONTAINS
             NetRadiationMethod_use = NetRadiationMethod/100
 
             ! kup and lup should be computed via NARP
-            use_narp = 1
+            use_narp = .TRUE.
 
          ELSEIF (NetRadiationMethod > 1000) THEN
             ! SPARTACUS options
@@ -130,7 +130,7 @@ CONTAINS
             NetRadiationMethod_use = NetRadiationMethod
 
             ! kup and lup to be computed via SPARTACUS-surface
-            use_spartacus = 1
+            use_spartacus = .TRUE.
 
             !If bad NetRadiationMethod value
             IF (MOD(NetRadiationMethod, 10) > 3 .OR. AlbedoChoice == -9) THEN

@@ -2215,8 +2215,7 @@ CONTAINS
                         ldown, fcld) ! output
                      IF (supy_error_flag()) RETURN
                   CASE DEFAULT
-                     ! LDOWN_NONE: codes that name no ldown source (e.g. 110);
-                     ! these should error because an ldowns ource should be provided. 
+                     ! Unreachable if RadMethod validates the code; guards against future changes
                      CALL set_supy_error(122, 'SUEWS_cal_Qn: NetRadiationMethod did not ' &
                                          //'specify a ldown_source value')
                      ldown = -999.0D0

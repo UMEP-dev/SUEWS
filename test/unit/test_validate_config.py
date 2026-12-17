@@ -2370,6 +2370,7 @@ def test_missing_block_gets_no_null_for_null_rejecting_field() -> None:
     assert not any("state" in line for line in lines), lines
 
 
+@pytest.mark.medium
 def test_default_export_survives_annual_mean_science_fix(tmp_path, monkeypatch):
     """A default export carries no stale ``deep_soil_temperature`` (gh#2001).
 

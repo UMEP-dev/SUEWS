@@ -836,6 +836,122 @@ def test_assess_simulation_readiness_deduplicates_inner_runtime_records(
                     rr["restart_readiness"]["reason"],
                 ) == ("blocked", "parse_failed")
 
+        # Valid checkpoint paired with model: null (config_obj is None, so config
+        # compatibility could not run) reports blocked/upstream_failed on both routes.
+        for forcing_opt in ("on", "off"):
+            mem_rep = validate_config(
+                null_model, mode="public", forcing=forcing_opt, checkpoint=valid_ckpt
+            )
+            staged_res = run_pipeline(
+                str(null_model),
+                mode="public",
+                forcing=forcing_opt,
+                checkpoint=valid_ckpt,
+            )
+            for rr in (_unique_run_ready(mem_rep), _unique_run_ready(staged_res.phases)):
+                assert (
+                    rr["restart_readiness"]["status"],
+                    rr["restart_readiness"]["reason"],
+                ) == ("blocked", "upstream_failed")
+
+    # Live simulation with a valid checkpoint whose continuity check cannot run
+    # because forcing is unloaded (deferred_input) or slicing failed on cadence
+    # (upstream_failed) reports blocked instead of clean completed, while
+    # check_continuity=False and independent checkpoint errors remain completed.
+    from supy.suews_checkpoint import CURRENT_CHECKPOINT_SCHEMA_VERSION, SUEWSCheckpoint
+
+    ok_ckpt = SUEWSCheckpoint(
+        checkpoint_schema_version=CURRENT_CHECKPOINT_SCHEMA_VERSION,
+        last_timestamp="2012-01-01T00:00:00",
+        grid_states={1: '{"state": {}, "timer": {"tstep": 300}}'},
+    )
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            "supy.data_model.validation.readiness._run_native_checkpoint_preflight",
+            lambda *_a, **_kw: None,
+        )
+        sim_ckpt = SUEWSSimulation.from_checkpoint(
+            SUEWSConfig.from_dict(copy.deepcopy(cfg_dict)), ok_ckpt
+        )
+        rr_unloaded = _unique_run_ready(sim_ckpt.check_readiness())
+        assert (
+            rr_unloaded["restart_readiness"]["status"],
+            rr_unloaded["restart_readiness"]["reason"],
+        ) == ("blocked", "deferred_input")
+
+        sim_ckpt_nocont = SUEWSSimulation.from_checkpoint(
+            SUEWSConfig.from_dict(copy.deepcopy(cfg_dict)),
+            ok_ckpt,
+            check_continuity=False,
+        )
+        assert (
+            _unique_run_ready(sim_ckpt_nocont.check_readiness())["restart_readiness"][
+                "status"
+            ]
+            == "completed"
+        )
+
+        # Simulate cadence/period failure leaving df_slice=None while df_forcing is set.
+        cadence_issue = Issue(
+            phase="C",
+            severity=SEVERITY_ERROR,
+            code="forcing.timestep_mismatch",
+            message="cadence mismatch",
+            yaml_path="model.control.tstep",
+            category="FORCING",
+            verdict="needs_input",
+            rule_id="forcing_data",
+        )
+        cadence_rec = RuleEvaluationRecord(
+            rule_id="forcing_data",
+            status="completed",
+            verdict="needs_input",
+            blocks=True,
+            issue_count=1,
+        )
+        mp.setattr(
+            "supy.data_model.validation.readiness._check_sim_run_period",
+            lambda *_a, **_kw: (None, [cadence_issue], cadence_rec),
+        )
+        mp.setattr(
+            "supy.data_model.validation.readiness._probe_backend_readiness",
+            lambda *_a, **_kw: (
+                [],
+                RuleEvaluationRecord(rule_id="backend_readiness", status="completed"),
+            ),
+        )
+        mp.setattr(
+            "supy.data_model.validation.readiness.effective_run_bounds",
+            lambda *_a, **_kw: (None, None),
+        )
+        sim_ckpt._df_forcing = object()
+        rr_cadence = _unique_run_ready(sim_ckpt.check_readiness())
+        assert (
+            rr_cadence["restart_readiness"]["status"],
+            rr_cadence["restart_readiness"]["reason"],
+        ) == ("blocked", "upstream_failed")
+
+        sim_ckpt_nocont._df_forcing = object()
+        assert (
+            _unique_run_ready(sim_ckpt_nocont.check_readiness())["restart_readiness"][
+                "status"
+            ]
+            == "completed"
+        )
+
+        # Independent checkpoint error remains completed & blocking.
+        sim_bad_ckpt = SUEWSSimulation.from_checkpoint(
+            SUEWSConfig.from_dict(copy.deepcopy(cfg_dict)),
+            SUEWSCheckpoint(
+                checkpoint_schema_version=CURRENT_CHECKPOINT_SCHEMA_VERSION,
+                last_timestamp="2012-01-01T00:00:00",
+                grid_states={1: '{"state": {}, "timer": {"tstep": 600}}'},
+            ),
+        )
+        bad_rr = _unique_run_ready(sim_bad_ckpt.check_readiness())
+        assert bad_rr["restart_readiness"]["status"] == "completed"
+        assert bad_rr["restart_readiness"]["blocks"] is True
+
     # Explicitly requested checkpoint with forcing="off" reports restart_readiness
     # as blocked/upstream_failed on unsupported schema and early policy refusals,
     # while keeping parse_failed on YAML syntax errors.

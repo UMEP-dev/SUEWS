@@ -1093,12 +1093,17 @@ def evaluate_runtime_readiness_for_config(
             if (
                 not ckpt_issues
                 and restart_record.status == "completed"
-                and gate_reason == "parse_failed"
+                and (gate_reason == "parse_failed" or config_obj is None)
             ):
+                unverified_reason: EvaluationReason = (
+                    "parse_failed"
+                    if gate_reason == "parse_failed"
+                    else "upstream_failed"
+                )
                 restart_record = RuleEvaluationRecord(
                     rule_id="restart_readiness",
                     status="blocked",
-                    reason="parse_failed",
+                    reason=unverified_reason,
                 )
         return issues, [
             RuleEvaluationRecord(
@@ -1295,6 +1300,7 @@ def _check_sim_restart(
     df_forcing_slice: Any | None,
     *,
     duplicate_gridiv_reported: bool = False,
+    missing_forcing_reason: EvaluationReason = "upstream_failed",
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Validate initial state, unique site IDs, checkpoint preflight/continuity, and streaming output."""
     restart_issues: list[Issue] = []
@@ -1362,6 +1368,21 @@ def _check_sim_restart(
                 rule_id="restart_readiness",
                 status="blocked",
                 reason="upstream_failed",
+            ),
+        )
+
+    if (
+        checkpoint is not None
+        and bool(getattr(sim, "_check_continuity", True))
+        and df_forcing_slice is None
+        and not restart_issues
+    ):
+        return (
+            restart_issues,
+            RuleEvaluationRecord(
+                rule_id="restart_readiness",
+                status="blocked",
+                reason=missing_forcing_reason,
             ),
         )
 
@@ -1590,6 +1611,7 @@ def assess_simulation_readiness(
                 config_obj,
                 None,
                 duplicate_gridiv_reported=duplicate_gridiv_reported,
+                missing_forcing_reason="deferred_input",
             )
             runtime_issues.extend(issues)
             runtime_records.append(rec)
@@ -1640,6 +1662,7 @@ def assess_simulation_readiness(
             config_obj,
             df_slice,
             duplicate_gridiv_reported=duplicate_gridiv_reported,
+            missing_forcing_reason="upstream_failed",
         )
         runtime_issues.extend(issues)
         runtime_records.append(rec)

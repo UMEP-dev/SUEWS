@@ -59,6 +59,10 @@ _AGGM = {
         "T2": "mean",
     },
     "RSL": {"zH_RSL": "mean", "Lc": "mean"},
+    # Retain the pre-8.0 historical name HDD1_h with frozen LAST aggregation
+    # so the pre-gh#1849 byte hashes below remain comparable across contracts;
+    # current HDD_daily/CDD_daily save identity is covered in test_output_units.py
+    # and test_dailystate_accumulation_window.py.
     "DailyState": {"HDD1_h": "last", "LAI_Grass": "last"},
 }
 

@@ -117,6 +117,25 @@ def test_stebbs_qf_uses_current_stebbs_anthropogenic_heat():
 
 
 @requires_rust
+def test_stebbs_heat_has_no_active_daily_temperature_departures():
+    """A real daily close under STEBBS emits missing HDD/CDD, not zero demand."""
+    simulation = sp.SUEWSSimulation(STEBBS_CONFIG)
+    forcing = simulation.forcing.df.loc["2017-08-26 23:55":"2017-08-27 00:00"].copy()
+    assert len(forcing) == 2
+    forcing["rain"] = 0.0
+    simulation.update_config(
+        {"model": {"physics": {"emissions": {"heat": "stebbs"}}}},
+        auto_load_forcing=False,
+    )
+    simulation.update_forcing(forcing)
+    output = simulation.run(start_date=forcing.index[0], end_date=forcing.index[-1])
+    daily = output.DailyState.dropna(how="all")
+    assert len(daily) == 1
+    assert np.isfinite(daily["Tmean"]).all()
+    assert daily[["HDD_daily", "CDD_daily"]].isna().all().all()
+
+
+@requires_rust
 def test_stebbs_qf_ignores_legacy_traffic_and_metabolism():
     """Changing unused SUEWS sources cannot add heat to building-only QF."""
     building_fraction = 0.2

@@ -325,8 +325,8 @@ def test_observed_emissions_ignores_inactive_base_temps_and_co2_parameters(
 
     _assert_frames_bit_identical(df_base, df_mut, groups=("SUEWS", "DailyState"))
     ds = df_mut.xs("DailyState", level="group", axis=1).dropna(how="all")
-    np.testing.assert_array_equal(ds["HDD1_h"].to_numpy(), 0.0)
-    np.testing.assert_array_equal(ds["HDD2_c"].to_numpy(), 0.0)
+    assert ds["HDD_daily"].isna().all()
+    assert ds["CDD_daily"].isna().all()
     suews = df_mut.xs("SUEWS", level="group", axis=1)
     np.testing.assert_allclose(suews["QF"].to_numpy(), 18.5, rtol=0.0, atol=1e-12)
 
@@ -380,7 +380,7 @@ def test_heat_only_emissions_ignores_inactive_co2_and_submethod_parameters(
         np.testing.assert_array_equal(suews[col].to_numpy(), 0.0)
     if emissions_code == 1:
         ds = df_mut.xs("DailyState", level="group", axis=1).dropna(how="all")
-        np.testing.assert_array_equal(ds["HDD2_c"].to_numpy(), 0.0)
+        assert ds["CDD_daily"].isna().all()
 
 
 @pytest.mark.parametrize(

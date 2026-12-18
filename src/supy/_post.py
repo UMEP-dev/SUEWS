@@ -4,6 +4,7 @@ import pandas as pd
 
 from ._misc import infer_freq_offset
 from ._output_metadata import (
+    _LEGACY_DEGREE_DAYS,
     copy_attrs_except,
     output_covered_seconds,
     resolve_held_interval,
@@ -43,6 +44,9 @@ dict_var_lower = {group.lower(): group for group in df_var.index.levels[0].str.s
 # dict of resampling rules from registry:
 #  {group: {var: agg_method}}
 dict_var_aggm = OUTPUT_REGISTRY.get_aggregation_rules()
+# Genuine historical columns remain means: retain their old sparse-record
+# selection when reading/resampling old output, never sum them as K d.
+dict_var_aggm["DailyState"].update(dict.fromkeys(_LEGACY_DEGREE_DAYS, _agg_last))
 
 # Built-in non-string aggregation callables from the registry (never read attrs).
 _BUILTIN_AGG_FUNCS = (_agg_last,)

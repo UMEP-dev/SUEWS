@@ -151,12 +151,22 @@ saved directly (except ``DailyState`` resampled beyond one day); calendar-resamp
 output cannot be saved to fixed-interval SUEWS files; write ``monthly.df`` with
 pandas instead.
 
-**Self-describing units metadata.** Every saved text file ``<file>`` gets a
-companion ``<file>.units.json`` sidecar containing ``output_contract_version``
-and per-column ``units``, ``cell_methods`` (CF Conventions, e.g.
-``time: mean (interval: 1 hour)``), ``description``, ``interval`` and
-``units_metadata``. Parquet output stores the same fields in Arrow schema and
-field metadata, and ``output.units.metadata`` exposes them in memory:
+**Self-describing units metadata.** Each text output file ``<file>`` has a
+``<file>.units.json`` sidecar. Read ``output_contract_version`` from that
+sidecar to identify the contract used for the file. When SuPy re-saves
+DailyState data containing ``HDD1_h`` or ``HDD2_c``, it omits this key from
+both the text sidecar and the Parquet file's Arrow schema metadata.
+These historical names alone cannot identify the original contract version.
+
+Each entry in ``columns`` for a recognised variable gives its ``units``,
+``description`` and CF ``cell_methods``, plus ``interval`` when known.
+The optional ``units_metadata`` key distinguishes temperatures on a scale
+from temperature differences. Its value for ``T2`` is ``temperature: on_scale``.
+``Rain`` has no ``units_metadata`` key.
+Parquet stores file and column metadata in the Arrow schema and fields.
+In memory, ``output.units.metadata`` describes the columns in their current units.
+
+The example below uses hourly output saved with the default units for ``Rain``.
 
 .. code-block:: python
 
@@ -164,9 +174,103 @@ field metadata, and ``output.units.metadata`` exposes them in memory:
 
    with open("KCL1_2012_SUEWS_60.txt.units.json", encoding="utf-8") as f:
        meta = json.load(f)
-   meta["output_contract_version"]           # "3.1.0"
-   meta["columns"]["Rain"]["units"]          # "kg m-2 s-1"
-   meta["columns"]["Rain"]["cell_methods"]   # "time: mean (interval: 1 hour)"
+   print(meta.get("output_contract_version"))  # None if the key is absent
+   rain = meta["columns"]["Rain"]
+   print(rain["units"])               # kg m-2 s-1
+   print(rain["cell_methods"])        # time: mean (interval: 1 hour)
+   print("units_metadata" in rain)    # False
+
+
+.. _output_daily_degree_days:
+
+Daily heating and cooling degree days
+-------------------------------------
+
+Output contract ``8.0.0-dev.1`` (heading for ``8.0.0``) replaces
+``DailyState.HDD1_h`` and ``DailyState.HDD2_c`` in place with ``HDD_daily``
+and ``CDD_daily``. Historical ``HDD1_h`` and ``HDD2_c`` held daily mean
+positive temperature departures expressed as ``degC`` differences (numerically
+equivalent to ``K``) with ``LAST`` aggregation. The new columns hold daily
+degree-day amounts in ``K d`` with ``SUM`` aggregation. At every step
+:math:`i`, departures are clipped at zero against that day's heating or cooling
+base before multiplying by the step duration in days and summing:
+
+.. math::
+
+   \mathrm{HDD}_{d} &= \sum_{i\in d} \max(T_{h,i}-T_i,0)\,\Delta t_i / 86400 \\
+   \mathrm{CDD}_{d} &= \sum_{i\in d} \max(T_i-T_{c,i},0)\,\Delta t_i / 86400
+
+Here :math:`\Delta t_i` is in seconds, and :math:`T_{h,i}` and :math:`T_{c,i}`
+are the configured heating and cooling bases. At a cold start, :math:`T_i`
+is the forcing air temperature. With the roughness sublayer disabled,
+every step uses the forcing. Otherwise DailyState runs before the new
+temperature profile is calculated, so subsequent steps use the preceding
+step's ``T2`` (basic) or ``T_10`` (detailed). This includes the first step
+after a checkpoint restart.
+
+A day split equally between 14 and 22 degC at an 18 degC base
+therefore gives 2 K d heating and 2 K d cooling, although its mean
+temperature equals the base.
+
+A constant 4 K departure over a full day gives 4 K d. Over a half-day
+(144 five-minute steps, 12:05 through the closing midnight) it gives
+2 K d. A single five-minute closing step gives 1/72 K d. Full-day values
+for active terms are numerically unchanged. The conversion uses the same step
+count as the model, including offset grids whose day closes at 23:57. Column count,
+positions, closing timestamps and missing rows between closes are unchanged.
+A run ending before its daily close emits no amount for that unfinished day.
+
+Heating is active for configured emissions heat sub-methods 1--6. Cooling
+is active for 2, 3, 5 and 6. The same sub-methods apply to CO2-enabled
+emissions configurations. Observed heat and STEBBS heat have neither term
+active. An inactive term is missing, whereas an active term with no positive
+departure is zero. Missing values appear as NaN in memory, ``-999`` in
+text and null in Parquet.
+
+The new columns carry ``temperature: difference`` and ``time: sum`` metadata.
+Resampling sums valid daily amounts. An entirely missing bin stays missing.
+The interval is described as ``covered day``, with represented seconds in
+``daily_coverage_s`` (text sidecars) or ``supy_output_daily_coverage_s``
+(DataFrame and Parquet attrs), including partial days with zero or non-zero
+amounts. After a checkpoint restart, the coverage includes the steps
+already accumulated that day. Multi-day DailyState aggregates retain the
+existing save restriction.
+
+The twelve internal ``hdd_id`` slots and J11 heat calculation remain
+unchanged. Working slots ``HDD_id(1:2)`` accumulate departures and become
+means at day close; saved slots ``HDD_id(7:8)`` hold the latest saved daily
+mean departures in K (including steps that contributed zero) read by J11
+with ``qf_c`` for heating and ``qf_b`` for cooling. Each coefficient is a heat
+flux per kelvin per unit population density. Only the two output values in
+``DailyStateLine(1:2)`` are multiplied by the fraction of a day covered.
+
+Migration from historical output
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Released contract bundles through ``7.0.0`` stay unchanged. Update explicit
+lookups to ``output.get_variable("HDD_daily", group="DailyState")`` and
+``output.get_variable("CDD_daily", group="DailyState")`` for new output.
+Requesting ``HDD1_h`` or ``HDD2_c`` on output that no longer carries them
+raises an error naming the replacement and noting the change in quantity,
+units and aggregation (``supy.data_model.output.former_names``).
+
+Historical output that still carries ``HDD1_h`` or ``HDD2_c`` remains readable
+under its original names without deprecation warnings or implicit conversion.
+Those columns retain their original names, mean units (``degC`` difference)
+and last-record resampling behaviour. When writing historical mean columns
+again, SuPy omits ``output_contract_version`` from that table's metadata,
+because the names alone cannot identify the version that produced the data.
+
+Converting a historical mean requires both independently verified represented
+seconds and the original emissions configuration. Earlier output recorded
+inactive degree-day terms as ``0``, so a historical zero alone cannot establish
+genuine active zero demand; restore inactive terms to missing before
+converting active days by multiplying the mean in K by covered seconds divided
+by 86400. A daily timestamp, file cadence or non-zero value alone does not
+establish coverage. SuPy does not infer coverage or term activation for
+old-name records, or convert K to K d through ``to_units``. Keep unknown
+coverage unknown and retain the source version. The archived
+``legacy_csv/SSss_DailyState.csv`` reference describes historical output.
 
 
 Restart Checkpoint

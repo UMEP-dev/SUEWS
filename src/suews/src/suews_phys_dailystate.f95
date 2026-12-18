@@ -71,9 +71,8 @@ CONTAINS
       ! hydroState) !inout
 
       ! USE module_phys_snow, ONLY: SnowUpdate
-      USE module_ctrl_const_options, ONLY: EMISSIONS_OBSERVED, LAI_OBSERVED, QF_HEAT_J11, &
-                                           QF_HEAT_L11, QF_HEAT_L11_UPDATED, RSL_LEVEL_BASIC, &
-                                           RSL_LEVEL_DETAILED, emissions_qf_basis
+      USE module_ctrl_const_options, ONLY: LAI_OBSERVED, RSL_LEVEL_BASIC, &
+                                           RSL_LEVEL_DETAILED
       USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_CLOCK, SUEWS_FORCING, anthroEMIS_PRM, &
                                   PHENOLOGY_STATE, anthroEmis_STATE, SUEWS_CONFIG, &
                                   IRRIGATION_PRM, LC_PAVED_PRM, LC_BLDG_PRM, &
@@ -91,7 +90,6 @@ CONTAINS
       TYPE(SUEWS_STATE), INTENT(INOUT) :: modState
 
       INTEGER :: LAICalcYes ! 1 = calculate LAI internally (GDD), 0 = use forcing%LAI_obs [-]
-      INTEGER :: qf_basis ! anthropogenic heat basis of EmissionsMethod [-]
       LOGICAL :: calc_hdd ! whether heating base temperatures / HDD are active [-]
       LOGICAL :: calc_cdd ! whether cooling base temperatures / CDD are active [-]
 
@@ -253,10 +251,7 @@ CONTAINS
                ! - EMISSIONS_OBSERVED: neither HDD nor CDD base temps used
                ! - QF_HEAT_L11 basis (instantaneous): heating only (no cooling term)
                ! - QF_HEAT_J11 and QF_HEAT_L11_UPDATED bases (daily): both heating and cooling
-               qf_basis = emissions_qf_basis(config%EmissionsMethod)
-               calc_hdd = (config%EmissionsMethod > EMISSIONS_OBSERVED) .AND. (qf_basis >= QF_HEAT_L11)
-               calc_cdd = (config%EmissionsMethod > EMISSIONS_OBSERVED) .AND. &
-                          (qf_basis == QF_HEAT_J11 .OR. qf_basis == QF_HEAT_L11_UPDATED)
+               CALL degree_day_activity(config%EmissionsMethod, calc_hdd, calc_cdd)
                BaseT_Heating = 0.0D0
                BaseT_Cooling = 0.0D0
                IF (calc_hdd) THEN
@@ -910,6 +905,29 @@ CONTAINS
 
    END SUBROUTINE update_WaterUse
 
+   PURE SUBROUTINE degree_day_activity(emissions_method, calc_hdd, calc_cdd)
+      ! Use the same packed heat basis for accumulation and the output missing mask.
+      USE module_ctrl_const_options, ONLY: QF_HEAT_J11, QF_HEAT_L11_UPDATED, &
+                                           emissions_is_packed, emissions_qf_basis
+      IMPLICIT NONE
+      INTEGER, INTENT(IN) :: emissions_method
+      LOGICAL, INTENT(OUT) :: calc_hdd, calc_cdd
+      INTEGER :: qf_basis
+
+      calc_hdd = emissions_is_packed(emissions_method)
+      qf_basis = emissions_qf_basis(emissions_method)
+      calc_cdd = calc_hdd .AND. (qf_basis == QF_HEAT_J11 .OR. qf_basis == QF_HEAT_L11_UPDATED)
+   END SUBROUTINE degree_day_activity
+
+   PURE INTEGER FUNCTION daily_step_count(dt_since_start, elapsed_sec_of_day, tstep) RESULT(steps_in_day)
+      ! Count the steps represented by the current right-closed day. Preserve
+      ! the mean calculation for partial first days and offset grids (gh#1876).
+      IMPLICIT NONE
+      INTEGER, INTENT(IN) :: dt_since_start, elapsed_sec_of_day, tstep
+
+      steps_in_day = MAX(1, MIN((elapsed_sec_of_day + tstep - 1)/tstep, dt_since_start/tstep))
+   END FUNCTION daily_step_count
+
    SUBROUTINE update_HDD( &
       dt_since_start, elapsed_sec_of_day, tstep, & !input
       HDD_id) !inout
@@ -929,9 +947,9 @@ CONTAINS
       ! grids (e.g. 00:02..23:57 -> ceiling(86220/300) = 288), capped by
       ! dt_since_start/tstep on a partial first day (including a run starting at
       ! 00:00 where dt_since_start/tstep == 1) (gh#1878, gh#1919).
-      steps_in_day = MAX(1, MIN((elapsed_sec_of_day + tstep - 1)/tstep, dt_since_start/tstep))
+      steps_in_day = daily_step_count(dt_since_start, elapsed_sec_of_day, tstep)
       tstepcount = REAL(steps_in_day, KIND(1D0))
-      ! Heating degree days (HDD) -------------
+      ! Mean heating and cooling departures [K] over all represented steps.
       HDD_id(1) = HDD_id(1)/tstepcount !Heating
       HDD_id(2) = HDD_id(2)/tstepcount !Cooling
       HDD_id(3) = HDD_id(3)/tstepcount !Average temp
@@ -1001,6 +1019,9 @@ CONTAINS
       TYPE(SUEWS_STATE), INTENT(inout) :: modState
 
       REAL(KIND(1D0)), DIMENSION(ncolumnsDataOutDailyState - 5), INTENT(OUT) :: DailyStateLine
+      REAL(KIND(1D0)) :: day_fraction
+      LOGICAL, DIMENSION(2) :: active_departure
+      INTEGER :: i
 
       ASSOCIATE ( &
          phenState => modState%phenState, &
@@ -1071,6 +1092,22 @@ CONTAINS
                                 wu_day_total(ConifSurf), wu_day_auto(ConifSurf), wu_day_manual(ConifSurf), &
                                 wu_day_total(DecidSurf), wu_day_auto(DecidSurf), wu_day_manual(DecidSurf), &
                                 wu_day_total(GrassSurf), wu_day_auto(GrassSurf), wu_day_manual(GrassSurf)]
+
+               CALL degree_day_activity(config%EmissionsMethod, active_departure(1), active_departure(2))
+               day_fraction = REAL(daily_step_count(clock%timer%dt_since_start, &
+                                                    clock%elapsed_sec_of_day, clock%timer%tstep), KIND(1D0))* &
+                              REAL(clock%timer%tstep, KIND(1D0))/sec_per_day
+               ! Convert only valid output copies from mean departures [K] to
+               ! daily amounts [K d]. A full day has factor exactly one. All
+               ! twelve state slots remain untouched for QF and restart.
+               DO i = 1, 2
+                  IF (active_departure(i) .AND. ieee_is_finite(HDD_id(i)) .AND. &
+                      .NOT. is_missing_sentinel(HDD_id(i))) THEN
+                     DailyStateLine(i) = HDD_id(i)*day_fraction
+                  ELSE
+                     DailyStateLine(i) = -999.0D0
+                  END IF
+               END DO
             END IF
 
          END ASSOCIATE

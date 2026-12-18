@@ -80,7 +80,14 @@ removes the nine numbered DailyState water-use columns `WU_<veg>1..3`
 (breaking change; use `WU_<veg>_total`, `WU_<veg>_auto` and `WU_<veg>_manual`,
 which hold the same values), shifting later DailyState ordinals by nine. Output contract `7.0.0`
 removes the `QHinit` column from the `SUEWS` group (breaking change; use `QH`,
-which it always equalled at output), shifting later `SUEWS` ordinals by one. A group is covered when that group is
+which it always equalled at output), shifting later `SUEWS` ordinals by one.
+Output contract `8.0.0-dev.1` (development; heading for `8.0.0`) replaces the
+DailyState mean departures `HDD1_h` and `HDD2_c` in place with daily heating
+and cooling degree days (`HDD_daily`, `CDD_daily`, `K d`, `time: sum`, `SUM`
+aggregation); inactive terms are missing and active zero remains zero. See the
+[migration guide](../../../../docs/source/outputs/index.rst#daily-heating-and-cooling-degree-days).
+
+A group is covered when that group is
 present; the contract does not promise that every optional group is emitted by
 every run.
 

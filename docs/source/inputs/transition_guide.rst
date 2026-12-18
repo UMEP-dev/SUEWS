@@ -1815,7 +1815,15 @@ Contract version progression:
   fluxes to interval-mean rates; ``2.1.0`` appends seven EHC diagnostics;
   ``3.0.0`` deprecates ``Tsurf`` in favour of ``Ts`` and moves ``Tsurf`` to
   the extended output level; ``4.0.0`` removes ``Tsurf`` from the ``SUEWS``
-  output group (breaking change; use ``Ts``). See
+  output group (breaking change; use ``Ts``); ``5.0.0`` renames four
+  DailyState columns in place; ``6.0.0`` removes the nine numbered DailyState
+  water-use columns; ``7.0.0`` removes ``QHinit`` from ``SUEWS``; and
+  ``8.0.0-dev.1`` (heading for ``8.0.0``) replaces the two DailyState
+  mean-departure columns ``HDD1_h`` / ``HDD2_c`` with daily amounts
+  ``HDD_daily`` / ``CDD_daily`` in ``K d``, in the same positions. Follow
+  :ref:`output_daily_degree_days` for the definition, partial-day calculation,
+  missing inactive terms and historical-data handling. This output migration
+  changes no model configuration or checkpoint schema. See
   `data interface versioning <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/schema/data_interface_versioning.rst>`_
   for the full contract history.
 

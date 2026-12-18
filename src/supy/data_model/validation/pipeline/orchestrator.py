@@ -963,7 +963,7 @@ def _run_pipeline_staged(
     _prepared_conversion: _StagedConversion | None = None,
 ) -> ABCPipelineResult:
     """Execute any phase combination within one invocation staging directory."""
-    from .report_schema import merge_phase_findings
+    from .report_schema import merge_phase_findings, merge_typo_findings
     from ..readiness import (
         evaluate_runtime_readiness_for_config,
         missing_run_ready_records,
@@ -1290,6 +1290,14 @@ def _run_pipeline_staged(
             ]
 
     merge_phase_findings(reports)
+    merge_typo_findings(
+        reports,
+        raw_data=(
+            conversion.document
+            if isinstance(conversion.document, Mapping)
+            else None
+        ),
+    )
     populate_blocked_rules(reports)
     failed = any(report.has_errors for report in reports)
 

@@ -118,12 +118,16 @@ def _canonical_loc_path(loc: tuple[Any, ...]) -> str | None:
 
 
 def _record_structured_findings(
-    records: list[tuple[str, str, str]], findings: Any
+    records: list[tuple[str, str, str]],
+    findings: Any,
+    *,
+    fallback_path: str | None = None,
 ) -> None:
     for finding in findings:
+        raw_path = finding.path or fallback_path
         path = (
-            public_yaml_path(finding.path, site_index=finding.site_index)
-            or finding.path
+            public_yaml_path(raw_path, site_index=finding.site_index)
+            or raw_path
             or ""
         )
         records.append((path, finding.code, str(finding.message)))
@@ -134,10 +138,12 @@ def _record_validation_error(
 ) -> None:
     for err in exc.errors():
         cause = (err.get("ctx") or {}).get("error")
-        if isinstance(cause, StructuredRuleError):
-            _record_structured_findings(records, cause.findings)
-            continue
         loc = tuple(err.get("loc") or ())
+        if isinstance(cause, StructuredRuleError):
+            _record_structured_findings(
+                records, cause.findings, fallback_path=_canonical_loc_path(loc)
+            )
+            continue
         path = _canonical_loc_path(loc) or ""
         if isinstance(cause, (WrongTypeError, ProfileKeyError)):
             code = cause.code
@@ -353,14 +359,13 @@ AGREEMENT_CASES: tuple[AgreementCase, ...] = (
         required_routes=frozenset({"phase_a", "phase_b", "phase_c", "model_direct"}),
         expected_public_codes=frozenset({"field.missing"}),
     ),
-    # --- Known cross-route disagreements tracked by the ratchet -------------
     AgreementCase(
         case_id="nlayer_above_15",
         fault_id="nlayer_gt_15",
         canonical_path="sites[0].properties.vertical_layers.nlayer",
         mutate=_nlayer_above_15,
         required_routes=frozenset({"phase_a", "phase_c", "model_direct"}),
-        expected_public_codes=frozenset({"vertical_layers.too_many", "value.out_of_range"}),
+        expected_public_codes=frozenset({"vertical_layers.too_many"}),
     ),
     AgreementCase(
         case_id="output_freq_not_multiple",
@@ -369,8 +374,6 @@ AGREEMENT_CASES: tuple[AgreementCase, ...] = (
         mutate=_output_freq_not_multiple,
         required_routes=frozenset({"phase_b", "phase_c", "model_direct"}),
         expected_public_codes=frozenset({"output.frequency_timestep"}),
-        model_fallback_paths=(None, ""),
-        fallback_message_tokens=("output frequency", "multiple of timestep"),
     ),
     AgreementCase(
         case_id="waterdist_bad_sum",
@@ -379,8 +382,6 @@ AGREEMENT_CASES: tuple[AgreementCase, ...] = (
         mutate=_waterdist_bad_sum,
         required_routes=frozenset({"phase_b", "phase_c", "model_direct"}),
         expected_public_codes=frozenset({"land_cover.water_routing"}),
-        model_fallback_paths=(None, ""),
-        fallback_message_tokens=("water distribution sum must be 1.0", "paved"),
     ),
     AgreementCase(
         case_id="snow_nonfinite_param",
@@ -388,7 +389,7 @@ AGREEMENT_CASES: tuple[AgreementCase, ...] = (
         canonical_path="sites[0].properties.snow",
         mutate=_snow_nonfinite_param,
         required_routes=frozenset({"phase_b", "phase_c", "model_direct"}),
-        expected_public_codes=frozenset({"value.not_finite", "value.invalid"}),
+        expected_public_codes=frozenset({"value.not_finite"}),
     ),
     AgreementCase(
         case_id="hourly_profile_null",
@@ -396,78 +397,21 @@ AGREEMENT_CASES: tuple[AgreementCase, ...] = (
         canonical_path="sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr",
         mutate=_hourly_profile_null,
         required_routes=frozenset({"phase_a", "phase_b", "phase_c", "model_direct"}),
-        expected_public_codes=frozenset({"field.needed_by_scheme", "profile.incomplete"}),
+        expected_public_codes=frozenset({"field.needed_by_scheme"}),
     ),
 )
 
 
 # Checked-in disagreement ledger: may only shrink as follow-ups (e.g. #2876)
 # align model validators and catalogue rules onto shared codes.
-KNOWN_DISAGREEMENT_REASONS: dict[DisagreementKey, str] = {
-    (
-        "nlayer_above_15",
-        (("continue_on_error", True), ("mode", "public"), ("science_fixes", "suggest")),
-        "sites[0].properties.vertical_layers.nlayer",
-        "nlayer_gt_15",
-        (
-            ("model_direct", frozenset({"value.out_of_range"})),
-            ("phase_a", frozenset({"vertical_layers.too_many"})),
-            ("phase_c", frozenset({"value.out_of_range"})),
-        ),
-    ): "Structure pass uses vertical_layers.too_many while Pydantic le=15 uses value.out_of_range.",
-    (
-        "output_freq_not_multiple",
-        (("continue_on_error", True), ("mode", "public"), ("science_fixes", "suggest")),
-        "model.control.output.freq",
-        "output_freq_timestep_mismatch",
-        (
-            ("model_direct", frozenset({"value.invalid"})),
-            ("phase_b", frozenset({"output.frequency_timestep"})),
-            ("phase_c", frozenset({"value.invalid"})),
-        ),
-    ): "Output model validator raises plain ValueError (value.invalid) while catalogue reports output.frequency_timestep.",
-    (
-        "waterdist_bad_sum",
-        (("continue_on_error", True), ("mode", "public"), ("science_fixes", "suggest")),
-        "sites[0].properties.land_cover.paved.waterdist",
-        "waterdist_sum_not_one",
-        (
-            ("model_direct", frozenset({"value.invalid"})),
-            ("phase_b", frozenset({"land_cover.water_routing"})),
-            ("phase_c", frozenset({"value.invalid"})),
-        ),
-    ): "WaterDistribution model validator raises plain ValueError (value.invalid) while catalogue reports land_cover.water_routing.",
-    (
-        "snow_nonfinite_param",
-        (("continue_on_error", True), ("mode", "public"), ("science_fixes", "suggest")),
-        "sites[0].properties.snow",
-        "snow_water_holding_capacity_min_nan",
-        (
-            ("model_direct", frozenset({"value.invalid"})),
-            ("phase_b", frozenset({"value.not_finite"})),
-            ("phase_c", frozenset({"value.invalid"})),
-        ),
-    ): "Snow model validator raises plain ValueError (value.invalid) while catalogue reports value.not_finite.",
-    (
-        "hourly_profile_null",
-        (("continue_on_error", True), ("mode", "public"), ("science_fixes", "suggest")),
-        "sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr",
-        "ahprof_24hr_null",
-        (
-            ("model_direct", frozenset({"field.needed_by_scheme"})),
-            ("phase_a", frozenset({"field.needed_by_scheme"})),
-            ("phase_b", frozenset({"profile.incomplete"})),
-            ("phase_c", frozenset({"field.needed_by_scheme"})),
-        ),
-    ): "Hourly profile rule reports profile.incomplete on null while schema/Pydantic report field.needed_by_scheme.",
-}
+KNOWN_DISAGREEMENT_REASONS: dict[DisagreementKey, str] = {}
 
 KNOWN_CROSS_ROUTE_DISAGREEMENTS: frozenset[DisagreementKey] = frozenset(
     KNOWN_DISAGREEMENT_REASONS
 )
 # Independent ratchet ceiling: reduce this literal as disagreements are resolved;
 # never raise it without maintainer approval.
-_MAX_KNOWN_DISAGREEMENTS = 5
+_MAX_KNOWN_DISAGREEMENTS = 0
 
 
 def _route_codes_for_case(

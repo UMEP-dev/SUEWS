@@ -22,6 +22,7 @@ the stdout ``--format json`` envelope's ``data.validation_report``.
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 from collections.abc import Mapping, Sequence
@@ -31,6 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, List, Optional, Union
 
 from ..problem_codes import (
+    ABSENT_FIELD_CODES,
     LAYER_LENGTH,
     PARSE_FAILURE_CODES,
     RULE_FAILED,
@@ -1215,3 +1217,288 @@ def filter_duplicate_runtime_issues(
     rt_phase = PhaseReport(phase="C", issues=list(runtime_issues))
     merge_phase_findings([*phases, rt_phase])
     return rt_phase.issues
+
+
+_TYPO_PATH_PART_RE = re.compile(r"^([^\[\].]+)((?:\[\d+\])*)$")
+_TYPO_INDEX_RE = re.compile(r"\[(\d+)\]")
+
+
+def _split_typo_path(
+    yaml_path: str | None,
+) -> tuple[tuple[str | int, ...], str, tuple[str | int, ...]] | None:
+    """Split a public YAML path into ``(parent_tokens, leaf, full_loc)``.
+
+    Returns ``None`` for empty paths or paths ending in a list index, which
+    address a sequence element rather than a mapping key.
+    """
+    if not yaml_path:
+        return None
+    tokens: list[str | int] = []
+    for part in yaml_path.split("."):
+        match = _TYPO_PATH_PART_RE.match(part)
+        if not match:
+            return None
+        tokens.append(match.group(1))
+        for idx_str in _TYPO_INDEX_RE.findall(match.group(2)):
+            tokens.append(int(idx_str))
+    if not tokens or not isinstance(tokens[-1], str):
+        return None
+    return (tuple(tokens[:-1]), tokens[-1], tuple(tokens))
+
+
+def _resolve_parent_mapping(
+    raw_data: Mapping[str, Any] | None,
+    parent_tokens: tuple[str | int, ...],
+) -> Mapping[str, Any] | None:
+    """Resolve *parent_tokens* inside *raw_data*, returning the mapping or ``None``."""
+    if not isinstance(raw_data, Mapping):
+        return None
+    cur: Any = raw_data
+    for tok in parent_tokens:
+        if isinstance(tok, int):
+            if (
+                isinstance(cur, Sequence)
+                and not isinstance(cur, (str, bytes))
+                and 0 <= tok < len(cur)
+            ):
+                cur = cur[tok]
+            else:
+                return None
+        elif isinstance(cur, Mapping) and tok in cur:
+            cur = cur[tok]
+        else:
+            return None
+    return cur if isinstance(cur, Mapping) else None
+
+
+def _osa_distance(a: str, b: str) -> int:
+    """Return the optimal string alignment distance between *a* and *b*."""
+    if a == b:
+        return 0
+    la, lb = len(a), len(b)
+    if la == 0:
+        return lb
+    if lb == 0:
+        return la
+    prev2 = [0] * (lb + 1)
+    prev1 = list(range(lb + 1))
+    curr = [0] * (lb + 1)
+    for i in range(1, la + 1):
+        curr[0] = i
+        ai = a[i - 1]
+        for j in range(1, lb + 1):
+            cost = 0 if ai == b[j - 1] else 1
+            val = min(
+                prev1[j] + 1,
+                curr[j - 1] + 1,
+                prev1[j - 1] + cost,
+            )
+            if i > 1 and j > 1 and ai == b[j - 2] and a[i - 2] == b[j - 1]:
+                val = min(val, prev2[j - 2] + 1)
+            curr[j] = val
+        prev2, prev1, curr = prev1, curr, prev2
+    return prev1[lb]
+
+
+def _typo_distance(unknown_leaf: str, missing_leaf: str) -> int | None:
+    """Return edit distance when *unknown_leaf* is a high-confidence typo of *missing_leaf*."""
+    a = unknown_leaf.casefold()
+    b = missing_leaf.casefold()
+    if a == b:
+        return 0
+    if min(len(a), len(b)) < 2 or abs(len(a) - len(b)) > 2:
+        return None
+    dl = _osa_distance(a, b)
+    if dl == 1:
+        return 1
+    if (
+        max(len(a), len(b)) >= 6
+        and dl == 2
+        and difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.80
+    ):
+        return 2
+    return None
+
+
+def merge_typo_findings(
+    phases: Sequence[PhaseReport],
+    *,
+    raw_data: Mapping[str, Any] | None = None,
+) -> None:
+    """Merge an unrecognised key with its uniquely matching missing sibling.
+
+    Runs after :func:`merge_phase_findings` and before
+    :func:`populate_blocked_rules`. Within each parent mapping, pairs a
+    surviving ``field.unknown`` finding with a strictly absent sibling in
+    ``ABSENT_FIELD_CODES`` only when:
+
+    - the unknown key is neither a known legacy rename nor a moved input path;
+    - when *raw_data* is supplied, the missing key is absent from the resolved
+      parent mapping (so an explicit ``null`` is never treated as a typo);
+    - the pair passes :func:`_typo_distance` and is strictly 1-to-1 mutually
+      unique among qualifying candidates in that parent mapping; and
+    - no already-present non-unknown sibling in the parent mapping is strictly
+      closer (smaller edit distance) to the unknown key.
+
+    The surviving finding remains anchored at the unknown key with
+    ``code="field.unknown"``, promotes severity and blocking verdict, omits any
+    schema-version drift hint, records a rename suggestion, merges provenance
+    into ``also_reported_by``, appends the missing path to ``_covered_switches``
+    so downstream ``blocked_rules`` attach to it, drops the absorbed missing
+    finding, and updates ``rule_evaluations`` counts.
+    """
+    unknown_by_parent: dict[
+        tuple[str | int, ...],
+        dict[str, tuple[tuple[str | int, ...], list[tuple[int, Issue]]]],
+    ] = {}
+    missing_by_parent: dict[
+        tuple[str | int, ...], dict[str, list[tuple[int, Issue]]]
+    ] = {}
+
+    for phase_idx, phase_rep in enumerate(phases):
+        for issue in phase_rep.issues:
+            if not issue.yaml_path:
+                continue
+            if issue.code == "field.unknown":
+                parsed = _split_typo_path(issue.yaml_path)
+                if parsed is None:
+                    continue
+                parent_tokens, leaf, full_loc = parsed
+                bucket = unknown_by_parent.setdefault(parent_tokens, {})
+                entry = bucket.get(leaf)
+                if entry is None:
+                    bucket[leaf] = (full_loc, [(phase_idx, issue)])
+                else:
+                    entry[1].append((phase_idx, issue))
+            elif issue.code in ABSENT_FIELD_CODES:
+                parsed = _split_typo_path(issue.yaml_path)
+                if parsed is None:
+                    continue
+                parent_tokens, leaf, _ = parsed
+                missing_by_parent.setdefault(parent_tokens, {}).setdefault(
+                    leaf, []
+                ).append((phase_idx, issue))
+
+    shared_parents = unknown_by_parent.keys() & missing_by_parent.keys()
+    if not shared_parents:
+        return
+
+    from ...core.config import (  # ruff: ignore[import-outside-top-level]
+        _legacy_yaml_key_suggestion,
+        _moved_input_location,
+    )
+
+    dropped_ids_by_phase: dict[int, set[int]] = {}
+    dropped_by_phase_rule: dict[int, dict[str, int]] = {}
+    promoted_rules: dict[int, set[str]] = {}
+
+    for parent_tokens in shared_parents:
+        raw_unknown = unknown_by_parent[parent_tokens]
+        raw_missing = missing_by_parent[parent_tokens]
+        all_unknown_leaves = set(raw_unknown)
+        parent_map = _resolve_parent_mapping(raw_data, parent_tokens)
+
+        eligible_unknown = {
+            leaf: entries
+            for leaf, (full_loc, entries) in raw_unknown.items()
+            if _legacy_yaml_key_suggestion(leaf) is None
+            and _moved_input_location(full_loc) is None
+        }
+        eligible_missing = {
+            leaf: entries
+            for leaf, entries in raw_missing.items()
+            if leaf not in all_unknown_leaves
+            and (parent_map is None or leaf not in parent_map)
+        }
+        if not eligible_unknown or not eligible_missing:
+            continue
+
+        u_to_m: dict[str, list[tuple[int, str]]] = {}
+        m_to_u: dict[str, list[str]] = {}
+        for u_leaf in eligible_unknown:
+            for m_leaf in eligible_missing:
+                dist = _typo_distance(u_leaf, m_leaf)
+                if dist is None:
+                    continue
+                u_to_m.setdefault(u_leaf, []).append((dist, m_leaf))
+                m_to_u.setdefault(m_leaf, []).append(u_leaf)
+
+        if not u_to_m:
+            continue
+
+        present_valid_folded: list[str] = []
+        if parent_map is not None:
+            present_valid_folded = [
+                k.casefold()
+                for k in parent_map
+                if isinstance(k, str)
+                and k not in all_unknown_leaves
+                and not k.startswith("_")
+            ]
+
+        for u_leaf, partners in u_to_m.items():
+            if len(partners) != 1:
+                continue
+            dist, m_leaf = partners[0]
+            if len(m_to_u.get(m_leaf, ())) != 1:
+                continue
+            if dist > 0 and present_valid_folded:
+                u_folded = u_leaf.casefold()
+                if any(
+                    abs(len(u_folded) - len(k_folded)) < dist
+                    and _osa_distance(u_folded, k_folded) < dist
+                    for k_folded in present_valid_folded
+                ):
+                    continue
+
+            u_entries = eligible_unknown[u_leaf]
+            m_entries = eligible_missing[m_leaf]
+            u_phase_idx, u_issue = u_entries[0]
+            orig_envelope = u_issue._envelope_error
+            u_issue._drift_hint = None
+
+            for m_phase_idx, m_issue in m_entries:
+                m_blocks = _promote_duplicate_targets([u_issue], m_issue)
+                if m_blocks:
+                    u_rid = (u_issue.rule_id or "").strip()
+                    if u_rid:
+                        promoted_rules.setdefault(u_phase_idx, set()).add(u_rid)
+                if m_issue.yaml_path:
+                    u_issue._covered_switches = tuple(
+                        dict.fromkeys((*u_issue._covered_switches, m_issue.yaml_path))
+                    )
+                dropped_ids_by_phase.setdefault(m_phase_idx, set()).add(id(m_issue))
+                m_rid = (m_issue.rule_id or "").strip()
+                if m_rid:
+                    counts = dropped_by_phase_rule.setdefault(m_phase_idx, {})
+                    counts[m_rid] = counts.get(m_rid, 0) + 1
+                    if m_issue.severity == SEVERITY_ERROR:
+                        phases[m_phase_idx]._absorbed_error_rules.add(m_rid)
+
+            if orig_envelope is not None:
+                u_issue._envelope_error = orig_envelope
+            u_issue._drift_hint = None
+            u_issue.message = (
+                f"Unknown parameter '{u_leaf}' at {u_issue.yaml_path}; "
+                f"did you mean '{m_leaf}'? Rename '{u_leaf}' to '{m_leaf}'."
+            )
+            u_issue.suggested_value = f"Rename '{u_leaf}' to '{m_leaf}'"
+
+    for phase_idx, dropped_ids in dropped_ids_by_phase.items():
+        phase_rep = phases[phase_idx]
+        phase_rep.issues = [
+            item for item in phase_rep.issues if id(item) not in dropped_ids
+        ]
+        counts = dropped_by_phase_rule.get(phase_idx)
+        if counts:
+            _decrement_phase_evaluations(phase_rep, counts)
+
+    for u_phase_idx, rule_ids in promoted_rules.items():
+        evals = phases[u_phase_idx].extra.get("rule_evaluations")
+        if not isinstance(evals, list):
+            continue
+        for rec in evals:
+            if isinstance(rec, dict) and rec.get("rule_id") in rule_ids:
+                rec["blocks"] = True
+                if rec.get("verdict") not in _BLOCKING_VERDICTS:
+                    rec["verdict"] = "needs_input"

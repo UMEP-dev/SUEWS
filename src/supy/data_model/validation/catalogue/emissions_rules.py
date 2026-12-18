@@ -175,13 +175,20 @@ def _when_hourly(view):
     when=_when_hourly,
     when_description="An hourly profile is active or a supplied inactive profile is malformed.",
     codes=(
+        "field.needed_by_scheme",
         "profile.bad_keys",
         "profile.incomplete",
         "value.not_finite",
     ),
 )
 def validate_hourly_profile_complete(context):
-    """Check hourly coverage, slot values and day/night bounds for all four owners."""
+    """Check hourly coverage, slot values and day/night bounds for all four owners.
+
+    When an active 24-hour profile block is explicitly null, report its
+    read-condition absent-field code (``field.needed_by_scheme``) rather than
+    ``profile.incomplete``; a missing day mapping or incomplete or malformed
+    profile stays ``profile.incomplete`` (or ``profile.bad_keys``).
+    """
     return [
         _result(site, path, error, code)
         for site in context.view.sites

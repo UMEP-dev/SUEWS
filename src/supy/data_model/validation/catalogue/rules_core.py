@@ -1240,6 +1240,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "value.not_finite",
             "value.out_of_range",
             "value.wrong_type",
+            "vertical_layers.too_many",
         ),
     ),
     "critical_physics_nulls": RuleMetadata(

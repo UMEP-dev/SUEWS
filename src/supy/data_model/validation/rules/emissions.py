@@ -114,9 +114,10 @@ def profile_finiteness(profile, label):
 def check_hourly_profile(site_name, profile_name, profile, *, active, em_code):
     """Return diagnostics and canonical day mappings without mutating the input.
 
-    Each diagnostic is a ``(code, message)`` pair (gh#2870): a malformed or
-    colliding hour key is ``profile.bad_keys``; any other refusal, such as a
-    missing hour, is ``profile.incomplete``.
+    Each diagnostic is a ``(code, message)`` pair (gh#2870): an active profile
+    that is ``None`` uses :func:`absent_field_code` (``field.needed_by_scheme``);
+    a malformed or colliding hour key is ``profile.bad_keys``; any other
+    refusal, such as a missing day mapping or hour, is ``profile.incomplete``.
     """
     errors = []
     days = {}
@@ -124,7 +125,11 @@ def check_hourly_profile(site_name, profile_name, profile, *, active, em_code):
     missing = "is missing while its owning scheme is active"
     incomplete = "profile.incomplete"
     if profile is None:
-        return ([(incomplete, f"{label} {missing}")] if active else []), days
+        return (
+            [(absent_field_code(profile_name), f"{label} {missing}")]
+            if active
+            else []
+        ), days
 
     digits = HOURLY_PROFILE_NULL_SLOT_DIGITS.get(profile_name)
     slots_read = active and (

@@ -74,6 +74,8 @@ def _render_action_needed(issues: list[Issue]) -> list[str]:
                 lines.append(f"-- {issue.message}")
                 if issue.yaml_path and issue.yaml_path not in issue.message:
                     lines.append(f"   Location: {issue.yaml_path}")
+                if issue.suggested_value is not None:
+                    lines.append(f"   Suggested fix: {issue.suggested_value}")
 
     if phase_b:
         lines.append(

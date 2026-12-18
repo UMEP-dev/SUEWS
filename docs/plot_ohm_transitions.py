@@ -2,7 +2,7 @@
 
 The figure contrasts the previous abrupt switching between the four OHM
 coefficient sets with the clamped linear blending introduced in GH-473, and is
-referenced from ``docs/source/parameterisations-and-sub-models.rst``.
+referenced from ``docs/source/parameterisations/storage-heat.rst``.
 
 The transition widths below MUST match the parameters declared in
 ``src/suews/src/suews_phys_ohm.f95``:

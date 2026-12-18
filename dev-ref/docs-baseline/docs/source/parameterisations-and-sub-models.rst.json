@@ -2,7 +2,7 @@
   "schema_version": 1,
   "page": "docs/source/parameterisations-and-sub-models.rst",
   "commit": "242ce907182571d6f2cb704b16f0d56428b0d2c4",
-  "page_hash": "58e76c2318b2f10d5e6b8e8e8d963a6cd30758b0b49511ec619742f58486673c",
+  "page_hash": "383e413582a74ed59bc9ee5a99e25f4debc6caae211232b216ecd4c7b7c89225",
   "cache_key": null,
   "status": "blocked",
   "blocking_reason": "Integration-branch landing-page placeholder; pending full-chapter Banbury build and exercise-docs run before merge to master.",
@@ -11,7 +11,7 @@
     "Remote Sphinx HTML/PDF build and exercise-docs verification."
   ],
   "evidence": [
-    "Added Foundations toctree group (parameterisations/urban-surface) on docs/params-textbook."
+    "Updated #storage-heat-flux-delta-q-s forwarder target to parameterisations/storage-heat.html after pilot rewrite."
   ],
   "sign_off": {
     "maintainer": "@sunt05",

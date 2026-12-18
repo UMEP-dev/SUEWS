@@ -2,16 +2,16 @@
   "schema_version": 1,
   "page": "docs/source/parameterisations/storage-heat.rst",
   "commit": "242ce907182571d6f2cb704b16f0d56428b0d2c4",
-  "page_hash": "6fbeff9ae55a9c7e1d3ac4a379b186df040f338bda92299ebc1e07ad220ef2dd",
+  "page_hash": "8b36f8fa768962a4234688cdd37e60136ae41e5c91f503e6623b2dff339f660f",
   "cache_key": null,
   "status": "blocked",
-  "blocking_reason": "Integration-branch placeholder after mechanical split from parameterisations-and-sub-models.rst; pending rewrite and exercise-docs run before merge to master.",
+  "blocking_reason": "Integration-branch placeholder after pilot textbook rewrite; pending remote Banbury build and exercise-docs run before merge to master.",
   "findings": [],
   "untested_scope": [
-    "Remote Sphinx HTML/PDF build and standalone exercise-docs check."
+    "Remote Sphinx HTML/PDF build and exercise-docs verification."
   ],
   "evidence": [
-    "Mechanically extracted from docs/source/parameterisations-and-sub-models.rst at 242ce907182571d6f2cb704b16f0d56428b0d2c4."
+    "Pilot rewrite drafted against 242ce90718 and cross-family audited against src/suews/src/ and src/supy/data_model/ (5 Fortran/equation qualifications applied)."
   ],
   "sign_off": {
     "maintainer": "@sunt05",

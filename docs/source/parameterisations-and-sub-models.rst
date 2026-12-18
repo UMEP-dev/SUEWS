@@ -63,7 +63,7 @@ integration for timestep coupling and scheme status.
        "#beers-building-envelope-energy-radiation-scheme": "parameterisations/mean-radiant-temperature.html#beers-building-envelope-energy-radiation-scheme",
        "#beers-scheme": "parameterisations/mean-radiant-temperature.html#beers-scheme",
        "#anthropogenic-heat-flux-q-f": "parameterisations/anthropogenic-emissions.html#anthropogenic-heat-flux-q-f",
-       "#storage-heat-flux-delta-q-s": "parameterisations/storage-heat.html#storage-heat-flux-delta-q-s",
+       "#storage-heat-flux-delta-q-s": "parameterisations/storage-heat.html",
        "#ohm-smooth-coefficient-transitions": "parameterisations/storage-heat.html#ohm-smooth-transitions",
        "#ohm-smooth-transitions": "parameterisations/storage-heat.html#ohm-smooth-transitions",
        "#ehc-coupling-and-heat-diagnostics": "parameterisations/storage-heat.html#outputs-ehc",

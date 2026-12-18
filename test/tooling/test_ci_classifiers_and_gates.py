@@ -2610,3 +2610,340 @@ def test_gate_g6_consumes_content_changed_tests_output() -> None:
     for step in wf["jobs"]["determine_matrix"]["steps"]:
         for val in step.get("env", {}).values():
             assert "tests-content-files" not in str(val)
+
+
+def _load_filter_content_changed_tests():
+    script_path = (
+        REPO_ROOT / ".github" / "scripts" / "filter_content_changed_tests.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "filter_content_changed_tests", script_path
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return script_path, mod
+
+
+def _git_in(cwd: Path, *args: str) -> str:
+    return subprocess.check_output(
+        ["git", *args], cwd=cwd, text=True, stderr=subprocess.STDOUT
+    ).strip()
+
+
+def _create_stale_base_fixture_repo(repo: Path) -> dict[str, str]:
+    """Build a test repo with B1 -> B2 (master) and PR1 branched from stale B1."""
+    (repo / "test" / "core").mkdir(parents=True)
+    (repo / "test" / "unit").mkdir(parents=True)
+    (repo / "test" / "physics").mkdir(parents=True)
+    _git_in(repo, "init", "-b", "master")
+    _git_in(repo, "config", "user.name", "Test")
+    _git_in(repo, "config", "user.email", "test@example.com")
+
+    (repo / "test" / "unit" / "test_master_existing.py").write_text(
+        "def test_m1():\n    assert True\n", encoding="utf-8"
+    )
+    (repo / "test" / "core" / "test_pr_pure_move.py").write_text(
+        "def test_move():\n    assert 1 == 1\n", encoding="utf-8"
+    )
+    (repo / "test" / "unit" / "test_shared_on_master.py").write_text(
+        "def test_shared():\n    assert 1 == 1\n", encoding="utf-8"
+    )
+    _git_in(repo, "add", ".")
+    _git_in(repo, "commit", "-m", "B1 base")
+    b1_sha = _git_in(repo, "rev-parse", "HEAD")
+
+    # PR1 branches from stale B1, adds one test and performs one pure R100 move.
+    _git_in(repo, "checkout", "-b", "pr1", b1_sha)
+    (repo / "test" / "physics" / "test_pr_added.py").write_text(
+        "def test_pr():\n    assert True\n", encoding="utf-8"
+    )
+    _git_in(
+        repo,
+        "mv",
+        "test/core/test_pr_pure_move.py",
+        "test/unit/test_pr_pure_move.py",
+    )
+    _git_in(repo, "add", ".")
+    _git_in(repo, "commit", "-m", "pr1 changes")
+    pr1_head = _git_in(repo, "rev-parse", "HEAD")
+
+    # Master advances to B2 with unrelated test changes.
+    _git_in(repo, "checkout", "master")
+    (repo / "test" / "unit" / "test_master_added.py").write_text(
+        "def test_m2():\n    assert True\n", encoding="utf-8"
+    )
+    (repo / "test" / "unit" / "test_master_existing.py").write_text(
+        "def test_m1():\n    assert 1 + 1 == 2\n", encoding="utf-8"
+    )
+    (repo / "test" / "unit" / "test_shared_on_master.py").write_text(
+        "def test_shared():\n    assert 2 == 2\n", encoding="utf-8"
+    )
+    _git_in(repo, "add", ".")
+    _git_in(repo, "commit", "-m", "B2 master advance")
+    b2_sha = _git_in(repo, "rev-parse", "HEAD")
+
+    # GitHub synthetic pull_request merge commit: HEAD^1 = B2, HEAD^2 = pr1_head.
+    _git_in(repo, "checkout", "--detach", b2_sha)
+    _git_in(repo, "merge", "--no-ff", "-m", "synthetic merge pr1", pr1_head)
+    synth1_sha = _git_in(repo, "rev-parse", "HEAD")
+    return {
+        "b1_sha": b1_sha,
+        "b2_sha": b2_sha,
+        "pr1_head": pr1_head,
+        "synth1_sha": synth1_sha,
+    }
+
+
+def test_classify_tests_workflow_passes_pr_head_and_checkout_depth() -> None:
+    """detect-changes fetches immediate parents and passes PR_HEAD_SHA to classify-tests."""
+    wf = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    detect = wf["jobs"]["detect-changes"]
+    checkout_step = next(
+        s for s in detect["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")
+    )
+    assert checkout_step["with"]["fetch-depth"] == 2
+    classify_step = next(
+        s for s in detect["steps"] if s.get("id") == "classify-tests"
+    )
+    assert classify_step["env"]["EVENT_NAME"] == "${{ github.event_name }}"
+    assert classify_step["env"]["PR_HEAD_SHA"] == "${{ github.event.pull_request.head.sha }}"
+    assert "${{" not in classify_step["run"]
+
+
+def test_filter_content_changed_tests_excludes_master_changes_on_stale_base_merge(
+    tmp_path: Path,
+) -> None:
+    """Stale base_sha behind a synthetic merge HEAD^1 excludes unrelated master tests."""
+    script_path, mod = _load_filter_content_changed_tests()
+    repo = tmp_path / "repo"
+    shas = _create_stale_base_fixture_repo(repo)
+    pr1_tests_files = json.dumps([
+        "test/physics/test_pr_added.py",
+        "test/core/test_pr_pure_move.py",
+        "test/unit/test_pr_pure_move.py",
+    ])
+
+    # Even without pr_head_sha, TESTS_FILES intersection prevents master leakage.
+    assert mod.filter_content_changed_tests(
+        shas["b1_sha"],
+        pr1_tests_files,
+        repo_root=repo,
+    ) == ["test/physics/test_pr_added.py"]
+
+    # With PR_HEAD_SHA + pull_request, HEAD^1 resolves to B2 and excludes master + R100.
+    assert mod.filter_content_changed_tests(
+        shas["b1_sha"],
+        pr1_tests_files,
+        pr_head_sha=shas["pr1_head"],
+        event_name="pull_request",
+        repo_root=repo,
+    ) == ["test/physics/test_pr_added.py"]
+
+    # CLI entry point (main) writes only the PR's changed test file to GITHUB_OUTPUT.
+    gh_out = tmp_path / "github_output"
+    gh_out.write_text("", encoding="utf-8")
+    cli_proc = subprocess.run(
+        [sys.executable, str(script_path)],
+        cwd=repo,
+        env={
+            **os.environ,
+            "BASE_SHA": shas["b1_sha"],
+            "PR_HEAD_SHA": shas["pr1_head"],
+            "EVENT_NAME": "pull_request",
+            "TESTS_FILES": pr1_tests_files,
+            "GITHUB_OUTPUT": str(gh_out),
+        },
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert 'tests_content_files (1): ["test/physics/test_pr_added.py"]' in cli_proc.stdout
+    assert _parse_github_output(gh_out)["tests_content_files"] == (
+        '["test/physics/test_pr_added.py"]'
+    )
+
+
+def test_filter_content_changed_tests_shallow_and_master_edited_rename(
+    tmp_path: Path,
+) -> None:
+    """Shallow depth=1 merge checkouts and master-edited R100 renames resolve HEAD^1."""
+    _, mod = _load_filter_content_changed_tests()
+    repo = tmp_path / "repo"
+    shas = _create_stale_base_fixture_repo(repo)
+    pr1_tests_files = json.dumps([
+        "test/physics/test_pr_added.py",
+        "test/core/test_pr_pure_move.py",
+        "test/unit/test_pr_pure_move.py",
+    ])
+
+    # Shallow depth=1 clone where rev-parse HEAD^1 fails still resolves HEAD^1 via cat-file.
+    shallow = tmp_path / "shallow"
+    shallow.mkdir()
+    _git_in(shallow, "init")
+    _git_in(shallow, "remote", "add", "origin", repo.as_uri())
+    _git_in(shallow, "fetch", "--depth=1", "origin", shas["synth1_sha"])
+    _git_in(shallow, "checkout", "--force", "FETCH_HEAD")
+    _git_in(shallow, "fetch", "--depth=1", "origin", shas["b2_sha"])
+    assert mod.filter_content_changed_tests(
+        shas["b1_sha"],
+        pr1_tests_files,
+        pr_head_sha=shas["pr1_head"],
+        event_name="pull_request",
+        repo_root=shallow,
+    ) == ["test/physics/test_pr_added.py"]
+
+    # Master edits a file between stale B1 and B2; PR purely renames it on top of B2.
+    _git_in(repo, "checkout", "-b", "pr2", shas["b2_sha"])
+    _git_in(
+        repo,
+        "mv",
+        "test/unit/test_shared_on_master.py",
+        "test/unit/test_shared_renamed.py",
+    )
+    (repo / "test" / "physics").mkdir(parents=True, exist_ok=True)
+    (repo / "test" / "physics" / "test_pr2.py").write_text(
+        "def test_pr2():\n    assert True\n", encoding="utf-8"
+    )
+    _git_in(repo, "add", ".")
+    _git_in(repo, "commit", "-m", "pr2 pure rename of master-edited file")
+    pr2_head = _git_in(repo, "rev-parse", "HEAD")
+    _git_in(repo, "checkout", "--detach", shas["b2_sha"])
+    _git_in(repo, "merge", "--no-ff", "-m", "synthetic merge pr2", pr2_head)
+
+    pr2_tests_files = json.dumps([
+        "test/physics/test_pr2.py",
+        "test/unit/test_shared_on_master.py",
+        "test/unit/test_shared_renamed.py",
+    ])
+    assert mod.filter_content_changed_tests(
+        shas["b1_sha"],
+        pr2_tests_files,
+        pr_head_sha=pr2_head,
+        event_name="pull_request",
+        repo_root=repo,
+    ) == ["test/physics/test_pr2.py"]
+
+
+def test_filter_content_changed_tests_preserves_non_synthetic_and_merge_group(
+    tmp_path: Path,
+) -> None:
+    """Non-synthetic merge tips and merge_group batches do not substitute HEAD^1."""
+    _, mod = _load_filter_content_changed_tests()
+    repo = tmp_path / "repo"
+    shas = _create_stale_base_fixture_repo(repo)
+
+    # Non-synthetic merge tip (HEAD == pr_head_sha): HEAD^1 is not master.
+    _git_in(repo, "checkout", "-b", "pr3", shas["b1_sha"])
+    (repo / "test" / "physics").mkdir(parents=True, exist_ok=True)
+    (repo / "test" / "physics" / "test_pr3.py").write_text(
+        "def test_pr3():\n    assert True\n", encoding="utf-8"
+    )
+    _git_in(repo, "add", ".")
+    _git_in(repo, "commit", "-m", "pr3 work")
+    _git_in(repo, "merge", "--no-ff", "-m", "merge master into pr3", shas["b2_sha"])
+    pr3_head = _git_in(repo, "rev-parse", "HEAD")
+    assert mod.filter_content_changed_tests(
+        shas["b1_sha"],
+        json.dumps(["test/physics/test_pr3.py"]),
+        pr_head_sha=pr3_head,
+        event_name="pull_request",
+        repo_root=repo,
+    ) == ["test/physics/test_pr3.py"]
+
+    # merge_group event never substitutes HEAD^1 on a multi-PR batch merge commit.
+    _git_in(repo, "checkout", "-b", "pr2", shas["b2_sha"])
+    (repo / "test" / "physics").mkdir(parents=True, exist_ok=True)
+    (repo / "test" / "physics" / "test_pr2.py").write_text(
+        "def test_pr2():\n    assert True\n", encoding="utf-8"
+    )
+    _git_in(repo, "add", ".")
+    _git_in(repo, "commit", "-m", "pr2")
+    pr2_head = _git_in(repo, "rev-parse", "HEAD")
+    _git_in(repo, "checkout", "--detach", shas["synth1_sha"])
+    _git_in(repo, "merge", "--no-ff", "-m", "batch pr2 onto pr1", pr2_head)
+    batch_tests_files = json.dumps([
+        "test/physics/test_pr_added.py",
+        "test/physics/test_pr2.py",
+    ])
+    assert mod.filter_content_changed_tests(
+        shas["b2_sha"],
+        batch_tests_files,
+        pr_head_sha=pr2_head,
+        event_name="merge_group",
+        repo_root=repo,
+    ) == ["test/physics/test_pr2.py", "test/physics/test_pr_added.py"]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None,
+    reason="classify-tests step runs under bash on Linux CI",
+)
+def test_classify_tests_workflow_step_fetches_synthetic_first_parent_on_shallow_checkout(
+    tmp_path: Path,
+) -> None:
+    """Running the workflow's classify-tests shell step on depth=1 fetches HEAD^1 and excludes master."""
+    script_path, _ = _load_filter_content_changed_tests()
+    wf = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    classify_step = next(
+        s for s in wf["jobs"]["detect-changes"]["steps"] if s.get("id") == "classify-tests"
+    )
+
+    repo = tmp_path / "repo"
+    shas = _create_stale_base_fixture_repo(repo)
+    shallow = tmp_path / "shallow"
+    shallow.mkdir()
+    _git_in(shallow, "init")
+    _git_in(shallow, "remote", "add", "origin", repo.as_uri())
+    _git_in(shallow, "fetch", "--depth=1", "origin", shas["synth1_sha"])
+    _git_in(shallow, "checkout", "--force", "FETCH_HEAD")
+
+    # Stage the current PR's script into the shallow checkout without fetching b1/b2 beforehand.
+    target_script = shallow / ".github" / "scripts" / "filter_content_changed_tests.py"
+    target_script.parent.mkdir(parents=True, exist_ok=True)
+    target_script.write_text(script_path.read_text(encoding="utf-8"), encoding="utf-8")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    py3_shim = bin_dir / "python3"
+    py3_shim.write_text(
+        f'#!/usr/bin/env bash\nexec "{sys.executable}" "$@"\n',
+        encoding="utf-8",
+    )
+    py3_shim.chmod(0o755)
+
+    gh_out = tmp_path / "github_output"
+    gh_out.write_text("", encoding="utf-8")
+    pr1_tests_files = json.dumps([
+        "test/physics/test_pr_added.py",
+        "test/core/test_pr_pure_move.py",
+        "test/unit/test_pr_pure_move.py",
+    ])
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+        "EVENT_NAME": "pull_request",
+        "BASE_SHA": shas["b1_sha"],
+        "PR_HEAD_SHA": shas["pr1_head"],
+        "TESTS_FILES": pr1_tests_files,
+        "GITHUB_OUTPUT": str(gh_out),
+    }
+    subprocess.run(
+        ["bash", "-e", "-c", classify_step["run"]],
+        cwd=shallow,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert _parse_github_output(gh_out)["tests_content_files"] == (
+        '["test/physics/test_pr_added.py"]'
+    )

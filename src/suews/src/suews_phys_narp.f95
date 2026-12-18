@@ -49,7 +49,7 @@ MODULE module_phys_narp
    INTEGER, PARAMETER, PUBLIC :: LDOWN_CLOUD = 2 ! NARP, from observed cloud fraction
    INTEGER, PARAMETER, PUBLIC :: LDOWN_AIR = 3 ! NARP, cloud fraction from air temperature and RH
 
-   PRIVATE :: ldown_source_from_digit
+   PRIVATE :: ldown_source_from_digit, reject_netradiationmethod
 
 CONTAINS
    !==============================================================================
@@ -108,12 +108,12 @@ CONTAINS
                WRITE (*, *) 'NetRadiationMethod=', NetRadiationMethod_use
                WRITE (*, *) 'Value not usable'
 #endif
-               CALL set_supy_error(100, 'NARP: NetRadiationMethod value not usable')
+               CALL reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
                RETURN
             END IF
 
          ELSE ! NetRadiationMethod = 1000 which isn't supported
-            CALL set_supy_error(100, 'NARP: NetRadiationMethod value not usable')
+            CALL reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
             RETURN
 
          END IF
@@ -125,12 +125,12 @@ CONTAINS
             WRITE (*, *) 'NetRadiationMethod=', NetRadiationMethod_use
             WRITE (*, *) 'Value not usable'
 #endif
-            CALL set_supy_error(100, 'NARP: NetRadiationMethod value not usable')
+            CALL reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
             RETURN
          END IF
 
       ELSE ! negative NetRadiationMethod
-         CALL set_supy_error(100, 'NARP: NetRadiationMethod value not usable')
+         CALL reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
          RETURN
       END IF
 
@@ -152,6 +152,20 @@ CONTAINS
          ldown_source_from_digit = LDOWN_NONE
       END SELECT
    END FUNCTION ldown_source_from_digit
+
+   ! Raise fatal error 100 for an unusable NetRadiationMethod and set every
+   ! RadMethod output to its sentinel, so a partly decoded code is never
+   ! returned.
+   SUBROUTINE reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
+      INTEGER, INTENT(out) :: NetRadiationMethod_use
+      INTEGER, INTENT(out) :: AlbedoChoice
+      INTEGER, INTENT(out) :: ldown_source
+
+      NetRadiationMethod_use = -999
+      AlbedoChoice = -999
+      ldown_source = LDOWN_NONE
+      CALL set_supy_error(100, 'NARP: NetRadiationMethod value not usable')
+   END SUBROUTINE reject_netradiationmethod
 
    !==============================================================================
    SUBROUTINE NARP_cal_ldown( &

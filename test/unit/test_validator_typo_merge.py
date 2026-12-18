@@ -432,6 +432,29 @@ def test_spec_a_single_char_multi_site_and_moved_key_excluded() -> None:
     merge_typo_findings([phase])
     assert len(phase.issues) == 2
 
+    # Legacy-rename exclusion via validate_config: snowuse -> snow_use (OSA distance 1).
+    assert _typo_distance("snowuse", "snow_use") == 1
+    doc_leg = _sample_dict()
+    del doc_leg["model"]["physics"]["snow"]
+    doc_leg["model"]["physics"]["snowuse"] = 0
+    rep_leg = validate_config(
+        doc_leg, mode="public", forcing="off", science_fixes="suggest"
+    )
+    snow_missing = [
+        i
+        for i in rep_leg.issues
+        if i.yaml_path == "model.physics.snow_use" and i.code == "field.missing"
+    ]
+    snow_unknown = [
+        i
+        for i in rep_leg.issues
+        if i.yaml_path == "model.physics.snowuse" and i.code == "field.unknown"
+    ]
+    assert len(snow_missing) == 1, rep_leg.issues
+    assert len(snow_unknown) == 1, rep_leg.issues
+    assert snow_unknown[0].suggested_value is None
+    assert "legacy field was renamed to 'snow_use'" in snow_unknown[0].message
+
 
 def test_spec_a_blocked_rules_and_phase_a_renderer_suggested_fix() -> None:
     """Typo merge promotes Phase A warning, preserves blocked_rules, and prints Suggested fix."""
@@ -581,6 +604,19 @@ def test_spec_b_hourly_profile_null_vs_submapping_and_inactive() -> None:
     ]
     assert len(hits_null) == 1
     assert hits_null[0].code == "field.needed_by_scheme"
+    assert hits_null[0].severity == SEVERITY_ERROR
+    assert hits_null[0].verdict == "needs_input"
+    assert (
+        hits_null[0].rule_id == "hourly_profile_complete"
+        or "hourly_profile_complete" in hits_null[0].also_reported_by
+    ), hits_null[0]
+    null_evals = [
+        r
+        for r in rep_null.to_dict()["rule_evaluations"]
+        if r.get("rule_id") == "hourly_profile_complete"
+    ]
+    assert null_evals and null_evals[0]["status"] == "completed"
+    assert null_evals[0]["blocks"] is True
 
     # Counter-example B1: null working_day sub-mapping stays profile.incomplete.
     doc_sub = _sample_dict()
@@ -621,10 +657,13 @@ def test_spec_b_hourly_profile_null_vs_submapping_and_inactive() -> None:
     assert not [
         i
         for i in rep_off.issues
-        if i.rule_id == "hourly_profile_complete"
+        if (
+            i.rule_id == "hourly_profile_complete"
+            or "hourly_profile_complete" in i.also_reported_by
+        )
         and i.yaml_path
         == "sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr"
-        and i.code == "field.needed_by_scheme"
+        and i.code in {"field.needed_by_scheme", "field.missing"}
     ]
     hpc_evals = [
         r
@@ -633,24 +672,40 @@ def test_spec_b_hourly_profile_null_vs_submapping_and_inactive() -> None:
     ]
     assert hpc_evals and hpc_evals[0]["status"] in {"completed", "not_applicable"}
 
-    # Malformed non-mapping active profile (string / list) must NOT emit field.needed_by_scheme.
-    for bad_profile in ("TBD", [1, 2]):
-        doc_bad = _sample_dict()
-        doc_bad["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
-            "ahprof_24hr"
-        ] = bad_profile
-        rep_bad = validate_config(
-            doc_bad, mode="public", forcing="off", science_fixes="suggest"
+
+@pytest.mark.parametrize("bad_profile", ("TBD", [1, 2]))
+def test_spec_b_hourly_profile_non_mapping_stays_incomplete(
+    bad_profile: object,
+) -> None:
+    """Malformed non-mapping active profile keeps profile.incomplete from hourly_profile_complete."""
+    doc_bad = _sample_dict()
+    doc_bad["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
+        "ahprof_24hr"
+    ] = bad_profile
+    rep_bad = validate_config(
+        doc_bad, mode="public", forcing="off", science_fixes="suggest"
+    )
+    hpc_bad = [
+        i
+        for i in rep_bad.issues
+        if i.yaml_path
+        == "sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr"
+        and (
+            i.rule_id == "hourly_profile_complete"
+            or "hourly_profile_complete" in i.also_reported_by
         )
-        bad_hits = [
-            i
-            for i in rep_bad.issues
-            if i.yaml_path
-            == "sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr"
-            and i.severity == SEVERITY_ERROR
-        ]
-        assert bad_hits, (bad_profile, rep_bad.issues)
-        assert all(i.code != "field.needed_by_scheme" for i in bad_hits), bad_hits
+    ]
+    assert len(hpc_bad) == 1, (bad_profile, rep_bad.issues)
+    assert hpc_bad[0].code == "profile.incomplete", hpc_bad[0]
+    assert hpc_bad[0].severity == SEVERITY_ERROR
+    assert hpc_bad[0].verdict == "needs_input"
+    bad_evals = [
+        r
+        for r in rep_bad.to_dict()["rule_evaluations"]
+        if r.get("rule_id") == "hourly_profile_complete"
+    ]
+    assert bad_evals and bad_evals[0]["status"] == "completed"
+    assert bad_evals[0]["blocks"] is True
 
 
 def test_spec_b_nlayer_boundaries() -> None:
@@ -798,10 +853,8 @@ def test_spec_b_counter_b3_b4_and_direct_value_error() -> None:
     ), snow_exc.value.findings
 
 
-def test_r1_review_regressions_dotted_key_long_index_and_unicode(
-    tmp_path: Path,
-) -> None:
-    """Guard against dotted non-sibling keys, huge bracket indices, and non-ASCII output."""
+def test_r1_review_regressions_dotted_key_and_long_index() -> None:
+    """Guard against dotted non-sibling keys and huge bracketed digit indices."""
     # 1. Literal dotted key 'properties.latt' under sites[0] must NOT merge with sites[0].properties.lat.
     doc_dotted = _sample_dict()
     del doc_dotted["sites"][0]["properties"]["lat"]
@@ -818,15 +871,18 @@ def test_r1_review_regressions_dotted_key_long_index_and_unicode(
         for i in rep_dotted.issues
     ), rep_dotted.issues
 
-    # 2. Overlong bracketed digit sequence in unknown key must not crash with int conversion ValueError.
-    doc_long = _sample_dict()
-    doc_long["sites"][0]["properties"]["note[" + "9" * 4301 + "]"] = 1
-    rep_long = validate_config(
-        doc_long, mode="public", forcing="off", science_fixes="suggest"
-    )
-    assert rep_long.verdict == "cannot_run"
+    # 2. Overlong bracketed digit sequences (terminal and non-terminal) must not crash.
+    for bad_key in ("note[" + "9" * 4301 + "]", "note[" + "9" * 4301 + "].latt"):
+        doc_long = _sample_dict()
+        doc_long["sites"][0]["properties"][bad_key] = 1
+        rep_long = validate_config(
+            doc_long, mode="public", forcing="off", science_fixes="suggest"
+        )
+        assert rep_long.verdict == "cannot_run", bad_key
 
-    # 3. Non-ASCII typo key emits strictly ASCII message and suggested_value (text, JSON, sidecar).
+
+def test_r1_review_regressions_unicode_typo_ascii_output(tmp_path: Path) -> None:
+    """Non-ASCII typo key emits strictly ASCII bytes while preserving decoded yaml_path."""
     doc_uni = _sample_dict()
     del doc_uni["sites"][0]["properties"]["lat"]
     doc_uni["sites"][0]["properties"]["l\u00e1t"] = {"value": 51.51}
@@ -839,17 +895,26 @@ def test_r1_review_regressions_dotted_key_long_index_and_unicode(
         if i.code == "field.unknown" and i.suggested_value is not None
     ]
     assert len(uni_hits) == 1, rep_uni.issues
+    assert uni_hits[0].yaml_path == "sites[0].properties.l\u00e1t"
     assert uni_hits[0].message.isascii(), uni_hits[0].message
     assert str(uni_hits[0].suggested_value).isascii(), uni_hits[0].suggested_value
     sidecar = tmp_path / "uni_report.json"
     JSONReportWriter().write(sidecar, rep_uni)
-    sidecar_data = json.loads(sidecar.read_text(encoding="utf-8"))
+    raw_sidecar = sidecar.read_bytes()
+    assert raw_sidecar.isascii(), raw_sidecar
+    sidecar_data = json.loads(raw_sidecar.decode("ascii"))
     sidecar_hits = [
         f for f in sidecar_data["findings"] if f["code"] == "field.unknown"
     ]
-    assert sidecar_hits and sidecar_hits[0]["message"].isascii()
-    assert sidecar_hits[0]["suggested_value"].isascii()
+    assert sidecar_hits and sidecar_hits[0]["yaml_path"] == "sites[0].properties.l\u00e1t"
     assert render_text_report(rep_uni).isascii()
+    uni_cfg = tmp_path / "uni_cfg.yml"
+    uni_cfg.write_text(
+        yaml.safe_dump(doc_uni, sort_keys=False, allow_unicode=True), encoding="utf-8"
+    )
+    cli_uni = CliRunner().invoke(validate_cli, ["--format", "json", str(uni_cfg)])
+    assert cli_uni.exit_code == 1, cli_uni.output
+    assert cli_uni.stdout.isascii(), cli_uni.stdout
 
 
 def test_r1_review_regressions_staged_orchestrator_parity(tmp_path: Path) -> None:

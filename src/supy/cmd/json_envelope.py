@@ -227,12 +227,14 @@ class Envelope:
             "meta": self.meta,
         }
 
-    def to_json(self, indent: int = 2) -> str:
-        return json.dumps(self.to_dict(), indent=indent, ensure_ascii=False)
+    def to_json(self, indent: int = 2, *, ensure_ascii: bool = False) -> str:
+        return json.dumps(self.to_dict(), indent=indent, ensure_ascii=ensure_ascii)
 
-    def emit(self, stream: Optional[IO[str]] = None) -> None:
+    def emit(
+        self, stream: Optional[IO[str]] = None, *, ensure_ascii: bool = False
+    ) -> None:
         """Write the envelope as JSON to ``stream`` (default stdout)."""
-        text = self.to_json()
+        text = self.to_json(ensure_ascii=ensure_ascii)
         target = stream if stream is not None else sys.stdout
         try:
             target.write(text)

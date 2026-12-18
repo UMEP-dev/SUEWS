@@ -184,12 +184,17 @@ def _when_hourly(view):
     ),
 )
 def validate_hourly_profile_complete(context):
-    """Check hourly coverage, slot values and day/night bounds for all four owners.
+    """Check hourly coverage, slot values and day/night bounds for the four owners.
 
-    When an active 24-hour profile block is explicitly null, report its
-    read-condition absent-field code (``field.needed_by_scheme``) rather than
-    ``profile.incomplete``; a missing day mapping or incomplete or malformed
-    profile stays ``profile.incomplete`` (or ``profile.bad_keys``).
+    Omitted profile blocks and empty mappings (``{}``) default to complete
+    profiles. For anthropogenic emissions and irrigation, an active 24-hour
+    profile block set explicitly to null reports its read-condition absent-field
+    code (``field.needed_by_scheme``) rather than ``profile.incomplete``; a
+    non-mapping profile value, missing day mapping, or incomplete or malformed
+    profile stays ``profile.incomplete`` (or ``profile.bad_keys``). For
+    ``snow.snow_profile_24hr``, ``snow_block_present`` owns absent or
+    non-mapping profile diagnostics and this rule validates only supplied
+    mapping profiles.
     """
     return [
         _result(site, path, error, code)

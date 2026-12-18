@@ -698,7 +698,7 @@ class JSONReportWriter:
         self, filepath: PathLike, report: Union[PhaseReport, ValidationReport]
     ) -> None:
         path = Path(filepath)
-        text = json.dumps(report.to_dict(), indent=self.indent, ensure_ascii=False)
+        text = json.dumps(report.to_dict(), indent=self.indent, ensure_ascii=True)
         with path.open("w", encoding=self.encoding, newline="\n") as handle:
             handle.write(text)
             handle.write("\n")

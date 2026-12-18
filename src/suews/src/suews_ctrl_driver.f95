@@ -2008,6 +2008,10 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: tsfc_roof_local, tsfc_wall_local
       REAL(KIND(1D0)), DIMENSION(nsurf) :: tsfc_surf_storage
 
+      ! First initialise the SPARTACUS output variables to -999
+      ! (to be filled only where SPARTACUS is used)
+      dataOutLineSPARTACUS = -999.0D0
+
       ASSOCIATE ( &
          solarState => modState%solarState, &
          atmState => modState%atmState, &
@@ -2017,10 +2021,6 @@ CONTAINS
          ohmState => modState%ohmState, &
          stebbsState => modState%stebbsState &
          )
-
-         ! First initialise the SPARTACUS output variables to -999
-         ! (to be filled only where SPARTACUS is used)
-         dataOutLineSPARTACUS = -999.0D0
 
          ! Reject StorageHeatMethod == SHM_STEBBS when STEBBS is disabled
          ! consistently with SUEWS_cal_Qs before consuming STEBBS state (#2363).

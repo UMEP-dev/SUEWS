@@ -139,8 +139,8 @@ and ``WU_Grass1-3``, where 1, 2 and 3 are total, automatic and manual) remain
 daily totals in mm
 (accepting amount units such as ``mm`` or ``kg m-2`` and refusing rate units),
 carrying ``time: sum`` metadata with ``daily_coverage_s`` in text sidecars.
-When resampled across multiple days (for example ``output.resample("ME")``),
-these totals sum rather than taking the last day's value.
+Resampling across multiple days sums the daily totals. To calculate monthly
+totals, use ``monthly = output.resample("ME")``.
 
 **Calendar periods and partial intervals.** Output can be resampled to fixed
 or calendar frequencies (``"W"``, ``"MS"``, ``"ME"``, ``"YE"``) using the same
@@ -344,10 +344,10 @@ Temporal Information
 
 .. note::
 
-   Temporal information in output files (``iy``, ``id``, ``it``, ``imin``)
-   follows the configured forcing timestamp reference (see :ref:`met_forcing`):
-   local standard time by default, or UTC when ``timestamp_reference: utc``.
-   It indicates the **ending timestamp** of each period.
+   In text output files, the ``Year``, ``DOY`` (day of year), ``Hour`` and ``Min``
+   columns give the **ending timestamp** of each period. By default, saved
+   timestamps follow the forcing clock (see :ref:`met_forcing`). This is local
+   standard time unless ``model.control.forcing.timestamp_reference`` is ``utc``.
    ``model.control.output.timestamp_reference`` can relabel saved output on
    another clock (see :ref:`output_saved_timestamp_reference`).
 

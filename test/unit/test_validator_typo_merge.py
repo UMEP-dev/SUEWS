@@ -917,65 +917,65 @@ def test_r1_review_regressions_unicode_typo_ascii_output(tmp_path: Path) -> None
     assert cli_uni.stdout.isascii(), cli_uni.stdout
 
 
-def test_r1_review_regressions_staged_orchestrator_parity(tmp_path: Path) -> None:
+@pytest.mark.parametrize("variant", ("typo", "explicit_null", "unrelated"))
+@pytest.mark.parametrize("cont", (True, False))
+def test_r1_review_regressions_staged_orchestrator_parity(
+    tmp_path: Path, variant: str, cont: bool
+) -> None:
     """Verify staged orchestrator matches engine for typo, null, and unrelated unknown."""
-    def _mutate_variant(doc: dict, variant: str) -> None:
-        props = doc["sites"][0]["properties"]
-        if variant == "typo":
-            props["latt"] = {"value": 51.51}
-            del props["lat"]
-        elif variant == "explicit_null":
-            props["lat"] = None
-            props["latt"] = {"value": 51.51}
-        else:
-            props["completely_unrelated_key"] = 1
-            del props["lat"]
+    doc = _sample_dict()
+    props = doc["sites"][0]["properties"]
+    if variant == "typo":
+        props["latt"] = {"value": 51.51}
+        del props["lat"]
+    elif variant == "explicit_null":
+        props["lat"] = None
+        props["latt"] = {"value": 51.51}
+    else:
+        props["completely_unrelated_key"] = 1
+        del props["lat"]
 
-    for variant in ("typo", "explicit_null", "unrelated"):
-        for cont in (True, False):
-            doc = _sample_dict()
-            _mutate_variant(doc, variant)
-            run_dir = tmp_path / f"staged_{variant}_{cont}"
-            run_dir.mkdir()
-            cfg_path = run_dir / "cfg.yml"
-            cfg_path.write_text(
-                yaml.safe_dump(doc, sort_keys=False), encoding="utf-8"
-            )
-            eng = validate_config(
-                cfg_path,
-                mode="public",
-                forcing="off",
-                science_fixes="suggest",
-                continue_on_error=cont,
-            )
-            staged = run_pipeline(
-                str(cfg_path),
-                mode="public",
-                forcing="off",
-                science_fixes="suggest",
-                continue_on_error=cont,
-            )
-            staged_report = ValidationReport(phases=staged.phases)
-            assert staged_report.findings == eng.findings, (variant, cont)
-            assert staged_report.verdict == eng.verdict, (variant, cont)
-            eng_evals = {
-                r["rule_id"]: (r.get("status"), r.get("verdict"), r.get("issue_count"))
-                for r in eng.to_dict()["rule_evaluations"]
-            }
-            staged_evals = {
-                r["rule_id"]: (r.get("status"), r.get("verdict"), r.get("issue_count"))
-                for r in staged_report.to_dict()["rule_evaluations"]
-            }
-            # run_pipeline leaves policy (experimental_features) to the caller
-            # and does not append alongside engine-contract checks on error;
-            # every rule evaluated by both routes must match exactly.
-            shared_keys = set(staged_evals) & set(eng_evals)
-            assert shared_keys, (variant, cont)
-            assert set(staged_evals) <= set(eng_evals), (variant, cont)
-            assert {k: eng_evals[k] for k in shared_keys} == staged_evals, (
-                variant,
-                cont,
-            )
+    run_dir = tmp_path / f"staged_{variant}_{cont}"
+    run_dir.mkdir()
+    cfg_path = run_dir / "cfg.yml"
+    cfg_path.write_text(
+        yaml.safe_dump(doc, sort_keys=False), encoding="utf-8"
+    )
+    eng = validate_config(
+        cfg_path,
+        mode="public",
+        forcing="off",
+        science_fixes="suggest",
+        continue_on_error=cont,
+    )
+    staged = run_pipeline(
+        str(cfg_path),
+        mode="public",
+        forcing="off",
+        science_fixes="suggest",
+        continue_on_error=cont,
+    )
+    staged_report = ValidationReport(phases=staged.phases)
+    assert staged_report.findings == eng.findings, (variant, cont)
+    assert staged_report.verdict == eng.verdict, (variant, cont)
+    eng_evals = {
+        r["rule_id"]: (r.get("status"), r.get("verdict"), r.get("issue_count"))
+        for r in eng.to_dict()["rule_evaluations"]
+    }
+    staged_evals = {
+        r["rule_id"]: (r.get("status"), r.get("verdict"), r.get("issue_count"))
+        for r in staged_report.to_dict()["rule_evaluations"]
+    }
+    # run_pipeline leaves policy (experimental_features) to the caller
+    # and does not append alongside engine-contract checks on error;
+    # every rule evaluated by both routes must match exactly.
+    shared_keys = set(staged_evals) & set(eng_evals)
+    assert shared_keys, (variant, cont)
+    assert set(staged_evals) <= set(eng_evals), (variant, cont)
+    assert {k: eng_evals[k] for k in shared_keys} == staged_evals, (
+        variant,
+        cont,
+    )
 
 
 def test_r3_live_snow_profile_ownership_and_structural_path() -> None:

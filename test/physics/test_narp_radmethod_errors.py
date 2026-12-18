@@ -36,12 +36,14 @@ use module_ctrl_const_options, only: SNOW_DISABLED
 use module_ctrl_error_state, only: reset_supy_error, get_supy_error
 implicit none
 integer :: method, method_use, albedo_choice, ldown_source, code
+logical :: use_narp, use_spartacus
 character(len=512) :: message
 character(len=8) :: source_name
 
 read (*, *) method
 call reset_supy_error()
-call RadMethod(method, SNOW_DISABLED, method_use, albedo_choice, ldown_source)
+call RadMethod(method, SNOW_DISABLED, method_use, albedo_choice, ldown_source, &
+               use_narp, use_spartacus)
 call get_supy_error(code, message)
 
 ! Report the source by name so the test does not depend on the LDOWN_* values

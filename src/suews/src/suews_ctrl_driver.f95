@@ -2192,6 +2192,19 @@ CONTAINS
 
                IF (supy_error_flag()) RETURN
 
+               ! When NARP doesn't run (observed Q* or SPARTACUS, each without snow): define
+               ! NARP-only state outputs (tsurf is read by STEBBS but unused there)
+               IF (.NOT. use_narp) THEN
+                  tsurf = NAN
+                  Tsurf_ind = NAN
+                  qn_ind_snow = NAN
+                  kup_ind_snow = NAN
+                  Tsurf_ind_snow = NAN
+                  ! Set kclear to zero as done in NARP (Not currently used, but makes sure
+                  ! that seeded value does not linger in case where NARP is subsequently skipped)
+                  kclear = 0
+               END IF
+
                SnowFrac = snowFrac_prev
                IF (NetRadiationMethod_use > 0) THEN
 
@@ -2254,17 +2267,6 @@ CONTAINS
                         qn_surf, & ! output:
                         qn, qn_snowfree, qn_snow, kclear, kup, lup, tsurf, & ! output:
                         qn_ind_snow, kup_ind_snow, Tsurf_ind_snow, Tsurf_ind, albedo_snowfree)
-                  ELSE
-                     ! When NARP doesn't run (SPARTACUS without snow): define NARP-only state outputs
-                     ! (tsurf is read by STEBBS but unused there)
-                     tsurf = NAN
-                     Tsurf_ind = NAN
-                     qn_ind_snow = NAN
-                     kup_ind_snow = NAN
-                     Tsurf_ind_snow = NAN
-                     ! Set kclear to zero as done in NARP (Note currently used, but makes sure 
-                     ! that seeded value does not linger in case where NARP is subsuently skipped)
-                     kclear = 0
                   END IF
                   
                   IF (use_spartacus) THEN
@@ -2358,10 +2360,8 @@ CONTAINS
                   ldown = NAN
                   lup = NAN
                   kup = NAN
-                  tsurf = NAN
                   lup_ind = NAN
                   kup_ind = NAN
-                  tsurf_ind = NAN
                   qn1_ind = NAN
                   Fcld = NAN
                   qn_surf = qn

@@ -557,7 +557,12 @@ def _normalise_document_provenance_by_schema(
     empty_seqs: set[str] = set()
     for path in provenance.user_set_paths:
         found, raw_val = _lookup_raw_doc_value(raw_doc, path)
-        if found and isinstance(raw_val, (list, tuple)) and len(raw_val) == 0:
+        if (
+            found
+            and not path.endswith("]")
+            and isinstance(raw_val, (list, tuple))
+            and len(raw_val) == 0
+        ):
             info = _lookup_schema_field_info(path)
             if info is not None:
                 _, _, fi = info
@@ -571,9 +576,13 @@ def _normalise_document_provenance_by_schema(
     for path in provenance.metadata_only_paths:
         if not path.endswith(".ref"):
             info = _lookup_schema_field_info(path)
-            if (
-                info is not None
-                and _annotation_is_model_class(info[2].annotation) is not None
+            if info is not None and (
+                (
+                    _annotation_is_model_sequence(info[2].annotation)
+                    if path.endswith("]")
+                    else _annotation_is_model_class(info[2].annotation)
+                )
+                is not None
             ):
                 rewritten_meta.add(f"{path}.ref")
                 added_containers.add(path)
@@ -1059,7 +1068,11 @@ def _walk_model_node(
                 and len(derived) == 2
                 and _same_physical_value(child, derived[0])
             ):
-                if isinstance(child, RefValue) and child.ref is not None:
+                if (
+                    isinstance(child, RefValue)
+                    and child.ref is not None
+                    and not derived[1]
+                ):
                     acc.metadata_only.add(field_path)
                 if derived[1]:
                     acc.user_set.add(field_path)

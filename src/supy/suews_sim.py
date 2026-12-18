@@ -371,6 +371,9 @@ class SUEWSSimulation:
         # Internal bookkeeping keys are re-stamped by from_dict; carrying
         # them through the merge would nest snapshots inside snapshots.
         from .data_model.core import exit_gate  # ruff: ignore[import-outside-top-level]
+        from .data_model.core.provenance import (  # ruff: ignore[import-outside-top-level]
+            _same_physical_value,
+        )
 
         include = exit_gate.provenance_include(config) or {}
         base = {
@@ -401,7 +404,11 @@ class SUEWSSimulation:
                     if surf_state is None or not isinstance(base_surf, dict):
                         continue
                     derived = getattr(surf_state, "_derived_alb_id", None)
-                    if isinstance(derived, tuple) and len(derived) == 2:
+                    if (
+                        isinstance(derived, tuple)
+                        and len(derived) == 2
+                        and _same_physical_value(surf_state.alb_id, derived[0])
+                    ):
                         _, was_null = derived
                         existing_entry = base_surf.get("alb_id")
                         existing_ref = (
@@ -493,7 +500,11 @@ class SUEWSSimulation:
                                 if key == "alb_id"
                                 else None
                             )
-                            if isinstance(derived_alb, tuple) and len(derived_alb) == 2:
+                            if (
+                                isinstance(derived_alb, tuple)
+                                and len(derived_alb) == 2
+                                and _same_physical_value(attr, derived_alb[0])
+                            ):
                                 # Keep value as None so set_default_vegetation_albedo
                                 # re-derives cleanly instead of freezing the stale value.
                                 seed = {"value": None}
@@ -553,7 +564,11 @@ class SUEWSSimulation:
                         if key == "alb_id"
                         else None
                     )
-                    if isinstance(derived_alb, tuple) and len(derived_alb) == 2:
+                    if (
+                        isinstance(derived_alb, tuple)
+                        and len(derived_alb) == 2
+                        and _same_physical_value(attr, derived_alb[0])
+                    ):
                         base_dict[key] = {
                             "value": None,
                             **copy.deepcopy(value),

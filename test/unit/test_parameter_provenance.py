@@ -509,6 +509,13 @@ def test_metadata_only_patch_on_derived_alb_id_does_not_freeze_value() -> None:
     path = "sites[0].initial_states.dectr.alb_id"
     assert path not in prov.user_set_paths
     assert path in prov.metadata_only_paths
+    # In-place physical edit to the derived RefValue must survive an unrelated update.
+    alb_obj.value = 0.15
+    sim.update_config({"sites": {0: {"properties": {"lat": 51.6}}}})
+    alb_after = sim.config.sites[0].initial_states.dectr.alb_id
+    alb_after_val = alb_after.value if isinstance(alb_after, RefValue) else alb_after
+    assert alb_after_val == pytest.approx(0.15)
+    assert path in capture_provenance_from_model(sim.config).user_set_paths
 
 
 def test_patching_single_omitted_waterdist_destination_keeps_siblings_omitted() -> None:
@@ -566,6 +573,29 @@ def test_unchecked_capture_omits_default_root_fields_and_doc_only_normalises_con
     assert walls_path not in prov_doc.user_set_paths
     assert prof_path in prov_doc.container_paths
     assert f"{prof_path}.ref" in prov_doc.metadata_only_paths
+
+    # Ref-only element inside a model sequence normalises to container + .ref metadata.
+    raw_elem = deepcopy(raw)
+    raw_elem["sites"][0]["properties"]["vertical_layers"]["walls"] = [
+        {"ref": {"desc": "wall note"}}
+    ]
+    prov_elem = capture_provenance_from_document(raw_elem)
+    wall0 = f"{walls_path}[0]"
+    assert wall0 in prov_elem.container_paths
+    assert f"{wall0}.ref" in prov_elem.metadata_only_paths
+    assert wall0 not in prov_elem.metadata_only_paths
+
+    # Explicit-null alb_id carrying ref stays physical explicit-null, not metadata-only.
+    raw_null = _load_sample_dict()
+    raw_null["sites"][0]["initial_states"]["dectr"]["alb_id"] = {
+        "value": None,
+        "ref": {"desc": "null note"},
+    }
+    prov_null = capture_provenance_from_model(SUEWSConfig.from_dict(raw_null))
+    alb_path = "sites[0].initial_states.dectr.alb_id"
+    assert alb_path in prov_null.user_set_paths
+    assert alb_path in prov_null.explicit_null_paths
+    assert alb_path not in prov_null.metadata_only_paths
 
 
 def test_in_place_clear_of_omitted_model_sequence_is_recorded() -> None:

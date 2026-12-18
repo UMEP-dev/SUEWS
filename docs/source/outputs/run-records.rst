@@ -3,8 +3,7 @@
 Run records
 ===========
 
-Alongside simulation output files, SUEWS (Surface Urban Energy and Water
-Balance Scheme) can write two JSON records for continuation runs and provenance
+Alongside simulation output files, SUEWS can write two JSON records for continuation runs and provenance
 auditing (``suews run`` and :meth:`supy.SUEWSSimulation.save` write
 ``provenance.json``; ``SUEWSOutput.save`` alone does not).
 
@@ -64,3 +63,15 @@ without the original session:
 ``suews diagnose`` checks for this file (``provenance_present``), and the MCP
 resource ``suews://runs/{run_id}/provenance`` returns its content. A
 top-level ``format_version`` (currently ``1``) identifies the layout.
+
+
+Output Contracts
+----------------
+
+For automated tooling, machine-readable output contract artefacts can be
+inspected or exported locally with ``suews contracts info output`` and
+``suews contracts export output``, or retrieved from the published static
+artefacts at `https://suews.io/contracts/output/ <https://suews.io/contracts/output/>`_
+(see `data interface versioning <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/schema/data_interface_versioning.rst>`_;
+from a source checkout, packaged releases can be built locally with
+``make contracts-site``).

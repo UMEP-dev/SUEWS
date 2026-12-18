@@ -124,7 +124,7 @@ def test_land_cover_fix_preserves_verdict_across_rsl_0p68_threshold(
         assert any(
             i.yaml_path == "sites[0].properties.land_cover.paved.sfr"
             and i.code == "land_cover.fraction_drift"
-            and i.suggested_value is not None
+            and i.suggested_value == "0.319960"
             and "land_cover_fraction_fix" in (i.rule_id, *i.also_reported_by)
             for i in suggest_report.issues
         ), suggest_report.issues
@@ -132,6 +132,12 @@ def test_land_cover_fix_preserves_verdict_across_rsl_0p68_threshold(
             i.yaml_path == "sites[0].properties.land_cover.paved.sfr" and i.severity == "APPLIED_FIX"
             for i in apply_report.issues
         ), apply_report.issues
+        lc_rec = next(
+            rec for rec in apply_report.rule_evaluations if rec["rule_id"] == "land_cover"
+        )
+        assert lc_rec["issue_count"] == sum(
+            1 for i in apply_report.issues if i.rule_id == "land_cover"
+        )
         updated = yaml.safe_load(
             _updated_yaml_path(cfg_path).read_text(encoding="utf-8")
         )
@@ -190,10 +196,11 @@ def test_land_cover_fix_preserves_verdict_across_forcing_height_0p35_threshold(
     assert _has_forcing_warning(suggest_report) is expect_forcing_warning
     assert _has_forcing_warning(apply_report) is expect_forcing_warning
 
+    expected_paved = f"{1.0 - bldgs_sfr - grass_sfr:.6f}"
     assert any(
         i.yaml_path == "sites[0].properties.land_cover.paved.sfr"
         and i.code == "land_cover.fraction_drift"
-        and i.suggested_value is not None
+        and i.suggested_value == expected_paved
         and "land_cover_fraction_fix" in (i.rule_id, *i.also_reported_by)
         for i in suggest_report.issues
     ), suggest_report.issues

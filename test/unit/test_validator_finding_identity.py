@@ -1172,3 +1172,15 @@ def test_cross_rule_dedup_order_independence_exact_promotion_and_blocking_partit
     assert pb.rule_evaluations[0]["issue_count"] == 0
     assert kept_rt == [strong_rt]
     assert strong_rt.also_reported_by == ("output_rule",)
+
+    # 5. Cross-phase multi-finding domain group displaces earlier schema_completeness singleton.
+    sc_warn = rs.Issue("A", "WARNING", "field.needed_by_scheme", "missing building_archetype", yaml_path="sites[0].properties.building_archetype", site_index=0, rule_id="schema_completeness")
+    u1 = rs.Issue("B", "ERROR", "field.needed_by_scheme", "albedo wall requires archetype", yaml_path="sites[0].properties.building_archetype", site_index=0, rule_id="same_surface_property_uniform")
+    u2 = rs.Issue("B", "ERROR", "field.needed_by_scheme", "emissivity wall requires archetype", yaml_path="sites[0].properties.building_archetype", site_index=0, rule_id="same_surface_property_uniform")
+    pa_u = rs.PhaseReport("A", [sc_warn], extra={"rule_evaluations": [{"rule_id": "schema_completeness", "status": "completed", "blocks": False, "issue_count": 1}]})
+    pb_u = rs.PhaseReport("B", [u1, u2], extra={"rule_evaluations": [{"rule_id": "same_surface_property_uniform", "status": "completed", "blocks": True, "issue_count": 2}]})
+    rs.merge_phase_findings([pa_u, pb_u])
+    assert pa_u.issues == []
+    assert pa_u.rule_evaluations[0]["issue_count"] == 0
+    assert pb_u.issues == [u1, u2]
+    assert all(i.also_reported_by == ("schema_completeness",) for i in (u1, u2))

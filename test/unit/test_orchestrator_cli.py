@@ -384,7 +384,7 @@ def test_module_abc_repeat_run_updates_canonical_outputs(
             assert "sfr" in report
             assert any(
                 i["code"] == "land_cover.fraction_drift"
-                and i.get("suggested_value") is not None
+                and i.get("suggested_value") == "0.430000"
                 and "sfr" in (i.get("yaml_path") or "")
                 and "land_cover_fraction_fix"
                 in (i["rule_id"], *(i.get("also_reported_by") or ()))

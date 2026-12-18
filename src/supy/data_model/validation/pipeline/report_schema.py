@@ -953,7 +953,13 @@ def _promote_duplicate_targets(targets: Sequence[Issue], incoming: Issue) -> boo
             target.site_index = incoming.site_index
         if target.site_gridid is None and incoming.site_gridid is not None:
             target.site_gridid = incoming.site_gridid
-        if target.suggested_value is None and incoming.suggested_value is not None:
+        if incoming.suggested_value is not None and (
+            target.suggested_value is None
+            or (
+                incoming.severity == SEVERITY_SUGGESTION
+                and target.severity != SEVERITY_SUGGESTION
+            )
+        ):
             target.suggested_value = incoming.suggested_value
         if incoming._envelope_error is not None and (
             target._envelope_error is None or promoted_severity
@@ -1003,8 +1009,11 @@ def _decrement_phase_evaluations(
                     0, int(rec.get("issue_count", 0)) - unowned_dropped
                 )
         elif rid in dropped_by_rule:
-            rec["issue_count"] = max(
-                0, int(rec.get("issue_count", 0)) - dropped_by_rule[rid]
+            rec["issue_count"] = sum(
+                1
+                for issue in phase_rep.issues
+                if issue.severity != SEVERITY_PASS
+                and (issue.rule_id or "").strip() == rid
             )
 
 
@@ -1063,8 +1072,13 @@ def _group_outranks(
     if (
         len(current_issues) == 1
         and len(cand_issues) > 1
-        and cand_key[0] == current_key[0]
         and cand_rid != "pydantic_model"
+        and (
+            cand_key[0] == current_key[0]
+            or current_rid == "schema_completeness"
+            or max(_SEVERITY_RANK.get(i.severity, 0) for i in cand_issues)
+            > _SEVERITY_RANK.get(current_issues[0].severity, 0)
+        )
     ):
         return True
     if len(current_issues) > 1 or len(cand_issues) > 1:

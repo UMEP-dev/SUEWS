@@ -976,3 +976,77 @@ def test_r1_review_regressions_staged_orchestrator_parity(tmp_path: Path) -> Non
                 variant,
                 cont,
             )
+
+
+def test_r3_live_snow_profile_ownership_and_structural_path() -> None:
+    """Live absent snow_profile_24hr is owned by snow_block_present, not hourly_profile_complete."""
+    doc_snow_prof = _sample_dict()
+    doc_snow_prof["model"]["physics"]["snow"] = "enabled"
+    cfg_snow = SUEWSConfig.from_dict(doc_snow_prof)
+    cfg_snow.sites[0].properties.snow.snow_profile_24hr = None
+    with pytest.raises(StructuredRuleError) as snow_exc:
+        cfg_snow.validate_for_engine()
+    assert any(
+        f.rule_id == "snow_block_present"
+        and f.path == "snow.snow_profile_24hr"
+        and f.code == "field.needed_by_scheme"
+        and f.site_index == 0
+        for f in snow_exc.value.findings
+    ), snow_exc.value.findings
+    assert all(
+        f.rule_id != "hourly_profile_complete" for f in snow_exc.value.findings
+    ), snow_exc.value.findings
+
+    # Missing snow block path is derived from structural presence, not site name text.
+    doc_snow_name = _sample_dict()
+    doc_snow_name["model"]["physics"]["snow"] = "enabled"
+    doc_snow_name["sites"][0]["name"] = "snow.snow_profile_24hr is missing"
+    cfg_base = SUEWSConfig.from_dict(copy.deepcopy(doc_snow_name))
+    props_no_snow = cfg_base.sites[0].properties.model_copy(update={"snow": None})
+    site_no_snow = cfg_base.sites[0].model_copy(update={"properties": props_no_snow})
+    cfg_snow_none = cfg_base.model_copy(update={"sites": [site_no_snow]})
+    with pytest.raises(StructuredRuleError) as snow_none_exc:
+        cfg_snow_none.validate_snow_parameters()
+    assert any(
+        f.rule_id == "snow_block_present"
+        and f.path == "snow"
+        and f.code == "field.needed_by_scheme"
+        and f.site_index == 0
+        for f in snow_none_exc.value.findings
+    ), snow_none_exc.value.findings
+
+
+@pytest.mark.parametrize(("label", "null_val"), (("bare", None), ("wrapped", {"value": None})))
+def test_r3_null_physics_alias_staged_parity(
+    tmp_path: Path, label: str, null_val: object
+) -> None:
+    """Explicit-null physics alias (snow: null) alongside snow_usee never merges in staged route."""
+    doc = _sample_dict()
+    doc["model"]["physics"]["snow"] = null_val
+    doc["model"]["physics"]["snow_usee"] = "disabled"
+    run_dir = tmp_path / f"null_alias_{label}"
+    run_dir.mkdir()
+    cfg_path = run_dir / "cfg.yml"
+    cfg_path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+
+    eng = validate_config(
+        cfg_path,
+        mode="public",
+        forcing="off",
+        science_fixes="suggest",
+        continue_on_error=True,
+    )
+    staged = run_pipeline(
+        str(cfg_path),
+        mode="public",
+        forcing="off",
+        science_fixes="suggest",
+        continue_on_error=True,
+    )
+    staged_report = ValidationReport(phases=staged.phases)
+    assert staged_report.findings == eng.findings, label
+    assert staged_report.verdict == eng.verdict, label
+    assert not any(
+        i.suggested_value and "Rename 'snow_usee'" in str(i.suggested_value)
+        for i in staged_report.issues
+    ), staged_report.issues

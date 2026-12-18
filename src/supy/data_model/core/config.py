@@ -2239,6 +2239,7 @@ class SUEWSConfig(DataModelBase):
         for i, site in enumerate(self.sites):
             name = getattr(site, "name", f"Site {i}")
             snow = getattr(site.properties, "snow", None)
+            target_path = "snow.snow_profile_24hr" if snow is not None else "snow"
             for msg in snow_kernels.check_snow_block(
                 name,
                 present=snow is not None,
@@ -2248,13 +2249,9 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="snow_block_present",
-                        code=absent_field_code("snow"),
+                        code=absent_field_code(target_path),
                         message=msg,
-                        path=(
-                            "snow.snow_profile_24hr"
-                            if "snow.snow_profile_24hr is missing" in msg
-                            else "snow"
-                        ),
+                        path=target_path,
                         site_index=i,
                     )
                 )
@@ -7851,6 +7848,9 @@ class SUEWSConfig(DataModelBase):
             props = site.properties
             for name, profile, days in self._hourly_profiles(props):
                 if name.startswith("snow."):
+                    # snow_block_present owns absent snow profiles (matches emissions_rules).
+                    if profile is None:
+                        continue
                     active = snow_active and site_non_water_active(props.land_cover)
                 elif name.startswith("irrigation."):
                     active = is_modelled_irrigation_active(water_use, props.irrigation)

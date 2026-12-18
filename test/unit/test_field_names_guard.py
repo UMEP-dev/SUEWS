@@ -472,6 +472,9 @@ def _bridge_exceptions():
     exceptions["mcp/src/suews_mcp/tools/schema_search.py", "maxconductance"] = (
         "Free-text schema search token, not a field or bridge-column lookup."
     )
+    exceptions["docs/generate_rulebook_rst.py", "rcmethod"] = (
+        "Stable rule identifier for the capacitance rule."
+    )
     expected_counts = Counter(dict.fromkeys(exceptions, 1))
     helper_keywords = {
         "rslmethod": 1,

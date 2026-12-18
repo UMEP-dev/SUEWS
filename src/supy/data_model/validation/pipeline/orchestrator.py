@@ -1260,7 +1260,11 @@ def _run_pipeline_staged(
                 *(rec.to_dict() for rec in rt_records),
             ]
     if pipeline == "ABC" and reports:
-        missing_rt = missing_run_ready_records(reports, forcing=forcing)
+        missing_rt = missing_run_ready_records(
+            reports,
+            forcing=forcing,
+            checkpoint_requested=checkpoint is not None,
+        )
         if missing_rt:
             existing_tail = reports[-1].extra.get("rule_evaluations", [])
             reports[-1].extra["rule_evaluations"] = [

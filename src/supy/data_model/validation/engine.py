@@ -2675,7 +2675,11 @@ class ValidationEngine:
         if load_error is not None:
             if _early_stop_out is not None:
                 _early_stop_out.append(True)
-            missing_rt = missing_run_ready_records([load_error], forcing=forcing_norm)
+            missing_rt = missing_run_ready_records(
+                [load_error],
+                forcing=forcing_norm,
+                checkpoint_requested=checkpoint is not None,
+            )
             if missing_rt:
                 existing_evals = load_error.extra.get("rule_evaluations", [])
                 load_error = replace(
@@ -2749,7 +2753,11 @@ class ValidationEngine:
                 extra={"rule_evaluations": [policy_record.to_dict()]},
             )
             early_phase.extra["rule_evaluations"].extend(
-                missing_run_ready_records([early_phase], forcing=forcing_norm)
+                missing_run_ready_records(
+                    [early_phase],
+                    forcing=forcing_norm,
+                    checkpoint_requested=checkpoint is not None,
+                )
             )
             populate_blocked_rules([early_phase])
             return (
@@ -2909,7 +2917,11 @@ class ValidationEngine:
                     *(rec.to_dict() for rec in rt_records),
                 ]
         if phases:
-            missing_rt = missing_run_ready_records(phases, forcing=forcing_norm)
+            missing_rt = missing_run_ready_records(
+                phases,
+                forcing=forcing_norm,
+                checkpoint_requested=checkpoint is not None,
+            )
             if missing_rt:
                 existing_evals = phases[-1].extra.get("rule_evaluations", [])
                 phases[-1].extra["rule_evaluations"] = [

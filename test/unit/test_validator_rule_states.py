@@ -811,6 +811,87 @@ def test_assess_simulation_readiness_deduplicates_inner_runtime_records(
                 "parse_failed",
             )
 
+    # A valid checkpoint paired with a non-mapping YAML root must not report
+    # restart_readiness as clean completed (config compatibility was unverified).
+    valid_ckpt = tmp_path / "valid_ckpt.json"
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            "supy.data_model.validation.readiness._check_checkpoint_compatibility",
+            lambda *a, **kw: (
+                [],
+                RuleEvaluationRecord(rule_id="restart_readiness", status="completed"),
+            ),
+        )
+        for name in ("empty_root.yml", "list_root.yml"):
+            bad_root = tmp_path / name
+            mem_rep = validate_config(
+                bad_root, mode="public", forcing="off", checkpoint=valid_ckpt
+            )
+            staged_res = run_pipeline(
+                str(bad_root), mode="public", forcing="off", checkpoint=valid_ckpt
+            )
+            for rr in (_unique_run_ready(mem_rep), _unique_run_ready(staged_res.phases)):
+                assert (
+                    rr["restart_readiness"]["status"],
+                    rr["restart_readiness"]["reason"],
+                ) == ("blocked", "parse_failed")
+
+    # Explicitly requested checkpoint with forcing="off" reports restart_readiness
+    # as blocked/upstream_failed on unsupported schema and early policy refusals,
+    # while keeping parse_failed on YAML syntax errors.
+    bad_schema_cfg = _sample_dict()
+    bad_schema_cfg["schema_version"] = "9999.9"
+    bad_schema_path = tmp_path / "bad_schema_ckpt.yml"
+    bad_schema_path.write_text(
+        yaml.safe_dump(bad_schema_cfg, sort_keys=False), encoding="utf-8"
+    )
+    exp_cfg = _sample_dict()
+    exp_cfg["model"]["physics"]["stebbs"]["enabled"] = True
+    exp_path = tmp_path / "exp_ckpt.yml"
+    exp_path.write_text(yaml.safe_dump(exp_cfg, sort_keys=False), encoding="utf-8")
+    for cfg_file in (bad_schema_path, exp_path):
+        rr_refusal = _unique_run_ready(
+            validate_config(
+                cfg_file,
+                mode="public",
+                forcing="off",
+                continue_on_error=False,
+                checkpoint=missing_ckpt,
+            )
+        )
+        assert (
+            rr_refusal["restart_readiness"]["status"],
+            rr_refusal["restart_readiness"]["reason"],
+        ) == ("blocked", "upstream_failed")
+        for rid in ("forcing_data", "run_period", "backend_readiness"):
+            assert (rr_refusal[rid]["status"], rr_refusal[rid]["reason"]) == (
+                "not_applicable",
+                "disabled",
+            )
+    rr_staged_schema = _unique_run_ready(
+        run_pipeline(
+            str(bad_schema_path),
+            mode="public",
+            forcing="off",
+            checkpoint=missing_ckpt,
+        ).phases
+    )
+    assert (
+        rr_staged_schema["restart_readiness"]["status"],
+        rr_staged_schema["restart_readiness"]["reason"],
+    ) == ("blocked", "upstream_failed")
+    bad_syntax_path = tmp_path / "bad_syntax_ckpt.yml"
+    bad_syntax_path.write_text("model: [unterminated\n", encoding="utf-8")
+    rr_syntax = _unique_run_ready(
+        validate_config(
+            bad_syntax_path, mode="public", forcing="off", checkpoint=missing_ckpt
+        )
+    )
+    assert (
+        rr_syntax["restart_readiness"]["status"],
+        rr_syntax["restart_readiness"]["reason"],
+    ) == ("blocked", "parse_failed")
+
     # Live model that fails admission reports blocked/upstream_failed (not
     # not_applicable/disabled from the inner forcing="off" pass), while a bare
     # mapping retains its config-only disabled contract.

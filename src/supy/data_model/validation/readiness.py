@@ -718,6 +718,7 @@ def missing_run_ready_records(
     phases: Sequence[PhaseReport],
     *,
     forcing: str,
+    checkpoint_requested: bool = False,
 ) -> list[dict[str, Any]]:
     """Return serialised records for any ``RUN_READY_RULE_IDS`` absent from *phases*.
 
@@ -746,10 +747,24 @@ def missing_run_ready_records(
     else:
         status = "blocked"
         reason = "upstream_failed"
-    return [
-        RuleEvaluationRecord(rule_id=rid, status=status, reason=reason).to_dict()
-        for rid in missing
-    ]
+    records: list[dict[str, Any]] = []
+    for rid in missing:
+        rec_status = status
+        rec_reason = reason
+        if (
+            checkpoint_requested
+            and rid == "restart_readiness"
+            and status == "not_applicable"
+            and reason == "disabled"
+        ):
+            rec_status = "blocked"
+            rec_reason = "upstream_failed"
+        records.append(
+            RuleEvaluationRecord(
+                rule_id=rid, status=rec_status, reason=rec_reason
+            ).to_dict()
+        )
+    return records
 
 
 def _plain_error_code(exc: BaseException) -> str:
@@ -1075,6 +1090,16 @@ def evaluate_runtime_readiness_for_config(
                 duplicate_gridiv_reported=duplicate_gridiv_reported,
             )
             issues.extend(ckpt_issues)
+            if (
+                not ckpt_issues
+                and restart_record.status == "completed"
+                and gate_reason == "parse_failed"
+            ):
+                restart_record = RuleEvaluationRecord(
+                    rule_id="restart_readiness",
+                    status="blocked",
+                    reason="parse_failed",
+                )
         return issues, [
             RuleEvaluationRecord(
                 rule_id="run_period", status=gate_status, reason=gate_reason

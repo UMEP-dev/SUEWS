@@ -10,11 +10,6 @@ an updated YAML file plus a validation report. It is a validator first: structur
 updates are applied where they are mechanical, while scientific initialisation
 changes are only applied when explicitly requested.
 
-.. toctree::
-   :maxdepth: 1
-
-   rulebook
-
 What the Validator Does
 -----------------------
 

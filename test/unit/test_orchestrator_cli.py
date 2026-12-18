@@ -382,6 +382,7 @@ def test_module_abc_repeat_run_updates_canonical_outputs(
         assert "Validation stopped at:" not in report
         if run and changed_input:
             assert "sfr" in report
+            assert "Suggested fix: 0.430000" in report
             assert any(
                 i["code"] == "land_cover.fraction_drift"
                 and i.get("suggested_value") == "0.430000"

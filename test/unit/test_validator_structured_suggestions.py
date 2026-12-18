@@ -718,3 +718,160 @@ def test_omitted_vs_null_soilstore_quoted_sfr_and_lex_sorted_profile() -> None:
     wd_f = science_checks._adjustment_to_suggestion(wd_adj).to_issue().to_finding_dict()
     assert "slots 1-144 (144 entries)" in wd_f["message"]
     assert wd_f["changes"][0]["affected_paths"] == lex_keys
+
+
+@pytest.mark.parametrize("science_fixes", ["suggest", "apply"])
+def test_omitted_vs_explicit_null_across_planners_public_api(
+    science_fixes: str,
+) -> None:
+    """Public validate_config distinguishes omitted keys from explicit null in suggest and apply."""
+    cfg_omitted = _load_sample()
+    cfg_omitted["sites"][0]["initial_states"]["grass"].pop("alb_id", None)
+    cfg_omitted["sites"][0]["initial_states"]["dectr"].pop("lai_id", None)
+    cfg_omitted["model"]["physics"]["stebbs"]["enabled"] = True
+    cfg_omitted["model"]["physics"]["stebbs"]["capacitance"] = 0
+    cfg_omitted["sites"][0]["properties"]["building_archetype"].pop(
+        "fraction_heat_capacity_roof_external", None
+    )
+
+    cfg_null = deepcopy(cfg_omitted)
+    cfg_null["sites"][0]["initial_states"]["grass"]["alb_id"] = {"value": None}
+    cfg_null["sites"][0]["initial_states"]["dectr"]["lai_id"] = {"value": None}
+    cfg_null["sites"][0]["properties"]["building_archetype"][
+        "fraction_heat_capacity_roof_external"
+    ] = {"value": None}
+
+    rep_omitted = {
+        f["yaml_path"]: f
+        for f in validate_config(
+            cfg_omitted, mode="dev", science_fixes=science_fixes
+        ).findings
+        if f.get("action_kind") == "tool_apply"
+    }
+    rep_null = {
+        f["yaml_path"]: f
+        for f in validate_config(
+            cfg_null, mode="dev", science_fixes=science_fixes
+        ).findings
+        if f.get("action_kind") == "tool_apply"
+    }
+
+    for target_path in (
+        "sites[0].initial_states.grass.alb_id",
+        "sites[0].initial_states.dectr.lai_id",
+        "sites[0].properties.building_archetype.fraction_heat_capacity_roof_external",
+    ):
+        om = rep_omitted[target_path]
+        nu = rep_null[target_path]
+        assert "current_value" not in om
+        assert "current_value" not in om["changes"][0]
+        assert "omitted" in om["message"]
+        assert nu["current_value"] is None
+        assert nu["changes"][0]["current_value"] is None
+
+
+def test_omitted_vs_null_dls_timezone_and_defaulted_sfr() -> None:
+    """Omitted DLS/timezone and defaulted sfr omit current_value while explicit null keeps null."""
+    cfg_om = _load_sample()
+    cfg_om["sites"][0]["properties"]["anthropogenic_emissions"].pop("enddls", None)
+    cfg_om["sites"][0]["properties"].pop("timezone", None)
+    plan_om = plan_seasonal_patches(cfg_om, "2023-07-01", 2023)
+    by_om = {
+        a.parameter: science_checks._adjustment_to_suggestion(a)
+        .to_issue()
+        .to_finding_dict()
+        for a in science_checks._to_scientific_adjustments(plan_om.adjustments)
+    }
+    for param in ("anthropogenic_emissions.enddls", "timezone"):
+        assert "current_value" not in by_om[param]
+        assert "current_value" not in by_om[param]["changes"][0]
+
+    cfg_nu = _load_sample()
+    cfg_nu["sites"][0]["properties"]["anthropogenic_emissions"]["enddls"] = {"value": None}
+    cfg_nu["sites"][0]["properties"]["timezone"] = {"value": None}
+    plan_nu = plan_seasonal_patches(cfg_nu, "2023-07-01", 2023)
+    by_nu = {
+        a.parameter: science_checks._adjustment_to_suggestion(a)
+        .to_issue()
+        .to_finding_dict()
+        for a in science_checks._to_scientific_adjustments(plan_nu.adjustments)
+    }
+    for param in ("anthropogenic_emissions.enddls", "timezone"):
+        assert by_nu[param]["current_value"] is None
+        assert by_nu[param]["changes"][0]["current_value"] is None
+
+    # Defaulted land-cover surface (water omitted with 0.0 default) vs explicit surface.
+    cfg_def = _load_sample()
+    cfg_def["sites"][0]["properties"]["land_cover"].pop("paved", None)
+    cfg_def["sites"][0]["properties"]["land_cover"]["bldgs"]["sfr"] = {"value": 0.41}
+    cfg_def["sites"][0]["properties"]["land_cover"]["evetr"]["sfr"] = {"value": 0.0}
+    cfg_def["sites"][0]["properties"]["land_cover"]["dectr"]["sfr"] = {"value": 0.0}
+    cfg_def["sites"][0]["properties"]["land_cover"]["grass"]["sfr"] = {"value": 0.0}
+    cfg_def["sites"][0]["properties"]["land_cover"]["bsoil"]["sfr"] = {"value": 0.0}
+    cfg_def["sites"][0]["properties"]["land_cover"]["water"]["sfr"] = {"value": 0.15995}
+    sfr_def_plan = plan_land_cover_fraction_patches(cfg_def)
+    if sfr_def_plan.adjustments and sfr_def_plan.adjustments[0].parameter == "paved.sfr":
+        sfr_def_f = (
+            science_checks._adjustment_to_suggestion(
+                science_checks._to_scientific_adjustments(sfr_def_plan.adjustments)[0]
+            )
+            .to_issue()
+            .to_finding_dict()
+        )
+        assert "current_value" not in sfr_def_f
+        assert "current_value" not in sfr_def_f["changes"][0]
+
+
+def test_quoted_numeric_inputs_and_small_disabled_block_per_leaf_units() -> None:
+    """Quoted numeric scalars report numeric types and small disabled blocks resolve per-leaf units."""
+    cfg = _load_sample()
+    cfg["sites"][0]["initial_states"]["dectr"]["lai_id"] = {"value": "1.0"}
+    cfg["sites"][0]["properties"]["timezone"] = {"value": "2"}
+    cfg["sites"][0]["initial_states"]["paved"]["tsfc"] = {"value": "2.0"}
+    seasonal_plan = plan_seasonal_patches(cfg, "2023-07-01", 2023)
+    by_param = {
+        a.parameter: (
+            a.patches[0].old_value,
+            science_checks._adjustment_to_suggestion(a).to_issue().to_finding_dict(),
+        )
+        for a in science_checks._to_scientific_adjustments(seasonal_plan.adjustments)
+    }
+    raw_lai, lai_f = by_param["dectr.lai_id"]
+    assert raw_lai == "1.0"
+    assert isinstance(lai_f["current_value"], float)
+    assert isinstance(lai_f["changes"][0]["current_value"], float)
+
+    raw_tz, tz_f = by_param["timezone"]
+    assert raw_tz == "2"
+    assert isinstance(tz_f["current_value"], (int, float))
+    assert isinstance(tz_f["changes"][0]["current_value"], (int, float))
+
+    rep = validate_config(cfg, mode="public", science_fixes="suggest")
+    paved_t = next(
+        f
+        for f in rep.findings
+        if f["rule_id"] == "initial_state_temperatures"
+        and f["yaml_path"] == "sites[0].initial_states.paved"
+    )
+    tsfc_ch = next(c for c in paved_t["changes"] if c["path"].endswith(".paved.tsfc"))
+    assert isinstance(tsfc_ch["current_value"], float)
+    assert tsfc_ch["current_value"] == pytest.approx(2.0)
+
+    # Small disabled building_archetype block (<= 25 leaves) resolves per-leaf units.
+    cfg_small = _load_sample()
+    cfg_small["sites"][0]["properties"]["building_archetype"] = {
+        "setpoint_temperature_heating_air": {"value": 20.0},
+        "profile_setpoint_temperature_heating_air": {"working_day": {"1": 21.0}},
+        "emissivity_wall_external": {"value": 0.9},
+    }
+    null_plan = plan_model_dependent_nullification_patches(cfg_small)
+    arch_adj = next(
+        a
+        for a in science_checks._to_scientific_adjustments(null_plan.adjustments)
+        if a.parameter == "building_archetype"
+    )
+    arch_f = science_checks._adjustment_to_suggestion(arch_adj).to_issue().to_finding_dict()
+    by_leaf = {ch["path"].split(".")[-1]: ch for ch in arch_f["changes"]}
+    assert by_leaf["setpoint_temperature_heating_air"]["unit"] == "C"
+    assert by_leaf["1"]["unit"] == "C"
+    assert "unit" not in by_leaf["emissivity_wall_external"]

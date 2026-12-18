@@ -289,6 +289,57 @@ class ScientificAdjustment:
 
 
 _BULK_CHANGE_LEAF_THRESHOLD = 25
+_KNOWN_LEAF_UNITS: dict[str, str] = {
+    "temperature": "C",
+    "tsfc": "C",
+    "tin": "C",
+    "temperature_air_outdoor_initial": "C",
+    "temperature_air_indoor_initial": "C",
+    "temperature_air_month_mean_diffmax": "C",
+    "temperature_air_annual_mean": "C",
+    "setpoint_temperature_heating_air": "C",
+    "setpoint_temperature_cooling_air": "C",
+    "lai_id": "m2 m-2",
+    "soilstore": "mm",
+    "soilstore_id": "mm",
+    "startdls": "DOY",
+    "enddls": "DOY",
+    "timezone": "h",
+}
+_KNOWN_PROFILE_UNITS: dict[str, str] = {
+    "profile_setpoint_temperature_heating_air": "C",
+    "profile_setpoint_temperature_cooling_air": "C",
+}
+
+
+def _leaf_unit(path: str) -> str | None:
+    """Return the canonical ASCII unit for a known leaf path, or ``None``."""
+    parts = path.split(".")
+    if not parts:
+        return None
+    leaf = parts[-1].split("[", 1)[0]
+    if leaf in _KNOWN_LEAF_UNITS:
+        return _KNOWN_LEAF_UNITS[leaf]
+    for seg in parts:
+        head = seg.split("[", 1)[0]
+        if head in _KNOWN_PROFILE_UNITS:
+            return _KNOWN_PROFILE_UNITS[head]
+    return None
+
+
+def _coerce_numeric_metadata(value: Any) -> Any:
+    """Coerce quoted numeric strings for change metadata without altering patch payloads."""
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return value
+        try:
+            return float(text)
+        except ValueError:
+            return value
+    if isinstance(value, (list, tuple)):
+        return [_coerce_numeric_metadata(item) for item in value]
+    return value
 
 
 def _json_safe_value(value: Any) -> Any:
@@ -389,19 +440,21 @@ def _patch_to_change_entries(
         if leaf_map is not None and 0 < len(leaf_map) <= _BULK_CHANGE_LEAF_THRESHOLD:
             expanded: list[dict[str, Any]] = []
             for rel_path, orig_val in leaf_map.items():
+                leaf_path = _join_relative_path(patch.path, str(rel_path))
+                leaf_unit = unit if unit is not None else _leaf_unit(leaf_path)
                 proposed = (
                     [None] * len(orig_val)
                     if isinstance(orig_val, (list, tuple))
                     else None
                 )
                 leaf_entry: dict[str, Any] = {
-                    "path": _join_relative_path(patch.path, str(rel_path)),
+                    "path": leaf_path,
                     "action": "set",
                     "current_value": _json_safe_value(orig_val),
                     "proposed_value": proposed,
                 }
-                if unit is not None:
-                    leaf_entry["unit"] = unit
+                if leaf_unit is not None:
+                    leaf_entry["unit"] = leaf_unit
                 expanded.append(leaf_entry)
             return expanded
         affected_paths = [str(k) for k in leaf_map] if leaf_map else []
@@ -422,6 +475,8 @@ def _patch_to_change_entries(
     }
     if not (omit_current and patch.had_original is False):
         cur_val = patch.old_value if typed_current is _UNSET else typed_current
+        if typed_current is _UNSET and unit is not None:
+            cur_val = _coerce_numeric_metadata(cur_val)
         item["current_value"] = _json_safe_value(cur_val)
     item["proposed_value"] = (
         None if patch.action == "delete" else _json_safe_value(patch.new_value)
@@ -2681,6 +2736,15 @@ def create_science_report(
             if adjustment.has_current_value is False and adjustment.new_value is None:
                 applied_lines.append(
                     f"-- {adjustment.parameter}{site_ref}: {adjustment.reason}"
+                )
+            elif (
+                adjustment.has_current_value is False
+                and len(adjustment.patches) == 1
+                and adjustment.patches[0].had_original is False
+            ):
+                new_tok = _format_value_token(adjustment.new_value, adjustment.unit)
+                applied_lines.append(
+                    f"-- {adjustment.parameter}{site_ref}: omitted -> {new_tok} ({adjustment.reason})"
                 )
             elif adjustment.has_current_value is False:
                 new_tok = _format_value_token(adjustment.new_value, adjustment.unit)

@@ -221,6 +221,21 @@ def _display_season(season: str) -> str:
     return "autumn" if season == "fall" else season
 
 
+def _coerce_numeric_metadata(value: Any) -> Any:
+    """Coerce quoted numeric strings for typed metadata without mutating patch payloads."""
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return value
+        try:
+            return float(text)
+        except ValueError:
+            return value
+    if isinstance(value, (list, tuple)):
+        return [_coerce_numeric_metadata(item) for item in value]
+    return value
+
+
 def science_write_signature(patch: ConfigPatch) -> tuple:
     """Canonical target and forward write, independent of the display text."""
     style, ref, has_ref = (
@@ -1078,7 +1093,7 @@ def _plan_stebbs_temperature_patches(
                     parameter=f"stebbs.{key}",
                     site_index=site_idx,
                     site_gridid=gid,
-                    old_value=old_val,
+                    old_value=_coerce_numeric_metadata(old_val),
                     new_value=avg_temp,
                     unit="C",
                     has_current_value=True,
@@ -1109,7 +1124,7 @@ def _plan_stebbs_temperature_patches(
                     parameter=f"stebbs.{key}",
                     site_index=site_idx,
                     site_gridid=gid,
-                    old_value=old_val,
+                    old_value=_coerce_numeric_metadata(old_val),
                     new_value=diffmax_val,
                     unit="C",
                     has_current_value=True,
@@ -1139,7 +1154,7 @@ def _plan_stebbs_temperature_patches(
                     parameter="stebbs.temperature_air_annual_mean",
                     site_index=site_idx,
                     site_gridid=gid,
-                    old_value=old_annual_val,
+                    old_value=_coerce_numeric_metadata(old_annual_val),
                     new_value=annual_temp,
                     unit="C",
                     has_current_value=True,
@@ -1419,7 +1434,7 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                 site_gridid=gid,
                 old_value=old_value,
                 new_value=new_value,
-                has_current_value=True,
+                has_current_value=original.raw is not None,
                 reason=(
                     f"Auto-corrected {max_surface}.sfr to have sum from "
                     f"{sum_check.total:.6f} to 1.0 (small floating point error)"
@@ -1773,12 +1788,14 @@ def _plan_site_seasonal_lai_patches(
         lai_val = laimax
 
     dectr_state = read_section(initial_states, "dectr").or_default()
-    if (
-        dectr_state is None
-        or read_field(dectr_state, "lai_id", Kind.FLOAT).state == "malformed"
-    ):
+    if dectr_state is None:
         return
+    lai_field = read_field(dectr_state, "lai_id", Kind.FLOAT)
+    if lai_field.state == "malformed":
+        return
+    had_original = "lai_id" in dectr_state
     current_lai = read_scalar(dectr_state, "lai_id")
+    typed_lai = lai_field.or_none()
     if current_lai != lai_val:
         plan.patches.append(
             ConfigPatch(
@@ -1786,6 +1803,7 @@ def _plan_site_seasonal_lai_patches(
                 action="set",
                 new_value=lai_val,
                 old_value=current_lai,
+                had_original=had_original,
             )
         )
         season_label = _display_season(season)
@@ -1794,10 +1812,10 @@ def _plan_site_seasonal_lai_patches(
                 parameter="dectr.lai_id",
                 site_index=site_idx,
                 site_gridid=gid,
-                old_value=current_lai,
+                old_value=typed_lai,
                 new_value=lai_val,
                 unit="m2 m-2",
-                has_current_value=True,
+                has_current_value=had_original,
                 reason=(
                     f"Set seasonal LAI for {season_label} "
                     f"(laimin={laimin}, laimax={laimax})"
@@ -1852,12 +1870,14 @@ def _plan_site_seasonal_albedo_patches(
             target = 0.5 * (alb_min + alb_max)
         if alb_id_val is not None and math.isclose(alb_id_val, target):
             continue
+        had_original = "alb_id" in surf_state
         plan.patches.append(
             ConfigPatch(
                 path=f"sites[{site_idx}].initial_states.{surf_key}.alb_id",
                 action="set",
                 new_value=target,
                 old_value=alb_id_val,
+                had_original=had_original,
             )
         )
         season_label = _display_season(season)
@@ -1868,7 +1888,7 @@ def _plan_site_seasonal_albedo_patches(
                 site_gridid=gid,
                 old_value=alb_id_val,
                 new_value=target,
-                has_current_value=True,
+                has_current_value=had_original,
                 reason=(
                     f"Set seasonal albedo for {season_label} on {label} "
                     "based on (alb_min, alb_max)"
@@ -1930,12 +1950,14 @@ def _plan_site_dls_and_tz_patches(
 
         for key, current_val, new_val, label in dls_pairs:
             if current_val != new_val:
+                had_original = key in anthro_emissions
                 plan.patches.append(
                     ConfigPatch(
                         path=f"sites[{site_idx}].properties.anthropogenic_emissions.{key}",
                         action="set",
                         new_value=new_val,
                         old_value=current_val,
+                        had_original=had_original,
                     )
                 )
                 plan.record(
@@ -1946,7 +1968,7 @@ def _plan_site_dls_and_tz_patches(
                         old_value=current_val,
                         new_value=new_val,
                         unit="DOY",
-                        has_current_value=True,
+                        has_current_value=had_original,
                         reason=(
                             f"Calculated DLS {label} for coordinates "
                             f"({lat:.2f}, {lng:.2f})"
@@ -1958,8 +1980,11 @@ def _plan_site_dls_and_tz_patches(
                     )
                 )
 
-    if tz_offset is not None and read_field(props, "timezone").state != "malformed":
+    tz_field = read_field(props, "timezone")
+    if tz_offset is not None and tz_field.state != "malformed":
+        had_original = "timezone" in props
         current_timezone = read_scalar(props, "timezone")
+        typed_timezone = tz_field.or_none()
         if current_timezone != tz_offset:
             plan.patches.append(
                 ConfigPatch(
@@ -1967,6 +1992,7 @@ def _plan_site_dls_and_tz_patches(
                     action="set",
                     new_value=tz_offset,
                     old_value=current_timezone,
+                    had_original=had_original,
                 )
             )
             plan.record(
@@ -1974,10 +2000,10 @@ def _plan_site_dls_and_tz_patches(
                     parameter="timezone",
                     site_index=site_idx,
                     site_gridid=gid,
-                    old_value=current_timezone,
+                    old_value=typed_timezone,
                     new_value=tz_offset,
                     unit="h",
-                    has_current_value=True,
+                    has_current_value=had_original,
                     reason=(
                         f"Calculated timezone offset for coordinates "
                         f"({lat:.2f}, {lng:.2f})"
@@ -2096,9 +2122,12 @@ def plan_rcmethod_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                 "fraction_heat_capacity_roof_external",
                 "fraction_heat_capacity_wall_external",
             ):
-                if read_field(building_archetype, key).state == "malformed":
+                frac_field = read_field(building_archetype, key)
+                if frac_field.state == "malformed":
                     continue
+                had_original = key in building_archetype
                 old_frac = read_scalar(building_archetype, key)
+                typed_frac = frac_field.or_none()
                 if old_frac != 0.5:
                     plan.patches.append(
                         ConfigPatch(
@@ -2106,6 +2135,7 @@ def plan_rcmethod_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                             action="set",
                             new_value=0.5,
                             old_value=old_frac,
+                            had_original=had_original,
                         )
                     )
                     plan.record(
@@ -2113,9 +2143,9 @@ def plan_rcmethod_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                             parameter=f"building_archetype.{key}",
                             site_index=site_idx,
                             site_gridid=gid,
-                            old_value=old_frac,
+                            old_value=typed_frac,
                             new_value=0.5,
-                            has_current_value=True,
+                            has_current_value=had_original,
                             reason=f"capacitance == 0, set {key} to 0.5",
                             physics=True,
                             rule_id="rcmethod_capacity_fix",

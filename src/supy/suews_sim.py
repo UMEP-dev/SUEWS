@@ -2737,7 +2737,7 @@ class SUEWSSimulation:
 
         See Also
         --------
-        :ref:`df_state_var` : Complete state data structure and variable descriptions
+        :ref:`df_state_init` : Initial state DataFrame structure and references
         checkpoint : Typed checkpoint after simulation
         from_checkpoint : Create simulation from checkpoint
 
@@ -2763,7 +2763,7 @@ class SUEWSSimulation:
 
         See Also
         --------
-        :ref:`df_state_var` : Complete state data structure and variable descriptions
+        :ref:`df_state_final` : Legacy final state DataFrame structure and references
         state_init : Initial state before simulation
         reset : Clear results and reset to initial state
         checkpoint : Typed restart artifact

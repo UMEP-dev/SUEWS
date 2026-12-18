@@ -2207,7 +2207,6 @@ CONTAINS
                   alb(ConifSurf) = albEveTr_id
                   alb(GrassSurf) = albGrass_id
 
-                  IF (Diagnose == 1) WRITE (*, *) 'Calling NARP...'
                   ! IF (Diagqn == 1) WRITE (*, *) 'NetRadiationMethodX:', NetRadiationMethod_use
                   ! IF (Diagqn == 1) WRITE (*, *) 'AlbedoChoice:', AlbedoChoice
 
@@ -2243,6 +2242,9 @@ CONTAINS
                   ! TODO: TS 14 Feb 2022, ESTM development:
                   ! here we use uniform `tsurf_0` for all land covers, which should be distinguished in future developments
                   IF (use_narp) THEN
+
+                     IF (Diagnose == 1) WRITE (*, *) 'Calling NARP...'
+                     
                      CALL NARP( &
                         nsurf, sfr_surf, tsfc_surf, SnowFrac, alb, emis, IceFrac, & !
                         NARP_EMIS_SNOW, &

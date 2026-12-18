@@ -2260,6 +2260,9 @@ CONTAINS
                      qn_ind_snow = NAN
                      kup_ind_snow = NAN
                      Tsurf_ind_snow = NAN
+                     ! Set kclear to zero as done in NARP (Note currently used, but makes sure 
+                     ! that seeded value does not linger in case where NARP is subsuently skipped)
+                     kclear = 0
                   END IF
                   
                   IF (use_spartacus) THEN

@@ -321,7 +321,7 @@ All rules in this section are :bdg-danger:`Required; Errors from this rule block
    * - Rule
      - What it checks
    * - :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`
-     - Check hourly coverage, slot values and day/night bounds for all four owners.
+     - Check hourly coverage, slot values and day/night bounds for the four owners.
    * - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`
      - Check for explicit nulls that an active scheme reads.
    * - :ref:`Irrigation season window <validation-rule-irrigation>`
@@ -342,11 +342,21 @@ Complete hourly profiles
 
 *Applies when:* An hourly profile is active or a supplied inactive profile is malformed.
 
-Check hourly coverage, slot values and day/night bounds for all four owners.
+Check hourly coverage, slot values and day/night bounds for the four owners.
+
+Omitted profile blocks and empty mappings (``{}``) default to complete
+profiles. For anthropogenic emissions and irrigation, an active 24-hour
+profile block set explicitly to null reports its read-condition absent-field
+code (``field.needed_by_scheme``) rather than ``profile.incomplete``; a
+non-mapping profile value, missing day mapping, or incomplete or malformed
+profile stays ``profile.incomplete`` (or ``profile.bad_keys``). For
+``snow.snow_profile_24hr``, ``snow_block_present`` owns absent or
+non-mapping profile diagnostics and this rule validates only supplied
+mapping profiles.
 
 .. container:: rulebook-refs
 
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`profile.bad_keys`, :term:`profile.incomplete`, :term:`value.not_finite`
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.needed_by_scheme`, :term:`profile.bad_keys`, :term:`profile.incomplete`, :term:`value.not_finite`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`, :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>`, :input:option:`sites[*].properties.snow <siteproperties.snow>`
 

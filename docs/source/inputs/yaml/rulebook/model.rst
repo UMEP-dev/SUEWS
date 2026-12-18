@@ -39,9 +39,15 @@ Configuration completeness
 Compares the configuration with the ``SUEWSConfig`` schema, skipping parameters
 of inactive schemes. Missing physics options are blocking errors; other missing
 fields without a default, and keys that are not in the schema, are warnings.
-Outdated parameter names are not renamed: they are keys not in the schema, and
-the model check refuses them as the loader does. Observed soil moisture set the
-legacy way is a blocking error until the configuration is converted.
+When an unknown key is a unique, high-confidence typo of a strictly absent
+sibling key (excluding explicit nulls, known legacy renames, moved paths, and
+unknown keys strictly closer to an already-present valid sibling), it is
+consolidated with that missing finding into a single ``field.unknown`` finding
+with a rename suggestion, promoting severity to a blocking error when the
+absorbed missing finding is an error. Outdated parameter names are not renamed:
+they are keys not in the schema, and the model check refuses them as the loader
+does. Observed soil moisture set the legacy way is a blocking error until the
+configuration is converted.
 
 .. container:: rulebook-refs
 
@@ -62,12 +68,19 @@ Field types and value limits
 
 Builds a ``SUEWSConfig`` from the configuration and reports each data-model
 validation error as a blocking error. An unknown key that is a renamed legacy
-field is reported with its new name. Input rejected while preparing the model,
-and failures of the final engine-contract check, are blocking errors too.
+field is reported with its new name; an unknown key that uniquely matches a
+strictly absent sibling typo (excluding explicit nulls, legacy renames, moved
+paths, and unknown keys strictly closer to an already-present valid sibling) is
+merged with the missing-field finding into one ``field.unknown`` error carrying
+a rename suggestion, omitting the schema-version drift note (which stays
+attached to unmatched unknown keys). ``vertical_layers.nlayer`` values above 15
+are reported as ``vertical_layers.too_many``. Input rejected while preparing
+the model, and failures of the final engine-contract check, are blocking errors
+too.
 
 .. container:: rulebook-refs
 
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`config.unavailable`, :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`field.unknown`, :term:`profile.bad_keys`, :term:`profile.incomplete`, :term:`scheme.unknown_name`, :term:`validator.internal_error`, :term:`value.invalid`, :term:`value.not_allowed`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`config.unavailable`, :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`field.unknown`, :term:`profile.bad_keys`, :term:`profile.incomplete`, :term:`scheme.unknown_name`, :term:`validator.internal_error`, :term:`value.invalid`, :term:`value.not_allowed`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`, :term:`vertical_layers.too_many`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model <suewsconfig.model>`, :input:option:`sites <suewsconfig.sites>`
 

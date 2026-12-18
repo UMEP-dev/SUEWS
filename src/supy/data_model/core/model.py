@@ -2658,7 +2658,7 @@ class ForcingControl(DataModelBase):
             "the validator then skips the forcing-file checks and warns "
             "that forcing must be supplied before ``run()``. Omitting the "
             "key is not the same as ``null`` and is still reported as an "
-            "error. For details, see :ref:`met_input`."
+            "error. For details, see :ref:`met_forcing`."
         ),
         json_schema_extra={"required_when": never()},
     )

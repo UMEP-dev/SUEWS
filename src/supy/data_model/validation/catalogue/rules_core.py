@@ -1235,7 +1235,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "profile.incomplete",
             "scheme.unknown_name",
             "validator.internal_error",
-            "validator.schema_drift_hint",
             "value.invalid",
             "value.not_allowed",
             "value.not_finite",

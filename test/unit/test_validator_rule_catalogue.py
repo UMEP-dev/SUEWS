@@ -2528,11 +2528,23 @@ def _assert_rule_reporting_contract(
     yaml_path: str | None = None,
 ) -> None:
     """Assert the shared reporting contract on a catalogue rule's report."""
+    from supy.data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        _SEVERITY_RANK,
+    )
+
     blocking = severity == "ERROR"
-    hits = [i for i in _rule_issues(report, rule_id) if _matches(i, severity, code)]
+    owned_hits = [i for i in _rule_issues(report, rule_id) if _matches(i, severity, code)]
+    absorbed_hits = [
+        i
+        for i in report.issues
+        if rule_id in i.also_reported_by
+        and i.code == code
+        and _SEVERITY_RANK.get(i.severity, 0) >= _SEVERITY_RANK.get(severity, 0)
+    ]
+    hits = owned_hits or absorbed_hits
     assert hits, (
         rule_id,
-        [(i.rule_id, i.severity, i.code, i.yaml_path) for i in report.issues],
+        [(i.rule_id, i.also_reported_by, i.severity, i.code, i.yaml_path) for i in report.issues],
     )
     if yaml_path is not None:
         assert yaml_path in {i.yaml_path for i in hits}
@@ -2576,14 +2588,20 @@ def _assert_rule_reporting_contract(
         )
     assert report.verdict == verdict, (rule_id, report.verdict, report.errors)
     if blocking:
-        assert any(e.rule_id == rule_id for e in report.errors)
+        assert any(
+            e.rule_id == rule_id or rule_id in e.also_reported_by
+            for e in report.errors
+        )
     if severity == "SUGGESTION":
         assert all(i.suggested_value is not None for i in hits)
         assert all(not i.applied_fix for i in hits)
 
     record = _evaluation(report, rule_id)
     assert record is not None and record["status"] == "completed", (rule_id, record)
-    assert record["issue_count"] >= len(hits) >= 1, (rule_id, record)
+    if owned_hits:
+        assert record["issue_count"] >= len(owned_hits) >= 1, (rule_id, record)
+    else:
+        assert record["issue_count"] == 0, (rule_id, record)
     assert record["blocks"] is blocking, (rule_id, record)
 
 
@@ -2619,7 +2637,9 @@ def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
         rule_id,
         [f for f in quiet_report.findings if f["severity"] == "PASS"],
     )
-    quiet_findings = _rule_issues(quiet_report, rule_id)
+    quiet_findings = [
+        i for i in quiet_report.issues if rule_id in (i.rule_id, *i.also_reported_by)
+    ]
     assert quiet_findings == [], (
         rule_id,
         [(i.severity, i.code, i.yaml_path, i.message) for i in quiet_findings],
@@ -2640,10 +2660,13 @@ def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
             (spec.not_applicable, *spec.extra_not_applicable)
         ):
             skip_report = skip_runner(tmp_path / f"skip_{idx}", monkeypatch)
-            assert _rule_issues(skip_report, rule_id) == [], (
+            skip_hits = [
+                i for i in skip_report.issues if rule_id in (i.rule_id, *i.also_reported_by)
+            ]
+            assert skip_hits == [], (
                 rule_id,
                 idx,
-                _rule_issues(skip_report, rule_id),
+                skip_hits,
             )
             skip_record = _evaluation(skip_report, rule_id)
             expected_status = (

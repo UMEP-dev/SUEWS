@@ -153,6 +153,11 @@ def _render_review_advised(issues: list[Issue]) -> list[str]:
         for issue in b_warnings:
             label = _issue_label(issue)
             lines.append(f"-- {label}{_site_suffix(issue)}: {issue.message}")
+            if (
+                "land_cover_fraction_fix" in issue.also_reported_by
+                and issue.suggested_value is not None
+            ):
+                lines.append(f"   Suggested fix: {issue.suggested_value}")
 
     if c_warnings:
         lines.append(

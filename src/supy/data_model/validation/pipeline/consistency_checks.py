@@ -723,6 +723,13 @@ def validate_phase_c(
             if isinstance(cause, StructuredRuleError):
                 for finding in cause.findings:
                     finding_path = finding.path or gridid_path
+                    if (
+                        finding.rule_id == "snow_block_present"
+                        and finding_path == "snow"
+                        and "snow.snow_profile_24hr is missing" in finding.message
+                    ):
+                        # PR 2 moves this path directly into core/config.py (gh#2876).
+                        finding_path = "snow.snow_profile_24hr"
                     if finding_path and _written_switch_paths:
                         finding_path = _written_switch_paths.get(
                             finding_path, finding_path
@@ -753,12 +760,21 @@ def validate_phase_c(
                 finding_path = cause.path or gridid_path
                 if finding_path and _written_switch_paths:
                     finding_path = _written_switch_paths.get(finding_path, finding_path)
+                invalid_code = cause.code
+                raw_input = err.get("input", _NO_INPUT)
+                if (
+                    invalid_code == "scheme.unknown_name"
+                    and raw_input is not _NO_INPUT
+                    and switch_value_code(raw_input, finding_path or "")
+                    == "value.not_finite"
+                ):
+                    invalid_code = "value.not_finite"
                 pydantic_err_count += 1
                 issues.append(
                     Issue(
                         phase="C",
                         severity=SEVERITY_ERROR,
-                        code=cause.code,
+                        code=invalid_code,
                         _envelope_error=envelope_error,
                         message=message,
                         yaml_path=finding_path,
@@ -839,18 +855,12 @@ def validate_phase_c(
             drift_hint = SUEWSConfig._drift_hint(
                 prepared, had_signature=had_signature, unknown_fields=True
             )
-            issues.append(
-                Issue(
-                    phase="C",
-                    severity=SEVERITY_INFO,
-                    code="validator.schema_drift_hint",
-                    message=drift_hint,
-                    yaml_path="schema_version",
-                    category="CONFIG_CONSISTENCY",
-                    verdict="notice",
-                    rule_id="pydantic_model",
-                )
-            )
+            if drift_hint:
+                for issue in issues:
+                    if issue.code == "field.unknown":
+                        issue._drift_hint = drift_hint
+                        if drift_hint not in issue.message:
+                            issue.message = f"{issue.message}\n{drift_hint}"
         return PhaseCResult(
             config=None,
             issues=issues,

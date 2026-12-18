@@ -1289,6 +1289,7 @@ def _run_pipeline_staged(
                 *missing_rt,
             ]
 
+    merge_phase_findings(reports)
     populate_blocked_rules(reports)
     failed = any(report.has_errors for report in reports)
 

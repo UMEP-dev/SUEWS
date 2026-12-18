@@ -214,6 +214,7 @@ class Issue:
     verdict: Optional[str] = None
     rule_id: Optional[str] = None
     blocked_rules: tuple[str, ...] = ()
+    also_reported_by: tuple[str, ...] = field(default=(), kw_only=True)
     #: The ``ErrorCode`` name the CLI envelope reports when this finding is an
     #: error, for a model-check finding whose envelope code depends on how the
     #: model check refused the input rather than on the problem (``None``: the
@@ -235,6 +236,9 @@ class Issue:
     #: Canonical/written switch paths whose ``invalid_field_value`` error was
     #: suppressed by this blocking finding (e.g. ``irrigation_weekday_flags``).
     _covered_switches: tuple[str, ...] = field(default=(), repr=False, compare=False)
+    #: Schema-version drift hint attached to an unknown-field finding so
+    #: severity promotion and merging keep it without parsing message text.
+    _drift_hint: Optional[str] = field(default=None, repr=False, compare=False)
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name == "code" and not is_known_problem_code(value):
@@ -279,6 +283,15 @@ class Issue:
         )
         if isinstance(self.rule_id, str) and self.rule_id.strip():
             self.rule_id = self.rule_id.strip()
+        self.also_reported_by = tuple(
+            sorted(
+                {
+                    r.strip()
+                    for r in self.also_reported_by
+                    if isinstance(r, str) and r.strip() and r.strip() != self.rule_id
+                }
+            )
+        )
         self.blocked_rules = tuple(self.blocked_rules)
         resolved_category = catalogue_category(self.rule_id)
         if resolved_category is not None:
@@ -301,6 +314,8 @@ class Issue:
             "applied_fix": self.applied_fix,
             "verdict": self.verdict,
         }
+        if self.also_reported_by:
+            out["also_reported_by"] = list(self.also_reported_by)
         if self.blocked_rules:
             out["blocked_rules"] = list(self.blocked_rules)
         return out
@@ -321,6 +336,12 @@ class PhaseReport:
     text_report_path: Optional[str] = None
     json_report_path: Optional[str] = None
     extra: dict = field(default_factory=dict)
+    #: Rule IDs whose ``ERROR`` finding in this phase was absorbed into another
+    #: finding during deduplication, kept so sibling warnings are not promoted
+    #: into ``blocking_findings`` when the rule's evaluation remains blocking.
+    _absorbed_error_rules: set[str] = field(
+        default_factory=set, repr=False, compare=False
+    )
 
     @property
     def rule_evaluations(self) -> list[dict[str, Any]]:
@@ -373,11 +394,12 @@ class PhaseReport:
         that ERROR, so their sibling WARNING/INFO advisories stay out of
         ``blocking_findings``.
         """
-        error_rule_ids = {
-            issue.rule_id
-            for issue in self.issues
-            if issue.severity == SEVERITY_ERROR and issue.rule_id is not None
-        }
+        error_rule_ids = set(self._absorbed_error_rules)
+        for issue in self.issues:
+            if issue.severity == SEVERITY_ERROR:
+                if issue.rule_id is not None:
+                    error_rule_ids.add(issue.rule_id)
+                error_rule_ids.update(issue.also_reported_by)
         warning_rule_ids = {
             issue.rule_id
             for issue in self.issues
@@ -698,43 +720,32 @@ def _normalise_identity_path(
     yaml_path: str | None,
     *,
     site_index: int | None = None,
-    source_path: str | None = None,
     rooted: bool = False,
-) -> str:
-    """Return a canonical dotted path for ``(rule_id, path)`` deduplication.
+) -> str | None:
+    """Return a canonical dotted path for ``(path, code)`` deduplication, or ``None``.
 
-    A path is first put in its public form (``public_yaml_path``). A finding
-    that names no field is keyed by the text its rule wrote (*source_path*)
-    under its site, so two such findings of one rule stay apart.
+    A path is first put in its public form (``public_yaml_path``). Findings
+    that name no field return ``None`` so unrelated pathless findings never
+    collapse across rules or phases.
     """
     public = public_yaml_path(yaml_path, site_index=site_index, rooted=rooted)
     if public is None:
-        label = (source_path or "").strip()
-        parts = [p for p in ("" if site_index is None else f"sites.{site_index}", label) if p]
-        return ".".join(parts)
+        return None
     return _BRACKET_INDEX_RE.sub(r".\1", public)
-
-
-_IDENTITY_RULE_ALIASES: Mapping[str, str] = {
-    # Phase C's static kernel rule checks the same fraction-sum invariant as
-    # Phase B's ``land_cover`` rule on the same ``paved.sfr`` path (gh#2681).
-    "land_cover_sum_kernel": "land_cover",
-}
 
 
 def finding_identity_key(
     issue: Issue,
-) -> tuple[str, str]:
-    """Return the ``(rule_id, normalised_path)`` deduplication key for *issue*."""
-    rule_id = (issue.rule_id or "").strip()
-    rule_id = _IDENTITY_RULE_ALIASES.get(rule_id, rule_id)
+) -> tuple[str, str] | None:
+    """Return the ``(normalised_path, code)`` deduplication key for *issue*, or ``None``."""
     path = _normalise_identity_path(
         issue.yaml_path,
         site_index=issue.site_index,
-        source_path=issue._source_path,
         rooted=issue._rooted,
     )
-    return (rule_id, path)
+    if path is None:
+        return None
+    return (path, issue.code)
 
 
 def _match_written_prefix(
@@ -896,7 +907,10 @@ def populate_blocked_rules(phases: Sequence[PhaseReport]) -> None:
         matching = errors_by_path.get(cpath)
         if matching:
             invalid_hits = [
-                issue for issue in matching if is_invalid_field_finding(issue)
+                issue
+                for issue in matching
+                if is_invalid_field_finding(issue)
+                or "invalid_field_value" in issue.also_reported_by
             ]
             if invalid_hits:
                 targets = [
@@ -918,14 +932,20 @@ def populate_blocked_rules(phases: Sequence[PhaseReport]) -> None:
 
 
 def _promote_duplicate_targets(targets: Sequence[Issue], incoming: Issue) -> bool:
-    """Promote severity, verdict, and site metadata on surviving findings."""
+    """Promote severity, verdict, metadata, and provenance on surviving findings."""
     incoming_rank = _SEVERITY_RANK.get(incoming.severity, 0)
     incoming_blocks = (
         incoming.severity == SEVERITY_ERROR
         or incoming.verdict in _BLOCKING_VERDICTS
     )
+    incoming_rules = {
+        r.strip()
+        for r in (incoming.rule_id, *incoming.also_reported_by)
+        if isinstance(r, str) and r.strip()
+    }
     for target in targets:
-        if incoming_rank > _SEVERITY_RANK.get(target.severity, 0):
+        promoted_severity = incoming_rank > _SEVERITY_RANK.get(target.severity, 0)
+        if promoted_severity:
             target.severity = incoming.severity
         if incoming_blocks and target.verdict not in _BLOCKING_VERDICTS:
             target.verdict = incoming.verdict or "needs_input"
@@ -933,6 +953,32 @@ def _promote_duplicate_targets(targets: Sequence[Issue], incoming: Issue) -> boo
             target.site_index = incoming.site_index
         if target.site_gridid is None and incoming.site_gridid is not None:
             target.site_gridid = incoming.site_gridid
+        if incoming.suggested_value is not None and (
+            target.suggested_value is None
+            or (
+                incoming.severity == SEVERITY_SUGGESTION
+                and target.severity != SEVERITY_SUGGESTION
+            )
+        ):
+            target.suggested_value = incoming.suggested_value
+        if incoming._envelope_error is not None and (
+            target._envelope_error is None or promoted_severity
+        ):
+            target._envelope_error = incoming._envelope_error
+        if incoming._covered_switches:
+            target._covered_switches = tuple(
+                dict.fromkeys((*target._covered_switches, *incoming._covered_switches))
+            )
+        if incoming_rules:
+            target_rid = (target.rule_id or "").strip()
+            merged_rules = (set(target.also_reported_by) | incoming_rules) - (
+                {target_rid} if target_rid else set()
+            )
+            target.also_reported_by = tuple(sorted(merged_rules))
+        if incoming._drift_hint and target._drift_hint is None:
+            target._drift_hint = incoming._drift_hint
+        if target._drift_hint and target._drift_hint not in target.message:
+            target.message = f"{target.message}\n{target._drift_hint}"
     return incoming_blocks
 
 
@@ -943,18 +989,31 @@ def _decrement_phase_evaluations(
     evals = phase_rep.extra.get("rule_evaluations")
     if not isinstance(evals, list):
         return
-    total_dropped = sum(dropped_by_rule.values())
+    owned_rule_ids = {
+        rec.get("rule_id")
+        for rec in evals
+        if isinstance(rec, dict)
+        and rec.get("rule_id")
+        and rec.get("rule_id") != "pydantic_model"
+    }
+    unowned_dropped = sum(
+        count for rid, count in dropped_by_rule.items() if rid not in owned_rule_ids
+    )
     for rec in evals:
         if not isinstance(rec, dict):
             continue
         rid = rec.get("rule_id")
-        if rid in dropped_by_rule:
-            rec["issue_count"] = max(
-                0, int(rec.get("issue_count", 0)) - dropped_by_rule[rid]
-            )
-        elif rid == "pydantic_model" and phase_rep.phase == "C":
-            rec["issue_count"] = max(
-                0, int(rec.get("issue_count", 0)) - total_dropped
+        if rid == "pydantic_model" and phase_rep.phase == "C":
+            if unowned_dropped:
+                rec["issue_count"] = max(
+                    0, int(rec.get("issue_count", 0)) - unowned_dropped
+                )
+        elif rid in dropped_by_rule:
+            rec["issue_count"] = sum(
+                1
+                for issue in phase_rep.issues
+                if issue.severity != SEVERITY_PASS
+                and (issue.rule_id or "").strip() == rid
             )
 
 
@@ -965,78 +1024,170 @@ def _hashable_token(value: Any) -> Any:
     return (type(value).__qualname__, repr(value))
 
 
+def _should_replace_target(targets: Sequence[Issue], incoming: Issue) -> bool:
+    """Return True when *incoming* should take primary ownership from a single *target*.
+
+    Same-rule merges always keep the earlier-phase finding and promote it in
+    place. Multi-finding container paths are never replaced by a single finding.
+    Across distinct rules, a strictly higher-severity finding owns the fault,
+    and the generic ``schema_completeness`` presence check yields on equal
+    severity to a specific domain rule.
+    """
+    if len(targets) != 1:
+        return False
+    target = targets[0]
+    target_rid = (target.rule_id or "").strip()
+    incoming_rid = (incoming.rule_id or "").strip()
+    if not incoming_rid or incoming_rid == target_rid:
+        return False
+    incoming_rank = _SEVERITY_RANK.get(incoming.severity, 0)
+    target_rank = _SEVERITY_RANK.get(target.severity, 0)
+    if incoming_rank > target_rank:
+        return True
+    return (
+        incoming_rank == target_rank
+        and target_rid == "schema_completeness"
+        and incoming_rid != "pydantic_model"
+    )
+
+
+def _group_outranks(
+    current_key: tuple[int, str],
+    current_issues: Sequence[Issue],
+    cand_key: tuple[int, str],
+    cand_issues: Sequence[Issue],
+) -> bool:
+    """Return True when *cand* should take primary ownership over *current*.
+
+    Preserves multi-finding container groups over single-finding groups
+    regardless of input order; for single-finding groups of distinct rules,
+    prefers strictly higher severity and lets specific domain rules (other
+    than ``pydantic_model``) take ownership from ``schema_completeness`` on
+    equal severity. Same-rule cross-phase merges always keep the earlier phase.
+    """
+    _, current_rid = current_key
+    _, cand_rid = cand_key
+    if cand_rid == current_rid:
+        return False
+    if (
+        len(current_issues) == 1
+        and len(cand_issues) > 1
+        and cand_rid != "pydantic_model"
+        and (
+            cand_key[0] == current_key[0]
+            or current_rid == "schema_completeness"
+            or max(_SEVERITY_RANK.get(i.severity, 0) for i in cand_issues)
+            > _SEVERITY_RANK.get(current_issues[0].severity, 0)
+        )
+    ):
+        return True
+    if len(current_issues) > 1 or len(cand_issues) > 1:
+        return False
+    return _should_replace_target(current_issues, cand_issues[0])
+
+
 def merge_phase_findings(
     phases: Sequence[PhaseReport],
 ) -> None:
-    """Merge duplicate findings across *phases* by ``(rule_id, path)``.
+    """Merge duplicate findings across rules and *phases* by ``(path, code)``.
 
-    A fault found by both a catalogue rule and the model check (or two routes)
-    is reported once, retaining the stricter severity and blocking verdict.
-    Within a single phase, distinct messages on a container path are preserved
-    while exact duplicates are dropped.
+    A fault found by two rules (in the same phase or across phases) or by the
+    same rule across phases is reported once, retaining the stricter severity,
+    blocking verdict, and provenance in ``also_reported_by``. Same-rule distinct
+    findings are grouped before ownership selection so multi-fault container
+    paths survive regardless of input order; across single-finding groups of
+    distinct rules, a strictly higher-severity rule (or a non-``pydantic_model``
+    domain rule tying with ``schema_completeness``) takes primary ownership and
+    records the superseded rule in ``also_reported_by``. Exact duplicates within
+    a phase merge severity and metadata before being dropped, and pathless
+    findings never collapse across rules or phases.
     """
-    seen_cross_phase: dict[tuple[str, str], tuple[int, list[Issue]]] = {}
+    dropped_ids_by_phase: dict[int, set[int]] = {}
+    dropped_by_phase_rule: dict[int, dict[str, int]] = {}
     promoted_rules: dict[int, set[str]] = {}
+    groups: dict[tuple[str, str], dict[tuple[int, str], list[Issue]]] = {}
+
+    def _mark_dropped(p_idx: int, issue: Issue, *, absorbed_error: bool) -> None:
+        dropped_ids_by_phase.setdefault(p_idx, set()).add(id(issue))
+        rid = (issue.rule_id or "").strip()
+        if rid:
+            counts = dropped_by_phase_rule.setdefault(p_idx, {})
+            counts[rid] = counts.get(rid, 0) + 1
+            if absorbed_error and issue.severity == SEVERITY_ERROR:
+                phases[p_idx]._absorbed_error_rules.add(rid)
 
     for phase_idx, phase_rep in enumerate(phases):
-        kept: list[Issue] = []
-        seen_in_phase: set[tuple[str, str, int | None, Any, str]] = set()
-        dropped_by_rule: dict[str, int] = {}
-
+        seen_in_phase: dict[tuple[str, str, int | None, Any, str, str], Issue] = {}
         for issue in phase_rep.issues:
             orig_rule_id = (issue.rule_id or "").strip()
-            key = finding_identity_key(issue)
-            rule_id = key[0]
-            if not rule_id:
-                kept.append(issue)
+            if not orig_rule_id:
                 continue
-
-            raw_path = key[1]
+            key = finding_identity_key(issue)
+            loc_token = (
+                (issue._source_path or "").strip() if key is None else key[0]
+            )
             exact_key = (
-                rule_id,
-                raw_path,
+                orig_rule_id,
+                issue.code,
                 issue.site_index,
                 _hashable_token(issue.site_gridid),
+                loc_token,
                 issue.message,
             )
-            if exact_key in seen_in_phase:
-                dropped_by_rule[orig_rule_id] = (
-                    dropped_by_rule.get(orig_rule_id, 0) + 1
-                )
+            existing_exact = seen_in_phase.get(exact_key)
+            if existing_exact is not None:
+                if _promote_duplicate_targets([existing_exact], issue):
+                    promoted_rules.setdefault(phase_idx, set()).add(orig_rule_id)
+                _mark_dropped(phase_idx, issue, absorbed_error=False)
+                continue
+            seen_in_phase[exact_key] = issue
+            if key is not None:
+                groups.setdefault(key, {}).setdefault(
+                    (phase_idx, orig_rule_id), []
+                ).append(issue)
+
+    for sub_groups_map in groups.values():
+        if len(sub_groups_map) <= 1:
+            continue
+        entries = list(sub_groups_map.items())
+        has_phase_a_vld = any(
+            rid == "vertical_layer_dimensions" and phases[p_idx].phase == "A"
+            for (p_idx, rid), _ in entries
+        )
+        if has_phase_a_vld:
+            mergeable: list[tuple[tuple[int, str], list[Issue]]] = []
+            for (p_idx, rid), grp_issues in entries:
+                if rid == "vertical_layer_dimensions" and phases[p_idx].phase == "B":
+                    merge_in = [i for i in grp_issues if i._layer_check == LAYER_LENGTH]
+                    if merge_in:
+                        mergeable.append(((p_idx, rid), merge_in))
+                else:
+                    mergeable.append(((p_idx, rid), grp_issues))
+            entries = mergeable
+            if len(entries) <= 1:
                 continue
 
-            existing = seen_cross_phase.get(key)
-            if (
-                existing is not None
-                and existing[0] != phase_idx
-                and not (
-                    rule_id == "vertical_layer_dimensions"
-                    and phases[existing[0]].phase == "A"
-                    and phase_rep.phase == "B"
-                    and issue._layer_check != LAYER_LENGTH
-                )
-            ):
-                if _promote_duplicate_targets(existing[1], issue):
-                    target_rules = promoted_rules.setdefault(existing[0], set())
-                    target_rules.add(rule_id)
-                    for target in existing[1]:
-                        if target.rule_id:
-                            target_rules.add(target.rule_id.strip())
-                dropped_by_rule[orig_rule_id] = (
-                    dropped_by_rule.get(orig_rule_id, 0) + 1
-                )
+        winner_key, winner_issues = entries[0]
+        for cand_key, cand_issues in entries[1:]:
+            if _group_outranks(winner_key, winner_issues, cand_key, cand_issues):
+                winner_key, winner_issues = cand_key, cand_issues
+
+        for loser_key, loser_issues in entries:
+            if loser_key == winner_key:
                 continue
+            for issue in loser_issues:
+                if _promote_duplicate_targets(winner_issues, issue):
+                    promoted_rules.setdefault(winner_key[0], set()).add(winner_key[1])
+                _mark_dropped(loser_key[0], issue, absorbed_error=True)
 
-            seen_in_phase.add(exact_key)
-            kept.append(issue)
-            if existing is None:
-                seen_cross_phase[key] = (phase_idx, [issue])
-            else:
-                existing[1].append(issue)
-
-        if dropped_by_rule:
-            phase_rep.issues = kept
-            _decrement_phase_evaluations(phase_rep, dropped_by_rule)
+    for phase_idx, dropped_ids in dropped_ids_by_phase.items():
+        phase_rep = phases[phase_idx]
+        phase_rep.issues = [
+            item for item in phase_rep.issues if id(item) not in dropped_ids
+        ]
+        counts = dropped_by_phase_rule.get(phase_idx)
+        if counts:
+            _decrement_phase_evaluations(phase_rep, counts)
 
     for first_phase_idx, rule_ids in promoted_rules.items():
         evals = phases[first_phase_idx].extra.get("rule_evaluations")
@@ -1053,62 +1204,14 @@ def filter_duplicate_runtime_issues(
     phases: Sequence[PhaseReport],
     runtime_issues: Sequence[Issue],
 ) -> list[Issue]:
-    """Drop *runtime_issues* already reported in *phases* by ``(rule_id, path)``.
+    """Drop *runtime_issues* already reported in *phases* by ``(path, code)``.
 
-    Promotes severity and blocking verdict on the surviving finding(s) in
-    *phases*, including their ``rule_evaluations`` entries, while preserving
-    multiple distinct messages emitted together inside *runtime_issues*.
+    Delegates to :func:`merge_phase_findings` so ownership transfer, severity
+    and verdict promotion, provenance (``also_reported_by``), and pathless or
+    container-path guards match the main validation pass.
     """
-    existing_by_key: dict[tuple[str, str], tuple[int, list[Issue]]] = {}
-    for phase_idx, phase_rep in enumerate(phases):
-        for issue in phase_rep.issues:
-            key = finding_identity_key(issue)
-            if not key[0]:
-                continue
-            entry = existing_by_key.get(key)
-            if entry is None:
-                existing_by_key[key] = (phase_idx, [issue])
-            else:
-                entry[1].append(issue)
-
-    kept: list[Issue] = []
-    seen_runtime: set[tuple[str, str, int | None, Any, str]] = set()
-    promoted_rules: dict[int, set[str]] = {}
-    for issue in runtime_issues:
-        key = finding_identity_key(issue)
-        rule_id = key[0]
-        if not rule_id:
-            kept.append(issue)
-            continue
-        raw_path = key[1]
-        exact_key = (
-            rule_id,
-            raw_path,
-            issue.site_index,
-            _hashable_token(issue.site_gridid),
-            issue.message,
-        )
-        if exact_key in seen_runtime:
-            continue
-        existing = existing_by_key.get(key)
-        if existing is not None:
-            if _promote_duplicate_targets(existing[1], issue):
-                target_rules = promoted_rules.setdefault(existing[0], set())
-                target_rules.add(rule_id)
-                for target in existing[1]:
-                    if target.rule_id:
-                        target_rules.add(target.rule_id.strip())
-            continue
-        seen_runtime.add(exact_key)
-        kept.append(issue)
-
-    for first_phase_idx, rule_ids in promoted_rules.items():
-        evals = phases[first_phase_idx].extra.get("rule_evaluations")
-        if not isinstance(evals, list):
-            continue
-        for rec in evals:
-            if isinstance(rec, dict) and rec.get("rule_id") in rule_ids:
-                rec["blocks"] = True
-                if rec.get("verdict") not in _BLOCKING_VERDICTS:
-                    rec["verdict"] = "needs_input"
-    return kept
+    if not runtime_issues:
+        return []
+    rt_phase = PhaseReport(phase="C", issues=list(runtime_issues))
+    merge_phase_findings([*phases, rt_phase])
+    return rt_phase.issues

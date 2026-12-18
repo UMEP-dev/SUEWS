@@ -932,9 +932,9 @@ def evaluate_engine_contract_alongside_errors(
         The configuration document as validated.
     reported_messages : iterable of str
         Deprecated unused parameter kept for signature compatibility;
-        deduplication uses *reported_keys* (``(rule_id, normalised_path)``).
+        deduplication uses *reported_keys* (``(normalised_path, code)``).
     reported_keys : iterable of (str, str)
-        ``(rule_id, normalised_path)`` keys of findings already reported;
+        ``(normalised_path, code)`` keys of findings already reported;
         matching findings are not repeated.
     invalid_paths : iterable of str
         Fields already found invalid, in addition to those the model check
@@ -959,7 +959,8 @@ def evaluate_engine_contract_alongside_errors(
         return [], []
     config_obj, model_invalid = _build_model(cfg_data)
     held = tuple(dict.fromkeys([*model_invalid, *invalid_paths]))
-    seen_keys: set[tuple[str, str]] = set(reported_keys)
+    external_keys: set[tuple[str, str]] = {k for k in reported_keys if k is not None}
+    model_rule_keys: set[tuple[str, tuple[str, str]]] = set()
     reported_rule_ids = set(reported_rule_ids)
 
     registry = RulesRegistry(
@@ -975,17 +976,17 @@ def evaluate_engine_contract_alongside_errors(
     if config_obj is not None:
         # When the model builds, ``validate_for_engine`` is the reference: its
         # findings are kept when not already reported under the same
-        # ``(rule_id, path)`` key, and the rules below add only what its
+        # ``(path, code)`` key, and the rules below add only what its
         # stop-at-first pass did not reach.
         for issue in _check_config_engine_contract(config_obj, None):
             if raw_issues_out is not None:
                 raw_issues_out.append(issue)
             key = finding_identity_key(issue)
-            if key[0] and key in seen_keys:
+            if key is not None and key in external_keys:
                 continue
             issues.append(issue)
-            if key[0]:
-                seen_keys.add(key)
+            if key is not None and issue.rule_id:
+                model_rule_keys.add((issue.rule_id, key))
     for result in results:
         if (
             result.rule_id not in rule_ids
@@ -998,11 +999,12 @@ def evaluate_engine_contract_alongside_errors(
         if raw_issues_out is not None:
             raw_issues_out.append(issue)
         key = finding_identity_key(issue)
-        if result.rule_id in reported_rule_ids or (key[0] and key in seen_keys):
+        if result.rule_id in reported_rule_ids or (
+            key is not None
+            and (key in external_keys or (result.rule_id, key) in model_rule_keys)
+        ):
             continue
         issues.append(issue)
-        if key[0]:
-            seen_keys.add(key)
 
     # Records describe the findings retained under that rule's own ID.
     return issues, _reconciled_records(records, issues, rule_ids)

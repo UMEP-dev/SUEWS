@@ -77,8 +77,9 @@ def validate_snow_block(context):
             ),
             non_water=site_non_water_active(cover),
         )
-        code = absent_field_code("snow")
-        results.extend(_findings(site, "snow", [(code, e) for e in errors]))
+        target_path = "snow.snow_profile_24hr" if snow is not None else "snow"
+        code = absent_field_code(target_path)
+        results.extend(_findings(site, target_path, [(code, e) for e in errors]))
     return results
 
 

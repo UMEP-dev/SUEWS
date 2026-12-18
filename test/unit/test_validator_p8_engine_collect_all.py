@@ -100,6 +100,7 @@ class Entry(NamedTuple):
     message: str
     yaml_path: str = ""
     blocked_rules: tuple[str, ...] = ()
+    also_reported_by: tuple[str, ...] = ()
 
 
 def _write(tmp_path, mutations: tuple[Mutation, ...]):
@@ -123,6 +124,7 @@ def _issue_entries(issues) -> list[Entry]:
             str(issue.get("message") or ""),
             str(issue.get("yaml_path") or ""),
             tuple(issue.get("blocked_rules") or ()),
+            tuple(issue.get("also_reported_by") or ()),
         )
         for issue in issues
         if isinstance(issue, dict)
@@ -140,6 +142,7 @@ def _run(route: str, path) -> tuple[bool, list[Entry]]:
                 issue.message,
                 issue.yaml_path or "",
                 tuple(issue.blocked_rules),
+                tuple(issue.also_reported_by),
             )
             for issue in report.issues
         ]
@@ -631,9 +634,12 @@ def test_r4_ohm_seasonal(tmp_path, route):
     assert "grass.soil_store_capacity" in "".join(
         _skip_notices(entries, "active_scheme_nulls")
     )
-    assert _reported(entries, "grass.ohm_threshold_summer_winter needs a number"), (
-        entries
-    )
+    assert any(
+        e.severity == "ERROR"
+        and "grass.ohm_threshold_summer_winter" in e.yaml_path
+        and (e.rule_id == "active_scheme_nulls" or "active_scheme_nulls" in e.also_reported_by)
+        for e in entries
+    ), entries
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -750,14 +756,18 @@ def test_r4_ohm_nulls(tmp_path, route):
     assert "grass.ohm_threshold_wet_dry" in "".join(
         _skip_notices(entries, "active_scheme_nulls")
     )
-    assert _reported(
-        entries,
-        "grass.ohm_threshold_summer_winter needs a number when storage heat method 1 (OHM)",
-    )
-    assert _reported(
-        entries,
-        "evetr.ohm_threshold_summer_winter needs a number when storage heat method 1 (OHM)",
-    )
+    assert any(
+        e.severity == "ERROR"
+        and "grass.ohm_threshold_summer_winter" in e.yaml_path
+        and (e.rule_id == "active_scheme_nulls" or "active_scheme_nulls" in e.also_reported_by)
+        for e in entries
+    ), entries
+    assert any(
+        e.severity == "ERROR"
+        and "evetr.ohm_threshold_summer_winter" in e.yaml_path
+        and (e.rule_id == "active_scheme_nulls" or "active_scheme_nulls" in e.also_reported_by)
+        for e in entries
+    ), entries
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -809,8 +819,11 @@ def test_r4_irrigation_fraction(tmp_path, route, fault):
     assert not passed
     assert any(
         e.severity == "ERROR"
-        and e.rule_id == "irrigation_engine_inputs_present"
-        and "grass.irrigation_fraction" in e.message
+        and (
+            e.rule_id == "irrigation_engine_inputs_present"
+            or "irrigation_engine_inputs_present" in e.also_reported_by
+        )
+        and "grass.irrigation_fraction" in e.yaml_path
         for e in entries
     ), entries
     skips = _skip_notices(entries, "irrigation_engine_inputs_present")
@@ -1049,14 +1062,14 @@ def test_r5_biogenic_null_fields_independent():
     assert not report.is_config_runnable
     assert any(
         i.code == "field.needed_by_scheme"
-        and i.rule_id == "active_scheme_nulls"
-        and "beta_enh_bioco2" in i.message
+        and (i.rule_id == "active_scheme_nulls" or "active_scheme_nulls" in i.also_reported_by)
+        and "beta_enh_bioco2" in (i.yaml_path or "")
         for i in report.errors
     ), report.to_text()
     assert any(
         i.code == "field.needed_by_scheme"
-        and i.rule_id == "active_scheme_nulls"
-        and "min_res_bioco2" in i.message
+        and (i.rule_id == "active_scheme_nulls" or "active_scheme_nulls" in i.also_reported_by)
+        and "min_res_bioco2" in (i.yaml_path or "")
         for i in report.errors
     ), report.to_text()
     asn_rec = next(

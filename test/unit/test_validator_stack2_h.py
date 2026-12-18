@@ -2690,7 +2690,7 @@ def test_rule_with_error_and_advisory_keeps_advisory_out_of_errors(
     """A rule that emits an ERROR beside WARNING/INFO advisories never drags advisories into errors."""
     data = _load_sample_dict()
     # Trigger BOTH land-cover ERROR (sum != 1) alongside zero-fraction WARNING advisories
-    # AND pydantic EXTRA_FORBIDDEN ERROR alongside C.SCHEMA_DRIFT_HINT INFO.
+    # AND pydantic extra_forbidden ERROR (whose schema-drift hint is folded into its message).
     data["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.9}
     data["sites"][0]["properties"]["latt"] = 51.5
     cfg_path = _write_yaml(tmp_path / "error_and_advisories.yml", data)

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/parameterisations/urban-surface.rst",
+  "commit": "242ce907182571d6f2cb704b16f0d56428b0d2c4",
+  "page_hash": "82e480801afa11ad3c7bccc5af8daa268c5230900e856fd983e24a449db0d32e",
+  "cache_key": null,
+  "status": "blocked",
+  "blocking_reason": "Integration-branch placeholder; pending remote Banbury build and exercise-docs run before merge to master.",
+  "findings": [],
+  "untested_scope": [
+    "Remote Sphinx HTML/PDF build and exercise-docs verification."
+  ],
+  "evidence": [
+    "Drafted against 242ce90718 and cross-family audited against src/suews/src/ and src/supy/data_model/ (6 Fortran/YAML qualifications applied)."
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Pending @sunt05 0-docs:exercised sign-off on the docs/params-textbook integration PR."
+  }
+}

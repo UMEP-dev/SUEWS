@@ -12,6 +12,12 @@ integration for timestep coupling and scheme status.
 
 .. toctree::
    :maxdepth: 1
+   :caption: Foundations
+
+   parameterisations/urban-surface
+
+.. toctree::
+   :maxdepth: 1
    :caption: Energy exchange
 
    parameterisations/radiation

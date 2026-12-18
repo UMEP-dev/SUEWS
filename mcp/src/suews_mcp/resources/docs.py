@@ -74,6 +74,7 @@ _DOCS: dict[str, dict[str, Any]] = {
         "summary": "Physics schemes, including the water balance, external water use / irrigation, and storage heat.",
         "paths": [
             "docs/source/parameterisations-and-sub-models.rst",
+            "docs/source/parameterisations/urban-surface.rst",
             "docs/source/parameterisations/radiation.rst",
             "docs/source/parameterisations/anthropogenic-emissions.rst",
             "docs/source/parameterisations/storage-heat.rst",

@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/api/units.rst",
+  "commit": "634eed5df5d0d154daf8f2a1fa270ef6f814278a",
+  "page_hash": "27021a6299d6e6768bb0c3bcbc9a987f63180c8f5916838510ce491673034981",
+  "cache_key": [
+    "27021a6299d6e6768bb0c3bcbc9a987f63180c8f5916838510ce491673034981",
+    "v14.0",
+    "antigravity-gemini-primary"
+  ],
+  "status": "blocked",
+  "blocking_reason": "Single-evaluator execution passed with zero findings, but a second independent blind compile from a different model family and fresh comparator pass (SKILL.md section 3) have not yet been run.",
+  "findings": [],
+  "untested_scope": [
+    "Second independent blind compile from a different model family and fresh comparator pass (SKILL.md section 3).",
+    "reader-install-line route (only page-revision-build from 634eed5df5d0d154daf8f2a1fa270ef6f814278a was executed).",
+    "Generated autosummary/autofunction/autoclass/autoexception/autodata docstring surfaces (lines 477-501; check_code_text.py does not traverse supy.units because it is not listed in supy.__all__).",
+    "End-to-end stream_chunk rejection and standalone suews-engine Arrow IPC binary execution (checked statically in source)."
+  ],
+  "evidence": [
+    "Isolated page-revision-build on Linux x86_64 (Python 3.12.12) at 634eed5df5d0d154daf8f2a1fa270ef6f814278a with non-editable wheel supy==2026.12.18.dev17 (sha256:db927f8e69af9b29df23fc14363af42814bbf49225545dd88f1eeb2a8526dfe6).",
+    "Verbatim snippet (docs/source/api/units.rst lines 470-475) exited 0 with zero warnings and matched all 4 inline results (True, 1000.0, 293.15, 2.0); 158 factual and runtime contract probes passed (0 new findings).",
+    "Primary compile cache key: [27021a6299d6e6768bb0c3bcbc9a987f63180c8f5916838510ce491673034981, v14.0, antigravity-gemini-primary]; pending PR #2979 report comment link."
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Pending @sunt05 0-docs:exercised sign-off on https://github.com/UMEP-dev/SUEWS/pull/2979"
+  }
+}

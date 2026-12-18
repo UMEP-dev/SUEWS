@@ -102,7 +102,7 @@ def profile_finiteness(profile, label):
     """Report the first non-finite slot in each day, including inactive profiles."""
     errors = []
     for day in DAYS:
-        values = profile.get(day) if profile is not None else None
+        values = profile.get(day) if isinstance(profile, Mapping) else None
         if isinstance(values, Mapping):
             for hour, value in values.items():
                 if is_non_finite_value(value):
@@ -127,6 +127,18 @@ def check_hourly_profile(site_name, profile_name, profile, *, active, em_code):
     if profile is None:
         return (
             [(absent_field_code(profile_name), f"{label} {missing}")]
+            if active
+            else []
+        ), days
+    if not isinstance(profile, Mapping):
+        return (
+            [
+                (
+                    incomplete,
+                    f"{label} must be a mapping with 'working_day' and "
+                    f"'holiday', got {type(profile).__name__}.",
+                )
+            ]
             if active
             else []
         ), days

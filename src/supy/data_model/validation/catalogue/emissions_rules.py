@@ -65,8 +65,10 @@ def _result(site, path, message, code, *, warning=False):
 
 
 def _profile(raw, path):
-    if not isinstance(raw, Mapping):
+    if raw is None:
         return None
+    if not isinstance(raw, Mapping):
+        return raw
     # HourlyProfile supplies both days only when called with no arguments.
     if not raw:
         value = (

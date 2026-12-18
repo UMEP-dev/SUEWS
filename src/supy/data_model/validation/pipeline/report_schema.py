@@ -1228,10 +1228,11 @@ def _split_typo_path(
 ) -> tuple[tuple[str | int, ...], str, tuple[str | int, ...]] | None:
     """Split a public YAML path into ``(parent_tokens, leaf, full_loc)``.
 
-    Returns ``None`` for empty paths or paths ending in a list index, which
-    address a sequence element rather than a mapping key.
+    Returns ``None`` for empty paths, paths ending in a list index (which
+    address a sequence element rather than a mapping key), or paths containing
+    overlong bracketed digit sequences.
     """
-    if not yaml_path:
+    if not yaml_path or yaml_path.endswith("]"):
         return None
     tokens: list[str | int] = []
     for part in yaml_path.split("."):
@@ -1240,10 +1241,20 @@ def _split_typo_path(
             return None
         tokens.append(match.group(1))
         for idx_str in _TYPO_INDEX_RE.findall(match.group(2)):
+            if len(idx_str) > 9:
+                return None
             tokens.append(int(idx_str))
     if not tokens or not isinstance(tokens[-1], str):
         return None
     return (tuple(tokens[:-1]), tokens[-1], tuple(tokens))
+
+
+def _ascii_label(text: str) -> str:
+    """Escape non-ASCII or control characters so diagnostics stay printable ASCII."""
+    return "".join(
+        ch if 0x20 <= ord(ch) <= 0x7E else ch.encode("unicode_escape").decode("ascii")
+        for ch in text
+    )
 
 
 def _resolve_parent_mapping(
@@ -1392,16 +1403,20 @@ def merge_typo_findings(
     dropped_by_phase_rule: dict[int, dict[str, int]] = {}
     promoted_rules: dict[int, set[str]] = {}
 
+    has_raw_data = isinstance(raw_data, Mapping)
     for parent_tokens in shared_parents:
         raw_unknown = unknown_by_parent[parent_tokens]
         raw_missing = missing_by_parent[parent_tokens]
         all_unknown_leaves = set(raw_unknown)
         parent_map = _resolve_parent_mapping(raw_data, parent_tokens)
+        if has_raw_data and parent_map is None:
+            continue
 
         eligible_unknown = {
             leaf: entries
             for leaf, (full_loc, entries) in raw_unknown.items()
-            if _legacy_yaml_key_suggestion(leaf) is None
+            if (parent_map is None or leaf in parent_map)
+            and _legacy_yaml_key_suggestion(leaf) is None
             and _moved_input_location(full_loc) is None
         }
         eligible_missing = {
@@ -1478,11 +1493,14 @@ def merge_typo_findings(
             if orig_envelope is not None:
                 u_issue._envelope_error = orig_envelope
             u_issue._drift_hint = None
+            u_label = _ascii_label(u_leaf)
+            m_label = _ascii_label(m_leaf)
+            path_label = _ascii_label(u_issue.yaml_path or "")
             u_issue.message = (
-                f"Unknown parameter '{u_leaf}' at {u_issue.yaml_path}; "
-                f"did you mean '{m_leaf}'? Rename '{u_leaf}' to '{m_leaf}'."
+                f"Unknown parameter '{u_label}' at {path_label}; "
+                f"did you mean '{m_label}'? Rename '{u_label}' to '{m_label}'."
             )
-            u_issue.suggested_value = f"Rename '{u_leaf}' to '{m_leaf}'"
+            u_issue.suggested_value = f"Rename '{u_label}' to '{m_label}'"
 
     for phase_idx, dropped_ids in dropped_ids_by_phase.items():
         phase_rep = phases[phase_idx]

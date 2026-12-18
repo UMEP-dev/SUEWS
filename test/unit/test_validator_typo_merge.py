@@ -19,11 +19,13 @@ from supy.data_model.validation.engine import validate_config
 from supy.data_model.validation.pipeline.consistency_checks import (
     pydantic_problem_code,
 )
+from supy.data_model.validation.pipeline.orchestrator import run_pipeline
 from supy.data_model.validation.pipeline.renderers import render_text_report
 from supy.data_model.validation.pipeline.report_schema import (
     SEVERITY_ERROR,
     SEVERITY_WARNING,
     Issue,
+    JSONReportWriter,
     PhaseReport,
     ValidationReport,
     _osa_distance,  # ruff: ignore[import-private-name]
@@ -31,6 +33,7 @@ from supy.data_model.validation.pipeline.report_schema import (
     merge_typo_findings,
     populate_blocked_rules,
 )
+from supy.data_model.validation.pipeline.report_writer import STOPPED_EARLY_LINE
 
 pytestmark = [
     pytest.mark.unit,
@@ -506,10 +509,52 @@ def test_spec_a_blocked_rules_and_phase_a_renderer_suggested_fix() -> None:
 
     rendered = render_text_report(ValidationReport(phases=[phase_a, phase_b]))
     assert "Suggested fix: Rename 'latt' to 'lat'" in rendered
+    assert STOPPED_EARLY_LINE in rendered
 
     # Idempotent on repeated invocation.
     merge_typo_findings([phase_a, phase_b], raw_data=raw)
     assert len(phase_a.issues) == 1
+
+    # Sibling warning on absorbed error rule stays out of blocking_findings.
+    sibling_warn = Issue(
+        phase="B",
+        severity=SEVERITY_WARNING,
+        code="value.out_of_range",
+        message="Advisory geographic warning",
+        yaml_path="sites[0].properties.alt",
+        rule_id="geographic",
+        verdict="notice",
+    )
+    phase_b.issues.append(sibling_warn)
+    assert sibling_warn not in phase_b.blocking_findings
+
+    # Warning-only typo merge in Phase A still prints Suggested fix in review section.
+    warn_phase = PhaseReport(
+        phase="A",
+        issues=[
+            Issue(
+                phase="A",
+                severity=SEVERITY_WARNING,
+                code="field.unknown",
+                message="Parameter not in standard schema: sites[0].properties.latt",
+                yaml_path="sites[0].properties.latt",
+                rule_id="schema_completeness",
+                verdict="notice",
+            ),
+            Issue(
+                phase="A",
+                severity=SEVERITY_WARNING,
+                code="field.missing",
+                message="Missing lat",
+                yaml_path="sites[0].properties.lat",
+                rule_id="schema_completeness",
+                verdict="notice",
+            ),
+        ],
+    )
+    merge_typo_findings([warn_phase], raw_data=raw)
+    warn_text = render_text_report(ValidationReport(phases=[warn_phase]))
+    assert "Suggested fix: Rename 'latt' to 'lat'" in warn_text
 
 
 # ---------------------------------------------------------------------------
@@ -556,9 +601,12 @@ def test_spec_b_hourly_profile_null_vs_submapping_and_inactive() -> None:
     ]
     assert any(i.code == "profile.incomplete" for i in hits_sub), hits_sub
 
-    # Inactive emissions: hourly_profile_complete does not emit field.needed_by_scheme.
+    # Inactive emissions: valid selector heat='observed' (code 0) with CO2 disabled.
     doc_off = _sample_dict()
-    doc_off["model"]["physics"]["emissions"] = {"heat": "none", "co2": {"anthropogenic": "none", "biogenic": "none"}}
+    doc_off["model"]["physics"]["emissions"] = {
+        "heat": "observed",
+        "co2": {"anthropogenic": "none", "biogenic": "none"},
+    }
     doc_off["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
         "ahprof_24hr"
     ] = None
@@ -568,10 +616,41 @@ def test_spec_b_hourly_profile_null_vs_submapping_and_inactive() -> None:
     assert not [
         i
         for i in rep_off.issues
+        if i.yaml_path and i.yaml_path.startswith("model.physics.emissions")
+    ], rep_off.issues
+    assert not [
+        i
+        for i in rep_off.issues
         if i.rule_id == "hourly_profile_complete"
-        and i.yaml_path == "sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr"
+        and i.yaml_path
+        == "sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr"
         and i.code == "field.needed_by_scheme"
     ]
+    hpc_evals = [
+        r
+        for r in rep_off.to_dict()["rule_evaluations"]
+        if r.get("rule_id") == "hourly_profile_complete"
+    ]
+    assert hpc_evals and hpc_evals[0]["status"] in {"completed", "not_applicable"}
+
+    # Malformed non-mapping active profile (string / list) must NOT emit field.needed_by_scheme.
+    for bad_profile in ("TBD", [1, 2]):
+        doc_bad = _sample_dict()
+        doc_bad["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
+            "ahprof_24hr"
+        ] = bad_profile
+        rep_bad = validate_config(
+            doc_bad, mode="public", forcing="off", science_fixes="suggest"
+        )
+        bad_hits = [
+            i
+            for i in rep_bad.issues
+            if i.yaml_path
+            == "sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr"
+            and i.severity == SEVERITY_ERROR
+        ]
+        assert bad_hits, (bad_profile, rep_bad.issues)
+        assert all(i.code != "field.needed_by_scheme" for i in bad_hits), bad_hits
 
 
 def test_spec_b_nlayer_boundaries() -> None:
@@ -704,4 +783,131 @@ def test_spec_b_counter_b3_b4_and_direct_value_error() -> None:
     assert len(snow_hits) == 1
 
     # Direct StructuredRuleError check on snow_block_present path (moved into core/config.py).
-    assert issubclass(StructuredRuleError, ValueError)
+    doc_snow_prof = _sample_dict()
+    doc_snow_prof["model"]["physics"]["snow"] = "enabled"
+    cfg_snow = SUEWSConfig.from_dict(doc_snow_prof)
+    cfg_snow.sites[0].properties.snow.snow_profile_24hr = None
+    with pytest.raises(StructuredRuleError) as snow_exc:
+        cfg_snow.validate_snow_parameters()
+    assert any(
+        f.rule_id == "snow_block_present"
+        and f.path == "snow.snow_profile_24hr"
+        and f.code == "field.needed_by_scheme"
+        and f.site_index == 0
+        for f in snow_exc.value.findings
+    ), snow_exc.value.findings
+
+
+def test_r1_review_regressions_dotted_key_long_index_and_unicode(
+    tmp_path: Path,
+) -> None:
+    """Guard against dotted non-sibling keys, huge bracket indices, and non-ASCII output."""
+    # 1. Literal dotted key 'properties.latt' under sites[0] must NOT merge with sites[0].properties.lat.
+    doc_dotted = _sample_dict()
+    del doc_dotted["sites"][0]["properties"]["lat"]
+    doc_dotted["sites"][0]["properties.latt"] = {"value": 51.51}
+    rep_dotted = validate_config(
+        doc_dotted, mode="public", forcing="off", science_fixes="suggest"
+    )
+    assert any(
+        i.yaml_path == "sites[0].properties.lat" and i.code == "field.missing"
+        for i in rep_dotted.issues
+    ), rep_dotted.issues
+    assert not any(
+        i.suggested_value and "Rename 'latt' to 'lat'" in str(i.suggested_value)
+        for i in rep_dotted.issues
+    ), rep_dotted.issues
+
+    # 2. Overlong bracketed digit sequence in unknown key must not crash with int conversion ValueError.
+    doc_long = _sample_dict()
+    doc_long["sites"][0]["properties"]["note[" + "9" * 4301 + "]"] = 1
+    rep_long = validate_config(
+        doc_long, mode="public", forcing="off", science_fixes="suggest"
+    )
+    assert rep_long.verdict == "cannot_run"
+
+    # 3. Non-ASCII typo key emits strictly ASCII message and suggested_value (text, JSON, sidecar).
+    doc_uni = _sample_dict()
+    del doc_uni["sites"][0]["properties"]["lat"]
+    doc_uni["sites"][0]["properties"]["l\u00e1t"] = {"value": 51.51}
+    rep_uni = validate_config(
+        doc_uni, mode="public", forcing="off", science_fixes="suggest"
+    )
+    uni_hits = [
+        i
+        for i in rep_uni.issues
+        if i.code == "field.unknown" and i.suggested_value is not None
+    ]
+    assert len(uni_hits) == 1, rep_uni.issues
+    assert uni_hits[0].message.isascii(), uni_hits[0].message
+    assert str(uni_hits[0].suggested_value).isascii(), uni_hits[0].suggested_value
+    sidecar = tmp_path / "uni_report.json"
+    JSONReportWriter().write(sidecar, rep_uni)
+    sidecar_data = json.loads(sidecar.read_text(encoding="utf-8"))
+    sidecar_hits = [
+        f for f in sidecar_data["findings"] if f["code"] == "field.unknown"
+    ]
+    assert sidecar_hits and sidecar_hits[0]["message"].isascii()
+    assert sidecar_hits[0]["suggested_value"].isascii()
+    assert render_text_report(rep_uni).isascii()
+
+
+def test_r1_review_regressions_staged_orchestrator_parity(tmp_path: Path) -> None:
+    """Verify staged orchestrator matches engine for typo, null, and unrelated unknown."""
+    def _mutate_variant(doc: dict, variant: str) -> None:
+        props = doc["sites"][0]["properties"]
+        if variant == "typo":
+            props["latt"] = {"value": 51.51}
+            del props["lat"]
+        elif variant == "explicit_null":
+            props["lat"] = None
+            props["latt"] = {"value": 51.51}
+        else:
+            props["completely_unrelated_key"] = 1
+            del props["lat"]
+
+    for variant in ("typo", "explicit_null", "unrelated"):
+        for cont in (True, False):
+            doc = _sample_dict()
+            _mutate_variant(doc, variant)
+            run_dir = tmp_path / f"staged_{variant}_{cont}"
+            run_dir.mkdir()
+            cfg_path = run_dir / "cfg.yml"
+            cfg_path.write_text(
+                yaml.safe_dump(doc, sort_keys=False), encoding="utf-8"
+            )
+            eng = validate_config(
+                cfg_path,
+                mode="public",
+                forcing="off",
+                science_fixes="suggest",
+                continue_on_error=cont,
+            )
+            staged = run_pipeline(
+                str(cfg_path),
+                mode="public",
+                forcing="off",
+                science_fixes="suggest",
+                continue_on_error=cont,
+            )
+            staged_report = ValidationReport(phases=staged.phases)
+            assert staged_report.findings == eng.findings, (variant, cont)
+            assert staged_report.verdict == eng.verdict, (variant, cont)
+            eng_evals = {
+                r["rule_id"]: (r.get("status"), r.get("verdict"), r.get("issue_count"))
+                for r in eng.to_dict()["rule_evaluations"]
+            }
+            staged_evals = {
+                r["rule_id"]: (r.get("status"), r.get("verdict"), r.get("issue_count"))
+                for r in staged_report.to_dict()["rule_evaluations"]
+            }
+            # run_pipeline leaves policy (experimental_features) to the caller
+            # and does not append alongside engine-contract checks on error;
+            # every rule evaluated by both routes must match exactly.
+            shared_keys = set(staged_evals) & set(eng_evals)
+            assert shared_keys, (variant, cont)
+            assert set(staged_evals) <= set(eng_evals), (variant, cont)
+            assert {k: eng_evals[k] for k in shared_keys} == staged_evals, (
+                variant,
+                cont,
+            )

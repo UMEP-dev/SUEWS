@@ -1025,3 +1025,57 @@ def test_assess_simulation_readiness_deduplicates_inner_runtime_records(
 
     for rid, rec in _unique_run_ready(assess_simulation_readiness(_sample_dict())).items():
         assert (rec["status"], rec["reason"]) == ("not_applicable", "disabled"), (rid, rec)
+
+
+def test_staged_pipeline_preserves_input_on_in_place_rejection(tmp_path: Path) -> None:
+    """Rejected in-place staged ABC validation never unlinks the supplied input file."""
+    from supy.data_model.validation.pipeline.orchestrator import run_pipeline
+
+    for name, content in (
+        ("empty.yml", "# comment only\n"),
+        ("list.yml", "[]\n"),
+        ("broken.yml", "model: [unterminated\n"),
+    ):
+        src = tmp_path / name
+        src.write_text(content, encoding="utf-8")
+        run_pipeline(str(src), mode="public", forcing="off", final_yaml_name=src.name)
+        assert src.is_file(), name
+        assert src.read_text(encoding="utf-8") == content, name
+
+    # Symlink alias: neither the symlink nor its target is unlinked on in-place rejection.
+    target = tmp_path / "target.yml"
+    target.write_text("# empty\n", encoding="utf-8")
+    link = tmp_path / "link.yml"
+    link.symlink_to(target)
+    run_pipeline(str(link), mode="public", forcing="off", final_yaml_name=link.name)
+    assert link.is_symlink() and target.is_file()
+    run_pipeline(str(link), mode="public", forcing="off", final_yaml_name=target.name)
+    assert link.is_symlink() and target.is_file()
+
+    # Out-of-place stale output file is still removed on rejection.
+    stale_src = tmp_path / "stale_case.yml"
+    stale_src.write_text("# empty\n", encoding="utf-8")
+    stale_out = tmp_path / f"updated_{stale_src.name}"
+    stale_out.write_text("stale: true\n", encoding="utf-8")
+    run_pipeline(str(stale_src), mode="public", forcing="off")
+    assert stale_src.is_file()
+    assert not stale_out.exists()
+
+    # Dangling symlink, symlink loop, and same-inode alias (e.g. macOS case-insensitive).
+    from supy.data_model.validation.pipeline.orchestrator import _same_yaml_path
+
+    dangling = tmp_path / "dangling.yml"
+    dangling.symlink_to(tmp_path / "does_not_exist.yml")
+    assert _same_yaml_path(dangling, dangling)
+    assert not _same_yaml_path(dangling, stale_src)
+
+    loop_a = tmp_path / "loop_a.yml"
+    loop_b = tmp_path / "loop_b.yml"
+    loop_a.symlink_to(loop_b)
+    loop_b.symlink_to(loop_a)
+    assert _same_yaml_path(loop_a, loop_a)
+    assert not _same_yaml_path(loop_a, loop_b)
+
+    alias = tmp_path / "alias.yml"
+    alias.hardlink_to(stale_src)
+    assert _same_yaml_path(alias, stale_src)

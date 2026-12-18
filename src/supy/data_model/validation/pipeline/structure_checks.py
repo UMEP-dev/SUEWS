@@ -3000,11 +3000,7 @@ def annotate_missing_parameters(
     if forcing == "on":
         # Extract physics configuration if available
         physics_config = None
-        if (
-            isinstance(user_data, Mapping)
-            and isinstance(user_data.get("model"), Mapping)
-            and "physics" in user_data["model"]
-        ):
+        if user_data and "model" in user_data and "physics" in user_data["model"]:
             physics_config = user_data["model"]["physics"]
         forcing_errors, forcing_paths = validate_forcing_data(
             user_file,

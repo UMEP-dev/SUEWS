@@ -576,6 +576,23 @@ def _abc_publication_lock(report_path: Path) -> Iterator[None]:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
+def _same_yaml_path(left: Path, right: Path) -> bool:
+    """Return True when *left* and *right* name or resolve to the same file."""
+    if os.path.normcase(os.path.abspath(left)) == os.path.normcase(
+        os.path.abspath(right)
+    ):
+        return True
+    try:
+        if left.samefile(right):
+            return True
+    except OSError:
+        pass
+    try:
+        return left.resolve(strict=False) == right.resolve(strict=False)
+    except (OSError, RuntimeError):
+        return False
+
+
 def _publish_abc_outputs(
     outputs: dict[Path, Path | None], workspace: Path, report_path: Path
 ) -> None:
@@ -1331,7 +1348,9 @@ def _run_pipeline_staged(
     publish_map: dict[Path, Path | None] = {}
     if publish_yaml:
         publish_map[final_yaml] = Path(staged_yaml)
-    elif not failed or publish_rejected_yaml:
+    elif (not failed or publish_rejected_yaml) and not _same_yaml_path(
+        final_yaml, user_path
+    ):
         publish_map[final_yaml] = None
     publish_map[final_report] = Path(staged_report)
     publish_map[report_json_sidecar(final_report)] = report_json_sidecar(staged_report)

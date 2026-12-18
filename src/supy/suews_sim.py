@@ -292,8 +292,14 @@ class SUEWSSimulation:
                 # default raw snapshot of it is the correct record for
                 # raw-gated completeness checks.
                 patched_paths: set[str] = set()
+                seeded_containers: set[str] = set()
+                derived_alb_refs: dict[str, bool] = {}
                 merged = self._merge_config_updates(
-                    self._config, config, patched_paths_out=patched_paths
+                    self._config,
+                    config,
+                    patched_paths_out=patched_paths,
+                    seeded_containers_out=seeded_containers,
+                    derived_alb_refs_out=derived_alb_refs,
                 )
                 candidate = SUEWSConfig.from_dict(
                     merged,
@@ -304,7 +310,11 @@ class SUEWSSimulation:
                 )
 
                 restore_unset_containers_after_merge(
-                    self._config, candidate, patched_paths
+                    self._config,
+                    candidate,
+                    patched_paths,
+                    seeded_containers=seeded_containers,
+                    derived_alb_refs=derived_alb_refs,
                 )
                 candidate_state = candidate.to_df_state()
                 self._config = candidate
@@ -331,6 +341,8 @@ class SUEWSSimulation:
         updates: dict,
         *,
         patched_paths_out: set[str] | None = None,
+        seeded_containers_out: set[str] | None = None,
+        derived_alb_refs_out: dict[str, bool] | None = None,
     ) -> dict:
         """Merge a partial update dict onto a validated config's dump.
 
@@ -391,7 +403,23 @@ class SUEWSSimulation:
                     derived = getattr(surf_state, "_derived_alb_id", None)
                     if isinstance(derived, tuple) and len(derived) == 2:
                         _, was_null = derived
-                        if was_null:
+                        existing_entry = base_surf.get("alb_id")
+                        existing_ref = (
+                            existing_entry.get("ref")
+                            if isinstance(existing_entry, dict)
+                            and "ref" in existing_entry
+                            else None
+                        )
+                        if existing_ref is not None:
+                            base_surf["alb_id"] = {
+                                "value": None,
+                                "ref": existing_ref,
+                            }
+                            if derived_alb_refs_out is not None:
+                                derived_alb_refs_out[
+                                    f"sites[{idx}].initial_states.{surf_name}.alb_id"
+                                ] = was_null
+                        elif was_null:
                             base_surf["alb_id"] = None
                         else:
                             base_surf.pop("alb_id", None)
@@ -460,13 +488,27 @@ class SUEWSSimulation:
                         base_val.update(patch)
                     else:
                         if "value" not in patch:
-                            # Metadata-only patch with no dumped base entry
-                            # (field at its default): seed the current value
-                            # so re-validation does not see a value-less dict
-                            dumped = attr.model_dump(exclude_none=True, mode="json")
-                            seed = (
-                                dumped if isinstance(dumped, dict) else {"value": dumped}
+                            derived_alb = (
+                                getattr(node_obj, "_derived_alb_id", None)
+                                if key == "alb_id"
+                                else None
                             )
+                            if isinstance(derived_alb, tuple) and len(derived_alb) == 2:
+                                # Keep value as None so set_default_vegetation_albedo
+                                # re-derives cleanly instead of freezing the stale value.
+                                seed = {"value": None}
+                                if derived_alb_refs_out is not None:
+                                    derived_alb_refs_out[key_path] = derived_alb[1]
+                            else:
+                                # Metadata-only patch with no dumped base entry
+                                # (field at its default): seed the current value
+                                # so re-validation does not see a value-less dict
+                                dumped = attr.model_dump(exclude_none=True, mode="json")
+                                seed = (
+                                    dumped
+                                    if isinstance(dumped, dict)
+                                    else {"value": dumped}
+                                )
                             seed.update(patch)
                             patch = seed
                         base_dict[key] = patch
@@ -485,6 +527,12 @@ class SUEWSSimulation:
                             base_val = (
                                 dumped_wd if isinstance(dumped_wd, dict) else {}
                             )
+                            if (
+                                seeded_containers_out is not None
+                                and isinstance(node_obj, BaseModel)
+                                and key not in node_obj.__pydantic_fields_set__
+                            ):
+                                seeded_containers_out.add(key_path)
                         else:
                             base_val = {}
                         base_dict[key] = base_val
@@ -497,12 +545,27 @@ class SUEWSSimulation:
                     and not isinstance(attr, (dict, list))
                 ):
                     # Metadata-only RefValue-shaped patch on a bare-valued
-                    # field: seed the current value before re-validation
-                    current = attr.value if isinstance(attr, Enum) else attr
-                    base_dict[key] = {
-                        "value": copy.deepcopy(current),
-                        **copy.deepcopy(value),
-                    }
+                    # field: seed the current value before re-validation,
+                    # unless this is an unmodified auto-derived alb_id (keep
+                    # value=None so re-derivation runs without freezing it).
+                    derived_alb = (
+                        getattr(node_obj, "_derived_alb_id", None)
+                        if key == "alb_id"
+                        else None
+                    )
+                    if isinstance(derived_alb, tuple) and len(derived_alb) == 2:
+                        base_dict[key] = {
+                            "value": None,
+                            **copy.deepcopy(value),
+                        }
+                        if derived_alb_refs_out is not None:
+                            derived_alb_refs_out[key_path] = derived_alb[1]
+                    else:
+                        current = attr.value if isinstance(attr, Enum) else attr
+                        base_dict[key] = {
+                            "value": copy.deepcopy(current),
+                            **copy.deepcopy(value),
+                        }
                 else:
                     # Scalars, enums, lists, and dict input for non-model
                     # nodes replace wholesale; validation coerces the result

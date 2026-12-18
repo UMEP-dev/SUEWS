@@ -477,3 +477,105 @@ def test_long_hdd_id_facet_snow_wrapped_null_profile_empty_seq_and_wide_int(
     assert "sites[0].properties.vertical_layers.walls" in prov.container_paths
     assert "sites[0].properties.vertical_layers.walls" not in prov.user_set_paths
     assert "sites[0].gridiv" in prov.user_set_paths
+
+
+def test_metadata_only_patch_on_derived_alb_id_does_not_freeze_value() -> None:
+    """Metadata-only ref patch on omitted derived alb_id re-derives when lai_id changes."""
+    raw = _load_sample_dict()
+    raw["sites"][0]["initial_states"]["dectr"].pop("alb_id", None)
+    sim = SUEWSSimulation(deepcopy(raw))
+    sim.update_config({
+        "sites": {
+            0: {
+                "initial_states": {
+                    "dectr": {
+                        "lai_id": 5.5,
+                        "alb_id": {"ref": {"desc": "derived note"}},
+                    }
+                }
+            }
+        }
+    })
+    fresh_doc = deepcopy(raw)
+    fresh_doc["sites"][0]["initial_states"]["dectr"]["lai_id"] = 5.5
+    fresh = SUEWSConfig.from_dict(fresh_doc)
+    assert sim.config is not None
+    alb_obj = sim.config.sites[0].initial_states.dectr.alb_id
+    alb_val = alb_obj.value if isinstance(alb_obj, RefValue) else alb_obj
+    assert alb_val == pytest.approx(fresh.sites[0].initial_states.dectr.alb_id)
+    assert isinstance(alb_obj, RefValue) and alb_obj.ref is not None
+    assert alb_obj.ref.desc == "derived note"
+    prov = capture_provenance_from_model(sim.config)
+    path = "sites[0].initial_states.dectr.alb_id"
+    assert path not in prov.user_set_paths
+    assert path in prov.metadata_only_paths
+
+
+def test_patching_single_omitted_waterdist_destination_keeps_siblings_omitted() -> None:
+    """Patching one destination of omitted paved.waterdist does not promote siblings."""
+    raw = _load_sample_dict()
+    raw["sites"][0]["properties"]["land_cover"]["paved"].pop("waterdist", None)
+    sim = SUEWSSimulation(deepcopy(raw))
+    sim.update_config({
+        "sites": {
+            0: {
+                "properties": {
+                    "land_cover": {"paved": {"waterdist": {"to_runoff": 0.3}}}
+                }
+            }
+        }
+    })
+    assert sim.config is not None
+    prefix = "sites[0].properties.land_cover.paved.waterdist"
+    prov = capture_provenance_from_model(sim.config)
+    assert f"{prefix}.to_runoff" in prov.user_set_paths
+    assert f"{prefix}.to_runoff" in prov.authored_default_paths
+    for sib in ("to_bldgs", "to_dectr", "to_evetr", "to_grass", "to_bsoil", "to_water"):
+        assert f"{prefix}.{sib}" not in prov.user_set_paths
+    # Stays preserved after an unrelated update.
+    sim.update_config({"sites": {0: {"properties": {"lat": 51.6}}}})
+    prov2 = capture_provenance_from_model(sim.config)
+    assert f"{prefix}.to_runoff" in prov2.user_set_paths
+    assert f"{prefix}.to_bldgs" not in prov2.user_set_paths
+
+
+def test_unchecked_capture_omits_default_root_fields_and_doc_only_normalises_containers() -> None:
+    """Unchecked capture excludes omitted root defaults; doc-only capture normalises containers."""
+    raw = _load_sample_dict()
+    raw.pop("strict_initial_state_bounds", None)
+    raw.pop("description", None)
+    raw["model"]["physics"]["emissions"] = 0
+    raw["sites"][0]["properties"]["vertical_layers"]["walls"] = []
+    co2 = (
+        raw["sites"][0]["properties"]
+        .setdefault("anthropogenic_emissions", {})
+        .setdefault("co2", {})
+    )
+    co2["profile_traffic_24hr"] = {"ref": {"desc": "source"}}
+
+    cfg_un = SUEWSConfig.from_dict(deepcopy(raw), use_conditional_validation=False)
+    prov_un = capture_provenance_from_model(cfg_un)
+    assert "strict_initial_state_bounds" not in prov_un.user_set_paths
+    assert "description" not in prov_un.user_set_paths
+
+    # Document-only capture (no model= argument).
+    prov_doc = capture_provenance_from_document(deepcopy(raw))
+    walls_path = "sites[0].properties.vertical_layers.walls"
+    prof_path = "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr"
+    assert walls_path in prov_doc.container_paths
+    assert walls_path not in prov_doc.user_set_paths
+    assert prof_path in prov_doc.container_paths
+    assert f"{prof_path}.ref" in prov_doc.metadata_only_paths
+
+
+def test_in_place_clear_of_omitted_model_sequence_is_recorded() -> None:
+    """Clearing an omitted default model sequence records the container as changed."""
+    raw = _load_sample_dict()
+    raw["sites"][0]["properties"]["vertical_layers"].pop("walls", None)
+    cfg = SUEWSConfig.from_dict(deepcopy(raw))
+    walls_path = "sites[0].properties.vertical_layers.walls"
+    assert walls_path not in capture_provenance_from_model(cfg).container_paths
+    cfg.sites[0].properties.vertical_layers.walls.clear()
+    prov = capture_provenance_from_model(cfg)
+    assert walls_path in prov.container_paths
+    assert walls_path not in prov.user_set_paths

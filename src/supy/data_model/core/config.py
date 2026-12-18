@@ -3223,8 +3223,16 @@ class SUEWSConfig(DataModelBase):
                 # model_validator(mode='after') receives the fully-constructed
                 # object, so attribute assignment is safe here. This runs before
                 # validate_albedo_ranges (validators execute in definition order).
+                existing_alb = surface_state.alb_id
+                existing_ref = (
+                    existing_alb.ref if isinstance(existing_alb, RefValue) else None
+                )
                 was_set = "alb_id" in surface_state.__pydantic_fields_set__
-                surface_state.alb_id = alb_calc
+                surface_state.alb_id = (
+                    RefValue(value=alb_calc, ref=existing_ref)
+                    if existing_ref is not None
+                    else alb_calc
+                )
                 if not was_set:
                     surface_state.__pydantic_fields_set__.discard("alb_id")
                 if hasattr(surface_state, "_derived_alb_id"):

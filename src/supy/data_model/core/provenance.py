@@ -39,7 +39,8 @@ from dataclasses import dataclass, field
 import enum
 import math
 import re
-from typing import Any
+import types
+from typing import Any, Union, get_args, get_origin
 
 from pydantic import BaseModel
 
@@ -454,13 +455,146 @@ def capture_provenance_from_document(
     normalised = _normalise_doc_for_provenance(raw_doc)
     acc = _ProvenanceAccumulator()
     _walk_document_node(normalised, "", acc)
-    provenance = acc.freeze(admission=admission)
+    provenance = _normalise_document_provenance_by_schema(
+        acc.freeze(admission=admission), normalised
+    )
     if model is not None:
         return enrich_provenance_with_model_defaults(provenance, model)
     return provenance
 
 
 _PATH_SEGMENT_RE = re.compile(r"([A-Za-z0-9_]+)|\[(\d+)\]")
+
+
+def _annotation_is_model_class(annotation: Any) -> type[BaseModel] | None:
+    """Return the first non-``RefValue`` ``BaseModel`` subclass inside *annotation*."""
+    if annotation is None:
+        return None
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return None if issubclass(annotation, RefValue) else annotation
+    origin = get_origin(annotation)
+    if origin in {Union, types.UnionType}:
+        for arg in get_args(annotation):
+            if arg is type(None):
+                continue
+            found = _annotation_is_model_class(arg)
+            if found is not None:
+                return found
+    return None
+
+
+def _annotation_is_model_sequence(annotation: Any) -> type[BaseModel] | None:
+    """Return the element ``BaseModel`` subclass when *annotation* is a sequence of models."""
+    if annotation is None:
+        return None
+    origin = get_origin(annotation)
+    if origin in {Union, types.UnionType}:
+        for arg in get_args(annotation):
+            if arg is type(None):
+                continue
+            found = _annotation_is_model_sequence(arg)
+            if found is not None:
+                return found
+        return None
+    if origin in {list, tuple}:
+        args = get_args(annotation)
+        if args:
+            return _annotation_is_model_class(args[0])
+    return None
+
+
+def _lookup_schema_field_info(path: str) -> tuple[type[BaseModel], str, Any] | None:
+    """Walk ``SUEWSConfig.model_fields`` along *path* without building any model."""
+    from .config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+
+    tokens = _PATH_SEGMENT_RE.findall(path)
+    if not tokens:
+        return None
+    cur_cls: type[BaseModel] | None = SUEWSConfig
+    last_info: tuple[type[BaseModel], str, Any] | None = None
+    for idx, (key, idx_str) in enumerate(tokens):
+        if idx_str:
+            if last_info is None:
+                return None
+            cur_cls = _annotation_is_model_sequence(last_info[2].annotation)
+            if cur_cls is None:
+                return None
+            continue
+        if cur_cls is None or key not in cur_cls.model_fields:
+            return None
+        field_info = cur_cls.model_fields[key]
+        last_info = (cur_cls, key, field_info)
+        if idx + 1 < len(tokens):
+            next_is_idx = bool(tokens[idx + 1][1])
+            if not next_is_idx:
+                cur_cls = _annotation_is_model_class(field_info.annotation)
+    return last_info
+
+
+def _lookup_raw_doc_value(doc: Any, path: str) -> tuple[bool, Any]:
+    """Return ``(found, value)`` for *path* inside a plain mapping/list document."""
+    cur = doc
+    for key, idx_str in _PATH_SEGMENT_RE.findall(path):
+        if idx_str:
+            i = int(idx_str)
+            if not isinstance(cur, (list, tuple)) or i >= len(cur):
+                return False, None
+            cur = cur[i]
+        elif isinstance(cur, Mapping) and key in cur:
+            cur = cur[key]
+        elif isinstance(cur, Mapping) and key.isdigit() and int(key) in cur:
+            cur = cur[int(key)]
+        else:
+            return False, None
+    return True, cur
+
+
+def _normalise_document_provenance_by_schema(
+    provenance: UserProvenance,
+    raw_doc: Any,
+) -> UserProvenance:
+    """Normalise empty model sequences and ref-only model containers without a live model."""
+    empty_seqs: set[str] = set()
+    for path in provenance.user_set_paths:
+        found, raw_val = _lookup_raw_doc_value(raw_doc, path)
+        if found and isinstance(raw_val, (list, tuple)) and len(raw_val) == 0:
+            info = _lookup_schema_field_info(path)
+            if info is not None:
+                _, _, fi = info
+                if _annotation_is_model_sequence(fi.annotation) is not None or _is_model_sequence(
+                    exit_gate._field_default(info[0], info[1], fi)
+                ):
+                    empty_seqs.add(path)
+    rewritten_meta: set[str] = set()
+    added_containers: set[str] = set()
+    meta_changed = False
+    for path in provenance.metadata_only_paths:
+        if not path.endswith(".ref"):
+            info = _lookup_schema_field_info(path)
+            if (
+                info is not None
+                and _annotation_is_model_class(info[2].annotation) is not None
+            ):
+                rewritten_meta.add(f"{path}.ref")
+                added_containers.add(path)
+                meta_changed = True
+                continue
+        rewritten_meta.add(path)
+    if not empty_seqs and not meta_changed:
+        return provenance
+    return UserProvenance(
+        user_set_paths=provenance.user_set_paths - empty_seqs,
+        explicit_null_paths=provenance.explicit_null_paths,
+        authored_default_paths=provenance.authored_default_paths,
+        container_paths=provenance.container_paths | empty_seqs | added_containers,
+        metadata_only_paths=(
+            frozenset(rewritten_meta)
+            if meta_changed
+            else provenance.metadata_only_paths
+        ),
+        applied_fix_paths=provenance.applied_fix_paths,
+        admission=provenance.admission,
+    )
 
 
 def _lookup_path_value_and_default(
@@ -774,7 +908,10 @@ def _walk_model_sequence_field(
 ) -> bool:
     """Walk a list/tuple field holding nested models."""
     seq_found = False
+    struct_changed = False
     if isinstance(child, (list, tuple)):
+        if not explicit and isinstance(default, (list, tuple)) and len(child) != len(default):
+            struct_changed = True
         default_seq = default if (not explicit and isinstance(default, (list, tuple))) else ()
         for idx, item in enumerate(child):
             item_path = f"{field_path}[{idx}]"
@@ -801,9 +938,9 @@ def _walk_model_sequence_field(
         acc.user_set.add(field_path)
         acc.explicit_null.add(field_path)
         return True
-    if explicit or seq_found:
+    if explicit or seq_found or struct_changed:
         acc.containers.add(field_path)
-    return seq_found
+    return seq_found or struct_changed
 
 
 def _record_plain_leaf(
@@ -887,8 +1024,8 @@ def _walk_model_node(
     """
     node_cls = type(node)
     fields_set = node.__pydantic_fields_set__
-    factory_fields: AbstractSet[str] = (
-        default_node.__pydantic_fields_set__
+    factory_fields: frozenset[str] = (
+        frozenset(default_node.__pydantic_fields_set__)
         if (
             not parent_explicit
             and isinstance(default_node, BaseModel)
@@ -896,6 +1033,9 @@ def _walk_model_node(
         )
         else frozenset()
     )
+    authored_override = getattr(node, "_authored_factory_fields", None)
+    if authored_override and factory_fields:
+        factory_fields -= authored_override
     found_any = False
 
     for name, field_info in node_cls.model_fields.items():
@@ -919,6 +1059,8 @@ def _walk_model_node(
                 and len(derived) == 2
                 and _same_physical_value(child, derived[0])
             ):
+                if isinstance(child, RefValue) and child.ref is not None:
+                    acc.metadata_only.add(field_path)
                 if derived[1]:
                     acc.user_set.add(field_path)
                     acc.explicit_null.add(field_path)
@@ -957,11 +1099,48 @@ def _path_is_patched(field_path: str, patched_paths: AbstractSet[str]) -> bool:
     )
 
 
+def _restore_derived_alb_id(
+    candidate: BaseModel,
+    cand_set: set[str],
+    name: str,
+    cand_child: Any,
+    was_null: bool,
+) -> None:
+    """Restore derived ``alb_id`` unset marker and cached value after merge."""
+    if not was_null:
+        cand_set.discard(name)
+    if hasattr(candidate, "_derived_alb_id") and cand_child is not None:
+        phys = _unwrap_physical(cand_child)
+        if isinstance(phys, (int, float)) and not isinstance(phys, bool):
+            candidate._derived_alb_id = (float(phys), was_null)
+
+
+def _record_seeded_factory_fields(
+    orig_child: BaseModel,
+    cand_child: BaseModel,
+    field_path: str,
+    patched_paths: AbstractSet[str],
+) -> None:
+    """Carry over previously authored and newly patched factory child names."""
+    if not hasattr(cand_child, "_authored_factory_fields"):
+        return
+    child_prefix = f"{field_path}."
+    newly_patched = frozenset(
+        p[len(child_prefix) :]
+        for p in patched_paths
+        if p.startswith(child_prefix) and "." not in p[len(child_prefix) :]
+    )
+    prev = getattr(orig_child, "_authored_factory_fields", frozenset())
+    cand_child._authored_factory_fields = prev | newly_patched
+
+
 def restore_unset_containers_after_merge(
     original: BaseModel,
     candidate: BaseModel,
     patched_paths: AbstractSet[str],
     *,
+    seeded_containers: AbstractSet[str] = frozenset(),
+    derived_alb_refs: Mapping[str, bool] | None = None,
     prefix: str = "",
 ) -> None:
     """Preserve unset field-set markers on untouched default-built blocks after merge.
@@ -986,17 +1165,46 @@ def restore_unset_containers_after_merge(
             # Wholesale replacement: keep every field-set marker inside the new subtree.
             continue
         patched = _path_is_patched(field_path, patched_paths)
-        if name not in orig_set and not patched:
-            cand_set.discard(name)
         orig_child = original.__dict__.get(name)
         cand_child = candidate.__dict__.get(name)
-        if (
-            isinstance(orig_child, BaseModel)
-            and not isinstance(orig_child, RefValue)
-            and type(orig_child) is type(cand_child)
-        ):
+        if derived_alb_refs and field_path in derived_alb_refs:
+            _restore_derived_alb_id(
+                candidate, cand_set, name, cand_child, derived_alb_refs[field_path]
+            )
+            continue
+        same_model_type = isinstance(orig_child, BaseModel) and type(orig_child) is type(
+            cand_child
+        )
+        is_seeded = (
+            name not in orig_set
+            and same_model_type
+            and (
+                field_path in seeded_containers
+                or bool(getattr(orig_child, "_authored_factory_fields", None))
+            )
+        )
+        if is_seeded and patched:
+            # Keep the seeded factory container unset so untouched siblings stay
+            # factory defaults, and record only the explicitly patched children.
+            cand_set.discard(name)
+            _record_seeded_factory_fields(
+                orig_child, cand_child, field_path, patched_paths
+            )
+            continue
+        if name not in orig_set and not patched:
+            cand_set.discard(name)
+            if same_model_type and hasattr(orig_child, "_authored_factory_fields"):
+                cand_child._authored_factory_fields = getattr(
+                    orig_child, "_authored_factory_fields", frozenset()
+                )
+        if same_model_type and not isinstance(orig_child, RefValue):
             restore_unset_containers_after_merge(
-                orig_child, cand_child, patched_paths, prefix=field_path
+                orig_child,
+                cand_child,
+                patched_paths,
+                seeded_containers=seeded_containers,
+                derived_alb_refs=derived_alb_refs,
+                prefix=field_path,
             )
         elif (
             _is_model_sequence(orig_child)
@@ -1015,6 +1223,8 @@ def restore_unset_containers_after_merge(
                         orig_item,
                         cand_item,
                         patched_paths,
+                        seeded_containers=seeded_containers,
+                        derived_alb_refs=derived_alb_refs,
                         prefix=f"{field_path}[{idx}]",
                     )
 
@@ -1041,11 +1251,22 @@ def capture_provenance_from_model(
     if adm == exit_gate.ADMISSION_UNCHECKED and isinstance(
         model.__dict__.get("model"), Mapping
     ):
-        raw_doc = {
-            k: v
-            for k, v in model.__dict__.items()
-            if not k.startswith("_") and k not in _EXCLUDED_ROOT_KEYS
-        }
+        root_cls = type(model)
+        root_set = model.__pydantic_fields_set__
+        raw_doc: dict[str, Any] = {}
+        for k, v in model.__dict__.items():
+            if k.startswith("_") or k in _EXCLUDED_ROOT_KEYS:
+                continue
+            if k in root_set:
+                raw_doc[k] = v
+                continue
+            fi = root_cls.model_fields.get(k)
+            if fi is not None:
+                default = exit_gate._field_default(root_cls, k, fi)
+                if default is not exit_gate._NO_DEFAULT and not _same_physical_value(
+                    v, default
+                ):
+                    raw_doc[k] = v
         return capture_provenance_from_document(raw_doc, admission=adm)
     acc = _ProvenanceAccumulator()
     _walk_model_node(model, "", None, acc)

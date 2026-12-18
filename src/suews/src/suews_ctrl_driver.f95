@@ -2018,6 +2018,10 @@ CONTAINS
          stebbsState => modState%stebbsState &
          )
 
+         ! First initialise the SPARTACUS output variables to -999
+         ! (to be filled only where SPARTACUS is used)
+         dataOutLineSPARTACUS = -999.0D0
+
          ! Reject StorageHeatMethod == SHM_STEBBS when STEBBS is disabled
          ! consistently with SUEWS_cal_Qs before consuming STEBBS state (#2363).
          IF (config%StorageHeatMethod == SHM_STEBBS .AND. &

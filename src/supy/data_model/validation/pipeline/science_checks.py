@@ -21,6 +21,7 @@ from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -291,14 +292,20 @@ _BULK_CHANGE_LEAF_THRESHOLD = 25
 
 
 def _json_safe_value(value: Any) -> Any:
-    """Convert raw patch payloads (including tuples and NumPy scalars) to JSON-safe Python values."""
-    if value is None or isinstance(value, (bool, int, float, str)):
+    """Convert raw patch payloads (including non-finite floats, tuples, and NumPy scalars) to strict JSON-safe Python values."""
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "Infinity" if value > 0 else "-Infinity"
         return value
     if hasattr(value, "item") and not isinstance(value, (dict, list, tuple, Mapping)):
         try:
             scalar = value.item()
             if scalar is None or isinstance(scalar, (bool, int, float, str)):
-                return scalar
+                return _json_safe_value(scalar)
         except Exception:
             pass
     if isinstance(value, (list, tuple)):
@@ -306,6 +313,13 @@ def _json_safe_value(value: Any) -> Any:
     if isinstance(value, Mapping):
         return {str(k): _json_safe_value(v) for k, v in value.items()}
     return str(value)
+
+
+def _is_nullified_value(value: Any) -> bool:
+    """Return True for scalar ``None`` or a list/tuple whose elements are all ``None``."""
+    return value is None or (
+        isinstance(value, (list, tuple)) and all(item is None for item in value)
+    )
 
 
 def _join_relative_path(base: str, rel: str) -> str:
@@ -332,9 +346,9 @@ def _collapse_expanded_null_sets(
     unit: str | None,
     base_path: str | None,
 ) -> tuple[dict[str, Any], ...] | None:
-    """Collapse > 25 homogeneous all-None ``set`` patches into one ``nullify_tree`` entry."""
+    """Collapse > 25 homogeneous nullifying ``set`` patches into one ``nullify_tree`` entry."""
     if len(patches) <= _BULK_CHANGE_LEAF_THRESHOLD or not all(
-        p.action == "set" and p.new_value is None for p in patches
+        p.action == "set" and _is_nullified_value(p.new_value) for p in patches
     ):
         return None
     prefix = _common_dotted_prefix([p.path for p in patches]) or (base_path or "")
@@ -363,7 +377,11 @@ def _collapse_expanded_null_sets(
 
 
 def _patch_to_change_entries(
-    patch: ConfigPatch, *, unit: str | None
+    patch: ConfigPatch,
+    *,
+    unit: str | None,
+    typed_current: Any = _UNSET,
+    omit_current: bool = False,
 ) -> list[dict[str, Any]]:
     """Convert one ``ConfigPatch`` into one or more structured change entries."""
     if patch.action == "nullify_tree":
@@ -371,11 +389,16 @@ def _patch_to_change_entries(
         if leaf_map is not None and 0 < len(leaf_map) <= _BULK_CHANGE_LEAF_THRESHOLD:
             expanded: list[dict[str, Any]] = []
             for rel_path, orig_val in leaf_map.items():
+                proposed = (
+                    [None] * len(orig_val)
+                    if isinstance(orig_val, (list, tuple))
+                    else None
+                )
                 leaf_entry: dict[str, Any] = {
                     "path": _join_relative_path(patch.path, str(rel_path)),
                     "action": "set",
                     "current_value": _json_safe_value(orig_val),
-                    "proposed_value": None,
+                    "proposed_value": proposed,
                 }
                 if unit is not None:
                     leaf_entry["unit"] = unit
@@ -396,13 +419,13 @@ def _patch_to_change_entries(
     item: dict[str, Any] = {
         "path": patch.path,
         "action": patch.action,
-        "current_value": _json_safe_value(patch.old_value),
-        "proposed_value": (
-            None
-            if patch.action == "delete"
-            else _json_safe_value(patch.new_value)
-        ),
     }
+    if not (omit_current and patch.had_original is False):
+        cur_val = patch.old_value if typed_current is _UNSET else typed_current
+        item["current_value"] = _json_safe_value(cur_val)
+    item["proposed_value"] = (
+        None if patch.action == "delete" else _json_safe_value(patch.new_value)
+    )
     if unit is not None:
         item["unit"] = unit
     return [item]
@@ -413,6 +436,8 @@ def _build_issue_changes(
     *,
     unit: str | None = None,
     base_path: str | None = None,
+    typed_current: Any = _UNSET,
+    omit_current: bool = False,
 ) -> tuple[dict[str, Any], ...]:
     """Build structured JSON-ready ``changes`` entries from bound ``ConfigPatch`` items."""
     if not patches:
@@ -420,9 +445,21 @@ def _build_issue_changes(
     collapsed = _collapse_expanded_null_sets(patches, unit=unit, base_path=base_path)
     if collapsed is not None:
         return collapsed
+    single_typed = (
+        typed_current
+        if len(patches) == 1 and patches[0].action != "nullify_tree"
+        else _UNSET
+    )
     entries: list[dict[str, Any]] = []
     for patch in patches:
-        entries.extend(_patch_to_change_entries(patch, unit=unit))
+        entries.extend(
+            _patch_to_change_entries(
+                patch,
+                unit=unit,
+                typed_current=single_typed,
+                omit_current=omit_current,
+            )
+        )
     return tuple(entries)
 
 
@@ -534,8 +571,13 @@ class ScienceSuggestion:
 
     def to_dict(self) -> dict:
         yaml_path = self.path or self.parameter
+        typed_cur = self.old_value if self.has_current_value is True else _UNSET
         changes = _build_issue_changes(
-            self.patches, unit=self.unit, base_path=yaml_path
+            self.patches,
+            unit=self.unit,
+            base_path=yaml_path,
+            typed_current=typed_cur,
+            omit_current=(self.has_current_value is False),
         )
         current_value = _resolve_issue_current_value(
             self.old_value, self.has_current_value, changes
@@ -567,8 +609,13 @@ class ScienceSuggestion:
         from .report_schema import Issue
 
         yaml_path = self.path or self.parameter
+        typed_cur = self.old_value if self.has_current_value is True else _UNSET
         changes = _build_issue_changes(
-            self.patches, unit=self.unit, base_path=yaml_path
+            self.patches,
+            unit=self.unit,
+            base_path=yaml_path,
+            typed_current=typed_cur,
+            omit_current=(self.has_current_value is False),
         )
         current_value = _resolve_issue_current_value(
             self.old_value, self.has_current_value, changes
@@ -621,16 +668,34 @@ def _adjustment_to_issue(adj: "ScientificAdjustment"):
 
     parameter = adj.parameter
     yaml_path = _adjustment_path(parameter, adj.site_index, adj.patches)
+    typed_cur = adj.old_value if adj.has_current_value is True else _UNSET
     changes = _build_issue_changes(
-        adj.patches, unit=adj.unit, base_path=yaml_path
+        adj.patches,
+        unit=adj.unit,
+        base_path=yaml_path,
+        typed_current=typed_cur,
+        omit_current=(adj.has_current_value is False),
     )
     current_value = _resolve_issue_current_value(
         adj.old_value, adj.has_current_value, changes
     )
     is_delete = len(changes) == 1 and changes[0].get("action") == "delete"
+    is_omitted_single = (
+        adj.has_current_value is False
+        and len(adj.patches) == 1
+        and adj.patches[0].had_original is False
+    )
     if adj.has_current_value is False and adj.new_value is None:
         message = (
             adj.reason.rstrip(".") + "." if adj.reason else f"Set {parameter} to null."
+        )
+    elif is_omitted_single:
+        new_tok = _format_value_token(adj.new_value, adj.unit)
+        change_summary = f"omitted -> {new_tok}"
+        message = (
+            f"{change_summary} ({adj.reason})"
+            if adj.reason
+            else f"Adjusted {parameter}: {change_summary}"
         )
     elif adj.has_current_value is False:
         field_names = ", ".join(c["path"].split(".")[-1] for c in changes) or parameter
@@ -828,16 +893,31 @@ def _adjustment_to_suggestion(adjustment: ScientificAdjustment) -> ScienceSugges
     yaml_path = _adjustment_path(
         adjustment.parameter, adjustment.site_index, adjustment.patches
     )
+    typed_cur = adjustment.old_value if adjustment.has_current_value is True else _UNSET
     changes = _build_issue_changes(
-        adjustment.patches, unit=adjustment.unit, base_path=yaml_path
+        adjustment.patches,
+        unit=adjustment.unit,
+        base_path=yaml_path,
+        typed_current=typed_cur,
+        omit_current=(adjustment.has_current_value is False),
     )
     reason_text = (adjustment.suggest_reason or adjustment.reason).rstrip(".")
     is_delete = len(changes) == 1 and changes[0].get("action") == "delete"
+    is_omitted_single = (
+        adjustment.has_current_value is False
+        and len(adjustment.patches) == 1
+        and adjustment.patches[0].had_original is False
+    )
     if adjustment.has_current_value is False and adjustment.new_value is None:
         message = (
             f"{reason_text}."
             if reason_text
             else f"Would set {adjustment.parameter} to null."
+        )
+    elif is_omitted_single:
+        proposed_tok = _format_value_token(adjustment.new_value, adjustment.unit)
+        message = (
+            f"{reason_text}. Current value: omitted; suggested value: {proposed_tok}."
         )
     elif adjustment.has_current_value is False:
         field_names = (

@@ -6,13 +6,19 @@ from copy import deepcopy
 from importlib.resources import files
 import json
 
+from click.testing import CliRunner
 import pytest
 import yaml
 
+from supy.cmd.validate_config import cli as validate_cli
+from supy.data_model.validation.core.yaml_helpers import (
+    get_mean_monthly_air_temperature,
+)
 from supy.data_model.validation.engine import validate_config
 from supy.data_model.validation.pipeline import report_schema, science_checks
 from supy.data_model.validation.pipeline.document import ConfigPatch
 from supy.data_model.validation.pipeline.patches import (
+    plan_land_cover_fraction_patches,
     plan_model_dependent_nullification_patches,
     plan_rcmethod_patches,
     plan_seasonal_patches,
@@ -534,3 +540,181 @@ def test_normalised_expanded_nullify_tree_collapses_and_rewrites_paths() -> None
     null_adjs = science_checks._to_scientific_adjustments(plan.adjustments)
     sci_text = create_science_report([], null_adjs, science_fixes="apply")
     assert "Applied (1634) scientific update(s):" in sci_text
+
+
+def test_non_finite_current_value_serialises_strict_json(tmp_path) -> None:
+    """YAML .nan initial temperature serialises cleanly under strict RFC 8259 JSON."""
+    cfg = _load_sample()
+    cfg["sites"][0]["initial_states"]["paved"]["tin"] = {"value": float("nan")}
+    report = validate_config(cfg, mode="public", science_fixes="suggest")
+    strict_text = json.dumps(report.to_dict(), allow_nan=False)
+    decoded = json.loads(strict_text)
+    paved = next(
+        f
+        for f in decoded["findings"]
+        if f["rule_id"] == "initial_state_temperatures"
+        and f["yaml_path"] == "sites[0].initial_states.paved"
+    )
+    tin_change = next(
+        ch for ch in paved["changes"] if ch["path"].endswith(".paved.tin")
+    )
+    assert tin_change["current_value"] == "NaN"
+    assert isinstance(tin_change["proposed_value"], float)
+
+    cfg_path = tmp_path / "nan_tin.yml"
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    cli_res = CliRunner().invoke(
+        validate_cli, [str(cfg_path), "--dry-run", "--format", "json"]
+    )
+    assert cli_res.exit_code == 0, cli_res.output
+    cli_payload = json.loads(cli_res.stdout)
+    json.dumps(cli_payload, allow_nan=False)
+
+
+def test_full_numerical_precision_beyond_six_decimals(tmp_path) -> None:
+    """Structured findings preserve exact float64 precision through API and CLI JSON."""
+    cfg = _load_sample()
+    # Adjust paved.sfr with significant digits beyond 6 decimal places (drift = -4.56789e-5).
+    cfg["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {
+        "value": 0.429954321
+    }
+    lat = cfg["sites"][0]["properties"]["lat"]["value"]
+    lng = cfg["sites"][0]["properties"]["lng"]["value"]
+    expected_temp = get_mean_monthly_air_temperature(lat, lng, 1)
+    assert expected_temp is not None
+    assert expected_temp != round(expected_temp, 6)
+    expected_sfr = 0.429954321 + (1.0 - (0.429954321 + 0.38 + 0.0 + 0.02 + 0.03 + 0.0 + 0.14))
+
+    report = validate_config(cfg, mode="public", science_fixes="suggest")
+    decoded = json.loads(json.dumps(report.to_dict(), allow_nan=False))
+
+    paved_temp = next(
+        f
+        for f in decoded["findings"]
+        if f["rule_id"] == "initial_state_temperatures"
+        and f["yaml_path"] == "sites[0].initial_states.paved"
+    )
+    assert paved_temp["suggested_value"] == expected_temp
+    by_path = {ch["path"]: ch for ch in paved_temp["changes"]}
+    assert by_path["sites[0].initial_states.paved.tsfc"]["proposed_value"] == expected_temp
+    assert by_path["sites[0].initial_states.paved.tin"]["proposed_value"] == expected_temp
+    assert by_path["sites[0].initial_states.paved.temperature"]["proposed_value"] == [
+        expected_temp
+    ] * 5
+
+    sfr_finding = next(
+        f for f in decoded["findings"] if f["code"] == "land_cover.fraction_drift"
+    )
+    assert sfr_finding["suggested_value"] == expected_sfr
+    assert sfr_finding["changes"][0]["proposed_value"] == expected_sfr
+
+    cfg_path = tmp_path / "precision.yml"
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    cli_res = CliRunner().invoke(
+        validate_cli, [str(cfg_path), "--dry-run", "--format", "json"]
+    )
+    assert cli_res.exit_code == 0, cli_res.output
+    cli_findings = json.loads(cli_res.stdout)["data"]["files"][0]["findings"]
+    cli_temp = next(
+        f
+        for f in cli_findings
+        if f["rule_id"] == "initial_state_temperatures"
+        and f["yaml_path"] == "sites[0].initial_states.paved"
+    )
+    assert cli_temp["suggested_value"] == expected_temp
+    cli_sfr = next(f for f in cli_findings if f["code"] == "land_cover.fraction_drift")
+    assert cli_sfr["suggested_value"] == expected_sfr
+
+
+def test_leaf_threshold_boundary_25_vs_26_and_wrapped_list_shape() -> None:
+    """<= 25 leaves expand per-field (preserving wrapped-list shape); >= 26 stay compact."""
+    leaves_25 = {f"k{i}": i for i in range(25)}
+    leaves_25["k0"] = [1.0, 2.0, 3.0]
+    p25 = ConfigPatch(
+        path="sites[0].properties.stebbs",
+        action="nullify_tree",
+        old_value=leaves_25,
+    )
+    ch25 = science_checks._build_issue_changes((p25,))
+    assert len(ch25) == 25
+    assert ch25[0]["action"] == "set"
+    assert ch25[0]["current_value"] == [1.0, 2.0, 3.0]
+    assert ch25[0]["proposed_value"] == [None, None, None]
+    assert ch25[1]["proposed_value"] is None
+
+    leaves_26 = {f"k{i}": i for i in range(26)}
+    p26 = ConfigPatch(
+        path="sites[0].properties.stebbs",
+        action="nullify_tree",
+        old_value=leaves_26,
+    )
+    ch26 = science_checks._build_issue_changes((p26,))
+    assert len(ch26) == 1
+    assert ch26[0]["action"] == "nullify_tree"
+    assert ch26[0]["affected_count"] == 26
+    assert len(ch26[0]["affected_paths"]) == 26
+
+
+def test_omitted_vs_null_soilstore_quoted_sfr_and_lex_sorted_profile() -> None:
+    """Distinguish omitted vs null soilstore, align quoted sfr types, and handle sorted profile keys."""
+    cfg = _load_sample()
+    cfg["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = {
+        "value": 100.0
+    }
+    cfg["sites"][0]["initial_states"]["paved"].pop("soilstore", None)
+    cfg["sites"][0]["initial_states"]["paved"].pop("soilstore_id", None)
+    cfg["sites"][0]["properties"]["land_cover"]["grass"]["soil_store_capacity"] = {
+        "value": 100.0
+    }
+    cfg["sites"][0]["initial_states"]["grass"]["soilstore"] = {"value": None}
+
+    soil_plan = plan_soilstore_initialisation_patches(cfg)
+    soil_findings = {
+        a.parameter: science_checks._adjustment_to_suggestion(a)
+        .to_issue()
+        .to_finding_dict()
+        for a in science_checks._to_scientific_adjustments(soil_plan.adjustments)
+    }
+    omitted_f = soil_findings["initial_states.paved.soilstore"]
+    assert "current_value" not in omitted_f
+    assert "current_value" not in omitted_f["changes"][0]
+    assert "Current value: omitted" in omitted_f["message"]
+
+    null_f = soil_findings["initial_states.grass.soilstore"]
+    assert null_f["current_value"] is None
+    assert null_f["changes"][0]["current_value"] is None
+
+    # Quoted land-cover fraction reports consistent float type at both levels.
+    cfg_quoted = _load_sample()
+    cfg_quoted["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {
+        "value": "0.429954321"
+    }
+    sfr_plan = plan_land_cover_fraction_patches(cfg_quoted)
+    assert sfr_plan.patches[0].old_value == "0.429954321"
+    sfr_f = (
+        science_checks._adjustment_to_suggestion(
+            science_checks._to_scientific_adjustments(sfr_plan.adjustments)[0]
+        )
+        .to_issue()
+        .to_finding_dict()
+    )
+    assert isinstance(sfr_f["current_value"], float)
+    assert isinstance(sfr_f["changes"][0]["current_value"], float)
+    assert sfr_f["current_value"] == sfr_f["changes"][0]["current_value"]
+
+    # Lexicographically ordered 144-slot profile still summarises as slots 1-144 while keeping key order.
+    cfg_lex = _load_sample()
+    cfg_lex["model"]["physics"]["stebbs"]["enabled"] = True
+    lex_keys = sorted(str(i) for i in range(1, 145))
+    cfg_lex["sites"][0]["properties"]["building_archetype"][
+        "profile_setpoint_temperature_heating_air"
+    ]["working_day"] = dict.fromkeys(lex_keys, 20.0)
+    sp_plan = plan_setpointmethod_patches(cfg_lex)
+    wd_adj = next(
+        a
+        for a in science_checks._to_scientific_adjustments(sp_plan.adjustments)
+        if a.parameter.endswith("heating_air.working_day")
+    )
+    wd_f = science_checks._adjustment_to_suggestion(wd_adj).to_issue().to_finding_dict()
+    assert "slots 1-144 (144 entries)" in wd_f["message"]
+    assert wd_f["changes"][0]["affected_paths"] == lex_keys

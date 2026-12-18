@@ -207,8 +207,8 @@ def _summarise_path_list(
     if count == 0:
         return "0 parameters"
     if count > limit and all(p.isdecimal() for p in paths):
-        nums = [int(p) for p in paths]
-        if nums == list(range(nums[0], nums[0] + count)):
+        nums = sorted(int(p) for p in paths)
+        if len(set(nums)) == count and nums == list(range(nums[0], nums[0] + count)):
             return f"slots {nums[0]}-{nums[-1]} ({count} entries)"
     if count <= limit:
         return ", ".join(paths)
@@ -2366,7 +2366,7 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                     old_value=cur_raw if had_original else None,
                     new_value=target_val,
                     unit="mm",
-                    has_current_value=True,
+                    has_current_value=had_original,
                     reason=reason,
                     physics=True,
                     destructive=False,

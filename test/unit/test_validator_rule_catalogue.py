@@ -2593,11 +2593,25 @@ def _assert_rule_reporting_contract(
             for e in report.errors
         )
     if severity == "SUGGESTION":
-        assert all(
-            i.action_kind == "tool_apply"
-            and (i.suggested_value is not None or bool(i.changes))
-            for i in hits
-        )
+        assert all(i.action_kind == "tool_apply" for i in hits)
+        for i in hits:
+            if i.suggested_value is None:
+                assert i.changes, (rule_id, i)
+                assert all(
+                    ch.get("action") in {"delete", "nullify_tree"}
+                    or (
+                        ch.get("action") == "set"
+                        and "proposed_value" in ch
+                        and (
+                            ch["proposed_value"] is None
+                            or (
+                                isinstance(ch["proposed_value"], list)
+                                and all(v is None for v in ch["proposed_value"])
+                            )
+                        )
+                    )
+                    for ch in i.changes
+                ), (rule_id, i)
         assert all(not i.applied_fix for i in hits)
 
     record = _evaluation(report, rule_id)

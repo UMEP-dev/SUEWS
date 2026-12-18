@@ -42,100 +42,187 @@ MODULE module_phys_narp
    USE module_ctrl_const_options, ONLY: SNOW_ENABLED
    IMPLICIT NONE
 
+   ! Source of incoming longwave radiation, decoded from NetRadiationMethod by
+   ! RadMethod. Internal to the kernel: these are not user-facing option codes.
+   INTEGER, PARAMETER, PUBLIC :: LDOWN_NONE = 0 ! not needed, or no source for this code
+   INTEGER, PARAMETER, PUBLIC :: LDOWN_OBSERVED = 1 ! read from forcing
+   INTEGER, PARAMETER, PUBLIC :: LDOWN_CLOUD = 2 ! NARP, from observed cloud fraction
+   INTEGER, PARAMETER, PUBLIC :: LDOWN_AIR = 3 ! NARP, cloud fraction from air temperature and RH
+
+   PRIVATE :: ldown_source_from_digit, reject_netradiationmethod
+
 CONTAINS
    !==============================================================================
    SUBROUTINE RadMethod( &
       NetRadiationMethod, & !input
       SnowUse, & !input
-      NetRadiationMethod_use, AlbedoChoice, ldown_option) !output
+      NetRadiationMethod_use, AlbedoChoice, ldown_source) !output
       IMPLICIT NONE
-      INTEGER, INTENT(in) :: NetRadiationMethod ! the one from RunControl setting
-      INTEGER, INTENT(in) :: SnowUse
-      INTEGER, INTENT(out) :: NetRadiationMethod_use ! processed NetRadiationMethod to be used for other radiation calculations
-      INTEGER, INTENT(out) :: AlbedoChoice, ldown_option
-      !Determine what should be done with respect to radiation
+      INTEGER, INTENT(in) :: NetRadiationMethod ! config net radiation option
+      INTEGER, INTENT(in) :: SnowUse ! config flag for whether snow is used
+      INTEGER, INTENT(out) :: NetRadiationMethod_use ! processed NetRadiationMethod to be used for radiation calculations
+      INTEGER, INTENT(out) :: AlbedoChoice
+      INTEGER, INTENT(out) :: ldown_source ! incoming longwave source, one of LDOWN_* [-]
+
+      ! Every output is defined before any branch, so an unusable code
+      ! (negative, or 1000) cannot return an undefined value.
+      NetRadiationMethod_use = -999
       AlbedoChoice = 0
-      ldown_option = 0
-      IF (NetRadiationMethod == 0) THEN !Observed Q* from the met input file will be used
+      ldown_source = LDOWN_NONE
+
+      IF (NetRadiationMethod == 0) THEN !Observed Q* is read from forcing file
          NetRadiationMethod_use = 0
-         !  ldown_option is not required if NetRadiationMethodX=0 as LDOWN calculations are skipped
 
          IF (SnowUse == SNOW_ENABLED) THEN !If snow is modelled, NARP is needed for surface temperature
-            ! NetRadiationMethod=3000
             NetRadiationMethod_use = 3000
-            ldown_option = 3 !LDOWN will be modelled
-            !NetRadiationMethod=NetRadiationMethod/1000
+            ! NARP models ldown from air temperature and RH for the snow
+            ! partition, even when ldown is observed (gh#2865).
+            ldown_source = LDOWN_AIR
          END IF
 
-      ELSEIF (NetRadiationMethod > 0) THEN !Modelled Q* is used (NARP)
+      ELSEIF (NetRadiationMethod > 0) THEN !Q* is modelled
          AlbedoChoice = -9
          IF (NetRadiationMethod < 100) THEN
             AlbedoChoice = 0
             ! after the introduction of iteration-based tsurf, TS 20 Sep 2019
-            NetRadiationMethod_use = MOD(NetRadiationMethod, 10)
-            IF (NetRadiationMethod_use == 1) ldown_option = 1
-            IF (NetRadiationMethod_use == 2) ldown_option = 2
-            IF (NetRadiationMethod_use == 3) ldown_option = 3
-            ! recover values before modulus calculation
+            ldown_source = ldown_source_from_digit(MOD(NetRadiationMethod, 10))
             NetRadiationMethod_use = NetRadiationMethod
-
-            ! prior to introduction of iteration-based tsurf, TS 20 Sep 2019
-            ! IF (NetRadiationMethod == 1) ldown_option = 1
-            ! IF (NetRadiationMethod == 2) ldown_option = 2
-            ! IF (NetRadiationMethod == 3) ldown_option = 3
-            ! NetRadiationMethod_use = NetRadiationMethod
 
          ELSEIF (NetRadiationMethod >= 100 .AND. NetRadiationMethod < 1000) THEN
+            ! experimental zenith angle-correction options
             AlbedoChoice = 1
-            IF (NetRadiationMethod == 100) ldown_option = 1
-            IF (NetRadiationMethod == 200) ldown_option = 2
-            IF (NetRadiationMethod == 300) ldown_option = 3
+            IF (NetRadiationMethod == 100) ldown_source = LDOWN_OBSERVED
+            IF (NetRadiationMethod == 200) ldown_source = LDOWN_CLOUD
+            IF (NetRadiationMethod == 300) ldown_source = LDOWN_AIR
             NetRadiationMethod_use = NetRadiationMethod/100
 
-            !choose Ldown method for Spartacus
          ELSEIF (NetRadiationMethod > 1000) THEN
+            ! SPARTACUS options
             AlbedoChoice = 0
-            NetRadiationMethod_use = MOD(NetRadiationMethod, 10)
-            IF (NetRadiationMethod_use == 1) ldown_option = 1
-            IF (NetRadiationMethod_use == 2) ldown_option = 2
-            IF (NetRadiationMethod_use == 3) ldown_option = 3
-            ! recover values before modulus calculation
+            ldown_source = ldown_source_from_digit(MOD(NetRadiationMethod, 10))
             NetRadiationMethod_use = NetRadiationMethod
+
             !If bad NetRadiationMethod value
             IF (MOD(NetRadiationMethod, 10) > 3 .OR. AlbedoChoice == -9) THEN
 #ifdef wrf
                WRITE (*, *) 'NetRadiationMethod=', NetRadiationMethod_use
                WRITE (*, *) 'Value not usable'
 #endif
-               CALL set_supy_error(100, 'NARP: NetRadiationMethod value not usable')
+               CALL reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
                RETURN
             END IF
+
+         ELSE ! NetRadiationMethod = 1000 which isn't supported
+            CALL reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
+            RETURN
 
          END IF
 
          !If bad NetRadiationMethod value
-         IF (MOD(NetRadiationMethod, 10) > 3 .OR. AlbedoChoice == -9) THEN
+         IF (MOD(NetRadiationMethod, 10) > 3 .OR. AlbedoChoice == -9 .OR. &
+                ldown_source == LDOWN_NONE) THEN
 #ifdef wrf
             WRITE (*, *) 'NetRadiationMethod=', NetRadiationMethod_use
             WRITE (*, *) 'Value not usable'
 #endif
-            CALL set_supy_error(100, 'NARP: NetRadiationMethod value not usable')
+            CALL reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
             RETURN
          END IF
+
+      ELSE ! negative NetRadiationMethod
+         CALL reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
+         RETURN
       END IF
 
    END SUBROUTINE RadMethod
+
+   ! Incoming longwave source named by one digit of a NetRadiationMethod code
+   ! (1 observed, 2 observed cloud fraction, 3 air temperature and RH), or
+   ! LDOWN_NONE for any other digit.
+   PURE INTEGER FUNCTION ldown_source_from_digit(digit)
+      INTEGER, INTENT(IN) :: digit
+      SELECT CASE (digit)
+      CASE (1)
+         ldown_source_from_digit = LDOWN_OBSERVED
+      CASE (2)
+         ldown_source_from_digit = LDOWN_CLOUD
+      CASE (3)
+         ldown_source_from_digit = LDOWN_AIR
+      CASE DEFAULT
+         ldown_source_from_digit = LDOWN_NONE
+      END SELECT
+   END FUNCTION ldown_source_from_digit
+
+   ! Raise fatal error 100 for an unusable NetRadiationMethod and set every
+   ! RadMethod output to its sentinel, so a partly decoded code is never
+   ! returned.
+   SUBROUTINE reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
+      INTEGER, INTENT(out) :: NetRadiationMethod_use
+      INTEGER, INTENT(out) :: AlbedoChoice
+      INTEGER, INTENT(out) :: ldown_source
+
+      NetRadiationMethod_use = -999
+      AlbedoChoice = -999
+      ldown_source = LDOWN_NONE
+      CALL set_supy_error(100, 'RadMethod: NetRadiationMethod value not usable')
+   END SUBROUTINE reject_netradiationmethod
+
+   !==============================================================================
+   SUBROUTINE NARP_cal_ldown( &
+      ldown_source, Temp_C, ea_hPa, RH, fcld_obs, & ! input
+      ldown, fcld) ! output
+      ! Incoming longwave radiation from the NARP parameterisation (Loridan et al. 2011; Offerle et al., 2003):
+      ! The Prata (1996) clear-sky emissivity, adjusted for cloud fraction, times
+      ! sigma*T_air**4. Depends on air temperature and humidity only, not on the
+      ! surface, so it is computed once per radiation evaluation before NARP.
+      ! Observed incoming longwave needs no parameterisation and is assigned by the caller.
+      IMPLICIT NONE
+
+      INTEGER, INTENT(in) :: ldown_source ! LDOWN_CLOUD or LDOWN_AIR [-]
+      REAL(KIND(1D0)), INTENT(in) :: Temp_C ! air temperature [degC]
+      REAL(KIND(1D0)), INTENT(in) :: ea_hPa ! vapour pressure [hPa]
+      REAL(KIND(1D0)), INTENT(in) :: RH ! relative humidity [%]
+      REAL(KIND(1D0)), INTENT(in) :: fcld_obs ! observed cloud fraction, used by LDOWN_CLOUD [-]
+      REAL(KIND(1D0)), INTENT(out) :: ldown ! incoming longwave radiation [W m-2]
+      REAL(KIND(1D0)), INTENT(out) :: fcld ! cloud fraction used for ldown [-]
+
+      REAL(KIND(1D0)) :: Temp_K ! air temperature [K]
+      REAL(KIND(1D0)) :: SIGMATK4 ! black-body emission at air temperature [W m-2]
+      REAL(KIND(1D0)) :: EMIS_A ! atmospheric emissivity [-]
+
+      SELECT CASE (ldown_source)
+      CASE (LDOWN_CLOUD)
+         fcld = fcld_obs
+      CASE (LDOWN_AIR)
+         fcld = WC_fraction(RH, Temp_C)
+      CASE DEFAULT
+         CALL set_supy_error(122, 'NARP_cal_ldown: ldown_source value not usable')
+         ldown = -999.0D0
+         fcld = -999.0D0
+         RETURN
+      END SELECT
+
+      ! Same arithmetic as the former in-loop code in NARP; 
+      ! WC_fraction now runs before PRATA_EMIS (independant so results unchanged)
+      ! Compute black body emission from atmosphere, then emissivity, then resulting ldown
+      Temp_K = Temp_C + C2K
+      SIGMATK4 = SBConst*Temp_K**4
+      EMIS_A = PRATA_EMIS(Temp_K, ea_hPa)
+      EMIS_A = EMIS_CLOUD(EMIS_A, fcld)
+      ldown = EMIS_A*SIGMATK4
+
+   END SUBROUTINE NARP_cal_ldown
 
    !==============================================================================
    SUBROUTINE NARP( &
       nsurf, sfr_surf, tsfc_surf, SnowFrac, alb, emis, IceFrac, & ! input:
       NARP_EMIS_SNOW, &
-      ZENITH_deg, kdown, Temp_C, RH, Press_hPa, qn1_obs, ldown_obs, fcld_obs, &
+      ZENITH_deg, kdown, Temp_C, qn1_obs, LDOWN, &
       SnowAlb, &
-      AlbedoChoice, ldown_option, &
+      AlbedoChoice, &
       NetRadiationMethod_use, DiagQN, &
       qn_surf, &
-      QSTARall, QSTAR_SF, QSTAR_S, kclear, KUPall, LDOWN, LUPall, fcld, TSURFall, & ! output:
+      QSTARall, QSTAR_SF, QSTAR_S, kclear, KUPall, LUPall, TSURFall, & ! output:
       qn1_ind_snow, kup_ind_snow, Tsurf_ind_snow, Tsurf_surf, &
       albedo_snowfree)
       !KCLEAR,FCLD,DTIME,KDOWN,QSTARall,KUPall,LDOWN,LUPall,TSURFall,&
@@ -150,10 +237,7 @@ CONTAINS
       !QSTARall (W/m2) = net all wave radiation
       !KCLEAR          = clear sky incoming solar radiation
       !KUPall          = reflect solar radiation
-      !LDOWN           = incoming longwave radiation (observed or modelled depending on ldown_option)
       !LUPall          = outgoing longwaver radiation
-      !FCLD            = estimated cloud fraction (used only for emissivity estimate)
-      !                  FCLD USED AS INPUT ALSO
       !TSURFall (DEG C)= estimated surface temperature
       !QSTAR_SF        = net all wave radiation for snow free surface
       !QSTAR_S         = net all wave radiation for SnowPack
@@ -161,19 +245,14 @@ CONTAINS
       !INPUT FIELDS
       !KDOWN (W/m2) = incoming solar radiation
       !T (DEG C)    = air temperature near model height
-      !RH (%)       = relative humidity near model height
-      !PRESS (mb)   = station pressure, use estimate if unavailable
       !qn1_obs      = Observed Q*
-      !ldown_obs      = Observed Ldown
+      !LDOWN (W/m2) = incoming longwave radiation, observed or from NARP_cal_ldown
 
       !INTERNAL FIELDS
       ! TemP_K = air temperature in K
-      ! ES_hPs = saturation vapor pressure (hPa)
-      ! EA_Pa = vapor pressure (hPa)
       ! ZENITH = solar zenith angle
       ! albedo_snowfree = surface albedo
       ! EMIS0 = surface emissivity
-      ! EMIS_A = atmospheric emissivity
       ! LUPCORR = correction for surface heating by kdown (W/m2)
       ! SIGMATK4 = energy flux density
       ! KDOWN_HR = hourly average insolation
@@ -193,11 +272,8 @@ CONTAINS
       ! REAL(KIND(1D0)), INTENT(in) :: tsurf_0
       REAL(KIND(1D0)), INTENT(in) :: kdown
       REAL(KIND(1D0)), INTENT(in) :: Temp_C
-      REAL(KIND(1D0)), INTENT(in) :: RH
-      REAL(KIND(1D0)), INTENT(in) :: Press_hPa
       REAL(KIND(1D0)), INTENT(in) :: qn1_obs
-      REAL(KIND(1D0)), INTENT(in) :: ldown_obs
-      REAL(KIND(1D0)), INTENT(in) :: fcld_obs ! observed cloud fraction [0-1] for ldown_option 2
+      REAL(KIND(1D0)), INTENT(in) :: LDOWN ! incoming longwave radiation [W m-2]
       REAL(KIND(1D0)), INTENT(in) :: SnowAlb
       REAL(KIND(1D0)), INTENT(in) :: NARP_EMIS_SNOW
 
@@ -205,7 +281,6 @@ CONTAINS
       INTEGER, INTENT(in) :: NetRadiationMethod_use ! the one processed by RadMethod
       ! INTEGER, INTENT(in) :: storageheatmethod ! needed for separate surface temperatures
       INTEGER, INTENT(in) :: AlbedoChoice ! flag if correction to albedo of snow cover should be applied
-      INTEGER, INTENT(in) :: ldown_option ! flag for different ldown modelling options; 1 for obs; see code below for other parameterisations
       INTEGER, INTENT(in) :: DiagQN
 
       REAL(KIND(1D0)), INTENT(out) :: QSTARall
@@ -213,9 +288,7 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(out) :: QSTAR_S
       REAL(KIND(1D0)), INTENT(out) :: kclear
       REAL(KIND(1D0)), INTENT(out) :: KUPall
-      REAL(KIND(1D0)), INTENT(out) :: LDOWN
       REAL(KIND(1D0)), INTENT(out) :: LUPall
-      REAL(KIND(1D0)), INTENT(out) :: fcld
       REAL(KIND(1D0)), INTENT(out) :: TSURFall
 
       REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(out) :: qn1_ind_snow
@@ -239,7 +312,7 @@ CONTAINS
 
       REAL(KIND(1D0)) :: Temp_K, ZENITH, QSTAR, QSTAR_SNOW, KUP_SNOW, LUP_SNOW
       REAL(KIND(1D0)) :: TSURF_SNOW_K, TSURF_SNOW_C, KUP, LUP, TSURF_K, TSURF_C
-      REAL(KIND(1D0)) :: EMIS0, EMIS_A
+      REAL(KIND(1D0)) :: EMIS0
       REAL(KIND(1D0)) :: LUPCORR, SIGMATK4, KDOWN_HR
       INTEGER :: is
 
@@ -275,11 +348,7 @@ CONTAINS
       QSTAR_S = 0
       kclear = 0
       KUPall = 0
-      IF (ldown_option .NE. 1) THEN
-         LDOWN = 0
-      END IF
       LUPall = 0
-      fcld = MERGE(fcld_obs, 0.0D0, ldown_option == 2)
       TSURFall = 0
 
       qn1_ind_snow = 0
@@ -289,12 +358,6 @@ CONTAINS
       Tsurf_surf = 0
       albedo_snowfree = 0.2 ! arbitrary non-zero value for initialisatoin
       albedo_snow = SnowAlb
-
-      IF (ldown_option == 1) THEN !Observed ldown provided as forcing
-         ldown = ldown_obs
-      ELSE
-         ldown = 0 !to be filled in NARP
-      END IF
 
       !Total snowfree surface fraction
       SF_all = 0
@@ -306,8 +369,6 @@ CONTAINS
       DO is = 1, nsurf
          IF (DiagQN == 1) WRITE (*, *) 'is ', is
 
-         EMIS_A = PRATA_EMIS(Temp_K, Press_hPa)
-
          !--------------------------------------------------
          !-------SNOW FREE SURFACE--------------------------
 
@@ -318,20 +379,6 @@ CONTAINS
             albedo_snowfree = ALB(is)
          END IF
          EMIS0 = EMIS(is)
-
-         !Downward longwave radiation
-         IF (ldown_option == 3) THEN !Always use RH
-            FCLD = WC_fraction(RH, Temp_C)
-            EMIS_A = EMIS_CLOUD(EMIS_A, FCLD)
-         ELSEIF (ldown_option == 2) THEN ! FCLD obs, came from input
-            EMIS_A = EMIS_CLOUD(EMIS_A, FCLD)
-         END IF
-         IF (DiagQN == 1) WRITE (*, *) 'ldown_option: ', ldown_option, 'FCLD:', FCLD
-
-         IF (ldown_option > 1) THEN ! Forcing available if ldown_option=1, model otherwise
-            LDOWN = EMIS_A*SIGMATK4
-            IF (DiagQN == 1) WRITE (*, *) 'EMIS_A: ', EMIS_A, 'SIGMATK4:', SIGMATK4, 'LDOWN: ', LDOWN
-         END IF
 
          !Upward longwave radiation
          !NARP

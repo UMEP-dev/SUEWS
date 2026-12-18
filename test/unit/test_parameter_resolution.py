@@ -1391,3 +1391,93 @@ def test_silent_invalid_relation_write_is_caught_by_export_and_validator() -> No
 
     report = ValidationEngine().validate(cfg, _relations=[rel])
     assert any(i.severity == "ERROR" for p in report.phases for i in p.issues)
+
+
+def test_registry_rejects_parent_descendant_write_collision_and_allows_disjoint() -> None:
+    """Parent/descendant footprint prefixes collide; disjoint siblings do not."""
+    r1 = _make_bldgs_alb_relation(relation_id="rel_parent", derived_alb=0.2)
+    parent_rel = ParameterRelation(
+        relation_id="rel_parent",
+        description="writes full height array",
+        reads=("sites.*.properties.lat",),
+        writes=("sites.*.properties.vertical_layers.height",),
+        depends_on=(),
+        rule_id="test_parent",
+        apply=r1.apply,
+    )
+    child_rel = ParameterRelation(
+        relation_id="rel_child",
+        description="writes indexed height entry",
+        reads=("sites.*.properties.lat",),
+        writes=("sites[0].properties.vertical_layers.height[1]",),
+        depends_on=(),
+        rule_id="test_child",
+        apply=r1.apply,
+    )
+    with pytest.raises(ValueError, match="write-write collision"):
+        RelationRegistry([parent_rel, child_rel], order=("rel_parent", "rel_child"))
+
+    ordered_child = ParameterRelation(
+        relation_id="rel_child",
+        description="writes indexed height entry after parent",
+        reads=("sites.*.properties.lat",),
+        writes=("sites[0].properties.vertical_layers.height[1]",),
+        depends_on=("rel_parent",),
+        rule_id="test_child",
+        apply=r1.apply,
+    )
+    reg_ok = RelationRegistry(
+        [parent_rel, ordered_child], order=("rel_parent", "rel_child")
+    )
+    assert len(reg_ok.ordered_relations) == 2
+
+    sibling_rel = ParameterRelation(
+        relation_id="rel_sibling",
+        description="writes disjoint height index",
+        reads=("sites.*.properties.lat",),
+        writes=("sites[0].properties.vertical_layers.height[0]",),
+        depends_on=(),
+        rule_id="test_sibling",
+        apply=r1.apply,
+    )
+    reg_sib = RelationRegistry(
+        [sibling_rel, child_rel], order=("rel_sibling", "rel_child")
+    )
+    assert len(reg_sib.ordered_relations) == 2
+
+
+def test_phase_b_simultaneous_null_preserves_authored_default_on_repaired_sibling() -> None:
+    """When another field blocks pre-fix model build, repaired sibling keeps authored_default."""
+    from supy.data_model.core.state import SurfaceInitialState  # ruff: ignore[import-outside-top-level]
+
+    raw_def = SurfaceInitialState().soilstore
+    default_soilstore = float(
+        raw_def.value if isinstance(raw_def, RefValue) else raw_def
+    )
+
+    raw = _load_sample_dict()
+    raw["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": None}
+    raw["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = {
+        "value": default_soilstore
+    }
+    raw["sites"][0]["properties"]["land_cover"]["bldgs"]["soil_store_capacity"] = {
+        "value": max(default_soilstore - 50.0, 10.0)
+    }
+    raw["sites"][0]["initial_states"]["bldgs"]["soilstore"] = {
+        "value": default_soilstore
+    }
+
+    with pytest.raises((ValueError, StructuredRuleError)):
+        SUEWSConfig.from_dict(deepcopy(raw))
+
+    report = ValidationEngine().validate(
+        raw, forcing="off", science_fixes="apply"
+    )
+    assert report.resolution_report is not None
+    assert report.resolution_report.status == "resolved"
+    prov = report.resolution_report.provenance
+    assert prov is not None
+    bldgs_path = "sites[0].initial_states.bldgs.soilstore"
+    assert prov.is_user_set(bldgs_path)
+    assert prov.is_authored_default(bldgs_path)
+    assert prov.is_applied_fix(bldgs_path)

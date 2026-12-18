@@ -84,7 +84,7 @@ def _footprints_overlap(left: str, right: str) -> bool:
         return True
     lsegs = _footprint_segments(left)
     rsegs = _footprint_segments(right)
-    if len(lsegs) != len(rsegs):
+    if not lsegs or not rsegs:
         return False
     return all("*" in {ls, rs} or ls == rs for ls, rs in zip(lsegs, rsegs))
 

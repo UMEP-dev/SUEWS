@@ -789,6 +789,7 @@ def _check_config_engine_contract(
     config_err: str | None,
     *,
     rule_id_on_missing: str = "pydantic_model",
+    just_built: bool = True,
 ) -> list[Issue]:
     """Validate configuration-only execution invariants via ``validate_for_engine()``.
 
@@ -817,7 +818,10 @@ def _check_config_engine_contract(
     from ..core import exit_gate  # ruff: ignore[import-outside-top-level]
 
     try:
-        with exit_gate.just_built(config_obj):
+        if just_built:
+            with exit_gate.just_built(config_obj):
+                config_obj.validate_for_engine()
+        else:
             config_obj.validate_for_engine()
     except Exception as exc:
         from ..core.field_errors import StructuredRuleError

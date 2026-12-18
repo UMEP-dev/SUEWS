@@ -3376,6 +3376,51 @@ def _evaluate_parameter_resolution(
             authored_provenance = enrich_provenance_with_model_defaults(
                 authored_provenance, pre_fix_model
             )
+        else:
+            # A simultaneous repairable error (e.g. an unrelated null) can block
+            # whole-document pre-fix model construction. Still classify repaired
+            # authored leaves against their schema defaults from pre_fix_doc so
+            # authored_default is not lost when applied_fix_paths are excluded.
+            from ..core.provenance import (  # ruff: ignore[import-outside-top-level]
+                _lookup_raw_doc_value,
+                _lookup_schema_field_info,
+                _normalise_doc_for_provenance,
+                _resolve_field_default,
+                _same_physical_value,
+            )
+
+            norm_pre = _normalise_doc_for_provenance(pre_fix_doc)
+            matched_pre: set[str] = set()
+            for path in (
+                applied_fix_paths
+                & authored_provenance.user_set_paths
+                - authored_provenance.explicit_null_paths
+                - authored_provenance.authored_default_paths
+            ):
+                found, raw_val = _lookup_raw_doc_value(norm_pre, path)
+                if not found:
+                    continue
+                info = _lookup_schema_field_info(path)
+                if info is None:
+                    continue
+                default_val = _resolve_field_default(info[0], info[1], info[2], None)
+                if default_val is not exit_gate._NO_DEFAULT and _same_physical_value(
+                    raw_val, default_val
+                ):
+                    matched_pre.add(path)
+            if matched_pre:
+                authored_provenance = UserProvenance(
+                    user_set_paths=authored_provenance.user_set_paths,
+                    explicit_null_paths=authored_provenance.explicit_null_paths,
+                    authored_default_paths=(
+                        authored_provenance.authored_default_paths
+                        | frozenset(matched_pre)
+                    ),
+                    container_paths=authored_provenance.container_paths,
+                    metadata_only_paths=authored_provenance.metadata_only_paths,
+                    applied_fix_paths=authored_provenance.applied_fix_paths,
+                    admission=authored_provenance.admission,
+                )
 
     eff_prov = authored_provenance.with_applied_fix_paths(applied_fix_paths)
     if eff_prov.admission == exit_gate.ADMISSION_LEGACY_DF_STATE:
@@ -3425,37 +3470,11 @@ def _evaluate_parameter_resolution(
         copy_on_noop=False,
     )
     if phases and (resolved_model is not effective_model or res_report.has_derivations):
-        from ..core.field_errors import StructuredRuleError  # ruff: ignore[import-outside-top-level]
+        from .readiness import _check_config_engine_contract  # ruff: ignore[import-outside-top-level]
 
-        try:
-            resolved_model.validate_for_engine()
-        except StructuredRuleError as exc:
-            for finding in exc.findings:
-                phases[-1].issues.append(
-                    Issue(
-                        phase="C",
-                        severity=SEVERITY_ERROR,
-                        code=finding.code,
-                        message=finding.message,
-                        yaml_path=finding.path,
-                        site_index=finding.site_index,
-                        category="PARAMETER_RESOLUTION",
-                        verdict="needs_input",
-                        rule_id=finding.rule_id,
-                    )
-                )
-        except ValueError as exc:
-            phases[-1].issues.append(
-                Issue(
-                    phase="C",
-                    severity=SEVERITY_ERROR,
-                    code=RULE_FAILED,
-                    message=str(exc),
-                    category="PARAMETER_RESOLUTION",
-                    verdict="needs_input",
-                    rule_id="parameter_resolution",
-                )
-            )
+        phases[-1].issues.extend(
+            _check_config_engine_contract(resolved_model, None, just_built=False)
+        )
     if res_report.conflicts and phases:
         conflict_issues, conflict_records = _resolution_conflicts_to_phase_records(
             res_report

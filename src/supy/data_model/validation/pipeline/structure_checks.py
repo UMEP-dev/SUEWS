@@ -2996,12 +2996,17 @@ def annotate_missing_parameters(
 
     # Validate forcing data if enabled
     forcing_errors = []
+    forcing_paths = None
     if forcing == "on":
         # Extract physics configuration if available
         physics_config = None
-        if user_data and "model" in user_data and "physics" in user_data["model"]:
+        if (
+            isinstance(user_data, Mapping)
+            and isinstance(user_data.get("model"), Mapping)
+            and "physics" in user_data["model"]
+        ):
             physics_config = user_data["model"]["physics"]
-        forcing_errors, _ = validate_forcing_data(
+        forcing_errors, forcing_paths = validate_forcing_data(
             user_file,
             physics=physics_config,
             _preloaded_user_data=forcing_user_data,
@@ -3182,6 +3187,12 @@ def annotate_missing_parameters(
                 replace(invalid_field_result(exc).to_issue(), phase="A")
             )
     forcing_deferred = forcing == "on" and forcing_file_is_runtime(user_data)
+    forcing_blocked = (
+        forcing == "on"
+        and not forcing_deferred
+        and not forcing_errors
+        and forcing_paths is None
+    )
     rule_evals = _build_phase_a_rule_evaluations(
         vl_checked=True,
         vl_active=vl_active,
@@ -3191,6 +3202,7 @@ def annotate_missing_parameters(
         forcing_ran=(forcing == "on"),
         forcing_enabled=(forcing == "on"),
         forcing_deferred=forcing_deferred,
+        forcing_blocked=forcing_blocked,
         forcing_errors=forcing_errors,
         forcing_warnings=forcing_warnings,
         schema_ran=True,
@@ -3254,6 +3266,7 @@ def _build_phase_a_rule_evaluations(
     forcing_ran: bool = False,
     forcing_enabled: bool = False,
     forcing_deferred: bool = False,
+    forcing_blocked: bool = False,
     forcing_errors=None,
     forcing_warnings=None,
     schema_ran: bool = False,
@@ -3440,6 +3453,17 @@ def _build_phase_a_rule_evaluations(
                 rule_id="forcing_data",
                 status=f_status,  # type: ignore[arg-type]
                 reason=f_reason,  # type: ignore[arg-type]
+                verdict=None,
+                blocks=False,
+                issue_count=0,
+            )
+        )
+    elif forcing_ran and not f_errs and forcing_blocked:
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="forcing_data",
+                status="blocked",
+                reason="upstream_failed",
                 verdict=None,
                 blocks=False,
                 issue_count=0,

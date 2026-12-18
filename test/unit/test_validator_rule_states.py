@@ -733,39 +733,83 @@ def test_assess_simulation_readiness_deduplicates_inner_runtime_records(
             ]
         },
     )
-    monkeypatch.setattr(
-        "supy.data_model.validation.readiness._check_checkpoint_compatibility",
-        lambda *a, **kw: (
-            [],
-            RuleEvaluationRecord(
-                rule_id="restart_readiness", status="blocked", reason="parse_failed"
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            "supy.data_model.validation.readiness._check_checkpoint_compatibility",
+            lambda *a, **kw: (
+                [],
+                RuleEvaluationRecord(
+                    rule_id="restart_readiness", status="blocked", reason="parse_failed"
+                ),
             ),
-        ),
-    )
-    _, rt_records = evaluate_runtime_readiness_for_config(
-        None,
-        source_path=None,
-        forcing="off",
-        phases=[phase_a_pf],
-        checkpoint=object(),
-        _entry_prepared=True,
-    )
+        )
+        _, rt_records = evaluate_runtime_readiness_for_config(
+            None,
+            source_path=None,
+            forcing="off",
+            phases=[phase_a_pf],
+            checkpoint=object(),
+            _entry_prepared=True,
+        )
     rt_map = {r.rule_id: r for r in rt_records}
     for rid in ("run_period", "backend_readiness"):
         assert (rt_map[rid].status, rt_map[rid].reason) == ("blocked", "parse_failed")
 
-    # Staged ABC pipeline with a Phase A crash (no Phase A evaluations) and an
-    # explicit checkpoint still backfills forcing_data.
+    # Malformed model (model: null) with forcing="on" reports forcing_data as
+    # blocked/upstream_failed (not clean completed) on both in-memory and staged
+    # routes, with and without a real missing checkpoint.
     null_model = tmp_path / "null_model.yml"
     null_model.write_text("model: null\n", encoding="utf-8")
-    staged_ckpt = run_pipeline(
-        str(null_model), mode="public", forcing="on", checkpoint=object()
-    )
-    rr_ckpt = _unique_run_ready(staged_ckpt.phases)
-    assert (rr_ckpt["forcing_data"]["status"], rr_ckpt["forcing_data"]["reason"]) == (
-        "blocked",
-        "upstream_failed",
-    )
+    missing_ckpt = tmp_path / "missing_ckpt.json"
+    for ckpt in (None, missing_ckpt):
+        mem_rep = validate_config(
+            null_model, mode="public", forcing="on", checkpoint=ckpt
+        )
+        staged_res = run_pipeline(
+            str(null_model), mode="public", forcing="on", checkpoint=ckpt
+        )
+        mem_rr = _unique_run_ready(mem_rep)
+        staged_rr = _unique_run_ready(staged_res.phases)
+        assert mem_rr["forcing_data"] == staged_rr["forcing_data"]
+        assert (
+            mem_rr["forcing_data"]["status"],
+            mem_rr["forcing_data"]["reason"],
+        ) == ("blocked", "upstream_failed")
+        if ckpt is not None:
+            for issues, rr in (
+                (mem_rep.issues, mem_rr),
+                ([i for p in staged_res.phases for i in p.issues], staged_rr),
+            ):
+                assert any(i.code == "runtime.restart_invalid" for i in issues)
+                assert rr["restart_readiness"]["status"] == "completed"
+                assert rr["restart_readiness"]["blocks"] is True
+
+    # Non-mapping YAML roots ('null', '[]') with an explicit missing checkpoint
+    # validate the checkpoint on both in-memory and staged ABC routes.
+    for name, content in (("empty_root.yml", "null\n"), ("list_root.yml", "[]\n")):
+        bad_root = tmp_path / name
+        bad_root.write_text(content, encoding="utf-8")
+        mem_rep = validate_config(
+            bad_root, mode="public", forcing="off", checkpoint=missing_ckpt
+        )
+        staged_res = run_pipeline(
+            str(bad_root), mode="public", forcing="off", checkpoint=missing_ckpt
+        )
+        mem_rr = _unique_run_ready(mem_rep)
+        staged_rr = _unique_run_ready(staged_res.phases)
+        assert mem_rr == staged_rr
+        assert any(
+            i.code == "runtime.restart_invalid"
+            for p in staged_res.phases
+            for i in p.issues
+        )
+        assert staged_rr["restart_readiness"]["status"] == "completed"
+        assert staged_rr["restart_readiness"]["blocks"] is True
+        for rid in ("forcing_data", "run_period", "backend_readiness"):
+            assert (staged_rr[rid]["status"], staged_rr[rid]["reason"]) == (
+                "blocked",
+                "parse_failed",
+            )
 
     # Live model that fails admission reports blocked/upstream_failed (not
     # not_applicable/disabled from the inner forcing="off" pass), while a bare

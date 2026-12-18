@@ -1415,8 +1415,8 @@ def _phase_a_forcing_check(
     forcing: str,
     forcing_snapshot: Any,
     physics_known: bool = True,
-) -> tuple[bool, bool, list[str], list[str]]:
-    """Run Phase A's forcing check: ``(ran, deferred, errors, warnings)``.
+) -> tuple[bool, bool, bool, list[str], list[str]]:
+    """Run Phase A's forcing check: ``(ran, deferred, blocked, errors, warnings)``.
 
     It reads the forcing entry from the user's own data, so it runs even when
     a structural check has stopped Phase A early.  When the physics block
@@ -1425,13 +1425,13 @@ def _phase_a_forcing_check(
     """
     forcing_ran = forcing == "on" and source_path is not None
     if not forcing_ran:
-        return False, False, [], []
+        return False, False, False, [], []
     physics_config = None
     if physics_known and isinstance(working, dict):
         model = working.get("model")
         if isinstance(model, dict):
             physics_config = model.get("physics")
-    forcing_errors, _ = phase_a.validate_forcing_data(
+    forcing_errors, forcing_paths = phase_a.validate_forcing_data(
         str(source_path),
         physics=physics_config,
         _preloaded_user_data=forcing_snapshot,
@@ -1441,7 +1441,16 @@ def _phase_a_forcing_check(
     if phase_a.forcing_file_is_runtime(working):
         forcing_deferred = True
         forcing_warnings.append(phase_a.RUNTIME_FORCING_WARNING)
-    return forcing_ran, forcing_deferred, list(forcing_errors), forcing_warnings
+    forcing_blocked = (
+        not forcing_deferred and not forcing_errors and forcing_paths is None
+    )
+    return (
+        forcing_ran,
+        forcing_deferred,
+        forcing_blocked,
+        list(forcing_errors),
+        forcing_warnings,
+    )
 
 
 def _early_phase_a_forcing(
@@ -1453,7 +1462,7 @@ def _early_phase_a_forcing(
     physics_known: bool = True,
 ) -> tuple[list[Issue], dict]:
     """Run the forcing check for an early Phase A stop: issues and its record."""
-    ran, deferred, errors, warnings = _phase_a_forcing_check(
+    ran, deferred, blocked, errors, warnings = _phase_a_forcing_check(
         working,
         source_path=source_path,
         forcing=forcing,
@@ -1474,6 +1483,7 @@ def _early_phase_a_forcing(
             forcing_ran=ran,
             forcing_enabled=(forcing == "on"),
             forcing_deferred=deferred,
+            forcing_blocked=blocked,
             forcing_errors=errors,
             forcing_warnings=warnings,
         )
@@ -1717,7 +1727,7 @@ def _run_phase_a_in_memory(
                 ),
             )
 
-    forcing_ran, forcing_deferred, forcing_errors, forcing_warnings = (
+    forcing_ran, forcing_deferred, forcing_blocked, forcing_errors, forcing_warnings = (
         _phase_a_forcing_check(
             working,
             source_path=source_path,
@@ -1775,6 +1785,7 @@ def _run_phase_a_in_memory(
         forcing_ran=forcing_ran,
         forcing_enabled=(forcing == "on"),
         forcing_deferred=forcing_deferred,
+        forcing_blocked=forcing_blocked,
         forcing_errors=forcing_errors,
         forcing_warnings=forcing_warnings,
         schema_ran=True,

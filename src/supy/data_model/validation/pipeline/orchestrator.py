@@ -988,11 +988,12 @@ def _run_pipeline_staged(
             user_yaml_file, _preloaded_user_data, first_phase=phases_requested[0]
         )
     )
-    if (
+    non_mapping_root = (
         pipeline == "ABC"
         and conversion.error is None
         and not isinstance(conversion.checked_document, Mapping)
-    ):
+    )
+    if non_mapping_root:
         conversion = _StagedConversion(
             error=PhaseReport(
                 phase=phases_requested[0],
@@ -1011,6 +1012,7 @@ def _run_pipeline_staged(
                 ],
                 yaml_in=user_yaml_file,
             ),
+            checked_document=conversion.checked_document,
             source_text=conversion.source_text,
         )
     conversion_failed = conversion.error is not None
@@ -1210,7 +1212,7 @@ def _run_pipeline_staged(
     if (
         pipeline == "ABC"
         and reports
-        and not conversion_failed
+        and (not conversion_failed or (non_mapping_root and checkpoint is not None))
         and (not any(report.has_errors for report in reports) or checkpoint is not None)
     ):
         # Evaluate the actual staged configuration (including Phase A/B
@@ -1218,11 +1220,19 @@ def _run_pipeline_staged(
         # forcing == "on" or checkpoint is provided) runtime readiness, while
         # keeping source_path=user_path so relative forcing paths still resolve
         # against the user's original directory.
-        raw_for_readiness = conversion.checked_document if has_clash_errors else None
+        raw_for_readiness = (
+            conversion.checked_document
+            if (has_clash_errors or non_mapping_root)
+            else None
+        )
         staged_cfg_candidate = (
-            source_yaml
-            if source_yaml and Path(source_yaml).is_file()
-            else (current_input if Path(current_input).is_file() else None)
+            None
+            if non_mapping_root
+            else (
+                source_yaml
+                if source_yaml and Path(source_yaml).is_file()
+                else (current_input if Path(current_input).is_file() else None)
+            )
         )
         if raw_for_readiness is None and staged_cfg_candidate is not None:
             try:

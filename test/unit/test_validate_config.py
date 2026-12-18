@@ -1038,7 +1038,11 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
             # or parity with another output produced by the same implementation.
             assert any(
                 issue["schema_path"] == expected_path
-                and issue["message"] == expected_reason
+                and (
+                    issue["message"].startswith(expected_reason)
+                    if case == "unknown-property"
+                    else issue["message"] == expected_reason
+                )
                 and issue["rule_id"] == expected_rule
                 and issue["severity"] == "ERROR"
                 for issue in envelope["errors"]
@@ -1976,7 +1980,7 @@ def test_validate_sidecar_includes_non_error_info_messages(tmp_path: Path) -> No
 
     all_issues = payload["findings"]
     assert any(
-        i["rule_id"] == "schema_completeness"
+        "schema_completeness" in (i["rule_id"], *(i.get("also_reported_by") or ()))
         and "emission_factor_co2_fuel" in (i.get("yaml_path") or "")
         and i["severity"] != "ERROR"
         for i in all_issues
@@ -2027,7 +2031,7 @@ def test_validate_sidecar_keeps_info_alongside_errors(tmp_path: Path) -> None:
     all_issues = payload["findings"]
     assert any(i["rule_id"] == "pydantic_model" for i in all_issues), all_issues
     assert any(
-        i["rule_id"] == "schema_completeness"
+        "schema_completeness" in (i["rule_id"], *(i.get("also_reported_by") or ()))
         and "emission_factor_co2_fuel" in (i.get("yaml_path") or "")
         for i in all_issues
     ), all_issues

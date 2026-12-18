@@ -939,15 +939,27 @@ def check_profiles(context):
                 for day in ("working_day", "holiday"):
                     raw = profile.get(day)
                     if raw is not None and not isinstance(raw, Mapping):
-                        results.extend(_day_key_findings(site, f"{name}.{day}", raw))
+                        _, error = checks.check_ten_minute_keys(
+                            raw, f"{site.model_name}: {name}.{day}"
+                        )
+                        if error:
+                            results.extend(
+                                _findings(
+                                    site, f"{name}.{day}", "value.wrong_type", [error]
+                                )
+                            )
             profile_findings = checks.check_active_profile_findings(
                 profile, f"{site.model_name}: properties.{name}"
             )
             for subpath, message in profile_findings:
                 target = f"{name}.{subpath}" if subpath else name
-                results.extend(
-                    _findings(site, target, "profile.incomplete", [message])
+                code = (
+                    absent_field_code(f"sites[0].properties.{target}")
+                    if subpath in {"working_day", "holiday"}
+                    and subpath not in profile
+                    else "profile.incomplete"
                 )
+                results.extend(_findings(site, target, code, [message]))
     return results
 
 
@@ -991,14 +1003,14 @@ def check_required_parameters(context):
                 k: _parameter(site, "building_archetype", k)
                 for k in checks.ARCHETYPE_INPUTS
             }
-        for _, _, error, code in checks.check_stebbs_required_findings(
+        for _, finding_path, error, code in checks.check_stebbs_required_findings(
             stebbs,
             arch,
             setpoint=None,
             capacitance=capacitance,
             include_covered=False,
         ):
-            results.extend(_findings(site, "properties", code, [error]))
+            results.extend(_findings(site, finding_path, code, [error]))
     return results
 
 

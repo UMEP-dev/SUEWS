@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import Enum
 import hashlib
@@ -834,7 +834,13 @@ def _check_config_engine_contract(
                     severity=SEVERITY_ERROR,
                     code=finding.code,
                     message=finding.message,
-                    yaml_path=finding.path,
+                    yaml_path=(
+                        "snow.snow_profile_24hr"
+                        if finding.rule_id == "snow_block_present"
+                        and finding.path == "snow"
+                        and "snow.snow_profile_24hr is missing" in finding.message
+                        else finding.path
+                    ),
                     site_index=finding.site_index,
                     category="CONFIG_CONSISTENCY",
                     verdict="needs_input",
@@ -952,7 +958,7 @@ def engine_contract_issues_alongside_errors(
     and backend readiness are not judged here, since they presuppose a clean
     configuration.
 
-    Findings already reported under the same ``(rule_id, path)`` key
+    Findings already reported under the same ``(path, code)`` key
     (*reported_keys*) are dropped rather than repeated. See
     :func:`engine_contract_alongside_errors_with_records` for the other
     arguments.
@@ -990,9 +996,9 @@ def engine_contract_alongside_errors_with_records(
         YAML file read when *raw_data* is not a mapping.
     reported_messages : iterable of str
         Deprecated unused compatibility parameter; deduplication uses
-        *reported_keys* (``(rule_id, path)``).
+        *reported_keys* (``(path, code)``).
     reported_keys : iterable of (str, str)
-        ``(rule_id, normalised_path)`` keys of findings already reported.
+        ``(normalised_path, code)`` keys of findings already reported.
     invalid_paths : iterable of str
         Fields already found invalid; a check reading one is held back.
     reported_rule_ids : iterable of str
@@ -1434,10 +1440,31 @@ def _merge_runtime_phase_records(
     _drop_rule_evaluation_records(phases, (rec.rule_id for rec in runtime_records))
 
     deduped_runtime = filter_duplicate_runtime_issues(phases, runtime_issues)
+    kept_ids = {id(issue) for issue in deduped_runtime}
+    dropped_by_rule: dict[str, int] = {}
+    absorbed_error_rules: set[str] = set()
+    for issue in runtime_issues:
+        if id(issue) not in kept_ids:
+            rid = (issue.rule_id or "").strip()
+            if rid:
+                dropped_by_rule[rid] = dropped_by_rule.get(rid, 0) + 1
+                if issue.severity == SEVERITY_ERROR:
+                    absorbed_error_rules.add(rid)
+    if dropped_by_rule:
+        runtime_records = [
+            replace(
+                rec,
+                issue_count=max(0, rec.issue_count - dropped_by_rule[rec.rule_id]),
+            )
+            if rec.rule_id in dropped_by_rule
+            else rec
+            for rec in runtime_records
+        ]
     target_phase = next((p for p in phases if p.phase == "C"), None)
     if target_phase is None:
         target_phase = PhaseReport(phase="C")
         phases.append(target_phase)
+    target_phase._absorbed_error_rules.update(absorbed_error_rules)
     target_phase.issues.extend(deduped_runtime)
     existing = target_phase.extra.get("rule_evaluations", [])
     target_phase.extra["rule_evaluations"] = [
@@ -1566,7 +1593,13 @@ def assess_simulation_readiness(
                     severity=SEVERITY_ERROR,
                     code=finding.code,
                     message=finding.message,
-                    yaml_path=finding.path,
+                    yaml_path=(
+                        "snow.snow_profile_24hr"
+                        if finding.rule_id == "snow_block_present"
+                        and finding.path == "snow"
+                        and "snow.snow_profile_24hr is missing" in finding.message
+                        else finding.path
+                    ),
                     site_index=finding.site_index,
                     category="CONFIG_CONSISTENCY",
                     verdict="needs_input",

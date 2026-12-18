@@ -103,7 +103,6 @@ from .pipeline.report_schema import (
     Issue,
     PhaseReport,
     ValidationReport,
-    finding_identity_key,
     is_invalid_field_finding,
     merge_phase_findings,
     populate_blocked_rules,
@@ -3099,11 +3098,7 @@ def _append_engine_contract(
         ec_issues, ec_records = engine_contract_alongside_errors_with_records(
             working_data,
             source_path=source_path,
-            reported_keys={
-                finding_identity_key(issue)
-                for issue in reported
-                if issue.severity == SEVERITY_ERROR and issue.rule_id
-            },
+            reported_keys=(),
             invalid_paths=[
                 issue.yaml_path
                 for issue in reported

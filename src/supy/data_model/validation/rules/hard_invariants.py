@@ -2220,9 +2220,11 @@ def check_stebbs_required_findings(
             elif include_covered:
                 entries.append((*covered, absent_field_code(covered[1])))
     if missing:
+        sections = {p.partition(".")[0] for p in missing_paths}
+        summary_path = next(iter(sections)) if len(sections) == 1 else "properties"
         entries.append((
             "stebbs_required_parameters",
-            "properties",
+            summary_path,
             f"Missing required STEBBS parameters: {', '.join(missing)} (required when STEBBS is enabled)",
             absent_fields_code(missing_paths),
         ))

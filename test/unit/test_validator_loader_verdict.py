@@ -457,7 +457,8 @@ def test_library_refusal_names_the_label_the_user_wrote(tmp_path: Path) -> None:
     """The model check sees the entry's source label, as the loader does."""
     path = _write(tmp_path, _unknown_site_key, "2026.1")
     report = validate_config(path)
-    hints = [i.message for i in report.issues if i.code == "validator.schema_drift_hint"]
+    assert not any(i.code == "validator.schema_drift_hint" for i in report.issues)
+    hints = [i.message for i in report.issues if i.code == "field.unknown"]
     assert len(hints) == 1, hints
     assert _LABEL_HINT in hints[0]
 

@@ -349,10 +349,6 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
     "validator.rule_failed": (
         "A validation rule raised an unexpected exception and did not finish."
     ),
-    "validator.schema_drift_hint": (
-        "Unknown fields suggest the configuration was written for a different "
-        "SUEWS schema version."
-    ),
     "validator.summary": (
         "Summary record emitted at the end of a validation pass."
     ),

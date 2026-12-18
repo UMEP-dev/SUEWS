@@ -2529,10 +2529,16 @@ def _assert_rule_reporting_contract(
 ) -> None:
     """Assert the shared reporting contract on a catalogue rule's report."""
     blocking = severity == "ERROR"
-    hits = [i for i in _rule_issues(report, rule_id) if _matches(i, severity, code)]
+    owned_hits = [i for i in _rule_issues(report, rule_id) if _matches(i, severity, code)]
+    absorbed_hits = [
+        i
+        for i in report.issues
+        if rule_id in i.also_reported_by and i.code == code
+    ]
+    hits = owned_hits or absorbed_hits
     assert hits, (
         rule_id,
-        [(i.rule_id, i.severity, i.code, i.yaml_path) for i in report.issues],
+        [(i.rule_id, i.also_reported_by, i.severity, i.code, i.yaml_path) for i in report.issues],
     )
     if yaml_path is not None:
         assert yaml_path in {i.yaml_path for i in hits}
@@ -2576,14 +2582,20 @@ def _assert_rule_reporting_contract(
         )
     assert report.verdict == verdict, (rule_id, report.verdict, report.errors)
     if blocking:
-        assert any(e.rule_id == rule_id for e in report.errors)
+        assert any(
+            e.rule_id == rule_id or rule_id in e.also_reported_by
+            for e in report.errors
+        )
     if severity == "SUGGESTION":
         assert all(i.suggested_value is not None for i in hits)
         assert all(not i.applied_fix for i in hits)
 
     record = _evaluation(report, rule_id)
     assert record is not None and record["status"] == "completed", (rule_id, record)
-    assert record["issue_count"] >= len(hits) >= 1, (rule_id, record)
+    if owned_hits:
+        assert record["issue_count"] >= len(owned_hits) >= 1, (rule_id, record)
+    else:
+        assert record["issue_count"] == 0, (rule_id, record)
     assert record["blocks"] is blocking, (rule_id, record)
 
 

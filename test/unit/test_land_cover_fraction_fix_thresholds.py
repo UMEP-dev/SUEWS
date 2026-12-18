@@ -122,7 +122,10 @@ def test_land_cover_fix_preserves_verdict_across_rsl_0p68_threshold(
 
     if expected_verdict == "config_runnable":
         assert any(
-            i.yaml_path == "sites[0].properties.land_cover.paved.sfr" and i.severity == "SUGGESTION"
+            i.yaml_path == "sites[0].properties.land_cover.paved.sfr"
+            and i.code == "land_cover.fraction_drift"
+            and i.suggested_value is not None
+            and "land_cover_fraction_fix" in (i.rule_id, *i.also_reported_by)
             for i in suggest_report.issues
         ), suggest_report.issues
         assert any(
@@ -188,7 +191,10 @@ def test_land_cover_fix_preserves_verdict_across_forcing_height_0p35_threshold(
     assert _has_forcing_warning(apply_report) is expect_forcing_warning
 
     assert any(
-        i.yaml_path == "sites[0].properties.land_cover.paved.sfr" and i.severity == "SUGGESTION"
+        i.yaml_path == "sites[0].properties.land_cover.paved.sfr"
+        and i.code == "land_cover.fraction_drift"
+        and i.suggested_value is not None
+        and "land_cover_fraction_fix" in (i.rule_id, *i.also_reported_by)
         for i in suggest_report.issues
     ), suggest_report.issues
     assert any(

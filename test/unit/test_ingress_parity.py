@@ -848,10 +848,15 @@ def test_malformed_sites(route, label, sites, tmp_path):
         assert not any(
             i.code == "value.wrong_type" and "valid string" in i.message for i in issues
         )
-        expected = [("pydantic_model", "sites")]
-        if route in {"mapping", "path"} and not isinstance(data["sites"], dict):
-            expected.insert(0, ("site_structure", "sites"))
-        assert [(i.rule_id, i.yaml_path) for i in issues if i.yaml_path == "sites"] == expected
+        expected = (
+            [("site_structure", "sites")]
+            if route in {"mapping", "path"} and not isinstance(data["sites"], dict)
+            else [("pydantic_model", "sites")]
+        )
+        site_issues = [i for i in issues if i.yaml_path == "sites"]
+        assert [(i.rule_id, i.yaml_path) for i in site_issues] == expected
+        if expected == [("site_structure", "sites")]:
+            assert "pydantic_model" in site_issues[0].also_reported_by
         assert not any(i.code == "validator.internal_error" for i in issues)
     assert data == yaml.safe_load(text)
 
@@ -969,7 +974,9 @@ def test_staged_malformed_sites(route, clash, tmp_path):
         report = validate_config(path, write_outputs=True)
         rule_ids = [i.rule_id for i in report.errors]
         assert any(
-            i.code == "value.wrong_type" and "valid list" in i.message
+            i.code == "value.wrong_type"
+            and i.yaml_path == "sites"
+            and "pydantic_model" in (i.rule_id, *i.also_reported_by)
             for i in report.errors
         )
         assert not any(
@@ -982,8 +989,16 @@ def test_staged_malformed_sites(route, clash, tmp_path):
         errs = json.loads(result.stdout)["errors"]
         rule_ids = [i["rule_id"] for i in errs]
         assert any(
-            i["rule_id"] == "pydantic_model" and i.get("yaml_path") == "sites"
+            i.get("yaml_path") == "sites" and i.get("rule_id") == "site_structure"
             for i in errs
+        ), errs
+        assert any(
+            i.get("yaml_path") == "sites"
+            and (
+                i["rule_id"] == "pydantic_model"
+                or "pydantic_model" in (i.get("also_reported_by") or ())
+            )
+            for i in json.loads(result.stdout)["data"]["validation_report"]["findings"]
         )
     assert rule_ids.count("spelling_clash") == int(clash)
     assert path.read_text(encoding="utf-8") == text
@@ -1792,7 +1807,10 @@ def test_r16_rejected_comments(route, clash, label, tmp_path):
         errs = validate_config(path, write_outputs=True).errors
         rule_ids = [i.rule_id for i in errs]
         assert any(
-            i.code == "value.wrong_type" and "valid list" in i.message for i in errs
+            i.code == "value.wrong_type"
+            and i.yaml_path == "sites"
+            and "pydantic_model" in (i.rule_id, *i.also_reported_by)
+            for i in errs
         )
     else:
         result = CliRunner().invoke(cli, ["--format", "json", str(path)])
@@ -1800,8 +1818,16 @@ def test_r16_rejected_comments(route, clash, label, tmp_path):
         errs = json.loads(result.stdout)["errors"]
         rule_ids = [i["rule_id"] for i in errs]
         assert any(
-            i["rule_id"] == "pydantic_model" and i.get("yaml_path") == "sites"
+            i.get("yaml_path") == "sites" and i.get("rule_id") == "site_structure"
             for i in errs
+        ), errs
+        assert any(
+            i.get("yaml_path") == "sites"
+            and (
+                i["rule_id"] == "pydantic_model"
+                or "pydantic_model" in (i.get("also_reported_by") or ())
+            )
+            for i in json.loads(result.stdout)["data"]["validation_report"]["findings"]
         )
     assert rule_ids.count("spelling_clash") == int(clash)
     [published] = tmp_path.glob("updated*.yml")

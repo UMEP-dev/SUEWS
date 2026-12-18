@@ -126,7 +126,7 @@ def test_no_validation_code_splits_exception_messages_into_findings() -> None:
 
 
 def test_fault_found_by_model_and_catalogue_is_reported_once() -> None:
-    """Shared faults across catalogue rules and model checks merge by ``(rule_id, path)``."""
+    """Shared faults across catalogue rules and model checks merge by ``(path, code)``."""
     # 1. Vegetation albedo inversion (caught by both catalogue and SUEWSConfig.validate_albedo_ranges)
     albedo_doc = _sample_dict()
     albedo_doc["sites"][0]["properties"]["land_cover"]["evetr"]["alb_min"] = {"value": 0.4}
@@ -308,7 +308,11 @@ def test_active_defaulted_null_and_land_cover_kernel_eval_count() -> None:
         if "ohm_threshold_summer_winter" in (i.yaml_path or "")
         or "ohm_threshold_summer_winter" in i.message
     ]
-    assert [i.rule_id for i in full_hits].count("active_scheme_nulls") == 1, full_hits
+    assert sum(
+        i.rule_id == "active_scheme_nulls"
+        or "active_scheme_nulls" in i.also_reported_by
+        for i in full_hits
+    ) == 1, full_hits
     assert all(i.rule_id != "land_cover_parameters_present" for i in full_hits), full_hits
 
     sim = SUEWSSimulation.from_sample_data()
@@ -320,7 +324,11 @@ def test_active_defaulted_null_and_land_cover_kernel_eval_count() -> None:
         if "ohm_threshold_summer_winter" in (i.yaml_path or "")
         or "ohm_threshold_summer_winter" in i.message
     ]
-    assert [i.rule_id for i in ready_hits].count("active_scheme_nulls") == 1, ready_hits
+    assert sum(
+        i.rule_id == "active_scheme_nulls"
+        or "active_scheme_nulls" in i.also_reported_by
+        for i in ready_hits
+    ) == 1, ready_hits
     assert all(i.rule_id != "land_cover_parameters_present" for i in ready_hits), ready_hits
 
     # 2. When Phase C's land_cover_sum_kernel finding merges into Phase B's
@@ -524,7 +532,7 @@ def test_written_path_preserves_public_alias_in_current_document(
     written = capture_written_paths(aliased_doc)
     assert written.get("sites[0].properties.lat") == "sites[0].properties.public_lat"
 
-    # Confirm no duplicate (rule_id, normalised_path) across phases.
+    # Confirm no duplicate (normalised_path, code) across phases (ignoring pathless findings).
     from supy.data_model.validation.pipeline.report_schema import finding_identity_key  # ruff: ignore[import-outside-top-level]
 
     keys = [
@@ -534,6 +542,8 @@ def test_written_path_preserves_public_alias_in_current_document(
     ]
     by_identity: dict[tuple[str, str], set[str]] = {}
     for phase, key in keys:
+        if key is None:
+            continue
         by_identity.setdefault(key, set()).add(phase)
     cross_phase_dups = {k: v for k, v in by_identity.items() if len(v) > 1}
     assert not cross_phase_dups, f"Cross-phase duplicate keys: {cross_phase_dups}"
@@ -681,7 +691,7 @@ def test_active_paved_missing_field_and_structured_model_validators() -> None:
         for f in exc_info.value.findings
     ), exc_info.value.findings
 
-    # 4. Retained active_scheme_nulls error in Phase C keeps non-zero blocking evaluation
+    # 4. Absorbed active_scheme_nulls error in Phase C keeps blocking evaluation with issue_count == 0
     ohm_doc = _sample_dict()
     ohm_doc["sites"][0]["properties"]["land_cover"]["paved"][
         "ohm_threshold_summer_winter"
@@ -693,7 +703,7 @@ def test_active_paved_missing_field_and_structured_model_validators() -> None:
         if isinstance(rec, dict) and rec.get("rule_id") == "active_scheme_nulls"
     ]
     assert asn_evals
-    assert any(rec.get("issue_count", 0) >= 1 and rec.get("blocks") for rec in asn_evals), asn_evals
+    assert any(rec.get("blocks") and rec.get("issue_count") == 0 for rec in asn_evals), asn_evals
 
 
 def test_r1_review_regressions_blocked_ec_and_startup_json(
@@ -918,3 +928,247 @@ def test_r1_review_regressions_hourly_profiles_and_scalar_paths() -> None:
         f for f in scalar_exc.value.findings if f.rule_id == "site_scheme_scalars_present"
     ]
     assert lc_hits and all(f.path == "sites[0].properties.lambda_c" for f in lc_hits), lc_hits
+
+
+def test_cross_rule_dedup_identity_provenance_and_hazards() -> None:
+    """Cross-rule dedup merges by (path, code), records provenance, and guards hazards (gh#2876)."""
+    from supy.data_model.validation.pipeline import report_schema as rs  # ruff: ignore[import-outside-top-level]
+
+    assert not hasattr(rs, "_IDENTITY_RULE_ALIASES")
+
+    # 1. Pathless findings return None and never collapse across rules or phases.
+    p_a1 = rs.Issue("A", "ERROR", "runtime.restart_invalid", "missing state", rule_id="restart_readiness")
+    p_a2 = rs.Issue("A", "ERROR", "runtime.restart_invalid", "bad checkpoint", rule_id="restart_readiness")
+    p_a1_dup = rs.Issue("A", "ERROR", "runtime.restart_invalid", "missing state", rule_id="restart_readiness")
+    p_b = rs.Issue("B", "ERROR", "runtime.restart_invalid", "other failure", rule_id="backend_readiness")
+    assert rs.finding_identity_key(p_a1) is None
+    pathless_phases = [rs.PhaseReport("A", [p_a1, p_a2, p_a1_dup]), rs.PhaseReport("B", [p_b])]
+    rs.merge_phase_findings(pathless_phases)
+    assert pathless_phases[0].issues == [p_a1, p_a2]
+    assert pathless_phases[1].issues == [p_b]
+    assert "also_reported_by" not in p_a1.to_finding_dict()
+
+    # 2. Same-phase cross-rule merges; same-phase same-rule distinct messages stay; different codes stay.
+    s1 = rs.Issue("B", "WARNING", "value.not_finite", "param a is NaN", yaml_path="sites[0].properties.snow", site_index=0, rule_id="snow_rule_a")
+    s2 = rs.Issue("B", "WARNING", "value.not_finite", "param b is NaN", yaml_path="sites[0].properties.snow", site_index=0, rule_id="snow_rule_a")
+    s_other_rule = rs.Issue(
+        "B",
+        "ERROR",
+        "value.not_finite",
+        "non-finite snow scalar",
+        yaml_path="sites[0].properties.snow",
+        site_index=0,
+        rule_id="snow_rule_b",
+        verdict="needs_input",
+        suggested_value=0.0,
+        _envelope_error="INVALID_VALUE",
+    )
+    s_diff_code = rs.Issue(
+        "B",
+        "ERROR",
+        "value.out_of_range",
+        "snow out of range",
+        yaml_path="sites[0].properties.snow",
+        site_index=0,
+        rule_id="snow_rule_c",
+    )
+    phase_b = rs.PhaseReport(
+        "B",
+        [s1, s2, s_other_rule, s_diff_code],
+        extra={
+            "rule_evaluations": [
+                {"rule_id": "snow_rule_a", "status": "completed", "blocks": False, "verdict": "notice", "issue_count": 2},
+                {"rule_id": "snow_rule_b", "status": "completed", "blocks": True, "verdict": "needs_input", "issue_count": 1},
+                {"rule_id": "snow_rule_c", "status": "completed", "blocks": True, "verdict": "needs_input", "issue_count": 1},
+            ]
+        },
+    )
+    rs.merge_phase_findings([phase_b])
+    rs.merge_phase_findings([phase_b])  # idempotent
+    assert phase_b.issues == [s1, s2, s_diff_code]
+    for target in (s1, s2):
+        assert target.severity == "ERROR"
+        assert target.verdict == "needs_input"
+        assert target.also_reported_by == ("snow_rule_b",)
+        assert target.to_finding_dict()["also_reported_by"] == ["snow_rule_b"]
+        assert target.suggested_value == 0.0
+        assert target._envelope_error == "INVALID_VALUE"
+    evals = {rec["rule_id"]: rec for rec in phase_b.rule_evaluations}
+    assert evals["snow_rule_a"]["blocks"] is True
+    assert evals["snow_rule_a"]["verdict"] == "needs_input"
+    assert evals["snow_rule_a"]["issue_count"] == 2
+    assert evals["snow_rule_b"]["issue_count"] == 0
+    assert evals["snow_rule_b"]["blocks"] is True
+    assert evals["snow_rule_b"]["verdict"] == "needs_input"
+    assert "also_reported_by" not in s_diff_code.to_finding_dict()
+
+
+def test_phase_c_decrement_and_blocked_rules_after_cross_rule_merge() -> None:
+    """Absorbing an owned Phase C rule leaves pydantic_model count intact and keeps invalid_field_value preference."""
+    from supy.data_model.validation.catalogue.rules_core import RuleEvaluationRecord  # ruff: ignore[import-outside-top-level]
+    from supy.data_model.validation.pipeline import report_schema as rs  # ruff: ignore[import-outside-top-level]
+
+    sw_path = "model.physics.net_radiation"
+    primary = rs.Issue(
+        "A",
+        "ERROR",
+        "value.not_allowed",
+        "invalid switch",
+        yaml_path=sw_path,
+        rule_id="physics_params",
+        _covered_switches=("model.physics.netradiationmethod",),
+    )
+    absorbed_invalid = rs.Issue(
+        "C",
+        "ERROR",
+        "value.not_allowed",
+        "invalid field value",
+        yaml_path=sw_path,
+        rule_id="invalid_field_value",
+        category="VALIDATOR",
+        _covered_switches=("model.physics.emissions",),
+    )
+    sibling_err = rs.Issue(
+        "C",
+        "ERROR",
+        "value.invalid",
+        "other switch failure",
+        yaml_path=sw_path,
+        rule_id="pydantic_model",
+    )
+    phases = [
+        rs.PhaseReport(
+            "A",
+            [primary],
+            extra={
+                "rule_evaluations": [
+                    {"rule_id": "physics_params", "status": "completed", "blocks": True, "issue_count": 1},
+                    {"rule_id": "downstream_rule", "status": "blocked", "reason": "invalid_input", "blocked_by": [sw_path]},
+                ]
+            },
+        ),
+        rs.PhaseReport(
+            "C",
+            [absorbed_invalid, sibling_err],
+            extra={
+                "rule_evaluations": [
+                    {"rule_id": "pydantic_model", "status": "completed", "blocks": True, "issue_count": 1},
+                    {"rule_id": "invalid_field_value", "status": "completed", "blocks": True, "issue_count": 1},
+                ]
+            },
+        ),
+    ]
+    rs.merge_phase_findings(phases)
+    rs.populate_blocked_rules(phases)
+
+    assert phases[1].issues == [sibling_err]
+    assert primary.also_reported_by == ("invalid_field_value",)
+    assert primary._covered_switches == (
+        "model.physics.netradiationmethod",
+        "model.physics.emissions",
+    )
+    assert primary.blocked_rules == ("downstream_rule",)
+    assert sibling_err.blocked_rules == ()
+
+    c_evals = {rec["rule_id"]: rec for rec in phases[1].rule_evaluations}
+    assert c_evals["invalid_field_value"]["issue_count"] == 0
+    assert c_evals["pydantic_model"]["issue_count"] == 1
+
+    # Runtime merge parity: filter_duplicate_runtime_issues + runtime record decrement.
+    rt_dup = rs.Issue(
+        "C",
+        "ERROR",
+        "value.not_allowed",
+        "runtime switch failure",
+        yaml_path=sw_path,
+        rule_id="backend_readiness",
+    )
+    rt_pathless = rs.Issue(
+        "C",
+        "ERROR",
+        "runtime.restart_invalid",
+        "no checkpoint",
+        rule_id="restart_readiness",
+    )
+    rt_records = [
+        RuleEvaluationRecord(rule_id="backend_readiness", status="completed", verdict="needs_input", blocks=True, issue_count=1),
+        RuleEvaluationRecord(rule_id="restart_readiness", status="completed", verdict="needs_input", blocks=True, issue_count=1),
+    ]
+    merged = readiness._merge_runtime_phase_records(phases, [rt_dup, rt_pathless], rt_records)
+    assert primary.also_reported_by == ("backend_readiness", "invalid_field_value")
+    assert rt_pathless in merged[-1].issues
+    assert rt_dup not in merged[-1].issues
+    merged_evals = {rec["rule_id"]: rec for rec in merged[-1].rule_evaluations}
+    assert merged_evals["backend_readiness"]["issue_count"] == 0
+    assert merged_evals["backend_readiness"]["blocks"] is True
+    assert merged_evals["restart_readiness"]["issue_count"] == 1
+
+
+def test_land_cover_sum_and_unknown_field_end_to_end_dedup() -> None:
+    """Real config runs merge land_cover_sum_kernel without aliases and fold drift hints."""
+    sfr_doc = _sample_dict()
+    sfr_doc["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.9}
+    sfr_report = validate_config(sfr_doc, mode="dev", forcing="off")
+    sum_hits = [i for i in sfr_report.errors if i.code == "land_cover.fraction_sum"]
+    assert len(sum_hits) == 1, sum_hits
+    assert sum_hits[0].rule_id == "land_cover"
+    assert "land_cover_sum_kernel" in sum_hits[0].also_reported_by
+
+    unk_doc = _sample_dict()
+    unk_doc["sites"][0]["properties"]["totally_unknown_field_xyz"] = 1
+    unk_report = validate_config(unk_doc, mode="public", forcing="off")
+    assert not any(i.code == "validator.schema_drift_hint" for i in unk_report.issues)
+    unk_hits = [i for i in unk_report.errors if i.code == "field.unknown"]
+    assert len(unk_hits) == 1, unk_hits
+    assert unk_hits[0].rule_id == "pydantic_model"
+    assert "schema_completeness" in unk_hits[0].also_reported_by
+    assert "already declares the current schema version" in unk_hits[0].message
+
+
+def test_cross_rule_dedup_order_independence_exact_promotion_and_blocking_partition() -> None:
+    """Container dedup is order-independent, exact duplicates promote, and absorbed ERRORs spare sibling warnings."""
+    from supy.data_model.validation.pipeline import report_schema as rs  # ruff: ignore[import-outside-top-level]
+
+    # 1. Reversed order [s_other_rule, s1, s2] still preserves both distinct container findings.
+    s_other = rs.Issue("B", "ERROR", "value.not_finite", "non-finite snow scalar", yaml_path="sites[0].properties.snow", site_index=0, rule_id="snow_rule_b", verdict="needs_input")
+    s1 = rs.Issue("B", "WARNING", "value.not_finite", "param a is NaN", yaml_path="sites[0].properties.snow", site_index=0, rule_id="snow_rule_a")
+    s2 = rs.Issue("B", "WARNING", "value.not_finite", "param b is NaN", yaml_path="sites[0].properties.snow", site_index=0, rule_id="snow_rule_a")
+    rev_phase = rs.PhaseReport("B", [s_other, s1, s2])
+    rs.merge_phase_findings([rev_phase])
+    assert rev_phase.issues == [s1, s2]
+    assert all(i.severity == "ERROR" and i.also_reported_by == ("snow_rule_b",) for i in (s1, s2))
+
+    # 2. Exact duplicate WARNING followed by ERROR promotes severity and metadata.
+    w_exact = rs.Issue("B", "WARNING", "value.invalid", "bad val", yaml_path="model.control.tstep", rule_id="time_rule")
+    e_exact = rs.Issue("B", "ERROR", "value.invalid", "bad val", yaml_path="model.control.tstep", rule_id="time_rule", verdict="needs_input", suggested_value=300)
+    ex_phase = rs.PhaseReport("B", [w_exact, e_exact])
+    rs.merge_phase_findings([ex_phase])
+    assert ex_phase.issues == [w_exact]
+    assert (w_exact.severity, w_exact.verdict, w_exact.suggested_value) == ("ERROR", "needs_input", 300)
+
+    # 3. Absorbed ERROR across phases keeps sibling WARNING of the absorbed rule out of blocking_findings.
+    owner_err = rs.Issue("A", "ERROR", "field.missing", "missing lat", yaml_path="sites[0].properties.lat", site_index=0, rule_id="geographic")
+    absorbed_err = rs.Issue("C", "ERROR", "field.missing", "Field required", yaml_path="sites[0].properties.lat", site_index=0, rule_id="pydantic_model")
+    sibling_warn = rs.Issue("C", "WARNING", "value.out_of_range", "advisory note", yaml_path="sites[0].properties.alt", site_index=0, rule_id="pydantic_model")
+    pa = rs.PhaseReport("A", [owner_err])
+    pc = rs.PhaseReport(
+        "C",
+        [absorbed_err, sibling_warn],
+        extra={"rule_evaluations": [{"rule_id": "pydantic_model", "status": "completed", "blocks": True, "verdict": "needs_input", "issue_count": 2}]},
+    )
+    rs.merge_phase_findings([pa, pc])
+    rs.merge_phase_findings([pa, pc])  # idempotent
+    assert pc.issues == [sibling_warn]
+    assert pc.blocking_findings == []
+    errors, warnings = pc.partition_findings()
+    assert errors == [] and warnings == [sibling_warn]
+
+    # 4. Stronger runtime finding replaces weaker existing owner via filter_duplicate_runtime_issues.
+    weak = rs.Issue("B", "WARNING", "runtime.restart_invalid", "weak", yaml_path="model.control.output", rule_id="output_rule")
+    strong_rt = rs.Issue("C", "ERROR", "runtime.restart_invalid", "strong", yaml_path="model.control.output", rule_id="restart_readiness", verdict="needs_input")
+    pb = rs.PhaseReport("B", [weak], extra={"rule_evaluations": [{"rule_id": "output_rule", "status": "completed", "blocks": False, "issue_count": 1}]})
+    kept_rt = rs.filter_duplicate_runtime_issues([pb], [strong_rt])
+    assert pb.issues == []
+    assert pb.rule_evaluations[0]["issue_count"] == 0
+    assert kept_rt == [strong_rt]
+    assert strong_rt.also_reported_by == ("output_rule",)

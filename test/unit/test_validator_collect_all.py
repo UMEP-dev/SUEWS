@@ -864,7 +864,7 @@ def test_reported_findings_are_merged_by_rule_id_and_path() -> None:
     dup_c = Issue(
         phase="C",
         severity=SEVERITY_ERROR,
-        code="config.invalid_state",
+        code="land_cover.fraction_sum",
         message="sites[0] (North; East, gridiv=1): Surface fractions sum to 1.1000",
         yaml_path="paved.sfr",
         site_index=0,

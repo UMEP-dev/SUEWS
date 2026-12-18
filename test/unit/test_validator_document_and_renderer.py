@@ -404,7 +404,7 @@ def _installed_suews_validate_cmd() -> list[str]:
 def test_phase_c_extra_forbidden_emits_drift_hint_in_single_pass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """extra_forbidden emits C.SCHEMA_DRIFT_HINT without running Pydantic twice."""
+    """extra_forbidden folds the schema-drift hint into field.unknown without running Pydantic twice."""
     config_path = _copy_sample_case(tmp_path)
     payload = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     payload["schema_version"] = "2026.1"
@@ -425,13 +425,14 @@ def test_phase_c_extra_forbidden_emits_drift_hint_in_single_pass(
     result = validate_phase_c(str(config_path))
     assert calls == 1
     assert result.has_errors
+    assert not any(i.code == "validator.schema_drift_hint" for i in result.issues)
     hint_issues = [
         i
         for i in result.issues
-        if i.rule_id == "pydantic_model" and i.code == "validator.schema_drift_hint"
+        if i.rule_id == "pydantic_model" and i.code == "field.unknown"
     ]
     assert len(hint_issues) == 1
-    assert hint_issues[0].severity == SEVERITY_INFO
+    assert hint_issues[0].severity == SEVERITY_ERROR
     # The file was converted in memory already, so the hint names the key
     # instead of suggesting a conversion that would keep it (#2690).
     assert "labelled 2026.1 and was converted in memory" in hint_issues[0].message
@@ -502,7 +503,6 @@ def test_installed_cli_phase_c_drift_hint_outer_boundary(
         (tmp_path / "report_sample_config.json").read_text(encoding="utf-8")
     )
     assert "## ACTION NEEDED" in report_txt
-    assert "## INFO" in report_txt
     assert expected_snippet in report_txt
     if schema_mode == "unsigned":
         assert "suews-convert -i <old.yml> -o <new.yml> -f <release-tag>" in report_txt
@@ -511,15 +511,17 @@ def test_installed_cli_phase_c_drift_hint_outer_boundary(
 
     assert "phases" not in report_json
     assert report_json["overall_status"] == "FAILED"
+    assert not any(
+        i["code"] == "validator.schema_drift_hint" for i in report_json["findings"]
+    )
     drift_issues = [
         i
         for i in report_json["findings"]
-        if i["rule_id"] == "pydantic_model"
-        and i["severity"] == SEVERITY_INFO
-        and i.get("yaml_path") == "schema_version"
+        if i["code"] == "field.unknown"
+        and i.get("yaml_path") == "sites[0].properties.unexpected_drifted_key"
     ]
     assert len(drift_issues) == 1
-    assert drift_issues[0]["severity"] == SEVERITY_INFO
+    assert drift_issues[0]["severity"] == SEVERITY_ERROR
     assert expected_snippet in drift_issues[0]["message"]
     if schema_mode == "unsigned":
         assert (

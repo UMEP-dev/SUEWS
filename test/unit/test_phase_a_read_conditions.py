@@ -121,7 +121,8 @@ def _missing(report) -> set[str]:
     return {
         issue.yaml_path
         for issue in [*report.errors, *report.warnings]
-        if issue.rule_id == "schema_completeness" and _absent_code(issue)
+        if "schema_completeness" in (issue.rule_id, *issue.also_reported_by)
+        and _absent_code(issue)
     }
 
 
@@ -565,7 +566,7 @@ def test_presence_omitted_physics_containers_report_authored_switches(sample, co
     critical = {
         i.yaml_path
         for i in _report(mapping).errors
-        if i.rule_id == "schema_completeness"
+        if "schema_completeness" in (i.rule_id, *i.also_reported_by)
         and _absent_code(i)
         and i.severity == "ERROR"
     }
@@ -582,7 +583,7 @@ def test_presence_authored_stebbs_switches(stebbs_sample, enabled):
     critical = {
         i.yaml_path
         for i in _report(mapping).errors
-        if i.rule_id == "schema_completeness"
+        if "schema_completeness" in (i.rule_id, *i.also_reported_by)
         and _absent_code(i)
         and i.severity == "ERROR"
     }
@@ -680,7 +681,13 @@ def test_presence_historical_reports_and_scientific_fix_boundary(case, tmp_path)
     critical = {
         i.yaml_path
         for i in report.errors
-        if i.rule_id == "schema_completeness"
+        if (
+            i.rule_id == "schema_completeness"
+            or (
+                "schema_completeness" in i.also_reported_by
+                and (i.yaml_path or "").startswith("model.physics.")
+            )
+        )
         and _absent_code(i)
         and i.severity == "ERROR"
     }
@@ -694,7 +701,7 @@ def test_presence_legacy_spellings_keep_critical_errors_and_block_fixes(tmp_path
     critical = {
         i.yaml_path
         for i in report.errors
-        if i.rule_id == "schema_completeness"
+        if "schema_completeness" in (i.rule_id, *i.also_reported_by)
         and _absent_code(i)
         and i.severity == "ERROR"
     }
@@ -748,7 +755,14 @@ def test_presence_parity_report_status_and_counts(
     assert phase.phase == "A"
     assert phase.status == status
     schema = next(row for row in phase.rule_evaluations if row["rule_id"] == "schema_completeness")
-    assert schema["issue_count"] == count
+    all_schema = [
+        i
+        for i in report.issues
+        if "schema_completeness" in (i.rule_id, *i.also_reported_by)
+    ]
+    owned_schema = [i for i in phase.issues if i.rule_id == "schema_completeness"]
+    assert len(all_schema) == count
+    assert schema["issue_count"] == len(owned_schema)
     assert schema["verdict"] == verdict
     assert schema["blocks"] is (verdict == "needs_input")
 

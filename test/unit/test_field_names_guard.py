@@ -1985,22 +1985,30 @@ def test_pr2a_r5_staged_replace(tmp_path, monkeypatch, text):
     original = Path.read_text
     opened = builtins.open
 
+    replacement = (
+        "schema_version: replacement\nmodel: {physics: {stebbs: {enabled: true}}}"
+    )
+
+    def swap_source():
+        staged = source.with_suffix(".replacement")
+        staged.write_text(replacement, encoding="utf-8")
+        staged.replace(source)
+
     def track(reader):
         def observe(file, *args, **kwargs):
             if isinstance(file, (Path, str)) and Path(file) == source:
                 reads.append(reader.__name__)
+                data = reader(file, *args, **kwargs)
+                if len(reads) == 1:
+                    swap_source()
+                return data
             return reader(file, *args, **kwargs)
         return observe
 
     monkeypatch.setattr(Path, "read_text", track(original))
     monkeypatch.setattr(builtins, "open", track(opened))
 
-    def replace_file(_message):
-        if reads:
-            source.write_text("schema_version: replacement\nmodel: {physics: {stebbs: {enabled: true}}}",
-                              encoding="utf-8")
-
-    result = orchestrator.run_pipeline(str(source), progress=replace_file, **options)
+    result = orchestrator.run_pipeline(str(source), **options)
     assert "replacement" in original(source, encoding="utf-8")
     assert len(reads) == 1
     assert [i.code for p in result.phases for i in p.issues] == [

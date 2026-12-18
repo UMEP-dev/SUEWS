@@ -67,6 +67,23 @@
    margin-right: 0.35em;
 }
 
+/* Style in-body toctree captions as subordinate group labels rather than
+   unnumbered headings (brand.css is copied to archived versions; keep here). */
+.bd-article .toctree-wrapper {
+   margin-bottom: 0.5rem;
+}
+
+.bd-article .toctree-wrapper > p.caption {
+   font-size: 0.85rem;
+   font-weight: 600;
+   letter-spacing: 0.02em;
+   color: var(--pst-color-text-muted);
+   margin-top: 1.4rem;
+   margin-bottom: 0.35rem;
+   border-bottom: 0;
+   padding-bottom: 0;
+}
+
 /* Let wide generated rulebook tables honour their declared column widths and
    wrap long code/reference tokens without horizontal clipping on desktop,
    while falling back to .pst-scrollable-table-container on narrow screens. */

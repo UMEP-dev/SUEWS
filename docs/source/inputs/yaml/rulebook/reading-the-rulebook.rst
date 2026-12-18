@@ -1,0 +1,118 @@
+:doc-source: generated
+:doc-generator: docs/generate_rulebook_rst.py
+
+.. _validation-rulebook-reading:
+
+Reading the rulebook
+====================
+
+Every entry in the rulebook explains what the validator checks, when it
+applies, and which YAML fields or problem codes it relates to. This page
+explains the blocking levels, badges, and report verdicts you will see.
+
+.. _validation-rulebook-levels:
+
+Blocking levels
+---------------
+
+Running ``suews validate config.yml`` uses the **public** mode by default.
+To run experimental schemes while treating them as warnings instead of
+errors, pass ``suews validate --mode dev config.yml``.
+
+Each rule carries a default blocking level. Only **errors** emitted by a
+rule can block; non-blocking warnings from the same rule never stop a run.
+Counts include both configuration checks and diagnostics.
+
+.. list-table:: Blocking levels
+   :header-rows: 1
+   :widths: 18 44 12 13 13
+   :class: rulebook-table
+
+   * - Level
+     - What it means
+     - Rules
+     - Blocks in ``public``
+     - Blocks in ``dev``
+   * - :bdg-danger:`Required`
+     - Must hold in every mode; violations would crash or invalidate a run.
+     - 78
+     - yes
+     - yes
+   * - :bdg-warning:`Experimental`
+     - Use of an experimental scheme.
+     - 9
+     - yes
+     - no
+   * - :bdg-info:`Advisory`
+     - Scientific guidance; never blocks a run.
+     - 24
+     - no
+     - no
+
+.. _validation-rulebook-badges:
+
+Fix and readiness badges
+------------------------
+
+Outline badges appear beside a rule's title when it can propose or
+apply a fix, or when it also inspects run-time inputs beyond the YAML
+file. Hover over or click any badge on a rule page to open a short
+explanation in place without leaving the page.
+
+.. list-table:: Fix and readiness badges
+   :header-rows: 1
+   :widths: 20 80
+   :class: rulebook-table
+
+   * - Badge
+     - Meaning
+   * - :bdg-success-line:`auto-fix`
+     - Can apply a unique, non-physics fix automatically. Check ``applied_fix`` in your report to confirm whether a change was written.
+   * - :bdg-primary-line:`suggest`
+     - Can propose a fix that changes physics or removes values. Applied only with ``suews validate --science-fixes apply``; check ``applied_fix`` in your report.
+   * - :bdg-secondary-line:`run-ready`
+     - Also checks run-time inputs (forcing data, run period, restart files, or simulation backend), not just the YAML file.
+
+.. _validation-rulebook-verdicts:
+
+Can I run this configuration?
+-----------------------------
+
+The overall **readiness verdict** at the top of a validation report
+(``# Readiness:``) tells you whether the configuration can run:
+
+- ``run_ready``: The YAML configuration and all run-time checks (forcing data, run period, restart files, backend) passed without blocking errors. Ready to simulate.
+- ``config_runnable``: The YAML configuration is valid and passed without blocking errors. Run-time checks (such as forcing data) were skipped or not requested (for example during ``--dry-run`` without ``--forcing on``).
+- ``cannot_run``: At least one blocking error or ``needs_input`` finding remains. Fix those items and re-run validation.
+- ``incomplete``: A rule could not finish running. Check the error message before relying on the rest of the report.
+- ``partial``: Not every validation stage ran to completion (for example after ``--stop-on-error``). Re-run without ``--stop-on-error`` to see all findings.
+
+What should I do about a finding?
+---------------------------------
+
+Each individual entry in a report also carries a **finding verdict**
+describing the next step:
+
+- ``auto_fix``: a unique, non-physics, non-destructive fix the validator may apply.
+- ``suggest``: a unique fix that changes physics or removes values, applied only with consent.
+- ``choose``: several possible fixes; the user chooses one.
+- ``needs_input``: a blocking finding with no automatic fix; the user must edit the configuration.
+- ``notice``: a non-blocking finding with no automatic fix.
+- ``incomplete``: the rule could not finish; always blocks.
+
+.. _validation-rulebook-fields:
+
+Lines shown under each rule
+---------------------------
+
+- :bdg-secondary-line:`Problem codes`: clickable ``domain.problem`` codes
+  that this rule can emit in your report.
+- :bdg-secondary-line:`YAML settings`: configuration paths this rule reads
+  (``sites[*]`` stands for each entry in the ``sites`` list, such as
+  ``sites[0]`` in a report). Click any path to open the
+  :doc:`YAML Configuration Reference <../config-reference/index>`.
+- :bdg-secondary-line:`May update`: configuration paths this rule can
+  change when a fix is applied.
+
+These summaries describe each rule's default policy. An individual finding's
+text in your report always states what happened for your specific file.

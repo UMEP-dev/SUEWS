@@ -164,7 +164,7 @@ CONTAINS
       NetRadiationMethod_use = -999
       AlbedoChoice = -999
       ldown_source = LDOWN_NONE
-      CALL set_supy_error(100, 'NARP: NetRadiationMethod value not usable')
+      CALL set_supy_error(100, 'RadMethod: NetRadiationMethod value not usable')
    END SUBROUTINE reject_netradiationmethod
 
    !==============================================================================

@@ -28,7 +28,7 @@
 !   120: STEBBS QF - Invalid EmissionsMethod 7 coupling configuration or non-finite/negative STEBBS QEC in SUEWS_cal_Qs (GH#2373)
 !   121: Water balance - Building facet aggregates partially supplied to cal_water_storage_surf (GH#2196, PR#2517)
 !   122: SUEWS_cal_Qn/NARP - NetRadiationMethod does not specify an option for ldown (GH#2945, PR#2946)
-!   123: SUEWS_cal_Qn - NetRadiationMethod does not specify a means to obtain kup and lup (GH#2953)
+!   123: SUEWS_cal_Qn - NetRadiationMethod does not specify a means to obtain kup and lup (GH#2953, PR#2954)
 !
 ! Thread Safety:
 !   Fatal errors live in thread-local storage provided by suews_ctrl_error_tls.c

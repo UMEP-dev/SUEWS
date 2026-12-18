@@ -64,8 +64,8 @@ CONTAINS
       INTEGER, INTENT(out) :: NetRadiationMethod_use ! processed NetRadiationMethod to be used for radiation calculations
       INTEGER, INTENT(out) :: AlbedoChoice
       INTEGER, INTENT(out) :: ldown_source ! incoming longwave source, one of LDOWN_* [-]
-      LOGICAL, INTENT(out) :: use_narp ! flag determining whether kup and lup to be computed via NARP 
-      LOGICAL, INTENT(out) :: use_spartacus ! flag determing whether to run SPARTACUS
+      LOGICAL, INTENT(out) :: use_narp ! flag determining whether kup and lup to be computed via NARP
+      LOGICAL, INTENT(out) :: use_spartacus ! flag determining whether to run SPARTACUS
 
       ! Every output is defined before any branch, so an unusable code
       ! (negative, or 1000) cannot return an undefined value.
@@ -91,7 +91,7 @@ CONTAINS
          END IF
 
       ELSEIF (NetRadiationMethod > 0) THEN !Q* is modelled
-         
+
          AlbedoChoice = -9
 
          ! for now always use NARP for kup/lup when snow is enabled,

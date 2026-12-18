@@ -2242,7 +2242,7 @@ CONTAINS
                      fcld = -999.0D0
                      RETURN
                   END SELECT
-                  
+
                   ! currently, if neither NARP nor SPARTACUS, nor observed QN to be used, then raise error
                   ! (a means to get lup and kup must be specified)
                   IF (.NOT. use_narp .AND. .NOT. use_spartacus) THEN
@@ -2257,7 +2257,7 @@ CONTAINS
                   IF (use_narp) THEN
 
                      IF (Diagnose == 1) WRITE (*, *) 'Calling NARP...'
-                     
+
                      CALL NARP( &
                         nsurf, sfr_surf, tsfc_surf, SnowFrac, alb, emis, IceFrac, & !
                         NARP_EMIS_SNOW, &
@@ -2268,7 +2268,7 @@ CONTAINS
                         qn, qn_snowfree, qn_snow, kclear, kup, lup, tsurf, & ! output:
                         qn_ind_snow, kup_ind_snow, Tsurf_ind_snow, Tsurf_ind, albedo_snowfree)
                   END IF
-                  
+
                   IF (use_spartacus) THEN
 
                      IF (Diagqn == 1) WRITE (*, *) 'Calling SPARTACUS:'
@@ -2347,10 +2347,10 @@ CONTAINS
                         qn_snow = qn
                      END IF
                   ELSE
-                     ! roof and wall irradiances must come from qn_surf if SPARATCUS not used
+                     ! roof and wall irradiances must come from qn_surf if SPARTACUS not used
                      qn_roof = qn_surf(BldgSurf)
                      qn_wall = qn_surf(BldgSurf)
-                  END IF                  
+                  END IF
 
                ELSE ! NetRadiationMethod==0
                   ! SnowFrac = snowFrac_obs

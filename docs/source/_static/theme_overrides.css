@@ -94,3 +94,44 @@
    font-size: 0.82em;
    padding: 0.05em 0.25em;
 }
+
+/* Click-to-sort header affordance (docs/source/_static/table-sort.js). */
+.bd-article table.table th.suews-sortable,
+.bd-article table.docutils th.suews-sortable {
+   cursor: pointer;
+   user-select: none;
+   white-space: nowrap;
+}
+
+.bd-article table.table th.suews-sortable > p,
+.bd-article table.docutils th.suews-sortable > p {
+   display: inline;
+   margin: 0;
+}
+
+.bd-article table.table th.suews-sortable::after,
+.bd-article table.docutils th.suews-sortable::after {
+   content: " \21C5";
+   opacity: 0.35;
+   font-size: 0.8em;
+   margin-left: 0.25em;
+}
+
+.bd-article table.table th.suews-sortable:hover::after,
+.bd-article table.table th.suews-sortable:focus-visible::after,
+.bd-article table.docutils th.suews-sortable:hover::after,
+.bd-article table.docutils th.suews-sortable:focus-visible::after {
+   opacity: 0.75;
+}
+
+.bd-article table.table th.suews-sortable[aria-sort="ascending"]::after,
+.bd-article table.docutils th.suews-sortable[aria-sort="ascending"]::after {
+   content: " \25B2";
+   opacity: 0.9;
+}
+
+.bd-article table.table th.suews-sortable[aria-sort="descending"]::after,
+.bd-article table.docutils th.suews-sortable[aria-sort="descending"]::after {
+   content: " \25BC";
+   opacity: 0.9;
+}

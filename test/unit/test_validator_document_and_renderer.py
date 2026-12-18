@@ -557,3 +557,41 @@ def test_applied_updates_renderer_preserves_old_and_new_values() -> None:
     assert "## APPLIED UPDATES" in rendered
     assert "10.0 -> 14.5" in rendered
     assert "Initialised from CRU TS4.06 mean air temperature" in rendered
+
+
+def test_review_advised_renders_absorbed_land_cover_fix_when_value_matches_sum() -> None:
+    """Keep `Suggested fix:` even when the corrected fraction equals the original sum."""
+    from supy.data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        merge_phase_findings,
+    )
+
+    # paved.sfr=0.999900, grass.sfr=0.000050 -> sum 0.999950 == corrected paved.sfr.
+    warning = Issue(
+        phase="B",
+        severity=SEVERITY_WARNING,
+        code="land_cover.fraction_drift",
+        message=(
+            "Surface fractions sum to 0.999950 (difference 5.00e-05 within "
+            "auto-normalisation tolerance 1.0e-04: paved=0.9999, grass=0.0001). "
+            "Re-run with --science-fixes apply to auto-normalise paved.sfr."
+        ),
+        yaml_path="sites[0].properties.land_cover.paved.sfr",
+        rule_id="land_cover",
+        suggested_value="Normalise paved.sfr (or adjust surface fractions) so they sum to 1.0",
+    )
+    suggestion = Issue(
+        phase="B",
+        severity=SEVERITY_SUGGESTION,
+        code="land_cover.fraction_drift",
+        message="Auto-corrected paved.sfr from 0.999900 to 0.999950",
+        yaml_path="sites[0].properties.land_cover.paved.sfr",
+        rule_id="land_cover_fraction_fix",
+        suggested_value="0.999950",
+    )
+    phase_b = PhaseReport(phase="B", issues=[warning, suggestion])
+    merge_phase_findings([phase_b])
+    rendered = render_text_report(
+        ValidationReport(phases=[phase_b]), mode="public", science_fixes="suggest"
+    )
+    assert "## REVIEW ADVISED" in rendered
+    assert "   Suggested fix: 0.999950" in rendered

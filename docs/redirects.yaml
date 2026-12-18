@@ -36,6 +36,10 @@ redirects:
   inputs/tables/SUEWS_SiteInfo/SUEWS_SiteSelect.html: "inputs/yaml/config-reference/index.html"
   inputs/tables/SUEWS_SiteInfo/SUEWS_WithinGridWaterDist.html: "inputs/transition_guide.html#waterdist-yaml-rules"
   inputs/tables/SUEWS_SiteInfo/Typical_Values.html: "inputs/surface-data-preparation.html"
+  # Kept unchanged on outputs/index.html#outputs-ehc while assemble_docs_site.py
+  # writes the same map into both latest and stable (avoids pointing stable at
+  # an anchor not present in archived releases); latest forwards the fragment to
+  # parameterisations-and-sub-models.html#outputs-ehc.
   outputs/ehc.html: "outputs/index.html#outputs-ehc"
   outputs/legacy_diagnostics.html: "troubleshooting.html"
   outputs/legacy_text_columns.html: "outputs/text_format.html"

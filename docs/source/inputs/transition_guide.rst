@@ -272,7 +272,9 @@ when labelled, while 2026.1.28 and 2026.4.3 wrote ``"2025.12"``), so
 
 The sections below summarise what users see change between schemas.
 The authoritative lineage (including release-tag to schema mapping)
-lives in :ref:`schema_version_history`.
+lives in the Version History section of
+`schema versioning <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/schema/schema_versioning.rst>`_
+in ``dev-ref/``.
 
 .. _yaml_unsigned_release_configs:
 

@@ -134,6 +134,10 @@ questions:
         path: docs/source/tutorials/tutorial_05_results_analysis.py
       - kind: docs
         path: docs/source/outputs/index.rst
+      - kind: docs
+        path: docs/source/outputs/units.rst
+      - kind: docs
+        path: docs/source/outputs/timestamps.rst
       - kind: code
         path: src/supy/data_model/output/suews_vars.py
         symbol: T2                             # 2-m modelled air temp

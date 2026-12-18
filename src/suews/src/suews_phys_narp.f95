@@ -202,7 +202,8 @@ CONTAINS
          RETURN
       END SELECT
 
-      ! Same operations, in the same order, as the former in-loop code in NARP
+      ! Same arithmetic as the former in-loop code in NARP; 
+      ! WC_fraction now runs before PRATA_EMIS (independant so results unchanged)
       ! Compute black body emission from atmosphere, then emissivity, then resulting ldown
       Temp_K = Temp_C + C2K
       SIGMATK4 = SBConst*Temp_K**4

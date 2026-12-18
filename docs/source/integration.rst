@@ -25,13 +25,15 @@ Key coupling patterns:
 WRF-SUEWS Coupling
 ------------------
 
-The `WRF-SUEWS project <https://github.com/Urban-Meteorology-Reading/WRF-SUEWS>`_ couples SUEWS two-way with the Weather Research and Forecasting (WRF) mesoscale atmospheric model, replacing WRF's default urban canopy scheme with SUEWS surface energy and water balance physics.
+The `WRF-SUEWS project <https://github.com/Urban-Meteorology-Reading/WRF-SUEWS>`_ adds SUEWS as a land surface model option (``sf_surface_physics = 9``) in its modified version of the Weather Research and Forecasting (WRF) model. WRF supplies meteorological forcing to SUEWS. SUEWS returns surface fluxes to WRF, allowing the land surface and atmosphere to interact.
 
 .. warning::
 
-   **Version compatibility**: WRF-SUEWS is maintained in a separate repository and is currently based on an older standalone version of SUEWS rather than modern SuPy/YAML workflows.
+   **Legacy coupling.** The published coupling uses WRF v4.0 and SUEWS v2018c. It predates the current SuPy and YAML workflow. Use the model versions and input formats specified for the coupled system.
 
-For system requirements, compilation steps, WPS/WRF execution workflows, and issue tracking, see the `WRF-SUEWS GitHub repository <https://github.com/Urban-Meteorology-Reading/WRF-SUEWS>`_ and the `WRF User Guide <https://www2.mmm.ucar.edu/wrf/users/>`_.
+For the UK evaluation, see `Sun et al. (2024) <https://gmd.copernicus.org/articles/17/91/2024/>`_, the `archived source code <https://doi.org/10.5281/zenodo.8137708>`_ and the `evaluation inputs <https://doi.org/10.5281/zenodo.7957903>`_. The `paper release <https://github.com/Urban-Meteorology-Reading/WRF-SUEWS/tree/paper-WRF4.0-SUEWS2018c>`_ records the WRF and SUEWS submodule revisions. If you use the source archive, obtain those revisions separately to populate the empty ``WRF/`` and ``SUEWS/`` directories.
+
+For compilation and run instructions, see the `coupled model guide <https://github.com/Urban-Meteorology-Reading/WRF-SUEWS/blob/master/README.md>`_ and the `WRF User Guide <https://www2.mmm.ucar.edu/wrf/users/>`_.
 
 .. _complementary_tools:
 

@@ -56,7 +56,13 @@ _DOCS: dict[str, dict[str, Any]] = {
     "outputs": {
         "title": "Model outputs overview",
         "summary": "Output groups, file formats, and how to read SUEWS results.",
-        "paths": ["docs/source/outputs/index.rst"],
+        "paths": [
+            "docs/source/outputs/index.rst",
+            "docs/source/outputs/units.rst",
+            "docs/source/outputs/streaming.rst",
+            "docs/source/outputs/timestamps.rst",
+            "docs/source/outputs/run-records.rst",
+        ],
     },
     "state-variables": {
         "title": "State / site variable dictionary (df_state)",

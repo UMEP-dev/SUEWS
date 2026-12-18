@@ -6,10 +6,10 @@ decides each rule's applicability in three values (gh#2666):
 - ``"applies"``: the rule's schema read conditions, switch dependencies and
   declared guards all allow it to run;
 - ``"does_not_apply"``: the schema read conditions or declared guards show
-  that the rule does not apply to this configuration (recorded as ``skipped``
-  with no ``blocked_by``);
+  that the rule does not apply to this configuration (recorded as
+  ``not_applicable`` with no ``blocked_by``);
 - ``"unknown"``: one or more switches the rule depends on carry an invalid or
-  unreadable value (recorded as ``skipped`` with ``blocked_by`` naming each
+  unreadable value (recorded as ``blocked`` with ``blocked_by`` naming each
   switch as written, while each invalid switch is reported once as a blocking
   configuration error).
 

@@ -34,7 +34,6 @@ from supy.data_model.validation.problem_codes import (
     PROBLEM_CODE_RE,
     PROBLEM_CODES,
     RULE_FAILED,
-    RULE_SKIPPED,
     is_known_problem_code,
     is_problem_code,
 )
@@ -105,26 +104,13 @@ def test_same_problem_has_one_code_on_catalogue_and_model_validator_routes() -> 
         if finding.path == _OHM_THRESHOLD
     }
     report = validate_config(copy.deepcopy(doc), forcing="off")
-    catalogue = [
-        issue
-        for issue in report.issues
-        if issue.phase == "B" and issue.yaml_path == _OHM_THRESHOLD
-    ]
-    model_check = [
-        issue
-        for issue in report.issues
-        if issue.phase == "C" and issue.yaml_path == _OHM_THRESHOLD
-    ]
+    matched = [issue for issue in report.issues if issue.yaml_path == _OHM_THRESHOLD]
 
     assert model_codes == {"field.needed_by_scheme"}
-    assert catalogue, report.issues
-    assert model_check, report.issues
-    assert {issue.code for issue in catalogue} == {"field.needed_by_scheme"}
-    assert {issue.code for issue in model_check} == {"field.needed_by_scheme"}
-    # Different rules found it; the route and the rule do not change the code.
-    assert {issue.rule_id for issue in catalogue} != {
-        issue.rule_id for issue in model_check
-    }
+    assert len(matched) == 1, matched
+    assert matched[0].code == "field.needed_by_scheme"
+    # Different rules found it and merged into one finding carrying provenance.
+    assert matched[0].also_reported_by, matched[0]
 
 
 def test_code_is_a_lowercase_problem_name_distinct_from_rule_id() -> None:
@@ -152,14 +138,23 @@ def test_code_is_a_lowercase_problem_name_distinct_from_rule_id() -> None:
 # --- Absent or null fields: the read condition decides the code -----------
 
 
+def _rules_at(report, path: str) -> set[str]:
+    """All rule IDs (primary or merged) that reported a finding at *path*."""
+    return {
+        rid
+        for issue in report.issues
+        if issue.yaml_path == path
+        for rid in (issue.rule_id, *issue.also_reported_by)
+        if rid
+    }
+
+
 def _codes_at(report, path: str, phase: str) -> set[str]:
     """Problem codes one pass reported at *path*, without skipped-check notes."""
     return {
         issue.code
         for issue in report.issues
-        if issue.phase == phase
-        and issue.yaml_path == path
-        and issue.code != "validator.rule_skipped"
+        if issue.phase == phase and issue.yaml_path == path
     }
 
 
@@ -171,9 +166,12 @@ def test_null_always_read_field_is_field_missing_on_every_route() -> None:
 
     report = validate_config(doc, forcing="off")
 
-    assert _codes_at(report, path, "A") == {"field.missing"}
     assert _codes_at(report, path, "B") == {"field.missing"}
-    assert _codes_at(report, path, "C") == {"field.missing"}
+    assert _codes_at(report, path, "A") == set()
+    assert _codes_at(report, path, "C") == set()
+    assert {"geographic", "schema_completeness", "site_required_scheme_fields"} <= _rules_at(
+        report, path
+    )
 
 
 def test_null_physics_switch_is_field_missing_on_every_route() -> None:
@@ -184,14 +182,15 @@ def test_null_physics_switch_is_field_missing_on_every_route() -> None:
 
     report = validate_config(doc, forcing="off")
 
-    assert _codes_at(report, path, "A") == {"field.missing"}
-    physics_params = {
-        issue.code
+    missing = [
+        issue
         for issue in report.issues
-        if issue.rule_id == "physics_params" and issue.yaml_path == path
-    }
-    assert physics_params == {"field.missing"}
-    assert _codes_at(report, path, "C") == {"field.missing"}
+        if issue.yaml_path == path and issue.rule_id == "physics_params"
+    ]
+    assert {issue.code for issue in missing} == {"field.missing"}, missing
+    assert {"physics_params", "schema_completeness", "pydantic_model"} <= {
+        rid for issue in missing for rid in (issue.rule_id, *issue.also_reported_by)
+    }, missing
 
 
 def test_null_scheme_dependent_field_is_needed_by_scheme_on_every_route() -> None:
@@ -206,8 +205,9 @@ def test_null_scheme_dependent_field_is_needed_by_scheme_on_every_route() -> Non
 
     report = validate_config(doc, forcing="off")
 
-    assert _codes_at(report, path, "A") == {"field.needed_by_scheme"}
     assert _codes_at(report, path, "B") == {"field.needed_by_scheme"}
+    assert _codes_at(report, path, "A") == set()
+    assert "schema_completeness" in _rules_at(report, path)
     # The raw pydantic route names a null input by the same read condition,
     # whatever error type pydantic raised for it.
     assert pydantic_problem_code("float_type", path, None) == "field.needed_by_scheme"
@@ -273,7 +273,8 @@ def test_land_cover_fraction_codes_agree_on_catalogue_and_model_routes() -> None
         report = validate_config(doc, forcing="off")
 
         assert _codes_at(report, path, "B") == {expected}, raw
-        assert _codes_at(report, path, "C") == {expected}, raw
+        assert _codes_at(report, path, "C") == set(), raw
+        assert "pydantic_model" in _rules_at(report, path), raw
 
 
 # --- Hourly profiles ----------------------------------------------------------
@@ -433,8 +434,7 @@ def _codes_for(report, path: str, rule_ids: tuple[str, ...] = ()) -> set[str]:
     return {
         issue.code
         for issue in report.issues
-        if issue.code != "validator.rule_skipped"
-        and (
+        if (
             issue.rule_id in rule_ids
             or issue.yaml_path == path
             or str(issue.yaml_path).startswith(f"{path}.")
@@ -590,10 +590,11 @@ def test_refused_site_scalars_have_one_code_on_every_route() -> None:
         edit(doc)
 
         report = validate_config(doc, forcing="off", mode="dev")
-        routes = {issue.phase for issue in report.issues if issue.yaml_path == path}
+        rules = _rules_at(report, path)
 
         assert _codes_for(report, path) == {expected}, path
-        assert {"B", "C"} <= routes, (path, routes)
+        assert "pydantic_model" in rules, (path, rules)
+        assert rules - {"pydantic_model", "schema_completeness"}, (path, rules)
 
 
 def test_boolean_land_cover_fraction_is_wrong_type_on_every_route() -> None:
@@ -605,7 +606,8 @@ def test_boolean_land_cover_fraction_is_wrong_type_on_every_route() -> None:
     report = validate_config(doc, forcing="off", mode="dev")
 
     assert _codes_at(report, path, "B") == {"value.wrong_type"}
-    assert _codes_at(report, path, "C") == {"value.wrong_type"}
+    assert _codes_at(report, path, "C") == set()
+    assert "pydantic_model" in _rules_at(report, path)
 
 
 def test_malformed_sites_are_wrong_type_on_every_route() -> None:
@@ -615,7 +617,7 @@ def test_malformed_sites_are_wrong_type_on_every_route() -> None:
         doc["sites"] = sites
 
         report = validate_config(doc, forcing="off", mode="dev")
-        rules = {issue.rule_id for issue in report.issues if issue.yaml_path == path}
+        rules = _rules_at(report, path)
 
         assert _codes_for(report, path) == {"value.wrong_type"}, sites
         assert {"site_structure", "pydantic_model"} <= rules, rules
@@ -637,21 +639,27 @@ def test_refused_physics_switch_has_one_code_per_value() -> None:
         ("stability", 1.5, "value.wrong_type"),
         ("stability", {"value": 1.5}, "value.wrong_type"),
     )
+    from supy.data_model.validation.pipeline.consistency_checks import (  # ruff: ignore[import-outside-top-level]
+        validate_phase_c,
+    )
+
     for key, value, expected in cases:
         doc = _sample()
         doc["model"]["physics"][key] = value
         path = f"{physics}.{key}"
 
-        report = validate_config(doc, forcing="off", mode="dev")
+        raw_phase_c = validate_phase_c(raw_data=copy.deepcopy(doc))
         model_check = [
             issue
-            for issue in report.issues
-            if issue.phase == "C"
-            and issue.yaml_path in {path, f"{path}.value"}
+            for issue in raw_phase_c.issues
+            if issue.yaml_path in {path, f"{path}.value"}
         ]
-
-        assert _codes_for(report, path) == {expected}, (key, value)
         assert len(model_check) == 2, (key, value, model_check)
+        assert {issue.code for issue in model_check} == {expected}, (key, value, model_check)
+
+        report = validate_config(doc, forcing="off", mode="dev")
+        assert _codes_for(report, path) == {expected}, (key, value)
+        assert "pydantic_model" in _rules_at(report, path), (key, value, _rules_at(report, path))
 
 
 def test_null_conductance_parameter_is_field_missing_on_every_route() -> None:
@@ -680,7 +688,7 @@ def test_null_stebbs_capacitance_is_absent_on_every_route() -> None:
     path = "model.physics.stebbs.capacitance"
 
     report = validate_config(doc, forcing="off", mode="dev")
-    rules = {issue.rule_id for issue in report.issues if issue.yaml_path == path}
+    rules = _rules_at(report, path)
 
     assert _codes_for(report, path) == {"field.needed_by_scheme"}
     assert "invalid_field_value" in rules, rules
@@ -711,7 +719,6 @@ def test_refused_nlayer_is_named_by_its_value_in_the_structure_pass() -> None:
             for issue in report.issues
             if issue.rule_id == "vertical_layer_dimensions"
             and issue.yaml_path == path
-            and issue.code != "validator.rule_skipped"
         }
 
         assert structure == {expected}, value
@@ -734,7 +741,7 @@ def test_null_sites_is_absent_on_every_route() -> None:
     doc["sites"] = None
 
     report = validate_config(doc, forcing="off", mode="dev")
-    rules = {issue.rule_id for issue in report.issues if issue.yaml_path == "sites"}
+    rules = _rules_at(report, "sites")
 
     assert _codes_for(report, "sites") == {"field.missing"}
     assert {"site_structure", "pydantic_model"} <= rules, rules
@@ -991,7 +998,6 @@ def test_problem_codes_table_is_frozen_unique_formatted_and_ascii() -> None:
     for const in (
         *ABSENT_FIELD_CODES,
         RULE_FAILED,
-        RULE_SKIPPED,
         CHECK_PASSED,
         INTERNAL_ERROR,
         *PARSE_FAILURE_CODES,
@@ -1100,7 +1106,6 @@ _CONST_NAME_TO_CODE = {
     "FIELD_MISSING": "field.missing",
     "FIELD_NEEDED_BY_SCHEME": "field.needed_by_scheme",
     "RULE_FAILED": "validator.rule_failed",
-    "RULE_SKIPPED": "validator.rule_skipped",
     "CHECK_PASSED": "validator.check_passed",
     "INTERNAL_ERROR": "validator.internal_error",
 }

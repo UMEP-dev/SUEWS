@@ -11,3 +11,127 @@
       overflow: visible !important;
    }
 }
+
+/* Prevent unbreakable inline code in field-list values from crushing the label
+   column or overflowing the article container (basic.css uses fit-content(30%)
+   auto and span.pre { white-space: nowrap }). Lower specificity than
+   pydata-sphinx-theme's autodoc nested field-list rule (0,3,2) so API docs
+   keep their stacked layout. */
+.bd-article dl.field-list {
+   grid-template-columns: fit-content(30%) minmax(0, 1fr);
+   column-gap: 0.75rem;
+   row-gap: 0.25rem;
+}
+
+.bd-article dl.field-list > dt {
+   min-width: 0;
+}
+
+.bd-article dl.field-list > dd {
+   min-width: 0;
+   overflow-wrap: anywhere;
+}
+
+.bd-article dl.field-list > dd code,
+.bd-article dl.field-list > dd span.pre {
+   white-space: normal;
+   overflow-wrap: anywhere;
+   word-break: break-word;
+}
+
+/* Wrap long literal identifiers in the right-hand page TOC instead of clipping
+   at the sidebar edge or stranding the section number on its own line.
+   Drop pill borders/padding inside the narrow TOC rail so wrapped monospace
+   identifiers read cleanly without split boxes. */
+.bd-sidebar-secondary .toc-entry a.nav-link {
+   overflow-wrap: anywhere;
+   word-break: break-word;
+}
+
+.bd-sidebar-secondary .toc-entry a.nav-link code.literal {
+   background: transparent;
+   border: 0;
+   padding: 0;
+   font-size: 0.9em;
+}
+
+.bd-sidebar-secondary .toc-entry a.nav-link code,
+.bd-sidebar-secondary .toc-entry a.nav-link span.pre {
+   white-space: normal;
+   overflow-wrap: anywhere;
+   word-break: break-all;
+}
+
+/* Separate italic table caption numbers (e.g. "Table 4.11") from caption text. */
+.bd-article table caption .caption-number {
+   margin-right: 0.35em;
+}
+
+/* Let wide generated rulebook tables honour their declared column widths and
+   wrap long code/reference tokens without horizontal clipping on desktop,
+   while falling back to .pst-scrollable-table-container on narrow screens. */
+.bd-article table.rulebook-table {
+   table-layout: fixed;
+   width: 100%;
+   min-width: 36rem;
+   font-size: 0.875rem;
+}
+
+.bd-article table.rulebook-table th,
+.bd-article table.rulebook-table td {
+   overflow-wrap: anywhere;
+   word-break: break-word;
+}
+
+.bd-article table.rulebook-table code,
+.bd-article table.rulebook-table span.pre {
+   white-space: normal;
+   overflow-wrap: anywhere;
+   word-break: break-word;
+}
+
+.bd-article table.rulebook-table code {
+   font-size: 0.82em;
+   padding: 0.05em 0.25em;
+}
+
+/* Click-to-sort header affordance (docs/source/_static/table-sort.js). */
+.bd-article table.table th.suews-sortable,
+.bd-article table.docutils th.suews-sortable {
+   cursor: pointer;
+   user-select: none;
+   white-space: nowrap;
+}
+
+.bd-article table.table th.suews-sortable > p,
+.bd-article table.docutils th.suews-sortable > p {
+   display: inline;
+   margin: 0;
+}
+
+.bd-article table.table th.suews-sortable::after,
+.bd-article table.docutils th.suews-sortable::after {
+   content: " \21C5";
+   opacity: 0.35;
+   font-size: 0.8em;
+   margin-left: 0.25em;
+}
+
+.bd-article table.table th.suews-sortable:hover::after,
+.bd-article table.table th.suews-sortable:focus-visible::after,
+.bd-article table.docutils th.suews-sortable:hover::after,
+.bd-article table.docutils th.suews-sortable:focus-visible::after {
+   opacity: 0.75;
+}
+
+.bd-article table.table th.suews-sortable[aria-sort="ascending"]::after,
+.bd-article table.docutils th.suews-sortable[aria-sort="ascending"]::after {
+   content: " \25B2";
+   opacity: 0.9;
+}
+
+.bd-article table.table th.suews-sortable[aria-sort="descending"]::after,
+.bd-article table.docutils th.suews-sortable[aria-sort="descending"]::after {
+   content: " \25BC";
+   opacity: 0.9;
+}

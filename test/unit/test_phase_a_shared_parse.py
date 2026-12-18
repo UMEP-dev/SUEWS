@@ -259,7 +259,7 @@ def test_cli_phase_a_annotates_missing_optional_and_critical_params(
     assert crit_code == 1, crit_env
     crit_findings = crit_env["data"]["validation_report"]["findings"]
     assert any(
-        issue["rule_id"] == "schema_completeness"
+        "schema_completeness" in (issue["rule_id"], *(issue.get("also_reported_by") or ()))
         and issue.get("severity") == "ERROR"
         and issue.get("yaml_path") == "model.physics.net_radiation"
         for issue in crit_findings
@@ -574,7 +574,7 @@ def test_older_stebbs_master_spellings_are_extra_keys_not_restricted_features(
     extra_paths = {
         issue["yaml_path"]
         for issue in issues
-        if issue["rule_id"] == "schema_completeness"
+        if "schema_completeness" in (issue["rule_id"], *(issue.get("also_reported_by") or ()))
     }
     assert any(path.endswith("stebbsmethod") for path in extra_paths), issues
     assert any(path.endswith("stebbs_method") for path in extra_paths), issues

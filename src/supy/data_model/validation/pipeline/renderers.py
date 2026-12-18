@@ -7,7 +7,7 @@ scraping intermediate ``.txt`` files via regular expressions or line parsers.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from ..problem_codes import ABSENT_FIELD_CODES
 from .report_schema import (
@@ -153,6 +153,11 @@ def _render_review_advised(issues: list[Issue]) -> list[str]:
         for issue in b_warnings:
             label = _issue_label(issue)
             lines.append(f"-- {label}{_site_suffix(issue)}: {issue.message}")
+            if (
+                "land_cover_fraction_fix" in issue.also_reported_by
+                and issue.suggested_value is not None
+            ):
+                lines.append(f"   Suggested fix: {issue.suggested_value}")
 
     if c_warnings:
         lines.append(
@@ -267,6 +272,20 @@ def render_text_report(
         lines.append(STOPPED_EARLY_LINE)
     if isinstance(report, ValidationReport):
         lines.append(f"# Readiness: {report.verdict}")
+    blocked_rules = sorted({
+        rec["rule_id"]
+        for phase in phases
+        for rec in phase.rule_evaluations
+        if isinstance(rec, Mapping)
+        and rec.get("status") == "blocked"
+        and isinstance(rec.get("rule_id"), str)
+        and rec["rule_id"]
+    })
+    if blocked_rules:
+        lines.append(
+            f"# Checks that could not run ({len(blocked_rules)}): "
+            f"{', '.join(blocked_rules)}"
+        )
     lines.append(_BORDER)
 
     errors = [i for i in all_issues if i.severity == SEVERITY_ERROR]

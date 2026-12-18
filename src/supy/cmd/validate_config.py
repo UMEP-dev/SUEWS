@@ -303,6 +303,10 @@ def _older_schema_errors(file_path: Path, schema: dict) -> list:
 
 def _dry_run_older_schema_result(file_path: Path, schema: dict) -> dict:
     """:func:`_older_schema_errors` in the dry run's per-file shape."""
+    from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        catalogue_category,
+    )
+
     errors = [err.to_dict() for err in _older_schema_errors(file_path, schema)]
     findings = []
     for err in errors:
@@ -317,6 +321,9 @@ def _dry_run_older_schema_result(file_path: Path, schema: dict) -> dict:
         }
         if details.get("rule_id"):
             entry["rule_id"] = details["rule_id"]
+            cat = catalogue_category(details["rule_id"])
+            if cat is not None:
+                entry["category"] = cat
         findings.append(entry)
     return {
         "file": str(file_path),
@@ -396,6 +403,7 @@ def _dry_run_result(
     merge or filter of its own (gh#2680).
     """
     from ..data_model.validation.engine import validate_for_publication
+    from ..data_model.validation.pipeline.report_schema import catalogue_category
 
     entry_text: list[str] = []
     try:
@@ -424,6 +432,7 @@ def _dry_run_result(
                     "severity": "ERROR",
                     "message": str(exc),
                     "yaml_path": None,
+                    "category": catalogue_category(finding_rule),
                 }
             ],
             "errors": [
@@ -1378,6 +1387,10 @@ def _execute_pipeline(
     try:
         user_yaml_file = _processor_validate_input_file(file, text_out=entry_text)
     except Exception as e:
+        from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+            catalogue_category,
+        )
+
         not_found = isinstance(e, FileNotFoundError)
         finding_rule = "file_not_found" if not_found else "read_error"
         return _emit_pipeline_startup_error(
@@ -1394,6 +1407,7 @@ def _execute_pipeline(
                     "severity": "ERROR",
                     "message": str(e),
                     "yaml_path": None,
+                    "category": catalogue_category(finding_rule),
                 }
             ],
             data={"file": str(file)},

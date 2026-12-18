@@ -27,8 +27,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .report_writer import REPORT_WRITER, sync_text_report_stopping_phase
-from .report_schema import Issue, PhaseReport, is_invalid_field_finding
-from ..problem_codes import INTERNAL_ERROR, RULE_SKIPPED
+from .report_schema import (
+    Issue,
+    PhaseReport,
+    is_invalid_field_finding,
+    populate_blocked_rules,
+)
+from ..problem_codes import INTERNAL_ERROR
 from ...core._yaml_io import load_user_yaml, safe_load_yaml
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
 from ...core.profile import (
@@ -571,6 +576,23 @@ def _abc_publication_lock(report_path: Path) -> Iterator[None]:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
+def _same_yaml_path(left: Path, right: Path) -> bool:
+    """Return True when *left* and *right* name or resolve to the same file."""
+    if os.path.normcase(os.path.abspath(left)) == os.path.normcase(
+        os.path.abspath(right)
+    ):
+        return True
+    try:
+        if left.samefile(right):
+            return True
+    except OSError:
+        pass
+    try:
+        return left.resolve(strict=False) == right.resolve(strict=False)
+    except (OSError, RuntimeError):
+        return False
+
+
 def _publish_abc_outputs(
     outputs: dict[Path, Path | None], workspace: Path, report_path: Path
 ) -> None:
@@ -944,6 +966,7 @@ def _run_pipeline_staged(
     from .report_schema import merge_phase_findings
     from ..readiness import (
         evaluate_runtime_readiness_for_config,
+        missing_run_ready_records,
     )
     from .renderers import render_text_report
     from .report_schema import JSON_REPORT_WRITER, SEVERITY_ERROR, ValidationReport
@@ -982,6 +1005,33 @@ def _run_pipeline_staged(
             user_yaml_file, _preloaded_user_data, first_phase=phases_requested[0]
         )
     )
+    non_mapping_root = (
+        pipeline == "ABC"
+        and conversion.error is None
+        and not isinstance(conversion.checked_document, Mapping)
+    )
+    if non_mapping_root:
+        conversion = _StagedConversion(
+            error=PhaseReport(
+                phase=phases_requested[0],
+                issues=[
+                    Issue(
+                        phase=phases_requested[0],
+                        severity=SEVERITY_ERROR,
+                        code="document.not_mapping",
+                        message=(
+                            "YAML root must be a mapping (got "
+                            f"{type(conversion.checked_document).__name__})"
+                        ),
+                        category="STRUCTURE",
+                        rule_id="yaml_not_mapping",
+                    )
+                ],
+                yaml_in=user_yaml_file,
+            ),
+            checked_document=conversion.checked_document,
+            source_text=conversion.source_text,
+        )
     conversion_failed = conversion.error is not None
     has_clash_errors = bool(conversion.entry_issues)
     if has_clash_errors:
@@ -1069,12 +1119,10 @@ def _run_pipeline_staged(
     if "B" in phases_requested and can_continue:
         progress("Scientific checks...")
         upstream_failed = any(r.has_errors for r in reports)
-        effective_science_fixes = (
-            "off"
-            if (upstream_policy_error or has_clash_errors or upstream_failed)
-            and science_fixes == "apply"
-            else science_fixes
-        )
+        upstream_suppressed = (
+            upstream_policy_error or has_clash_errors or upstream_failed
+        ) and science_fixes == "apply"
+        effective_science_fixes = "off" if upstream_suppressed else science_fixes
         phase_b_report = _run_phase_b(
             user_yaml_file,
             current_input,
@@ -1088,6 +1136,7 @@ def _run_pipeline_staged(
             silent=True,
             science_fixes=effective_science_fixes,
             _written_switch_paths=effective_written_paths,
+            _planner_skip_reason="upstream_failed" if upstream_suppressed else None,
         )
         if phase_a_ran:
             combine_vertical_checks(phase_a_report, phase_b_report)
@@ -1180,7 +1229,7 @@ def _run_pipeline_staged(
     if (
         pipeline == "ABC"
         and reports
-        and not conversion_failed
+        and (not conversion_failed or (non_mapping_root and checkpoint is not None))
         and (not any(report.has_errors for report in reports) or checkpoint is not None)
     ):
         # Evaluate the actual staged configuration (including Phase A/B
@@ -1188,11 +1237,19 @@ def _run_pipeline_staged(
         # forcing == "on" or checkpoint is provided) runtime readiness, while
         # keeping source_path=user_path so relative forcing paths still resolve
         # against the user's original directory.
-        raw_for_readiness = conversion.checked_document if has_clash_errors else None
+        raw_for_readiness = (
+            conversion.checked_document
+            if (has_clash_errors or non_mapping_root)
+            else None
+        )
         staged_cfg_candidate = (
-            source_yaml
-            if source_yaml and Path(source_yaml).is_file()
-            else (current_input if Path(current_input).is_file() else None)
+            None
+            if non_mapping_root
+            else (
+                source_yaml
+                if source_yaml and Path(source_yaml).is_file()
+                else (current_input if Path(current_input).is_file() else None)
+            )
         )
         if raw_for_readiness is None and staged_cfg_candidate is not None:
             try:
@@ -1219,7 +1276,21 @@ def _run_pipeline_staged(
                 *(list(existing_tail) if isinstance(existing_tail, list) else []),
                 *(rec.to_dict() for rec in rt_records),
             ]
+    if pipeline == "ABC" and reports:
+        missing_rt = missing_run_ready_records(
+            reports,
+            forcing=forcing,
+            checkpoint_requested=checkpoint is not None,
+        )
+        if missing_rt:
+            existing_tail = reports[-1].extra.get("rule_evaluations", [])
+            reports[-1].extra["rule_evaluations"] = [
+                *(list(existing_tail) if isinstance(existing_tail, list) else []),
+                *missing_rt,
+            ]
 
+    merge_phase_findings(reports)
+    populate_blocked_rules(reports)
     failed = any(report.has_errors for report in reports)
 
     yaml_available = bool(source_yaml) and Path(source_yaml).is_file()
@@ -1240,7 +1311,7 @@ def _run_pipeline_staged(
         and not extra_issues
         and not combined_invalid
         and not any(
-            i.code == RULE_SKIPPED for i in reports[0].issues
+            rec.get("status") == "blocked" for rec in reports[0].rule_evaluations
         )
         and Path(report_a_file).is_file()
     ):
@@ -1278,7 +1349,9 @@ def _run_pipeline_staged(
     publish_map: dict[Path, Path | None] = {}
     if publish_yaml:
         publish_map[final_yaml] = Path(staged_yaml)
-    elif not failed or publish_rejected_yaml:
+    elif (not failed or publish_rejected_yaml) and not _same_yaml_path(
+        final_yaml, user_path
+    ):
         publish_map[final_yaml] = None
     publish_map[final_report] = Path(staged_report)
     publish_map[report_json_sidecar(final_report)] = report_json_sidecar(staged_report)
@@ -1495,6 +1568,7 @@ def _run_phase_a(
     _publication_text=_PHASE_A_MISSING,
     _invalid_fields_out: dict[str, Any] | None = None,
     _written_switch_paths: Mapping[str, str] | None = None,
+    _planner_skip_reason: str | None = None,
 ) -> "PhaseReport":
     """Execute internal structure-check stage and parameter updates.
 
@@ -1577,16 +1651,16 @@ def _run_phase_a(
             rule_id="missing_report",
         ))
 
+    populate_blocked_rules([phase_report])
     if report_file:
         if not Path(uptodate_file).is_file():
             phase_report.yaml_out = None
-        if _invalid_fields_out is None and any(
-            is_invalid_field_finding(issue)
-            or (
-                issue.code == RULE_SKIPPED
-                and issue.rule_id == "vertical_layer_dimensions"
+        if _invalid_fields_out is None and (
+            any(is_invalid_field_finding(issue) for issue in phase_report.issues)
+            or any(
+                rec.get("status") == "blocked"
+                for rec in phase_report.rule_evaluations
             )
-            for issue in phase_report.issues
         ):
             from .renderers import render_text_report
             from .report_schema import ValidationReport
@@ -1626,6 +1700,7 @@ def _run_phase_b(
     science_fixes: str = "suggest",
     *,
     _written_switch_paths: Mapping[str, str] | None = None,
+    _planner_skip_reason: str | None = None,
 ) -> "PhaseReport":
     """Execute internal scientific checks and optional scientific fixes.
 
@@ -1653,6 +1728,7 @@ def _run_phase_b(
                 phase=phase,
                 science_fixes=science_fixes,
                 written_switch_paths=_written_switch_paths,
+                planner_skip_reason=_planner_skip_reason,
             )
     except Exception as exc:
         phase_report = PhaseReport(
@@ -1688,6 +1764,7 @@ def _run_phase_b(
             rule_id="missing_yaml",
         ))
 
+    populate_blocked_rules([phase_report])
     if science_report_file:
         if not science_yaml_file or not Path(science_yaml_file).is_file():
             phase_report.yaml_out = None

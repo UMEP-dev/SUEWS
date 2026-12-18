@@ -693,7 +693,8 @@ def test_bioco2_enh_fallback_collect_all_sentinel_vs_malformed_prerequisite(anch
     SUEWSConfig.from_dict(copy.deepcopy(base)).validate_for_engine()
     valid_rep = validate_config(copy.deepcopy(base), forcing="off")
     assert not any(
-        f.rule_id == "active_scheme_nulls" and "alpha_enh_bioco2" in f.message
+        "active_scheme_nulls" in (f.rule_id, *f.also_reported_by)
+        and "alpha_enh_bioco2" in f.message
         for f in valid_rep.errors
     ), valid_rep.errors
 
@@ -706,7 +707,8 @@ def test_bioco2_enh_fallback_collect_all_sentinel_vs_malformed_prerequisite(anch
         SUEWSConfig.from_dict(copy.deepcopy(sentinel_doc))
     sentinel_rep = validate_config(sentinel_doc, forcing="off")
     assert any(
-        f.rule_id == "active_scheme_nulls" and "alpha_enh_bioco2" in f.message
+        "active_scheme_nulls" in (f.rule_id, *f.also_reported_by)
+        and "alpha_enh_bioco2" in f.message
         for f in sentinel_rep.errors
     ), sentinel_rep.errors
 
@@ -717,6 +719,7 @@ def test_bioco2_enh_fallback_collect_all_sentinel_vs_malformed_prerequisite(anch
     }
     malformed_rep = validate_config(malformed_doc, forcing="off")
     assert not any(
-        f.rule_id == "active_scheme_nulls" and "alpha_enh_bioco2" in f.message
+        "active_scheme_nulls" in (f.rule_id, *f.also_reported_by)
+        and "alpha_enh_bioco2" in f.message
         for f in malformed_rep.errors
     ), malformed_rep.errors

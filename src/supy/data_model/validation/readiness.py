@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import Enum
 import hashlib
@@ -34,6 +34,8 @@ from pydantic import BaseModel
 
 from .catalogue.rules_core import (
     ConfigVerdict,
+    EvaluationReason,
+    EvaluationStatus,
     RuleEvaluationRecord,
     compute_rule_verdict,
 )
@@ -43,7 +45,7 @@ from .pipeline.report_schema import (
     PhaseReport,
     ValidationReport,
 )
-from .problem_codes import FIELD_MISSING
+from .problem_codes import FIELD_MISSING, PARSE_FAILURE_CODES
 
 if TYPE_CHECKING:
     from ...suews_sim import SUEWSSimulation
@@ -421,7 +423,9 @@ def _check_checkpoint_compatibility(
         return _restart_error_result("runtime.restart_invalid", str(exc))
 
     if duplicate_gridids_failed:
-        return [], RuleEvaluationRecord(rule_id="restart_readiness", status="skipped")
+        return [], RuleEvaluationRecord(
+            rule_id="restart_readiness", status="blocked", reason="upstream_failed"
+        )
 
     return (
         [],
@@ -629,7 +633,8 @@ def _probe_backend_readiness(
             [],
             RuleEvaluationRecord(
                 rule_id="backend_readiness",
-                status="skipped",
+                status="blocked",
+                reason="backend_unavailable",
                 verdict=None,
                 blocks=False,
                 issue_count=0,
@@ -662,6 +667,104 @@ def _phase_a_forcing_completed_clean(phases: Sequence[PhaseReport]) -> bool:
             ):
                 return True
     return False
+
+
+def _phase_a_forcing_deferred(phases: Sequence[PhaseReport]) -> bool:
+    """Return True when Phase A recorded ``forcing_data`` as deferred."""
+    for phase_rep in phases:
+        if phase_rep.phase != "A":
+            continue
+        for rec in phase_rep.rule_evaluations:
+            if (
+                rec.get("rule_id") == "forcing_data"
+                and rec.get("status") == "blocked"
+                and rec.get("reason") == "deferred_input"
+            ):
+                return True
+    return False
+
+
+_LOAD_PARSE_FAILURE_CODES: frozenset[str] = PARSE_FAILURE_CODES | frozenset({
+    "document.unreadable",
+    "document.invalid",
+})
+
+
+def _phase_a_forcing_parse_failed(phases: Sequence[PhaseReport]) -> bool:
+    """Return True when Phase A recorded ``forcing_data`` as blocked by parse failure."""
+    for phase_rep in phases:
+        if phase_rep.phase != "A":
+            continue
+        for rec in phase_rep.rule_evaluations:
+            if (
+                rec.get("rule_id") == "forcing_data"
+                and rec.get("status") == "blocked"
+                and rec.get("reason") == "parse_failed"
+            ):
+                return True
+    return False
+
+
+def _has_parse_failure_issue(phases: Sequence[PhaseReport]) -> bool:
+    """Return True when *phases* records a read, parse, or graph-refusal error."""
+    return any(
+        issue.code in _LOAD_PARSE_FAILURE_CODES
+        for phase_rep in phases
+        for issue in phase_rep.issues
+    )
+
+
+def missing_run_ready_records(
+    phases: Sequence[PhaseReport],
+    *,
+    forcing: str,
+    checkpoint_requested: bool = False,
+) -> list[dict[str, Any]]:
+    """Return serialised records for any ``RUN_READY_RULE_IDS`` absent from *phases*.
+
+    Used on load/parse-failure, early policy-stop, and error-gated paths where
+    :func:`evaluate_runtime_readiness_for_config` does not run (or when a
+    preceding phase aborted before emitting ``forcing_data``).
+    """
+    present = {
+        rec.get("rule_id")
+        for phase_rep in phases
+        for rec in phase_rep.rule_evaluations
+        if isinstance(rec, Mapping)
+    }
+    missing = [rid for rid in RUN_READY_RULE_IDS if rid not in present]
+    if not missing:
+        return []
+    if _phase_a_forcing_parse_failed(phases) or _has_parse_failure_issue(phases):
+        status: EvaluationStatus = "blocked"
+        reason: EvaluationReason = "parse_failed"
+    elif forcing != "on":
+        status = "not_applicable"
+        reason = "disabled"
+    elif _phase_a_forcing_deferred(phases):
+        status = "blocked"
+        reason = "deferred_input"
+    else:
+        status = "blocked"
+        reason = "upstream_failed"
+    records: list[dict[str, Any]] = []
+    for rid in missing:
+        rec_status = status
+        rec_reason = reason
+        if (
+            checkpoint_requested
+            and rid == "restart_readiness"
+            and status == "not_applicable"
+            and reason == "disabled"
+        ):
+            rec_status = "blocked"
+            rec_reason = "upstream_failed"
+        records.append(
+            RuleEvaluationRecord(
+                rule_id=rid, status=rec_status, reason=rec_reason
+            ).to_dict()
+        )
+    return records
 
 
 def _plain_error_code(exc: BaseException) -> str:
@@ -731,7 +834,13 @@ def _check_config_engine_contract(
                     severity=SEVERITY_ERROR,
                     code=finding.code,
                     message=finding.message,
-                    yaml_path=finding.path,
+                    yaml_path=(
+                        "snow.snow_profile_24hr"
+                        if finding.rule_id == "snow_block_present"
+                        and finding.path == "snow"
+                        and "snow.snow_profile_24hr is missing" in finding.message
+                        else finding.path
+                    ),
                     site_index=finding.site_index,
                     category="CONFIG_CONSISTENCY",
                     verdict="needs_input",
@@ -810,7 +919,7 @@ def _evaluate_config_restart_readiness(
                     yaml_path="model.control.output",
                 )
             )
-    if ckpt_rec is not None and ckpt_rec.status == "skipped" and not restart_issues:
+    if ckpt_rec is not None and ckpt_rec.status == "blocked" and not restart_issues:
         return restart_issues, ckpt_rec
     rec = RuleEvaluationRecord(
         rule_id="restart_readiness",
@@ -836,7 +945,6 @@ def engine_contract_issues_alongside_errors(
     _entry_prepared: bool = False,
     invalid_paths: Iterable[str] = (),
     reported_rule_ids: Iterable[str] = (),
-    skipped_rule_ids: Iterable[str] = (),
     profile: str = "public",
 ) -> list[Issue]:
     """Check the configuration-only engine contract when other checks failed.
@@ -850,7 +958,7 @@ def engine_contract_issues_alongside_errors(
     and backend readiness are not judged here, since they presuppose a clean
     configuration.
 
-    Findings already reported under the same ``(rule_id, path)`` key
+    Findings already reported under the same ``(path, code)`` key
     (*reported_keys*) are dropped rather than repeated. See
     :func:`engine_contract_alongside_errors_with_records` for the other
     arguments.
@@ -862,7 +970,6 @@ def engine_contract_issues_alongside_errors(
         reported_keys=reported_keys,
         invalid_paths=invalid_paths,
         reported_rule_ids=reported_rule_ids,
-        skipped_rule_ids=skipped_rule_ids,
         profile=profile,
     )
     return issues
@@ -876,7 +983,6 @@ def engine_contract_alongside_errors_with_records(
     reported_keys: Iterable[tuple[str, str]] = (),
     invalid_paths: Iterable[str] = (),
     reported_rule_ids: Iterable[str] = (),
-    skipped_rule_ids: Iterable[str] = (),
     profile: str = "public",
     raw_issues_out: list[Issue] | None = None,
 ) -> tuple[list[Issue], list[RuleEvaluationRecord]]:
@@ -890,13 +996,13 @@ def engine_contract_alongside_errors_with_records(
         YAML file read when *raw_data* is not a mapping.
     reported_messages : iterable of str
         Deprecated unused compatibility parameter; deduplication uses
-        *reported_keys* (``(rule_id, path)``).
+        *reported_keys* (``(path, code)``).
     reported_keys : iterable of (str, str)
-        ``(rule_id, normalised_path)`` keys of findings already reported.
+        ``(normalised_path, code)`` keys of findings already reported.
     invalid_paths : iterable of str
         Fields already found invalid; a check reading one is held back.
-    reported_rule_ids, skipped_rule_ids : iterable of str
-        Rules already reported, or already reported as skipped.
+    reported_rule_ids : iterable of str
+        Rules already reported.
     profile : str
         Validation profile.
 
@@ -914,7 +1020,6 @@ def engine_contract_alongside_errors_with_records(
         reported_keys=reported_keys,
         invalid_paths=invalid_paths,
         reported_rule_ids=reported_rule_ids,
-        skipped_rule_ids=skipped_rule_ids,
         profile=profile,
         raw_issues_out=raw_issues_out,
     )
@@ -943,7 +1048,8 @@ def evaluate_runtime_readiness_for_config(
     is present and output-layout compatible.
 
     If the compiled backend is unavailable in a pure-Python source environment,
-    ``backend_readiness`` is recorded as ``skipped`` (non-blocking) so config
+    ``backend_readiness`` is recorded as ``blocked`` (``backend_unavailable``,
+    non-blocking) so config
     validity remains intact while the verdict honestly stays ``config_runnable``.
     An explicit invalid ``checkpoint`` always emits a blocking error.
     """
@@ -965,8 +1071,20 @@ def evaluate_runtime_readiness_for_config(
         and source_path is not None
         and _phase_a_forcing_completed_clean(phases)
     ):
+        if _phase_a_forcing_parse_failed(phases) or _has_parse_failure_issue(phases):
+            gate_status: EvaluationStatus = "blocked"
+            gate_reason: EvaluationReason = "parse_failed"
+        elif forcing != "on":
+            gate_status = "not_applicable"
+            gate_reason = "disabled"
+        elif source_path is None or _phase_a_forcing_deferred(phases):
+            gate_status = "blocked"
+            gate_reason = "deferred_input"
+        else:
+            gate_status = "blocked"
+            gate_reason = "upstream_failed"
         restart_record = RuleEvaluationRecord(
-            rule_id="restart_readiness", status="skipped"
+            rule_id="restart_readiness", status=gate_status, reason=gate_reason
         )
         if checkpoint is not None:
             ckpt_issues, restart_record = _check_checkpoint_compatibility(
@@ -978,10 +1096,29 @@ def evaluate_runtime_readiness_for_config(
                 duplicate_gridiv_reported=duplicate_gridiv_reported,
             )
             issues.extend(ckpt_issues)
+            if (
+                not ckpt_issues
+                and restart_record.status == "completed"
+                and (gate_reason == "parse_failed" or config_obj is None)
+            ):
+                unverified_reason: EvaluationReason = (
+                    "parse_failed"
+                    if gate_reason == "parse_failed"
+                    else "upstream_failed"
+                )
+                restart_record = RuleEvaluationRecord(
+                    rule_id="restart_readiness",
+                    status="blocked",
+                    reason=unverified_reason,
+                )
         return issues, [
-            RuleEvaluationRecord(rule_id="run_period", status="skipped"),
+            RuleEvaluationRecord(
+                rule_id="run_period", status=gate_status, reason=gate_reason
+            ),
             restart_record,
-            RuleEvaluationRecord(rule_id="backend_readiness", status="skipped"),
+            RuleEvaluationRecord(
+                rule_id="backend_readiness", status=gate_status, reason=gate_reason
+            ),
         ]
 
     selected_index, tstep, period_issues, period_record = (
@@ -1008,8 +1145,12 @@ def evaluate_runtime_readiness_for_config(
     issues.extend(backend_issues)
     records = [period_record]
     if period_record.rule_id == "forcing_data":
-        _drop_phase_a_forcing_record(phases)
-        records.append(RuleEvaluationRecord(rule_id="run_period", status="skipped"))
+        _drop_rule_evaluation_records(phases, ("forcing_data",))
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="run_period", status="blocked", reason="upstream_failed"
+            )
+        )
     return issues, [*records, restart_record, backend_record]
 
 
@@ -1165,6 +1306,7 @@ def _check_sim_restart(
     df_forcing_slice: Any | None,
     *,
     duplicate_gridiv_reported: bool = False,
+    missing_forcing_reason: EvaluationReason = "upstream_failed",
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Validate initial state, unique site IDs, checkpoint preflight/continuity, and streaming output."""
     restart_issues: list[Issue] = []
@@ -1230,7 +1372,23 @@ def _check_sim_restart(
             restart_issues,
             RuleEvaluationRecord(
                 rule_id="restart_readiness",
-                status="skipped",
+                status="blocked",
+                reason="upstream_failed",
+            ),
+        )
+
+    if (
+        checkpoint is not None
+        and bool(getattr(sim, "_check_continuity", True))
+        and df_forcing_slice is None
+        and not restart_issues
+    ):
+        return (
+            restart_issues,
+            RuleEvaluationRecord(
+                rule_id="restart_readiness",
+                status="blocked",
+                reason=missing_forcing_reason,
             ),
         )
 
@@ -1249,15 +1407,21 @@ def _check_sim_restart(
     return restart_issues, rec
 
 
-def _drop_phase_a_forcing_record(phases: Sequence[PhaseReport]) -> None:
-    """Let the effective forcing result supersede the raw file check."""
+def _drop_rule_evaluation_records(
+    phases: Sequence[PhaseReport],
+    rule_ids: Iterable[str],
+) -> None:
+    """Drop prior evaluation records for *rule_ids* across *phases*."""
+    drop = frozenset(rule_ids)
+    if not drop:
+        return
     for phase_rep in phases:
-        if phase_rep.phase != "A":
-            continue
         evals = phase_rep.extra.get("rule_evaluations", [])
         if isinstance(evals, list):
             phase_rep.extra["rule_evaluations"] = [
-                rec for rec in evals if rec.get("rule_id") != "forcing_data"
+                rec
+                for rec in evals
+                if not (isinstance(rec, Mapping) and rec.get("rule_id") in drop)
             ]
 
 
@@ -1270,16 +1434,37 @@ def _merge_runtime_phase_records(
     from .pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
         filter_duplicate_runtime_issues,
         merge_phase_findings,
+        populate_blocked_rules,
     )
 
-    if any(rec.rule_id == "forcing_data" for rec in runtime_records):
-        _drop_phase_a_forcing_record(phases)
+    _drop_rule_evaluation_records(phases, (rec.rule_id for rec in runtime_records))
 
     deduped_runtime = filter_duplicate_runtime_issues(phases, runtime_issues)
+    kept_ids = {id(issue) for issue in deduped_runtime}
+    dropped_by_rule: dict[str, int] = {}
+    absorbed_error_rules: set[str] = set()
+    for issue in runtime_issues:
+        if id(issue) not in kept_ids:
+            rid = (issue.rule_id or "").strip()
+            if rid:
+                dropped_by_rule[rid] = dropped_by_rule.get(rid, 0) + 1
+                if issue.severity == SEVERITY_ERROR:
+                    absorbed_error_rules.add(rid)
+    if dropped_by_rule:
+        runtime_records = [
+            replace(
+                rec,
+                issue_count=max(0, rec.issue_count - dropped_by_rule[rec.rule_id]),
+            )
+            if rec.rule_id in dropped_by_rule
+            else rec
+            for rec in runtime_records
+        ]
     target_phase = next((p for p in phases if p.phase == "C"), None)
     if target_phase is None:
         target_phase = PhaseReport(phase="C")
         phases.append(target_phase)
+    target_phase._absorbed_error_rules.update(absorbed_error_rules)
     target_phase.issues.extend(deduped_runtime)
     existing = target_phase.extra.get("rule_evaluations", [])
     target_phase.extra["rule_evaluations"] = [
@@ -1287,6 +1472,7 @@ def _merge_runtime_phase_records(
         *(rec.to_dict() for rec in runtime_records),
     ]
     merge_phase_findings(phases)
+    populate_blocked_rules(phases)
     return phases
 
 
@@ -1310,6 +1496,15 @@ def assess_simulation_readiness(
 
     config_obj, cfg_error = _resolve_sim_config(sim, mode)
     if cfg_error is not None:
+        if cfg_error.phases:
+            missing_rt = missing_run_ready_records(cfg_error.phases, forcing="on")
+            if missing_rt:
+                tail = cfg_error.phases[-1]
+                existing = tail.extra.get("rule_evaluations", [])
+                tail.extra["rule_evaluations"] = [
+                    *(list(existing) if isinstance(existing, list) else []),
+                    *missing_rt,
+                ]
         return cfg_error
 
     # Judge the configuration on the period run() would, so both paths reach
@@ -1335,6 +1530,36 @@ def assess_simulation_readiness(
         _preserve_resolved_defaults=True,
     )
     if not admitted:
+        if not isinstance(sim, Mapping) and report.phases:
+            disabled_rt = [
+                rid
+                for rid in RUN_READY_RULE_IDS
+                if any(
+                    isinstance(rec, Mapping)
+                    and rec.get("rule_id") == rid
+                    and rec.get("status") == "not_applicable"
+                    and rec.get("reason") == "disabled"
+                    for phase_rep in report.phases
+                    for rec in phase_rep.rule_evaluations
+                )
+            ]
+            if disabled_rt:
+                phases = list(report.phases)
+                _drop_rule_evaluation_records(phases, disabled_rt)
+                missing_rt = missing_run_ready_records(phases, forcing="on")
+                if missing_rt:
+                    tail = phases[-1]
+                    existing = tail.extra.get("rule_evaluations", [])
+                    tail.extra["rule_evaluations"] = [
+                        *(list(existing) if isinstance(existing, list) else []),
+                        *missing_rt,
+                    ]
+                return ValidationReport(
+                    phases=phases,
+                    _render_mode=mode,
+                    _render_science_fixes="off",
+                    _run_ready_checked=False,
+                )
         return report
     [admitted_obj] = admitted
     # The runtime checks below resolve the run period themselves, so they
@@ -1368,7 +1593,13 @@ def assess_simulation_readiness(
                     severity=SEVERITY_ERROR,
                     code=finding.code,
                     message=finding.message,
-                    yaml_path=finding.path,
+                    yaml_path=(
+                        "snow.snow_profile_24hr"
+                        if finding.rule_id == "snow_block_present"
+                        and finding.path == "snow"
+                        and "snow.snow_profile_24hr is missing" in finding.message
+                        else finding.path
+                    ),
                     site_index=finding.site_index,
                     category="CONFIG_CONSISTENCY",
                     verdict="needs_input",
@@ -1398,7 +1629,14 @@ def assess_simulation_readiness(
     df_forcing = getattr(sim, "_df_forcing", None)
     if df_forcing is None:
         runtime_records.append(
-            RuleEvaluationRecord(rule_id="run_period", status="skipped")
+            RuleEvaluationRecord(
+                rule_id="forcing_data", status="blocked", reason="deferred_input"
+            )
+        )
+        runtime_records.append(
+            RuleEvaluationRecord(
+                rule_id="run_period", status="blocked", reason="deferred_input"
+            )
         )
         if getattr(sim, "_checkpoint", None) is not None:
             issues, rec = _check_sim_restart(
@@ -1406,15 +1644,22 @@ def assess_simulation_readiness(
                 config_obj,
                 None,
                 duplicate_gridiv_reported=duplicate_gridiv_reported,
+                missing_forcing_reason="deferred_input",
             )
             runtime_issues.extend(issues)
             runtime_records.append(rec)
         else:
             runtime_records.append(
-                RuleEvaluationRecord(rule_id="restart_readiness", status="skipped")
+                RuleEvaluationRecord(
+                    rule_id="restart_readiness",
+                    status="blocked",
+                    reason="deferred_input",
+                )
             )
         runtime_records.append(
-            RuleEvaluationRecord(rule_id="backend_readiness", status="skipped")
+            RuleEvaluationRecord(
+                rule_id="backend_readiness", status="blocked", reason="deferred_input"
+            )
         )
     else:
         df_slice, issues, rec = _check_sim_run_period(
@@ -1427,20 +1672,30 @@ def assess_simulation_readiness(
         runtime_issues.extend(issues)
         runtime_records.append(rec)
 
-        # On a cadence failure the config-only pass already marks the period
-        # skipped. Do not replace the failure with a check on unsliced data.
+        # On a cadence failure, record run_period as blocked by the upstream
+        # forcing mismatch (superseding the inner forcing="off" record) and do
+        # not replace the failure with a check on unsliced data.
         if rec.rule_id != "forcing_data":
             issues, rec = _check_sim_forcing(
                 config_obj, df_slice if df_slice is not None else df_forcing
             )
             runtime_issues.extend(issues)
             runtime_records.append(rec)
+        else:
+            runtime_records.append(
+                RuleEvaluationRecord(
+                    rule_id="run_period",
+                    status="blocked",
+                    reason="upstream_failed",
+                )
+            )
 
         issues, rec = _check_sim_restart(
             sim,
             config_obj,
             df_slice,
             duplicate_gridiv_reported=duplicate_gridiv_reported,
+            missing_forcing_reason="upstream_failed",
         )
         runtime_issues.extend(issues)
         runtime_records.append(rec)

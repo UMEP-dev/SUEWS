@@ -304,7 +304,8 @@ def test_rule_and_config_verdict_trees_separated_from_applied_fix() -> None:
         == "notice"
     )
     assert compute_rule_verdict(status="incomplete", has_issue=False) == "incomplete"
-    assert compute_rule_verdict(status="skipped", has_issue=True) is None
+    assert compute_rule_verdict(status="not_applicable", has_issue=True) is None
+    assert compute_rule_verdict(status="blocked", has_issue=True) is None
 
     # Tree 2 overall verdict
     inc_rec = RuleEvaluationRecord(
@@ -1346,7 +1347,8 @@ def test_phase_a_skips_inactive_vertical_layers_nlayer_and_dimensions(
         for rec in rep_mem.rule_evaluations
         if rec["rule_id"] == "vertical_layer_dimensions"
     )
-    assert vl_rec["status"] == "skipped"
+    assert vl_rec["status"] == "not_applicable"
+    assert vl_rec["reason"] == "inapplicable_physics"
 
     # Finite nlayer with mismatched array lengths is also skipped when inactive.
     data_finite = deepcopy(data)
@@ -1488,7 +1490,8 @@ def test_static_catalogue_and_planner_evaluation_accounting(
         _load_sample_dict(), mode="public", forcing="off"
     )
     a_records = {rec["rule_id"]: rec for rec in rep_a.rule_evaluations}
-    assert a_records["forcing_data"]["status"] == "skipped"
+    assert a_records["forcing_data"]["status"] == "not_applicable"
+    assert a_records["forcing_data"]["reason"] == "disabled"
     assert a_records["schema_completeness"]["status"] == "completed"
 
     # 3. Missing start_time records seasonal/temperature planners as skipped.
@@ -1499,9 +1502,12 @@ def test_static_catalogue_and_planner_evaluation_accounting(
         no_start, mode="public", forcing="off", science_fixes="suggest"
     )
     b_nostart_records = {rec["rule_id"]: rec for rec in rep_b_nostart.rule_evaluations}
-    assert b_nostart_records["initial_state_temperatures"]["status"] == "skipped"
-    assert b_nostart_records["seasonal_lai_albedo"]["status"] == "skipped"
-    assert b_nostart_records["dls_timezone_fix"]["status"] == "skipped"
+    assert b_nostart_records["initial_state_temperatures"]["status"] == "blocked"
+    assert b_nostart_records["initial_state_temperatures"]["reason"] == "deferred_input"
+    assert b_nostart_records["seasonal_lai_albedo"]["status"] == "blocked"
+    assert b_nostart_records["seasonal_lai_albedo"]["reason"] == "deferred_input"
+    assert b_nostart_records["dls_timezone_fix"]["status"] == "blocked"
+    assert b_nostart_records["dls_timezone_fix"]["reason"] == "deferred_input"
     assert b_nostart_records["land_cover_fraction_fix"]["status"] == "completed"
 
     # 4. Planner crash records catalogue rule ID (not helper name) as incomplete and blocks.
@@ -2046,7 +2052,8 @@ def test_deferred_runtime_forcing_records_forcing_data_as_skipped(
     f_rec_mem = next(
         r for r in rep_mem.rule_evaluations if r["rule_id"] == "forcing_data"
     )
-    assert f_rec_mem["status"] == "skipped"
+    assert f_rec_mem["status"] == "blocked"
+    assert f_rec_mem["reason"] == "deferred_input"
     assert f_rec_mem["blocks"] is False
 
     rep_staged = validate_config(
@@ -2061,7 +2068,8 @@ def test_deferred_runtime_forcing_records_forcing_data_as_skipped(
     f_rec_staged = next(
         r for r in rep_staged.rule_evaluations if r["rule_id"] == "forcing_data"
     )
-    assert f_rec_staged["status"] == "skipped"
+    assert f_rec_staged["status"] == "blocked"
+    assert f_rec_staged["reason"] == "deferred_input"
     assert f_rec_staged["blocks"] is False
 
 
@@ -2682,7 +2690,7 @@ def test_rule_with_error_and_advisory_keeps_advisory_out_of_errors(
     """A rule that emits an ERROR beside WARNING/INFO advisories never drags advisories into errors."""
     data = _load_sample_dict()
     # Trigger BOTH land-cover ERROR (sum != 1) alongside zero-fraction WARNING advisories
-    # AND pydantic EXTRA_FORBIDDEN ERROR alongside C.SCHEMA_DRIFT_HINT INFO.
+    # AND pydantic extra_forbidden ERROR (whose schema-drift hint is folded into its message).
     data["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.9}
     data["sites"][0]["properties"]["latt"] = 51.5
     cfg_path = _write_yaml(tmp_path / "error_and_advisories.yml", data)
@@ -2917,7 +2925,11 @@ def test_sparse_evaluation_records_yield_partial_not_config_runnable() -> None:
     full_records = [
         RuleEvaluationRecord(rule_id="experimental_features", status="completed"),
         RuleEvaluationRecord(rule_id="schema_completeness", status="completed"),
-        RuleEvaluationRecord(rule_id="vertical_layer_dimensions", status="skipped"),
+        RuleEvaluationRecord(
+            rule_id="vertical_layer_dimensions",
+            status="not_applicable",
+            reason="inapplicable_physics",
+        ),
         RuleEvaluationRecord(rule_id="pydantic_model", status="completed"),
         RuleEvaluationRecord(rule_id="critical_physics_nulls", status="completed"),
         RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="completed"),
@@ -2928,7 +2940,8 @@ def test_sparse_evaluation_records_yield_partial_not_config_runnable() -> None:
             full_records.append(
                 RuleEvaluationRecord(
                     rule_id=rid,
-                    status="completed" if meta.when is None else "skipped",
+                    status="completed" if meta.when is None else "not_applicable",
+                    reason=None if meta.when is None else "inapplicable_physics",
                 )
             )
     assert compute_config_verdict(rule_evaluations=full_records) == "config_runnable"

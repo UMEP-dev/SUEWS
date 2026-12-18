@@ -438,7 +438,8 @@ def test_rule_applies_quiet(rule_id: str) -> None:
 def test_rule_not_applicable(rule_id: str) -> None:
     report = _validate(_CASES[rule_id]["not_applicable"])
     record = _record(report, rule_id)
-    assert record["status"] == "skipped", record
+    assert record["status"] == "not_applicable", record
+    assert record["reason"] == "inapplicable_physics", record
     assert record["issue_count"] == 0, record
     assert not record.get("blocked_by"), record
 

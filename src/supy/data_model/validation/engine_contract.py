@@ -39,7 +39,6 @@ from .catalogue.rules_core import (
     blocking_field_paths,
     field_label,
     normalise_field_path,
-    rule_blocked_result,
 )
 from .core.yaml_helpers import read_section
 from .pipeline.document import is_ref_wrapper
@@ -48,7 +47,6 @@ from .pipeline.report_schema import (
     finding_identity_key,
     is_invalid_field_finding,
 )
-from .problem_codes import RULE_SKIPPED
 from .required_fields import (
     BIOGENIC_CO2_ENH_FIELDS,
     BIOGENIC_CO2_ENH_SURFACE,
@@ -562,7 +560,6 @@ class _Scope:
 
     def run(self, rule_id, rule_fn, context):
         if self.paths:
-            yield rule_blocked_result(rule_id, self.paths, partial=True)
             context = dataclasses.replace(context, blocked_instances=self.blocked)
         yield from rule_fn(context)
 
@@ -924,7 +921,6 @@ def evaluate_engine_contract_alongside_errors(
     reported_keys: Iterable[tuple[str, str]] = (),
     invalid_paths: Iterable[str] = (),
     reported_rule_ids: Iterable[str] = (),
-    skipped_rule_ids: Iterable[str] = (),
     profile: str = "public",
     raw_issues_out: list[Issue] | None = None,
 ) -> tuple[list[Issue], list[RuleEvaluationRecord]]:
@@ -936,9 +932,9 @@ def evaluate_engine_contract_alongside_errors(
         The configuration document as validated.
     reported_messages : iterable of str
         Deprecated unused parameter kept for signature compatibility;
-        deduplication uses *reported_keys* (``(rule_id, normalised_path)``).
+        deduplication uses *reported_keys* (``(normalised_path, code)``).
     reported_keys : iterable of (str, str)
-        ``(rule_id, normalised_path)`` keys of findings already reported;
+        ``(normalised_path, code)`` keys of findings already reported;
         matching findings are not repeated.
     invalid_paths : iterable of str
         Fields already found invalid, in addition to those the model check
@@ -946,9 +942,6 @@ def evaluate_engine_contract_alongside_errors(
     reported_rule_ids : iterable of str
         Rules whose findings are already in the report; their findings are
         not repeated.
-    skipped_rule_ids : iterable of str
-        Rules already reported as skipped; their skip notices are not
-        repeated.
     profile : str
         Validation profile.
 
@@ -966,9 +959,9 @@ def evaluate_engine_contract_alongside_errors(
         return [], []
     config_obj, model_invalid = _build_model(cfg_data)
     held = tuple(dict.fromkeys([*model_invalid, *invalid_paths]))
-    seen_keys: set[tuple[str, str]] = set(reported_keys)
+    external_keys: set[tuple[str, str]] = {k for k in reported_keys if k is not None}
+    model_rule_keys: set[tuple[str, tuple[str, str]]] = set()
     reported_rule_ids = set(reported_rule_ids)
-    skipped_rule_ids = set(skipped_rule_ids)
 
     registry = RulesRegistry(
         context=ValidationContext(yaml_data=dict(cfg_data), profile=profile),
@@ -983,38 +976,35 @@ def evaluate_engine_contract_alongside_errors(
     if config_obj is not None:
         # When the model builds, ``validate_for_engine`` is the reference: its
         # findings are kept when not already reported under the same
-        # ``(rule_id, path)`` key, and the rules below add only what its
+        # ``(path, code)`` key, and the rules below add only what its
         # stop-at-first pass did not reach.
         for issue in _check_config_engine_contract(config_obj, None):
             if raw_issues_out is not None:
                 raw_issues_out.append(issue)
             key = finding_identity_key(issue)
-            if key[0] and key in seen_keys:
+            if key is not None and key in external_keys:
                 continue
             issues.append(issue)
-            if key[0]:
-                seen_keys.add(key)
+            if key is not None and issue.rule_id:
+                model_rule_keys.add((issue.rule_id, key))
     for result in results:
-        if result.rule_id not in rule_ids or is_invalid_field_finding(result):
+        if (
+            result.rule_id not in rule_ids
+            or is_invalid_field_finding(result)
+            or (result.severity or result.status or "").upper() == "PASS"
+        ):
             # Structure errors and refused switches are the main pass's to report.
-            continue
-        is_skip = result.code == RULE_SKIPPED
-        if is_skip and result.rule_id in skipped_rule_ids:
-            if raw_issues_out is not None:
-                raw_issues_out.append(_as_issue(result))
             continue
         issue = _as_issue(result)
         if raw_issues_out is not None:
             raw_issues_out.append(issue)
         key = finding_identity_key(issue)
-        if not is_skip and (
-            result.rule_id in reported_rule_ids
-            or (key[0] and key in seen_keys)
+        if result.rule_id in reported_rule_ids or (
+            key is not None
+            and (key in external_keys or (result.rule_id, key) in model_rule_keys)
         ):
             continue
         issues.append(issue)
-        if not is_skip and key[0]:
-            seen_keys.add(key)
 
     # Records describe the findings retained under that rule's own ID.
     return issues, _reconciled_records(records, issues, rule_ids)
@@ -1047,12 +1037,14 @@ def engine_contract_rule_ids() -> tuple[str, ...]:
 
 
 def not_evaluated_records() -> list[RuleEvaluationRecord]:
-    """Return a skipped record for each engine-contract rule not run.
+    """Return a ``not_applicable`` (``disabled``) record for each engine-contract rule not run.
 
     The engine-contract rules run only beside other errors; on a clean
     configuration ``validate_for_engine()`` judges the same contract.
     """
     return [
-        RuleEvaluationRecord(rule_id=rule_id, status="skipped")
+        RuleEvaluationRecord(
+            rule_id=rule_id, status="not_applicable", reason="disabled"
+        )
         for rule_id in engine_contract_rule_ids()
     ]

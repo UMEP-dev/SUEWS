@@ -1,3 +1,13 @@
+---
+paths:
+  - .agents/skills/**/*
+  - .claude/agents/**/*
+  - .claude/rules/**/*
+  - .github/ISSUE_TEMPLATE/**/*
+  - .github/PULL_REQUEST_TEMPLATE.md
+  - dev-ref/**/*.md
+---
+
 # Review-Revise Convergence Loop
 
 A reusable discipline for any iterative review -> revise -> re-review loop: PR

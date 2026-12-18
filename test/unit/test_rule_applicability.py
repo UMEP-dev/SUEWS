@@ -281,11 +281,13 @@ def test_applicability_decided_before_any_rule_body_runs(
     ran_ids = {rid for kind, rid in events if kind == "run"}
     rec_by_id = {rec.rule_id: rec for rec in records}
     # Rules with does_not_apply (irrigation) or unknown (STEBBS-dependent) never ran.
-    assert rec_by_id["irrigation"].status == "skipped"
+    assert rec_by_id["irrigation"].status == "not_applicable"
+    assert rec_by_id["irrigation"].reason == "inapplicable_physics"
     assert rec_by_id["irrigation"].blocked_by == ()
     assert "irrigation" not in ran_ids
     for rid in ("physics_params", "option_dependencies", "rcmethod", "setpoint", "forcing_height"):
-        assert rec_by_id[rid].status == "skipped"
+        assert rec_by_id[rid].status == "blocked"
+        assert rec_by_id[rid].reason == "invalid_input"
         assert rec_by_id[rid].blocked_by == ("model.physics.stebbs.enabled",)
         assert rid not in ran_ids
 
@@ -329,11 +331,7 @@ def test_stebbs_enabled_maybe_in_dev_mode_verdict_and_single_error() -> None:
     found = [(issue.code, issue.severity) for issue in issues]
     assert not [c for c, _ in found if c == "validator.rule_failed"]
     assert ("scheme.experimental", "WARNING") not in found
-    assert not any(
-        i.rule_id == "experimental_features"
-        and i.code != "validator.rule_skipped"
-        for i in issues
-    )
+    assert not any(i.rule_id == "experimental_features" for i in issues)
     assert not [r for r in report.rule_evaluations if r["status"] == "incomplete"]
 
     invalid_issues = [
@@ -348,15 +346,13 @@ def test_stebbs_enabled_maybe_in_dev_mode_verdict_and_single_error() -> None:
     records = _records_by_id(report)
     for rid in _STEBBS_ENABLED_DEPENDENT_RULES:
         assert rid in records, f"missing evaluation record for {rid}"
-        assert records[rid]["status"] == "skipped", (rid, records[rid])
+        assert records[rid]["status"] == "blocked", (rid, records[rid])
+        assert records[rid]["reason"] == "invalid_input", (rid, records[rid])
         assert "model.physics.stebbs.enabled" in records[rid].get("blocked_by", ()), (
             rid,
             records[rid],
         )
-        assert any(
-            i.rule_id == rid and i.code == "validator.rule_skipped"
-            for i in issues
-        )
+        assert rid in invalid_issues[0].blocked_rules, (rid, invalid_issues[0])
 
 
 @pytest.mark.parametrize(
@@ -440,10 +436,17 @@ def test_every_gating_switch_invalid_holds_back_dependent_rules(
         assert ("scheme.experimental", "ERROR") not in found, found
     assert not [r for r in report.rule_evaluations if r["status"] == "incomplete"]
 
+    # Select the rule-runner's invalid-field report (excluding Phase C model-check
+    # findings, whose category is now also resolved to VALIDATOR from the catalogue
+    # under gh#2875; cross-phase alias dedup for laimethod/snow_use stays in gh#2876).
     invalid_issues = [
         i
         for i in issues
-        if (i.rule_id == "invalid_field_value" and i.category == "VALIDATOR")
+        if (
+            i.phase != "C"
+            and i.rule_id == "invalid_field_value"
+            and i.category == "VALIDATOR"
+        )
         or (i.rule_id == "irrigation_weekday_flags" and i.code == "value.not_allowed")
     ]
     assert len(invalid_issues) == 1, [(i.phase, i.yaml_path) for i in invalid_issues]
@@ -460,16 +463,18 @@ def test_every_gating_switch_invalid_holds_back_dependent_rules(
     records = _records_by_id(report)
     for rid in expected_dependents:
         assert rid in records, f"{switch_pattern}: missing evaluation record for {rid}"
-        assert records[rid]["status"] == "skipped", (switch_pattern, rid, records[rid])
+        assert records[rid]["status"] == "blocked", (switch_pattern, rid, records[rid])
+        assert records[rid]["reason"] == "invalid_input", (
+            switch_pattern,
+            rid,
+            records[rid],
+        )
         assert written_path in records[rid].get("blocked_by", ()), (
             switch_pattern,
             rid,
             records[rid],
         )
-        assert any(
-            i.rule_id == rid and i.code == "validator.rule_skipped"
-            for i in issues
-        )
+        assert rid in issue.blocked_rules, (switch_pattern, rid, issue)
 
 
 def test_every_gating_switch_out_of_range_integer_blocks_in_catalogue() -> None:
@@ -575,7 +580,8 @@ def test_direct_planner_entry_points_hold_back_on_malformed_switch() -> None:
         by_id = {rec.rule_id: rec for rec in rec_list}
         assert by_id["disabled_scheme_nullification"].status == "completed"
         for rid in _STEBBS_PLANNER_RULES:
-            assert by_id[rid].status == "skipped", (label, rid, by_id[rid])
+            assert by_id[rid].status == "blocked", (label, rid, by_id[rid])
+            assert by_id[rid].reason == "invalid_input", (label, rid, by_id[rid])
             assert by_id[rid].blocked_by == ("model.physics.stebbs.enabled",), (
                 label,
                 rid,
@@ -647,7 +653,8 @@ def test_written_file_outputs_preserve_single_invalid_switch_error(
     records = _records_by_id(report)
     for rid in expected_blocked:
         assert rid in records, (switch_pattern, rid)
-        assert records[rid]["status"] == "skipped", (switch_pattern, rid, records[rid])
+        assert records[rid]["status"] == "blocked", (switch_pattern, rid, records[rid])
+        assert records[rid]["reason"] == "invalid_input", (switch_pattern, rid, records[rid])
         assert records[rid].get("blocked_by") == [written_path], (
             switch_pattern,
             rid,
@@ -683,7 +690,12 @@ def test_written_file_outputs_preserve_single_invalid_switch_error(
     }
     for rid in expected_blocked:
         assert rid in disk_records, (switch_pattern, rid)
-        assert disk_records[rid]["status"] == "skipped", (
+        assert disk_records[rid]["status"] == "blocked", (
+            switch_pattern,
+            rid,
+            disk_records[rid],
+        )
+        assert disk_records[rid]["reason"] == "invalid_input", (
             switch_pattern,
             rid,
             disk_records[rid],
@@ -779,7 +791,8 @@ def test_invalid_ref_value_switch_reported_once_and_blocks_dependents(
     assert len(invalid) == 1, invalid
     assert invalid[0].yaml_path == "model.physics.stebbs.capacitance"
     records = _records_by_id(report)
-    assert records["rcmethod"]["status"] == "skipped"
+    assert records["rcmethod"]["status"] == "blocked"
+    assert records["rcmethod"]["reason"] == "invalid_input"
     assert records["rcmethod"]["blocked_by"] == ["model.physics.stebbs.capacitance"]
 
 
@@ -804,7 +817,8 @@ def test_policy_rule_applicability_decided_before_policy_body_runs(
         )
         assert report.verdict == "cannot_run", (mode, continue_on_error)
         records = _records_by_id(report)
-        assert records["experimental_features"]["status"] == "skipped"
+        assert records["experimental_features"]["status"] == "blocked"
+        assert records["experimental_features"]["reason"] == "invalid_input"
         assert records["experimental_features"]["blocked_by"] == [
             "model.physics.snow_use"
         ]
@@ -847,7 +861,8 @@ def test_invalid_snow_selector_never_emits_experimental_feature_notices(
     assert invalid_issues[0].yaml_path == written_path
 
     records = _records_by_id(report)
-    assert records["experimental_features"]["status"] == "skipped"
+    assert records["experimental_features"]["status"] == "blocked"
+    assert records["experimental_features"]["reason"] == "invalid_input"
     assert records["experimental_features"]["blocked_by"] == [written_path]
 
 
@@ -1021,7 +1036,8 @@ def test_deprecated_stebbs_same_switches_allow_null_and_block_on_malformed() -> 
         records = _records_by_id(report)
         assert records["physics_params"]["status"] == "completed", bad_val
         for rid in ("same_albedo", "wwr_wall_window_cleanup"):
-            assert records[rid]["status"] == "skipped", (bad_val, rid, records[rid])
+            assert records[rid]["status"] == "blocked", (bad_val, rid, records[rid])
+            assert records[rid]["reason"] == "invalid_input", (bad_val, rid, records[rid])
             assert records[rid]["blocked_by"] == [
                 "model.physics.stebbs.same_albedo_wall"
             ], (bad_val, rid, records[rid])

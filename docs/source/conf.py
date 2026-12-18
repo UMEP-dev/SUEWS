@@ -507,6 +507,7 @@ html_css_files = [
 ]
 html_js_files = [
     ("publications-filter.js", {"defer": "defer"}),
+    ("table-sort.js", {"defer": "defer"}),
     "search-enhance.js",
 ]
 

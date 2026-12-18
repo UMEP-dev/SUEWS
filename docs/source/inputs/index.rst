@@ -31,3 +31,4 @@ SUEWS supports two configuration formats:
 
    transition_guide
    yaml/validation
+   yaml/rulebook

@@ -161,26 +161,12 @@ def _disable_stebbs(data: dict[str, Any]) -> None:
 
 def _evaluation(report: ValidationReport, rule_id: str) -> dict[str, Any] | None:
     records = [r for r in report.rule_evaluations if r["rule_id"] == rule_id]
-    # ``SUEWSSimulation.check_readiness()`` runs an inner ``forcing="off"``
-    # config pass (recording runtime rules as ``skipped``) before appending
-    # the live simulation readiness record for the same ``rule_id``.
-    if (
-        len(records) == 2
-        and records[0]["status"] == "skipped"
-        and records[0]["issue_count"] == 0
-        and not records[0].get("blocked_by")
-    ):
-        return records[1]
     assert len(records) <= 1, f"{rule_id} evaluated more than once: {records}"
     return records[0] if records else None
 
 
 def _rule_issues(report: ValidationReport, rule_id: str) -> list[Any]:
     return [i for i in report.issues if i.rule_id == rule_id]
-
-
-def _non_pass_rule_issues(report: ValidationReport, rule_id: str) -> list[Any]:
-    return [i for i in _rule_issues(report, rule_id) if i.severity != "PASS"]
 
 
 def _matches(issue: Any, severity: str, code: str) -> bool:
@@ -2542,12 +2528,23 @@ def _assert_rule_reporting_contract(
     yaml_path: str | None = None,
 ) -> None:
     """Assert the shared reporting contract on a catalogue rule's report."""
+    from supy.data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        _SEVERITY_RANK,
+    )
+
     blocking = severity == "ERROR"
-    non_pass = _non_pass_rule_issues(report, rule_id)
-    hits = [i for i in non_pass if _matches(i, severity, code)]
+    owned_hits = [i for i in _rule_issues(report, rule_id) if _matches(i, severity, code)]
+    absorbed_hits = [
+        i
+        for i in report.issues
+        if rule_id in i.also_reported_by
+        and i.code == code
+        and _SEVERITY_RANK.get(i.severity, 0) >= _SEVERITY_RANK.get(severity, 0)
+    ]
+    hits = owned_hits or absorbed_hits
     assert hits, (
         rule_id,
-        [(i.rule_id, i.severity, i.code, i.yaml_path) for i in report.issues],
+        [(i.rule_id, i.also_reported_by, i.severity, i.code, i.yaml_path) for i in report.issues],
     )
     if yaml_path is not None:
         assert yaml_path in {i.yaml_path for i in hits}
@@ -2563,33 +2560,48 @@ def _assert_rule_reporting_contract(
         (i.rule_id, i.severity, i.message)
         for i in report.issues
         if i.yaml_path is None
-        and i.severity != "PASS"
         and i.rule_id not in _PATHLESS_RULES
     ]
     assert pathless == [], (rule_id, pathless)
     catalogue = RulesRegistry.catalogue()
     for issue in report.issues:
+        assert issue.severity != "PASS", (rule_id, issue.rule_id, issue.code)
         assert issue.rule_id in catalogue, (rule_id, issue.rule_id, issue.code)
-        if issue.severity == "PASS":
-            assert issue.code == CHECK_PASSED, (rule_id, issue.rule_id, issue.code)
-        else:
-            allowed = catalogue[issue.rule_id].effective_codes
-            assert issue.code in allowed, (
-                rule_id,
-                issue.rule_id,
-                issue.code,
-                sorted(allowed),
-            )
+        assert issue.category == catalogue[issue.rule_id].category, (
+            rule_id,
+            issue.rule_id,
+            issue.category,
+            catalogue[issue.rule_id].category,
+        )
+        allowed = catalogue[issue.rule_id].effective_codes
+        assert issue.code in allowed, (
+            rule_id,
+            issue.rule_id,
+            issue.code,
+            sorted(allowed),
+        )
+    for finding in report.findings:
+        assert finding["severity"] != "PASS", (rule_id, finding)
+        assert finding["category"] == catalogue[finding["rule_id"]].category, (
+            rule_id,
+            finding,
+        )
     assert report.verdict == verdict, (rule_id, report.verdict, report.errors)
     if blocking:
-        assert any(e.rule_id == rule_id for e in report.errors)
+        assert any(
+            e.rule_id == rule_id or rule_id in e.also_reported_by
+            for e in report.errors
+        )
     if severity == "SUGGESTION":
         assert all(i.suggested_value is not None for i in hits)
         assert all(not i.applied_fix for i in hits)
 
     record = _evaluation(report, rule_id)
     assert record is not None and record["status"] == "completed", (rule_id, record)
-    assert record["issue_count"] >= len(hits) >= 1, (rule_id, record)
+    if owned_hits:
+        assert record["issue_count"] >= len(owned_hits) >= 1, (rule_id, record)
+    else:
+        assert record["issue_count"] == 0, (rule_id, record)
     assert record["blocks"] is blocking, (rule_id, record)
 
 
@@ -2621,7 +2633,13 @@ def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
 
     # 2. Case where the rule applies and does not report
     quiet_report = spec.applies_quiet(tmp_path / "quiet", monkeypatch)
-    quiet_findings = _non_pass_rule_issues(quiet_report, rule_id)
+    assert all(f["severity"] != "PASS" for f in quiet_report.findings), (
+        rule_id,
+        [f for f in quiet_report.findings if f["severity"] == "PASS"],
+    )
+    quiet_findings = [
+        i for i in quiet_report.issues if rule_id in (i.rule_id, *i.also_reported_by)
+    ]
     assert quiet_findings == [], (
         rule_id,
         [(i.severity, i.code, i.yaml_path, i.message) for i in quiet_findings],
@@ -2642,17 +2660,34 @@ def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
             (spec.not_applicable, *spec.extra_not_applicable)
         ):
             skip_report = skip_runner(tmp_path / f"skip_{idx}", monkeypatch)
-            assert _rule_issues(skip_report, rule_id) == [], (
+            skip_hits = [
+                i for i in skip_report.issues if rule_id in (i.rule_id, *i.also_reported_by)
+            ]
+            assert skip_hits == [], (
                 rule_id,
                 idx,
-                _rule_issues(skip_report, rule_id),
+                skip_hits,
             )
             skip_record = _evaluation(skip_report, rule_id)
-            assert skip_record is not None and skip_record["status"] == "skipped", (
+            expected_status = (
+                "blocked"
+                if skip_runner is _SKIP_NO_START_TIME and meta.fix != "none"
+                else "not_applicable"
+            )
+            assert (
+                skip_record is not None
+                and skip_record["status"] == expected_status
+            ), (
                 rule_id,
                 idx,
                 skip_record,
             )
+            if expected_status == "blocked":
+                assert skip_record["reason"] == "deferred_input", (
+                    rule_id,
+                    idx,
+                    skip_record,
+                )
             assert not skip_record.get("blocked_by"), (rule_id, idx, skip_record)
             assert skip_record["issue_count"] == 0, (rule_id, idx, skip_record)
             assert skip_record["blocks"] is False, (rule_id, idx, skip_record)
@@ -2683,12 +2718,10 @@ def test_every_diagnostic_rule_reports_and_stays_absent_on_clean_route(
     ]
     assert hits, (rule_id, obs.findings)
     for finding in obs.findings:
+        assert finding.severity != "PASS", (rule_id, finding)
         assert finding.rule_id in catalogue, (rule_id, finding)
-        if finding.severity == "PASS":
-            assert finding.code == CHECK_PASSED, (rule_id, finding)
-        else:
-            allowed = catalogue[finding.rule_id].effective_codes
-            assert finding.code in allowed, (rule_id, finding, sorted(allowed))
+        allowed = catalogue[finding.rule_id].effective_codes
+        assert finding.code in allowed, (rule_id, finding, sorted(allowed))
     assert spec.code in meta.effective_codes, (rule_id, spec.code, sorted(meta.effective_codes))
 
     if spec.yaml_path is not None:
@@ -2709,6 +2742,10 @@ def test_every_diagnostic_rule_reports_and_stays_absent_on_clean_route(
 
     with monkeypatch.context() as mp:
         clean_obs = spec.clean(tmp_path / "clean", mp)
+    assert all(f.severity != "PASS" for f in clean_obs.findings), (
+        rule_id,
+        [f for f in clean_obs.findings if f.severity == "PASS"],
+    )
     clean_hits = [f for f in clean_obs.findings if f.rule_id == rule_id]
     assert clean_hits == [], (rule_id, clean_hits)
 
@@ -2781,7 +2818,6 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
     unregistered: list[tuple[str, str]] = []
     positional_rule_id_calls = {
         "rule_crash_result": 1,
-        "rule_blocked_result": 0,
         "_finding_from_issue_dict": 0,
         "_record_or_raise_oscillation": 2,
         "RuleFinding": 0,
@@ -2973,10 +3009,14 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
                 snapshot_findings += 1
                 rid, code, sev = obj["rule_id"], obj["code"], obj["severity"]
                 assert rid in catalogue, (loc, rid, code)
-                if sev == "PASS":
-                    assert code == CHECK_PASSED, (loc, rid, code)
-                else:
-                    assert code in catalogue[rid].effective_codes, (loc, rid, code)
+                assert sev != "PASS", (loc, rid, code)
+                assert code in catalogue[rid].effective_codes, (loc, rid, code)
+                assert obj.get("category") == catalogue[rid].category, (
+                    loc,
+                    rid,
+                    obj.get("category"),
+                    catalogue[rid].category,
+                )
             for key, val in obj.items():
                 _walk_snapshot(val, f"{loc}.{key}" if loc else str(key))
         elif isinstance(obj, list):
@@ -3034,7 +3074,8 @@ def test_backend_readiness_non_blocking_on_yaml_validation(
     )
     no_backend = _evaluation(rep_no_backend, "backend_readiness")
     assert no_backend is not None
-    assert no_backend["status"] == "skipped"
+    assert no_backend["status"] == "blocked"
+    assert no_backend["reason"] == "backend_unavailable"
     assert "deliberately unavailable" in no_backend["error"]
     assert rep_no_backend.verdict == "config_runnable"
     assert _rule_issues(rep_no_backend, "backend_readiness") == []

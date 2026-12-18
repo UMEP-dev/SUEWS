@@ -51,7 +51,7 @@ from supy.data_model.core.model import (
 )
 from supy.data_model.core.physics_families import flatten_physics_in_config
 from supy.data_model.core.read_when import is_in, never, read_when
-from supy.data_model.validation.engine import validate_config
+from supy.data_model.validation.engine import ValidationEngine, validate_config
 from supy.data_model.validation.pipeline.report_schema import ValidationReport
 from supy.data_model.validation.pipeline.structure_checks import (
     find_missing_parameters_from_schema,
@@ -121,7 +121,8 @@ def _missing(report) -> set[str]:
     return {
         issue.yaml_path
         for issue in [*report.errors, *report.warnings]
-        if issue.rule_id == "schema_completeness" and _absent_code(issue)
+        if "schema_completeness" in (issue.rule_id, *issue.also_reported_by)
+        and _absent_code(issue)
     }
 
 
@@ -565,7 +566,7 @@ def test_presence_omitted_physics_containers_report_authored_switches(sample, co
     critical = {
         i.yaml_path
         for i in _report(mapping).errors
-        if i.rule_id == "schema_completeness"
+        if "schema_completeness" in (i.rule_id, *i.also_reported_by)
         and _absent_code(i)
         and i.severity == "ERROR"
     }
@@ -582,7 +583,7 @@ def test_presence_authored_stebbs_switches(stebbs_sample, enabled):
     critical = {
         i.yaml_path
         for i in _report(mapping).errors
-        if i.rule_id == "schema_completeness"
+        if "schema_completeness" in (i.rule_id, *i.also_reported_by)
         and _absent_code(i)
         and i.severity == "ERROR"
     }
@@ -663,7 +664,10 @@ def test_presence_omitted_building_reports_null_default_leaves(sample):
 def test_presence_historical_reports_and_scientific_fix_boundary(case, tmp_path):
     """Every historical delta follows default-created submodels; criticals stay."""
     path = write_case(case, tmp_path)
-    report = validate_config(path, mode="public", science_fixes="apply")
+    pre_merge: list[tuple[str, dict]] = []
+    report = ValidationEngine().validate(
+        path, mode="public", science_fixes="apply", _pre_merge_findings=pre_merge
+    )
     missing = _missing(report)
     prefix = "sites[0].properties.land_cover."
     expected = {
@@ -677,14 +681,25 @@ def test_presence_historical_reports_and_scientific_fix_boundary(case, tmp_path)
     observed = {p for p in missing if ".storage_drain_params." in p or ".lai_power." in p}
     assert observed == expected
     assert "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr" not in missing
-    critical = {
+    pre_critical = {
+        finding["yaml_path"]
+        for route, finding in pre_merge
+        if route == "phase_a"
+        and finding.get("rule_id") == "schema_completeness"
+        and finding.get("severity") == "ERROR"
+        and finding.get("yaml_path") is not None
+        and finding.get("code")
+        == absent_field_code(str(finding["yaml_path"]), unresolved=FIELD_MISSING)
+    }
+    expected_critical = {f"model.physics.{name}" for name in REQUIRED_PHYSICS_OPTIONS}
+    assert pre_critical == expected_critical
+    final_critical = {
         i.yaml_path
         for i in report.errors
-        if i.rule_id == "schema_completeness"
+        if "schema_completeness" in (i.rule_id, *i.also_reported_by)
         and _absent_code(i)
-        and i.severity == "ERROR"
     }
-    assert critical == {f"model.physics.{name}" for name in REQUIRED_PHYSICS_OPTIONS}
+    assert expected_critical <= final_critical
     assert report.applied_fixes == []
 
 
@@ -694,7 +709,7 @@ def test_presence_legacy_spellings_keep_critical_errors_and_block_fixes(tmp_path
     critical = {
         i.yaml_path
         for i in report.errors
-        if i.rule_id == "schema_completeness"
+        if "schema_completeness" in (i.rule_id, *i.also_reported_by)
         and _absent_code(i)
         and i.severity == "ERROR"
     }
@@ -748,7 +763,14 @@ def test_presence_parity_report_status_and_counts(
     assert phase.phase == "A"
     assert phase.status == status
     schema = next(row for row in phase.rule_evaluations if row["rule_id"] == "schema_completeness")
-    assert schema["issue_count"] == count
+    all_schema = [
+        i
+        for i in report.issues
+        if "schema_completeness" in (i.rule_id, *i.also_reported_by)
+    ]
+    owned_schema = [i for i in phase.issues if i.rule_id == "schema_completeness"]
+    assert len(all_schema) == count
+    assert schema["issue_count"] == len(owned_schema)
     assert schema["verdict"] == verdict
     assert schema["blocks"] is (verdict == "needs_input")
 

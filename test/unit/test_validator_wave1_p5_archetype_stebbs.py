@@ -57,7 +57,8 @@ def _one(items, rule):
 def test_inactive_keys_always_apply(document):
     results, records = _run(document)
     for rule in (BLOCKS, PROFILES, REQUIRED, SURFACES):
-        assert _one(records, rule).status == "skipped"
+        assert _one(records, rule).status == "not_applicable"
+        assert _one(records, rule).reason == "inapplicable_physics"
         assert rule not in [r.rule_id for r in results]
     assert _one(records, KEYS).status == "completed"
     assert KEYS not in [r.rule_id for r in results]
@@ -164,7 +165,8 @@ def test_shared_temperature_without_stebbs(document):
     assert "temperature_air_annual_mean" in _one(results, BLOCKS).message
     physics["storage_heat"] = 8
     _, records = _run(document)
-    assert _one(records, BLOCKS).status == "skipped"
+    assert _one(records, BLOCKS).status == "not_applicable"
+    assert _one(records, BLOCKS).reason == "inapplicable_physics"
 
 
 def test_profile_kernel_preserves_input():
@@ -231,7 +233,8 @@ def test_r3_inactive_switch_placeholders(document, mode, master, placeholders):
     )
     results, records = _run(document, mode)
     for rule in (PROFILES, REQUIRED, SURFACES):
-        assert _one(records, rule).status == "skipped"
+        assert _one(records, rule).status == "not_applicable"
+        assert _one(records, rule).reason == "inapplicable_physics"
         assert rule not in [r.rule_id for r in results]
     assert not any((r.rule_id == "invalid_field_value" and r.category == "VALIDATOR") for r in results)
 
@@ -245,7 +248,8 @@ def test_document_inactive_ehc(document, method):
     if method == 6:
         assert "temperature_air_annual_mean" in _one(results, BLOCKS).message
     else:
-        assert _one(records, BLOCKS).status == "skipped"
+        assert _one(records, BLOCKS).status == "not_applicable"
+        assert _one(records, BLOCKS).reason == "inapplicable_physics"
         assert BLOCKS not in [r.rule_id for r in results]
 
 
@@ -340,7 +344,7 @@ def test_r3_profile_initialisation(document, profile):
                 "profile.incomplete",
                 "working_day.1",
             ),
-            (0, "stebbs.profile_appliance.holiday", "profile.incomplete", "holiday"),
+            (0, "stebbs.profile_appliance.holiday", "field.needed_by_scheme", "holiday"),
         ]
     else:
         assert PROFILES not in [r.rule_id for r in results] and REQUIRED not in [
@@ -579,9 +583,11 @@ def test_r17_scheduled_day_owner(document, mode, kind, day, shape):
     ]
     assert len(hits) == 1
     assert hits[0].rule_id == PROFILES
-    assert hits[0].code == (
-        "profile.bad_keys" if shape == "list" else "profile.incomplete"
-    )
+    expected_code = {
+        "list": "value.wrong_type",
+        "omitted": "field.needed_by_scheme",
+    }.get(shape, "profile.incomplete")
+    assert hits[0].code == expected_code
     assert f"{key}.{day}" in hits[0].message
 
 
@@ -674,7 +680,11 @@ def test_r18_combined_scheduled_slot_preserves_unrelated_errors(document):
     report = supy.validate_config(document, mode="dev", forcing="off")
     errors = report.errors
     assert sum(i.rule_id == PROFILES for i in errors) == 2
-    model_errors = [i for i in errors if i.rule_id == "pydantic_model"]
+    model_errors = [
+        i
+        for i in errors
+        if i.rule_id == "pydantic_model" or "pydantic_model" in i.also_reported_by
+    ]
     assert model_errors and all(".lat" in i.yaml_path for i in model_errors)
 
 
@@ -729,7 +739,7 @@ def test_r19_structured_merge_and_other_site():
         yaml_path=path, site_index=0, site_gridid=7, rule_id=PROFILES,
     )
     dup = Issue(
-        "C", "ERROR", "value.invalid", text,
+        "C", "ERROR", "profile.incomplete", text,
         yaml_path=path, site_index=0, rule_id=PROFILES,
     )
     peer = Issue(
@@ -766,7 +776,7 @@ def test_r20_structured_merge_preserves_independent_findings():
         for i, name in enumerate(("North; East", "South; West"))
     ]
     dups = [
-        Issue("C", "ERROR", "value.invalid", s.message,
+        Issue("C", "ERROR", "profile.incomplete", s.message,
               yaml_path=path, site_index=s.site_index, rule_id=PROFILES)
         for s in slots
     ]

@@ -18,6 +18,8 @@ configuration, and output.
 
 For boundary-specific guides and upgrade instructions, see:
 
+- :doc:`/auto_examples/tutorial_09_working_with_units` for a worked example
+  covering forcing input, output conversion, sidecars, and ``supy.units``;
 - :ref:`met_forcing` for declaring forcing file units in Python;
 - :doc:`/outputs/units` for requested output units, water fluxes, resampling,
   and output metadata;

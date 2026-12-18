@@ -57,6 +57,7 @@ Every workflow below is maintained as an executable Python script and downloadab
 - **External model coupling (checkpoints)**: :doc:`/auto_examples/tutorial_06_external_coupling`
 - **Shapley attribution analysis**: :doc:`/auto_examples/tutorial_07_attribution`
 - **Parallel multi-grid runs**: :doc:`/auto_examples/tutorial_08_parallel_multi_grid`
+- **Working with units**: :doc:`/auto_examples/tutorial_09_working_with_units`
 
 Configuring Your Own Site
 -------------------------

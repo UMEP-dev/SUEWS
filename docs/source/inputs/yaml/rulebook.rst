@@ -718,7 +718,7 @@ and failures of the final engine-contract check, are blocking errors too.
 :Category: ``CONFIG_CONSISTENCY``
 :Kind: ``check``
 :Blocking class: ``invariant``
-:Problem codes: ``config.unavailable``, ``field.missing``, ``field.needed_by_scheme``, ``field.unknown``, ``profile.bad_keys``, ``profile.incomplete``, ``scheme.unknown_name``, ``validator.internal_error``, ``validator.schema_drift_hint``, ``value.invalid``, ``value.not_allowed``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
+:Problem codes: ``config.unavailable``, ``field.missing``, ``field.needed_by_scheme``, ``field.unknown``, ``profile.bad_keys``, ``profile.incomplete``, ``scheme.unknown_name``, ``validator.internal_error``, ``value.invalid``, ``value.not_allowed``, ``value.not_finite``, ``value.out_of_range``, ``value.wrong_type``
 :Errors block: yes (all profiles)
 :Fix: ``none``
 :Verdict on an error: ``needs_input`` (all profiles)
@@ -3598,9 +3598,6 @@ for any rule and is omitted from individual rule entries above.
    * - ``validator.rule_failed``
      - A validation rule raised an unexpected exception and did not finish.
      - any rule (shared execution code)
-   * - ``validator.schema_drift_hint``
-     - Unknown fields suggest the configuration was written for a different SUEWS schema version.
-     - :ref:`pydantic_model <validation-rule-pydantic-model>`
    * - ``validator.summary``
      - Summary record emitted at the end of a validation pass.
      - :ref:`validation_summary <validation-rule-validation-summary>`

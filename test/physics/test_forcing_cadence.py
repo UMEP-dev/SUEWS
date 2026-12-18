@@ -33,9 +33,7 @@ def _simulation(sample_config_loaded, original_hourly, tstep):
     return sim
 
 
-def _assert_readiness_conflict(
-    report, initial, target, *, expected_period_status="not_applicable"
-):
+def _assert_readiness_conflict(report, initial, target):
     assert report.verdict == "cannot_run"
     (issue,) = [
         i
@@ -53,11 +51,8 @@ def _assert_readiness_conflict(
     (forcing,) = [r for r in records if r["rule_id"] == "forcing_data"]
     assert forcing["blocks"] and forcing["issue_count"] == 1
     (period,) = [r for r in records if r["rule_id"] == "run_period"]
-    # TODO(gh#2873 PR 2): becomes blocked/upstream_failed once assess_simulation_readiness
-    # supersedes the inner forcing="off" runtime-readiness records on cadence failure.
-    assert period["status"] == expected_period_status
-    if expected_period_status == "blocked":
-        assert period["reason"] == "upstream_failed"
+    assert period["status"] == "blocked"
+    assert period["reason"] == "upstream_failed"
     for message in (report.to_text(), str(report.to_dict())):
         assert f"{initial} s" in message and f"{target} s" in message
         assert "update_forcing" in message and "original" in message
@@ -256,7 +251,6 @@ def test_effective_file_cadence(sample_yaml_path, finer_file, tmp_path):
         validate_config(config, forcing="on"),
         300,
         600,
-        expected_period_status="blocked",
     )
 
 

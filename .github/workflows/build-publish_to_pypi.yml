@@ -256,6 +256,8 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
+          # Fetch immediate parents so pull_request synthetic merge HEAD^1/HEAD^2 are local
+          fetch-depth: 2
           persist-credentials: false
 
       - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3
@@ -282,10 +284,28 @@ jobs:
         id: classify-tests
         if: steps.filter.outputs.tests == 'true' && github.event_name == 'pull_request'
         env:
+          EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           TESTS_FILES: ${{ steps.filter.outputs.tests_files || '[]' }}
         run: |
-          if [ -n "$BASE_SHA" ]; then
+          head_p1=""
+          head_p2=""
+          parent_count=0
+          while IFS= read -r sha; do
+            parent_count=$((parent_count + 1))
+            case "$parent_count" in
+              1) head_p1="$sha" ;;
+              2) head_p2="$sha" ;;
+              *) head_p1=""; head_p2=""; break ;;
+            esac
+          done < <(git cat-file -p HEAD | awk '/^$/{exit} /^parent /{print $2}')
+          if [ "$parent_count" -eq 2 ] && [ -n "$PR_HEAD_SHA" ] && [ "$head_p2" = "$PR_HEAD_SHA" ]; then
+            if ! git cat-file -e "${head_p1}^{commit}" 2>/dev/null; then
+              git fetch --depth=1 origin "$head_p1" 2>/dev/null || true
+            fi
+          fi
+          if { [ "$parent_count" -ne 2 ] || [ "$head_p2" != "$PR_HEAD_SHA" ] || ! git cat-file -e "${head_p1}^{commit}" 2>/dev/null; } && [ -n "$BASE_SHA" ]; then
             git fetch --depth=1 origin "$BASE_SHA" 2>/dev/null || true
           fi
           python3 .github/scripts/filter_content_changed_tests.py

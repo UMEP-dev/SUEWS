@@ -372,6 +372,8 @@ src/supy/wheelhouse/
 dev-test/
 SuPy.log
 SuPy.log.*
+supy.log
+supy.log.*
 
 # auto-generated version info file
 _version_scm.py

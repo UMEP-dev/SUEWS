@@ -114,6 +114,9 @@ def test_skipped_narp_takes_snow_qn_from_total_qn(narp_cases, method):
     df, _ = narp_cases[method, 0]
     suews = df.xs("SUEWS", level="group", axis=1)
 
+    assert np.isfinite(suews["QN"]).all()
+    assert np.isfinite(suews["QNSnowFr"]).all()
+    assert np.isfinite(suews["QNSnow"]).all()
     # Exact: the kernel assigns the same value, no arithmetic in between
     np.testing.assert_array_equal(suews["QNSnowFr"], suews["QN"])
     np.testing.assert_array_equal(suews["QNSnow"], suews["QN"])
@@ -136,6 +139,8 @@ def test_narp_still_runs_with_snow_under_spartacus(narp_cases, method):
 
     assert np.isfinite(narp_state).all()
     assert (narp_state != SENTINEL).all()
+    assert np.isfinite(suews["QNSnow"]).all()
+    assert np.isfinite(suews["QNSnowFr"]).all()
     assert (suews["QNSnow"] != suews["QNSnowFr"]).any()
 
 

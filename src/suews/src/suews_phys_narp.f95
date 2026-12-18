@@ -138,12 +138,14 @@ CONTAINS
                WRITE (*, *) 'NetRadiationMethod=', NetRadiationMethod_use
                WRITE (*, *) 'Value not usable'
 #endif
-               CALL reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
+               CALL reject_netradiationmethod( &
+                  NetRadiationMethod_use, AlbedoChoice, ldown_source, use_narp, use_spartacus)
                RETURN
             END IF
 
          ELSE ! NetRadiationMethod = 1000 which isn't supported
-            CALL reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
+            CALL reject_netradiationmethod( &
+               NetRadiationMethod_use, AlbedoChoice, ldown_source, use_narp, use_spartacus)
             RETURN
 
          END IF
@@ -155,12 +157,14 @@ CONTAINS
             WRITE (*, *) 'NetRadiationMethod=', NetRadiationMethod_use
             WRITE (*, *) 'Value not usable'
 #endif
-            CALL reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
+            CALL reject_netradiationmethod( &
+               NetRadiationMethod_use, AlbedoChoice, ldown_source, use_narp, use_spartacus)
             RETURN
          END IF
 
       ELSE ! negative NetRadiationMethod
-         CALL reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
+         CALL reject_netradiationmethod( &
+            NetRadiationMethod_use, AlbedoChoice, ldown_source, use_narp, use_spartacus)
          RETURN
       END IF
 
@@ -186,14 +190,19 @@ CONTAINS
    ! Raise fatal error 100 for an unusable NetRadiationMethod and set every
    ! RadMethod output to its sentinel, so a partly decoded code is never
    ! returned.
-   SUBROUTINE reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
+   SUBROUTINE reject_netradiationmethod( &
+      NetRadiationMethod_use, AlbedoChoice, ldown_source, use_narp, use_spartacus)
       INTEGER, INTENT(out) :: NetRadiationMethod_use
       INTEGER, INTENT(out) :: AlbedoChoice
       INTEGER, INTENT(out) :: ldown_source
+      LOGICAL, INTENT(out) :: use_narp
+      LOGICAL, INTENT(out) :: use_spartacus
 
       NetRadiationMethod_use = -999
       AlbedoChoice = -999
       ldown_source = LDOWN_NONE
+      use_narp = .FALSE.
+      use_spartacus = .FALSE.
       CALL set_supy_error(100, 'RadMethod: NetRadiationMethod value not usable')
    END SUBROUTINE reject_netradiationmethod
 

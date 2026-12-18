@@ -9,7 +9,8 @@ with one value for each error branch:
 - negative codes, including one whose last digit would otherwise name a source
 - 10: below 100, last digit names no incoming longwave source
 - 400: zenith-correction range, but not 100, 200 or 300
-- 1000: the unsupported boundary between zenith and SPARTACUS codes
+- 1000: the unsupported boundary between zenith and SPARTACUS codes (snow off and on)
+- 1004: SPARTACUS range, last digit above 3 (early SPARTACUS rejection; snow off and on)
 - 1010: SPARTACUS range, last digit names no incoming longwave source
 
 and a valid control (3) that must decode without error.
@@ -32,17 +33,22 @@ SENTINEL = -999
 PROBE_SOURCE = """program radmethod_probe
 use module_phys_narp, only: RadMethod, LDOWN_NONE, LDOWN_OBSERVED, &
                             LDOWN_CLOUD, LDOWN_AIR
-use module_ctrl_const_options, only: SNOW_DISABLED
+use module_ctrl_const_options, only: SNOW_DISABLED, SNOW_ENABLED
 use module_ctrl_error_state, only: reset_supy_error, get_supy_error
 implicit none
-integer :: method, method_use, albedo_choice, ldown_source, code
+integer :: method, snow_flag, snow_use, method_use, albedo_choice, ldown_source, code
 logical :: use_narp, use_spartacus
 character(len=512) :: message
 character(len=8) :: source_name
 
-read (*, *) method
+read (*, *) method, snow_flag
+if (snow_flag == 1) then
+   snow_use = SNOW_ENABLED
+else
+   snow_use = SNOW_DISABLED
+end if
 call reset_supy_error()
-call RadMethod(method, SNOW_DISABLED, method_use, albedo_choice, ldown_source, &
+call RadMethod(method, snow_use, method_use, albedo_choice, ldown_source, &
                use_narp, use_spartacus)
 call get_supy_error(code, message)
 
@@ -60,18 +66,21 @@ case default
    source_name = 'UNKNOWN'
 end select
 
-write (*, '(3(I0,1X),A)') code, method_use, albedo_choice, trim(source_name)
+write (*, '(3(I0,1X),A,2(1X,L1))') code, method_use, albedo_choice, &
+   trim(source_name), use_narp, use_spartacus
 end program radmethod_probe
 """
 
 
 class RadMethodResult(NamedTuple):
-    """Fatal error code and the three RadMethod outputs for one input code."""
+    """Fatal error code and the five RadMethod outputs for one input pair."""
 
     code: int
     method_use: int
     albedo_choice: int
     ldown_source: str
+    use_narp: bool
+    use_spartacus: bool
 
 
 @pytest.fixture(scope="module")
@@ -110,44 +119,58 @@ def radmethod_probe(tmp_path_factory):
     )
     assert compiled.returncode == 0, compiled.stderr
 
-    def run(method: int) -> RadMethodResult:
+    def run(method: int, *, snow_enabled: bool = False) -> RadMethodResult:
         result = subprocess.run(
             [str(executable)],
-            input=f"{method}\n",
+            input=f"{method} {1 if snow_enabled else 0}\n",
             check=True,
             capture_output=True,
             text=True,
         )
-        code, method_use, albedo_choice, ldown_source = result.stdout.split()
+        code, method_use, albedo_choice, ldown_source, use_narp, use_spartacus = (
+            result.stdout.split()
+        )
+        assert use_narp in {"T", "F"}, use_narp
+        assert use_spartacus in {"T", "F"}, use_spartacus
         return RadMethodResult(
-            int(code), int(method_use), int(albedo_choice), ldown_source
+            int(code),
+            int(method_use),
+            int(albedo_choice),
+            ldown_source,
+            use_narp == "T",
+            use_spartacus == "T",
         )
 
     return run
 
 
 @pytest.mark.parametrize(
-    "method",
+    ("method", "snow_enabled"),
     [
-        pytest.param(-1, id="negative"),
-        pytest.param(-3, id="negative-with-source-digit"),
-        pytest.param(10, id="below-100-no-source-digit"),
-        pytest.param(400, id="zenith-range-unsupported"),
-        pytest.param(1000, id="zenith-spartacus-boundary"),
-        pytest.param(1010, id="spartacus-no-source-digit"),
+        pytest.param(-1, False, id="negative"),
+        pytest.param(-3, False, id="negative-with-source-digit"),
+        pytest.param(10, False, id="below-100-no-source-digit"),
+        pytest.param(400, False, id="zenith-range-unsupported"),
+        pytest.param(1000, False, id="zenith-spartacus-boundary"),
+        pytest.param(1000, True, id="zenith-spartacus-boundary-snow"),
+        pytest.param(1004, False, id="spartacus-digit-above-3"),
+        pytest.param(1004, True, id="spartacus-digit-above-3-snow"),
+        pytest.param(1010, False, id="spartacus-no-source-digit"),
     ],
 )
 def test_unusable_net_radiation_method_is_fatal_with_sentinel_outputs(
-    radmethod_probe, method
+    radmethod_probe, method, snow_enabled
 ):
     """Every RadMethod error branch raises code 100 and returns only sentinels."""
-    result = radmethod_probe(method)
+    result = radmethod_probe(method, snow_enabled=snow_enabled)
 
     assert result == RadMethodResult(
         code=100,
         method_use=SENTINEL,
         albedo_choice=SENTINEL,
         ldown_source="NONE",
+        use_narp=False,
+        use_spartacus=False,
     )
 
 
@@ -160,4 +183,6 @@ def test_supported_net_radiation_method_decodes_without_error(radmethod_probe):
         method_use=3,
         albedo_choice=0,
         ldown_source="AIR",
+        use_narp=True,
+        use_spartacus=False,
     )

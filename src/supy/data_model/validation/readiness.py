@@ -1501,6 +1501,17 @@ def assess_simulation_readiness(
                 ]
         return cfg_error
 
+    # Capture original provenance before applying runtime-derived run bounds
+    # so omitted or explicit-null start_time/end_time are never misclassified
+    # as user-authored dates (gh#2930). Only pass this override for live models
+    # or proxies; raw mapping inputs rely on prepared document provenance.
+    from ..core.resolution import capture_provenance_from_model  # ruff: ignore[import-outside-top-level]
+
+    orig_provenance = (
+        None
+        if isinstance(config_obj, Mapping)
+        else capture_provenance_from_model(config_obj)
+    )
     # Judge the configuration on the period run() would, so both paths reach
     # the same verdict for calendar rules.
     bounded = _with_effective_bounds(
@@ -1522,6 +1533,7 @@ def assess_simulation_readiness(
         science_fixes="off",
         continue_on_error=True,
         _preserve_resolved_defaults=True,
+        _authored_provenance=orig_provenance,
     )
     if not admitted:
         if not isinstance(sim, Mapping) and report.phases:
@@ -1553,6 +1565,7 @@ def assess_simulation_readiness(
                     _render_mode=mode,
                     _render_science_fixes="off",
                     _run_ready_checked=False,
+                    resolution_report=report.resolution_report,
                 )
         return report
     [admitted_obj] = admitted
@@ -1701,14 +1714,18 @@ def assess_simulation_readiness(
         phases=phases,
         _render_mode=mode,
         _render_science_fixes="off",
+        resolution_report=report.resolution_report,
     )
 
 
+_RunCatalogueCacheKey = tuple[
+    str, str, str, str, tuple[str, ...], Any
+]
 _RUN_CATALOGUE_CACHE_MAXSIZE = 256
 _RUN_CATALOGUE_CACHE_LOCK = threading.Lock()
-_RUN_CATALOGUE_CACHE: OrderedDict[tuple[str, str], tuple[str, bool, tuple[str, ...]]] = (
-    OrderedDict()
-)
+_RUN_CATALOGUE_CACHE: OrderedDict[
+    _RunCatalogueCacheKey, tuple[str, bool, tuple[str, ...]]
+] = OrderedDict()
 
 
 class _UncacheableConfig(Exception):
@@ -2076,6 +2093,9 @@ def _with_effective_bounds(
     new_control = control.model_copy(update=updates)
     new_model = model.model_copy(update={"control": new_control})
     new_config = config.model_copy(update={"model": new_model})
+    from ..core import exit_gate  # ruff: ignore[import-outside-top-level]
+
+    exit_gate.set_admission(new_config, exit_gate.admission(config))
     yaml_path = getattr(config, "_yaml_path", None)
     if yaml_path is not None:
         object.__setattr__(new_config, "_yaml_path", yaml_path)
@@ -2103,20 +2123,47 @@ def validate_simulation_config_catalogue(
     the cache key so stale on-disk forcing files cannot override runtime forcing.
     """
     from ..core import exit_gate  # ruff: ignore[import-outside-top-level]
+    from ..core.resolution import (  # ruff: ignore[import-outside-top-level]
+        capture_provenance_from_model,
+        resolution_registry_signature,
+    )
     from .engine import ValidationEngine  # ruff: ignore[import-outside-top-level]
 
     if exit_gate.admission(config) == exit_gate.ADMISSION_UNCHECKED:
         return
 
     mode_norm = str(mode).lower()
+    orig_provenance = capture_provenance_from_model(config)
     effective_config = _with_effective_bounds(
         config, effective_start_time, effective_end_time
     )
     if _depends_on_external_forcing_dates(effective_config):
         cache_key = None
     else:
-        cfg_hash = config_validation_hash(effective_config)
-        cache_key = (cfg_hash, mode_norm) if cfg_hash is not None else None
+        orig_hash = config_validation_hash(config)
+        eff_hash = (
+            orig_hash
+            if effective_config is config
+            else config_validation_hash(effective_config)
+        )
+        cache_key = (
+            (
+                orig_hash,
+                eff_hash,
+                mode_norm,
+                exit_gate.admission(effective_config),
+                resolution_registry_signature(),
+                (
+                    orig_provenance.user_set_paths,
+                    orig_provenance.explicit_null_paths,
+                    orig_provenance.authored_default_paths,
+                    orig_provenance.container_paths,
+                    orig_provenance.metadata_only_paths,
+                ),
+            )
+            if orig_hash is not None and eff_hash is not None
+            else None
+        )
 
     if cache_key is not None:
         with _RUN_CATALOGUE_CACHE_LOCK:
@@ -2136,6 +2183,7 @@ def validate_simulation_config_catalogue(
         science_fixes="off",
         continue_on_error=True,
         _preserve_resolved_defaults=True,
+        _authored_provenance=orig_provenance,
     )
     verdict = report.verdict
     is_runnable = report.is_config_runnable

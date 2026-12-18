@@ -42,6 +42,13 @@ from .profile import DayProfile, WeeklyProfile, HourlyProfile
 from .type import RefValue, Reference, SurfaceType
 from .timezone_enum import TimezoneOffset
 
+# Parameter provenance
+from .provenance import (
+    UserProvenance,
+    capture_provenance_from_document,
+    capture_provenance_from_model,
+)
+
 __all__ = [
     # Configuration
     "SUEWSConfig",
@@ -82,4 +89,8 @@ __all__ = [
     "Reference",
     "SurfaceType",
     "TimezoneOffset",
+    # Parameter provenance
+    "UserProvenance",
+    "capture_provenance_from_document",
+    "capture_provenance_from_model",
 ]

@@ -722,11 +722,14 @@ class HourlyProfile(DataModelBase):
         return {"working_day": hourly_values.copy(), "holiday": hourly_values.copy()}
 
     def __init__(self, **data):
-        # If no values provided, use defaults
-        if not data:
+        # If no values provided, use defaults without marking them user-authored
+        was_empty = not data
+        if was_empty:
             defaults = self.__init_default_values__()
             data = defaults
         super().__init__(**data)
+        if was_empty:
+            self.__pydantic_fields_set__.clear()
 
     @field_validator("working_day", "holiday", mode="before")
     def convert_keys_to_str(
@@ -972,10 +975,13 @@ class TenMinuteProfile(DataModelBase):
         return {"working_day": ten_min_values.copy(), "holiday": ten_min_values.copy()}
 
     def __init__(self, **data):
-        # If no values provided, use defaults
-        if not data:
+        # If no values provided, use defaults without marking them user-authored
+        was_empty = not data
+        if was_empty:
             data = self.__init_default_values__()
         super().__init__(**data)
+        if was_empty:
+            self.__pydantic_fields_set__.clear()
 
     @model_validator(mode="wrap")
     @classmethod

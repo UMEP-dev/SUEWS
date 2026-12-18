@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/parameterisations/radiation.rst",
+  "commit": "242ce907182571d6f2cb704b16f0d56428b0d2c4",
+  "page_hash": "fb354d1a2db5eac8355eaed673e18f9a560e642ab35baf4e5479313803124bf6",
+  "cache_key": null,
+  "status": "blocked",
+  "blocking_reason": "Integration-branch placeholder after mechanical split from parameterisations-and-sub-models.rst; pending rewrite and exercise-docs run before merge to master.",
+  "findings": [],
+  "untested_scope": [
+    "Remote Sphinx HTML/PDF build and standalone exercise-docs check."
+  ],
+  "evidence": [
+    "Mechanically extracted from docs/source/parameterisations-and-sub-models.rst at 242ce907182571d6f2cb704b16f0d56428b0d2c4."
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Pending @sunt05 0-docs:exercised sign-off on the docs/params-textbook integration PR."
+  }
+}

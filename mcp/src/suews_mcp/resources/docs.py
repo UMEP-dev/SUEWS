@@ -72,7 +72,18 @@ _DOCS: dict[str, dict[str, Any]] = {
     "parameterisations": {
         "title": "Parameterisations and sub-models",
         "summary": "Physics schemes, including the water balance, external water use / irrigation, and storage heat.",
-        "paths": ["docs/source/parameterisations-and-sub-models.rst"],
+        "paths": [
+            "docs/source/parameterisations-and-sub-models.rst",
+            "docs/source/parameterisations/radiation.rst",
+            "docs/source/parameterisations/anthropogenic-emissions.rst",
+            "docs/source/parameterisations/storage-heat.rst",
+            "docs/source/parameterisations/turbulent-fluxes.rst",
+            "docs/source/parameterisations/water-balance.rst",
+            "docs/source/parameterisations/snow.rst",
+            "docs/source/parameterisations/surface-layer-profiles.rst",
+            "docs/source/parameterisations/mean-radiant-temperature.rst",
+            "docs/source/parameterisations/model-integration.rst",
+        ],
     },
     "tutorial-quick-start": {
         "title": "Tutorial: quick start",

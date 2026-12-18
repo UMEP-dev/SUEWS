@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/parameterisations/storage-heat.rst",
+  "commit": "242ce907182571d6f2cb704b16f0d56428b0d2c4",
+  "page_hash": "6fbeff9ae55a9c7e1d3ac4a379b186df040f338bda92299ebc1e07ad220ef2dd",
+  "cache_key": null,
+  "status": "blocked",
+  "blocking_reason": "Integration-branch placeholder after mechanical split from parameterisations-and-sub-models.rst; pending rewrite and exercise-docs run before merge to master.",
+  "findings": [],
+  "untested_scope": [
+    "Remote Sphinx HTML/PDF build and standalone exercise-docs check."
+  ],
+  "evidence": [
+    "Mechanically extracted from docs/source/parameterisations-and-sub-models.rst at 242ce907182571d6f2cb704b16f0d56428b0d2c4."
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Pending @sunt05 0-docs:exercised sign-off on the docs/params-textbook integration PR."
+  }
+}

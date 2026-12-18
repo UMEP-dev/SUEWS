@@ -70,7 +70,11 @@
     if (doc === "inputs/forcing-data" || doc === "data-structures/df_forcing") {
       return { label: "Forcing", variant: "forcing", boost: 4 };
     }
-    if (doc === "parameterisations-and-sub-models" || doc === "notation") {
+    if (
+      doc === "parameterisations-and-sub-models" ||
+      doc.startsWith("parameterisations/") ||
+      doc === "notation"
+    ) {
       return { label: "Physics", variant: "physics", boost: 4 };
     }
     if (doc === "inputs/transition_guide") {

@@ -1,19 +1,20 @@
 {
   "schema_version": 1,
   "page": "docs/source/parameterisations-and-sub-models.rst",
-  "commit": "08f3be5abaa869a0fe4f2f028eac56160608e775",
-  "page_hash": "8e8774fb686a709e63fcb6f55f7fd0e303c2d440d82d0c697ea5e2f9ec589225",
+  "commit": "242ce907182571d6f2cb704b16f0d56428b0d2c4",
+  "page_hash": "10aeb3dbec230746527407a093872de00f1922c8e6415dbe40e56db31ee26201",
   "cache_key": null,
-  "status": "no-executable-steps",
-  "blocking_reason": null,
+  "status": "blocked",
+  "blocking_reason": "Integration-branch landing-page placeholder; pending full-chapter Banbury build and exercise-docs run before merge to master.",
   "findings": [],
-  "untested_scope": [],
+  "untested_scope": [
+    "Remote Sphinx HTML/PDF build and JS fragment forwarder verification."
+  ],
   "evidence": [
-    "Static code-fact check at 08f3be5abaa869a0fe4f2f028eac56160608e775: stability clip [-2, 0.5], w_min=0.1, kdown_split_method options, BEERS provisional diagnostics, storage_heat/emissions options, 10 mm h-1 infiltration rule, RSL variable thresholds, and SPARTACUS ground albedo/emissivity expression verified in src/suews/src/suews_phys_*.f95 and src/supy/data_model/.",
-    "Stage 1 Static Audit Report 2026-12-03 (UMEP-dev/SUEWS#2188 Issue Artifact #3; https://github.com/UMEP-dev/SUEWS/issues/2188)"
+    "Converted to pure landing page with JS fragment forwarder on integration branch docs/params-textbook from 242ce90718."
   ],
   "sign_off": {
     "maintainer": "@sunt05",
-    "evidence": "https://github.com/UMEP-dev/SUEWS/pull/2545#issuecomment-7393804415"
+    "evidence": "Pending @sunt05 0-docs:exercised sign-off on the docs/params-textbook integration PR."
   }
 }

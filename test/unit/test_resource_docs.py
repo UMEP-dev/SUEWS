@@ -67,6 +67,8 @@ _skip_no_docs = pytest.mark.skipif(
         ("tutorial-setup-own-site", "US-AR1"),
         ("output-variables", "T2"),
         ("parameterisations", "water"),
+        ("parameterisations", "OHM"),
+        ("parameterisations", "SPARTACUS"),
         ("outputs", "to_units"),
         ("outputs", "stream_chunk"),
         ("outputs", "timestamp_reference"),

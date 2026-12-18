@@ -74,7 +74,9 @@ questions:
       - kind: schema
         field: model.physics.water_use
       - kind: docs
-        path: docs/source/parameterisations-and-sub-models.rst   # TODO(ting): pin water-balance section anchor
+        path: docs/source/parameterisations-and-sub-models.rst
+      - kind: docs
+        path: docs/source/parameterisations/water-balance.rst
     expected_tool_calls:
       - query_knowledge       # primary path: knowledge pack
     region_awareness:

@@ -248,6 +248,7 @@ def test_search_enhance_scoring_and_badges() -> None:
         "  ['inputs/yaml/config-reference/index', 'YAML Config Ref', '', '', 5, 'x.rst', 'text'],\n"
         "  ['inputs/forcing-data', 'Forcing', '', '', 5, 'x.rst', 'text'],\n"
         "  ['parameterisations-and-sub-models', 'Physics', '', '', 5, 'x.rst', 'text'],\n"
+        "  ['parameterisations/storage-heat', 'Storage heat', '', '', 5, 'x.rst', 'text'],\n"
         "  ['inputs/transition_guide', 'Transition', '', '', 5, 'x.rst', 'text'],\n"
         "  ['inputs/tables/SUEWS_SiteInfo/Input_Options', 'Legacy', '', '', 5, 'x.rst', 'text'],\n"
         "  ['api/_autosummary/supy.SUEWSSimulation', 'API', '', '', 5, 'x.rst', 'text'],\n"
@@ -279,6 +280,11 @@ def test_search_enhance_scoring_and_badges() -> None:
         rows["parameterisations-and-sub-models"]["score"]
         > rows["api/_autosummary/supy.SUEWSSimulation"]["score"]
     )
+    assert (
+        rows["parameterisations/storage-heat"]["score"]
+        > rows["api/_autosummary/supy.SUEWSSimulation"]["score"]
+    )
+    assert rows["parameterisations/storage-heat"]["meta"]["label"] == "Physics"
     assert (
         rows["inputs/yaml/config-reference/siteproperties"]["meta"]["label"]
         == "Input Parameter"

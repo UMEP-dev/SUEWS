@@ -65,8 +65,8 @@ artefacts at `https://suews.io/contracts/output/ <https://suews.io/contracts/out
    <script>
    (function () {
      var map = {
-       "#outputs-ehc": "../parameterisations-and-sub-models.html#outputs-ehc",
-       "#ehc-coupling-and-heat-diagnostics": "../parameterisations-and-sub-models.html#outputs-ehc",
+       "#outputs-ehc": "../parameterisations/storage-heat.html#outputs-ehc",
+       "#ehc-coupling-and-heat-diagnostics": "../parameterisations/storage-heat.html#outputs-ehc",
        "#requested-output-units": "units.html#requested-output-units",
        "#output-water-flux-units": "units.html#output-water-flux-units",
        "#water-fluxes-resampling-and-units-metadata": "units.html#output-water-flux-units",

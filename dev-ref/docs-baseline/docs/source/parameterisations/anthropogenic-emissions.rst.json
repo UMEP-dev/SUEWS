@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/parameterisations/anthropogenic-emissions.rst",
+  "commit": "242ce907182571d6f2cb704b16f0d56428b0d2c4",
+  "page_hash": "15a7c6f644a8e6aa13d25128506a50054fb3c2629ef3758c9b1ca11fd41b7c51",
+  "cache_key": null,
+  "status": "blocked",
+  "blocking_reason": "Integration-branch placeholder after mechanical split from parameterisations-and-sub-models.rst; pending rewrite and exercise-docs run before merge to master.",
+  "findings": [],
+  "untested_scope": [
+    "Remote Sphinx HTML/PDF build and standalone exercise-docs check."
+  ],
+  "evidence": [
+    "Mechanically extracted from docs/source/parameterisations-and-sub-models.rst at 242ce907182571d6f2cb704b16f0d56428b0d2c4."
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Pending @sunt05 0-docs:exercised sign-off on the docs/params-textbook integration PR."
+  }
+}

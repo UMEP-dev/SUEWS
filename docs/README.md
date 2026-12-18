@@ -40,7 +40,7 @@ Developer and maintainer reference material (schema versioning internals, releas
 - External sidebar links to `https://suews.io/benchmark/` and `https://suews.io/releases/`
 
 #### Scientific background
-- **`parameterisations-and-sub-models.rst`**: Physics schemes and sub-models
+- **`parameterisations-and-sub-models.rst`** and **`parameterisations/`**: Urban climate processes, physics schemes, and sub-models
 - **`notation.rst`**: Mathematical symbols and units
 - **`related_publications.rst`**, **`community_publications.rst`**, **`references.rst`**: SUEWS publications and bibliography
 

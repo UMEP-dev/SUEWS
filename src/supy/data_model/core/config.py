@@ -1913,7 +1913,19 @@ class SUEWSConfig(DataModelBase):
             timestep.
         """
         control = self.model.control
-        check_output_frequency_timestep(control.output.freq, _unwrap_value(control.tstep))
+        try:
+            check_output_frequency_timestep(
+                control.output.freq, _unwrap_value(control.tstep)
+            )
+        except ValueError as exc:
+            raise StructuredRuleError([
+                RuleFinding(
+                    rule_id="output_frequency_timestep",
+                    message=str(exc),
+                    code="output.frequency_timestep",
+                    path="model.control.output.freq",
+                )
+            ]) from exc
         return self
 
     @model_validator(mode="after")
@@ -2227,6 +2239,7 @@ class SUEWSConfig(DataModelBase):
         for i, site in enumerate(self.sites):
             name = getattr(site, "name", f"Site {i}")
             snow = getattr(site.properties, "snow", None)
+            target_path = "snow.snow_profile_24hr" if snow is not None else "snow"
             for msg in snow_kernels.check_snow_block(
                 name,
                 present=snow is not None,
@@ -2236,9 +2249,9 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="snow_block_present",
-                        code=absent_field_code("snow"),
+                        code=absent_field_code(target_path),
                         message=msg,
-                        path="snow",
+                        path=target_path,
                         site_index=i,
                     )
                 )
@@ -7715,7 +7728,7 @@ class SUEWSConfig(DataModelBase):
         validates strictly and rejects any non-null inapplicable destination
         including ``0.0``.
         """
-        errors: list[str] = []
+        findings: list[RuleFinding] = []
         for site_index, site in enumerate(self.sites):
             props = getattr(site, "properties", None)
             land_cover = (
@@ -7744,13 +7757,24 @@ class SUEWSConfig(DataModelBase):
                     elif hasattr(surface_prop, "validate_water_distribution"):
                         surface_prop.validate_water_distribution(surface_type)
                 except ValueError as exc:
-                    errors.append(
-                        f"{site_label}: Invalid surface configuration for "
-                        f"{surface_name}: {exc}"
+                    findings.append(
+                        RuleFinding(
+                            rule_id="water_distribution_routing",
+                            message=(
+                                f"{site_label}: Invalid surface configuration for "
+                                f"{surface_name}: {exc}"
+                            ),
+                            code="land_cover.water_routing",
+                            path=(
+                                f"sites[{site_index}].properties.land_cover."
+                                f"{surface_name}.waterdist"
+                            ),
+                            site_index=site_index,
+                        )
                     )
 
-        if errors:
-            raise ValueError("\n".join(errors))
+        if findings:
+            raise StructuredRuleError(findings, separator="\n")
 
     def validate_water_distributions(self) -> None:
         """Validate water distributions across all sites and land-cover surfaces.
@@ -7824,6 +7848,9 @@ class SUEWSConfig(DataModelBase):
             props = site.properties
             for name, profile, days in self._hourly_profiles(props):
                 if name.startswith("snow."):
+                    # snow_block_present owns absent snow profiles (matches emissions_rules).
+                    if profile is None:
+                        continue
                     active = snow_active and site_non_water_active(props.land_cover)
                 elif name.startswith("irrigation."):
                     active = is_modelled_irrigation_active(water_use, props.irrigation)

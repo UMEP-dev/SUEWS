@@ -105,6 +105,7 @@ from .pipeline.report_schema import (
     ValidationReport,
     is_invalid_field_finding,
     merge_phase_findings,
+    merge_typo_findings,
     populate_blocked_rules,
     rewrite_written_paths,
 )
@@ -2939,6 +2940,10 @@ class ValidationEngine:
 
         rewrite_written_paths(phases, written_paths)
         merge_phase_findings(phases)
+        merge_typo_findings(
+            phases,
+            raw_data=raw_data if isinstance(raw_data, Mapping) else None,
+        )
         populate_blocked_rules(phases)
 
         return (

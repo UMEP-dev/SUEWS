@@ -834,13 +834,7 @@ def _check_config_engine_contract(
                     severity=SEVERITY_ERROR,
                     code=finding.code,
                     message=finding.message,
-                    yaml_path=(
-                        "snow.snow_profile_24hr"
-                        if finding.rule_id == "snow_block_present"
-                        and finding.path == "snow"
-                        and "snow.snow_profile_24hr is missing" in finding.message
-                        else finding.path
-                    ),
+                    yaml_path=finding.path,
                     site_index=finding.site_index,
                     category="CONFIG_CONSISTENCY",
                     verdict="needs_input",
@@ -1593,13 +1587,7 @@ def assess_simulation_readiness(
                     severity=SEVERITY_ERROR,
                     code=finding.code,
                     message=finding.message,
-                    yaml_path=(
-                        "snow.snow_profile_24hr"
-                        if finding.rule_id == "snow_block_present"
-                        and finding.path == "snow"
-                        and "snow.snow_profile_24hr is missing" in finding.message
-                        else finding.path
-                    ),
+                    yaml_path=finding.path,
                     site_index=finding.site_index,
                     category="CONFIG_CONSISTENCY",
                     verdict="needs_input",

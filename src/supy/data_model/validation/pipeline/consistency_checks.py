@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 import logging
+import numbers
 import os
 import re
 from typing import Any
@@ -187,6 +188,25 @@ def _selector_key(path: str | None) -> str:
     return path[: -len(".value")] if path.endswith(".value") else path
 
 
+def _is_nlayer_above_limit(yaml_path: str | None, value: Any) -> bool:
+    """Return True when *yaml_path* is ``vertical_layers.nlayer`` and *value* > 15."""
+    base = _selector_key(yaml_path)
+    if base != "vertical_layers.nlayer" and not base.endswith(
+        ".vertical_layers.nlayer"
+    ):
+        return False
+    if isinstance(value, bool) or value is _NO_INPUT or value is None:
+        return False
+    if isinstance(value, numbers.Real):
+        return bool(value > 15)
+    if isinstance(value, str):
+        try:
+            return float(value) > 15
+        except ValueError:
+            return False
+    return False
+
+
 def pydantic_problem_code(
     err_type: Any, yaml_path: str | None, value: Any = _NO_INPUT
 ) -> str:
@@ -221,6 +241,8 @@ def pydantic_problem_code(
     if kind == "finite_number":
         return "value.not_finite"
     if kind in _PYDANTIC_RANGE_TYPES:
+        if kind == "less_than_equal" and _is_nlayer_above_limit(yaml_path, value):
+            return "vertical_layers.too_many"
         return "value.out_of_range"
     if kind in _SELECTOR_ERROR_TYPES:
         return switch_value_code(value, yaml_path or "")
@@ -720,21 +742,26 @@ def validate_phase_c(
             message = err.get("msg", str(err))
             cause = err.get("ctx", {}).get("error") if isinstance(err.get("ctx"), dict) else None
 
+            inferred_site_index = (
+                loc_tuple[1]
+                if len(loc_tuple) >= 2
+                and loc_tuple[0] == "sites"
+                and isinstance(loc_tuple[1], int)
+                else None
+            )
+
             if isinstance(cause, StructuredRuleError):
                 for finding in cause.findings:
                     finding_path = finding.path or gridid_path
-                    if (
-                        finding.rule_id == "snow_block_present"
-                        and finding_path == "snow"
-                        and "snow.snow_profile_24hr is missing" in finding.message
-                    ):
-                        # PR 2 moves this path directly into core/config.py (gh#2876).
-                        finding_path = "snow.snow_profile_24hr"
                     if finding_path and _written_switch_paths:
                         finding_path = _written_switch_paths.get(
                             finding_path, finding_path
                         )
-                    site_idx = finding.site_index
+                    site_idx = (
+                        finding.site_index
+                        if finding.site_index is not None
+                        else inferred_site_index
+                    )
                     site_gid = (
                         gridid_map.get(site_idx) if site_idx is not None else None
                     )
@@ -791,13 +818,6 @@ def validate_phase_c(
                     suggestion = _legacy_yaml_key_suggestion(loc_tuple[-1])
                     if suggestion is not None:
                         message += f"; legacy field was renamed to '{suggestion}'"
-            inferred_site_index = (
-                loc_tuple[1]
-                if len(loc_tuple) >= 2
-                and loc_tuple[0] == "sites"
-                and isinstance(loc_tuple[1], int)
-                else None
-            )
             from ...core.field_errors import (  # ruff: ignore[import-outside-top-level]
                 ProfileKeyError,
                 ProfileSlotValueError,

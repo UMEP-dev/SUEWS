@@ -65,8 +65,10 @@ def _result(site, path, message, code, *, warning=False):
 
 
 def _profile(raw, path):
-    if not isinstance(raw, Mapping):
+    if raw is None:
         return None
+    if not isinstance(raw, Mapping):
+        return raw
     # HourlyProfile supplies both days only when called with no arguments.
     if not raw:
         value = (
@@ -175,13 +177,25 @@ def _when_hourly(view):
     when=_when_hourly,
     when_description="An hourly profile is active or a supplied inactive profile is malformed.",
     codes=(
+        "field.needed_by_scheme",
         "profile.bad_keys",
         "profile.incomplete",
         "value.not_finite",
     ),
 )
 def validate_hourly_profile_complete(context):
-    """Check hourly coverage, slot values and day/night bounds for all four owners."""
+    """Check hourly coverage, slot values and day/night bounds for the four owners.
+
+    Omitted profile blocks and empty mappings (``{}``) default to complete
+    profiles. For anthropogenic emissions and irrigation, an active 24-hour
+    profile block set explicitly to null reports its read-condition absent-field
+    code (``field.needed_by_scheme``) rather than ``profile.incomplete``; a
+    non-mapping profile value, missing day mapping, or incomplete or malformed
+    profile stays ``profile.incomplete`` (or ``profile.bad_keys``). For
+    ``snow.snow_profile_24hr``, ``snow_block_present`` owns absent or
+    non-mapping profile diagnostics and this rule validates only supplied
+    mapping profiles.
+    """
     return [
         _result(site, path, error, code)
         for site in context.view.sites

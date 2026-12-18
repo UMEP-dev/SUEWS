@@ -74,6 +74,8 @@ def _render_action_needed(issues: list[Issue]) -> list[str]:
                 lines.append(f"-- {issue.message}")
                 if issue.yaml_path and issue.yaml_path not in issue.message:
                     lines.append(f"   Location: {issue.yaml_path}")
+                if issue.suggested_value is not None:
+                    lines.append(f"   Suggested fix: {issue.suggested_value}")
 
     if phase_b:
         lines.append(
@@ -137,6 +139,8 @@ def _render_review_advised(issues: list[Issue]) -> list[str]:
         )
         for issue in a_extra:
             lines.append(f"-- {issue.yaml_path or issue.message}")
+            if issue.suggested_value is not None:
+                lines.append(f"   Suggested fix: {issue.suggested_value}")
 
     if a_other:
         lines.append(
@@ -253,13 +257,21 @@ def render_text_report(
     all_issues = [issue for phase in phases for issue in phase.issues]
 
     mode_title = "Public" if mode.lower() == "public" else mode.title()
-    failed_idx = next((idx for idx, p in enumerate(phases) if p.has_errors), None)
-    # Validation stopped early when a check group failed and the groups after
-    # it never ran (``--stop-on-error``, or a file that could not be read); the
-    # report says so without naming a stage (gh#2872).
+    last_failed_idx = next(
+        (
+            idx
+            for idx in range(len(phases) - 1, -1, -1)
+            if phases[idx].has_errors or bool(phases[idx]._absorbed_error_rules)
+        ),
+        None,
+    )
+    # Validation stopped early when a check group failed (including when its
+    # error was absorbed into an earlier phase during deduplication) and the
+    # groups after it never ran (``--stop-on-error``, or a file that could not
+    # be read); the report says so without naming a stage (gh#2872).
     stopped_early = (
-        failed_idx is not None
-        and failed_idx == len(phases) - 1
+        last_failed_idx is not None
+        and last_failed_idx == len(phases) - 1
         and {p.phase for p in phases} != {"A", "B", "C"}
     )
 

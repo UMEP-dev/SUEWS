@@ -747,7 +747,7 @@ def _emit_validation_envelope(
             warnings=list_warnings or None,
             command=command_str,
             started_at=started_at,
-        ).emit()
+        ).emit(ensure_ascii=True)
     else:
         Envelope.error(
             errors=list_errors,
@@ -755,7 +755,7 @@ def _emit_validation_envelope(
             command=command_str,
             data=data,
             started_at=started_at,
-        ).emit()
+        ).emit(ensure_ascii=True)
     return all_valid
 
 
@@ -1227,7 +1227,7 @@ def _render_pipeline_result(
                 command=command,
                 warnings=warnings,
                 started_at=started_at,
-            ).emit()
+            ).emit(ensure_ascii=True)
         else:
             errors = [
                 {
@@ -1250,7 +1250,7 @@ def _render_pipeline_result(
                 command=command,
                 data=data,
                 started_at=started_at,
-            ).emit()
+            ).emit(ensure_ascii=True)
         return 0 if ok else 1
 
     console.print(_status_text("Validation completed" if ok else "Validation failed", ok))
@@ -1311,7 +1311,7 @@ def _emit_pipeline_startup_error(
             command=command,
             data=payload_data,
             started_at=started_at,
-        ).emit()
+        ).emit(ensure_ascii=True)
     else:
         # Soft wrap keeps long output paths intact for copying.
         console.print(_status_text(message, ok=False), soft_wrap=True)

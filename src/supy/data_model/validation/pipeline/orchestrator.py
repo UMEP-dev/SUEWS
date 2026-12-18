@@ -878,6 +878,7 @@ class _StagedConversion:
     entry_issues: tuple[Issue, ...] = ()
     checked_document: object = None
     written_switch_paths: Mapping[str, str] | None = None
+    written_paths: Mapping[str, str] | None = None
     source_text: str | None = None
 
     @classmethod
@@ -906,6 +907,7 @@ class _StagedConversion:
             entry_issues=tuple(entry.entry_issues(first_phase)),
             checked_document=entry.document,
             written_switch_paths=entry.written_switch_paths,
+            written_paths=entry.written_paths,
             source_text=source_text,
         )
 
@@ -963,7 +965,11 @@ def _run_pipeline_staged(
     _prepared_conversion: _StagedConversion | None = None,
 ) -> ABCPipelineResult:
     """Execute any phase combination within one invocation staging directory."""
-    from .report_schema import merge_phase_findings
+    from .report_schema import (
+        merge_phase_findings,
+        merge_typo_findings,
+        rewrite_written_paths,
+    )
     from ..readiness import (
         evaluate_runtime_readiness_for_config,
         missing_run_ready_records,
@@ -1289,7 +1295,19 @@ def _run_pipeline_staged(
                 *missing_rt,
             ]
 
+    rewrite_written_paths(
+        reports,
+        conversion.written_paths or effective_written_paths or {},
+    )
     merge_phase_findings(reports)
+    merge_typo_findings(
+        reports,
+        raw_data=(
+            conversion.document
+            if isinstance(conversion.document, Mapping)
+            else None
+        ),
+    )
     populate_blocked_rules(reports)
     failed = any(report.has_errors for report in reports)
 

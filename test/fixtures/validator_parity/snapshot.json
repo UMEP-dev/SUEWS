@@ -16637,22 +16637,6 @@
       "yaml_path": "sites[0].properties.land_cover.bsoil"
      },
      {
-      "also_reported_by": [
-       "schema_completeness"
-      ],
-      "applied_fix": false,
-      "category": "GEOGRAPHY",
-      "code": "field.missing",
-      "message": "Latitude is missing or null",
-      "rule_id": "geographic",
-      "severity": "ERROR",
-      "site_gridid": 1,
-      "site_index": 0,
-      "suggested_value": "Set latitude value between -90 and 90 degrees",
-      "verdict": "needs_input",
-      "yaml_path": "sites[0].properties.lat"
-     },
-     {
       "applied_fix": false,
       "category": "LAND_COVER",
       "code": "land_cover.frontal_area",
@@ -16667,17 +16651,18 @@
      },
      {
       "also_reported_by": [
+       "geographic",
        "schema_completeness"
       ],
       "applied_fix": false,
       "category": "CONFIG_CONSISTENCY",
       "code": "field.unknown",
-      "message": "Extra inputs are not permitted\nThe YAML already declares the current schema version (2026.6.dev31), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
+      "message": "Unknown parameter 'latt' at sites[0].properties.latt; did you mean 'lat'? Rename 'latt' to 'lat'.",
       "rule_id": "pydantic_model",
       "severity": "ERROR",
       "site_gridid": 1,
       "site_index": 0,
-      "suggested_value": null,
+      "suggested_value": "Rename 'latt' to 'lat'",
       "verdict": "needs_input",
       "yaml_path": "sites[0].properties.latt"
      }
@@ -16686,7 +16671,7 @@
     "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "b45739c605",
+   "envelope_digest": "19e3687563",
    "envelope_keys": [
     "data",
     "data.findings",
@@ -16711,15 +16696,13 @@
     "warnings"
    ],
    "errors": [
-    "ERROR|field.missing|sites[0].properties.lat|8c2bca80a7",
-    "ERROR|field.unknown|sites[0].properties.latt|c47566f3db",
+    "ERROR|field.unknown|sites[0].properties.latt|5af062cb61",
     "ERROR|land_cover.fraction_sum|sites[0].properties.land_cover.paved.sfr|dabc51f985"
    ],
    "exit_code": 1,
    "input_unchanged": true,
    "issues": [
-    "ERROR|field.missing|sites[0].properties.lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
-    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input|||c47566f3db",
+    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input||835fc5d29e|5af062cb61",
     "ERROR|land_cover.fraction_sum|sites[0].properties.land_cover.paved.sfr|0|1|land_cover|needs_input||0d831a3fb4|dabc51f985",
     "WARNING|land_cover.frontal_area|sites[0].properties.land_cover.bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
@@ -16731,8 +16714,8 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_typo_and_sfr.json": "1bdeeb4c94",
-    "report_typo_and_sfr.txt": "47a2898831",
+    "report_typo_and_sfr.json": "9568e10b37",
+    "report_typo_and_sfr.txt": "0c772b9467",
     "updated_typo_and_sfr.yml": "01eb28adab"
    }
   },
@@ -16779,22 +16762,6 @@
       "yaml_path": "sites[0].properties.land_cover.bsoil"
      },
      {
-      "also_reported_by": [
-       "schema_completeness"
-      ],
-      "applied_fix": false,
-      "category": "GEOGRAPHY",
-      "code": "field.missing",
-      "message": "Latitude is missing or null",
-      "rule_id": "geographic",
-      "severity": "ERROR",
-      "site_gridid": 1,
-      "site_index": 0,
-      "suggested_value": "Set latitude value between -90 and 90 degrees",
-      "verdict": "needs_input",
-      "yaml_path": "sites[0].properties.lat"
-     },
-     {
       "applied_fix": false,
       "category": "LAND_COVER",
       "code": "land_cover.frontal_area",
@@ -16809,17 +16776,18 @@
      },
      {
       "also_reported_by": [
+       "geographic",
        "schema_completeness"
       ],
       "applied_fix": false,
       "category": "CONFIG_CONSISTENCY",
       "code": "field.unknown",
-      "message": "Extra inputs are not permitted\nThe YAML already declares the current schema version (2026.6.dev31), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
+      "message": "Unknown parameter 'latt' at sites[0].properties.latt; did you mean 'lat'? Rename 'latt' to 'lat'.",
       "rule_id": "pydantic_model",
       "severity": "ERROR",
       "site_gridid": 1,
       "site_index": 0,
-      "suggested_value": null,
+      "suggested_value": "Rename 'latt' to 'lat'",
       "verdict": "needs_input",
       "yaml_path": "sites[0].properties.latt"
      }
@@ -16828,7 +16796,7 @@
     "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "b45739c605",
+   "envelope_digest": "19e3687563",
    "envelope_keys": [
     "data",
     "data.findings",
@@ -16853,15 +16821,13 @@
     "warnings"
    ],
    "errors": [
-    "ERROR|field.missing|sites[0].properties.lat|8c2bca80a7",
-    "ERROR|field.unknown|sites[0].properties.latt|c47566f3db",
+    "ERROR|field.unknown|sites[0].properties.latt|5af062cb61",
     "ERROR|land_cover.fraction_sum|sites[0].properties.land_cover.paved.sfr|dabc51f985"
    ],
    "exit_code": 1,
    "input_unchanged": true,
    "issues": [
-    "ERROR|field.missing|sites[0].properties.lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
-    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input|||c47566f3db",
+    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input||835fc5d29e|5af062cb61",
     "ERROR|land_cover.fraction_sum|sites[0].properties.land_cover.paved.sfr|0|1|land_cover|needs_input||0d831a3fb4|dabc51f985",
     "WARNING|land_cover.frontal_area|sites[0].properties.land_cover.bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
@@ -16873,8 +16839,8 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_typo_and_sfr.json": "1bdeeb4c94",
-    "report_typo_and_sfr.txt": "47a2898831",
+    "report_typo_and_sfr.json": "9568e10b37",
+    "report_typo_and_sfr.txt": "0c772b9467",
     "updated_typo_and_sfr.yml": "01eb28adab"
    }
   },
@@ -16921,22 +16887,6 @@
       "yaml_path": "sites[0].properties.land_cover.bsoil"
      },
      {
-      "also_reported_by": [
-       "schema_completeness"
-      ],
-      "applied_fix": false,
-      "category": "GEOGRAPHY",
-      "code": "field.missing",
-      "message": "Latitude is missing or null",
-      "rule_id": "geographic",
-      "severity": "ERROR",
-      "site_gridid": 1,
-      "site_index": 0,
-      "suggested_value": "Set latitude value between -90 and 90 degrees",
-      "verdict": "needs_input",
-      "yaml_path": "sites[0].properties.lat"
-     },
-     {
       "applied_fix": false,
       "category": "LAND_COVER",
       "code": "land_cover.frontal_area",
@@ -16951,17 +16901,18 @@
      },
      {
       "also_reported_by": [
+       "geographic",
        "schema_completeness"
       ],
       "applied_fix": false,
       "category": "CONFIG_CONSISTENCY",
       "code": "field.unknown",
-      "message": "Extra inputs are not permitted\nThe YAML already declares the current schema version (2026.6.dev31), so this is not schema drift: the field(s) named above are not accepted at that location. Remove or move them; see the configuration reference at https://docs.suews.io/stable/inputs/yaml/index.html",
+      "message": "Unknown parameter 'latt' at sites[0].properties.latt; did you mean 'lat'? Rename 'latt' to 'lat'.",
       "rule_id": "pydantic_model",
       "severity": "ERROR",
       "site_gridid": 1,
       "site_index": 0,
-      "suggested_value": null,
+      "suggested_value": "Rename 'latt' to 'lat'",
       "verdict": "needs_input",
       "yaml_path": "sites[0].properties.latt"
      }
@@ -16970,7 +16921,7 @@
     "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "b45739c605",
+   "envelope_digest": "19e3687563",
    "envelope_keys": [
     "data",
     "data.findings",
@@ -16995,15 +16946,13 @@
     "warnings"
    ],
    "errors": [
-    "ERROR|field.missing|sites[0].properties.lat|8c2bca80a7",
-    "ERROR|field.unknown|sites[0].properties.latt|c47566f3db",
+    "ERROR|field.unknown|sites[0].properties.latt|5af062cb61",
     "ERROR|land_cover.fraction_sum|sites[0].properties.land_cover.paved.sfr|dabc51f985"
    ],
    "exit_code": 1,
    "input_unchanged": true,
    "issues": [
-    "ERROR|field.missing|sites[0].properties.lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
-    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input|||c47566f3db",
+    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input||835fc5d29e|5af062cb61",
     "ERROR|land_cover.fraction_sum|sites[0].properties.land_cover.paved.sfr|0|1|land_cover|needs_input||0d831a3fb4|dabc51f985",
     "WARNING|land_cover.frontal_area|sites[0].properties.land_cover.bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
@@ -17015,8 +16964,8 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_typo_and_sfr.json": "1bdeeb4c94",
-    "report_typo_and_sfr.txt": "47a2898831",
+    "report_typo_and_sfr.json": "9568e10b37",
+    "report_typo_and_sfr.txt": "0c772b9467",
     "updated_typo_and_sfr.yml": "01eb28adab"
    }
   },
@@ -17024,16 +16973,19 @@
    "data": {
     "findings": [
      {
+      "also_reported_by": [
+       "geographic"
+      ],
       "applied_fix": false,
       "category": "STRUCTURE",
       "code": "field.unknown",
-      "message": "Parameter not in standard schema: sites[0].properties.latt",
+      "message": "Unknown parameter 'latt' at sites[0].properties.latt; did you mean 'lat'? Rename 'latt' to 'lat'.",
       "rule_id": "schema_completeness",
-      "severity": "WARNING",
-      "site_gridid": null,
-      "site_index": null,
-      "suggested_value": null,
-      "verdict": "notice",
+      "severity": "ERROR",
+      "site_gridid": 1,
+      "site_index": 0,
+      "suggested_value": "Rename 'latt' to 'lat'",
+      "verdict": "needs_input",
       "yaml_path": "sites[0].properties.latt"
      },
      {
@@ -17076,22 +17028,6 @@
       "yaml_path": "sites[0].properties.land_cover.bsoil"
      },
      {
-      "also_reported_by": [
-       "schema_completeness"
-      ],
-      "applied_fix": false,
-      "category": "GEOGRAPHY",
-      "code": "field.missing",
-      "message": "Latitude is missing or null",
-      "rule_id": "geographic",
-      "severity": "ERROR",
-      "site_gridid": 1,
-      "site_index": 0,
-      "suggested_value": "Set latitude value between -90 and 90 degrees",
-      "verdict": "needs_input",
-      "yaml_path": "sites[0].properties.lat"
-     },
-     {
       "applied_fix": false,
       "category": "LAND_COVER",
       "code": "land_cover.frontal_area",
@@ -17109,7 +17045,7 @@
     "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "13dd385b7c",
+   "envelope_digest": "f828f5e529",
    "envelope_keys": [
     "data",
     "data.findings",
@@ -17134,15 +17070,14 @@
     "warnings"
    ],
    "errors": [
-    "ERROR|field.missing|sites[0].properties.lat|8c2bca80a7",
+    "ERROR|field.unknown|sites[0].properties.latt|5af062cb61",
     "ERROR|land_cover.fraction_sum|sites[0].properties.land_cover.paved.sfr|dabc51f985"
    ],
    "exit_code": 1,
    "input_unchanged": true,
    "issues": [
-    "ERROR|field.missing|sites[0].properties.lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
+    "ERROR|field.unknown|sites[0].properties.latt|0|1|schema_completeness|needs_input||835fc5d29e|5af062cb61",
     "ERROR|land_cover.fraction_sum|sites[0].properties.land_cover.paved.sfr|0|1|land_cover|needs_input||0d831a3fb4|dabc51f985",
-    "WARNING|field.unknown|sites[0].properties.latt|||schema_completeness|notice|||3f12363b87",
     "WARNING|land_cover.frontal_area|sites[0].properties.land_cover.bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
@@ -17153,50 +17088,47 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_typo_and_sfr.json": "d5e8ea6b11",
-    "report_typo_and_sfr.txt": "6e44946fcb",
+    "report_typo_and_sfr.json": "d12b458133",
+    "report_typo_and_sfr.txt": "28151f75d1",
     "updated_typo_and_sfr.yml": "01eb28adab"
    }
   },
   "engine": {
    "input_unchanged": true,
    "issues": [
-    "ERROR|field.missing|sites[0].properties.lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
-    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input|||c47566f3db",
+    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input||835fc5d29e|5af062cb61",
     "ERROR|land_cover.fraction_sum|sites[0].properties.land_cover.paved.sfr|0|1|land_cover|needs_input||0d831a3fb4|dabc51f985",
     "WARNING|land_cover.frontal_area|sites[0].properties.land_cover.bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "58fdce5f4a",
+   "report_digest": "657ea661fc",
    "verdict": "cannot_run",
    "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
    "issues": [
-    "ERROR|field.missing|sites[0].properties.lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
-    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input|||c47566f3db",
+    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input||835fc5d29e|5af062cb61",
     "ERROR|land_cover.fraction_sum|sites[0].properties.land_cover.paved.sfr|0|1|land_cover|needs_input||0d831a3fb4|dabc51f985",
     "WARNING|land_cover.frontal_area|sites[0].properties.land_cover.bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "58fdce5f4a",
+   "report_digest": "657ea661fc",
    "verdict": "cannot_run",
    "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
    "issues": [
-    "ERROR|field.missing|sites[0].properties.lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
-    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input|||c47566f3db",
+    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input||835fc5d29e|5af062cb61",
     "ERROR|land_cover.fraction_sum|sites[0].properties.land_cover.paved.sfr|0|1|land_cover|needs_input||0d831a3fb4|dabc51f985",
     "WARNING|land_cover.frontal_area|sites[0].properties.land_cover.bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "58fdce5f4a",
+   "report_digest": "657ea661fc",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -17205,39 +17137,36 @@
   "engine": {
    "input_unchanged": true,
    "issues": [
-    "ERROR|field.missing|sites[0].properties.lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
-    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input|||c47566f3db",
+    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input||835fc5d29e|5af062cb61",
     "WARNING|land_cover.frontal_area|sites[0].properties.land_cover.bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "30d45249eb",
+   "report_digest": "aa58160c20",
    "verdict": "cannot_run",
    "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
    "issues": [
-    "ERROR|field.missing|sites[0].properties.lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
-    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input|||c47566f3db",
+    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input||835fc5d29e|5af062cb61",
     "WARNING|land_cover.frontal_area|sites[0].properties.land_cover.bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "30d45249eb",
+   "report_digest": "aa58160c20",
    "verdict": "cannot_run",
    "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
    "issues": [
-    "ERROR|field.missing|sites[0].properties.lat|0|1|geographic|needs_input||4dcdd41765|8c2bca80a7",
-    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input|||c47566f3db",
+    "ERROR|field.unknown|sites[0].properties.latt|0|1|pydantic_model|needs_input||835fc5d29e|5af062cb61",
     "WARNING|land_cover.frontal_area|sites[0].properties.land_cover.bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "30d45249eb",
+   "report_digest": "aa58160c20",
    "verdict": "cannot_run",
    "written": {}
   }

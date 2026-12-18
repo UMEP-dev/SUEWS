@@ -1053,7 +1053,13 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "Compares the configuration with the ``SUEWSConfig`` schema, skipping "
             "parameters of inactive schemes. Missing physics options are blocking "
             "errors; other missing fields without a default, and keys that are not "
-            "in the schema, are warnings. Outdated parameter names are not renamed: "
+            "in the schema, are warnings. When an unknown key is a unique, "
+            "high-confidence typo of a strictly absent sibling key (excluding explicit "
+            "nulls, known legacy renames, moved paths, and unknown keys strictly closer "
+            "to an already-present valid sibling), it is consolidated with that missing "
+            "finding into a single ``field.unknown`` finding with a rename suggestion, "
+            "promoting severity to a blocking error when the absorbed missing finding "
+            "is an error. Outdated parameter names are not renamed: "
             "they are keys not in the schema, and the model check refuses them as "
             "the loader does. Observed soil "
             "moisture set the legacy way is a blocking error until the "
@@ -1216,7 +1222,14 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         description=(
             "Builds a ``SUEWSConfig`` from the configuration and reports each "
             "data-model validation error as a blocking error. An unknown key that "
-            "is a renamed legacy field is reported with its new name. Input "
+            "is a renamed legacy field is reported with its new name; an unknown key "
+            "that uniquely matches a strictly absent sibling typo (excluding explicit "
+            "nulls, legacy renames, moved paths, and unknown keys strictly closer to "
+            "an already-present valid sibling) is merged with the missing-field finding "
+            "into one ``field.unknown`` error carrying a rename suggestion, omitting the "
+            "schema-version drift note (which stays attached to unmatched unknown keys). "
+            "``vertical_layers.nlayer`` values above 15 are reported as "
+            "``vertical_layers.too_many``. Input "
             "rejected while preparing the model, and failures of the final "
             "engine-contract check, are blocking errors too."
         ),
@@ -1240,6 +1253,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "value.not_finite",
             "value.out_of_range",
             "value.wrong_type",
+            "vertical_layers.too_many",
         ),
     ),
     "critical_physics_nulls": RuleMetadata(

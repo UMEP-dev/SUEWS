@@ -56,19 +56,26 @@ CONTAINS
    SUBROUTINE RadMethod( &
       NetRadiationMethod, & !input
       SnowUse, & !input
-      NetRadiationMethod_use, AlbedoChoice, ldown_source) !output
+      NetRadiationMethod_use, AlbedoChoice, ldown_source, & !output
+      use_narp, use_spartacus) !output
       IMPLICIT NONE
       INTEGER, INTENT(in) :: NetRadiationMethod ! config net radiation option
       INTEGER, INTENT(in) :: SnowUse ! config flag for whether snow is used
       INTEGER, INTENT(out) :: NetRadiationMethod_use ! processed NetRadiationMethod to be used for radiation calculations
       INTEGER, INTENT(out) :: AlbedoChoice
       INTEGER, INTENT(out) :: ldown_source ! incoming longwave source, one of LDOWN_* [-]
+      LOGICAL, INTENT(out) :: use_narp ! flag determining whether kup and lup to be computed via NARP
+      LOGICAL, INTENT(out) :: use_spartacus ! flag determining whether to run SPARTACUS
 
       ! Every output is defined before any branch, so an unusable code
       ! (negative, or 1000) cannot return an undefined value.
       NetRadiationMethod_use = -999
       AlbedoChoice = 0
       ldown_source = LDOWN_NONE
+
+      ! set use_narp and use_spartacus to false initially
+      use_narp = .FALSE.
+      use_spartacus = .FALSE.
 
       IF (NetRadiationMethod == 0) THEN !Observed Q* is read from forcing file
          NetRadiationMethod_use = 0
@@ -78,12 +85,29 @@ CONTAINS
             ! NARP models ldown from air temperature and RH for the snow
             ! partition, even when ldown is observed (gh#2865).
             ldown_source = LDOWN_AIR
+
+            ! kup and lup should be computed via NARP
+            use_narp = .TRUE.
          END IF
 
       ELSEIF (NetRadiationMethod > 0) THEN !Q* is modelled
+
          AlbedoChoice = -9
+
+         ! for now always use NARP for kup/lup when snow is enabled,
+         ! to maintain existing model behaviour
+
+         IF (SnowUse == SNOW_ENABLED) THEN
+            ! kup and lup should be computed via NARP
+            use_narp = .TRUE.
+         END IF
+
          IF (NetRadiationMethod < 100) THEN
             AlbedoChoice = 0
+
+            ! kup and lup should be computed via NARP
+            use_narp = .TRUE.
+
             ! after the introduction of iteration-based tsurf, TS 20 Sep 2019
             ldown_source = ldown_source_from_digit(MOD(NetRadiationMethod, 10))
             NetRadiationMethod_use = NetRadiationMethod
@@ -96,11 +120,17 @@ CONTAINS
             IF (NetRadiationMethod == 300) ldown_source = LDOWN_AIR
             NetRadiationMethod_use = NetRadiationMethod/100
 
+            ! kup and lup should be computed via NARP
+            use_narp = .TRUE.
+
          ELSEIF (NetRadiationMethod > 1000) THEN
             ! SPARTACUS options
             AlbedoChoice = 0
             ldown_source = ldown_source_from_digit(MOD(NetRadiationMethod, 10))
             NetRadiationMethod_use = NetRadiationMethod
+
+            ! kup and lup to be computed via SPARTACUS-surface
+            use_spartacus = .TRUE.
 
             !If bad NetRadiationMethod value
             IF (MOD(NetRadiationMethod, 10) > 3 .OR. AlbedoChoice == -9) THEN
@@ -108,12 +138,14 @@ CONTAINS
                WRITE (*, *) 'NetRadiationMethod=', NetRadiationMethod_use
                WRITE (*, *) 'Value not usable'
 #endif
-               CALL reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
+               CALL reject_netradiationmethod( &
+                  NetRadiationMethod_use, AlbedoChoice, ldown_source, use_narp, use_spartacus)
                RETURN
             END IF
 
          ELSE ! NetRadiationMethod = 1000 which isn't supported
-            CALL reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
+            CALL reject_netradiationmethod( &
+               NetRadiationMethod_use, AlbedoChoice, ldown_source, use_narp, use_spartacus)
             RETURN
 
          END IF
@@ -125,12 +157,14 @@ CONTAINS
             WRITE (*, *) 'NetRadiationMethod=', NetRadiationMethod_use
             WRITE (*, *) 'Value not usable'
 #endif
-            CALL reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
+            CALL reject_netradiationmethod( &
+               NetRadiationMethod_use, AlbedoChoice, ldown_source, use_narp, use_spartacus)
             RETURN
          END IF
 
       ELSE ! negative NetRadiationMethod
-         CALL reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
+         CALL reject_netradiationmethod( &
+            NetRadiationMethod_use, AlbedoChoice, ldown_source, use_narp, use_spartacus)
          RETURN
       END IF
 
@@ -156,14 +190,19 @@ CONTAINS
    ! Raise fatal error 100 for an unusable NetRadiationMethod and set every
    ! RadMethod output to its sentinel, so a partly decoded code is never
    ! returned.
-   SUBROUTINE reject_netradiationmethod(NetRadiationMethod_use, AlbedoChoice, ldown_source)
+   SUBROUTINE reject_netradiationmethod( &
+      NetRadiationMethod_use, AlbedoChoice, ldown_source, use_narp, use_spartacus)
       INTEGER, INTENT(out) :: NetRadiationMethod_use
       INTEGER, INTENT(out) :: AlbedoChoice
       INTEGER, INTENT(out) :: ldown_source
+      LOGICAL, INTENT(out) :: use_narp
+      LOGICAL, INTENT(out) :: use_spartacus
 
       NetRadiationMethod_use = -999
       AlbedoChoice = -999
       ldown_source = LDOWN_NONE
+      use_narp = .FALSE.
+      use_spartacus = .FALSE.
       CALL set_supy_error(100, 'RadMethod: NetRadiationMethod value not usable')
    END SUBROUTINE reject_netradiationmethod
 

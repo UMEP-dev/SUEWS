@@ -26,82 +26,112 @@ For boundary-specific guides and upgrade instructions, see:
 Units at the model boundaries
 -----------------------------
 
-.. list-table:: How each layer handles units
+.. list-table:: At-a-glance summary by layer
    :header-rows: 1
-   :widths: 18 28 54
+   :widths: 22 24 54
 
    * - Layer
-     - Unit conversion
-     - Scope and metadata
-   * - Forcing input
-     - Yes, at the Python file-loading boundary
-     - Pass ``units=`` (mapping file column names or aliases to unit strings)
-       to :class:`~supy.SUEWSSimulation`,
-       :meth:`~supy.SUEWSSimulation.update_config`,
-       :meth:`~supy.SUEWSSimulation.update_forcing` (file inputs),
-       ``SUEWSForcing.from_file``, or
-       ``supy.util.read_forcing`` (the deprecated
-       ``supy.load_forcing_grid`` also accepts ``units=``). Declared columns
-       are converted before validation and resampling by the shared loader
-       (``supy._load._convert_forcing_units``) while preserving missing values
-       (``NaN`` and ``-999``). Undeclared columns retain their default file
-       interpretation, and ``units=`` is never stored in YAML. Separately, the
-       forcing registry applies ``to_runtime_unit`` on load and ``to_file_unit``
-       when saving native files with ``SUEWSForcing.save``
-       (``format="suews"``) for variables whose runtime unit differs from their
-       file unit (currently ``pres``: ``kPa`` in files, ``hPa`` in memory).
-       ``SUEWSForcing.save`` does not accept a ``units=`` mapping;
-       ``format="csv"`` writes the in-memory frame as held.
-   * - Output
-     - Yes, at the Python output boundary
-     - ``SUEWSOutput.units`` returns a read-only mapping of column
-       identities to the units actually held; its ``metadata`` property
-       (``output.units.metadata``) exposes per-column CF fields (``units``,
-       ``cell_methods``, ``description``, and when present ``interval`` and
-       ``units_metadata``). Note that ``output.metadata`` holds simulation run
-       metadata rather than per-column units. For output retained in memory,
-       pass ``units=`` to ``SUEWSOutput.to_units``, ``SUEWSOutput.save``, or
-       :meth:`~supy.SUEWSSimulation.save` to convert columns without modifying
-       model state or the original output (output already streamed to disk
-       cannot be converted after writing). Saved text files write a companion
-       ``<filename>.units.json`` sidecar (``output_contract_version``,
-       ``supy_version``, ``columns``, and ``daily_coverage_s`` when
-       applicable). Saved Parquet files record the same per-column fields in
-       Arrow field metadata and store ``output_contract_version``,
-       ``supy_version``, and ``PANDAS_ATTRS`` in Arrow schema metadata.
-   * - YAML configuration and data model
-     - No (metadata only)
-     - Fields declare either a fixed ``unit`` string (validated against
-       ``supy.units``, or ``None`` for unitless flags and selectors) or a
-       mutually exclusive ``conditional_unit`` specification bound to a
-       selector field (``sibling`` or ``config`` scope, defined in
-       ``supy.data_model.core.unit_metadata``). A ``conditional_unit`` branch
-       uses one of three kinds: ``cf`` (a fixed CF unit string), ``formula`` (a
-       symbolic dimensional expression whose exponent depends on dimensionless
-       sibling fields via ``base_units`` and ``depends_on``), or
-       ``empirical_base`` (the base of an empirical power with reciprocal,
-       non-offset ``basis_unit`` and ``log_unit``). YAML does not convert
-       arbitrary user-supplied units; supply values in each parameter's
-       documented unit.
-   * - Rust bridge and Fortran kernel
-     - No user-declared conversion
-     - Bridge transport codecs (such as ``output_line``) and the Fortran kernel
-       pass plain numbers only, with no user-declared unit conversion or
-       unit-metadata processing; canonical variable names and units are owned
-       by Python's registries (individual Fortran physics routines still apply
-       fixed internal conversions such as degrees Celsius to kelvin where
-       required). In the standalone ``suews-engine`` CLI, the forcing file
-       adapter retains the existing file-to-kernel pressure conversion
-       (``kPa`` to ``hPa``), and the optional Arrow IPC writer serialises raw
-       ``Float64`` kernel outputs without reinterpreting units.
+     - Converts units?
+     - How it works
+   * - Forcing inputs
+     - Yes, on load
+     - ``units=`` on Python file loaders
+   * - Outputs
+     - Yes, in memory
+     - ``to_units()``, ``save(units=)``, sidecar and Parquet metadata
+   * - YAML configuration
+     - No
+     - Metadata only; enter documented units
    * - CLI
-     - Legacy soil column only
-     - ``suews convert --source-unit`` (also exposed as
-       ``suews schema convert-soil``) declares the confirmed unit of the forcing
-       soil column during coordinated conversion, accepting ``m3 m-3``,
-       ``kg kg-1``, ``mm``, or ``kg m-2`` depending on the selector and contract
-       (for canonical ``sm``, ``kg m-2`` only). There is no generic ``--units``
-       flag on ``suews run``, ``suews validate``, or other CLI subcommands.
+     - Legacy soil only
+     - ``suews convert --source-unit``
+   * - Bridge and kernel
+     - No user-declared
+     - Plain numbers; Python owns metadata
+
+Forcing inputs
+~~~~~~~~~~~~~~
+
+When a forcing file stores a column in a unit other than the SUEWS default,
+pass a ``units=`` mapping of column names (or file aliases) to unit strings on
+load -- for example
+``units={"Tair": "K", "pres": "hPa", "rain": "mm h-1"}`` on
+:class:`~supy.SUEWSSimulation`. The same ``units=`` keyword is accepted by
+:meth:`~supy.SUEWSSimulation.update_config`,
+:meth:`~supy.SUEWSSimulation.update_forcing` (for file inputs),
+``SUEWSForcing.from_file``, and ``supy.util.read_forcing`` (the deprecated
+``supy.load_forcing_grid`` also accepts it). SuPy converts only declared
+columns before validation and resampling, preserving missing values (``NaN``
+and ``-999``); undeclared columns keep their default file interpretation. The
+mapping applies only to that load and is never written into YAML; in-memory
+forcing data already use runtime units and do not take a file-unit declaration.
+
+Pressure is the one variable whose runtime unit differs from its native file
+unit: native forcing files store ``pres`` in ``kPa``, while SuPy holds it in
+``hPa`` in memory and converts it back to ``kPa`` when saving a native file
+with ``SUEWSForcing.save(..., format="suews")``. ``SUEWSForcing.save`` does not
+accept a ``units=`` mapping, and ``format="csv"`` writes the in-memory frame as
+held. For the full forcing rules, error messages, and rate-unit requirements,
+see :ref:`met_forcing`.
+
+Outputs and saved metadata
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+After a run, inspect the unit actually held by each column of the returned
+``SUEWSOutput`` via ``output.units``, a read-only mapping keyed by ``(group, variable)``. For the
+full per-column CF metadata (``units``, ``cell_methods``, ``description``, and
+``interval`` or ``units_metadata`` when present), read
+``output.units.metadata``; ``output.metadata`` holds simulation run metadata
+rather than column units. Unregistered columns are marked explicitly rather
+than guessed: ``output.units`` returns ``None`` and ``output.units.metadata``
+returns ``{"status": "unknown"}``.
+
+To convert selected output columns without changing model state or the original
+output, pass ``units=`` to ``output.to_units`` (for example
+``output.to_units({"QE": "kW m-2", "T2": "K"})``), ``output.save`` (for example
+``output.save("output", units={"Rain": "mm h-1"})``), or
+:meth:`~supy.SUEWSSimulation.save`. Conversion applies only to output retained
+in memory; runs streamed directly to disk with ``stream_chunk`` cannot be
+converted after writing. When you save
+output, every text file ``<filename>`` gets a companion
+``<filename>.units.json`` sidecar recording ``output_contract_version``,
+``supy_version``, the per-column metadata, and ``daily_coverage_s`` when
+applicable. Saved Parquet files embed the same contract version, SuPy version,
+and per-column metadata in their Arrow schema and field metadata (along with
+the held interval and partial-interval coverage) so reloaded results retain
+their recorded units without double-converting. See :doc:`/outputs/units` for
+details on water fluxes, resampling, and saved formats.
+
+YAML configuration and CLI
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+YAML configuration files do not convert arbitrary user-supplied units: supply
+every parameter in its documented unit. The configuration schema records fixed
+``unit`` metadata (or ``None`` for unitless flags and selectors) and
+selector-dependent ``conditional_unit`` metadata for parameters whose unit
+depends on an active option, keeping validation and the generated reference
+pages aligned with this vocabulary.
+
+On the command line, there is no generic ``--units`` flag on ``suews run``,
+``suews validate``, or other subcommands. The only unit option is
+``suews convert --source-unit`` (also available as
+``suews schema convert-soil``), which declares the confirmed unit of the
+forcing soil-moisture column during coordinated conversion from legacy
+``xsmd`` files (accepting ``m3 m-3``, ``kg kg-1``, ``mm``, or ``kg m-2``
+depending on the selector and contract, and ``kg m-2`` only for canonical
+``sm``).
+
+Inside the model engine
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Inside the Rust bridge transport codecs and the Fortran kernel, SUEWS passes
+plain numbers with no user-declared unit conversion or unit-metadata handling;
+Python's registries own canonical variable names and metadata. Individual
+Fortran physics routines still perform fixed internal conversions (such as
+degrees Celsius to kelvin) where a calculation requires them. In the standalone
+``suews-engine`` CLI, the forcing reader retains the standard ``kPa``-to-``hPa``
+pressure conversion, and its optional Arrow IPC output writes raw ``Float64``
+kernel values without reinterpreting units or writing ``.units.json`` sidecars.
 
 Unit syntax rules
 -----------------
@@ -120,8 +150,8 @@ ASCII syntax:
 - **Whitespace**: tokens are separated by single ASCII spaces (for example
   ``W m-2``, ``kg m-3``, ``umol m-2 s-1``). Empty strings, leading or trailing
   whitespace, repeated spaces, and other whitespace characters are rejected.
-- **Token grammar**: each space-separated token must match the regular
-  expression:
+- **Token grammar**: except for the standalone dimensionless unit ``"1"``, each
+  space-separated token must match the regular expression:
 
   .. code-block:: text
 

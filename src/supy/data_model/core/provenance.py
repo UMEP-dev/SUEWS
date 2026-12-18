@@ -1143,8 +1143,9 @@ def _record_seeded_factory_fields(
         for p in patched_paths
         if p.startswith(child_prefix) and "." not in p[len(child_prefix) :]
     )
-    prev = getattr(orig_child, "_authored_factory_fields", frozenset())
-    cand_child._authored_factory_fields = prev | newly_patched
+    prev = getattr(orig_child, "_authored_factory_fields", None)
+    merged = (set(prev) if prev else set()) | set(newly_patched)
+    cand_child._authored_factory_fields = merged or None
 
 
 def restore_unset_containers_after_merge(
@@ -1207,9 +1208,8 @@ def restore_unset_containers_after_merge(
         if name not in orig_set and not patched:
             cand_set.discard(name)
             if same_model_type and hasattr(orig_child, "_authored_factory_fields"):
-                cand_child._authored_factory_fields = getattr(
-                    orig_child, "_authored_factory_fields", frozenset()
-                )
+                prev = getattr(orig_child, "_authored_factory_fields", None)
+                cand_child._authored_factory_fields = set(prev) if prev else None
         if same_model_type and not isinstance(orig_child, RefValue):
             restore_unset_containers_after_merge(
                 orig_child,

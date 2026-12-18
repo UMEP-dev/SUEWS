@@ -1,0 +1,658 @@
+:doc-source: generated
+:doc-generator: docs/generate_rulebook_rst.py
+
+.. _validation-rulebook-site:
+
+Site checks
+===========
+
+Scheduled checks for each site entry. Unless stated otherwise, all paths on this page live under ``sites[*]``.
+
+``properties``
+--------------
+
+.. list-table:: properties (10 rules)
+   :header-rows: 1
+   :widths: 28 58 14
+   :class: rulebook-table
+
+   * - Rule
+     - What it checks
+     - Level
+   * - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`
+     - Check population, fossil fuel fractions and emissions profile finiteness.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Forcing measurement height <validation-rule-forcing-height>`
+     - Validate the forcing height against building and effective RSL canopy height.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Roughness length below displacement height <validation-rule-roughness-length-order>`
+     - Refuse a roughness length ``z0m_in`` not below the displacement ``zdm_in``.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
+     - Refuse site fields and blocks that are null where the model needs them.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Site location <validation-rule-geographic>`
+     - Validate site coordinates and related location parameters.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
+     - Check snow water retention, albedo, emissivity and reset thresholds.
+     - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
+   * - :ref:`CO2 fuel factors <validation-rule-co2-parameters-present>`
+     - Warn about missing CO2 fuel factors and fossil fuel fractions.
+     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
+   * - :ref:`Daylight saving dates <validation-rule-dls-schedule-mismatch>`
+     - Note when configured DST days differ from the site's computed schedule.
+     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
+   * - :ref:`Site time zone from location <validation-rule-dls-timezone-fix>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
+     - From the site's ``lat`` and ``lng`` and the model year, computes the UTC offset and daylight-saving schedule.
+     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
+   * - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
+     - Warn when surface conductance parameters evapotranspiration reads are null.
+     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
+
+.. _validation-rule-anthropogenic-emission-inputs-present:
+
+Anthropogenic emission inputs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``anthropogenic_emission_inputs_present``
+
+*Applies when:* Anthropogenic emissions are active or a supplied input is non-finite.
+
+Check population, fossil fuel fractions and emissions profile finiteness.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`
+
+.. _validation-rule-forcing-height:
+
+Forcing measurement height
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``forcing_height``
+
+*Applies when:* sites with buildings (bldgs.sfr > 0) or with the RSL branch active.
+
+Validate the forcing height against building and effective RSL canopy height.
+
+For each site with buildings, the forcing height ``z`` must be a finite
+number strictly above the mean building height ``bldgh`` (``z <= 0`` or
+``z <= bldgh`` is an error). When the roughness sublayer (RSL) branch is
+active (``roughness_sublayer`` is 1 or auto-selected under 2), ``z`` must
+also strictly exceed the porosity-weighted effective canopy height
+``zH_RSL`` combining buildings and trees (matching kernel error 119).
+Recommended bounds lie between a lower and an upper multiple of ``bldgh``:
+the lower multiple is 2 when the building fraction ``sfr`` is below 0.35
+and 1.5 otherwise, and the upper multiple is 5. Values above the canopy
+floor but outside this envelope, as well as the same bounds applied to the
+maximum building height (the largest of ``bldgh``, the STEBBS
+``archetype_height`` and the SPARTACUS top-layer height, where those
+schemes are active), give warnings.
+
+- Sites without buildings (``bldgs.sfr <= 0``) get no building-height
+  checks, because there is no building height to scale ``z`` against.
+  When the RSL branch is active they must still satisfy ``z > zH_RSL``;
+  under forced RSL (``roughness_sublayer`` is 1) ``zH_RSL`` is at least
+  2 m even with no buildings or trees.
+- Sites with no ``z`` are skipped; a missing ``bldgh`` or building
+  ``sfr`` is reported as a warning.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`forcing.height_below_canopy`, :term:`forcing.height_unchecked`, :term:`forcing.height_unusual`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>`, :input:option:`sites[*].properties.z <siteproperties.z>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>`, :input:option:`sites[*].initial_states <site.initial_states>`
+
+.. _validation-rule-roughness-length-order:
+
+Roughness length below displacement height
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``roughness_length_order``
+
+*Applies when:* z0m_in and zdm_in are read (fixed momentum roughness or RSL other than HF08).
+
+Refuse a roughness length ``z0m_in`` not below the displacement ``zdm_in``.
+
+Missing or null ``z0m_in`` / ``zdm_in`` values are reported by
+``site_required_scheme_fields``; values that are not finite numbers are
+left to their fields.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.wrong_order`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`
+
+.. _validation-rule-site-required-scheme-fields:
+
+Site fields needed by schemes
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``site_required_scheme_fields``
+
+*Applies when:* always; scheme blocks only where their scheme reads them.
+
+Refuse site fields and blocks that are null where the model needs them.
+
+Every site needs ``alt``, ``surfacearea``, ``z``, ``lumps``,
+``conductance``, ``irrigation``, ``anthropogenic_emissions`` and
+``land_cover``. ``z0m_in`` and ``zdm_in`` are needed where they are read
+(fixed momentum roughness, or a roughness sublayer method other than HF08),
+``pipecapacity`` when a non-water surface
+is present and ``runofftowater`` when such surfaces drain to open water.
+
+- Omitted site blocks (``lumps``, ``conductance``, ``irrigation``,
+  ``anthropogenic_emissions``, ``land_cover``) take their model defaults
+  and are not reported; ``{}`` is a block built from its defaults.
+- Site scalars without defaults (``alt``, ``surfacearea``, ``z``, and
+  when active ``z0m_in``, ``zdm_in``, ``pipecapacity``, ``runofftowater``)
+  are reported when omitted or null.
+- ``lat``, ``lng`` and ``timezone`` are reported by ``geographic``.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties <site.properties>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`
+
+.. _validation-rule-geographic:
+
+Site location
+~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``geographic``
+
+Validate site coordinates and related location parameters.
+
+For each site, latitude ``lat``, longitude ``lng`` and fixed UTC offset
+``timezone`` must be present, numeric and within range; missing or null
+``timezone`` is a blocking error, while ``dls_timezone_fix`` proposes the
+coordinate-derived UTC offset when an explicit ``timezone`` differs from
+the site's location. The daylight-saving days
+``startdls`` and ``enddls`` under ``anthropogenic_emissions`` are
+checked as a pair when given; a half-specified pair, or a location
+whose daylight-saving schedule has more than one period in the year,
+is reported.
+
+- ``lat`` must lie between -90 and 90 degrees.
+- ``lng`` must lie between -180 and 180 degrees.
+- A pass result is added for a site with no geographic errors.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`geography.dls_incomplete`, :term:`geography.dls_lookup_unavailable`, :term:`geography.dls_unsupported_schedule`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.lng <siteproperties.lng>`, :input:option:`sites[*].properties.timezone <siteproperties.timezone>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`
+
+.. _validation-rule-snow-parameter-order:
+
+Snow parameter limits
+~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`  Rule ID: ``snow_parameter_order``
+
+*Applies when:* snow_use is enabled.
+
+Check snow water retention, albedo, emissivity and reset thresholds.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_order`, :term:`value.wrong_type`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.snow <siteproperties.snow>`
+
+.. _validation-rule-co2-parameters-present:
+
+CO2 fuel factors
+~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``co2_parameters_present``
+
+*Applies when:* Anthropogenic emissions are active.
+
+Warn about missing CO2 fuel factors and fossil fuel fractions.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`
+
+.. _validation-rule-dls-schedule-mismatch:
+
+Daylight saving dates
+~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``dls_schedule_mismatch``
+
+*Applies when:* start date set and a site gives both startdls and enddls.
+
+Note when configured DST days differ from the site's computed schedule.
+
+The schedule is computed from the site coordinates for the year of
+``model.control.start_time``. Sites whose pair is invalid or half set, or
+whose schedule has several periods or a shift other than one hour, are
+reported by ``geographic`` and not compared here.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`geography.dls_schedule_mismatch`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.lng <siteproperties.lng>`, :input:option:`sites[*].properties.anthropogenic_emissions.startdls <anthropogenicemissions.startdls>`, :input:option:`sites[*].properties.anthropogenic_emissions.enddls <anthropogenicemissions.enddls>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`
+
+.. _validation-rule-dls-timezone-fix:
+
+Site time zone from location
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`  Rule ID: ``dls_timezone_fix``
+
+*Applies when:* start date set; timezone differs from the computed offset or DST pair half-specified (never overwrites a full DST pair).
+
+From the site's ``lat`` and ``lng`` and the model year, computes the UTC offset
+and daylight-saving schedule. Proposes setting ``timezone`` when it differs
+from the computed offset. When exactly one of ``startdls`` and ``enddls`` is
+set under ``anthropogenic_emissions``, proposes the missing day; a complete
+pair is never overwritten. Needs a start date.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.omitted`, :term:`geography.timezone_mismatch`, :term:`validator.fix_oscillation`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.lng <siteproperties.lng>`, :input:option:`sites[*].properties.timezone <siteproperties.timezone>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`
+
+   :bdg-secondary-line:`May update; YAML paths this rule can change when a fix is applied.` :input:option:`sites[*].properties.timezone <siteproperties.timezone>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`
+
+.. _validation-rule-conductance-parameters-present:
+
+Surface conductance parameters
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``conductance_parameters_present``
+
+Warn when surface conductance parameters evapotranspiration reads are null.
+
+``g_max``, ``g_k``, ``g_sm``, ``s1`` and ``s2`` have no default, so an
+omitted or null value leaves the surface conductance undefined.
+
+A null ``conductance`` block is reported by
+``site_required_scheme_fields`` instead.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].properties.conductance <siteproperties.conductance>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`
+
+``properties.irrigation``
+-------------------------
+
+All rules in this section are :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`.
+
+.. list-table:: properties.irrigation (5 rules)
+   :header-rows: 1
+   :widths: 30 70
+   :class: rulebook-table
+
+   * - Rule
+     - What it checks
+   * - :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`
+     - Check hourly coverage, slot values and day/night bounds for all four owners.
+   * - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`
+     - Check for explicit nulls that an active scheme reads.
+   * - :ref:`Irrigation season window <validation-rule-irrigation>`
+     - Validate the irrigation window for sites with modelled irrigation.
+   * - :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`
+     - Refuse irrigation inputs the engine reads that are null or unusable.
+   * - :ref:`Water use weekdays <validation-rule-irrigation-weekday-flags>`
+     - Check every supplied weekday flag when water use is modelled.
+
+.. _validation-rule-hourly-profile-complete:
+
+Complete hourly profiles
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``hourly_profile_complete``
+
+*Applies when:* An hourly profile is active or a supplied inactive profile is malformed.
+
+Check hourly coverage, slot values and day/night bounds for all four owners.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`profile.bad_keys`, :term:`profile.incomplete`, :term:`value.not_finite`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`, :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>`, :input:option:`sites[*].properties.snow <siteproperties.snow>`
+
+.. _validation-rule-active-scheme-nulls:
+
+Empty values read by active schemes
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`  Rule ID: ``active_scheme_nulls``
+
+Check for explicit nulls that an active scheme reads.
+
+A null on a defaulted land-cover parameter, or on a day of an
+anthropogenic emissions or irrigation profile, is dropped from the engine
+input instead of keeping the default, so the run is refused (gh#2087,
+gh#2309). The kernels are shared with ``SUEWSConfig.validate_for_engine``.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.water_use <modelphysics.water_use>`, ``sites[*].properties.land_cover.*.sfr`` (see :input:option:`land_cover <siteproperties.land_cover>`), ``sites[*].properties.land_cover.*.soil_store_capacity`` (see :input:option:`land_cover <siteproperties.land_cover>`), ``sites[*].properties.land_cover.*.min_res_bioco2`` (see :input:option:`land_cover <siteproperties.land_cover>`), ``sites[*].properties.land_cover.*.alpha_enh_bioco2`` (see :input:option:`land_cover <siteproperties.land_cover>`), ``sites[*].properties.land_cover.*.beta_enh_bioco2`` (see :input:option:`land_cover <siteproperties.land_cover>`), ``sites[*].properties.land_cover.*.ohm_threshold_summer_winter`` (see :input:option:`land_cover <siteproperties.land_cover>`), ``sites[*].properties.land_cover.*.ohm_threshold_wet_dry`` (see :input:option:`land_cover <siteproperties.land_cover>`), :input:option:`sites[*].properties.anthropogenic_emissions.heat.baset_cooling <anthropogenicheat.baset_cooling>`, :input:option:`sites[*].properties.anthropogenic_emissions.heat.baset_heating <anthropogenicheat.baset_heating>`, :input:option:`sites[*].properties.anthropogenic_emissions.heat.qf0_beu <anthropogenicheat.qf0_beu>`, :input:option:`sites[*].properties.anthropogenic_emissions.heat.popdensdaytime <anthropogenicheat.popdensdaytime>`, :input:option:`sites[*].properties.anthropogenic_emissions.heat.qf_a <anthropogenicheat.qf_a>`, :input:option:`sites[*].properties.anthropogenic_emissions.heat.qf_b <anthropogenicheat.qf_b>`, :input:option:`sites[*].properties.anthropogenic_emissions.heat.qf_c <anthropogenicheat.qf_c>`, :input:option:`sites[*].properties.anthropogenic_emissions.heat.ah_min <anthropogenicheat.ah_min>`, :input:option:`sites[*].properties.anthropogenic_emissions.heat.ah_slope_heating <anthropogenicheat.ah_slope_heating>`, :input:option:`sites[*].properties.anthropogenic_emissions.heat.ah_slope_cooling <anthropogenicheat.ah_slope_cooling>`, :input:option:`sites[*].properties.anthropogenic_emissions.co2.emission_factor_co2_vehicle <co2params.emission_factor_co2_vehicle>`, :input:option:`sites[*].properties.anthropogenic_emissions.co2.traffic_rate <co2params.traffic_rate>`, :input:option:`sites[*].properties.irrigation.daywat <irrigationparams.daywat>`, :input:option:`sites[*].properties.irrigation.daywatper <irrigationparams.daywatper>`
+
+.. _validation-rule-irrigation:
+
+Irrigation season window
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``irrigation``
+
+*Applies when:* active modelled irrigation (water_use == 0 and any daywat == 1).
+
+Validate the irrigation window for sites with modelled irrigation.
+
+Applies only where irrigation is modelled (``water_use`` is 0 and
+irrigation is enabled on at least one day of the week through
+``daywat``). The start and end days of the irrigation season,
+``ie_start`` and ``ie_end``, are either both null (no irrigation
+window) or both integer days of the year: 1 to 365 in a non-leap
+model year, otherwise 1 to 366. Setting only one of them is an error.
+Outside the tropics, an advisory is added when a window falls outside
+the local warm season.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`irrigation.season_unusual`, :term:`irrigation.window_incomplete`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].name <site.name>`
+
+.. _validation-rule-irrigation-engine-inputs-present:
+
+Usable irrigation inputs
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``irrigation_engine_inputs_present``
+
+*Applies when:* always; each input only where water use reads it.
+
+Refuse irrigation inputs the engine reads that are null or unusable.
+
+Under modelled irrigation (``water_use`` modelled and a ``daywat`` flag
+of 1) ``h_maintain`` is needed and ``faut`` must be a finite number in
+[0, 1]; under modelled irrigation or observed water use
+``internalwateruse_h`` is needed; whenever water use is modelled no
+land-cover ``irrigation_fraction`` may be set to null. Wherever it is not
+read, ``faut`` must still not be NaN or infinite.
+
+An omitted field takes its model default (``h_maintain`` and
+``internalwateruse_h`` have none); an inactive placeholder such as
+``"TBD"`` is not reported.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`
+
+.. _validation-rule-irrigation-weekday-flags:
+
+Water use weekdays
+~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``irrigation_weekday_flags``
+
+*Applies when:* modelled water use (water_use == 0).
+
+Check every supplied weekday flag when water use is modelled.
+
+The engine reads each flag as an on/off switch. Each must be 0 or 1,
+even when no other weekday enables irrigation.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.not_allowed`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`sites[*].properties.irrigation.daywat <irrigationparams.daywat>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].name <site.name>`
+
+``properties.vertical_layers``
+------------------------------
+
+.. _validation-rule-vertical-layer-dimensions:
+
+Vertical layer dimensions
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``vertical_layer_dimensions``
+
+*Applies when:* vertical_layers active (EHC or SPARTACUS).
+
+Applies when vertical layers are in use (EHC storage heat or SPARTACUS
+radiation). Each site's ``vertical_layers.nlayer`` must be an integer from 1 to
+15; ``building_frac`` and ``building_scale`` must have ``nlayer`` entries and
+``height`` ``nlayer`` + 1. With SPARTACUS, ``veg_frac``, ``veg_scale``,
+``veg_ext``, ``roofs``, ``walls`` and the initial-state ``roofs`` and ``walls``
+are checked too. Every length mismatch is a blocking error; arrays that are too
+short are padded with nulls for the user to fill in.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_allowed`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_order`, :term:`value.wrong_type`, :term:`vertical_layers.dimension_mismatch`, :term:`vertical_layers.too_many`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>`, :input:option:`sites[*].initial_states <site.initial_states>`
+
+``initial_states``
+------------------
+
+.. list-table:: initial_states (6 rules)
+   :header-rows: 1
+   :widths: 28 58 14
+   :class: rulebook-table
+
+   * - Rule
+     - What it checks
+     - Level
+   * - :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
+     - Check the albedo range of evergreen trees, deciduous trees and grass.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`
+     - Check initial snow albedo, fractions, stores and density.
+     - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
+   * - :ref:`Initial soil water store <validation-rule-soilstore-initialisation>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
+     - For each active non-water surface with a soil-store capacity of at least 10 mm, inspects the initial ``soilstore``.
+     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
+   * - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
+     - Using the CRU monthly mean air temperature for the site's ``lat`` and ``lng`` in the month of the start date, proposes initial surface ``temperature`` (all layers), ``tsfc`` and ``tin``, including those of the initial-state ``roofs`` and ``walls``.
+     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
+   * - :ref:`Initial vegetation albedo set <validation-rule-veg-albedo>`
+     - Report vegetated surfaces whose initial albedo is unset.
+     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
+   * - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
+     - Works out the season at the start date from the site latitude.
+     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
+
+.. _validation-rule-vegetation-albedo-range:
+
+Vegetation albedo limits
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``vegetation_albedo_range``
+
+Check the albedo range of evergreen trees, deciduous trees and grass.
+
+``alb_min`` and ``alb_max`` must lie in [0, 1] with ``alb_min <=
+alb_max``, and a supplied initial albedo ``alb_id`` must lie between
+them. With ``strict_initial_state_bounds: false`` (legacy table sets),
+an ``alb_id`` outside the range is a warning instead of an error.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`initial_state.albedo_relaxed_bound`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_order`, :term:`value.wrong_type`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].initial_states <site.initial_states>`, :input:option:`strict_initial_state_bounds <suewsconfig.strict_initial_state_bounds>`
+
+.. _validation-rule-snow-initial-states-range:
+
+Initial snow state limits
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`  Rule ID: ``snow_initial_states_range``
+
+*Applies when:* snow_use is enabled.
+
+Check initial snow albedo, fractions, stores and density.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].initial_states <site.initial_states>`
+
+.. _validation-rule-soilstore-initialisation:
+
+Initial soil water store
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`  Rule ID: ``soilstore_initialisation``
+
+*Applies when:* active non-water surfaces with a null or over-capacity soilstore.
+
+For each active non-water surface with a soil-store capacity of at least 10 mm,
+inspects the initial ``soilstore``. A null value gets a proposed value of half
+the capacity (at least 10 mm); a value above capacity is reduced to the
+capacity. An omitted value is reduced to the capacity only when the 150 mm
+default would exceed it. A supplied value from zero to the capacity is kept,
+including one below 10 mm, which the ``land_cover`` rule reports as a dry
+start.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.omitted`, :term:`validator.fix_oscillation`, :term:`value.out_of_range`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].initial_states <site.initial_states>`
+
+   :bdg-secondary-line:`May update; YAML paths this rule can change when a fix is applied.` :input:option:`sites[*].initial_states <site.initial_states>`
+
+.. _validation-rule-initial-state-temperatures:
+
+Initial temperatures from climate
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`  Rule ID: ``initial_state_temperatures``
+
+*Applies when:* start_date and site coordinates available.
+
+Using the CRU monthly mean air temperature for the site's ``lat`` and ``lng``
+in the month of the start date, proposes initial surface ``temperature`` (all
+layers), ``tsfc`` and ``tin``, including those of the initial-state ``roofs``
+and ``walls``. With STEBBS enabled, also proposes the initial indoor and
+outdoor air temperatures and the monthly and annual air-temperature metrics.
+Only fields that are present and differ from the target are changed.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`initial_state.seasonal_value`, :term:`validator.fix_oscillation`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.lng <siteproperties.lng>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`, :input:option:`sites[*].initial_states <site.initial_states>`
+
+   :bdg-secondary-line:`May update; YAML paths this rule can change when a fix is applied.` :input:option:`sites[*].initial_states <site.initial_states>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`
+
+.. _validation-rule-veg-albedo:
+
+Initial vegetation albedo set
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``veg_albedo``
+
+*Applies when:* active vegetated surfaces (sfr > 0).
+
+Report vegetated surfaces whose initial albedo is unset.
+
+For each active evergreen-tree, deciduous-tree or grass surface
+(``sfr > 0``) whose initial-state ``alb_id`` is null, an informational
+notice states that the albedo will be derived from the leaf area index
+state when the configuration is loaded.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`initial_state.computed_at_run`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].initial_states <site.initial_states>`
+
+.. _validation-rule-seasonal-lai-albedo:
+
+Seasonal initial LAI and albedo
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`  Rule ID: ``seasonal_lai_albedo``
+
+*Applies when:* start_date and site latitude available.
+
+Works out the season at the start date from the site latitude. For active
+deciduous trees, proposes an initial leaf area index ``lai_id`` (``lai_min`` in
+winter, ``lai_max`` in summer, their mean in spring and autumn). For active
+grass and tree surfaces, proposes an initial albedo ``alb_id`` from ``alb_min``
+and ``alb_max``: the summer value (``alb_min`` for grass, ``alb_max`` for
+trees) in summer and in the tropics, the opposite in winter, and their midpoint
+in spring and autumn, where only an ``alb_id`` that is already set is changed.
+In summer and in the tropics, proposes removing the initial snow albedo
+``snowalb``.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`initial_state.seasonal_value`, :term:`validator.fix_oscillation`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].initial_states <site.initial_states>`
+
+   :bdg-secondary-line:`May update; YAML paths this rule can change when a fix is applied.` :input:option:`sites[*].initial_states <site.initial_states>`

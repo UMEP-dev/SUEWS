@@ -31,7 +31,7 @@ Developer and maintainer reference material (schema versioning internals, releas
   - `timestamp-convention.rst`: Timestamp alignment conventions
   - `surface-data-preparation.rst`: Preparing site and surface inputs
   - `transition_guide.rst`: Legacy table-to-YAML migration and schema migrations
-  - `yaml/`: YAML guide (`index.rst`, `layer-conventions.rst`, `rulebook.rst`, `temporal-profiles.rst`, `validation.rst`) plus generated `config-reference/`
+  - `yaml/`: YAML guide (`index.rst`, `layer-conventions.rst`, `temporal-profiles.rst`, `validation.rst`), tracked generated rulebook (`rulebook.rst` and `rulebook/`), plus untracked generated `config-reference/`
 - **`outputs/`**: Output format documentation (`index.rst`, `parquet_format.rst`, `text_format.rst`) plus generated `variables/` reference
 - **`data-structures/df_forcing.rst`**: Generated forcing DataFrame column specification (linked from `inputs/forcing-data.rst`)
 - **`api.rst`** and **`api/`**: Python and CLI reference (`simulation.rst`, `io-data-structures.rst`, `utility-functions.rst`, `command-line.rst`)

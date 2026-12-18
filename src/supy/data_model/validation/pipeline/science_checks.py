@@ -110,7 +110,12 @@ from ..catalogue.rules_core import (
     rule_crash_result,
     start_failure_message,
 )
-from .report_schema import PhaseReport, is_invalid_field_finding, public_yaml_path
+from .report_schema import (
+    _UNSET,
+    PhaseReport,
+    is_invalid_field_finding,
+    public_yaml_path,
+)
 from .report_writer import REPORT_WRITER
 from ..rules.typed_view import TypedConfigView
 
@@ -272,11 +277,209 @@ class ScientificAdjustment:
     destructive: bool = False
     rule_id: Optional[str] = None
     fix_kind: str = "unique"
+    unit: str | None = None
+    suggest_reason: str | None = None
+    has_current_value: bool | None = None
 
     @property
     def requires_consent(self) -> bool:
         """Whether applying this adjustment requires explicit user consent."""
         return self.physics or self.destructive or self.fix_kind == "multiple"
+
+
+_BULK_CHANGE_LEAF_THRESHOLD = 25
+
+
+def _json_safe_value(value: Any) -> Any:
+    """Convert raw patch payloads (including tuples and NumPy scalars) to JSON-safe Python values."""
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if hasattr(value, "item") and not isinstance(value, (dict, list, tuple, Mapping)):
+        try:
+            scalar = value.item()
+            if scalar is None or isinstance(scalar, (bool, int, float, str)):
+                return scalar
+        except Exception:
+            pass
+    if isinstance(value, (list, tuple)):
+        return [_json_safe_value(v) for v in value]
+    if isinstance(value, Mapping):
+        return {str(k): _json_safe_value(v) for k, v in value.items()}
+    return str(value)
+
+
+def _join_relative_path(base: str, rel: str) -> str:
+    if not rel:
+        return base
+    if rel.startswith("["):
+        return f"{base}{rel}"
+    return f"{base}.{rel}"
+
+
+def _common_dotted_prefix(paths: Sequence[str]) -> str:
+    split = [str(p).split(".") for p in paths]
+    common: list[str] = []
+    for parts in zip(*split):
+        if any(part != parts[0] for part in parts):
+            break
+        common.append(parts[0])
+    return ".".join(common)
+
+
+def _collapse_expanded_null_sets(
+    patches: Sequence[ConfigPatch],
+    *,
+    unit: str | None,
+    base_path: str | None,
+) -> tuple[dict[str, Any], ...] | None:
+    """Collapse > 25 homogeneous all-None ``set`` patches into one ``nullify_tree`` entry."""
+    if len(patches) <= _BULK_CHANGE_LEAF_THRESHOLD or not all(
+        p.action == "set" and p.new_value is None for p in patches
+    ):
+        return None
+    prefix = _common_dotted_prefix([p.path for p in patches]) or (base_path or "")
+    if not prefix:
+        return None
+    rel_paths = [
+        p.path[len(prefix) + 1 :]
+        if p.path.startswith(prefix + ".")
+        else (
+            p.path[len(prefix) :].lstrip(".")
+            if p.path.startswith(prefix)
+            else p.path
+        )
+        for p in patches
+    ]
+    entry: dict[str, Any] = {
+        "path": prefix,
+        "action": "nullify_tree",
+        "proposed_value": None,
+        "affected_count": len(rel_paths),
+        "affected_paths": rel_paths,
+    }
+    if unit is not None:
+        entry["unit"] = unit
+    return (entry,)
+
+
+def _patch_to_change_entries(
+    patch: ConfigPatch, *, unit: str | None
+) -> list[dict[str, Any]]:
+    """Convert one ``ConfigPatch`` into one or more structured change entries."""
+    if patch.action == "nullify_tree":
+        leaf_map = patch.old_value if isinstance(patch.old_value, Mapping) else None
+        if leaf_map is not None and 0 < len(leaf_map) <= _BULK_CHANGE_LEAF_THRESHOLD:
+            expanded: list[dict[str, Any]] = []
+            for rel_path, orig_val in leaf_map.items():
+                leaf_entry: dict[str, Any] = {
+                    "path": _join_relative_path(patch.path, str(rel_path)),
+                    "action": "set",
+                    "current_value": _json_safe_value(orig_val),
+                    "proposed_value": None,
+                }
+                if unit is not None:
+                    leaf_entry["unit"] = unit
+                expanded.append(leaf_entry)
+            return expanded
+        affected_paths = [str(k) for k in leaf_map] if leaf_map else []
+        bulk_entry: dict[str, Any] = {
+            "path": patch.path,
+            "action": "nullify_tree",
+            "proposed_value": None,
+            "affected_count": len(affected_paths),
+            "affected_paths": affected_paths,
+        }
+        if unit is not None:
+            bulk_entry["unit"] = unit
+        return [bulk_entry]
+
+    item: dict[str, Any] = {
+        "path": patch.path,
+        "action": patch.action,
+        "current_value": _json_safe_value(patch.old_value),
+        "proposed_value": (
+            None
+            if patch.action == "delete"
+            else _json_safe_value(patch.new_value)
+        ),
+    }
+    if unit is not None:
+        item["unit"] = unit
+    return [item]
+
+
+def _build_issue_changes(
+    patches: Sequence[ConfigPatch],
+    *,
+    unit: str | None = None,
+    base_path: str | None = None,
+) -> tuple[dict[str, Any], ...]:
+    """Build structured JSON-ready ``changes`` entries from bound ``ConfigPatch`` items."""
+    if not patches:
+        return ()
+    collapsed = _collapse_expanded_null_sets(patches, unit=unit, base_path=base_path)
+    if collapsed is not None:
+        return collapsed
+    entries: list[dict[str, Any]] = []
+    for patch in patches:
+        entries.extend(_patch_to_change_entries(patch, unit=unit))
+    return tuple(entries)
+
+
+def _resolve_issue_current_value(
+    old_value: Any,
+    has_current_value: bool | None,
+    changes: Sequence[dict[str, Any]],
+) -> Any:
+    """Return the raw ``current_value`` for single-field findings, or ``_UNSET``."""
+    if has_current_value is True:
+        return _json_safe_value(old_value)
+    if has_current_value is False:
+        return _UNSET
+    if len(changes) == 1 and changes[0].get("action") != "nullify_tree":
+        return changes[0].get("current_value")
+    if not changes and old_value is not None:
+        return _json_safe_value(old_value)
+    return _UNSET
+
+
+def _format_value_token(value: Any, unit: str | None = None) -> str:
+    """Format a raw value token with an ASCII unit for concise messages."""
+    if value is None:
+        return "null"
+    if isinstance(value, (list, tuple)):
+        if value and all(not isinstance(v, bool) and v == value[0] for v in value):
+            inner = f"{value[0]} ({len(value)} layers)"
+        else:
+            inner = "[" + ", ".join(str(v) for v in value) + "]"
+        return f"{inner} {unit}" if unit else inner
+    if unit == "DOY":
+        return f"DOY {value}"
+    return f"{value} {unit}" if unit else str(value)
+
+
+def _uniform_multi_field_current(
+    changes: Sequence[dict[str, Any]],
+) -> tuple[bool, Any]:
+    """Return ``(True, scalar)`` when every change shares the same uniform current scalar."""
+    if not changes:
+        return False, None
+    scalars: list[Any] = []
+    for entry in changes:
+        if entry.get("action") == "nullify_tree":
+            return False, None
+        cur = entry.get("current_value")
+        if isinstance(cur, list):
+            if not cur or any(isinstance(v, bool) or v != cur[0] for v in cur):
+                return False, None
+            scalars.append(cur[0])
+        else:
+            if isinstance(cur, bool) or cur is None:
+                return False, None
+            scalars.append(cur)
+    if all(v == scalars[0] for v in scalars):
+        return True, scalars[0]
+    return False, None
 
 
 @dataclass
@@ -305,6 +508,9 @@ class ScienceSuggestion:
     rule_id: Optional[str] = None
     fix_kind: str = "unique"
     verdict: Optional[str] = None
+    unit: str | None = None
+    apply_reason: str | None = None
+    has_current_value: bool | None = None
 
     def __post_init__(self):
         self.severity = self.severity.upper()
@@ -327,40 +533,64 @@ class ScienceSuggestion:
         return self.physics or self.destructive or self.fix_kind == "multiple"
 
     def to_dict(self) -> dict:
-        return {
+        yaml_path = self.path or self.parameter
+        changes = _build_issue_changes(
+            self.patches, unit=self.unit, base_path=yaml_path
+        )
+        current_value = _resolve_issue_current_value(
+            self.old_value, self.has_current_value, changes
+        )
+        out: dict[str, Any] = {
             "code": self.code,
             "severity": self.severity,
             "path": self.path,
             "site_gridid": self.site_gridid,
             "message": self.message,
-            "suggested_value": self.suggested_value,
+            "suggested_value": _json_safe_value(self.suggested_value),
             "source": self.source,
             "verdict": self.verdict,
             "physics": self.physics,
             "destructive": self.destructive,
             "rule_id": self.rule_id,
+            "action_kind": "tool_apply",
         }
+        if current_value is not _UNSET:
+            out["current_value"] = current_value
+        if self.unit is not None:
+            out["unit"] = self.unit
+        if changes:
+            out["changes"] = [deepcopy(c) for c in changes]
+        return out
 
     def to_issue(self):
         """Adapt to the canonical ``Issue`` schema."""
         from .report_schema import Issue
 
-        msg = self.message
-        if self.source and self.source not in msg:
-            msg = f"{msg} Source: {self.source}" if msg else self.source
+        yaml_path = self.path or self.parameter
+        changes = _build_issue_changes(
+            self.patches, unit=self.unit, base_path=yaml_path
+        )
+        current_value = _resolve_issue_current_value(
+            self.old_value, self.has_current_value, changes
+        )
         return Issue(
             phase="B",
             severity=self.severity,
             code=self.code,
-            message=msg,
-            yaml_path=self.path or self.parameter,
+            message=self.message,
+            yaml_path=yaml_path,
             site_gridid=self.site_gridid,
             site_index=self.site_index,
             category="SCIENCE_SUGGESTION",
-            suggested_value=self.suggested_value,
+            suggested_value=_json_safe_value(self.suggested_value),
             applied_fix=False,
             verdict=self.verdict,
             rule_id=self.rule_id or "science_suggestion",
+            current_value=current_value,
+            unit=self.unit,
+            source=self.source or None,
+            changes=changes,
+            action_kind="tool_apply",
         )
 
 
@@ -390,15 +620,47 @@ def _adjustment_to_issue(adj: "ScientificAdjustment"):
     from .report_schema import Issue, SEVERITY_APPLIED_FIX
 
     parameter = adj.parameter
-    change_summary = f"{adj.old_value} -> {adj.new_value}"
-    if adj.reason:
+    yaml_path = _adjustment_path(parameter, adj.site_index, adj.patches)
+    changes = _build_issue_changes(
+        adj.patches, unit=adj.unit, base_path=yaml_path
+    )
+    current_value = _resolve_issue_current_value(
+        adj.old_value, adj.has_current_value, changes
+    )
+    is_delete = len(changes) == 1 and changes[0].get("action") == "delete"
+    if adj.has_current_value is False and adj.new_value is None:
         message = (
-            adj.reason
-            if change_summary in adj.reason
-            else f"{change_summary} ({adj.reason})"
+            adj.reason.rstrip(".") + "." if adj.reason else f"Set {parameter} to null."
+        )
+    elif adj.has_current_value is False:
+        field_names = ", ".join(c["path"].split(".")[-1] for c in changes) or parameter
+        new_tok = _format_value_token(adj.new_value, adj.unit)
+        change_summary = f"{field_names} -> {new_tok}"
+        message = (
+            f"{change_summary} ({adj.reason})"
+            if adj.reason
+            else f"Adjusted {parameter}: {change_summary}"
+        )
+    elif is_delete:
+        old_tok = _format_value_token(adj.old_value, adj.unit)
+        change_summary = f"{old_tok} -> omitted (model default applies)"
+        message = (
+            f"{change_summary} ({adj.reason})"
+            if adj.reason
+            else f"Adjusted {parameter}: {change_summary}"
         )
     else:
-        message = f"Adjusted {parameter}: {change_summary}"
+        old_tok = _format_value_token(adj.old_value, adj.unit)
+        new_tok = _format_value_token(adj.new_value, adj.unit)
+        change_summary = f"{old_tok} -> {new_tok}"
+        if adj.reason:
+            message = (
+                adj.reason
+                if change_summary in adj.reason
+                else f"{change_summary} ({adj.reason})"
+            )
+        else:
+            message = f"Adjusted {parameter}: {change_summary}"
     rule_verdict = compute_rule_verdict(
         status="completed",
         has_issue=True,
@@ -406,19 +668,25 @@ def _adjustment_to_issue(adj: "ScientificAdjustment"):
         physics=adj.physics,
         destructive=adj.destructive,
     )
+    source = _science_source(parameter, adj.reason, rule_id=adj.rule_id)
     return Issue(
         phase="B",
         severity=SEVERITY_APPLIED_FIX,
         code=adj.code,
         message=message,
-        yaml_path=_adjustment_path(parameter, adj.site_index, adj.patches),
+        yaml_path=yaml_path,
         site_gridid=adj.site_gridid,
         site_index=adj.site_index,
         category="APPLIED_FIX",
-        suggested_value=adj.new_value,
+        suggested_value=_json_safe_value(adj.new_value),
         applied_fix=True,
         verdict=rule_verdict,
         rule_id=adj.rule_id or "scientific_adjustment",
+        current_value=current_value,
+        unit=adj.unit,
+        source=source,
+        changes=changes,
+        action_kind="tool_apply",
     )
 
 
@@ -432,93 +700,192 @@ def _normalise_science_fixes(science_fixes: str) -> str:
     return science_fixes
 
 
-def _science_source(parameter: str, reason: str) -> str:
+_SOURCE_SOILSTORE = (
+    "Soil-store initialisation heuristic derived from configured "
+    "soil_store_capacity; review against observed antecedent soil "
+    "moisture and spin-up state."
+)
+_SOURCE_CRU_SURFACE = (
+    "CRU TS4.06 (1991-2020 normals) climatology-derived initialisation "
+    "heuristic; may be inappropriate for observed initial states, "
+    "spin-up workflows, historical weather cases, or specialist case "
+    "studies."
+)
+_SOURCE_CRU_STEBBS = (
+    "CRU TS4.06 (1991-2020 normals) climatology-derived STEBBS "
+    "initialisation heuristic; review against observed building "
+    "states, spin-up workflows, and case-specific assumptions."
+)
+_SOURCE_DLS_TZ = (
+    "Timezone and daylight-saving calculation from site coordinates; review for "
+    "historical timezone settings, policy changes, and local case-study choices."
+)
+_SOURCE_LAI = (
+    "Seasonal deciduous LAI initialisation based on start date and configured "
+    "LAI bounds; review for observed phenology or specialist vegetation studies."
+)
+_SOURCE_ALB = (
+    "Seasonal vegetation albedo initialisation based on configured albedo bounds; "
+    "review against observed surface state and site-specific calibration."
+)
+_SOURCE_SNOWALB = (
+    "Seasonal snow-albedo initialisation heuristic; review for observed snow cover, "
+    "cold-season spin-up, and unusual local conditions."
+)
+_SOURCE_WWR = (
+    "Model-option dependency for STEBBS and window-to-wall-ratio parameters; "
+    "review before removing case-specific building physics inputs."
+)
+_SOURCE_STEBBS = (
+    "Model-option dependency for STEBBS parameters; review before removing "
+    "case-specific building physics inputs."
+)
+_SOURCE_CO2 = (
+    "Model-option dependency for emissions and CO2/STEBBS coupling; review "
+    "before removing inputs needed by a specialist emissions workflow."
+)
+_SOURCE_ARCHETYPE = (
+    "Model-option dependency for building archetype, setpoint, and RC settings; "
+    "review before replacing calibrated building parameters."
+)
+_SOURCE_DEFAULT = (
+    "SUEWS option-dependent initialisation suggestion; review against the modelling "
+    "purpose before applying."
+)
+
+
+def _seasonal_source(parameter_lower: str) -> str:
+    if parameter_lower.endswith(".lai_id"):
+        return _SOURCE_LAI
+    if parameter_lower.endswith(".alb_id"):
+        return _SOURCE_ALB
+    return _SOURCE_SNOWALB
+
+
+def _science_source(
+    parameter: str, reason: str, rule_id: str | None = None
+) -> str:
     parameter_lower = parameter.lower()
     reason_lower = reason.lower()
+    rid = (rule_id or "").strip()
 
+    if rid == "soilstore_initialisation" or parameter_lower.endswith((
+        ".soilstore",
+        ".soilstore_id",
+    )):
+        return _SOURCE_SOILSTORE
     if (
-        parameter_lower.startswith("initial_states")
+        rid == "initial_state_temperatures"
+        or parameter_lower.startswith("initial_states")
         or "air_temperature" in parameter_lower
+        or (parameter_lower.startswith("stebbs.") and "temperature" in parameter_lower)
     ):
         return (
-            "CRU TS climatology-derived initialisation heuristic; may be inappropriate "
-            "for observed initial states, spin-up workflows, historical weather cases, "
-            "or specialist case studies."
+            _SOURCE_CRU_STEBBS
+            if parameter_lower.startswith("stebbs.")
+            else _SOURCE_CRU_SURFACE
         )
-    if parameter_lower.startswith("stebbs.") and "temperature" in parameter_lower:
-        return (
-            "CRU TS climatology-derived STEBBS initialisation heuristic; review against "
-            "observed building states, spin-up workflows, and case-specific assumptions."
-        )
-    if parameter_lower in {
+    if rid == "dls_timezone_fix" or parameter_lower in {
         "timezone",
         "anthropogenic_emissions.startdls",
         "anthropogenic_emissions.enddls",
     }:
-        return (
-            "Timezone and daylight-saving calculation from site coordinates; review for "
-            "historical timezone settings, policy changes, and local case-study choices."
-        )
-    if parameter_lower.endswith(".lai_id"):
-        return (
-            "Seasonal deciduous LAI initialisation based on start date and configured "
-            "LAI bounds; review for observed phenology or specialist vegetation studies."
-        )
-    if parameter_lower.endswith(".alb_id"):
-        return (
-            "Seasonal vegetation albedo initialisation based on configured albedo bounds; "
-            "review against observed surface state and site-specific calibration."
-        )
-    if parameter_lower == "snowalb":
-        return (
-            "Seasonal snow-albedo initialisation heuristic; review for observed snow cover, "
-            "cold-season spin-up, and unusual local conditions."
-        )
-    if parameter_lower.endswith(".sfr"):
+        return _SOURCE_DLS_TZ
+    if (
+        rid == "seasonal_lai_albedo"
+        or parameter_lower.endswith((".lai_id", ".alb_id"))
+        or parameter_lower == "snowalb"
+    ):
+        return _seasonal_source(parameter_lower)
+    if rid == "land_cover_fraction_fix" or parameter_lower.endswith(".sfr"):
         return (
             f"Land-cover fractions must sum to 1.0 for SUEWS runtime consistency; "
             f"this suggestion only covers rounding drift within {SFR_FRACTION_TOL:g}."
         )
-    if "stebbs" in parameter_lower or "wwr" in reason_lower:
+    if rid == "wwr_wall_window_cleanup" or "wwr" in reason_lower:
+        return _SOURCE_WWR
+    if rid == "disabled_scheme_nullification":
         return (
-            "Model-option dependency for STEBBS and window-to-wall-ratio parameters; "
-            "review before removing case-specific building physics inputs."
+            _SOURCE_CO2
+            if ("co2" in parameter_lower or "biogenic" in parameter_lower)
+            else _SOURCE_STEBBS
         )
+    if rid in {"rcmethod_capacity_fix", "setpoint_cleanup"}:
+        return _SOURCE_ARCHETYPE
+    if "stebbs" in parameter_lower:
+        return _SOURCE_WWR
     if "co2" in parameter_lower or "biogenic" in parameter_lower:
-        return (
-            "Model-option dependency for emissions and CO2/STEBBS coupling; review "
-            "before removing inputs needed by a specialist emissions workflow."
-        )
+        return _SOURCE_CO2
     if parameter_lower.startswith("building_archetype"):
-        return (
-            "Model-option dependency for building archetype, setpoint, and RC settings; "
-            "review before replacing calibrated building parameters."
-        )
-    return (
-        "SUEWS option-dependent initialisation suggestion; review against the modelling "
-        "purpose before applying."
-    )
+        return _SOURCE_ARCHETYPE
+    return _SOURCE_DEFAULT
 
 
 def _adjustment_to_suggestion(adjustment: ScientificAdjustment) -> ScienceSuggestion:
-    source = _science_source(adjustment.parameter, adjustment.reason)
+    source = _science_source(
+        adjustment.parameter, adjustment.reason, rule_id=adjustment.rule_id
+    )
+    yaml_path = _adjustment_path(
+        adjustment.parameter, adjustment.site_index, adjustment.patches
+    )
+    changes = _build_issue_changes(
+        adjustment.patches, unit=adjustment.unit, base_path=yaml_path
+    )
+    reason_text = (adjustment.suggest_reason or adjustment.reason).rstrip(".")
+    is_delete = len(changes) == 1 and changes[0].get("action") == "delete"
+    if adjustment.has_current_value is False and adjustment.new_value is None:
+        message = (
+            f"{reason_text}."
+            if reason_text
+            else f"Would set {adjustment.parameter} to null."
+        )
+    elif adjustment.has_current_value is False:
+        field_names = (
+            ", ".join(c["path"].split(".")[-1] for c in changes) or adjustment.parameter
+        )
+        is_uniform, uniform_val = _uniform_multi_field_current(changes)
+        proposed_tok = _format_value_token(adjustment.new_value, adjustment.unit)
+        if is_uniform:
+            cur_tok = _format_value_token(uniform_val, adjustment.unit)
+            message = (
+                f"{reason_text}. Fields: {field_names} (current: {cur_tok}); "
+                f"suggested value: {proposed_tok}."
+            )
+        else:
+            message = (
+                f"{reason_text}. Fields: {field_names}; "
+                f"suggested value: {proposed_tok}."
+            )
+    elif is_delete:
+        cur_tok = _format_value_token(adjustment.old_value, adjustment.unit)
+        message = (
+            f"{reason_text}. Current value: {cur_tok}; "
+            "suggested action: omit (model default applies)."
+        )
+    else:
+        cur_tok = _format_value_token(adjustment.old_value, adjustment.unit)
+        new_tok = _format_value_token(adjustment.new_value, adjustment.unit)
+        message = (
+            f"{reason_text}. Current value: {cur_tok}; suggested value: {new_tok}."
+        )
     return ScienceSuggestion(
         parameter=adjustment.parameter,
         code=adjustment.code,
-        path=_adjustment_path(
-            adjustment.parameter, adjustment.site_index, adjustment.patches
-        ),
+        path=yaml_path,
         site_index=adjustment.site_index,
         site_gridid=adjustment.site_gridid,
         old_value=adjustment.old_value,
         suggested_value=adjustment.new_value,
-        message=f"{adjustment.reason}. Current value: {adjustment.old_value}; suggested value: {adjustment.new_value}.",
+        message=message,
         source=source,
         patches=adjustment.patches,
         physics=adjustment.physics,
         destructive=adjustment.destructive,
         rule_id=adjustment.rule_id,
         fix_kind=adjustment.fix_kind,
+        unit=adjustment.unit,
+        apply_reason=adjustment.reason,
+        has_current_value=adjustment.has_current_value,
     )
 
 
@@ -1004,6 +1371,9 @@ def _to_scientific_adjustments(
             destructive=item.destructive,
             rule_id=item.rule_id,
             fix_kind=item.fix_kind,
+            unit=item.unit,
+            suggest_reason=item.suggest_reason,
+            has_current_value=item.has_current_value,
         )
         for item in planned
     ]
@@ -1988,12 +2358,14 @@ def apply_science_suggestions(
             site_gridid=item.site_gridid,
             old_value=item.old_value,
             new_value=item.suggested_value,
-            reason=item.message,
+            reason=item.apply_reason or item.message,
             patches=item.patches,
             physics=item.physics,
             destructive=item.destructive,
             rule_id=item.rule_id,
             fix_kind=item.fix_kind,
+            unit=item.unit,
+            has_current_value=item.has_current_value,
         )
         for item in suggestions
     ]
@@ -2162,11 +2534,29 @@ def create_science_report(
                 if suggestion.site_gridid is not None
                 else ""
             )
-            report_lines.append(
-                f"-- {suggestion.parameter}{site_ref}: {suggestion.old_value} -> "
-                f"{suggestion.suggested_value} ({suggestion.message} Source: "
-                f"{suggestion.source})"
-            )
+            if suggestion.has_current_value is False:
+                report_lines.append(
+                    f"-- {suggestion.parameter}{site_ref}: {suggestion.message} "
+                    f"Source: {suggestion.source}"
+                )
+            else:
+                old_tok = _format_value_token(suggestion.old_value, suggestion.unit)
+                is_delete = (
+                    len(suggestion.patches) == 1
+                    and suggestion.patches[0].action == "delete"
+                )
+                new_tok = (
+                    "omitted (model default applies)"
+                    if is_delete
+                    else _format_value_token(
+                        suggestion.suggested_value, suggestion.unit
+                    )
+                )
+                report_lines.append(
+                    f"-- {suggestion.parameter}{site_ref}: {old_tok} -> "
+                    f"{new_tok} ({suggestion.message} Source: "
+                    f"{suggestion.source})"
+                )
         report_lines.append("")
 
     applied_lines = []
@@ -2174,24 +2564,26 @@ def create_science_report(
         total_params_changed = 0
         for adjustment in adjustments:
             if adjustment.patches:
-                # For nullify_tree patches, count the nullified leaf parameters
-                # recorded in the reason string; otherwise count individual patches.
-                if any(p.action == "nullify_tree" for p in adjustment.patches):
-                    match = re.search(
-                        r"nullified (\d+)(?: related)? parameters", adjustment.reason
-                    )
-                    total_params_changed += (
-                        int(match.group(1)) if match else len(adjustment.patches)
-                    )
-                else:
-                    total_params_changed += len(adjustment.patches)
+                for patch in adjustment.patches:
+                    if patch.action == "nullify_tree":
+                        if isinstance(patch.old_value, Mapping) and patch.old_value:
+                            total_params_changed += len(patch.old_value)
+                        else:
+                            match = re.search(
+                                r"(?:nullified|set) (\d+)(?: related)? parameters",
+                                adjustment.reason,
+                            )
+                            total_params_changed += int(match.group(1)) if match else 1
+                    else:
+                        total_params_changed += 1
             else:
                 old_value_text = str(adjustment.old_value)
                 if "temperature, tsfc, tin" in old_value_text:
                     total_params_changed += 3
-                elif "nullified" in adjustment.reason:
+                elif "nullified" in adjustment.reason or "to null" in adjustment.reason:
                     match = re.search(
-                        r"nullified (\d+)(?: related)? parameters", adjustment.reason
+                        r"(?:nullified|set) (\d+)(?: related)? parameters",
+                        adjustment.reason,
                     )
                     total_params_changed += int(match.group(1)) if match else 1
                 else:
@@ -2206,9 +2598,29 @@ def create_science_report(
                 if adjustment.site_gridid is not None
                 else ""
             )
-            applied_lines.append(
-                f"-- {adjustment.parameter}{site_ref}: {adjustment.old_value} -> {adjustment.new_value} ({adjustment.reason})"
-            )
+            if adjustment.has_current_value is False and adjustment.new_value is None:
+                applied_lines.append(
+                    f"-- {adjustment.parameter}{site_ref}: {adjustment.reason}"
+                )
+            elif adjustment.has_current_value is False:
+                new_tok = _format_value_token(adjustment.new_value, adjustment.unit)
+                applied_lines.append(
+                    f"-- {adjustment.parameter}{site_ref}: -> {new_tok} ({adjustment.reason})"
+                )
+            else:
+                old_tok = _format_value_token(adjustment.old_value, adjustment.unit)
+                is_delete = (
+                    len(adjustment.patches) == 1
+                    and adjustment.patches[0].action == "delete"
+                )
+                new_tok = (
+                    "omitted (model default applies)"
+                    if is_delete
+                    else _format_value_token(adjustment.new_value, adjustment.unit)
+                )
+                applied_lines.append(
+                    f"-- {adjustment.parameter}{site_ref}: {old_tok} -> {new_tok} ({adjustment.reason})"
+                )
 
     phase_a_items = []
     if phase_a_renames:

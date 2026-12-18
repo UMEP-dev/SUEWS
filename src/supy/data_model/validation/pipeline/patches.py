@@ -180,11 +180,45 @@ class PlannedAdjustment:
     destructive: bool = False
     rule_id: str | None = None
     fix_kind: str = "unique"
+    unit: str | None = None
+    suggest_reason: str | None = None
+    has_current_value: bool | None = None
 
     @property
     def requires_consent(self) -> bool:
         """Return True when this adjustment changes physics or nulls a whole block."""
         return self.physics or self.destructive or self.fix_kind == "multiple"
+
+
+_PREVIEW_PATH_LIMIT = 5
+
+
+def _summarise_path_list(
+    paths: Sequence[str], *, limit: int = _PREVIEW_PATH_LIMIT
+) -> str:
+    """Return a concise ASCII summary of leaf paths for human-readable messages.
+
+    Contiguous integer profile slot keys (for example ``1``..``144``) render as
+    ``"slots 1-144 (144 entries)"``. Other lists render every entry up to
+    *limit*, or the first *limit* entries followed by
+    ``"... (<N> more; see JSON report)"``.
+    """
+    count = len(paths)
+    if count == 0:
+        return "0 parameters"
+    if count > limit and all(p.isdecimal() for p in paths):
+        nums = [int(p) for p in paths]
+        if nums == list(range(nums[0], nums[0] + count)):
+            return f"slots {nums[0]}-{nums[-1]} ({count} entries)"
+    if count <= limit:
+        return ", ".join(paths)
+    preview = ", ".join(paths[:limit])
+    return f"{preview}, ... ({count - limit} more; see JSON report)"
+
+
+def _display_season(season: str) -> str:
+    """Return the British English season label for user-facing messages."""
+    return "autumn" if season == "fall" else season
 
 
 def science_write_signature(patch: ConfigPatch) -> tuple:
@@ -860,6 +894,9 @@ class PatchPlan:
                     rule_id=adj.rule_id,
                     code=adj.code,
                     fix_kind=adj.fix_kind,
+                    unit=adj.unit,
+                    suggest_reason=adj.suggest_reason,
+                    has_current_value=adj.has_current_value,
                 )
             )
         return PatchPlan(
@@ -1041,11 +1078,13 @@ def _plan_stebbs_temperature_patches(
                     parameter=f"stebbs.{key}",
                     site_index=site_idx,
                     site_gridid=gid,
-                    old_value=str(old_val),
-                    new_value=f"{avg_temp} C",
+                    old_value=old_val,
+                    new_value=avg_temp,
+                    unit="C",
+                    has_current_value=True,
                     reason=(
-                        f"Set from CRU data for coordinates "
-                        f"({lat:.2f}, {lng:.2f}) for month {month}"
+                        "Set from CRU TS4.06 (1991-2020 normals) monthly mean for "
+                        f"coordinates ({lat:.2f}, {lng:.2f}) for month {month}"
                     ),
                     physics=True,
                     rule_id="initial_state_temperatures",
@@ -1070,9 +1109,14 @@ def _plan_stebbs_temperature_patches(
                     parameter=f"stebbs.{key}",
                     site_index=site_idx,
                     site_gridid=gid,
-                    old_value=str(old_val),
-                    new_value=f"{diffmax_val} C",
-                    reason=f"Set from CRU data for coordinates ({lat:.2f}, {lng:.2f})",
+                    old_value=old_val,
+                    new_value=diffmax_val,
+                    unit="C",
+                    has_current_value=True,
+                    reason=(
+                        "Set from CRU TS4.06 (1991-2020 normals) monthly range for "
+                        f"coordinates ({lat:.2f}, {lng:.2f})"
+                    ),
                     physics=True,
                     rule_id="initial_state_temperatures",
                     code="initial_state.seasonal_value",
@@ -1095,10 +1139,12 @@ def _plan_stebbs_temperature_patches(
                     parameter="stebbs.temperature_air_annual_mean",
                     site_index=site_idx,
                     site_gridid=gid,
-                    old_value=str(old_annual_val),
-                    new_value=f"{annual_temp} C",
+                    old_value=old_annual_val,
+                    new_value=annual_temp,
+                    unit="C",
+                    has_current_value=True,
                     reason=(
-                        "Set from CRU annual mean (1991-2020 normals) for "
+                        "Set from CRU TS4.06 (1991-2020 normals) annual mean for "
                         f"coordinates ({lat:.2f}, {lng:.2f})"
                     ),
                     physics=True,
@@ -1138,11 +1184,13 @@ def _plan_roof_wall_temperature_patches(
                         parameter=f"initial_states.{array_name}[{element_idx}]",
                         site_index=site_idx,
                         site_gridid=gid,
-                        old_value=", ".join(updated_params),
-                        new_value=f"{avg_temp} C",
+                        old_value=None,
+                        new_value=avg_temp,
+                        unit="C",
+                        has_current_value=False,
                         reason=(
-                            f"Set from CRU data for coordinates "
-                            f"({lat:.2f}, {lng:.2f}) for month {month}"
+                            "Set from CRU TS4.06 (1991-2020 normals) monthly mean for "
+                            f"coordinates ({lat:.2f}, {lng:.2f}) for month {month}"
                         ),
                         physics=True,
                         rule_id="initial_state_temperatures",
@@ -1256,11 +1304,13 @@ def plan_surface_temperature_patches(
                         parameter=f"initial_states.{surface_type}",
                         site_index=site_idx,
                         site_gridid=gid,
-                        old_value=", ".join(updated_params),
-                        new_value=f"{avg_temp} C",
+                        old_value=None,
+                        new_value=avg_temp,
+                        unit="C",
+                        has_current_value=False,
                         reason=(
-                            f"Set from CRU data for coordinates "
-                            f"({lat:.2f}, {lng:.2f}) for month {month}"
+                            "Set from CRU TS4.06 (1991-2020 normals) monthly mean for "
+                            f"coordinates ({lat:.2f}, {lng:.2f}) for month {month}"
                         ),
                         physics=True,
                         rule_id="initial_state_temperatures",
@@ -1367,8 +1417,9 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                 parameter=f"{max_surface}.sfr",
                 site_index=site_idx,
                 site_gridid=gid,
-                old_value=f"{old_value:.6f}",
-                new_value=f"{new_value:.6f}",
+                old_value=old_value,
+                new_value=new_value,
+                has_current_value=True,
                 reason=(
                     f"Auto-corrected {max_surface}.sfr to have sum from "
                     f"{sum_check.total:.6f} to 1.0 (small floating point error)"
@@ -1435,20 +1486,22 @@ def _plan_disabled_stebbs_patches(
                     source="disabled_stebbs",
                 )
             )
-            param_list = ", ".join(nullifiable)
+            preview = _summarise_path_list(nullifiable)
             plan.record(
                 PlannedAdjustment(
                     parameter=block_name,
                     site_index=site_idx,
                     site_gridid=gid,
-                    old_value=(
-                        f"stebbsmethod is switched off, nullified "
-                        f"{len(nullifiable)} related parameters - {param_list}"
-                    ),
-                    new_value="null",
+                    old_value=None,
+                    new_value=None,
+                    has_current_value=False,
                     reason=(
-                        f"stebbsmethod switched off, nullified "
-                        f"{len(nullifiable)} related parameters"
+                        f"model.physics.stebbs.enabled is false; set "
+                        f"{len(nullifiable)} related parameters to null ({preview})"
+                    ),
+                    suggest_reason=(
+                        f"model.physics.stebbs.enabled is false; would set "
+                        f"{len(nullifiable)} related parameters to null ({preview})"
                     ),
                     physics=False,
                     destructive=True,
@@ -1504,28 +1557,38 @@ def _plan_site_disabled_biogenic_patches(
     if not biogenic_patches:
         return
     plan.patches.extend(biogenic_patches)
+    preview = _summarise_path_list(paths)
     if biogenic_surfaces_hit == ["dectr"]:
         bio_param = "land_cover.dectr.biogenic_params"
-        bio_old = "biogenic dectr params present"
         bio_reason = (
-            "emissionsmethod 0..7 (CO2 disabled) - nullified dectr biogenic parameters"
+            f"model.physics.emissions has CO2 disabled; set {len(paths)} "
+            f"dectr biogenic parameters to null ({preview})"
+        )
+        bio_suggest_reason = (
+            f"model.physics.emissions has CO2 disabled; would set {len(paths)} "
+            f"dectr biogenic parameters to null ({preview})"
         )
     else:
         surf_label = ", ".join(biogenic_surfaces_hit)
         bio_param = f"land_cover.{biogenic_surfaces_hit[0]}.biogenic_params"
-        bio_old = f"biogenic params present on {surf_label}"
         bio_reason = (
-            "emissionsmethod 0..7 (CO2 disabled) - nullified "
-            f"biogenic parameters on {surf_label}"
+            f"model.physics.emissions has CO2 disabled; set {len(paths)} "
+            f"biogenic parameters on {surf_label} to null ({preview})"
+        )
+        bio_suggest_reason = (
+            f"model.physics.emissions has CO2 disabled; would set {len(paths)} "
+            f"biogenic parameters on {surf_label} to null ({preview})"
         )
     plan.record(
         PlannedAdjustment(
             parameter=bio_param,
             site_index=site_idx,
             site_gridid=gid,
-            old_value=f"{bio_old} ({len(paths)} related parameters) - {', '.join(paths)}",
-            new_value="null",
+            old_value=None,
+            new_value=None,
+            has_current_value=False,
             reason=bio_reason,
+            suggest_reason=bio_suggest_reason,
             physics=False,
             destructive=True,
             rule_id="disabled_scheme_nullification",
@@ -1589,20 +1652,22 @@ def _plan_disabled_co2_patches(
                         source="disabled_co2",
                     )
                 )
-                param_list = ", ".join(nullifiable)
+                preview = _summarise_path_list(nullifiable)
                 plan.record(
                     PlannedAdjustment(
                         parameter="anthropogenic_emissions.co2",
                         site_index=site_idx,
                         site_gridid=gid,
-                        old_value=(
-                            f"emissionsmethod 0..7 (CO2 disabled), nullified "
-                            f"{len(nullifiable)} related parameters - {param_list}"
-                        ),
-                        new_value="null",
+                        old_value=None,
+                        new_value=None,
+                        has_current_value=False,
                         reason=(
-                            f"emissionsmethod 0..7 (CO2 disabled), nullified "
-                            f"{len(nullifiable)} related parameters"
+                            f"model.physics.emissions has CO2 disabled; set "
+                            f"{len(nullifiable)} related parameters to null ({preview})"
+                        ),
+                        suggest_reason=(
+                            f"model.physics.emissions has CO2 disabled; would set "
+                            f"{len(nullifiable)} related parameters to null ({preview})"
                         ),
                         physics=False,
                         destructive=True,
@@ -1723,15 +1788,19 @@ def _plan_site_seasonal_lai_patches(
                 old_value=current_lai,
             )
         )
+        season_label = _display_season(season)
         plan.record(
             PlannedAdjustment(
                 parameter="dectr.lai_id",
                 site_index=site_idx,
                 site_gridid=gid,
-                old_value=str(current_lai) if current_lai is not None else "undefined",
-                new_value=str(lai_val),
+                old_value=current_lai,
+                new_value=lai_val,
+                unit="m2 m-2",
+                has_current_value=True,
                 reason=(
-                    f"Set seasonal LAI for {season} (laimin={laimin}, laimax={laimax})"
+                    f"Set seasonal LAI for {season_label} "
+                    f"(laimin={laimin}, laimax={laimax})"
                 ),
                 physics=True,
                 rule_id="seasonal_lai_albedo",
@@ -1791,15 +1860,17 @@ def _plan_site_seasonal_albedo_patches(
                 old_value=alb_id_val,
             )
         )
+        season_label = _display_season(season)
         plan.record(
             PlannedAdjustment(
                 parameter=f"{surf_key}.alb_id",
                 site_index=site_idx,
                 site_gridid=gid,
-                old_value=str(alb_id_val),
-                new_value=str(target),
+                old_value=alb_id_val,
+                new_value=target,
+                has_current_value=True,
                 reason=(
-                    f"Set seasonal albedo for {season} on {label} "
+                    f"Set seasonal albedo for {season_label} on {label} "
                     "based on (alb_min, alb_max)"
                 ),
                 physics=True,
@@ -1872,8 +1943,10 @@ def _plan_site_dls_and_tz_patches(
                         parameter=f"anthropogenic_emissions.{key}",
                         site_index=site_idx,
                         site_gridid=gid,
-                        old_value=str(current_val),
-                        new_value=str(new_val),
+                        old_value=current_val,
+                        new_value=new_val,
+                        unit="DOY",
+                        has_current_value=True,
                         reason=(
                             f"Calculated DLS {label} for coordinates "
                             f"({lat:.2f}, {lng:.2f})"
@@ -1901,8 +1974,10 @@ def _plan_site_dls_and_tz_patches(
                     parameter="timezone",
                     site_index=site_idx,
                     site_gridid=gid,
-                    old_value=str(current_timezone),
-                    new_value=str(tz_offset),
+                    old_value=current_timezone,
+                    new_value=tz_offset,
+                    unit="h",
+                    has_current_value=True,
                     reason=(
                         f"Calculated timezone offset for coordinates "
                         f"({lat:.2f}, {lng:.2f})"
@@ -1963,14 +2038,19 @@ def plan_seasonal_patches(
                     old_value=current_snowalb,
                 )
             )
+            season_label = _display_season(season)
             plan.record(
                 PlannedAdjustment(
                     parameter="snowalb",
                     site_index=site_idx,
                     site_gridid=gid,
-                    old_value=str(current_snowalb),
-                    new_value="omitted (model default applies)",
-                    reason=f"Removed for {season} season (no snow expected)",
+                    old_value=current_snowalb,
+                    new_value=None,
+                    has_current_value=True,
+                    reason=f"Removed for {season_label} season (no snow expected)",
+                    suggest_reason=(
+                        f"Would remove for {season_label} season (no snow expected)"
+                    ),
                     physics=True,
                     destructive=True,
                     rule_id="seasonal_lai_albedo",
@@ -2033,8 +2113,9 @@ def plan_rcmethod_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                             parameter=f"building_archetype.{key}",
                             site_index=site_idx,
                             site_gridid=gid,
-                            old_value=str(old_frac),
-                            new_value="0.5",
+                            old_value=old_frac,
+                            new_value=0.5,
+                            has_current_value=True,
                             reason=f"capacitance == 0, set {key} to 0.5",
                             physics=True,
                             rule_id="rcmethod_capacity_fix",
@@ -2096,8 +2177,10 @@ def plan_setpointmethod_patches(
                                 parameter=f"building_archetype.{param}",
                                 site_index=site_idx,
                                 site_gridid=gid,
-                                old_value=str(old_val),
-                                new_value="null",
+                                old_value=old_val,
+                                new_value=None,
+                                unit="C",
+                                has_current_value=True,
                                 reason="setpoint == 2, parameter not needed",
                                 physics=False,
                                 destructive=True,
@@ -2133,14 +2216,24 @@ def plan_setpointmethod_patches(
                                 source=bridge_columns("ModelPhysics")["setpoint"],
                             )
                         )
+                        preview = _summarise_path_list(list(orig_values))
                         plan.record(
                             PlannedAdjustment(
                                 parameter=f"building_archetype.{prof_param}.{daytype}",
                                 site_index=site_idx,
                                 site_gridid=gid,
-                                old_value=f"{len(orig_values)} non-null profile entries - {', '.join(orig_values)}",
-                                new_value="null",
-                                reason="setpoint == 0 or 1, profile entries not needed",
+                                old_value=None,
+                                new_value=None,
+                                unit="C",
+                                has_current_value=False,
+                                reason=(
+                                    f"setpoint == {setpointmethod}; set {preview} "
+                                    "to null (profile entries not needed)"
+                                ),
+                                suggest_reason=(
+                                    f"setpoint == {setpointmethod}; would set {preview} "
+                                    "to null (profile entries not needed)"
+                                ),
                                 physics=False,
                                 destructive=True,
                                 rule_id="setpoint_cleanup",
@@ -2270,12 +2363,10 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                     parameter=f"initial_states.{surface_type}.{state_key}",
                     site_index=site_idx,
                     site_gridid=gid,
-                    old_value=(
-                        str(cur_raw)
-                        if had_original
-                        else f"omitted (default {DEFAULT_SOILSTORE_MM:g})"
-                    ),
-                    new_value=str(target_val),
+                    old_value=cur_raw if had_original else None,
+                    new_value=target_val,
+                    unit="mm",
+                    has_current_value=True,
                     reason=reason,
                     physics=True,
                     destructive=False,
@@ -2390,11 +2481,13 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
         if wwr == 0.0:
             stebbs_params = WINDOW_PARAMS_STEBBS
             arch_params = WINDOW_PARAMS_ARCHETYPE
-            reason = "WWR == 0, window parameter nullified"
+            reason = "WWR == 0; set window parameter to null"
+            suggest_reason = "WWR == 0; would set window parameter to null"
         elif wwr == 1.0:
             stebbs_params = WALL_PARAMS_STEBBS
             arch_params = wall_arch_params
-            reason = "WWR == 1, external wall parameter nullified"
+            reason = "WWR == 1; set external wall parameter to null"
+            suggest_reason = "WWR == 1; would set external wall parameter to null"
         else:
             continue
 
@@ -2416,9 +2509,11 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                                 parameter=f"stebbs.{param}",
                                 site_index=site_idx,
                                 site_gridid=gid,
-                                old_value=str(old_val),
-                                new_value="null",
+                                old_value=old_val,
+                                new_value=None,
+                                has_current_value=True,
                                 reason=reason,
+                                suggest_reason=suggest_reason,
                                 physics=False,
                                 destructive=True,
                                 rule_id="wwr_wall_window_cleanup",
@@ -2444,9 +2539,11 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                                 parameter=f"building_archetype.{param}",
                                 site_index=site_idx,
                                 site_gridid=gid,
-                                old_value=str(old_val),
-                                new_value="null",
+                                old_value=old_val,
+                                new_value=None,
+                                has_current_value=True,
                                 reason=reason,
+                                suggest_reason=suggest_reason,
                                 physics=False,
                                 destructive=True,
                                 rule_id="wwr_wall_window_cleanup",

@@ -1967,7 +1967,7 @@ def test_adjust_model_option_stebbsmethod_nullification(wwr, nullify, keep):
     # Adjustments
     if wwr in (0.0, 1.0):
         assert adjustments
-        assert all(a.new_value == "null" for a in adjustments)
+        assert all(a.new_value is None for a in adjustments)
     else:
         assert adjustments == []
 
@@ -3111,9 +3111,11 @@ def test_phase_b_annual_mean_air_temperature_from_cru(cru_data_available):
     ]
     assert len(annual_temp_adjustments) == 1
     adj = annual_temp_adjustments[0]
-    assert adj.old_value == "999.0"
-    assert f"{annual_temp}" in adj.new_value
-    assert "CRU annual mean" in adj.reason
+    assert adj.old_value == pytest.approx(999.0)
+    assert adj.new_value == pytest.approx(annual_temp)
+    assert adj.unit == "C"
+    assert "CRU TS4.06" in adj.reason
+    assert "annual mean" in adj.reason
     assert "1991-2020" in adj.reason
 
 

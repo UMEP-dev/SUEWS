@@ -382,10 +382,14 @@ def test_module_abc_repeat_run_updates_canonical_outputs(
         assert "Validation stopped at:" not in report
         if run and changed_input:
             assert "sfr" in report
-            assert "Suggested fix: 0.430000" in report
+            assert "Suggested fix: 0.43" in report
             assert any(
                 i["code"] == "land_cover.fraction_drift"
-                and i.get("suggested_value") == "0.430000"
+                and isinstance(i.get("suggested_value"), float)
+                and i.get("suggested_value") == pytest.approx(0.43)
+                and i.get("current_value") == pytest.approx(0.42995)
+                and i.get("action_kind") == "tool_apply"
+                and len(i.get("changes") or ()) == 1
                 and "sfr" in (i.get("yaml_path") or "")
                 and "land_cover_fraction_fix"
                 in (i["rule_id"], *(i.get("also_reported_by") or ()))
@@ -643,7 +647,12 @@ def test_module_abc_reports_repeat_exactly_across_hash_seeds(
         snapshots.append(outputs)
         # Under #2363, emissions=2 preserves QF-consumed CO2 metabolism/activity
         # fields. The 12 other parameters and 48 hourly traffic values are cleared.
-        assert b"nullified 60 related parameters" in outputs["report_sample_config.txt"]
+        expected_phrase = (
+            b"would set 60 related parameters to null"
+            if science_fixes == "suggest"
+            else b"set 60 related parameters to null"
+        )
+        assert expected_phrase in outputs["report_sample_config.txt"]
         assert not leftovers
     assert snapshots[0] == snapshots[1] == snapshots[2]
 

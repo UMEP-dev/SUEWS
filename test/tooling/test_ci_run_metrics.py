@@ -1006,12 +1006,14 @@ def test_checkout_abba_workflow_is_manual_sequential_and_non_production() -> Non
 
 
 def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
-    """The nightly coverage job never gates and tests with the api lane's pins.
+    """The sharded nightly coverage jobs never gate, preserve pins, and fail closed.
 
-    It must stay out of the nightly alert and the PR gate like the other
-    recording jobs, carry continue-on-error and a timeout, and install the same
-    exact test requirements as the api lane plus exactly pinned pytest-cov and
-    coverage, so its figures describe the suite the lanes actually run.
+    The four shard jobs and the downstream combine job must stay out of the
+    nightly alert and the PR gate like the other recording jobs, carry
+    continue-on-error and bounded timeouts, install the wheel lane's exact test
+    requirements plus pinned pytest-cov and coverage, and only publish the
+    canonical `python-coverage` artefact after all four shards pass fail-closed
+    validation.
     """
     root = Path(__file__).resolve().parents[2]
     caller = yaml.safe_load(
@@ -1020,26 +1022,29 @@ def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
     wheels = yaml.safe_load(
         (root / ".github/workflows/build-wheels-reusable.yml").read_text(encoding="utf-8")
     )
-    # The job is chained behind the Linux wheel build inside the per-platform
-    # reusable call, so it no longer waits for every platform's api lane.
+    # Both jobs are chained behind the Linux wheel build inside the per-platform
+    # reusable call, so coverage starts as soon as the Linux wheel exists.
     assert "python_coverage" not in caller["jobs"]
+    assert "python_coverage_combine" not in caller["jobs"]
     job = wheels["jobs"]["python_coverage"]
     trigger = caller["jobs"]["build_wheels"]["with"]["run_python_coverage"]
 
-    assert job["name"] == "Python coverage (Linux cp312)"
+    assert job["name"] == "Python coverage (Linux cp312 shard ${{ matrix.shard }}-of-4)"
     assert job["needs"] == "build"
     assert job["if"] == "inputs.run_python_coverage"
     assert job["continue-on-error"] is True
+    assert job["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2, 3, 4]}}
     assert 0 < job["timeout-minutes"] <= 120
     run_step = next(s for s in job["steps"] if "--cov" in str(s.get("run", "")))
-    # The step times out before the job does, so the summary and upload run.
+    # The step times out before the job does so timed-out shards never stage data.
     assert 0 < run_step["timeout-minutes"] < job["timeout-minutes"]
     assert "matrix.buildplat[1] == 'manylinux'" in trigger
     assert "needs.build_mcp.result == 'success'" in trigger
     assert "github.event_name == 'schedule'" in trigger
     assert "inputs.python_coverage == true" in trigger
-    assert "python_coverage" not in caller["jobs"]["report_scheduled_run"]["needs"]
-    assert "python_coverage" not in caller["jobs"]["pr-gate"]["needs"]
+    for job_id in ("python_coverage", "python_coverage_combine"):
+        assert job_id not in caller["jobs"]["report_scheduled_run"]["needs"]
+        assert job_id not in caller["jobs"]["pr-gate"]["needs"]
 
     def pins(text: str) -> set[str]:
         return set(re.findall(r"\b[\w.-]+==[\w.]+", text))
@@ -1059,20 +1064,186 @@ def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
         "coverage",
     }
 
-    run = next(
-        step["run"] for step in job["steps"] if "--cov" in str(step.get("run", ""))
-    )
+    run = run_step["run"]
     assert '-m "not qgis"' in run
     # The exhaustive mutation sweep times out under coverage; the unit lane runs it.
     assert (
         "--deselect test/unit/test_adversarial_mutations.py"
         "::test_exhaustive_all_leaf_mutation_matrix" in run
     )
+    assert "-p scripts.suews.pytest_ci_metrics" in run
+    assert "-p scripts.suews.pytest_coverage_guard" in run
+    assert "-p scripts.suews.pytest_shard" in run
+    assert '--suews-shard "${SHARD_INDEX}/${SHARD_TOTAL}"' in run
+    assert 'SUEWS_CI_METRICS="$SHARD_METRICS"' in run
+    assert 'SUEWS_COVERAGE_GUARD_JSON="$SHARD_GUARD"' in run
     assert "-n 4" in run
-    assert "--cov-report=json:coverage/coverage.json" in run
-    upload = job["steps"][-1]
-    assert upload["if"] == "always()"
+    assert re.search(r"--cov-report=(?:\s|$)", run)
+
+    stage_step = next(
+        s for s in job["steps"] if "coverage_shards.py stage" in str(s.get("run", ""))
+    )
+    assert "steps.run_coverage.outputs.shard_completed == 'true'" in stage_step["if"]
+    assert "!cancelled()" in stage_step["if"]
+    assert '--metrics-json "$SHARD_METRICS"' in stage_step["run"]
+    assert '--guard-json "$SHARD_GUARD"' in stage_step["run"]
+    shard_upload = job["steps"][-1]
+    assert "steps.stage_coverage.outcome == 'success'" in shard_upload["if"]
+    assert "!cancelled()" in shard_upload["if"]
+    assert shard_upload["with"]["name"] == "python-coverage-shard-${{ matrix.shard }}-of-4"
+
+
+def test_python_coverage_combine_job_fails_closed_and_avoids_self_dependency() -> None:
+    """python_coverage_combine validates all 4 shards before publishing and has no DAG cycle."""
+    root = Path(__file__).resolve().parents[2]
+    wheels = yaml.safe_load(
+        (root / ".github/workflows/build-wheels-reusable.yml").read_text(encoding="utf-8")
+    )
+    job = wheels["jobs"]["python_coverage"]
+    combine = wheels["jobs"]["python_coverage_combine"]
+
+    assert combine["name"] == "Python coverage combine (Linux cp312)"
+    assert combine["needs"] == ["build", "python_coverage"]
+    assert combine["continue-on-error"] is True
+    assert 0 < combine["timeout-minutes"] <= 30
+    assert "!cancelled()" in combine["if"]
+    assert "inputs.run_python_coverage" in combine["if"]
+    assert "needs.build.result == 'success'" in combine["if"]
+    assert "needs.python_coverage.result != 'skipped'" in combine["if"]
+
+    shard_install = next(
+        s["run"] for s in job["steps"] if "pytest-cov==" in str(s.get("run", ""))
+    )
+    combine_install = next(
+        s["run"] for s in combine["steps"] if "coverage==" in str(s.get("run", ""))
+    )
+    assert re.findall(r"\bcoverage==[\w.]+", combine_install) == re.findall(
+        r"\bcoverage==[\w.]+", shard_install
+    )
+
+    download_step = next(
+        s
+        for s in combine["steps"]
+        if str(s.get("uses", "")).startswith("actions/download-artifact@")
+    )
+    assert download_step["with"]["pattern"] == "python-coverage-shard-*-of-4"
+    assert download_step["with"]["merge-multiple"] is False
+
+    combine_step = next(
+        s
+        for s in combine["steps"]
+        if "coverage_shards.py combine" in str(s.get("run", ""))
+    )
+    assert "--expected-shards 4" in combine_step["run"]
+    assert "--json-out coverage/coverage.json" in combine_step["run"]
+    assert "--xml-out coverage/coverage.xml" in combine_step["run"]
+
+    assert "if" not in next(
+        s
+        for s in combine["steps"]
+        if "coverage_summary.py coverage/coverage.json" in str(s.get("run", ""))
+    )
+
+    upload = combine["steps"][-1]
+    assert "if" not in upload
     assert upload["with"]["name"] == "python-coverage"
+    assert "coverage/coverage.json" in upload["with"]["path"]
+    assert "coverage/coverage.xml" in upload["with"]["path"]
+    assert upload["with"]["if-no-files-found"] == "error"
+    assert upload["with"]["retention-days"] == 30
+
+    declared_needs = json.loads(
+        (root / ".github/ci-metrics-needs.json").read_text(encoding="utf-8")
+    )
+    assert "Build and test (manylinux x86_64) / Python coverage *" not in declared_needs
+    shard_name = (
+        "Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard 1-of-4)"
+    )
+    combine_name = (
+        "Build and test (manylinux x86_64) / Python coverage combine (Linux cp312)"
+    )
+    assert [k for k in declared_needs if fnmatchcase(shard_name, k)] == [
+        "Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard *)"
+    ]
+    assert [k for k in declared_needs if fnmatchcase(combine_name, k)] == [combine_name]
+    legacy_name = "Build and test (manylinux x86_64) / Python coverage (Linux cp312)"
+    assert [k for k in declared_needs if fnmatchcase(legacy_name, k)] == [legacy_name]
+    combine_deps = declared_needs[combine_name]
+    assert any(fnmatchcase(shard_name, d) for d in combine_deps)
+    assert not any(fnmatchcase(combine_name, d) for d in combine_deps)
+    assert not any(fnmatchcase(legacy_name, d) for d in combine_deps)
+
+    cov_jobs = {
+        "jobs": [
+            _job("Determine build matrix", 0, 1, 5),
+            _job("Build MCP package", 5, 6, 15),
+            _job(
+                "Build and test (manylinux x86_64) / wheel | cp312 | manylinux x86_64",
+                15,
+                16,
+                40,
+            ),
+            *[
+                _job(
+                    f"Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard {k}-of-4)",
+                    40,
+                    41,
+                    100 + k,
+                )
+                for k in range(1, 5)
+            ],
+            _job(combine_name, 104, 105, 120),
+        ]
+    }
+    report = analyse_run(
+        {
+            "id": 2987,
+            "created_at": _timestamp(0),
+            "event": "schedule",
+            "head_sha": "abc123",
+        },
+        cov_jobs,
+        declared_needs=declared_needs,
+        target_job_pattern=combine_name,
+    )
+    assert report["workflow"]["elapsed_seconds"] == pytest.approx(120.0)
+    assert report["observed_critical_path"]["job_names"][-2:] == [
+        "Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard 4-of-4)",
+        combine_name,
+    ]
+
+
+def test_ci_metrics_needs_preserves_legacy_unsharded_python_coverage_runs() -> None:
+    """Historical unsharded Python coverage jobs keep their wheel/MCP dependencies."""
+    root = Path(__file__).resolve().parents[2]
+    declared_needs = json.loads(
+        (root / ".github/ci-metrics-needs.json").read_text(encoding="utf-8")
+    )
+    legacy_name = "Build and test (manylinux x86_64) / Python coverage (Linux cp312)"
+    wheel_name = "Build and test (manylinux x86_64) / wheel | cp312 | manylinux x86_64"
+    report = analyse_run(
+        {
+            "id": 48695142332,
+            "created_at": _timestamp(0),
+            "event": "schedule",
+            "head_sha": "legacy123",
+        },
+        {
+            "jobs": [
+                _job("Determine build matrix", 0, 1, 5),
+                _job("Build MCP package", 5, 6, 15),
+                _job(wheel_name, 15, 16, 40),
+                _job(legacy_name, 40, 41, 100),
+            ]
+        },
+        declared_needs=declared_needs,
+        target_job_pattern=legacy_name,
+    )
+    assert report["workflow"]["elapsed_seconds"] == pytest.approx(100.0)
+    assert report["observed_critical_path"]["job_names"][-2:] == [
+        wheel_name,
+        legacy_name,
+    ]
 
 
 def _write_gh_stub(bin_dir: Path) -> None:

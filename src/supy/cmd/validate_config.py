@@ -485,15 +485,6 @@ _INTERNAL_ERROR_RULE_ENVELOPE_ERRORS: dict[str, str] = {
 }
 
 
-# Location and detail keys of the retired envelope shapes (gh#2874).
-_LEGACY_ENTRY_KEYS: frozenset[str] = frozenset({
-    "hint",
-    "schema_path",
-    "field",
-    "path",
-    "location",
-    "details",
-})
 
 
 def _resolve_error_code(
@@ -513,6 +504,46 @@ def _resolve_error_code(
     return ErrorCode[name] if name is not None else ErrorCode.VALIDATION_FAILED
 
 
+def _issue_from_mapping(mapping: Any):
+    """Read a plain-mapping finding into an ``Issue`` (gh#2874).
+
+    A mapping may carry the problem code in ``code``, ``issue_code`` or a
+    legacy ``details["issue_code"]``, and may carry retired location keys;
+    reading it into an ``Issue`` gives it the canonical finding shape, so the
+    entry built from it has every canonical key and none of the retired ones.
+    """
+    from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        SEVERITY_ERROR,
+        Issue,
+    )
+
+    raw = dict(mapping)
+    details = raw.get("details") if isinstance(raw.get("details"), dict) else {}
+    problem = next(
+        (
+            value
+            for value in (raw.get("code"), raw.get("issue_code"), details.get("issue_code"))
+            if isinstance(value, str) and value
+        ),
+        INTERNAL_ERROR,
+    )
+    return Issue(
+        phase="A",
+        severity=raw.get("severity") or SEVERITY_ERROR,
+        code=problem,
+        message=str(raw.get("message") or ""),
+        yaml_path=raw.get("yaml_path"),
+        site_gridid=raw.get("site_gridid"),
+        site_index=raw.get("site_index"),
+        category=raw.get("category"),
+        suggested_value=raw.get("suggested_value"),
+        applied_fix=bool(raw.get("applied_fix", False)),
+        verdict=raw.get("verdict"),
+        rule_id=raw.get("rule_id") or details.get("rule_id"),
+        _rooted=raw.get("yaml_path") is not None,
+    )
+
+
 def _envelope_entry(
     finding: Any,
     *,
@@ -527,16 +558,9 @@ def _envelope_entry(
     only and never emits ``hint``, ``schema_path``, ``field``, ``path``,
     ``location``, or ``details`` (gh#2874).
     """
-    if hasattr(finding, "to_finding_dict"):
-        finding_dict = finding.to_finding_dict()
-    else:
-        # A plain mapping may still carry legacy location keys; drop them so
-        # the docstring's "never emits" holds for every input.
-        finding_dict = {
-            key: value
-            for key, value in dict(finding).items()
-            if key not in _LEGACY_ENTRY_KEYS
-        }
+    if not hasattr(finding, "to_finding_dict"):
+        finding = _issue_from_mapping(finding)
+    finding_dict = finding.to_finding_dict()
     problem_code = finding_dict.get("code")
     resolved = _resolve_error_code(
         problem_code if isinstance(problem_code, str) else None,
@@ -795,9 +819,20 @@ def _dry_run_older_schema_result(
     internal_failed = any(issue.code == INTERNAL_ERROR for issue in issues)
     if parse_or_read_failed:
         verdict = "cannot_run"
-        rule_evaluations = _missing_run_ready_for_issues(
+        # The schema check never ran; record it as held back for the same
+        # reason as the readiness checks, so it is not missing (gh#2874).
+        ready_records = _missing_run_ready_for_issues(
             issues, file=file_label, forcing=forcing
         )
+        older_rec = RuleEvaluationRecord(
+            rule_id="older_schema_validation",
+            status="blocked",
+            reason=next(
+                (rec["reason"] for rec in ready_records if rec.get("reason")),
+                "upstream_failed",
+            ),
+        )
+        rule_evaluations = [older_rec.to_dict(), *ready_records]
     elif spelling_clash_failed:
         verdict = "cannot_run"
         older_rec = RuleEvaluationRecord(
@@ -2218,59 +2253,18 @@ def _execute_pipeline(
                     issue.to_finding_dict() for issue in gate_clash_issues
                 ]
                 if out_format == "json":
-                    from dataclasses import replace as _replace_dc  # ruff: ignore[import-outside-top-level]
-                    from ..data_model.validation.catalogue.rules_core import (  # ruff: ignore[import-outside-top-level]
-                        invalid_field_result,
-                    )
-                    from ..data_model.validation.engine import (  # ruff: ignore[import-outside-top-level]
-                        _evaluate_experimental_features_policy,
-                    )
-
-                    if prepared is not None and prepared.policy_eval is not None:
-                        startup_policy_issues, policy_record, policy_invalid_fields = (
-                            prepared.policy_eval[2]
+                    # The engine's own early-stop report, as dry-run returns
+                    # it, rather than a copy assembled here (gh#2874).
+                    with silent_supy_logger(), redirect_stdout(io.StringIO()):
+                        early_report, _ = validate_for_publication(
+                            user_yaml_file,
+                            mode=mode,
+                            forcing=forcing,
+                            science_fixes=science_fixes,
+                            continue_on_error=False,
+                            source_text=source_text,
+                            _prepared_entry=prepared,
                         )
-                    else:
-                        startup_policy_issues, policy_record, policy_invalid_fields = (
-                            _evaluate_experimental_features_policy(
-                                prepared.document if prepared else preloaded_user_data,
-                                mode_norm=mode,
-                                first_phase="A",
-                                written_paths=(
-                                    prepared.written_switch_paths if prepared else None
-                                ),
-                            )
-                        )
-                    notice_issues = (
-                        list(prepared.notice)
-                        if prepared and prepared.notice
-                        else []
-                    )
-                    early_issues = [
-                        *notice_issues,
-                        *gate_clash_issues,
-                        *startup_policy_issues,
-                        *(
-                            _replace_dc(
-                                invalid_field_result(exc).to_issue(), phase="A"
-                            )
-                            for exc in policy_invalid_fields.values()
-                        ),
-                    ]
-                    early_phase = PhaseReport(
-                        phase="A",
-                        issues=early_issues,
-                        yaml_in=display_file,
-                        extra={"rule_evaluations": [policy_record.to_dict()]},
-                    )
-                    early_phase.extra["rule_evaluations"].extend(
-                        missing_run_ready_records([early_phase], forcing=forcing)
-                    )
-                    populate_blocked_rules([early_phase])
-                    early_report = ValidationReport(
-                        phases=[early_phase],
-                        _run_ready_checked=False,
-                    )
                     early_error_issues, early_warning_issues = (
                         early_report.partition_findings()
                     )
@@ -2298,7 +2292,7 @@ def _execute_pipeline(
                         warnings=early_warning_issues,
                         findings=early_report.findings,
                         rule_evaluations=early_report.rule_evaluations,
-                        verdict="cannot_run",
+                        verdict=early_report.verdict,
                         data={
                             "file": display_file,
                             "mode": mode,

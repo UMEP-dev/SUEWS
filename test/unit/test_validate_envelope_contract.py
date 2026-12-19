@@ -266,7 +266,8 @@ def test_older_schema_dry_run_clean_error_and_parse_refusal_shapes(
     tmp_path: Path,
 ) -> None:
     """Older-schema dry-run exposes unified entries, 11-key findings, and rule_evaluations."""
-    # 1. Parse refusal: older_schema_validation never ran; 4 run-ready rules blocked/parse_failed.
+    # 1. Parse refusal: older_schema_validation and the 4 run-ready rules
+    # never ran, and each is recorded blocked/parse_failed.
     broken = tmp_path / "broken_old.yml"
     broken.write_text("model: [unterminated\n", encoding="utf-8")
     env_parse = _invoke_json(
@@ -277,9 +278,10 @@ def test_older_schema_dry_run_clean_error_and_parse_refusal_shapes(
     assert file_parse["verdict"] == "cannot_run"
     assert len(file_parse["findings"]) == 1
     _assert_canonical_finding(file_parse["findings"][0])
-    assert {r["rule_id"] for r in file_parse["rule_evaluations"]} == set(
-        RUN_READY_RULE_IDS
-    )
+    assert {r["rule_id"] for r in file_parse["rule_evaluations"]} == {
+        "older_schema_validation",
+        *RUN_READY_RULE_IDS,
+    }
     assert all(
         r["status"] == "blocked" and r["reason"] == "parse_failed"
         for r in file_parse["rule_evaluations"]
@@ -1613,9 +1615,24 @@ def test_envelope_entry_drops_legacy_keys_from_mapping_input() -> None:
         },
         file="config.yml",
     )
-    assert not (_FORBIDDEN_ENTRY_KEYS & set(entry))
+    _assert_unified_entry(entry, expected_file="config.yml")
     assert entry["yaml_path"] == "model.control.tstep"
     assert entry["code_name"] == "INVALID_VALUE"
+
+    # A legacy mapping with an integer code and the problem code in details
+    # still yields the problem code, its own integer code and every key.
+    legacy = validate_config_mod._envelope_entry(
+        {
+            "code": 1003,
+            "message": "bad",
+            "details": {"issue_code": "value.invalid", "rule_id": "range_check"},
+        },
+        file="config.yml",
+    )
+    _assert_unified_entry(legacy, expected_file="config.yml")
+    assert legacy["issue_code"] == "value.invalid"
+    assert legacy["code_name"] == "INVALID_VALUE"
+    assert legacy["rule_id"] == "range_check"
 
 
 def test_overlong_integer_value_keeps_decimal_digits() -> None:

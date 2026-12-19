@@ -1090,6 +1090,13 @@ def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
         s for s in job["steps"] if "coverage_shards.py stage" in str(s.get("run", ""))
     )
     assert stage_step["id"] == "stage_coverage"
+    # Run and stage must name the same metrics and guard files, and the
+    # stage and upload conditions are pinned whole, not by substring.
+    for var in ("SHARD_METRICS", "SHARD_GUARD"):
+        assert stage_step["env"][var] == run_step["env"][var], var
+    assert stage_step["if"] == (
+        "${{ !cancelled() && steps.run_coverage.outputs.shard_completed == 'true' }}"
+    )
     assert stage_step["env"]["SHARD_TOTAL"] == "4"
     assert stage_step["env"]["SHARD_INDEX"] == "${{ matrix.shard }}"
     assert stage_step["env"]["PYTEST_EXIT_CODE"] == (
@@ -1100,6 +1107,9 @@ def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
     assert '--metrics-json "$SHARD_METRICS"' in stage_step["run"]
     assert '--guard-json "$SHARD_GUARD"' in stage_step["run"]
     shard_upload = job["steps"][-1]
+    assert shard_upload["if"] == (
+        "${{ !cancelled() && steps.stage_coverage.outcome == 'success' }}"
+    )
     assert "steps.stage_coverage.outcome == 'success'" in shard_upload["if"]
     assert "!cancelled()" in shard_upload["if"]
     assert shard_upload["with"]["name"] == "python-coverage-shard-${{ matrix.shard }}-of-4"

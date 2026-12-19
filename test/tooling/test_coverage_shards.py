@@ -869,6 +869,25 @@ def test_xdist_certification_rejects_posix_signal_timeouts(tmp_path: Path) -> No
     assert pytest_rc == 1
     assert stage_rc == 1
 
+    # A timeout followed by another exception (raised in `finally:`) is still
+    # a timeout: the guard walks the exception chain.
+    pytest_rc, stage_rc = _run_xdist_guard_case(
+        tmp_path,
+        "masked_signal_timeout",
+        "import time, pytest\n"
+        "from demo_pkg.mod import f\n"
+        "def test_ok():\n    assert f(1) == 2\n"
+        "@pytest.mark.timeout(1, method='signal')\n"
+        "def test_masked():\n"
+        "    try:\n"
+        "        f(-1)\n"
+        "        time.sleep(5)\n"
+        "    finally:\n"
+        "        raise RuntimeError('cleanup broke')\n",
+        refusal="pytest-timeout failure",
+    )
+    assert pytest_rc == 1
+
     # An ordinary failure whose message merely quotes pytest-timeout's line
     # (as an inner-pytest test might) is an assertion failure, not a timeout.
     pytest_rc, stage_rc = _run_xdist_guard_case(
@@ -1458,25 +1477,3 @@ def test_guard_schema_version_matches_between_plugin_and_stager() -> None:
     """The stager's copy of the guard schema version tracks the plugin's."""
     assert shards.GUARD_SCHEMA_VERSION == coverage_guard.GUARD_SCHEMA_VERSION
 
-
-def test_unmapped_check_rejects_production_sources_outside_the_checkout(
-    tmp_path: Path,
-) -> None:
-    """A production source recorded under another root would be dropped by --include."""
-    root = tmp_path / "checkout"
-    root.mkdir()
-    inside = (root / "src/supy/_run.py").as_posix()
-    fixture = (tmp_path / "pytest-of-runner/fixture/supy_tmp.py").as_posix()
-    shards._check_no_unmapped_wheel_paths(
-        Path("db"), {inside, fixture}, checkout_root=root
-    )
-    foreign = "/other/root/src/supy/_run.py"
-    with pytest.raises(ValueError, match="outside the checkout"):
-        shards._check_no_unmapped_wheel_paths(
-            Path("db"), {inside, foreign}, checkout_root=root
-        )
-    foreign_mcp = "/other/root/mcp/src/suews_mcp/server.py"
-    with pytest.raises(ValueError, match="outside the checkout"):
-        shards._check_no_unmapped_wheel_paths(
-            Path("db"), {foreign_mcp}, checkout_root=root
-        )

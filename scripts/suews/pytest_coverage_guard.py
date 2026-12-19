@@ -38,6 +38,19 @@ _FIXTURE_ERROR_PROP = "suews_fixture_error"
 _TIMEOUT_EXCTEXT_RE = re.compile(r"Timeout \(>[\d.]+s\) from pytest-timeout\.")
 
 
+def _is_pytest_timeout(exc: BaseException | None) -> bool:
+    """Whether ``exc`` or an exception it was raised from is pytest-timeout's failure."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, pytest.fail.Exception) and _TIMEOUT_EXCTEXT_RE.fullmatch(
+            str(exc).strip()
+        ):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 class _CoverageWorkerTimeoutMarker:
     """Worker-side (or serial) hook attaching timeout and fixture-error evidence."""
 
@@ -52,12 +65,12 @@ class _CoverageWorkerTimeoutMarker:
         excinfo = call.excinfo
         if excinfo is None:
             return
-        # Only pytest-timeout's own failure (signal method) counts: its message
-        # is exactly "Timeout (>Ns) from pytest-timeout.". An ordinary failure
-        # whose text merely quotes that line (e.g. inner pytest output) does not.
-        if excinfo.errisinstance(pytest.fail.Exception) and _TIMEOUT_EXCTEXT_RE.fullmatch(
-            str(excinfo.value).strip()
-        ):
+        # Only pytest-timeout's own failure (signal method) counts: a Failed
+        # exception whose message is exactly "Timeout (>Ns) from pytest-timeout.".
+        # An ordinary failure whose text merely quotes that line (e.g. inner
+        # pytest output) does not. The chain is walked so a timeout followed by
+        # another exception (say, raised in a `finally:`) is still seen.
+        if _is_pytest_timeout(excinfo.value):
             report.user_properties.append((_TIMEOUT_PROP, True))
         if call.when in {"setup", "teardown"} and not excinfo.errisinstance(
             (pytest.skip.Exception, pytest.xfail.Exception)

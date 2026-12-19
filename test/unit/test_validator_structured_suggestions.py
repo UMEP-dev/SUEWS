@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import functools
 from importlib.resources import files
 import json
 
@@ -12,6 +13,7 @@ import pytest
 import yaml
 
 from supy.cmd.validate_config import cli as validate_cli
+from supy.data_model.validation.core import yaml_helpers
 from supy.data_model.validation.core.yaml_helpers import (
     get_mean_monthly_air_temperature,
 )
@@ -721,6 +723,25 @@ def test_omitted_vs_null_soilstore_quoted_sfr_and_lex_sorted_profile() -> None:
     assert wd_f["changes"][0]["affected_paths"] == lex_keys
 
 
+@pytest.fixture
+def memoised_cru_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer repeated CRU monthly lookups from memory, with the real values.
+
+    Apply mode re-plans every science fix while it verifies the replay, and
+    each surface-temperature plan reads the CRU table again for every month,
+    so one ``validate_config`` call re-reads it several hundred times. The
+    tests using this fixture are about which findings carry ``current_value``,
+    not about CRU access, so each distinct (lat, lon, month) is read once and
+    the pipeline still sees the real climatology.
+    """
+    lookup = functools.lru_cache(maxsize=None)(
+        yaml_helpers.get_mean_monthly_air_temperature
+    )
+    monkeypatch.setattr(yaml_helpers, "get_mean_monthly_air_temperature", lookup)
+    monkeypatch.setattr(science_checks, "_get_mean_monthly_air_temperature", lookup)
+
+
+@pytest.mark.usefixtures("memoised_cru_lookup")
 @pytest.mark.parametrize("science_fixes", ["suggest", "apply"])
 def test_omitted_vs_explicit_null_across_planners_public_api(
     science_fixes: str,

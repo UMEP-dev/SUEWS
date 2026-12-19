@@ -733,6 +733,7 @@ def _run_xdist_guard_case(
 
 
 @pytest.mark.core
+@pytest.mark.medium
 def test_xdist_certification_rejects_crashes_collection_errors_and_timeouts(
     tmp_path: Path,
 ) -> None:
@@ -1296,6 +1297,7 @@ def _run_and_stage_four_e2e_shards(
 
 
 @pytest.mark.core
+@pytest.mark.medium
 def test_end_to_end_four_shard_pytest_cov_subprocess_combine_without_pytest(
     tmp_path: Path,
 ) -> None:

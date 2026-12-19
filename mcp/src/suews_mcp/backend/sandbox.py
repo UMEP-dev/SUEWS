@@ -20,6 +20,16 @@ class SUEWSMCPSandboxError(PermissionError):
     """Raised when a path resolves outside the configured project root."""
 
 
+class SUEWSMCPDocumentPreflightError(SUEWSMCPSandboxError):
+    """Raised when an in-sandbox config fails document read, decode, or YAML preflight.
+
+    Subclasses :class:`SUEWSMCPSandboxError` so callers catching sandbox
+    refusals still block unsafe documents, while ``validate_config`` can
+    separate document-level refusals from path-confinement and
+    forcing-reference resolution failures (gh#2874).
+    """
+
+
 def _canonical_path(path: Union[str, Path]) -> Path:
     try:
         if hasattr(os.path, "ALLOW_MISSING"):
@@ -162,13 +172,19 @@ class ProjectRoot:
                 pending.extend(current.iterdir())
         return resolved
 
-    def check_config(self, path: Path) -> None:
+    def check_config(self, path: Path, *, defer_document_shape: bool = False) -> None:
         """Confine forcing references using the inspector's config-relative base.
 
         The file is read with the converter's bounded loader, so an alias
         bomb or a recursive alias is refused before the document is built;
         a document the preflight cannot read safely is refused rather than
         passed on unconfined.
+
+        A document whose top level, ``model`` or ``model.control`` is not a
+        mapping carries no forcing reference to confine. By default it is
+        still refused, as before; ``validate_config`` passes
+        ``defer_document_shape=True`` so the validator reports the shape
+        itself (gh#2874).
         """
         import yaml
 
@@ -182,8 +198,27 @@ class ProjectRoot:
 
         try:
             data = load_yaml_bounded(path.read_text(encoding="utf-8"))
-            control = data.get("model", {}).get("control", {})
-            forcing = control.get("forcing", {})
+        except yaml.YAMLError:
+            # SUEWSConfig.from_yaml uses the same safe loader, so malformed
+            # YAML cannot reach an embedded file read. Keep CLI diagnostics.
+            return
+        except (OSError, UnicodeDecodeError, YamlUpgradeError) as exc:
+            raise SUEWSMCPDocumentPreflightError(
+                f"Cannot preflight config {path}: {exc}"
+            ) from exc
+
+        try:
+            if not defer_document_shape:
+                # Raises AttributeError, refused below, for a non-mapping
+                # top level, model or control, exactly as before gh#2874.
+                data.get("model", {}).get("control", {}).get("forcing", {})
+            if not isinstance(data, dict):
+                return
+            model = data.get("model")
+            control = model.get("control") if isinstance(model, dict) else None
+            if not isinstance(control, dict):
+                return
+            forcing = control.get("forcing")
             value = (
                 forcing["file"]
                 if isinstance(forcing, dict) and "file" in forcing
@@ -201,11 +236,9 @@ class ProjectRoot:
             for reference in value if isinstance(value, list) else [value]:
                 if isinstance(reference, str):
                     self.resolve(path.parent / reference)
-        except yaml.YAMLError:
-            # SUEWSConfig.from_yaml uses the same safe loader, so malformed
-            # YAML cannot reach an embedded file read. Keep CLI diagnostics.
-            return
-        except (OSError, ValueError, AttributeError, YamlUpgradeError) as exc:
+        except SUEWSMCPSandboxError:
+            raise
+        except (OSError, ValueError, AttributeError) as exc:
             raise SUEWSMCPSandboxError(
                 f"Cannot preflight config {path}: {exc}"
             ) from exc

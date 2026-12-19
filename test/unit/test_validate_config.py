@@ -2,7 +2,7 @@
 
 Acceptance for gh#1360:
 - ``--format json`` output validates against the canonical SUEWS Envelope.
-- Validation errors surface a ``schema_path`` and a ``hint``.
+- Validation errors surface canonical finding fields with ``yaml_path``, integer ``code``, ``code_name``, and ``issue_code`` (omitting ``hint`` and ``schema_path``).
 - Per ``.claude/rules/tests/patterns.md`` (Validation Edge Cases): every
   tightened input contract carries explicit regressions for negative
   values, the ``-999`` sentinel, and ``NaN`` — and at least one
@@ -236,7 +236,7 @@ def test_validate_malformed_mapping_emits_location(
     assert envelope["status"] == "error"
     expected = "model" if field == "model" else "model.physics"
     assert any(
-        (error.get("yaml_path") or error.get("schema_path") or "")
+        (error.get("yaml_path") or "")
         .replace(" -> ", ".") == expected
         and error.get("message")
         for error in envelope["errors"]
@@ -303,7 +303,7 @@ def test_site_longitude_source_compatibility(tmp_path, spelling):
         assert errors
         assert all(error["file"] == str(path) for error in errors)
         assert any(
-            "lon" in f"{error.get('schema_path')} {error['message']}"
+            "lon" in f"{error.get('yaml_path')} {error['message']}"
             for error in errors
         ), errors
     else:
@@ -1037,7 +1037,7 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
             # Independent expected field and reason, not just a non-empty error
             # or parity with another output produced by the same implementation.
             assert any(
-                issue["schema_path"] == expected_path
+                issue["yaml_path"] == expected_path
                 and (
                     issue["message"].startswith(expected_reason)
                     if case == "unknown-property"
@@ -1226,9 +1226,13 @@ def test_validate_invalid_sfr_returns_error_envelope(
     envelope = json.loads(result.stdout)
     assert envelope["status"] == "error"
     assert envelope["errors"], "expected non-empty errors array"
-    # At least one error must surface a schema path and a hint.
+    # At least one error must surface a canonical yaml_path and omit hint/schema_path.
     assert any(
-        err.get("schema_path") and err.get("hint") for err in envelope["errors"]
+        err.get("yaml_path") and isinstance(err.get("code"), int) and err.get("issue_code")
+        for err in envelope["errors"]
+    ), envelope["errors"]
+    assert all(
+        "hint" not in err and "schema_path" not in err for err in envelope["errors"]
     ), envelope["errors"]
 
 
@@ -1279,7 +1283,7 @@ def test_dry_run_rejects_storage_value_plus_nested_qf(
 
     assert not is_valid
     assert any(
-        "storage_heat" in f"{error.get('schema_path')} {error['message']}"
+        "storage_heat" in f"{error.get('yaml_path')} {error['message']}"
         for error in errors
     ), errors
 
@@ -1367,9 +1371,9 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
     assert not is_valid
 
     flagged = {
-        err["schema_path"]
+        err["yaml_path"]
         for err in errors
-        if (err.get("schema_path") or "").startswith("model.physics.")
+        if (err.get("yaml_path") or "").startswith("model.physics.")
     }
     # gh#1456 + gh#2363: when STEBBS is off/omitted, only the non-STEBBS
     # critical physics options are required; enabling STEBBS also requires the
@@ -1392,9 +1396,9 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
     is_valid_on, errors_on = _dry_run_errors(config_stebbs_on)
     assert not is_valid_on
     flagged_on = {
-        err["schema_path"]
+        err["yaml_path"]
         for err in errors_on
-        if (err.get("schema_path") or "").startswith("model.physics.")
+        if (err.get("yaml_path") or "").startswith("model.physics.")
     }
     expected_stebbs_on = {
         (
@@ -1434,7 +1438,7 @@ def test_validate_flat_stebbs_form_refused_as_loader_refuses(tmp_path: Path) -> 
     # The model check names the key by its path (gh#2680).
     assert any(
         e.get("rule_id") == "pydantic_model"
-        and "capacitance" in (e.get("schema_path") or "")
+        and "capacitance" in (e.get("yaml_path") or "")
         for e in errors
     ), errors
 
@@ -1564,9 +1568,16 @@ def test_validate_abc_malformed_input_envelope(tmp_path, content, mode):
     envelope = json.loads(result.stdout)
     assert envelope["status"] == "error"
     if mode == "public" and "unterminated" in content:
-        # The public feature gate already has a documented YAML-read envelope.
-        assert envelope["errors"][0]["code"] == "yaml_read_failed"
-        assert "Error reading YAML" in envelope["errors"][0]["message"]
+        # The public feature gate emits the unified YAML-read envelope.
+        assert envelope["errors"][0]["code"] == 2004
+        assert envelope["errors"][0]["code_name"] == "INVALID_YAML"
+        assert envelope["errors"][0]["issue_code"] == "document.yaml_syntax"
+        # The entry carries the canonical finding message; the
+        # "Error reading YAML file:" wrapper is table text only (gh#2874).
+        assert (
+            envelope["errors"][0]["message"]
+            == envelope["data"]["findings"][0]["message"]
+        )
         assert not (tmp_path / "updated_malformed.yml").exists()
         return
     data = envelope["data"]
@@ -1631,7 +1642,10 @@ def test_validate_full_pipeline_experimental_restriction_emits_json_envelope(
     assert result.exit_code == 1, result.output
     envelope = json.loads(result.stdout)
     assert envelope["status"] == "error"
-    assert envelope["errors"][0]["code"] == "experimental_features_restricted"
+    assert envelope["errors"][0]["code"] == 1005
+    assert envelope["errors"][0]["code_name"] == "PHYSICS_INCOMPATIBLE"
+    assert envelope["errors"][0]["issue_code"] == "scheme.experimental"
+    assert envelope["errors"][0]["rule_id"] == "experimental_features"
     # gh#1456: master toggle is now model.physics.stebbs.enabled; the
     # restriction message reflects the new nested surface.
     assert "STEBBS is enabled" in envelope["data"]["restrictions"][0]
@@ -1764,7 +1778,9 @@ def test_emit_pipeline_result_warning_status_matches_inner_report(
     envelope = json.loads(capsys.readouterr().out)
     assert envelope["status"] == "warning"
     assert envelope["errors"] == []
-    assert envelope["warnings"][0]["code"] == "forcing.runtime_warning"
+    assert envelope["warnings"][0]["code"] == 1001
+    assert envelope["warnings"][0]["code_name"] == "VALIDATION_FAILED"
+    assert envelope["warnings"][0]["issue_code"] == "forcing.runtime_warning"
     assert envelope["data"]["validation_report"]["overall_status"] == "WARNING"
 
 
@@ -1935,7 +1951,7 @@ def test_validate_passes_when_critical_physics_present(tmp_path: Path) -> None:
     physics_findings = [
         err
         for err in errors
-        if (err.get("schema_path") or "").startswith("model.physics.")
+        if (err.get("yaml_path") or "").startswith("model.physics.")
     ]
     assert is_valid, f"sample config should be valid; got errors: {errors}"
     assert physics_findings == [], (
@@ -2758,7 +2774,13 @@ def test_self_referencing_merge_does_not_break_the_command(tmp_path: Path) -> No
     assert result.exit_code == 1, result.output
     envelope = json.loads(result.stdout)
     assert envelope["status"] == "error"
-    assert "pipeline_execution_failed" not in result.stdout
+    assert envelope["errors"]
+    assert all(
+        err.get("issue_code") != "validator.internal_error"
+        and err.get("rule_id") != "pipeline_exception"
+        for err in envelope["errors"]
+    ), envelope["errors"]
+    assert envelope["data"]["validation_report"]["overall_status"] == "FAILED"
     assert (tmp_path / "updated_selfmerge.yml").is_file()
 
 
@@ -2867,12 +2889,9 @@ def test_validate_single_file_reports_engine_findings(tmp_path: Path) -> None:
     assert not is_valid
     assert all(isinstance(err, ValidationError) for err in errors)
     tstep = [err for err in errors if err.field.startswith("model.control.tstep")]
-    assert tstep, [err.to_dict() for err in errors]
-    # One finding per type the field allows: a model type and an integer.
-    assert {err.code for err in tstep} == {
-        ErrorCode.TYPE_ERROR,
-        ErrorCode.INVALID_VALUE,
-    }
+    assert len(tstep) >= 2, [err.to_dict() for err in errors]
+    # Every type-conversion failure for tstep carries value.wrong_type -> TYPE_ERROR (gh#2874).
+    assert {err.code for err in tstep} == {ErrorCode.TYPE_ERROR}
     assert {err.details["rule_id"] for err in tstep} == {"pydantic_model"}
     assert all("legacy_code" not in err.details for err in tstep)
     assert all("phase" not in err.details for err in tstep)
@@ -2893,6 +2912,12 @@ def test_validate_single_file_fills_the_callers_warnings(tmp_path: Path) -> None
     assert sorted(warn["rule_id"] for warn in warnings) == sorted(
         _SAMPLE_GEOMETRY_WARNING_RULES
     )
+    for warn in warnings:
+        assert "yaml_path" in warn
+        assert "schema_path" not in warn
+        assert isinstance(warn["code"], int)
+        assert isinstance(warn["code_name"], str)
+        assert isinstance(warn["issue_code"], str)
 
 
 def test_validate_single_file_refuses_a_file_without_a_yaml_extension(
@@ -3066,11 +3091,15 @@ def test_legacy_version_metadata_beside_schema_version_reports_blocking_finding(
     assert full_env["status"] == "error"
     assert full_env["data"]["verdict"] == "cannot_run"
     assert [f["yaml_path"] for f in full_env["data"]["findings"]] == expected_keys
-    assert [e["field"] for e in full_env["errors"]] == expected_keys
-    assert [e["schema_path"] for e in full_env["errors"]] == expected_keys
     assert [e["yaml_path"] for e in full_env["errors"]] == expected_keys
     assert all(
-        e.get("code") == "document.schema_unsupported"
+        "field" not in e and "schema_path" not in e and "hint" not in e
+        for e in full_env["errors"]
+    )
+    assert all(
+        e.get("code") == ErrorCode.SCHEMA_VERSION_MISMATCH.value
+        and e.get("code_name") == ErrorCode.SCHEMA_VERSION_MISMATCH.name
+        and e.get("issue_code") == "document.schema_unsupported"
         and e.get("rule_id") == "schema_version"
         for e in full_env["errors"]
     )
@@ -3096,10 +3125,14 @@ def test_legacy_version_metadata_beside_schema_version_reports_blocking_finding(
     assert [
         f["yaml_path"] for f in dry_env["data"]["files"][0]["findings"]
     ] == expected_keys
-    assert [e["field"] for e in dry_env["errors"]] == expected_keys
-    assert [e["schema_path"] for e in dry_env["errors"]] == expected_keys
+    assert [e["yaml_path"] for e in dry_env["errors"]] == expected_keys
     assert all(
-        e.get("code_name") == ErrorCode.SCHEMA_VERSION_MISMATCH.name
+        "field" not in e and "schema_path" not in e and "hint" not in e
+        for e in dry_env["errors"]
+    )
+    assert all(
+        e.get("code") == ErrorCode.SCHEMA_VERSION_MISMATCH.value
+        and e.get("code_name") == ErrorCode.SCHEMA_VERSION_MISMATCH.name
         and e.get("issue_code") == "document.schema_unsupported"
         and e.get("rule_id") == "schema_version"
         for e in dry_env["errors"]

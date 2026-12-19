@@ -284,21 +284,6 @@ def validation_error_code(
     )
 
 
-def pydantic_envelope_error(err_type: Any) -> str:
-    """Return the CLI envelope's ``ErrorCode`` name for model-check error *err_type*.
-
-    A missing field is ``MISSING_REQUIRED_FIELD``, a type error (``*_type``)
-    ``TYPE_ERROR`` and any other refusal ``INVALID_VALUE``, as the dry run's
-    own model check reported them before gh#2680.
-    """
-    slug = str(err_type).upper().replace(".", "_")
-    if slug == "MISSING":
-        return "MISSING_REQUIRED_FIELD"
-    if slug.endswith("_TYPE"):
-        return "TYPE_ERROR"
-    return "INVALID_VALUE"
-
-
 def collect_critical_physics_issues(
     raw_data: Mapping[str, Any],
     *,
@@ -322,7 +307,6 @@ def collect_critical_physics_issues(
                     phase="C",
                     severity=SEVERITY_ERROR,
                     code=absent_field_code(field_path),
-                    _envelope_error="MISSING_REQUIRED_FIELD",
                     message=(
                         f"{field_path}: required physics parameter is missing "
                         "from the input YAML; runtime requires an explicit "
@@ -738,7 +722,6 @@ def validate_phase_c(
             gridid_path = formatted_path
             loc_tuple = err.get("loc", ())
             err_type = err.get("type", "value_error")
-            envelope_error = pydantic_envelope_error(err_type)
             message = err.get("msg", str(err))
             cause = err.get("ctx", {}).get("error") if isinstance(err.get("ctx"), dict) else None
 
@@ -771,7 +754,6 @@ def validate_phase_c(
                             phase="C",
                             severity=SEVERITY_ERROR,
                             code=finding.code,
-                            _envelope_error=envelope_error,
                             message=finding.message,
                             yaml_path=finding_path,
                             site_gridid=site_gid,
@@ -802,7 +784,6 @@ def validate_phase_c(
                         phase="C",
                         severity=SEVERITY_ERROR,
                         code=invalid_code,
-                        _envelope_error=envelope_error,
                         message=message,
                         yaml_path=finding_path,
                         category="CONFIG_CONSISTENCY",
@@ -856,7 +837,6 @@ def validate_phase_c(
                     phase="C",
                     severity=SEVERITY_ERROR,
                     code=problem_code,
-                    _envelope_error=envelope_error,
                     message=message,
                     yaml_path=gridid_path,
                     # The displayed grid ID can be missing, coerced or repeated.
@@ -916,7 +896,6 @@ def validate_phase_c(
                 phase="C",
                 severity=SEVERITY_ERROR,
                 code="value.invalid",
-                _envelope_error="INVALID_VALUE",
                 message=str(exc),
                 category="CONFIG_CONSISTENCY",
                 verdict="needs_input",

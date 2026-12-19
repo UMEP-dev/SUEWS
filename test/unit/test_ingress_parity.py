@@ -877,9 +877,10 @@ def test_older_schema_graph(tmp_path):
     )
     assert result.exit_code == 1
     errors = json.loads(result.stdout)["errors"]
-    assert [(i["issue_code"], i["schema_path"], i["code_name"]) for i in errors] == [
+    assert [(i["issue_code"], i["yaml_path"], i["file"], i["code_name"]) for i in errors] == [
         (
             "document.invalid",
+            None,
             str(path),
             "VALIDATION_FAILED",
         )
@@ -1090,7 +1091,9 @@ def test_malformed_tag(route, value, tmp_path):
         result = _call(route, None, path, None, text)
         assert result.exit_code == 1
         [error] = json.loads(result.stdout)["errors"]
-        assert error["code"] == "yaml_read_failed"
+        assert error["code"] == 2004
+        assert error["code_name"] == "INVALID_YAML"
+        assert error["issue_code"] == "document.yaml_syntax"
         assert "scalar" in error["message"]
     else:
         with pytest.raises(_yaml_io.InvalidScalarError) as caught:
@@ -1403,10 +1406,9 @@ def test_incompatible_collection_tag(route, text, column, tmp_path, monkeypatch)
         result = _call(route, None, path, None, text)
         assert result.exit_code == 1
         [error] = json.loads(result.stdout)["errors"]
-        # Public mode reports YAML read errors before entering the pipeline.
-        assert error["code"] == (
-            "yaml_read_failed" if route == "json" else "document.yaml_syntax"
-        )
+        assert error["code"] == 2004
+        assert error["code_name"] == "INVALID_YAML"
+        assert error["issue_code"] == "document.yaml_syntax"
         assert f"line 1, column {column + 1}" in error["message"]
     elif route.startswith("path"):
         issues = _call(route, None, path, None, text)
@@ -2102,8 +2104,14 @@ def test_r20_entry_issue_parity_across_routes(tmp_path):
     written = validate_config(path, write_outputs=True)
     assert expected <= {(i.code, i.yaml_path) for i in written.errors}
     result = CliRunner().invoke(cli, ["--format", "json", "--continue-on-error", str(path)])
-    assert result.exit_code == 1 and "pipeline_execution_failed" not in result.stdout
-    assert expected <= {(i["code"], i["yaml_path"]) for i in json.loads(result.stdout)["errors"]}
+    assert result.exit_code == 1
+    cli_errors = json.loads(result.stdout)["errors"]
+    assert all(
+        e.get("issue_code") != "validator.internal_error"
+        and e.get("rule_id") != "pipeline_exception"
+        for e in cli_errors
+    ), cli_errors
+    assert expected <= {(i["issue_code"], i["yaml_path"]) for i in cli_errors}
 
 
 def test_r20_graph_refusal_still_terminal(monkeypatch):
@@ -2368,11 +2376,13 @@ def test_r20_policy_stop_retains_displaced_error(tmp_path):
     result = CliRunner().invoke(cli, ["--format", "json", "--stop-on-error", str(path)])
     assert result.exit_code == 1
     errors = json.loads(result.stdout)["errors"]
-    assert errors[0]["code"] == "experimental_features_restricted"
     assert [i["rule_id"] for i in errors] == [
-        "experimental_features", "spelling_clash", "invalid_field_value",
+        "spelling_clash", "invalid_field_value", "experimental_features",
     ]
-    assert errors[-1]["yaml_path"] == "model.physics.storage_heat_method.ohm.include_qf"
+    assert errors[-1]["issue_code"] == "scheme.experimental"
+    assert errors[-1]["code"] == 1005
+    assert errors[-1]["code_name"] == "PHYSICS_INCOMPATIBLE"
+    assert errors[1]["yaml_path"] == "model.physics.storage_heat_method.ohm.include_qf"
 
 
 @pytest.mark.parametrize("value", [None, 1, "x", [], {}, {"value": None}, {1: 2}])
@@ -2456,7 +2466,10 @@ def test_r21_utf8_json(tmp_path, route, invalid):
     assert result.exit_code == 1, result.output
     [error] = json.loads(result.stdout)["errors"]
     assert "utf-8" in error["message"]
-    if invalid == "yaml":
+    if route == "validate" and invalid == "yaml":
+        assert error["code"] == 2002 and error["code_name"] == "FILE_READ_ERROR"
+        assert error["issue_code"] == "document.unreadable"
+    elif invalid == "yaml":
         assert error["code"] == 2004 and error["code_name"] == "INVALID_YAML"
     else:
         assert error.get("code") != 2004 and error.get("code_name") != "INVALID_YAML"
@@ -2581,9 +2594,8 @@ def test_r23_authored_version_path(tmp_path, key, case):
         result = CliRunner().invoke(cli, ["--format", "json", *options, str(path)])
         assert result.exit_code == 1, result.output
         [error] = json.loads(result.stdout)["errors"]
-        assert error["field"] == error["schema_path"] == key
-        if not options:
-            assert error["yaml_path"] == key
+        assert error["yaml_path"] == key
+        assert "field" not in error and "schema_path" not in error and "hint" not in error
 
 
 @pytest.mark.parametrize("status", [
@@ -2856,7 +2868,8 @@ def test_r25_yaml_admission(tmp_path, kind, nested):
         assert issue.code == expected
         for dry_run in (False, True):
             error = _validation_error(path, mode, dry_run)
-            assert error["issue_code" if dry_run else "code"] == expected
+            assert error["issue_code"] == expected
+            assert isinstance(error["code"], int)
 
 
 @pytest.mark.parametrize("mode", ["public", "dev"])
@@ -2865,12 +2878,9 @@ def test_r25_parse_identity(tmp_path, mode):
     path.write_text("a: [", encoding="utf-8")
     error = _validation_error(path, mode, False)
     expected = "document.yaml_syntax"
+    assert error["code"] == 2004
     assert error["code_name"] == "INVALID_YAML"
     assert error["issue_code"] == expected
-    if mode == "public":
-        assert error["code"] == "yaml_read_failed"
-    else:
-        assert error["code"] == expected
 
 
 _FOLDS = [
@@ -3255,7 +3265,7 @@ def test_r26_parse_identity(tmp_path, mode):
     error = _validation_error(path, mode, False)
     assert error["issue_code"] == "document.yaml_syntax"
     assert error["code_name"] == "INVALID_YAML"
-    assert error["code"] == ("yaml_read_failed" if mode == "public" else error["issue_code"])
+    assert error["code"] == 2004
 
 
 @pytest.mark.parametrize("source", [".", "subdir"])

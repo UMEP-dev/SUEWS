@@ -927,14 +927,21 @@ def test_older_schema_errors_distinguish_schema_keywords(tmp_path) -> None:
     for yaml_path, code in expected.items():
         assert by_path.get(yaml_path) == code, (yaml_path, by_path)
 
-    # Integer envelope code_name stays INVALID_VALUE for non-required/non-type errors.
-    by_error_path = {e.get("schema_path"): e for e in envelope["errors"]}
+    # Integer envelope code_name maps strictly from issue_code (gh#2874).
+    expected_code_names = {
+        "field.unknown": "INVALID_VALUE",
+        "scheme.unknown_name": "INVALID_VALUE",
+        "value.wrong_type": "TYPE_ERROR",
+        "field.missing": "MISSING_REQUIRED_FIELD",
+        "value.out_of_range": "INVALID_VALUE",
+    }
+    by_error_path = {e.get("yaml_path"): e for e in envelope["errors"]}
     for yaml_path, code in expected.items():
         assert by_error_path[yaml_path]["issue_code"] == code, (
             yaml_path,
             by_error_path[yaml_path],
         )
-        assert by_error_path[yaml_path]["code_name"] == "INVALID_VALUE", (
+        assert by_error_path[yaml_path]["code_name"] == expected_code_names[code], (
             yaml_path,
             by_error_path[yaml_path],
         )
@@ -1605,7 +1612,7 @@ def test_ast_guard_negative_patterns_and_comparison_exclusion() -> None:
         '    local_lookup = {"warning": {"code": "forcing.runtime_warning"}}\n'
         '    unused_pair = ("forcing.runtime_warning", "note")\n'
         '    code, _ = unused_pair\n'
-        '    _emit_pipeline_startup_error("forcing.runtime_warning", code="invalid_input_file")\n'
+        '    _emit_pipeline_startup_error("forcing.runtime_warning", error_code=None)\n'
         '    if issue.code == "forcing.runtime_warning" or code == "forcing.runtime_warning":\n'
         '        return bool(local_lookup)\n'
         '    return issue.code == "forcing.runtime_warning"\n'

@@ -140,7 +140,7 @@ def test_building_dyohm_zero_lambda_c_is_not_ready_and_does_not_run(
         envelope = json.loads(res.stdout)
         assert envelope["data"]["verdict"] == "cannot_run"
         assert [
-            (e["site_index"], e["rule_id"], e["schema_path"])
+            (e["site_index"], e["rule_id"], e["yaml_path"])
             for e in envelope["errors"]
         ] == [(0, "dyohm_storage_inputs", "sites[0].properties.lambda_c")]
         assert all("legacy_code" not in e for e in envelope["errors"])

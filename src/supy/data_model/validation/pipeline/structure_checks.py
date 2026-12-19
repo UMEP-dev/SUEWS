@@ -3559,7 +3559,6 @@ def _issues_from_phase_a_state(
             phase="A",
             severity=severity,
             code=absent_field_code(str(full_path), unresolved=FIELD_MISSING),
-            _envelope_error="MISSING_REQUIRED_FIELD" if is_physics else None,
             message=f"Missing parameter: {full_path}",
             yaml_path=str(full_path),
             category="STRUCTURE",

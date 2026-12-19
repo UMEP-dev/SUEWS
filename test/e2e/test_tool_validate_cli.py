@@ -73,8 +73,25 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
         "morphology",
     ], valid_env["warnings"]
     assert all("legacy_code" not in w for w in valid_env["warnings"])
+    assert all(
+        isinstance(w["code"], int)
+        and w["code_name"]
+        and w["issue_code"]
+        and w["file"] == str(valid_cfg)
+        and "yaml_path" in w
+        and not ({"schema_path", "field", "path", "location", "hint", "details"} & set(w))
+        for w in valid_env["warnings"]
+    ), valid_env["warnings"]
     assert valid_env["data"]["is_valid"] is True
     assert valid_env["data"]["verdict"] == "config_runnable"
+    valid_file_entry = valid_env["data"]["files"][0]
+    assert valid_file_entry["verdict"] == "config_runnable"
+    assert valid_file_entry["findings"]
+    assert valid_file_entry["rule_evaluations"]
+    assert any(
+        rec["rule_id"] == "pydantic_model" and rec["status"] == "completed"
+        for rec in valid_file_entry["rule_evaluations"]
+    ), valid_file_entry["rule_evaluations"]
     assert valid_env["errors"] == []
     assert valid_env["meta"]["schema_version"]
     assert "--dry-run" in valid_env["meta"]["command"]
@@ -94,6 +111,16 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     assert struct_env["data"]["is_valid"] is False
     assert struct_env["data"]["verdict"] == "cannot_run"
     assert struct_env["errors"]
+    assert all(
+        isinstance(err["code"], int)
+        and err["code_name"]
+        and err["issue_code"]
+        and err["file"] == str(struct_cfg)
+        and "yaml_path" in err
+        and not ({"schema_path", "field", "path", "location", "hint", "details"} & set(err))
+        for err in struct_env["errors"]
+    ), struct_env["errors"]
+    assert struct_env["data"]["files"][0]["rule_evaluations"]
     assert any(
         "nlayer" in str(err.get("message", "")).lower()
         or "expected 4" in str(err.get("message", "")).lower()
@@ -205,3 +232,47 @@ def test_real_cli_validate_config_rejects_omitted_drainage_block_under_default_f
         "storage_drain_params" in str(err.get("message", ""))
         for err in drain_env["errors"]
     ), drain_env["errors"]
+
+
+@_require_installed_cli
+def test_real_cli_validate_config_malformed_and_invalid_utf8_match_unified_envelope(
+    tmp_path: Path,
+) -> None:
+    """MCP validate_config handles invalid UTF-8, non-mapping YAML, and model: null with unified envelopes."""
+    from suews_mcp.tools import validate_config  # noqa: PLC0415
+
+    # 1. Invalid UTF-8 bytes in project-local file.
+    bad_utf8 = tmp_path / "bad_utf8.yml"
+    bad_utf8.write_bytes(b"name: \xff\xfe\n")
+    utf8_env = validate_config(str(bad_utf8), project_root=str(tmp_path))
+    assert utf8_env["status"] == "error", utf8_env
+    assert utf8_env["data"]["verdict"] == "cannot_run"
+    assert utf8_env["data"]["files"][0]["findings"]
+    assert utf8_env["data"]["files"][0]["rule_evaluations"]
+    assert utf8_env["errors"][0]["code"] == 2002
+    assert utf8_env["errors"][0]["code_name"] == "FILE_READ_ERROR"
+    assert utf8_env["errors"][0]["issue_code"] == "document.unreadable"
+    assert utf8_env["errors"][0]["yaml_path"] is None
+
+    # 2. Non-mapping top-level YAML reaches CLI cleanly and returns unified envelope.
+    non_map = tmp_path / "list_top.yml"
+    non_map.write_text("- item1\n- item2\n", encoding="utf-8")
+    non_map_env = validate_config(str(non_map), project_root=str(tmp_path))
+    assert non_map_env["status"] == "error", non_map_env
+    assert non_map_env["data"]["verdict"] == "cannot_run"
+    assert non_map_env["data"]["files"][0]["rule_evaluations"]
+    assert non_map_env["errors"][0]["code"] == 2004
+    assert non_map_env["errors"][0]["code_name"] == "INVALID_YAML"
+    assert non_map_env["errors"][0]["issue_code"] == "document.not_mapping"
+
+    # 3. Mapping with ``model: null`` reaches CLI cleanly and returns unified envelope.
+    model_null = tmp_path / "model_null.yml"
+    model_null.write_text("model: null\n", encoding="utf-8")
+    null_env = validate_config(str(model_null), project_root=str(tmp_path))
+    assert null_env["status"] == "error", null_env
+    assert null_env["data"]["verdict"] == "cannot_run"
+    assert null_env["data"]["files"][0]["rule_evaluations"]
+    assert all(
+        isinstance(e["code"], int) and e["code_name"] and e["issue_code"]
+        for e in null_env["errors"]
+    ), null_env["errors"]

@@ -309,8 +309,12 @@ def test_output_error_names_unrestored_outputs_in_both_cli_renderers(
     assert "Traceback" not in result.output
     if out_format == "json":
         envelope = json.loads(result.stdout)
-        assert envelope["errors"][0]["code"] == "output_write_failed"
-        message = envelope["errors"][0]["message"]
+        pub_error = envelope["errors"][-1]
+        assert pub_error["code"] == 2003
+        assert pub_error["code_name"] == "FILE_WRITE_ERROR"
+        assert pub_error["issue_code"] == "validator.internal_error"
+        assert pub_error["rule_id"] == "pipeline_exception"
+        message = pub_error["message"]
     else:
         message = result.stdout
 

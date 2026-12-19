@@ -380,7 +380,10 @@ def test_public_abc_concurrent_write_failure_preserves_good_set_and_retries(sour
         assert failed.returncode == 1, failed.stdout + failed.stderr
         envelope = json.loads(failed.stdout)
         assert envelope["status"] == "error"
-        assert envelope["errors"][0]["code"] == "output_write_failed"
+        assert envelope["errors"][0]["code"] == 2003
+        assert envelope["errors"][0]["code_name"] == "FILE_WRITE_ERROR"
+        assert envelope["errors"][0]["issue_code"] == "validator.internal_error"
+        assert envelope["errors"][0]["rule_id"] == "pipeline_exception"
         assert "injected final JSON publication failure" in envelope["errors"][0]["message"]
         assert _products(source) == good_control
         evidence = Path(envelope["data"]["evidence_dir"])
@@ -675,7 +678,10 @@ def test_public_abc_interrupt_with_failed_rollback_names_unrestored_outputs(
         envelope = json.loads(result.stdout)  # Exactly one envelope on stdout.
         assert envelope["status"] == "error"
         error, = envelope["errors"]
-        assert error["code"] == "output_publication_interrupted"
+        assert error["code"] == 2003
+        assert error["code_name"] == "FILE_WRITE_ERROR"
+        assert error["issue_code"] == "validator.internal_error"
+        assert error["rule_id"] == "pipeline_exception"
         assert str(report_txt) in error["message"]
         assert "injected interrupt during JSON publication" in error["message"]
         assert "injected rollback failure on the text report" in error["message"]

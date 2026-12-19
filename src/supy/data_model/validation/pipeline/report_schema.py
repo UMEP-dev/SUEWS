@@ -22,8 +22,10 @@ the stdout ``--format json`` envelope's ``data.validation_report``.
 
 from __future__ import annotations
 
+import decimal
 import difflib
 import json
+import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -140,8 +142,14 @@ def public_yaml_path(
         return None
     head = _SITE_HEAD_RE.match(raw)
     if head is not None:
-        written = int(head.group(1) or head.group(2))
-        index = site_index if site_index is not None else written
+        if site_index is not None:
+            index = site_index
+        else:
+            raw_index = head.group(1) or head.group(2)
+            try:
+                index = int(raw_index)
+            except ValueError:
+                return raw if rooted else None
         return f"sites[{index}]{raw[head.end():]}"
     if rooted:
         return raw
@@ -193,6 +201,46 @@ def catalogue_category(rule_id: str | None) -> str | None:
     return None
 
 
+def _json_safe_site_gridid(value: Any) -> int | float | str | None:
+    """Return a JSON-serialisable site identifier, or ``None`` if unrepresentable."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        try:
+            str(value)
+        except ValueError:
+            return None
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, str):
+        return value
+    return None
+
+
+def _json_safe_value(value: Any) -> Any:
+    """Coerce an authored or suggested finding value into a JSON-serialisable form."""
+    if value is None or isinstance(value, (bool, str)):
+        return value
+    if isinstance(value, int):
+        try:
+            str(value)
+        except ValueError:
+            # Past ``sys.get_int_max_str_digits()`` ``str`` refuses; Decimal
+            # formatting is not limited, so the authored digits survive.
+            return format(decimal.Decimal(value), "f")
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, (list, tuple)):
+        return [_json_safe_value(item) for item in value]
+    if isinstance(value, Mapping):
+        return {str(k): _json_safe_value(v) for k, v in value.items()}
+    if isinstance(value, (bytes, bytearray)):
+        return value.decode("utf-8", errors="backslashreplace")
+    return str(value)
+
+
 @dataclass
 class Issue:
     """One discrete validator finding.
@@ -218,13 +266,6 @@ class Issue:
     rule_id: Optional[str] = None
     blocked_rules: tuple[str, ...] = ()
     also_reported_by: tuple[str, ...] = field(default=(), kw_only=True)
-    #: The ``ErrorCode`` name the CLI envelope reports when this finding is an
-    #: error, for a model-check finding whose envelope code depends on how the
-    #: model check refused the input rather than on the problem (``None``: the
-    #: envelope code follows from ``code`` and ``rule_id``). A stopgap that
-    #: keeps the integer envelope codes unchanged; gh#2874, which gives the
-    #: envelope one shape, retires it.
-    _envelope_error: Optional[str] = field(default=None, repr=False, compare=False)
     #: The path as the rule wrote it, before ``public_yaml_path``; it keeps
     #: findings that name no field apart in deduplication.
     _source_path: Optional[str] = field(default=None, repr=False, compare=False)
@@ -304,16 +345,21 @@ class Issue:
         """Return the phase-free unified finding representation (gh#2681, gh#2624)."""
         resolved_category = catalogue_category(self.rule_id)
         category = resolved_category if resolved_category is not None else self.category
+        safe_site_index = (
+            self.site_index
+            if (isinstance(self.site_index, int) and not isinstance(self.site_index, bool))
+            else None
+        )
         out: dict[str, Any] = {
             "code": self.code,
             "rule_id": self.rule_id,
             "severity": self.severity,
             "message": self.message,
             "yaml_path": self.yaml_path,
-            "site_gridid": self.site_gridid,
-            "site_index": self.site_index,
+            "site_gridid": _json_safe_site_gridid(self.site_gridid),
+            "site_index": safe_site_index,
             "category": category,
-            "suggested_value": self.suggested_value,
+            "suggested_value": _json_safe_value(self.suggested_value),
             "applied_fix": self.applied_fix,
             "verdict": self.verdict,
         }
@@ -967,10 +1013,6 @@ def _promote_duplicate_targets(targets: Sequence[Issue], incoming: Issue) -> boo
             )
         ):
             target.suggested_value = incoming.suggested_value
-        if incoming._envelope_error is not None and (
-            target._envelope_error is None or promoted_severity
-        ):
-            target._envelope_error = incoming._envelope_error
         if incoming._covered_switches:
             target._covered_switches = tuple(
                 dict.fromkeys((*target._covered_switches, *incoming._covered_switches))
@@ -1473,7 +1515,6 @@ def merge_typo_findings(
             u_entries = eligible_unknown[u_leaf]
             m_entries = eligible_missing[m_leaf]
             u_phase_idx, u_issue = u_entries[0]
-            orig_envelope = u_issue._envelope_error
             u_issue._drift_hint = None
 
             for m_phase_idx, m_issue in m_entries:
@@ -1494,8 +1535,6 @@ def merge_typo_findings(
                     if m_issue.severity == SEVERITY_ERROR:
                         phases[m_phase_idx]._absorbed_error_rules.add(m_rid)
 
-            if orig_envelope is not None:
-                u_issue._envelope_error = orig_envelope
             u_issue._drift_hint = None
             u_label = _ascii_label(u_leaf)
             m_label = _ascii_label(m_leaf)

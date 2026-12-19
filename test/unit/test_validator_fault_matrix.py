@@ -168,14 +168,9 @@ _INTERNAL_FAILURE_PREFIXES = (
 _INTERNAL_FAILURE_CODES = (
     "validator.rule_failed",
     "validator.internal_error",
+    "validator.init_failed",
     "document.not_found",
     "document.unreadable",
-    "pipeline_execution_failed",
-    "yaml_processor_unavailable",
-    "yaml_read_failed",
-    "invalid_input_file",
-    "output_publication_interrupted",
-    "output_write_failed",
 )
 
 
@@ -228,14 +223,10 @@ def _run(route: str, path, *, stop: bool) -> Outcome:
     entries = []
     for error in json.loads(result.stdout)["errors"]:
         if isinstance(error, dict):
-            # A dry run carries the validator's code as ``issue_code``.
+            # Unified envelope carries the validator's problem code as ``issue_code``
+            # and its canonical location as ``yaml_path`` (gh#2874).
             code = str(error.get("issue_code") or error.get("code") or "")
-            location = str(
-                error.get("schema_path")
-                or error.get("field")
-                or error.get("path")
-                or ""
-            )
+            location = str(error.get("yaml_path") or "")
             entries.append(
                 Entry(
                     code,
@@ -346,12 +337,9 @@ def test_each_pair_of_faults(tmp_path, route: str, pair) -> None:
     [
         ("validator.rule_failed", ""),
         ("validator.internal_error", ""),
-        ("pipeline_execution_failed", ""),
-        ("yaml_processor_unavailable", ""),
-        ("yaml_read_failed", ""),
-        ("invalid_input_file", ""),
-        ("output_publication_interrupted", ""),
-        ("output_write_failed", ""),
+        ("validator.init_failed", ""),
+        ("document.not_found", ""),
+        ("document.unreadable", ""),
         ("", "Validation could not finish: "),
         ("", "Error reading YAML file: "),
         ("", "Extended A/B/C dry-run validation failed: "),
@@ -371,8 +359,8 @@ def test_wrapper_diagnostics_are_not_recognised(code: str, prefix: str) -> None:
 @pytest.mark.parametrize(
     "code,prefix",
     [
-        ("validation_incomplete", "Validation could not finish: "),
-        ("pipeline_execution_failed", ""),
+        ("validator.internal_error", "Validation could not finish: "),
+        ("validator.init_failed", ""),
     ],
 )
 def test_wrapper_crashes_fail_instead_of_xfail(monkeypatch, tmp_path, route, code, prefix):

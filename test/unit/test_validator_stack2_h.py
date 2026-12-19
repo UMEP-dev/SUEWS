@@ -557,7 +557,8 @@ def test_issue_1973_stebbs_indoor_temp_remains_excluded() -> None:
     ]
     assert indoor_adjs
     # Existing CRU behaviour sets temperature_air_indoor_initial to monthly CRU (10.0 C), NOT setpoint (21.0).
-    assert indoor_adjs[0].new_value == "10.0 C"
+    assert indoor_adjs[0].new_value == pytest.approx(10.0)
+    assert indoor_adjs[0].unit == "C"
     assert indoor_adjs[0].physics is True
 
 
@@ -700,7 +701,7 @@ def test_seasonal_planner_preserves_fully_specified_dst_and_fills_half_pair() ->
     }
     plan_half = plan_seasonal_patches(data_half, "2023-07-01", 2023, dls_cls=_StubDLS)
     dls_adjs = {a.parameter: a.new_value for a in plan_half.adjustments}
-    assert dls_adjs.get("anthropogenic_emissions.enddls") == "300"
+    assert dls_adjs.get("anthropogenic_emissions.enddls") == 300
     assert "anthropogenic_emissions.startdls" not in dls_adjs
 
 
@@ -2522,7 +2523,9 @@ def test_omitted_soilstore_over_capacity_proposes_repair_with_omission_provenanc
     assert paved_patches[0].new_value == pytest.approx(100.0)
     paved_adjs = [a for a in plan_100.adjustments if "paved.soilstore" in a.parameter]
     assert len(paved_adjs) == 1
-    assert "omitted" in paved_adjs[0].old_value
+    assert paved_adjs[0].old_value is None
+    assert paved_adjs[0].unit == "mm"
+    assert "omitted" in paved_adjs[0].reason
     assert paved_adjs[0].requires_consent is True
 
     # Normalise + invert restores omission cleanly.

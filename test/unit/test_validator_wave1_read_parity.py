@@ -2811,8 +2811,14 @@ def test_r16_co2_display():
         "profile.working_day.b",
         "profile.holiday.a",
     ]
-    assert item.old_value.endswith("4 related parameters - " + ", ".join(paths))
+    assert item.suggested_value is None
     assert "4 related parameters" in item.message
+    assert ", ".join(paths) in item.message
+    finding = item.to_issue().to_finding_dict()
+    assert finding["action_kind"] == "tool_apply"
+    assert [c["path"] for c in finding["changes"]] == [
+        f"sites[0].properties.anthropogenic_emissions.co2.{p}" for p in paths
+    ]
     assert list(item.patches[0].old_value) == paths
     assert nullify_tree_in_place(deepcopy(block)) == paths
 

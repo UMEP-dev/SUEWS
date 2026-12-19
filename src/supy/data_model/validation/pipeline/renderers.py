@@ -195,7 +195,10 @@ def _render_suggested_updates(
         )
     for issue in issues:
         label = _issue_label(issue)
-        lines.append(f"-- {label}{_site_suffix(issue)}: {issue.message}")
+        msg = issue.message
+        if issue.source and issue.source not in msg:
+            msg = f"{msg} Source: {issue.source}" if msg else issue.source
+        lines.append(f"-- {label}{_site_suffix(issue)}: {msg}")
     return lines
 
 

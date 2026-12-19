@@ -24,8 +24,10 @@ from __future__ import annotations
 
 import difflib
 import json
+import math
 import re
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -62,6 +64,47 @@ VALID_SEVERITIES = frozenset({
 })
 
 VALID_PHASES = frozenset({"A", "B", "C"})
+VALID_ACTION_KINDS = frozenset({"tool_apply", "guidance"})
+
+
+class _UnsetType:
+    """Sentinel distinguishing an omitted ``current_value`` from YAML ``None``."""
+
+    def __repr__(self) -> str:
+        return "<UNSET>"
+
+    def __copy__(self) -> _UnsetType:
+        return self
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> _UnsetType:
+        return self
+
+
+_UNSET: Any = _UnsetType()
+
+
+def json_safe_value(value: Any) -> Any:
+    """Convert values (including non-finite floats, tuples, and NumPy scalars) to strict JSON-safe Python values."""
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "Infinity" if value > 0 else "-Infinity"
+        return value
+    if hasattr(value, "item") and not isinstance(value, (dict, list, tuple, Mapping)):
+        try:
+            scalar = value.item()
+            if scalar is None or isinstance(scalar, (bool, int, float, str)):
+                return json_safe_value(scalar)
+        except Exception:
+            pass
+    if isinstance(value, (list, tuple)):
+        return [json_safe_value(v) for v in value]
+    if isinstance(value, Mapping):
+        return {str(k): json_safe_value(v) for k, v in value.items()}
+    return str(value)
 
 
 def is_invalid_field_finding(finding: Any) -> bool:
@@ -218,6 +261,11 @@ class Issue:
     rule_id: Optional[str] = None
     blocked_rules: tuple[str, ...] = ()
     also_reported_by: tuple[str, ...] = field(default=(), kw_only=True)
+    current_value: Any = field(default=_UNSET, kw_only=True)
+    unit: str | None = field(default=None, kw_only=True)
+    source: str | None = field(default=None, kw_only=True)
+    changes: tuple[dict[str, Any], ...] = field(default=(), kw_only=True)
+    action_kind: str | None = field(default=None, kw_only=True)
     #: The ``ErrorCode`` name the CLI envelope reports when this finding is an
     #: error, for a model-check finding whose envelope code depends on how the
     #: model check refused the input rather than on the problem (``None``: the
@@ -296,9 +344,38 @@ class Issue:
             )
         )
         self.blocked_rules = tuple(self.blocked_rules)
+        if isinstance(self.unit, str):
+            self.unit = self.unit.strip() or None
+        if isinstance(self.source, str):
+            self.source = self.source.strip() or None
+        self.changes = tuple(deepcopy(dict(item)) for item in self.changes)
+        if (
+            self.action_kind is not None
+            and self.action_kind not in VALID_ACTION_KINDS
+        ):
+            raise ValueError(
+                f"Invalid action_kind {self.action_kind!r}; expected one of "
+                f"{sorted(VALID_ACTION_KINDS)}"
+            )
         resolved_category = catalogue_category(self.rule_id)
         if resolved_category is not None:
             self.category = resolved_category
+        if self.action_kind is None:
+            self.action_kind = self._resolved_action_kind()
+
+    def _resolved_action_kind(self) -> str | None:
+        """Return ``'tool_apply'``, ``'guidance'``, or ``None`` for this finding."""
+        if self.action_kind is not None:
+            return self.action_kind
+        if (
+            self.changes
+            or self.severity in {SEVERITY_SUGGESTION, SEVERITY_APPLIED_FIX}
+            or self.applied_fix
+        ):
+            return "tool_apply"
+        if self.suggested_value is not None and self.rule_id != "default_applied":
+            return "guidance"
+        return None
 
     def to_finding_dict(self) -> dict:
         """Return the phase-free unified finding representation (gh#2681, gh#2624)."""
@@ -310,13 +387,24 @@ class Issue:
             "severity": self.severity,
             "message": self.message,
             "yaml_path": self.yaml_path,
-            "site_gridid": self.site_gridid,
+            "site_gridid": json_safe_value(self.site_gridid),
             "site_index": self.site_index,
             "category": category,
-            "suggested_value": self.suggested_value,
+            "suggested_value": json_safe_value(self.suggested_value),
             "applied_fix": self.applied_fix,
             "verdict": self.verdict,
         }
+        if self.current_value is not _UNSET:
+            out["current_value"] = json_safe_value(self.current_value)
+        if self.unit is not None:
+            out["unit"] = self.unit
+        if self.source is not None:
+            out["source"] = self.source
+        if self.changes:
+            out["changes"] = [json_safe_value(c) for c in self.changes]
+        effective_action_kind = self._resolved_action_kind()
+        if effective_action_kind is not None:
+            out["action_kind"] = effective_action_kind
         if self.also_reported_by:
             out["also_reported_by"] = list(self.also_reported_by)
         if self.blocked_rules:
@@ -840,6 +928,32 @@ def rewrite_written_paths(
                 issue.yaml_path = public_yaml_path(
                     rewritten, site_index=issue.site_index, rooted=issue._rooted
                 )
+            if issue.changes:
+                updated_changes: list[dict[str, Any]] = []
+                changed_any = False
+                for entry in issue.changes:
+                    entry_path = entry.get("path")
+                    if isinstance(entry_path, str) and entry_path:
+                        rewritten_entry = _rewrite_one_path(
+                            entry_path,
+                            written_paths,
+                            site_index=issue.site_index,
+                        )
+                        if rewritten_entry != entry_path:
+                            public_entry = public_yaml_path(
+                                rewritten_entry,
+                                site_index=issue.site_index,
+                                rooted=issue._rooted,
+                            )
+                            if public_entry and public_entry != entry_path:
+                                new_entry = dict(entry)
+                                new_entry["path"] = public_entry
+                                updated_changes.append(new_entry)
+                                changed_any = True
+                                continue
+                    updated_changes.append(entry)
+                if changed_any:
+                    issue.changes = tuple(updated_changes)
         evals = phase_rep.extra.get("rule_evaluations")
         if isinstance(evals, list):
             for rec in evals:
@@ -959,14 +1073,45 @@ def _promote_duplicate_targets(targets: Sequence[Issue], incoming: Issue) -> boo
             target.site_index = incoming.site_index
         if target.site_gridid is None and incoming.site_gridid is not None:
             target.site_gridid = incoming.site_gridid
-        if incoming.suggested_value is not None and (
-            target.suggested_value is None
-            or (
-                incoming.severity == SEVERITY_SUGGESTION
-                and target.severity != SEVERITY_SUGGESTION
-            )
-        ):
+        incoming_action_kind = incoming._resolved_action_kind()
+        target_action_kind = target._resolved_action_kind()
+        incoming_tool_apply = (
+            incoming_action_kind == "tool_apply"
+            or incoming.severity in {SEVERITY_SUGGESTION, SEVERITY_APPLIED_FIX}
+            or bool(incoming.changes)
+        )
+        target_tool_apply = (
+            target_action_kind == "tool_apply"
+            or target.severity in {SEVERITY_SUGGESTION, SEVERITY_APPLIED_FIX}
+            or bool(target.changes)
+        )
+        if incoming_tool_apply and not target_tool_apply:
             target.suggested_value = incoming.suggested_value
+            if incoming.current_value is not _UNSET:
+                target.current_value = incoming.current_value
+            target.unit = incoming.unit
+            if incoming.source is not None:
+                target.source = incoming.source
+            if incoming.changes:
+                target.changes = incoming.changes
+            target.action_kind = "tool_apply"
+        else:
+            if incoming.suggested_value is not None and target.suggested_value is None:
+                target.suggested_value = incoming.suggested_value
+                if incoming_action_kind is not None and target.action_kind is None:
+                    target.action_kind = incoming_action_kind
+            if incoming.current_value is not _UNSET and target.current_value is _UNSET:
+                target.current_value = incoming.current_value
+            if incoming.unit is not None and target.unit is None:
+                target.unit = incoming.unit
+            if incoming.source is not None and target.source is None:
+                target.source = incoming.source
+            if incoming.changes and not target.changes:
+                target.changes = incoming.changes
+            if incoming_action_kind == "tool_apply":
+                target.action_kind = "tool_apply"
+            elif incoming_action_kind == "guidance" and target.action_kind is None:
+                target.action_kind = "guidance"
         if incoming._envelope_error is not None and (
             target._envelope_error is None or promoted_severity
         ):
@@ -1505,6 +1650,8 @@ def merge_typo_findings(
                 f"did you mean '{m_label}'? Rename '{u_label}' to '{m_label}'."
             )
             u_issue.suggested_value = f"Rename '{u_label}' to '{m_label}'"
+            if u_issue._resolved_action_kind() != "tool_apply":
+                u_issue.action_kind = "guidance"
 
     for phase_idx, dropped_ids in dropped_ids_by_phase.items():
         phase_rep = phases[phase_idx]

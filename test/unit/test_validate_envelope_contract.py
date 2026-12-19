@@ -1401,7 +1401,7 @@ def test_older_schema_internal_error_records_incomplete_rule_evaluation(
 def test_older_schema_loader_overflow_reports_internal_error_not_crash(
     tmp_path: Path,
 ) -> None:
-    """A YAML escape that overflows the loader under --schema-version is reported, not raised."""
+    """A YAML escape that overflows the older-schema loader is an incomplete internal error."""
     cfg = tmp_path / "old_overflow.yml"
     cfg.write_text('name: "\\UFFFFFFFF"\n', encoding="utf-8")
     env = _invoke_json(

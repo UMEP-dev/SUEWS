@@ -485,8 +485,6 @@ _INTERNAL_ERROR_RULE_ENVELOPE_ERRORS: dict[str, str] = {
 }
 
 
-
-
 def _resolve_error_code(
     issue_code: str | None,
     rule_id: str | None = None,
@@ -537,7 +535,7 @@ def _issue_from_mapping(mapping: Any):
         site_index=raw.get("site_index"),
         category=raw.get("category"),
         suggested_value=raw.get("suggested_value"),
-        applied_fix=bool(raw.get("applied_fix", False)),
+        applied_fix=bool(raw.get("applied_fix")),
         verdict=raw.get("verdict"),
         rule_id=raw.get("rule_id") or details.get("rule_id"),
         _rooted=raw.get("yaml_path") is not None,
@@ -2163,9 +2161,6 @@ def _execute_pipeline(
     from ..data_model.validation.pipeline.report_schema import (
         SEVERITY_ERROR,
         Issue,
-        PhaseReport,
-        ValidationReport,
-        populate_blocked_rules,
     )
     from ..data_model.validation.readiness import missing_run_ready_records
 
@@ -2184,7 +2179,7 @@ def _execute_pipeline(
             ok_experimental,
             restrictions_violated,
             read_error,
-            preloaded_user_data,
+            _preloaded_user_data,
         ) = _experimental_features_restriction_with_data(
             user_yaml_file,
             mode,

@@ -4715,10 +4715,10 @@ sites:
       building_frac:
         value:
         - 0.38
-        - 0.28
-        - 0.03
+        - 0.269
+        - 0.0409
         ref:
-          desc: "Derived from site morphology: plan fraction of buildings in each layer; lowest layer equals bldgs.sfr, upper layers follow the layer mean of bldgs.sfr * P(H > z) for H ~ N(bldgh = 22 m, h_std = 5 m) to within 0.01, chosen so the profile's mean height sum(building_frac_i * dz_i) / building_frac_0 = 8.36 / 0.38 equals bldgh = 22.0 m exactly"
+          desc: "Derived from site morphology: plan fraction of buildings in each layer; lowest layer equals bldgs.sfr, upper layers follow the layer mean of bldgs.sfr * P(H > z) for H ~ N(bldgh = 22 m, h_std = 5 m) to within 0.005, chosen so the profile's mean height sum(building_frac_i * dz_i) / building_frac_0 = 8.36 m / 0.38 equals bldgh = 22.0 m exactly"
       building_scale:
         value:
         - 45.0

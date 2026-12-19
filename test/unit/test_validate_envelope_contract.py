@@ -1584,8 +1584,14 @@ def test_envelope_entry_drops_legacy_keys_from_mapping_input() -> None:
 
 def test_overlong_integer_value_keeps_decimal_digits() -> None:
     """An integer past the str() digit limit is kept as its decimal text."""
-    value = 10**5000 + 7
-    text = report_schema_mod._json_safe_value(value)
+    # The limit is configurable (PYTHONINTMAXSTRDIGITS); pin the default.
+    prev_limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(4300)
+    try:
+        value = 10**5000 + 7
+        text = report_schema_mod._json_safe_value(value)
+    finally:
+        sys.set_int_max_str_digits(prev_limit)
     assert isinstance(text, str)
     assert len(text) == 5001
     assert text.startswith("1") and text.endswith("7")

@@ -2069,8 +2069,15 @@ class SUEWSSimulation:
                 for site in getattr(self._config, "sites", [])
             ]
             try:
+                from .data_model.core.resolution import (  # ruff: ignore[import-outside-top-level]
+                    resolve_config_parameters,
+                )
+
+                resolved_cfg, _ = resolve_config_parameters(
+                    self._config, copy_on_noop=False
+                )
                 config_block["effective_sha256"] = json_sha256(
-                    self._config.model_dump(mode="json")
+                    resolved_cfg.model_dump(mode="json")
                 )
             except Exception:  # pragma: no cover - never let hashing fail a run
                 config_block["effective_sha256"] = None

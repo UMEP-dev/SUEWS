@@ -925,6 +925,151 @@ def test_invalid_snow_selector_direct_helpers_and_cli_stop_on_error(
     ), envelope
 
 
+# gh#2993: ``experimental_features`` applies when any one of its switches is
+# on, so one valid switch known to be on decides that it applies even when the
+# other switch is invalid. Each case: (snow value, stebbs.enabled value,
+# expected record status, expected blocked_by, expected restriction messages).
+_ANY_SWITCH_ON_CASES: tuple[
+    tuple[str, Any, Any, str, tuple[str, ...], tuple[str, ...]], ...
+] = (
+    ("stebbs-on-snow-999", 999, True, "completed", (), ("STEBBS is enabled",)),
+    (
+        "stebbs-maybe-snow-on",
+        "enabled",
+        "maybe",
+        "completed",
+        (),
+        ("Snow calculations are enabled",),
+    ),
+    (
+        "stebbs-null-snow-on",
+        "enabled",
+        None,
+        "completed",
+        (),
+        ("Snow calculations are enabled",),
+    ),
+    ("stebbs-off-snow-999", 999, False, "blocked", ("model.physics.snow",), ()),
+    (
+        "stebbs-maybe-snow-off",
+        "disabled",
+        "maybe",
+        "blocked",
+        ("model.physics.stebbs.enabled",),
+        (),
+    ),
+    (
+        "both-invalid",
+        999,
+        "maybe",
+        "blocked",
+        ("model.physics.stebbs.enabled", "model.physics.snow"),
+        (),
+    ),
+)
+
+
+@pytest.mark.parametrize("mode", ["public", "dev"])
+@pytest.mark.parametrize(
+    ("snow", "stebbs_enabled", "status", "blocked_by", "messages"),
+    [case[1:] for case in _ANY_SWITCH_ON_CASES],
+    ids=[case[0] for case in _ANY_SWITCH_ON_CASES],
+)
+def test_experimental_features_decided_by_a_valid_switch_that_is_on(
+    snow: Any,
+    stebbs_enabled: Any,
+    status: str,
+    blocked_by: tuple[str, ...],
+    messages: tuple[str, ...],
+    mode: str,
+) -> None:
+    """An invalid switch does not hide a restriction a valid switch already shows (gh#2993)."""
+    cfg = _fresh_sample()
+    physics = cfg["model"]["physics"]
+    physics["snow"] = snow
+    physics["stebbs"]["enabled"] = stebbs_enabled
+
+    report = validate_config(cfg, mode=mode, forcing="off")
+
+    record = _records_by_id(report)["experimental_features"]
+    assert record["status"] == status, record
+    assert tuple(record.get("blocked_by") or ()) == blocked_by, record
+    own = [i for i in _all_issues(report) if i.rule_id == "experimental_features"]
+    assert len(own) == len(messages), [(i.severity, i.message) for i in own]
+    for issue, text in zip(own, messages, strict=True):
+        assert issue.code == "scheme.experimental"
+        assert text in issue.message
+        assert issue.severity == ("ERROR" if mode == "public" else "WARNING")
+    # The invalid switch is still reported once, as a blocking error.
+    invalid = [
+        i
+        for i in _all_issues(report)
+        if i.rule_id == "invalid_field_value" and i.category == "VALIDATOR"
+    ]
+    assert invalid, "the invalid switch must still be reported"
+    assert report.verdict == "cannot_run"
+
+
+def test_experimental_features_any_switch_on_decision_direct() -> None:
+    """``decide_rule_applicability`` decides "applies" from one valid switch that is on."""
+    from supy.data_model.validation.applicability import (  # ruff: ignore[import-outside-top-level]
+        decide_rule_applicability,
+    )
+
+    meta = rules_core.STATIC_RULE_CATALOGUE["experimental_features"]
+    cfg = _fresh_sample()
+    cfg["model"]["physics"]["snow"] = 999
+    cfg["model"]["physics"]["stebbs"]["enabled"] = True
+    invalid: dict[str, Any] = {}
+    decision = decide_rule_applicability(meta, cfg, invalid_out=invalid)
+    assert decision.value == "applies"
+    assert decision.blocked_by == ()
+    # The invalid switch is still handed on to be reported.
+    assert "model.physics.snow" in invalid
+
+    cfg["model"]["physics"]["stebbs"]["enabled"] = False
+    decision = decide_rule_applicability(meta, cfg)
+    assert decision.value == "unknown"
+    assert decision.blocked_by == ("model.physics.snow",)
+
+
+def test_invalid_snow_with_stebbs_on_cli_stop_on_error_reports_both(
+    tmp_path: Path,
+) -> None:
+    """gh#2993 reproducer: the dry run reports the STEBBS restriction beside the invalid snow value."""
+    from click.testing import CliRunner  # ruff: ignore[import-outside-top-level]
+
+    from supy.cmd.suews_cli import cli  # ruff: ignore[import-outside-top-level]
+
+    cfg = _fresh_sample()
+    cfg["model"]["physics"]["snow"] = 999
+    cfg["model"]["physics"]["stebbs"]["enabled"] = True
+    yaml_path = tmp_path / "mixed.yml"
+    yaml_path.write_text(_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "validate",
+            "--dry-run",
+            "--mode",
+            "public",
+            "--forcing",
+            "off",
+            "--format",
+            "json",
+            str(yaml_path),
+        ],
+    )
+    assert result.exit_code == 1, result.output
+    errors = json.loads(result.output).get("errors", [])
+    rules = [err.get("rule_id") for err in errors]
+    assert "experimental_features" in rules, errors
+    assert "invalid_field_value" in rules, errors
+    snow_errors = [e for e in errors if "model.physics.snow" in str(e.get("message"))]
+    assert snow_errors, errors
+
+
 @pytest.mark.core
 @pytest.mark.slow
 def test_planners_without_errors_collector_run_when_enabled_and_block_invalid_switches() -> (

@@ -21,6 +21,7 @@ import yaml
 
 from supy.cmd.table_converter import convert_table_cmd
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION
+from supy.data_model.configuration.frozen_schema import matching_releases
 from supy.data_model.configuration.migration import SchemaMigrator
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.field_names import bridge_renames
@@ -42,6 +43,12 @@ RELEASE_FIXTURE = (
 PRE_DRIFT_FIXTURE = (
     REPO_ROOT / "test" / "fixtures" / "release_configs" / "2026.1.28.yml"
 )
+
+
+@pytest.fixture(scope="session")
+def _warmed_frozen_schema_validators() -> None:
+    """Compile frozen release matchers once per worker in setup, not in a test's call phase."""
+    matching_releases({}, None)
 
 
 @pytest.fixture
@@ -518,7 +525,7 @@ class TestYamlUpgradeModule:
         assert "parameter_source" not in stebbs
         assert master_key not in reloaded["model"]["physics"]
 
-    @pytest.mark.medium
+    @pytest.mark.usefixtures("_warmed_frozen_schema_validators")
     def test_missing_signature_raises_error_message_points_at_from_flag(
         self, release_yaml: Path, tmp_path: Path
     ):
@@ -537,6 +544,7 @@ class TestYamlUpgradeModule:
         assert "-f <release tag>" in str(excinfo.value)
 
     @staticmethod
+    @pytest.mark.usefixtures("_warmed_frozen_schema_validators")
     def test_missing_signature_resolved_by_content(
         release_yaml: Path, tmp_path: Path
     ):

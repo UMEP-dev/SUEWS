@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -94,6 +95,13 @@ exit 99
 """
 
 _UV_STUB = """#!/usr/bin/env bash
+if [[ -n "${STUB_UV_LOG:-}" ]]; then
+  {
+    printf '%s' "uv"
+    for argument in "$@"; do printf '\\037%s' "$argument"; done
+    printf '\\n'
+  } >> "$STUB_UV_LOG"
+fi
 exit 0
 """
 
@@ -128,6 +136,7 @@ def _run_step(
     lane_path_is_directory: bool = False,
     lane_directory_entry: str | None = None,
     summary_is_directory: bool = False,
+    lane: str = "unit",
 ) -> tuple[subprocess.CompletedProcess[str], list[Call]]:
     """Run the step with stubbed statuses; return the result and the calls.
 
@@ -146,15 +155,16 @@ def _run_step(
     if occupy_lane_directory:
         (tmp_path / "ci-metrics").write_text("not a directory\n", encoding="utf-8")
     if lane_file is not None or lane_path_is_directory:
-        _lane_document(tmp_path).parent.mkdir()
+        lane_doc = _lane_document(tmp_path, lane=lane)
+        lane_doc.parent.mkdir()
         if lane_path_is_directory:
-            _lane_document(tmp_path).mkdir()
+            lane_doc.mkdir()
             if lane_directory_entry is not None:
-                (_lane_document(tmp_path) / lane_directory_entry).write_text(
+                (lane_doc / lane_directory_entry).write_text(
                     "left by an earlier step\n", encoding="utf-8"
                 )
         else:
-            _lane_document(tmp_path).write_text(lane_file, encoding="utf-8")
+            lane_doc.write_text(lane_file, encoding="utf-8")
     if summary_is_directory:
         (tmp_path / "step-summary.md").mkdir()
     stubs = tmp_path / "bin"
@@ -170,12 +180,13 @@ def _run_step(
         "PATH": f"{stubs}{os.pathsep}{os.environ.get('PATH', '')}",
         "HOME": str(tmp_path),
         "RUNNER_TEMP": str(runner_temp),
-        "LANE": "unit",
-        "MARKER_EXPR": "unit",
+        "LANE": lane,
+        "MARKER_EXPR": lane,
         "SHARD": "1-of-2",
         "SUEWS_SOURCE_LANE_ONLY": "1",
-        "SUEWS_CI_METRICS": "ci-metrics/unit.json",
+        "SUEWS_CI_METRICS": f"ci-metrics/{lane}.json",
         "STUB_LOG": str(log),
+        "STUB_UV_LOG": str(tmp_path / "uv.log"),
         "STUB_PARALLEL": str(parallel),
         "STUB_SERIAL": str(serial),
         "STUB_MERGE": str(merge),
@@ -215,9 +226,9 @@ def _merge_calls(calls: list[Call]) -> list[Call]:
     return [call for call in calls if call[1][1:2] == ["merge"]]
 
 
-def _lane_document(tmp_path: Path) -> Path:
+def _lane_document(tmp_path: Path, lane: str = "unit") -> Path:
     """Return where the step publishes the lane's document (``SUEWS_CI_METRICS``)."""
-    return tmp_path / "ci-metrics" / "unit.json"
+    return tmp_path / "ci-metrics" / f"{lane}.json"
 
 
 def _step_summary(tmp_path: Path) -> str:
@@ -643,3 +654,79 @@ def test_the_upload_step_uploads_exactly_the_published_lane_document() -> None:
     )
     assert "printf 'published=true\\n' >> \"$GITHUB_OUTPUT\"" in run_step["run"]
     assert upload["with"]["if-no-files-found"] == "error"
+
+
+def _uv_calls(tmp_path: Path) -> list[list[str]]:
+    """Return recorded ``uv`` argument vectors from ``STUB_UV_LOG``."""
+    return [
+        line.split("\x1f")[1:]
+        for line in (tmp_path / "uv.log").read_text(encoding="utf-8").splitlines()
+        if line
+    ]
+
+
+@pytest.mark.core
+@pytest.mark.e2e
+@_BASH_SKIP
+def test_tooling_lane_installs_pinned_coverage_tools_and_unit_does_not(
+    tmp_path: Path,
+) -> None:
+    """The source-lane step installs exact python_coverage pins for tooling only."""
+    source_wf = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    run_step = next(
+        step
+        for job in source_wf["jobs"].values()
+        for step in job.get("steps", [])
+        if step.get("name") == STEP_NAME
+    )
+    assert run_step["env"]["LANE"] == "${{ inputs.lane }}"
+
+    cov_install = next(
+        step["run"]
+        for step in yaml.safe_load(
+            (REPO_ROOT / ".github/workflows/build-wheels-reusable.yml").read_text(
+                encoding="utf-8"
+            )
+        )["jobs"]["python_coverage"]["steps"]
+        if "pytest-cov==" in str(step.get("run", ""))
+    )
+    cov_active_lines = "\n".join(
+        line
+        for line in cov_install.splitlines()
+        if not line.lstrip().startswith("#")
+    )
+    expected_pins = {
+        pin
+        for pin in re.findall(r"\b[\w.-]+==[\w.]+", cov_active_lines)
+        if pin.startswith(("pytest-cov==", "coverage=="))
+    }
+    assert {pin.split("==")[0] for pin in expected_pins} == {"pytest-cov", "coverage"}
+
+    tooling_dir = tmp_path / "tooling"
+    tooling_dir.mkdir()
+    tooling_res, _ = _run_step(tooling_dir, 0, 0, lane="tooling")
+    assert tooling_res.returncode == 0, tooling_res.stdout + tooling_res.stderr
+    (tooling_uv,) = _uv_calls(tooling_dir)
+
+    unit_dir = tmp_path / "unit"
+    unit_dir.mkdir()
+    unit_res, _ = _run_step(unit_dir, 0, 0, lane="unit")
+    assert unit_res.returncode == 0, unit_res.stdout + unit_res.stderr
+    (unit_uv,) = _uv_calls(unit_dir)
+
+    def _normalise(argv: list[str], root: Path) -> list[str]:
+        return [arg.replace(str(root), "<ROOT>") for arg in argv]
+
+    tooling_norm = _normalise(tooling_uv, tooling_dir)
+    unit_norm = _normalise(unit_uv, unit_dir)
+    assert tooling_norm[:2] == ["pip", "install"]
+    assert unit_norm[:2] == ["pip", "install"]
+    assert "" not in tooling_norm
+    assert "" not in unit_norm
+    assert not any(
+        "pytest-cov" in arg or "coverage" in arg for arg in unit_norm
+    )
+    assert tooling_norm[: len(unit_norm)] == unit_norm
+    extra = tooling_norm[len(unit_norm) :]
+    assert len(extra) == len(expected_pins)
+    assert set(extra) == expected_pins

@@ -35,8 +35,8 @@ contracts are summarised in :ref:`units_migration_guide`.
 
 .. _output_water_flux_units:
 
-Water fluxes, resampling and units metadata
--------------------------------------------
+Water fluxes and resampling
+---------------------------
 
 From output contract ``2.0.0`` onwards, saved text and Parquet output writes
 every water flux (71 variables across ``SUEWS``, ``snow`` and ``debug``:
@@ -79,15 +79,15 @@ fluxes to rate units (``mm h-1``, ``mm d-1``, ``kg m-2 s-1``):
    hourly = output.resample("h")               # mm per hour, summed
    rates = hourly.to_units({"Rain": "mm h-1"}) # mm h-1, interval mean
 
-**DailyState water totals.** ``P_day`` and daily water-use totals
+**DailyState water totals.** ``Rain_daily`` and daily water-use totals
 (``WU_<veg>_total``, ``WU_<veg>_auto`` and ``WU_<veg>_manual`` for ``EveTr``,
-``DecTr`` and ``Grass``, and the deprecated ``WU_EveTr1-3``, ``WU_DecTr1-3``
-and ``WU_Grass1-3``, where 1, 2 and 3 are total, automatic and manual) remain
-daily totals in mm
-(accepting amount units such as ``mm`` or ``kg m-2`` and refusing rate units),
-carrying ``time: sum`` metadata with ``daily_coverage_s`` in text sidecars.
-When resampled across multiple days (for example ``output.resample("ME")``),
-these totals sum rather than taking the last day's value.
+``DecTr`` and ``Grass``) remain daily totals in ``mm`` with ``time: sum``.
+They keep the model's raw sums, including a partial first day, and sum when
+resampled (for example ``output.resample("ME")``); a run ending part-way
+through a day writes no row for that day. Coverage is informational:
+``daily_coverage_s`` in text sidecars and ``supy_output_daily_coverage_s`` in
+Parquet attrs never divide the totals. Amount requests (``mm``, ``m``,
+``kg m-2``) are accepted; rate units are rejected.
 
 **Calendar periods and partial intervals.** Output can be resampled to fixed
 or calendar frequencies (``"W"``, ``"MS"``, ``"ME"``, ``"YE"``) using the same
@@ -98,19 +98,66 @@ saved directly (except ``DailyState`` resampled beyond one day); calendar-resamp
 output cannot be saved to fixed-interval SUEWS files; write ``monthly.df`` with
 pandas instead.
 
-**Self-describing units metadata.** Every saved text file ``<file>`` gets a
-companion ``<file>.units.json`` sidecar containing ``output_contract_version``
-and per-column ``units``, ``cell_methods`` (CF Conventions, e.g.
-``time: mean (interval: 1 hour)``), ``description``, ``interval`` and
-``units_metadata``. Parquet output stores the same fields in Arrow schema and
-field metadata, and ``output.units.metadata`` exposes them in memory:
+Units in saved output
+---------------------
+
+The output registry owns units, time operations and temperature kinds. The
+serialisation annotations below sit outside the output contract catalogue and
+need no independent contract release. The catalogue version is recorded as
+``output_contract_version`` and the SuPy release that wrote the file as
+``supy_version``.
+
+**Text sidecars.** Every saved text output table gets a companion
+``<filename>.units.json`` file. Sidecars are auxiliary files; save methods
+retain their primary-file return lists. The file records
+``output_contract_version``, ``supy_version``, and a ``columns`` object using
+the table's column names (with surrounding whitespace padding stripped),
+including date coordinates. Each known column contains
+``units``, ``cell_methods`` (CF Conventions, e.g.
+``time: mean (interval: 1 hour)``), ``description`` (the long registry
+description), ``interval`` and, where set, ``units_metadata``. Unregistered
+columns contain ``{"status": "unknown"}``; units are never guessed.
+
+**Parquet metadata.** Parquet output carries the same strings in each data
+field's Arrow metadata, and ``output_contract_version`` and ``supy_version`` in
+the file schema metadata. This applies to whole files and every part of a
+streamed output folder. Pandas index metadata is retained. Final-state and
+run-summary Parquet files have different schemas and are not output-registry
+tables.
+
+**Intervals.** The interval comes from the writer's output frequency, after
+resampling. For example, hourly ``Rain`` has ``units: kg m-2 s-1``,
+``interval: 1 hour`` and ``cell_methods: time: mean (interval: 1 hour)``.
+Native five-minute output uses ``5 minutes``. ``DailyState`` water totals
+describe the ``covered day``; other ``DailyState`` statistics retain ``1 day``
+and point values retain ``time: point``. An interval qualifies a time
+operation, not the physical unit string. When saving native-step Parquet
+without model state or a stored interval attribute, the writer infers the
+interval from the regular cadence of the timestamps and raises ``ValueError``
+if no regular interval can be determined.
+
+**In-memory metadata.** ``output.units[("SUEWS", "Rain")]`` returns the unit
+string. The ``output.units.metadata`` mapping exposes the same CF fields,
+including ``units_metadata`` for temperature kind, and is read-only at both
+levels. Its interval describes the held rows (or, for streamed output without a
+stored ``supy_output_interval_s`` attribute, the explicitly configured
+``model.control.output.freq``); a resampled output object reports its new
+interval for fixed frequencies, while calendar frequencies such as ``"ME"``
+and outputs without run context (or a stored interval attribute) omit
+``interval`` for columns outside ``DailyState``.
 
 .. code-block:: python
 
    import json
+   import pyarrow.parquet as pq
+
+   schema = pq.read_schema(
+       "Output/KCL_SUEWS_output.parquet/part-2012-001.parquet"
+   )  # or a single-file Parquet path
+   field_metadata = schema.field(0).metadata
 
    with open("KCL1_2012_SUEWS_60.txt.units.json", encoding="utf-8") as f:
        meta = json.load(f)
-   meta["output_contract_version"]           # "3.1.0"
+   meta["output_contract_version"]           # current output contract version
    meta["columns"]["Rain"]["units"]          # "kg m-2 s-1"
    meta["columns"]["Rain"]["cell_methods"]   # "time: mean (interval: 1 hour)"

@@ -1033,6 +1033,11 @@ def validate_single_file(
     ``suews validate``, the file must have a ``.yml`` or ``.yaml``
     extension; any other file is refused with ``FILE_READ_ERROR``.
 
+    When *warnings* is a list, each warning is appended to it as the same
+    entry dict ``suews validate --format json`` puts in ``warnings[]``: the
+    canonical finding fields plus ``file``, integer ``code``, ``code_name``
+    and ``issue_code``, with ``yaml_path`` as its only location (gh#2874).
+
     Returns:
         Tuple of (is_valid, list_of_errors); each error is a
         ``ValidationError`` and the engine's code is in its
@@ -1789,6 +1794,9 @@ def _render_pipeline_result(
                 yaml_path=None,
                 rule_id="temporary_cleanup_failed",
             )
+            # The warning is listed in data.findings too, as every other
+            # envelope entry is (gh#2874).
+            data["findings"] = [*data["findings"], cleanup_issue.to_finding_dict()]
             warnings.append(
                 _envelope_entry(
                     cleanup_issue,

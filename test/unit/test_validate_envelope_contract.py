@@ -466,6 +466,11 @@ def test_render_pipeline_result_cleanup_warning_and_none_report_file(
     assert cleanup["issue_code"] == "validator.cleanup_warning"
     assert cleanup["yaml_path"] is None
     assert "path" not in cleanup
+    cleanup_findings = [
+        f for f in env["data"]["findings"] if f["rule_id"] == "temporary_cleanup_failed"
+    ]
+    assert len(cleanup_findings) == 1
+    assert cleanup_findings[0]["code"] == "validator.cleanup_warning"
 
 
 def test_startup_1_processor_unavailable_emits_unified_envelope(

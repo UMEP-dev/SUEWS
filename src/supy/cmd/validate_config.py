@@ -319,6 +319,21 @@ def _older_schema_errors(file_path: Path, schema: dict) -> list:
                 },
             )
         ]
+    except Exception as e:
+        # Any other loader failure (for example an escape such as
+        # "\UFFFFFFFF" raising OverflowError) is the validator's own failure,
+        # reported as the current-schema route reports it, never a crash.
+        return [
+            ValidationError(
+                code=ErrorCode.PROCESSING_ERROR,
+                message=str(e),
+                location=str(file_path),
+                details={
+                    "issue_code": INTERNAL_ERROR,
+                    "rule_id": "older_schema_validation",
+                },
+            )
+        ]
 
     # Phase 3: physics spelling flattening and saved JSON Schema evaluation
     errors: List = []

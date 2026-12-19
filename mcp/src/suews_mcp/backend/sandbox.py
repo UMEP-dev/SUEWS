@@ -172,13 +172,19 @@ class ProjectRoot:
                 pending.extend(current.iterdir())
         return resolved
 
-    def check_config(self, path: Path) -> None:
+    def check_config(self, path: Path, *, defer_document_shape: bool = False) -> None:
         """Confine forcing references using the inspector's config-relative base.
 
         The file is read with the converter's bounded loader, so an alias
         bomb or a recursive alias is refused before the document is built;
         a document the preflight cannot read safely is refused rather than
         passed on unconfined.
+
+        A document whose top level, ``model`` or ``model.control`` is not a
+        mapping carries no forcing reference to confine. By default it is
+        still refused, as before; ``validate_config`` passes
+        ``defer_document_shape=True`` so the validator reports the shape
+        itself (gh#2874).
         """
         import yaml
 
@@ -202,6 +208,10 @@ class ProjectRoot:
             ) from exc
 
         try:
+            if not defer_document_shape:
+                # Raises AttributeError, refused below, for a non-mapping
+                # top level, model or control, exactly as before gh#2874.
+                data.get("model", {}).get("control", {}).get("forcing", {})
             if not isinstance(data, dict):
                 return
             model = data.get("model")

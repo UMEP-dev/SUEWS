@@ -1102,6 +1102,46 @@ def test_mcp_forcing_path_through_regular_file_stays_sandbox_error(
     assert result["errors"][0].get("code") != ErrorCode.FILE_READ_ERROR.value
 
 
+@pytest.mark.parametrize(
+    "text",
+    ["[]\n", "model: 5\n", "model:\n  control: [1]\n"],
+    ids=["top_level_list", "model_scalar", "control_list"],
+)
+def test_mcp_non_mapping_deferral_is_limited_to_validate_config(
+    tmp_path: Path, text: str
+) -> None:
+    """Only validate_config defers a non-mapping document; the other tools still refuse it."""
+    from suews_mcp.tools import (  # ruff: ignore[import-outside-top-level] -- only this test needs them
+        assess_readiness,
+        convert_config,
+        inspect_config,
+    )
+
+    cfg = tmp_path / "shape.yml"
+    cfg.write_text(text, encoding="utf-8")
+    root = ProjectRoot(tmp_path)
+    with pytest.raises(SUEWSMCPSandboxError, match="Cannot preflight config"):
+        root.check_config(cfg)
+    assert root.check_config(cfg, defer_document_shape=True) is None
+
+    for result in (
+        inspect_config("shape.yml", project_root=str(tmp_path)),
+        assess_readiness("shape.yml", project_root=str(tmp_path)),
+        convert_config("shape.yml", "out.yml", project_root=str(tmp_path)),
+    ):
+        assert result["status"] == "error"
+        assert "Cannot preflight config" in result["errors"][0]["message"]
+
+    validated = mcp_validate_config("shape.yml", project_root=str(tmp_path))
+    cli = _invoke_json(
+        ["--dry-run", "--forcing", "off", "--format", "json", str(cfg.resolve())],
+        expected_exit=1,
+    )
+    assert validated["status"] == "error"
+    assert validated["errors"] == cli["errors"]
+    assert "Cannot preflight config" not in json.dumps(validated)
+
+
 def test_mcp_non_yaml_extension_with_duplicate_keys_matches_cli_precedence(
     tmp_path: Path,
 ) -> None:
@@ -1162,10 +1202,22 @@ def test_full_cli_matches_dry_run_when_invalid_switch_holds_back_policy(
     data["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
     cfg = _write_yaml(tmp_path / "mixed.yml", data)
     monkeypatch.chdir(tmp_path)
-    common = ["--mode", "public", "--forcing", "off", "--format", "json"]
+    common = [
+        "--mode",
+        "public",
+        "--forcing",
+        "off",
+        "--format",
+        "json",
+        "--stop-on-error",
+    ]
 
     dry = _invoke_json(["--dry-run", *common, str(cfg)], expected_exit=1)
-    full = _invoke_json(["--stop-on-error", *common, str(cfg)], expected_exit=1)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["mixed.yml"]
+    full = _invoke_json([*common, str(cfg)], expected_exit=1)
+    # --stop-on-error writes its outputs for this input error, as for any other.
+    for name in ("report_mixed.txt", "report_mixed.json", "updated_mixed.yml"):
+        assert (tmp_path / name).is_file(), name
 
     def _keys(env: dict[str, Any]) -> list[tuple[Any, ...]]:
         return sorted(
@@ -1344,6 +1396,38 @@ def test_older_schema_internal_error_records_incomplete_rule_evaluation(
     assert env_root["data"]["verdict"] == "cannot_run"
     assert env_root["errors"][0]["yaml_path"] is None
     assert env_root["data"]["files"][0]["findings"][0]["yaml_path"] is None
+
+
+def test_older_schema_loader_overflow_reports_internal_error_not_crash(
+    tmp_path: Path,
+) -> None:
+    """A YAML escape that overflows the loader under --schema-version is reported, not raised."""
+    cfg = tmp_path / "old_overflow.yml"
+    cfg.write_text('name: "\\UFFFFFFFF"\n', encoding="utf-8")
+    env = _invoke_json(
+        [
+            "--dry-run",
+            "--schema-version",
+            "2026.5",
+            "--format",
+            "json",
+            str(cfg),
+        ],
+        expected_exit=1,
+    )
+    assert env["data"]["verdict"] == "incomplete"
+    assert len(env["errors"]) == 1
+    _assert_unified_entry(env["errors"][0], expected_file=str(cfg))
+    assert env["errors"][0]["code"] == ErrorCode.PROCESSING_ERROR.value
+    assert env["errors"][0]["issue_code"] == "validator.internal_error"
+    assert env["errors"][0]["rule_id"] == "older_schema_validation"
+    older_evals = [
+        rec
+        for rec in env["data"]["files"][0]["rule_evaluations"]
+        if rec["rule_id"] == "older_schema_validation"
+    ]
+    assert len(older_evals) == 1
+    assert older_evals[0]["status"] == "incomplete"
 
 
 def test_binary_gridiv_emits_json_safe_envelope_on_full_cli_and_dry_run(

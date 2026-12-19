@@ -106,7 +106,7 @@ def validate_config(
 
     command = f"suews validate --dry-run --format json {path}"
     try:
-        root.check_config(path)
+        root.check_config(path, defer_document_shape=True)
     except SUEWSMCPDocumentPreflightError as exc:
         preflight = _preflight_validation_envelope(exc, file=path, command=command)
         if preflight is not None:

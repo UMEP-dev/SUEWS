@@ -1268,6 +1268,7 @@ def test_policy_clashes_rank_raw_spellings_once(
             assert result.exit_code == 1, result.output
             payload = json.loads(result.stdout)
             findings = payload["data"]["findings"]
+            assert payload["data"]["validation_report"]["findings"] == findings
             all_rules = [
                 f.get("rule_id") for f in [*payload["errors"], *findings]
             ]

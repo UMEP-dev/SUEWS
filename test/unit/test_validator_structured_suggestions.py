@@ -800,30 +800,30 @@ def test_omitted_vs_null_dls_timezone_and_defaulted_sfr() -> None:
         assert by_nu[param]["current_value"] is None
         assert by_nu[param]["changes"][0]["current_value"] is None
 
-    # Defaulted land-cover surface (water omitted with 0.0 default) vs explicit surface.
+    # Defaulted land-cover surface (paved omitted with 1/7 default) vs explicit surfaces.
     cfg_def = _load_sample()
     cfg_def["sites"][0]["properties"]["land_cover"].pop("paved", None)
-    cfg_def["sites"][0]["properties"]["land_cover"]["bldgs"]["sfr"] = {"value": 0.41}
-    cfg_def["sites"][0]["properties"]["land_cover"]["evetr"]["sfr"] = {"value": 0.0}
-    cfg_def["sites"][0]["properties"]["land_cover"]["dectr"]["sfr"] = {"value": 0.0}
-    cfg_def["sites"][0]["properties"]["land_cover"]["grass"]["sfr"] = {"value": 0.0}
-    cfg_def["sites"][0]["properties"]["land_cover"]["bsoil"]["sfr"] = {"value": 0.0}
-    cfg_def["sites"][0]["properties"]["land_cover"]["water"]["sfr"] = {"value": 0.15995}
+    six_each = (6.0 / 7.0 - 5e-5) / 6.0
+    for surface in ("bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
+        cfg_def["sites"][0]["properties"]["land_cover"][surface]["sfr"] = {
+            "value": six_each
+        }
     sfr_def_plan = plan_land_cover_fraction_patches(cfg_def)
-    if sfr_def_plan.adjustments and sfr_def_plan.adjustments[0].parameter == "paved.sfr":
-        sfr_def_f = (
-            science_checks._adjustment_to_suggestion(
-                science_checks._to_scientific_adjustments(sfr_def_plan.adjustments)[0]
-            )
-            .to_issue()
-            .to_finding_dict()
+    assert len(sfr_def_plan.adjustments) == 1
+    assert sfr_def_plan.adjustments[0].parameter == "paved.sfr"
+    sfr_def_f = (
+        science_checks._adjustment_to_suggestion(
+            science_checks._to_scientific_adjustments(sfr_def_plan.adjustments)[0]
         )
-        assert "current_value" not in sfr_def_f
-        assert "current_value" not in sfr_def_f["changes"][0]
+        .to_issue()
+        .to_finding_dict()
+    )
+    assert "current_value" not in sfr_def_f
+    assert "current_value" not in sfr_def_f["changes"][0]
 
 
-def test_quoted_numeric_inputs_and_small_disabled_block_per_leaf_units() -> None:
-    """Quoted numeric scalars report numeric types and small disabled blocks resolve per-leaf units."""
+def test_quoted_numeric_inputs_scalar_and_surface_temperatures() -> None:
+    """Quoted numeric scalars emit typed numeric metadata while preserving raw patches."""
     cfg = _load_sample()
     cfg["sites"][0]["initial_states"]["dectr"]["lai_id"] = {"value": "1.0"}
     cfg["sites"][0]["properties"]["timezone"] = {"value": "2"}
@@ -857,21 +857,104 @@ def test_quoted_numeric_inputs_and_small_disabled_block_per_leaf_units() -> None
     assert isinstance(tsfc_ch["current_value"], float)
     assert tsfc_ch["current_value"] == pytest.approx(2.0)
 
-    # Small disabled building_archetype block (<= 25 leaves) resolves per-leaf units.
+
+def test_small_disabled_blocks_per_leaf_units_and_quoted_values() -> None:
+    """Small disabled blocks (<= 25 leaves) resolve per-leaf units and coerce quoted numerics."""
     cfg_small = _load_sample()
     cfg_small["sites"][0]["properties"]["building_archetype"] = {
-        "setpoint_temperature_heating_air": {"value": 20.0},
-        "profile_setpoint_temperature_heating_air": {"working_day": {"1": 21.0}},
-        "emissivity_wall_external": {"value": 0.9},
+        "archetype_name": "1234",
+        "setpoint_temperature_heating_air": {"value": "20.0"},
+        "profile_setpoint_temperature_heating_air": {"working_day": {"1": "21.0"}},
+        "emissivity_wall_external": {"value": "0.9"},
+    }
+    cfg_small["sites"][0]["properties"]["stebbs"] = {
+        "temperature_threshold_shading": {"value": "25.0"},
+        "temperature_mains_water": {"value": "12.0"},
+        "setpoint_temperature_heating_water": {"value": "60.0"},
     }
     null_plan = plan_model_dependent_nullification_patches(cfg_small)
-    arch_adj = next(
-        a
+    null_adjs = {
+        a.parameter: a
         for a in science_checks._to_scientific_adjustments(null_plan.adjustments)
-        if a.parameter == "building_archetype"
-    )
+    }
+    arch_adj = null_adjs["building_archetype"]
+    assert arch_adj.patches[0].old_value["setpoint_temperature_heating_air"] == "20.0"
     arch_f = science_checks._adjustment_to_suggestion(arch_adj).to_issue().to_finding_dict()
     by_leaf = {ch["path"].split(".")[-1]: ch for ch in arch_f["changes"]}
+    assert by_leaf["archetype_name"]["current_value"] == "1234"
+    assert isinstance(by_leaf["archetype_name"]["current_value"], str)
     assert by_leaf["setpoint_temperature_heating_air"]["unit"] == "C"
+    assert by_leaf["setpoint_temperature_heating_air"]["current_value"] == pytest.approx(20.0)
+    assert isinstance(by_leaf["setpoint_temperature_heating_air"]["current_value"], float)
     assert by_leaf["1"]["unit"] == "C"
+    assert by_leaf["1"]["current_value"] == pytest.approx(21.0)
+    assert by_leaf["emissivity_wall_external"]["current_value"] == pytest.approx(0.9)
     assert "unit" not in by_leaf["emissivity_wall_external"]
+
+    stebbs_f = (
+        science_checks._adjustment_to_suggestion(null_adjs["stebbs"])
+        .to_issue()
+        .to_finding_dict()
+    )
+    stebbs_by_leaf = {ch["path"].split(".")[-1]: ch for ch in stebbs_f["changes"]}
+    for field_name, expected in (
+        ("temperature_threshold_shading", 25.0),
+        ("temperature_mains_water", 12.0),
+        ("setpoint_temperature_heating_water", 60.0),
+    ):
+        assert stebbs_by_leaf[field_name]["unit"] == "C"
+        assert isinstance(stebbs_by_leaf[field_name]["current_value"], float)
+        assert stebbs_by_leaf[field_name]["current_value"] == pytest.approx(expected)
+
+
+def test_quoted_numeric_inputs_biogenic_snowalb_and_soilstore() -> None:
+    """Quoted biogenic, summer snowalb, and soilstore inputs emit typed numeric metadata."""
+    cfg = _load_sample()
+    cfg["sites"][0]["initial_states"]["snowalb"] = {"value": "0.5"}
+    seasonal_plan = plan_seasonal_patches(cfg, "2023-07-01", 2023)
+    snow_adj = next(
+        a
+        for a in science_checks._to_scientific_adjustments(seasonal_plan.adjustments)
+        if a.parameter == "snowalb"
+    )
+    assert snow_adj.patches[0].old_value == "0.5"
+    snow_f = science_checks._adjustment_to_suggestion(snow_adj).to_issue().to_finding_dict()
+    assert isinstance(snow_f["current_value"], float)
+    assert snow_f["current_value"] == pytest.approx(0.5)
+    assert isinstance(snow_f["changes"][0]["current_value"], float)
+    assert snow_f["changes"][0]["current_value"] == pytest.approx(0.5)
+
+    cfg["sites"][0]["properties"]["land_cover"]["dectr"]["alpha_bio_co2"] = {
+        "value": "0.004"
+    }
+    null_plan = plan_model_dependent_nullification_patches(cfg)
+    bio_adj = next(
+        a
+        for a in science_checks._to_scientific_adjustments(null_plan.adjustments)
+        if "biogenic_params" in a.parameter
+    )
+    alpha_patch = next(p for p in bio_adj.patches if p.path.endswith(".dectr.alpha_bio_co2"))
+    assert alpha_patch.old_value == "0.004"
+    bio_f = science_checks._adjustment_to_suggestion(bio_adj).to_issue().to_finding_dict()
+    alpha_ch = next(
+        c for c in bio_f["changes"] if c["path"].endswith(".dectr.alpha_bio_co2")
+    )
+    assert isinstance(alpha_ch["current_value"], float)
+    assert alpha_ch["current_value"] == pytest.approx(0.004)
+
+    cfg_soil = _load_sample()
+    cfg_soil["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = {
+        "value": 150.0
+    }
+    cfg_soil["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": "250.0"}
+    soil_plan = plan_soilstore_initialisation_patches(cfg_soil)
+    soil_adj = next(
+        a
+        for a in science_checks._to_scientific_adjustments(soil_plan.adjustments)
+        if a.parameter == "initial_states.paved.soilstore"
+    )
+    soil_f = science_checks._adjustment_to_suggestion(soil_adj).to_issue().to_finding_dict()
+    assert isinstance(soil_f["current_value"], float)
+    assert soil_f["current_value"] == pytest.approx(250.0)
+    assert isinstance(soil_f["changes"][0]["current_value"], float)
+    assert soil_f["changes"][0]["current_value"] == pytest.approx(250.0)

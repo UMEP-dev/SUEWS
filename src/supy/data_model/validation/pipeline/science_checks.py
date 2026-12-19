@@ -70,6 +70,7 @@ from .patches import (
     PatchPlan,
     SiteIdentityIndex,
     _at_target_temperature,
+    _coerce_numeric_metadata,
     _replay_scope,
     _staged_replay_states,
     _unsafe_wall_targets,
@@ -297,8 +298,11 @@ _KNOWN_LEAF_UNITS: dict[str, str] = {
     "temperature_air_indoor_initial": "C",
     "temperature_air_month_mean_diffmax": "C",
     "temperature_air_annual_mean": "C",
+    "temperature_threshold_shading": "C",
+    "temperature_mains_water": "C",
     "setpoint_temperature_heating_air": "C",
     "setpoint_temperature_cooling_air": "C",
+    "setpoint_temperature_heating_water": "C",
     "lai_id": "m2 m-2",
     "soilstore": "mm",
     "soilstore_id": "mm",
@@ -310,6 +314,19 @@ _KNOWN_PROFILE_UNITS: dict[str, str] = {
     "profile_setpoint_temperature_heating_air": "C",
     "profile_setpoint_temperature_cooling_air": "C",
 }
+_TEXTUAL_LEAF_NAMES: frozenset[str] = frozenset({
+    "archetype_name",
+    "name",
+    "description",
+    "desc",
+    "ID",
+    "DOI",
+    "schema_version",
+    "file",
+    "dir",
+    "start_time",
+    "end_time",
+})
 
 
 def _leaf_unit(path: str) -> str | None:
@@ -327,19 +344,13 @@ def _leaf_unit(path: str) -> str | None:
     return None
 
 
-def _coerce_numeric_metadata(value: Any) -> Any:
-    """Coerce quoted numeric strings for change metadata without altering patch payloads."""
-    if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return value
-        try:
-            return float(text)
-        except ValueError:
-            return value
-    if isinstance(value, (list, tuple)):
-        return [_coerce_numeric_metadata(item) for item in value]
-    return value
+def _is_textual_leaf(path: str) -> bool:
+    """Return True when the final path segment names a genuine textual field."""
+    parts = path.split(".")
+    if not parts:
+        return False
+    leaf = parts[-1].split("[", 1)[0]
+    return leaf in _TEXTUAL_LEAF_NAMES
 
 
 def _json_safe_value(value: Any) -> Any:
@@ -447,10 +458,15 @@ def _patch_to_change_entries(
                     if isinstance(orig_val, (list, tuple))
                     else None
                 )
+                cur_val = (
+                    orig_val
+                    if _is_textual_leaf(leaf_path)
+                    else _coerce_numeric_metadata(orig_val)
+                )
                 leaf_entry: dict[str, Any] = {
                     "path": leaf_path,
                     "action": "set",
-                    "current_value": _json_safe_value(orig_val),
+                    "current_value": _json_safe_value(cur_val),
                     "proposed_value": proposed,
                 }
                 if leaf_unit is not None:
@@ -475,7 +491,7 @@ def _patch_to_change_entries(
     }
     if not (omit_current and patch.had_original is False):
         cur_val = patch.old_value if typed_current is _UNSET else typed_current
-        if typed_current is _UNSET and unit is not None:
+        if typed_current is _UNSET and not _is_textual_leaf(patch.path):
             cur_val = _coerce_numeric_metadata(cur_val)
         item["current_value"] = _json_safe_value(cur_val)
     item["proposed_value"] = (

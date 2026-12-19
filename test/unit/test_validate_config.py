@@ -1572,7 +1572,12 @@ def test_validate_abc_malformed_input_envelope(tmp_path, content, mode):
         assert envelope["errors"][0]["code"] == 2004
         assert envelope["errors"][0]["code_name"] == "INVALID_YAML"
         assert envelope["errors"][0]["issue_code"] == "document.yaml_syntax"
-        assert "Error reading YAML" in envelope["errors"][0]["message"]
+        # The entry carries the canonical finding message; the
+        # "Error reading YAML file:" wrapper is table text only (gh#2874).
+        assert (
+            envelope["errors"][0]["message"]
+            == envelope["data"]["findings"][0]["message"]
+        )
         assert not (tmp_path / "updated_malformed.yml").exists()
         return
     data = envelope["data"]

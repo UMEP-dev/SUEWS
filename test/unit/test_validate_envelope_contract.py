@@ -35,7 +35,10 @@ from supy.cmd.validate_config import cli as validate_cli, validate_single_file
 from supy.data_model.configuration.publisher import generate_json_schema
 from supy.data_model.validation import engine as engine_mod
 from supy.data_model.validation.engine import validate_config
-from supy.data_model.validation.pipeline import orchestrator
+from supy.data_model.validation.pipeline import (
+    orchestrator,
+    report_schema as report_schema_mod,
+)
 from supy.data_model.validation.pipeline.orchestrator import (
     ABCOutputError,
     ABCPublicationInterrupted,
@@ -1502,3 +1505,88 @@ def test_older_schema_dry_run_preserves_caller_relative_filename_spelling(
     assert env_current["data"]["files"][0]["file"] == "./bad.yml"
     assert env_older["data"]["files"][0]["file"] == "./bad.yml"
     assert env_older["errors"][0]["file"] == "./bad.yml"
+
+
+@pytest.mark.parametrize(
+    "name,content,mcp_preflight",
+    [
+        ("dup_key.yml", "name: first\nname: second\n", True),
+        ("unterminated.yml", "a: [1, 2\n", False),
+    ],
+)
+def test_yaml_refusal_entry_matches_across_full_cli_dry_run_and_mcp(
+    tmp_path: Path, name: str, content: str, mcp_preflight: bool
+) -> None:
+    """A YAML refusal yields the same ``errors[]`` entry on every route.
+
+    The full CLI used to replace the canonical finding message with its
+    table-text "Error reading YAML file:" wrapper, so ``errors[0].message``
+    disagreed with ``data.findings`` and with dry-run and MCP. MCP is
+    compared where its in-process preflight refuses the file; otherwise MCP
+    delegates to the dry-run subprocess, which needs the installed CLI.
+    """
+    path = tmp_path / name
+    path.write_text(content, encoding="utf-8")
+    target = str(path.resolve())
+
+    full = _invoke_json(
+        ["--forcing", "off", "--format", "json", target], expected_exit=1
+    )
+    dry = _invoke_json(
+        ["--dry-run", "--forcing", "off", "--format", "json", target],
+        expected_exit=1,
+    )
+
+    _assert_unified_entry(full["errors"][0], expected_file=target)
+    assert full["errors"][0]["issue_code"] == "document.yaml_syntax"
+    assert full["errors"] == dry["errors"]
+    if mcp_preflight:
+        mcp = mcp_validate_config(name, project_root=str(tmp_path))
+        assert mcp["errors"] == dry["errors"]
+    assert full["errors"][0]["message"] == full["data"]["findings"][0]["message"]
+    assert not full["errors"][0]["message"].startswith("Error reading YAML file:")
+
+
+def test_every_problem_code_has_a_declared_error_code() -> None:
+    """Each registered problem code is mapped or explicitly defaults to 1001.
+
+    A new problem code must choose its integer ``ErrorCode`` rather than fall
+    to ``VALIDATION_FAILED`` silently.
+    """
+    mapped = set(validate_config_mod._PROBLEM_CODE_ENVELOPE_ERRORS)
+    defaulting = set(validate_config_mod._PROBLEM_CODES_DEFAULT_VALIDATION_FAILED)
+    assert not (mapped & defaulting)
+    assert mapped | defaulting == set(PROBLEM_CODES)
+    for code in defaulting:
+        assert (
+            validate_config_mod._resolve_error_code(code)
+            is ErrorCode.VALIDATION_FAILED
+        )
+
+
+def test_envelope_entry_drops_legacy_keys_from_mapping_input() -> None:
+    """A plain-mapping finding cannot reintroduce retired location keys."""
+    entry = validate_config_mod._envelope_entry(
+        {
+            "code": "value.invalid",
+            "message": "bad",
+            "yaml_path": "model.control.tstep",
+            "schema_path": "model.control.tstep",
+            "hint": "use an integer",
+            "details": {"x": 1},
+        },
+        file="config.yml",
+    )
+    assert not (_FORBIDDEN_ENTRY_KEYS & set(entry))
+    assert entry["yaml_path"] == "model.control.tstep"
+    assert entry["code_name"] == "INVALID_VALUE"
+
+
+def test_overlong_integer_value_keeps_decimal_digits() -> None:
+    """An integer past the str() digit limit is kept as its decimal text."""
+    value = 10**5000 + 7
+    text = report_schema_mod._json_safe_value(value)
+    assert isinstance(text, str)
+    assert len(text) == 5001
+    assert text.startswith("1") and text.endswith("7")
+    assert int(text[:4]) == 1000

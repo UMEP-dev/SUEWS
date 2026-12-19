@@ -22,6 +22,7 @@ the stdout ``--format json`` envelope's ``data.validation_report``.
 
 from __future__ import annotations
 
+import decimal
 import difflib
 import json
 import math
@@ -225,7 +226,9 @@ def _json_safe_value(value: Any) -> Any:
         try:
             str(value)
         except ValueError:
-            return hex(value)
+            # Past ``sys.get_int_max_str_digits()`` ``str`` refuses; Decimal
+            # formatting is not limited, so the authored digits survive.
+            return format(decimal.Decimal(value), "f")
         return value
     if isinstance(value, float):
         return value if math.isfinite(value) else str(value)

@@ -379,7 +379,8 @@ def _older_schema_errors(file_path: Path, schema: dict) -> list:
 
 # Canonical mapping from registered ``PROBLEM_CODES`` to integer ``ErrorCode``
 # names for every ``suews validate --format json`` envelope (gh#2874).
-# Unlisted codes default to ``VALIDATION_FAILED`` (1001).
+# Codes not listed here are named in
+# ``_PROBLEM_CODES_DEFAULT_VALIDATION_FAILED`` and carry ``VALIDATION_FAILED``.
 _PROBLEM_CODE_ENVELOPE_ERRORS: dict[str, str] = {
     "document.not_found": "FILE_NOT_FOUND",
     "document.unreadable": "FILE_READ_ERROR",
@@ -409,10 +410,90 @@ _PROBLEM_CODE_ENVELOPE_ERRORS: dict[str, str] = {
     "validator.rule_failed": "PROCESSING_ERROR",
     "validator.internal_error": "PROCESSING_ERROR",
 }
+# Registered problem codes that deliberately carry ``VALIDATION_FAILED``
+# (1001): advisory, rule-specific or summary codes with no more specific
+# ``ErrorCode``. Every key of ``PROBLEM_CODES`` sits in exactly one of this
+# set and ``_PROBLEM_CODE_ENVELOPE_ERRORS``; a contract test fails when a new
+# problem code is registered without choosing one (gh#2874).
+_PROBLEM_CODES_DEFAULT_VALIDATION_FAILED: frozenset[str] = frozenset({
+        "building.facet_radiation_sum",
+        "building.same_value_archetype_differs",
+        "building.same_value_layers_differ",
+        "building.same_value_no_layers",
+        "building.same_value_unchecked",
+        "config.invalid_state",
+        "config.unavailable",
+        "field.omitted",
+        "field.unused_value",
+        "forcing.height_below_canopy",
+        "forcing.height_unchecked",
+        "forcing.height_unusual",
+        "forcing.invalid",
+        "forcing.run_period",
+        "forcing.runtime_warning",
+        "forcing.sample_lacks_ldown",
+        "forcing.timestep_mismatch",
+        "geography.dls_incomplete",
+        "geography.dls_lookup_unavailable",
+        "geography.dls_schedule_mismatch",
+        "geography.dls_unsupported_schedule",
+        "geography.timezone_mismatch",
+        "initial_state.albedo_relaxed_bound",
+        "initial_state.computed_at_run",
+        "initial_state.seasonal_value",
+        "initial_state.soil_dry_start",
+        "irrigation.season_unusual",
+        "irrigation.window_incomplete",
+        "land_cover.all_fractions_zero",
+        "land_cover.fraction_drift",
+        "land_cover.fraction_sum",
+        "land_cover.frontal_area",
+        "land_cover.soil_depth_zero",
+        "land_cover.surface_inactive",
+        "land_cover.water_routing",
+        "output.frequency_timestep",
+        "output.provisional_groups",
+        "output.stream_chunk",
+        "output.timestamp_reference",
+        "profile.bad_keys",
+        "profile.incomplete",
+        "run.bounds_invalid",
+        "run.season_unknown",
+        "runtime.backend_unavailable",
+        "runtime.restart_grid_mismatch",
+        "runtime.restart_invalid",
+        "site.duplicate_gridiv",
+        "soil_observation.inconsistent",
+        "spartacus.fraction_sum",
+        "spartacus.ground_veg_missing",
+        "spartacus.height_exceeds_domain",
+        "spartacus.lowest_layer_mismatch",
+        "spartacus.veg_above_canopy",
+        "stebbs.facet_parameters_used",
+        "stebbs.metabolism_without_occupants",
+        "stebbs.setpoint_unusual",
+        "validator.check_passed",
+        "validator.fix_oscillation",
+        "validator.patch_conflict",
+        "validator.summary",
+        "vertical_layers.dimension_mismatch",
+        "vertical_layers.too_many",
+})
 _INTERNAL_ERROR_RULE_ENVELOPE_ERRORS: dict[str, str] = {
     "malformed_yaml_header": "INVALID_YAML",
     "missing_yaml": "FILE_NOT_FOUND",
 }
+
+
+# Location and detail keys of the retired envelope shapes (gh#2874).
+_LEGACY_ENTRY_KEYS: frozenset[str] = frozenset({
+    "hint",
+    "schema_path",
+    "field",
+    "path",
+    "location",
+    "details",
+})
 
 
 def _resolve_error_code(
@@ -446,11 +527,16 @@ def _envelope_entry(
     only and never emits ``hint``, ``schema_path``, ``field``, ``path``,
     ``location``, or ``details`` (gh#2874).
     """
-    finding_dict = (
-        finding.to_finding_dict()
-        if hasattr(finding, "to_finding_dict")
-        else dict(finding)
-    )
+    if hasattr(finding, "to_finding_dict"):
+        finding_dict = finding.to_finding_dict()
+    else:
+        # A plain mapping may still carry legacy location keys; drop them so
+        # the docstring's "never emits" holds for every input.
+        finding_dict = {
+            key: value
+            for key, value in dict(finding).items()
+            if key not in _LEGACY_ENTRY_KEYS
+        }
     problem_code = finding_dict.get("code")
     resolved = _resolve_error_code(
         problem_code if isinstance(problem_code, str) else None,
@@ -2076,10 +2162,12 @@ def _execute_pipeline(
                 )
                 if refusal_issue is not None:
                     refusal_findings = [refusal_issue.to_finding_dict()]
-                    refusal_entry = {
-                        **_envelope_entry(refusal_issue, file=display_file),
-                        "message": read_error,
-                    }
+                    # Keep the canonical finding message so the full CLI,
+                    # dry-run and MCP agree; the "Error reading YAML file:"
+                    # prefix stays in the table output only.
+                    refusal_entry = _envelope_entry(
+                        refusal_issue, file=display_file
+                    )
                     refusal_evals = [
                         *prepared.refusal.rule_evaluations,
                         *missing_run_ready_records(

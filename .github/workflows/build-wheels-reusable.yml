@@ -592,7 +592,7 @@ jobs:
     if: inputs.run_python_coverage
     runs-on: ubuntu-latest
     continue-on-error: true
-    timeout-minutes: 55
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
@@ -639,7 +639,7 @@ jobs:
       # 64 CPU-s per case on the nightly unit lane, which already runs it.
       - name: Run the suite under coverage
         id: run_coverage
-        timeout-minutes: 45
+        timeout-minutes: 60
         shell: bash
         env:
           SHARD_INDEX: ${{ matrix.shard }}

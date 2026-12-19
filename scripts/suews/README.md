@@ -377,30 +377,52 @@ of them, which artefact and timestamp produced each, and the range of current
 tolerances. Deriving a tolerance from the spread is deliberately left to the
 reader of that table.
 
-## Python coverage summary
+## Python coverage sharding and summary
 
-**Script**: `coverage_summary.py`
+**Scripts**: `coverage_shards.py`, `pytest_coverage_guard.py`, `coverage_summary.py`
 
 The nightly `python_coverage` job in `build-wheels-reusable.yml` runs the
 whole suite except `qgis` and the exhaustive validator mutation sweep
 (`test_exhaustive_all_leaf_mutation_matrix`, which the nightly unit lane runs)
-under coverage on the Linux cp312 wheel and writes
-`coverage.json`; this script turns that report into the job summary: total line
-and branch percentages, then one row per package (each top-level `supy`
-subpackage, the modules directly under `supy`, and `suews_mcp`).
+across four parallel Linux cp312 shards (`scripts.suews.pytest_shard`) with
+session certification via `scripts.suews.pytest_ci_metrics` and timeout,
+fixture-error, and worker-acknowledgement checks via
+`scripts.suews.pytest_coverage_guard`. Each shard calls
+`coverage_shards.py stage` to verify `validate_lane_document()` and shard
+membership (rejecting xdist worker crashes, collection errors, missing
+`pytest-cov` worker acknowledgements, fixture setup/teardown errors, and
+signal-based `pytest-timeout` failures even when pytest exits `1`), validate
+its combined `.coverage` SQLite database, rename it to a non-dot filename
+(`coverage-shard-K.db`) so `actions/upload-artifact` includes it, and write a
+completion marker JSON (`shard-K-marker.json`). The downstream
+`python_coverage_combine` job calls `coverage_shards.py combine`, which fails
+closed unless all four shards are present, certified with distinct inventories,
+and readable by `coverage.py`, restores `.coverage.1`..`.coverage.4` in an
+isolated temporary directory, runs `coverage combine`, and writes `coverage.json`
+and `coverage.xml` scoped to `src/supy/*` and `mcp/src/suews_mcp/*` (after
+rejecting any unmapped wheel sources under `site-packages`) with rollback if
+replacing the second file fails. Then `coverage_summary.py` turns
+`coverage.json` into the job summary: total line and branch percentages, then
+one row per package (each top-level `supy` subpackage, the modules directly
+under `supy`, and `suews_mcp`).
+
+To reuse the same `pyproject.toml` configuration, test selection, and filtered
+report generation locally:
 
 ```bash
 python -m pytest test -m "not qgis" \
   --deselect test/unit/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix \
-  -n 4 --cov --cov-report=json:coverage/coverage.json
+  -n 4 --cov --cov-report=
+python -m coverage json --include="src/supy/*,mcp/src/suews_mcp/*" -o coverage/coverage.json
 python scripts/suews/coverage_summary.py coverage/coverage.json [--markdown SUMMARY]
 ```
 
 The coverage configuration (`[tool.coverage.run]`, `[tool.coverage.paths]`,
 `[tool.coverage.report]`) is in `pyproject.toml`. `paths` maps an installed
 wheel back to `src/supy/` and `mcp/src/suews_mcp/`, so the report names
-repository paths; a file the mapping missed is listed under "other" with a
-note rather than dropped.
+repository paths; on unfiltered local reports, any file the mapping missed is
+listed under "other" with a note rather than dropped, whereas the nightly
+combine step fails closed on unmapped wheel paths before applying `--include`.
 
 ## Hosted pytest scheduler comparison
 

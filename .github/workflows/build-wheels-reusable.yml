@@ -569,25 +569,34 @@ jobs:
   # suews_mcp over the whole suite except the qgis tests and the exhaustive
   # validator mutation sweep (see the step below), on the Linux cp312 wheel
   # this call built, installed as the wheel lanes install it, with the
-  # configuration in pyproject.toml ([tool.coverage.*]) so `pytest --cov`
-  # with the same test selection gives the same numbers locally. The test requirements are the wheel lanes'
-  # exact pins plus pytest-cov and coverage, pinned the same way. It records
-  # and never gates: continue-on-error keeps a failing test, an install
-  # failure or the timeout from turning the calling run red, and it feeds
-  # neither report_scheduled_run nor pr-gate; a failing test is the test
-  # lanes' to report, here it only lowers the figures. It uploads
-  # coverage.json and coverage.xml as the python-coverage artefact and writes
-  # totals and a per-package table to the job summary; no external service.
-  # It lives here, chained behind `build`, so it starts when the Linux wheel
-  # exists rather than after every platform's wheel lanes; the check renders as
-  # "Build and test (manylinux x86_64) / Python coverage (Linux cp312)".
+  # configuration in pyproject.toml ([tool.coverage.*]) so local runs can
+  # reuse the same coverage settings alongside the explicit test selection and
+  # `--include=src/supy/*,mcp/src/suews_mcp/*` report filter. The suite is
+  # split into four parallel SHA-256 node-id shards (`scripts.suews.pytest_shard`),
+  # each certifying its own session (`scripts.suews.pytest_ci_metrics` and
+  # `scripts.suews.pytest_coverage_guard`) and staging its combined `.coverage`
+  # SQLite database under a non-dot filename beside a completion marker;
+  # `python_coverage_combine` below fails closed unless all four shards
+  # completed cleanly with distinct inventories before combining and uploading
+  # `coverage.json` and `coverage.xml` as the `python-coverage` artefact.
+  # Nothing here checks that the four shards together ran the whole
+  # selection: each shard proves only its own session and membership, and
+  # the hash split is deterministic. Both jobs carry `continue-on-error: true` and feed neither
+  # `report_scheduled_run` nor `pr-gate`; a failing test is the test lanes' to
+  # report, here it only lowers the figures. They live here, chained behind
+  # `build`, so coverage starts when the Linux wheel exists rather than after
+  # every platform's wheel lanes.
   python_coverage:
-    name: Python coverage (Linux cp312)
+    name: Python coverage (Linux cp312 shard ${{ matrix.shard }}-of-4)
     needs: build
     if: inputs.run_python_coverage
     runs-on: ubuntu-latest
     continue-on-error: true
-    timeout-minutes: 95
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -617,20 +626,26 @@ jobs:
             pytest-cov==7.1.0 coverage==7.17.3
           python -m pip install wheelhouse/*.whl mcp-dist/*.whl
 
-      # Four workers, as measured for Linux wheel lanes (#1786). pytest-cov writes
-      # the reports whatever the test outcome.
-      # The step timeout sits under the job timeout so a slow night fails
-      # this step (which continue-on-error absorbs) rather than cancelling
-      # the job, and the summary and upload steps below still run.
+      # Four workers per shard, as measured for Linux wheel lanes (#1786), across
+      # four SHA-256 node-id shards (`scripts.suews.pytest_shard`), certified by
+      # `scripts.suews.pytest_ci_metrics` so xdist worker crashes and collection
+      # errors (which also exit 1) cannot pass staging.
+      # The step timeout sits under the job timeout so a timed-out or crashed
+      # shard exits without setting `shard_completed=true`; staging and upload
+      # run only after pytest exits with 0 or 1 (so ordinary test assertion
+      # failures still contribute coverage, while timeouts, worker crashes,
+      # collection errors, and interruptions fail closed).
       # The exhaustive validator mutation sweep is left out: it reads 37 to
       # 64 CPU-s per case on the nightly unit lane, which already runs it.
-      # In the nightly of 30 November 2026 this step timed out at 80 minutes
-      # with sweep cells still running at the 300-second faulthandler dump
-      # and three workers ended; leaving the sweep out is a mitigation whose
-      # effect on the step's duration is not yet measured.
       - name: Run the suite under coverage
-        timeout-minutes: 80
+        id: run_coverage
+        timeout-minutes: 60
         shell: bash
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: '4'
+          SHARD_METRICS: coverage-shard-metrics/shard-${{ matrix.shard }}-metrics.json
+          SHARD_GUARD: coverage-shard-metrics/shard-${{ matrix.shard }}-guard.json
         run: |
           set -euo pipefail
           mutation_test="test/unit/test_adversarial_mutations.py"
@@ -638,21 +653,110 @@ jobs:
             echo "::error::Adversarial mutation test not found at ${mutation_test}" >&2
             exit 1
           fi
-          python -m pytest test -m "not qgis" \
+          rm -rf coverage-shard coverage-shard-metrics .coverage .coverage.*
+          mkdir -p "$(dirname "$SHARD_METRICS")"
+          pytest_rc=0
+          GITHUB_STEP_SUMMARY='' SUEWS_CI_METRICS="$SHARD_METRICS" \
+            SUEWS_COVERAGE_GUARD_JSON="$SHARD_GUARD" \
+            python -m pytest test -m "not qgis" \
             --deselect test/unit/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix \
+            -p scripts.suews.pytest_ci_metrics \
+            -p scripts.suews.pytest_coverage_guard \
+            -p scripts.suews.pytest_shard --suews-shard "${SHARD_INDEX}/${SHARD_TOTAL}" \
             -n 4 --dist worksteal -q --tb=short -p no:cacheprovider \
             --cov \
-            --cov-report=json:coverage/coverage.json \
-            --cov-report=xml:coverage/coverage.xml \
-            --cov-report=term
+            --cov-report= || pytest_rc=$?
+          if [[ "$pytest_rc" -eq 0 || "$pytest_rc" -eq 1 ]]; then
+            if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+              echo "pytest_exit_code=${pytest_rc}" >> "$GITHUB_OUTPUT"
+              echo "shard_completed=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          exit "$pytest_rc"
+
+      - name: Stage shard coverage data
+        id: stage_coverage
+        if: ${{ !cancelled() && steps.run_coverage.outputs.shard_completed == 'true' }}
+        shell: bash
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: '4'
+          PYTEST_EXIT_CODE: ${{ steps.run_coverage.outputs.pytest_exit_code }}
+          SHARD_METRICS: coverage-shard-metrics/shard-${{ matrix.shard }}-metrics.json
+          SHARD_GUARD: coverage-shard-metrics/shard-${{ matrix.shard }}-guard.json
+        run: |
+          python scripts/suews/coverage_shards.py stage \
+            --shard "$SHARD_INDEX" \
+            --total "$SHARD_TOTAL" \
+            --pytest-exit-code "$PYTEST_EXIT_CODE" \
+            --metrics-json "$SHARD_METRICS" \
+            --guard-json "$SHARD_GUARD" \
+            --source-db .coverage \
+            --out-dir coverage-shard
+
+      - name: Upload shard coverage data
+        if: ${{ !cancelled() && steps.stage_coverage.outcome == 'success' }}
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
+        with:
+          name: python-coverage-shard-${{ matrix.shard }}-of-4
+          path: coverage-shard/
+          if-no-files-found: error
+          retention-days: 3
+
+  # Combine the four shard coverage databases and publish the canonical
+  # `python-coverage` artefact (`coverage.json`, `coverage.xml`) plus the
+  # per-package summary. Fails closed unless all four shards uploaded intact
+  # databases and completion markers; `continue-on-error: true` keeps an
+  # incomplete night from reddening the scheduled run without publishing
+  # misleading partial coverage figures.
+  python_coverage_combine:
+    name: Python coverage combine (Linux cp312)
+    needs: [build, python_coverage]
+    if: ${{ !cancelled() && inputs.run_python_coverage && needs.build.result == 'success' && needs.python_coverage.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: '3.12'
+
+      - name: Install pinned coverage
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install coverage==7.17.3
+
+      - name: Download shard coverage data
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: python-coverage-shard-*-of-4
+          path: downloaded-shards/
+          merge-multiple: false
+
+      - name: Validate and combine shard coverage databases
+        id: combine
+        shell: bash
+        run: |
+          python scripts/suews/coverage_shards.py combine \
+            --shards-dir downloaded-shards \
+            --expected-shards 4 \
+            --json-out coverage/coverage.json \
+            --xml-out coverage/coverage.xml \
+            --markdown-error "$GITHUB_STEP_SUMMARY"
 
       - name: Summarise coverage
-        if: always()
         shell: bash
         run: python scripts/suews/coverage_summary.py coverage/coverage.json --markdown "$GITHUB_STEP_SUMMARY"
 
+      # Upload whenever the combine published the validated pair, even if
+      # the summary step fails after it.
       - name: Upload the coverage reports
-        if: always()
+        if: ${{ !cancelled() && steps.combine.outcome == 'success' }}
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
         with:
           name: python-coverage

@@ -130,14 +130,24 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   dispatch with the `tolerance_spread` input) installs the built wheel on the
   two CPython bookends per platform and records the zero-tolerance spread of
   the sample comparison; it records and never gates.
-- The nightly `Python coverage (Linux cp312)` job (also on dispatch with the
+- The nightly Python coverage jobs (`Python coverage (Linux cp312 shard K-of-4)`
+  and `Python coverage combine (Linux cp312)`, also on dispatch with the
   `python_coverage` input), chained inside the Linux `build-wheels-reusable.yml`
-  call behind that wheel only, installs the Linux cp312 wheel, runs the whole suite
-  except `qgis` and the exhaustive validator mutation sweep (which the nightly
-  unit lane runs) on four workers under coverage, and uploads `coverage.json` and
-  `coverage.xml` as the `python-coverage` artefact with a per-package summary;
-  the configuration is in `pyproject.toml`, so `pytest --cov` with the same
-  test selection gives the same numbers locally. It records and never gates.
+  call behind that wheel only, install the Linux cp312 wheel on four parallel
+  runners, run the whole suite except `qgis` and the exhaustive validator
+  mutation sweep (which the nightly unit lane runs) across four SHA-256 node-id
+  shards (`scripts.suews.pytest_shard`) with four workers each under coverage,
+  certify each shard session via `scripts.suews.pytest_ci_metrics` and
+  `scripts.suews.pytest_coverage_guard` and stage its combined `.coverage`
+  database under a non-dot filename beside a completion marker
+  (`scripts/suews/coverage_shards.py stage`), and then validate and combine all
+  four shard databases in `python_coverage_combine` (`scripts/suews/coverage_shards.py combine`, failing
+  closed if any shard is missing, incomplete, or corrupt) before uploading
+  `coverage.json` and `coverage.xml` as the `python-coverage` artefact with a
+  per-package summary; the coverage settings live in `pyproject.toml`, and
+  `scripts/suews/README.md` documents the equivalent local selection and
+  filtered reporting commands. Both jobs carry `continue-on-error: true` and
+  record without gating.
 - `smoke` excludes both `medium` and `slow`; `core` and `cfg` exclude `slow`.
   `standard` includes non-slow tests plus essential `core` regressions even
   when they are slow. All normal tiers exclude `qgis`; `all` is reserved for

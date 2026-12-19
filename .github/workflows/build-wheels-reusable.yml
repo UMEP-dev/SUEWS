@@ -578,9 +578,10 @@ jobs:
   # SQLite database under a non-dot filename beside a completion marker;
   # `python_coverage_combine` below fails closed unless all four shards
   # completed cleanly with distinct inventories before combining and uploading
-  # `coverage.json` and `coverage.xml` as the `python-coverage` artefact
-  # (full cross-runner pre-shard inventory union remains enforced by
-  # `Core-test guard (Linux)` on the gating lanes). Both jobs carry `continue-on-error: true` and feed neither
+  # `coverage.json` and `coverage.xml` as the `python-coverage` artefact.
+  # Nothing here checks that the four shards together ran the whole
+  # selection: each shard proves only its own session and membership, and
+  # the hash split is deterministic. Both jobs carry `continue-on-error: true` and feed neither
   # `report_scheduled_run` nor `pr-gate`; a failing test is the test lanes' to
   # report, here it only lowers the figures. They live here, chained behind
   # `build`, so coverage starts when the Linux wheel exists rather than after
@@ -738,6 +739,7 @@ jobs:
           merge-multiple: false
 
       - name: Validate and combine shard coverage databases
+        id: combine
         shell: bash
         run: |
           python scripts/suews/coverage_shards.py combine \
@@ -751,7 +753,10 @@ jobs:
         shell: bash
         run: python scripts/suews/coverage_summary.py coverage/coverage.json --markdown "$GITHUB_STEP_SUMMARY"
 
+      # Upload whenever the combine published the validated pair, even if
+      # the summary step fails after it.
       - name: Upload the coverage reports
+        if: ${{ !cancelled() && steps.combine.outcome == 'success' }}
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
         with:
           name: python-coverage

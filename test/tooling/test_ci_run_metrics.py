@@ -1144,8 +1144,11 @@ def test_python_coverage_combine_job_fails_closed_and_avoids_self_dependency() -
         if "coverage_summary.py coverage/coverage.json" in str(s.get("run", ""))
     )
 
+    # The upload runs only when the combine step itself succeeded (never on
+    # always()), but does not depend on the summary step after it.
     upload = combine["steps"][-1]
-    assert "if" not in upload
+    assert combine_step["id"] == "combine"
+    assert upload["if"] == "${{ !cancelled() && steps.combine.outcome == 'success' }}"
     assert upload["with"]["name"] == "python-coverage"
     assert "coverage/coverage.json" in upload["with"]["path"]
     assert "coverage/coverage.xml" in upload["with"]["path"]

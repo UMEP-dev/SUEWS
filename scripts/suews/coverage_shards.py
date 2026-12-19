@@ -25,9 +25,12 @@ closed.
 Certification boundary (advisory nightly recording job): each shard certifies
 its own session (`validate_lane_document()`, `shard_of` membership, and
 `pytest_coverage_guard` timeout/fixture/worker-ack checks) and `combine` checks
-distinct shard inventories and database integrity. Full cross-runner pre-shard
-collection-union enforcement is intentionally left to `Core-test guard (Linux)`
-on the gating test lanes rather than duplicating suite collection here.
+distinct shard inventories and database integrity. Nothing checks that the
+shards together ran the whole selection: the node-id hash split is
+deterministic, and no other job reads these shards' metrics (the gating lanes'
+`Core-test guard (Linux)` does not run on the scheduled run that records
+coverage), so a collection that differs between shard runners would go
+unnoticed here.
 
 Usage::
 
@@ -59,6 +62,8 @@ import tempfile
 from typing import Any
 
 SCHEMA_VERSION = 1
+# Must equal pytest_coverage_guard.GUARD_SCHEMA_VERSION; this module cannot
+# import that plugin because combine runs without pytest installed.
 GUARD_SCHEMA_VERSION = 1
 EXPECTED_COVERAGE_SCHEMA_VERSION = 7
 ALLOWED_PYTEST_EXIT_CODES = (0, 1)

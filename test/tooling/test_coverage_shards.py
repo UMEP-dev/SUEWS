@@ -12,6 +12,8 @@ are complete, certified with distinct inventories, and readable by the pinned
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -31,6 +33,7 @@ from scripts.suews import (  # ruff: ignore[module-import-not-at-top-of-file]
     coverage_shards as shards,
     coverage_summary as summary,
     pytest_ci_metrics as ci_metrics,
+    pytest_coverage_guard as coverage_guard,
     pytest_shard,
 )
 
@@ -615,8 +618,14 @@ def test_combine_rejects_unconsumed_shard_file_left_by_coverage_combine(
     assert not xml_out.exists()
 
 
-def _run_xdist_guard_case(tmp_path: Path, case_name: str, test_source: str) -> tuple[int, int]:
-    """Run one xdist + pytest-cov + guard case and return ``(pytest_rc, stage_rc)``."""
+def _run_xdist_guard_case(
+    tmp_path: Path, case_name: str, test_source: str, *, refusal: str | None = None
+) -> tuple[int, int]:
+    """Run one xdist + pytest-cov + guard case and return ``(pytest_rc, stage_rc)``.
+
+    With ``refusal``, also require that staging refused and that its error
+    names that reason, so a refusal for some unrelated cause cannot pass.
+    """
     case_dir = tmp_path / case_name
     (case_dir / "src/demo_pkg").mkdir(parents=True)
     (case_dir / "tests").mkdir(parents=True)
@@ -667,23 +676,30 @@ def _run_xdist_guard_case(tmp_path: Path, case_name: str, test_source: str) -> t
         encoding="utf-8",
         check=False,
     )
-    stage_rc = shards.main([
-        "stage",
-        "--shard",
-        "1",
-        "--total",
-        "1",
-        "--pytest-exit-code",
-        str(proc.returncode),
-        "--metrics-json",
-        str(metrics_path),
-        "--guard-json",
-        str(guard_path),
-        "--source-db",
-        str(case_dir / ".coverage"),
-        "--out-dir",
-        str(case_dir / "staged"),
-    ])
+    stage_err = io.StringIO()
+    with contextlib.redirect_stderr(stage_err):
+        stage_rc = shards.main([
+            "stage",
+            "--shard",
+            "1",
+            "--total",
+            "1",
+            "--pytest-exit-code",
+            str(proc.returncode),
+            "--metrics-json",
+            str(metrics_path),
+            "--guard-json",
+            str(guard_path),
+            "--source-db",
+            str(case_dir / ".coverage"),
+            "--out-dir",
+            str(case_dir / "staged"),
+        ])
+    if refusal is not None:
+        assert stage_rc == 1, f"{case_name}: staging accepted the shard"
+        assert refusal in stage_err.getvalue(), (
+            f"{case_name}: staging refused for another reason: {stage_err.getvalue()!r}"
+        )
     return proc.returncode, stage_rc
 
 
@@ -717,6 +733,7 @@ def test_xdist_certification_rejects_crashes_collection_errors_and_timeouts(
         "from demo_pkg.mod import f\n"
         "assert f(1) == 2\n"
         "raise RuntimeError('broken module import')\n",
+        refusal="collection errors",
     )
     assert pytest_rc in {1, 2}
     assert stage_rc == 1
@@ -729,6 +746,7 @@ def test_xdist_certification_rejects_crashes_collection_errors_and_timeouts(
         "from demo_pkg.mod import f\n"
         "def test_ok():\n    assert f(1) == 2\n"
         "def test_crash():\n    f(-1)\n    os._exit(1)\n",
+        refusal="workers lost",
     )
     assert pytest_rc == 1
     assert stage_rc == 1
@@ -742,6 +760,7 @@ def test_xdist_certification_rejects_crashes_collection_errors_and_timeouts(
         "def test_ok():\n    assert f(1) == 2\n"
         "@pytest.mark.timeout(1, method='thread')\n"
         "def test_thr_timeout():\n    f(-1)\n    time.sleep(5)\n",
+        refusal="workers lost",
     )
     assert pytest_rc == 1
     assert stage_rc == 1
@@ -756,6 +775,7 @@ def test_xdist_certification_rejects_crashes_collection_errors_and_timeouts(
         "def broken():\n    raise RuntimeError('fixture broke')\n"
         "def test_ok():\n    assert f(1) == 2\n"
         "def test_with_broken_fixture(broken):\n    assert f(-1) == 1\n",
+        refusal="fixture setup/teardown error",
     )
     assert pytest_rc == 1
     assert stage_rc == 1
@@ -770,6 +790,7 @@ def test_xdist_certification_rejects_crashes_collection_errors_and_timeouts(
         "def test_ok():\n    assert f(1) == 2\n"
         "@pytest.mark.xfail(strict=True, reason='expected failure')\n"
         "def test_xfail_broken_setup(broken):\n    assert f(-1) == 1\n",
+        refusal="fixture setup/teardown error",
     )
     assert pytest_rc == 0
     assert stage_rc == 1
@@ -786,6 +807,7 @@ def test_xdist_certification_rejects_crashes_collection_errors_and_timeouts(
         "def test_ok():\n    assert f(1) == 2\n"
         "@pytest.mark.xfail(strict=True, reason='expected failure')\n"
         "def test_xfail_broken_teardown(broken_td):\n    assert f(-1) == 999\n",
+        refusal="fixture setup/teardown error",
     )
     assert pytest_rc == 0
     assert stage_rc == 1
@@ -813,6 +835,7 @@ def test_xdist_certification_rejects_posix_signal_timeouts(tmp_path: Path) -> No
         "def test_ok():\n    assert f(1) == 2\n"
         "@pytest.mark.timeout(1, method='signal')\n"
         "def test_sig_timeout():\n    f(-1)\n    time.sleep(5)\n",
+        refusal="pytest-timeout failure",
     )
     assert pytest_rc == 1
     assert stage_rc == 1
@@ -826,6 +849,7 @@ def test_xdist_certification_rejects_posix_signal_timeouts(tmp_path: Path) -> No
         "@pytest.mark.xfail(reason='expected fail')\n"
         "@pytest.mark.timeout(1, method='signal')\n"
         "def test_xfail_sig_timeout():\n    f(-1)\n    time.sleep(5)\n",
+        refusal="pytest-timeout failure",
     )
     assert pytest_rc == 0
     assert stage_rc == 1
@@ -1382,3 +1406,8 @@ def test_combine_rejects_unmapped_wheel_path_missing_from_checkout_before_shard_
     assert not (out_dir / "coverage.json").exists()
     assert not (out_dir / "coverage.xml").exists()
     assert "unmapped wheel source" in err_md.read_text(encoding="utf-8")
+
+
+def test_guard_schema_version_matches_between_plugin_and_stager() -> None:
+    """The stager's copy of the guard schema version tracks the plugin's."""
+    assert shards.GUARD_SCHEMA_VERSION == coverage_guard.GUARD_SCHEMA_VERSION

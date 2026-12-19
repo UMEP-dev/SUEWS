@@ -16,6 +16,7 @@ from typing import Any, Optional
 
 from ..backend import (
     ProjectRoot,
+    SUEWSMCPDocumentPreflightError,
     SUEWSMCPError,
     SUEWSMCPSandboxError,
     run_suews_cli,
@@ -55,8 +56,20 @@ def validate_config(
       (for example the quoted number ``"300"``) is accepted, as loading
       accepts it.
 
-    Each finding carries the engine's ``issue_code`` beside the envelope
-    ``code``.
+    Envelope shape (gh#2874)
+    ------------------------
+    Every entry in top-level ``errors`` and ``warnings`` carries the canonical
+    finding fields (``rule_id``, ``severity``, ``message``, ``yaml_path``,
+    ``site_gridid``, ``site_index``, ``category``, ``suggested_value``,
+    ``applied_fix``, ``verdict``, and optional ``also_reported_by`` /
+    ``blocked_rules``) together with ``file``, integer ``code``
+    (``ErrorCode``), ``code_name``, and the registered problem code in
+    ``issue_code``. Location uses ``yaml_path`` only (``hint``,
+    ``schema_path``, ``field``, ``path``, ``location``, and ``details`` are
+    omitted). Each entry in ``data.files`` exposes ``verdict``, ``findings``,
+    and ``rule_evaluations`` consistently with the Python
+    ``ValidationReport``, full CLI, and JSON sidecar, distinguishing checks
+    that never ran from a clean report.
 
     What is **not** checked by default: forcing-file content (run
     ``suews validate --dry-run --forcing on <path>`` from the CLI) or runtime
@@ -78,13 +91,27 @@ def validate_config(
     Returns
     -------
     dict
-        The CLI's JSON envelope verbatim, or an error envelope generated
-        locally when sandboxing or process invocation fails.
+        The CLI's JSON envelope verbatim (with unified ``errors``/``warnings``
+        entries and ``data.files[].rule_evaluations``); in-sandbox document
+        preflight refusals (decode, read, or bounded-YAML admission errors)
+        return the same unified dry-run shape, while path-confinement
+        violations and subprocess launch failures return the local MCP error
+        envelope.
     """
     try:
         root = ProjectRoot(project_root)
         path = root.resolve(config_path)
+    except (SUEWSMCPSandboxError, OSError) as exc:
+        return _error_envelope(str(exc), command=f"suews validate {config_path}")
+
+    command = f"suews validate --dry-run --format json {path}"
+    try:
         root.check_config(path)
+    except SUEWSMCPDocumentPreflightError as exc:
+        preflight = _preflight_validation_envelope(exc, file=path, command=command)
+        if preflight is not None:
+            return preflight
+        return _error_envelope(str(exc), command=f"suews validate {config_path}")
     except (SUEWSMCPSandboxError, OSError) as exc:
         return _error_envelope(str(exc), command=f"suews validate {config_path}")
 
@@ -95,9 +122,34 @@ def validate_config(
             project_root=root.root,
         )
     except SUEWSMCPError as exc:
-        return _error_envelope(
-            str(exc), command=f"suews validate --dry-run --format json {path}"
+        return _error_envelope(str(exc), command=command)
+
+
+def _preflight_validation_envelope(
+    exc: SUEWSMCPDocumentPreflightError, *, file: Any, command: str
+) -> dict[str, Any] | None:
+    """Return a unified validate dry-run envelope for in-sandbox document refusals.
+
+    Only :class:`SUEWSMCPDocumentPreflightError` (read, UTF-8 decode, or
+    bounded-YAML admission errors raised while loading the config file itself)
+    enters this helper; path-confinement and forcing-reference resolution
+    errors raise plain :class:`SUEWSMCPSandboxError` and stay on the local
+    sandbox error envelope. Delegates to
+    ``supy.cmd.validate_config._preflight_refusal_envelope`` so findings,
+    ``ErrorCode``, paths, verdicts, and blocked ``rule_evaluations`` match
+    ``suews validate --dry-run --format json`` without invoking the CLI
+    subprocess or constructing unsafe YAML (gh#2874).
+    """
+    cause = exc.__cause__
+    if cause is None or isinstance(cause, SUEWSMCPSandboxError):
+        return None
+    try:
+        from supy.cmd.validate_config import (  # ruff: ignore[import-outside-top-level]
+            _preflight_refusal_envelope,
         )
+    except ImportError:
+        return None
+    return _preflight_refusal_envelope(cause, file=file, command=command)
 
 
 def _error_envelope(message: str, command: str) -> dict[str, Any]:

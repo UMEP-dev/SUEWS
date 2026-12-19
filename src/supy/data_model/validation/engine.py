@@ -1006,29 +1006,7 @@ def _load_source_in_memory(
         try:
             loaded = load_user_yaml(text)
         except (yaml.YAMLError, ValueError) as exc:
-            if is_graph_refusal(exc):
-                return None, path, _graph_refusal(first_phase, exc)
-            return (
-                None,
-                path,
-                PhaseReport(
-                    phase=first_phase,
-                    issues=[
-                        Issue(
-                            phase=first_phase,
-                            severity=SEVERITY_ERROR,
-                            code="document.yaml_syntax",
-                            message=f"Invalid YAML: {exc}",
-                            yaml_path=getattr(exc, "path", None),
-                            category="PIPELINE",
-                            rule_id="yaml_parse_error",
-                            # A duplicated key, named from the document root.
-                            _rooted=True,
-                        )
-                    ],
-                    yaml_in=str(path),
-                ),
-            )
+            return None, path, _yaml_parse_refusal(first_phase, exc, str(path))
         return loaded, path, None
 
     raise TypeError(
@@ -1140,6 +1118,14 @@ class PreparedEntry:
     written_paths: Mapping[str, str] = field(default_factory=dict)
     invalid: tuple[InvalidFieldValue, ...] = ()
     provenance: UserProvenance | None = None
+    policy_eval: (
+        tuple[
+            str,
+            str,
+            tuple[list[Issue], RuleEvaluationRecord, dict[str, InvalidFieldValue]],
+        ]
+        | None
+    ) = None
 
     def entry_issues(self, first_phase: str) -> list[Issue]:
         """Report clashes and rejected winners at their original paths."""
@@ -1168,6 +1154,31 @@ def _graph_refusal(first_phase, exc: GraphError, entry: PreparedEntry | None = N
     if entry is not None:
         issues.extend(entry.entry_issues(first_phase))
     return PhaseReport(phase=first_phase, issues=issues)
+
+
+def _yaml_parse_refusal(
+    first_phase: str, exc: BaseException, yaml_in: str | None = None
+) -> PhaseReport:
+    """Build the canonical PhaseReport for a bounded YAML or graph refusal."""
+    if is_graph_refusal(exc):
+        return _graph_refusal(first_phase, exc)
+    return PhaseReport(
+        phase=first_phase,
+        issues=[
+            Issue(
+                phase=first_phase,
+                severity=SEVERITY_ERROR,
+                code="document.yaml_syntax",
+                message=f"Invalid YAML: {exc}",
+                yaml_path=getattr(exc, "path", None),
+                category="PIPELINE",
+                rule_id="yaml_parse_error",
+                # A duplicated key, named from the document root.
+                _rooted=True,
+            )
+        ],
+        yaml_in=yaml_in,
+    )
 
 
 def _prepare_validation_entry(
@@ -2817,14 +2828,23 @@ class ValidationEngine:
         clash_issues = entry.entry_issues(first_phase)
         written_switch_paths = entry.written_switch_paths
         written_paths = entry.written_paths or written_switch_paths
-        feature_issues, policy_record, policy_invalid_fields = (
-            _evaluate_experimental_features_policy(
-                checked_data,
-                mode_norm=mode_norm,
-                first_phase=first_phase,
-                written_paths=written_switch_paths,
+        if (
+            entry.policy_eval is not None
+            and entry.policy_eval[0] == mode_norm
+            and entry.policy_eval[1] == first_phase
+        ):
+            cached_issues, policy_record, cached_invalid = entry.policy_eval[2]
+            feature_issues = list(cached_issues)
+            policy_invalid_fields = dict(cached_invalid)
+        else:
+            feature_issues, policy_record, policy_invalid_fields = (
+                _evaluate_experimental_features_policy(
+                    checked_data,
+                    mode_norm=mode_norm,
+                    first_phase=first_phase,
+                    written_paths=written_switch_paths,
+                )
             )
-        )
         has_policy_errors = any(
             issue.severity == SEVERITY_ERROR
             for issue in (*conversion_issues, *feature_issues)

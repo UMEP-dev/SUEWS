@@ -20,6 +20,16 @@ class SUEWSMCPSandboxError(PermissionError):
     """Raised when a path resolves outside the configured project root."""
 
 
+class SUEWSMCPDocumentPreflightError(SUEWSMCPSandboxError):
+    """Raised when an in-sandbox config fails document read, decode, or YAML preflight.
+
+    Subclasses :class:`SUEWSMCPSandboxError` so callers catching sandbox
+    refusals still block unsafe documents, while ``validate_config`` can
+    separate document-level refusals from path-confinement and
+    forcing-reference resolution failures (gh#2874).
+    """
+
+
 def _canonical_path(path: Union[str, Path]) -> Path:
     try:
         if hasattr(os.path, "ALLOW_MISSING"):
@@ -182,8 +192,23 @@ class ProjectRoot:
 
         try:
             data = load_yaml_bounded(path.read_text(encoding="utf-8"))
-            control = data.get("model", {}).get("control", {})
-            forcing = control.get("forcing", {})
+        except yaml.YAMLError:
+            # SUEWSConfig.from_yaml uses the same safe loader, so malformed
+            # YAML cannot reach an embedded file read. Keep CLI diagnostics.
+            return
+        except (OSError, UnicodeDecodeError, YamlUpgradeError) as exc:
+            raise SUEWSMCPDocumentPreflightError(
+                f"Cannot preflight config {path}: {exc}"
+            ) from exc
+
+        try:
+            if not isinstance(data, dict):
+                return
+            model = data.get("model")
+            control = model.get("control") if isinstance(model, dict) else None
+            if not isinstance(control, dict):
+                return
+            forcing = control.get("forcing")
             value = (
                 forcing["file"]
                 if isinstance(forcing, dict) and "file" in forcing
@@ -201,11 +226,9 @@ class ProjectRoot:
             for reference in value if isinstance(value, list) else [value]:
                 if isinstance(reference, str):
                     self.resolve(path.parent / reference)
-        except yaml.YAMLError:
-            # SUEWSConfig.from_yaml uses the same safe loader, so malformed
-            # YAML cannot reach an embedded file read. Keep CLI diagnostics.
-            return
-        except (OSError, ValueError, AttributeError, YamlUpgradeError) as exc:
+        except SUEWSMCPSandboxError:
+            raise
+        except (OSError, ValueError, AttributeError) as exc:
             raise SUEWSMCPSandboxError(
                 f"Cannot preflight config {path}: {exc}"
             ) from exc

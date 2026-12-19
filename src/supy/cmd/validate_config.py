@@ -13,7 +13,8 @@ from contextlib import nullcontext as _nullcontext, redirect_stdout
 import io
 import logging
 from pathlib import Path
-from typing import Optional, List
+from typing import Any, List, Optional
+import json
 import jsonschema
 from rich import box
 from rich.console import Console
@@ -57,6 +58,7 @@ except Exception:
 try:
     from ..data_model.core._yaml_io import GraphError, load_user_yaml
     from ..data_model.core.physics_families import flatten_physics_in_config
+    from ..data_model.core.physics_orthogonal import SpellingClashError
     from ..data_model.configuration.version import CURRENT_SCHEMA_VERSION
     from ..data_model.configuration.publisher import generate_json_schema
 except ImportError:
@@ -66,6 +68,7 @@ except ImportError:
     sys.path.append(str(Path(__file__).parent.parent.parent))
     from supy.data_model.core._yaml_io import GraphError, load_user_yaml
     from supy.data_model.core.physics_families import flatten_physics_in_config
+    from supy.data_model.core.physics_orthogonal import SpellingClashError
     from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
     from supy.data_model.configuration.publisher import generate_json_schema
 
@@ -214,42 +217,139 @@ def _older_schema_errors(file_path: Path, schema: dict) -> list:
     This is a structural check of the file as written, not the engine's
     verdict: the engine reads only the current schema.
     """
-    errors: List = []
+    # Phase 1: file admission (existence, extension, full UTF-8 read)
     try:
-        with open(file_path, "r", encoding="utf-8") as f:
+        if _processor_validate_input_file is not None:
+            entry_text: list[str] = []
             try:
-                config = load_user_yaml(f)
-            except yaml.YAMLError:
-                raise
-            except GraphError as exc:
+                _processor_validate_input_file(str(file_path), text_out=entry_text)
+            except ValueError as e:
                 return [
                     ValidationError(
-                        code=ErrorCode.VALIDATION_FAILED,
-                        message=str(exc),
-                        field=None,
+                        code=ErrorCode.FILE_READ_ERROR,
+                        message=str(e),
                         location=str(file_path),
                         details={
-                            "issue_code": "document.invalid",
-                            "rule_id": "invalid_document",
+                            "issue_code": "document.unreadable",
+                            "rule_id": "read_error",
                         },
                     )
                 ]
-            except ValueError as e:
-                raise yaml.YAMLError(str(e)) from e
-        flatten_physics_in_config(config)
+            text = entry_text[0]
+        else:
+            if not file_path.exists():
+                raise FileNotFoundError(f"Input file not found: {file_path}")
+            if not str(file_path).lower().endswith((".yml", ".yaml")):
+                return [
+                    ValidationError(
+                        code=ErrorCode.FILE_READ_ERROR,
+                        message=f"Input file must be a YAML file (.yml or .yaml): {file_path}",
+                        location=str(file_path),
+                        details={
+                            "issue_code": "document.unreadable",
+                            "rule_id": "read_error",
+                        },
+                    )
+                ]
+            text = file_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return [
+            ValidationError(
+                code=ErrorCode.FILE_NOT_FOUND,
+                message=f"File not found: {file_path}",
+                location=str(file_path),
+                details={
+                    "issue_code": "document.not_found",
+                    "rule_id": "file_not_found",
+                },
+            )
+        ]
+    except (OSError, UnicodeDecodeError) as e:
+        return [
+            ValidationError(
+                code=ErrorCode.FILE_READ_ERROR,
+                message=str(e),
+                location=str(file_path),
+                details={
+                    "issue_code": "document.unreadable",
+                    "rule_id": "read_error",
+                },
+            )
+        ]
+
+    # Phase 2: YAML parsing and graph admission
+    try:
+        config = load_user_yaml(text)
+    except yaml.YAMLError as e:
+        return [
+            ValidationError(
+                code=ErrorCode.INVALID_YAML,
+                message=str(e),
+                field=getattr(e, "path", None),
+                location=str(file_path),
+                details={
+                    "issue_code": "document.yaml_syntax",
+                    "rule_id": "yaml_parse_error",
+                },
+            )
+        ]
+    except GraphError as exc:
+        return [
+            ValidationError(
+                code=ErrorCode.VALIDATION_FAILED,
+                message=str(exc),
+                field=None,
+                location=str(file_path),
+                details={
+                    "issue_code": "document.invalid",
+                    "rule_id": "invalid_document",
+                },
+            )
+        ]
+    except ValueError as e:
+        return [
+            ValidationError(
+                code=ErrorCode.INVALID_YAML,
+                message=str(e),
+                field=None,
+                location=str(file_path),
+                details={
+                    "issue_code": "document.yaml_syntax",
+                    "rule_id": "yaml_parse_error",
+                },
+            )
+        ]
+
+    # Phase 3: physics spelling flattening and saved JSON Schema evaluation
+    errors: List = []
+    try:
+        try:
+            flatten_physics_in_config(config)
+        except SpellingClashError as e:
+            prefix = (
+                "model.physics.stebbs"
+                if e.class_name == "StebbsPhysics"
+                else "model.physics"
+            )
+            return [
+                ValidationError(
+                    code=ErrorCode.INVALID_VALUE,
+                    message=str(e),
+                    field=f"{prefix}.{e.remove}" if e.remove else prefix,
+                    location=str(file_path),
+                    details={
+                        "issue_code": "field.spelling_clash",
+                        "rule_id": "spelling_clash",
+                    },
+                )
+            ]
         validator = jsonschema.Draft7Validator(schema)
         for error in validator.iter_errors(config):
-            path = " -> ".join(str(p) for p in error.path) if error.path else "root"
-            if "required" in error.message.lower():
-                code = ErrorCode.MISSING_REQUIRED_FIELD
-            elif "type" in error.message.lower():
-                code = ErrorCode.TYPE_ERROR
-            else:
-                code = ErrorCode.INVALID_VALUE
-            # The integer code keeps its message-based mapping; the problem
-            # code is named from the failing keyword, not from the message,
-            # which can quote the user's own value (gh#2870).
+            path = " -> ".join(str(p) for p in error.path) if error.path else None
+            # Both the problem code and integer envelope code follow from the
+            # failing keyword, not from the message text (gh#2870, gh#2874).
             problem = _older_schema_error_problem(error)
+            code = _resolve_error_code(problem, "older_schema_validation")
             errors.append(
                 ValidationError(
                     code=code,
@@ -262,34 +362,10 @@ def _older_schema_errors(file_path: Path, schema: dict) -> list:
                     },
                 )
             )
-    except yaml.YAMLError as e:
-        errors.append(
-            ValidationError(
-                code=ErrorCode.INVALID_YAML,
-                message=str(e),
-                location=str(file_path),
-                details={
-                    "issue_code": "document.yaml_syntax",
-                    "rule_id": "yaml_parse_error",
-                },
-            )
-        )
-    except FileNotFoundError:
-        errors.append(
-            ValidationError(
-                code=ErrorCode.FILE_NOT_FOUND,
-                message=f"File not found: {file_path}",
-                location=str(file_path),
-                details={
-                    "issue_code": "document.not_found",
-                    "rule_id": "file_not_found",
-                },
-            )
-        )
     except Exception as e:
         errors.append(
             ValidationError(
-                code=ErrorCode.VALIDATION_FAILED,
+                code=ErrorCode.PROCESSING_ERROR,
                 message=str(e),
                 location=str(file_path),
                 details={
@@ -301,90 +377,414 @@ def _older_schema_errors(file_path: Path, schema: dict) -> list:
     return errors
 
 
-def _dry_run_older_schema_result(file_path: Path, schema: dict) -> dict:
-    """:func:`_older_schema_errors` in the dry run's per-file shape."""
-    from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
-        catalogue_category,
-    )
-
-    errors = [err.to_dict() for err in _older_schema_errors(file_path, schema)]
-    findings = []
-    for err in errors:
-        details = err.get("details") if isinstance(err.get("details"), dict) else {}
-        code = details.get("issue_code") or err.get("code_name") or str(err.get("code") or "")
-        yaml_path = err.get("field") or None
-        entry = {
-            "severity": "ERROR",
-            "code": code,
-            "message": err.get("message", ""),
-            "yaml_path": yaml_path,
-        }
-        if details.get("rule_id"):
-            entry["rule_id"] = details["rule_id"]
-            cat = catalogue_category(details["rule_id"])
-            if cat is not None:
-                entry["category"] = cat
-        findings.append(entry)
-    return {
-        "file": str(file_path),
-        "valid": not errors,
-        "verdict": "cannot_run" if errors else "partial",
-        "findings": findings,
-        "errors": errors,
-        "warnings": [],
-        "error_count": len(errors),
-    }
-
-
-def _dry_run_issue_entry(file: str, issue) -> dict:
-    """One engine finding in the dry run's per-file shape (phase-free, gh#2681)."""
-    entry = {
-        "file": file,
-        "message": issue.message,
-        "schema_path": issue.yaml_path,
-        "issue_code": issue.code,
-        "rule_id": issue.rule_id,
-    }
-    if issue.site_index is not None:
-        entry["site_index"] = issue.site_index
-    if issue.site_gridid is not None:
-        entry["site_gridid"] = issue.site_gridid
-    return entry
-
-
-# The envelope's ``code`` / ``code_name`` for an engine finding, which tools
-# dispatch on; ``issue_code`` keeps the finding's problem code. A document
-# finding maps by its code; the validator's own failures to read the input
-# are told apart by the rule that reported them.
-_DRY_RUN_ENVELOPE_CODES = {
+# Canonical mapping from registered ``PROBLEM_CODES`` to integer ``ErrorCode``
+# names for every ``suews validate --format json`` envelope (gh#2874).
+# Unlisted codes default to ``VALIDATION_FAILED`` (1001).
+_PROBLEM_CODE_ENVELOPE_ERRORS: dict[str, str] = {
+    "document.not_found": "FILE_NOT_FOUND",
+    "document.unreadable": "FILE_READ_ERROR",
     "document.yaml_syntax": "INVALID_YAML",
     "document.not_mapping": "INVALID_YAML",
-    "document.not_found": "FILE_NOT_FOUND",
+    "document.invalid": "VALIDATION_FAILED",
     "document.schema_unsupported": "SCHEMA_VERSION_MISMATCH",
+    "document.schema_older": "SCHEMA_VERSION_MISMATCH",
+    "document.normalisation_failed": "MIGRATION_FAILED",
+    "field.missing": "MISSING_REQUIRED_FIELD",
+    "field.needed_by_scheme": "MISSING_REQUIRED_FIELD",
+    "value.wrong_type": "TYPE_ERROR",
+    "value.invalid": "INVALID_VALUE",
+    "value.not_allowed": "INVALID_VALUE",
+    "value.not_finite": "INVALID_VALUE",
+    "value.out_of_range": "INVALID_VALUE",
+    "value.wrong_order": "INVALID_VALUE",
+    "field.unknown": "INVALID_VALUE",
+    "field.legacy_name": "INVALID_VALUE",
+    "field.spelling_clash": "INVALID_VALUE",
+    "scheme.unknown_name": "INVALID_VALUE",
+    "scheme.incompatible": "PHYSICS_INCOMPATIBLE",
+    "scheme.experimental": "PHYSICS_INCOMPATIBLE",
+    "scheme.section_empty": "PHYSICS_INCOMPATIBLE",
+    "validator.cleanup_warning": "FILE_WRITE_ERROR",
+    "validator.init_failed": "PROCESSING_ERROR",
+    "validator.rule_failed": "PROCESSING_ERROR",
+    "validator.internal_error": "PROCESSING_ERROR",
 }
-_INTERNAL_ERROR_ENVELOPE_CODES = {
+_INTERNAL_ERROR_RULE_ENVELOPE_ERRORS: dict[str, str] = {
     "malformed_yaml_header": "INVALID_YAML",
     "missing_yaml": "FILE_NOT_FOUND",
 }
 
 
-def _envelope_code(issue=None) -> dict:
-    """The envelope code fields for an engine finding *issue*.
+def _resolve_error_code(
+    issue_code: str | None,
+    rule_id: str | None = None,
+    *,
+    error_code: ErrorCode | None = None,
+) -> ErrorCode:
+    """Resolve the canonical integer :class:`ErrorCode` for a finding."""
+    if error_code is not None:
+        return error_code
+    name: str | None = None
+    if issue_code == INTERNAL_ERROR and rule_id is not None:
+        name = _INTERNAL_ERROR_RULE_ENVELOPE_ERRORS.get(rule_id)
+    if name is None and issue_code is not None:
+        name = _PROBLEM_CODE_ENVELOPE_ERRORS.get(issue_code)
+    return ErrorCode[name] if name is not None else ErrorCode.VALIDATION_FAILED
 
-    A model-check finding carries the class its check reported
-    (``TYPE_ERROR``, ``INVALID_VALUE`` or ``MISSING_REQUIRED_FIELD``), as the
-    dry run's own model check reported them before gh#2680. With no finding,
-    or any other finding, the class is ``VALIDATION_FAILED``.
+
+def _envelope_entry(
+    finding: Any,
+    *,
+    file: str | Path | None,
+    error_code: ErrorCode | None = None,
+) -> dict[str, Any]:
+    """Build one unified top-level envelope ``errors[]`` or ``warnings[]`` entry.
+
+    Starts from the canonical finding shape (:meth:`Issue.to_finding_dict`) and
+    adds ``file``, integer ``code``, ``code_name``, and ``issue_code`` (holding
+    the registered problem code from ``PROBLEM_CODES``). Uses ``yaml_path``
+    only and never emits ``hint``, ``schema_path``, ``field``, ``path``,
+    ``location``, or ``details`` (gh#2874).
     """
-    name = None
-    if issue is not None:
-        name = _DRY_RUN_ENVELOPE_CODES.get(issue.code)
-        if name is None and issue.code == INTERNAL_ERROR:
-            name = _INTERNAL_ERROR_ENVELOPE_CODES.get(issue.rule_id)
-        if name is None:
-            name = issue._envelope_error
-    code = ErrorCode[name] if name else ErrorCode.VALIDATION_FAILED
-    return {"code": code.value, "code_name": code.name}
+    finding_dict = (
+        finding.to_finding_dict()
+        if hasattr(finding, "to_finding_dict")
+        else dict(finding)
+    )
+    problem_code = finding_dict.get("code")
+    resolved = _resolve_error_code(
+        problem_code if isinstance(problem_code, str) else None,
+        finding_dict.get("rule_id"),
+        error_code=error_code,
+    )
+    return {
+        **finding_dict,
+        "file": str(file) if file is not None else None,
+        "code": resolved.value,
+        "code_name": resolved.name,
+        "issue_code": problem_code,
+    }
+
+
+def _input_file_error_issue(exc: Exception, *, file: str | Path | None = None):
+    """Build the canonical refusal ``Issue`` for an unreadable or missing input file."""
+    from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        SEVERITY_ERROR,
+        Issue,
+    )
+
+    if isinstance(exc, FileNotFoundError):
+        problem = "document.not_found"
+        rule_id = "file_not_found"
+        message = str(exc)
+    elif isinstance(exc, PermissionError) and file is not None:
+        problem = "document.unreadable"
+        rule_id = "read_error"
+        message = f"Cannot read input file: {file}"
+    else:
+        problem = "document.unreadable"
+        rule_id = "read_error"
+        message = str(exc)
+    return Issue(
+        phase="A",
+        severity=SEVERITY_ERROR,
+        code=problem,
+        message=message,
+        yaml_path=None,
+        rule_id=rule_id,
+    )
+
+
+def _missing_run_ready_for_issues(
+    issues: list,
+    *,
+    file: str | Path | None,
+    forcing: str,
+) -> list[dict[str, Any]]:
+    """Return ``missing_run_ready_records`` for an early failure before checks ran."""
+    from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        PhaseReport,
+    )
+    from ..data_model.validation.readiness import (  # ruff: ignore[import-outside-top-level]
+        missing_run_ready_records,
+    )
+
+    phase = PhaseReport(
+        phase="A",
+        issues=list(issues),
+        yaml_in=str(file) if file is not None else None,
+    )
+    return missing_run_ready_records([phase], forcing=forcing)
+
+
+def _preflight_refusal_envelope(
+    cause: BaseException,
+    *,
+    file: str | Path,
+    command: str,
+) -> dict[str, Any] | None:
+    """Build the unified dry-run envelope for an in-sandbox preflight refusal.
+
+    Reuses :func:`_input_file_error_issue` for read/decode failures and the
+    engine's :func:`_yaml_parse_refusal` for bounded-YAML admission errors so
+    MCP preflight preserves ``DuplicateKeyError.path``, ``_rooted=True``, and
+    ``GraphError`` finding verdicts identically to ``suews validate --dry-run``
+    (gh#2874).
+    """
+    from ..data_model.validation.engine import (  # ruff: ignore[import-outside-top-level]
+        _yaml_parse_refusal,
+    )
+    from ..data_model.validation.readiness import (  # ruff: ignore[import-outside-top-level]
+        missing_run_ready_records,
+    )
+    from ..util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
+        YamlUpgradeError,
+    )
+
+    if isinstance(cause, FileNotFoundError):
+        issues = [_input_file_error_issue(cause)]
+        rule_evaluations = _missing_run_ready_for_issues(
+            issues, file=file, forcing="off"
+        )
+    elif not str(file).lower().endswith((".yml", ".yaml")):
+        issues = [
+            _input_file_error_issue(
+                ValueError(f"Input file must be a YAML file (.yml or .yaml): {file}")
+            )
+        ]
+        rule_evaluations = _missing_run_ready_for_issues(
+            issues, file=file, forcing="off"
+        )
+    elif isinstance(cause, (UnicodeDecodeError, OSError)):
+        issues = [_input_file_error_issue(cause, file=file)]
+        rule_evaluations = _missing_run_ready_for_issues(
+            issues, file=file, forcing="off"
+        )
+    elif isinstance(cause, YamlUpgradeError):
+        inner = cause.__cause__ if cause.__cause__ is not None else cause
+        phase = _yaml_parse_refusal("A", inner, str(file))
+        issues = list(phase.issues)
+        rule_evaluations = [
+            *phase.rule_evaluations,
+            *missing_run_ready_records([phase], forcing="off"),
+        ]
+    else:
+        return None
+
+    entries = [_envelope_entry(issue, file=file) for issue in issues]
+    findings = [issue.to_finding_dict() for issue in issues]
+    data = {
+        "schema_version": None,
+        "files": [
+            {
+                "file": str(file),
+                "valid": False,
+                "error_count": len(entries),
+                "verdict": "cannot_run",
+                "findings": findings,
+                "rule_evaluations": rule_evaluations,
+            }
+        ],
+        "is_valid": False,
+        "verdict": "cannot_run",
+    }
+    return Envelope.error(
+        errors=entries,
+        command=command,
+        data=data,
+    ).to_dict()
+
+
+def _dry_run_older_schema_init_error_result(
+    display_file: str | Path,
+    exc: Exception,
+    *,
+    forcing: str = "off",
+) -> dict:
+    """Build a dry-run per-file result when constructing an older schema fails."""
+    from ..data_model.validation.catalogue.rules_core import (  # ruff: ignore[import-outside-top-level]
+        RuleEvaluationRecord,
+    )
+    from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        SEVERITY_ERROR,
+        Issue,
+        PhaseReport,
+    )
+    from ..data_model.validation.readiness import (  # ruff: ignore[import-outside-top-level]
+        missing_run_ready_records,
+    )
+
+    file_label = str(display_file)
+    issue = Issue(
+        phase="A",
+        severity=SEVERITY_ERROR,
+        code=INTERNAL_ERROR,
+        message=str(exc),
+        yaml_path=None,
+        rule_id="older_schema_validation",
+    )
+    older_rec = RuleEvaluationRecord(
+        rule_id="older_schema_validation",
+        status="incomplete",
+        issue_count=1,
+        error=str(exc),
+    )
+    phase = PhaseReport(
+        phase="A",
+        issues=[issue],
+        yaml_in=file_label,
+        extra={"rule_evaluations": [older_rec.to_dict()]},
+    )
+    rule_evaluations = [
+        older_rec.to_dict(),
+        *missing_run_ready_records([phase], forcing=forcing),
+    ]
+    envelope_errors = [_envelope_entry(issue, file=file_label)]
+    return {
+        "file": file_label,
+        "valid": False,
+        "verdict": "incomplete",
+        "findings": [issue.to_finding_dict()],
+        "rule_evaluations": rule_evaluations,
+        "errors": envelope_errors,
+        "warnings": [],
+        "error_count": len(envelope_errors),
+    }
+
+
+def _dry_run_older_schema_result(
+    file_path: Path,
+    schema: dict,
+    *,
+    forcing: str = "off",
+    display_file: str | Path | None = None,
+) -> dict:
+    """:func:`_older_schema_errors` in the dry run's per-file shape."""
+    from ..data_model.validation.catalogue.rules_core import (  # ruff: ignore[import-outside-top-level]
+        RuleEvaluationRecord,
+        compute_rule_verdict,
+    )
+    from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        SEVERITY_ERROR,
+        Issue,
+        PhaseReport,
+    )
+    from ..data_model.validation.readiness import (  # ruff: ignore[import-outside-top-level]
+        _LOAD_PARSE_FAILURE_CODES,
+        missing_run_ready_records,
+    )
+
+    file_label = str(display_file) if display_file is not None else str(file_path)
+    raw_errors = _older_schema_errors(file_path, schema)
+    issues: list[Issue] = []
+    for err in raw_errors:
+        details = err.details if isinstance(err.details, dict) else {}
+        problem = details.get("issue_code") or INTERNAL_ERROR
+        rule_id = details.get("rule_id") or "older_schema_validation"
+        yaml_path = err.field or None
+        issues.append(
+            Issue(
+                phase="A",
+                severity=SEVERITY_ERROR,
+                code=problem,
+                message=err.message,
+                yaml_path=yaml_path,
+                verdict=(
+                    "needs_input"
+                    if problem in {"field.spelling_clash", "document.invalid"}
+                    else None
+                ),
+                rule_id=rule_id,
+                _rooted=yaml_path is not None,
+            )
+        )
+    findings = [issue.to_finding_dict() for issue in issues]
+    envelope_errors = [_envelope_entry(issue, file=file_label) for issue in issues]
+    parse_or_read_failed = any(
+        issue.code in _LOAD_PARSE_FAILURE_CODES for issue in issues
+    )
+    spelling_clash_failed = any(
+        issue.code == "field.spelling_clash" for issue in issues
+    )
+    internal_failed = any(issue.code == INTERNAL_ERROR for issue in issues)
+    if parse_or_read_failed:
+        verdict = "cannot_run"
+        rule_evaluations = _missing_run_ready_for_issues(
+            issues, file=file_label, forcing=forcing
+        )
+    elif spelling_clash_failed:
+        verdict = "cannot_run"
+        older_rec = RuleEvaluationRecord(
+            rule_id="older_schema_validation",
+            status="blocked",
+            reason="upstream_failed",
+        )
+        phase = PhaseReport(
+            phase="A",
+            issues=issues,
+            yaml_in=file_label,
+            extra={"rule_evaluations": [older_rec.to_dict()]},
+        )
+        rule_evaluations = [
+            older_rec.to_dict(),
+            *missing_run_ready_records([phase], forcing=forcing),
+        ]
+    elif internal_failed:
+        verdict = "incomplete"
+        internal_err_msg = next(
+            (issue.message for issue in issues if issue.code == INTERNAL_ERROR),
+            None,
+        )
+        older_rec = RuleEvaluationRecord(
+            rule_id="older_schema_validation",
+            status="incomplete",
+            issue_count=len(issues),
+            error=internal_err_msg,
+        )
+        phase = PhaseReport(
+            phase="A",
+            issues=issues,
+            yaml_in=file_label,
+            extra={"rule_evaluations": [older_rec.to_dict()]},
+        )
+        rule_evaluations = [
+            older_rec.to_dict(),
+            *missing_run_ready_records([phase], forcing=forcing),
+        ]
+    else:
+        older_rec = RuleEvaluationRecord(
+            rule_id="older_schema_validation",
+            status="completed",
+            verdict=compute_rule_verdict(
+                status="completed",
+                has_issue=bool(issues),
+                fix="none",
+                blocks=bool(issues),
+            ),
+            blocks=bool(issues),
+            issue_count=len(issues),
+        )
+        phase = PhaseReport(
+            phase="A",
+            issues=issues,
+            yaml_in=file_label,
+            extra={"rule_evaluations": [older_rec.to_dict()]},
+        )
+        verdict = "cannot_run" if issues else "partial"
+        rule_evaluations = [
+            older_rec.to_dict(),
+            *missing_run_ready_records([phase], forcing=forcing if issues else "off"),
+        ]
+    return {
+        "file": file_label,
+        "valid": not issues,
+        "verdict": verdict,
+        "findings": findings,
+        "rule_evaluations": rule_evaluations,
+        "errors": envelope_errors,
+        "warnings": [],
+        "error_count": len(envelope_errors),
+    }
 
 
 def _dry_run_result(
@@ -403,50 +803,58 @@ def _dry_run_result(
     merge or filter of its own (gh#2680).
     """
     from ..data_model.validation.engine import validate_for_publication
-    from ..data_model.validation.pipeline.report_schema import catalogue_category
+    from ..data_model.validation.pipeline.report_schema import (
+        Issue,
+        SEVERITY_ERROR,
+    )
 
     entry_text: list[str] = []
+    if _processor_validate_input_file is None:
+        init_issue = Issue(
+            phase="A",
+            severity=SEVERITY_ERROR,
+            code="validator.init_failed",
+            message=(
+                "YAML processor is unavailable. "
+                "Ensure supy.data_model.validation.pipeline is present."
+            ),
+            yaml_path=None,
+            rule_id="validation_initialization",
+        )
+        try:
+            init_evals = _missing_run_ready_for_issues(
+                [init_issue], file=file, forcing=forcing
+            )
+        except ImportError:
+            init_evals = []
+        return {
+            "file": str(file),
+            "valid": False,
+            "verdict": "incomplete",
+            "findings": [init_issue.to_finding_dict()],
+            "rule_evaluations": init_evals,
+            "errors": [
+                _envelope_entry(
+                    init_issue, file=file, error_code=ErrorCode.PROCESSING_ERROR
+                )
+            ],
+            "warnings": [],
+            "error_count": 1,
+        }
     try:
         resolved = _processor_validate_input_file(str(file), text_out=entry_text)
     except Exception as exc:
-        if isinstance(exc, FileNotFoundError):
-            code = ErrorCode.FILE_NOT_FOUND
-            finding_rule = "file_not_found"
-            problem = "document.not_found"
-        elif isinstance(exc, UnicodeDecodeError):
-            code = ErrorCode.INVALID_YAML
-            finding_rule = "read_error"
-            problem = "document.unreadable"
-        else:
-            code = ErrorCode.FILE_READ_ERROR
-            finding_rule = "read_error"
-            problem = "document.unreadable"
+        issue = _input_file_error_issue(exc)
+        rule_evaluations = _missing_run_ready_for_issues(
+            [issue], file=file, forcing=forcing
+        )
         return {
             "file": str(file),
             "valid": False,
             "verdict": "cannot_run",
-            "findings": [
-                {
-                    "code": problem,
-                    "rule_id": finding_rule,
-                    "severity": "ERROR",
-                    "message": str(exc),
-                    "yaml_path": None,
-                    "category": catalogue_category(finding_rule),
-                }
-            ],
-            "errors": [
-                {
-                    "message": str(exc),
-                    "field": str(file),
-                    "schema_path": None,
-                    "issue_code": problem,
-                    "rule_id": finding_rule,
-                    "code": code.value,
-                    "code_name": code.name,
-                    "severity": "ERROR",
-                }
-            ],
+            "findings": [issue.to_finding_dict()],
+            "rule_evaluations": rule_evaluations,
+            "errors": [_envelope_entry(issue, file=file)],
             "warnings": [],
             "error_count": 1,
         }
@@ -462,20 +870,24 @@ def _dry_run_result(
     except Exception as exc:
         # An engine exception leaves no report. Keep the other files' results
         # and mark this one incomplete, as the full run does.
+        issue = Issue(
+            phase="A",
+            severity=SEVERITY_ERROR,
+            code=INTERNAL_ERROR,
+            message=f"Validation could not finish: {exc}",
+            yaml_path=None,
+            rule_id="pipeline_exception",
+        )
+        rule_evaluations = _missing_run_ready_for_issues(
+            [issue], file=file, forcing=forcing
+        )
         return {
             "file": str(file),
             "valid": False,
             "verdict": "incomplete",
-            "errors": [
-                {
-                    "message": f"Validation could not finish: {exc}",
-                    "field": None,
-                    "schema_path": None,
-                    "issue_code": INTERNAL_ERROR,
-                    "severity": "ERROR",
-                    **_envelope_code(),
-                }
-            ],
+            "findings": [issue.to_finding_dict()],
+            "rule_evaluations": rule_evaluations,
+            "errors": [_envelope_entry(issue, file=file)],
             "warnings": [],
             "error_count": 1,
         }
@@ -483,34 +895,26 @@ def _dry_run_result(
     # A rule can block below ERROR severity; partition_findings keeps blocking
     # findings with errors and leaves non-blocking advisories in warnings.
     error_issues, warning_issues = report.partition_findings()
-    errors = [
-        {
-            **_dry_run_issue_entry(str(file), issue),
-            "field": issue.yaml_path,
-            "severity": issue.severity,
-            **_envelope_code(issue),
-        }
-        for issue in error_issues
-    ]
+    errors = [_envelope_entry(issue, file=file) for issue in error_issues]
     if not valid and not errors:
         # Nothing names the cause: the full run says the same.
-        errors = [
-            {
-                "file": str(file),
-                "message": "Pipeline reported errors",
-                "severity": "ERROR",
-                **_envelope_code(),
-            }
-        ]
+        fallback_issue = Issue(
+            phase="A",
+            severity=SEVERITY_ERROR,
+            code=INTERNAL_ERROR,
+            message="Pipeline reported errors",
+            yaml_path=None,
+            rule_id="pipeline_exception",
+        )
+        errors = [_envelope_entry(fallback_issue, file=file)]
     return {
         "file": str(file),
         "valid": valid,
         "verdict": report.verdict,
         "findings": report.findings,
+        "rule_evaluations": report.rule_evaluations,
         "errors": errors,
-        "warnings": [
-            _dry_run_issue_entry(str(file), issue) for issue in warning_issues
-        ],
+        "warnings": [_envelope_entry(issue, file=file) for issue in warning_issues],
         "error_count": len(errors),
     }
 
@@ -588,7 +992,7 @@ def validate_single_file(
         ValidationError(
             code=ErrorCode[err["code_name"]],
             message=err["message"],
-            field=err.get("field") or "",
+            field=err.get("yaml_path") or "",
             location=str(file_path),
             details={
                 key: err[key]
@@ -607,7 +1011,8 @@ def _validation_issues_text(errors: list[dict | str]) -> Text:
     for error in errors[:3]:
         if isinstance(error, dict):
             path = (
-                error.get("path")
+                error.get("yaml_path")
+                or error.get("path")
                 or error.get("schema_path")
                 or error.get("field")
                 or error.get("location")
@@ -638,10 +1043,10 @@ def _emit_validation_envelope(
 ) -> bool:
     """Emit the canonical Envelope for a list of per-file validation results.
 
-    Each ``results`` entry is the same dict shape that the validator
-    pipeline already constructs (``file``, ``valid``, ``errors``,
-    ``error_count``); ``errors`` may hold ``ValidationError.to_dict()``
-    payloads or plain strings.
+    Each ``results`` entry carries ``file``, ``valid``, ``errors``,
+    ``warnings``, ``verdict``, ``findings``, ``rule_evaluations``, and
+    ``error_count``. Every top-level ``errors[]`` and ``warnings[]`` entry uses
+    the unified :func:`_envelope_entry` shape (gh#2874).
 
     Returns
     -------
@@ -649,59 +1054,57 @@ def _emit_validation_envelope(
         ``True`` when every file validated cleanly. Callers use this to
         choose the process exit code.
     """
+    from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        SEVERITY_ERROR,
+        SEVERITY_WARNING,
+        Issue,
+    )
+
     all_valid = all(r["valid"] for r in results)
 
     list_errors: List[dict] = []
-    list_warnings: List[dict | str] = []
+    list_warnings: List[dict] = []
     for record in results:
         for warn in record.get("warnings") or []:
-            list_warnings.append(warn)
+            if isinstance(warn, dict) and "issue_code" in warn and "code_name" in warn:
+                list_warnings.append(warn)
+            elif isinstance(warn, dict):
+                list_warnings.append(_envelope_entry(warn, file=record["file"]))
+            else:
+                list_warnings.append(
+                    _envelope_entry(
+                        Issue(
+                            phase="A",
+                            severity=SEVERITY_WARNING,
+                            code=INTERNAL_ERROR,
+                            message=str(warn),
+                            yaml_path=None,
+                            rule_id="pipeline_exception",
+                        ),
+                        file=record["file"],
+                    )
+                )
         if record["valid"]:
             continue
         for err in record["errors"]:
-            if isinstance(err, dict):
-                schema_path = (
-                    err.get("path")
-                    or err.get("field")
-                    or err.get("schema_path")
-                    or err.get("location")
-                )
-                message = err.get("message", "")
-                envelope_err = {
-                    "file": record["file"],
-                    "message": message,
-                    "schema_path": schema_path,
-                    "hint": message,
-                }
-                for key in (
-                    "code",
-                    "code_name",
-                    "severity",
-                    "site_gridid",
-                    "site_index",
-                    "issue_code",
-                    "rule_id",
-                ):
-                    if err.get(key) is not None:
-                        envelope_err[key] = err[key]
-                details = err.get("details")
-                if isinstance(details, dict):
-                    for key in ("site_gridid", "site_index", "issue_code", "rule_id"):
-                        if details.get(key) is not None and key not in envelope_err:
-                            envelope_err[key] = details[key]
-                if (
-                    envelope_err.get("rule_id") == "schema_version"
-                    or envelope_err.get("code_name") == ErrorCode.SCHEMA_VERSION_MISMATCH.name
-                ):
-                    envelope_err["field"] = schema_path
-                list_errors.append(envelope_err)
+            if isinstance(err, dict) and "issue_code" in err and "code_name" in err:
+                list_errors.append(err)
+            elif isinstance(err, dict):
+                list_errors.append(_envelope_entry(err, file=record["file"]))
             else:
-                list_errors.append({
-                    "file": record["file"],
-                    "message": str(err),
-                    "schema_path": None,
-                    "hint": str(err),
-                })
+                list_errors.append(
+                    _envelope_entry(
+                        Issue(
+                            phase="A",
+                            severity=SEVERITY_ERROR,
+                            code=INTERNAL_ERROR,
+                            message=str(err),
+                            yaml_path=None,
+                            rule_id="pipeline_exception",
+                        ),
+                        file=record["file"],
+                    )
+                )
 
     from ..data_model.validation.readiness import combine_verdicts
 
@@ -731,6 +1134,11 @@ def _emit_validation_envelope(
                 **(
                     {"findings": record["findings"]}
                     if "findings" in record
+                    else {}
+                ),
+                **(
+                    {"rule_evaluations": record["rule_evaluations"]}
+                    if "rule_evaluations" in record
                     else {}
                 ),
             }
@@ -853,6 +1261,7 @@ def cli(
             else "off"
         )
         older_schema = None
+        older_schema_exc: Exception | None = None
         if not target_is_current:
             with (
                 silent_supy_logger() if out_format == "json" else _nullcontext(),
@@ -860,7 +1269,10 @@ def cli(
                 if out_format == "json"
                 else _nullcontext(),
             ):
-                older_schema = generate_json_schema(version=target_version)
+                try:
+                    older_schema = generate_json_schema(version=target_version)
+                except Exception as exc:
+                    older_schema_exc = exc
 
         results = []
         for file_path in files:
@@ -870,9 +1282,22 @@ def cli(
                 if out_format == "json"
                 else _nullcontext(),
             ):
-                if older_schema is not None:
+                if older_schema_exc is not None:
                     results.append(
-                        _dry_run_older_schema_result(Path(file_path), older_schema)
+                        _dry_run_older_schema_init_error_result(
+                            file_path,
+                            older_schema_exc,
+                            forcing=dry_run_forcing,
+                        )
+                    )
+                elif older_schema is not None:
+                    results.append(
+                        _dry_run_older_schema_result(
+                            Path(file_path),
+                            older_schema,
+                            forcing=dry_run_forcing,
+                            display_file=file_path,
+                        )
                     )
                 else:
                     results.append(
@@ -949,8 +1374,9 @@ def _experimental_features_restriction_with_data(
     as the engine judges them, and each such clash is appended as an issue
     to *clash_issues_out* (when given) so a stop here can list it (gh#2671).
     When *prepared_entry_out* is given alongside *declash*, the converted
-    document and clash scan are stored there so ``validate_for_publication``
-    reuses them without converting or scanning a second time (gh#2690).
+    document, clash scan, and any blocking policy evaluation are stored
+    there so ``validate_for_publication`` reuses them without converting,
+    scanning, or re-evaluating policy a second time (gh#2690, gh#2874).
 
     Consults ``CANONICAL_BLOCKING_TABLE`` via ``blocking_for_profile`` so
     staged CLI execution enforces the exact same blocking profile gate as
@@ -965,13 +1391,17 @@ def _experimental_features_restriction_with_data(
         ``_PRELOADED_YAML_UNSET`` when experimental features do not block in
         *mode*.
     """
+    from dataclasses import replace as _replace_dc  # ruff: ignore[import-outside-top-level]
     from ..data_model.validation.engine import (
         PreparedEntry,
+        _evaluate_experimental_features_policy,
         _load_source_in_memory,
+        _normalise_mode_arg,
         _prepare_validation_entry,
         blocking_for_profile,
         check_public_mode_restrictions,
     )
+    from ..data_model.validation.pipeline.report_schema import SEVERITY_ERROR
 
     if not declash and not blocking_for_profile("experimental_feature", mode):
         return True, [], None, _PRELOADED_YAML_UNSET
@@ -996,14 +1426,46 @@ def _experimental_features_restriction_with_data(
         prepared = _prepare_validation_entry(
             user_yaml_data, user_yaml_file, Path(user_yaml_file), first_phase=first_phase
         )
-        if prepared_entry_out is not None:
-            prepared_entry_out.append(prepared)
         checked_data = prepared.document
         if prepared.refusal is not None:
+            if prepared_entry_out is not None:
+                prepared_entry_out.append(prepared)
             return True, [], None, user_yaml_data
         clash_issues = prepared.entry_issues(first_phase)
-    else:
-        checked_data, clash_issues = user_yaml_data, []
+        if clash_issues_out is not None:
+            clash_issues_out.extend(clash_issues)
+        if not blocking_for_profile("experimental_feature", mode):
+            if prepared_entry_out is not None:
+                prepared_entry_out.append(prepared)
+            return True, [], None, user_yaml_data
+        mode_norm = _normalise_mode_arg(mode)
+        policy_eval = _evaluate_experimental_features_policy(
+            checked_data,
+            mode_norm=mode_norm,
+            first_phase=first_phase,
+            written_paths=prepared.written_switch_paths,
+        )
+        if prepared_entry_out is not None:
+            prepared_entry_out.append(
+                _replace_dc(
+                    prepared,
+                    policy_eval=(mode_norm, first_phase, policy_eval),
+                )
+            )
+        feature_issues, _, _ = policy_eval
+        has_blocking_policy = any(
+            issue.severity == SEVERITY_ERROR for issue in feature_issues
+        )
+        if has_blocking_policy:
+            return (
+                False,
+                [issue.message for issue in feature_issues],
+                None,
+                user_yaml_data,
+            )
+        return True, [], None, user_yaml_data
+
+    checked_data, clash_issues = user_yaml_data, []
     if clash_issues_out is not None:
         clash_issues_out.extend(clash_issues)
     restrictions_violated = check_public_mode_restrictions(checked_data)
@@ -1119,6 +1581,7 @@ def _emit_pipeline_result(
     out_format: str = "table",
     command: str = "suews validate",
     started_at: Optional[str] = None,
+    file: str | Path | None = None,
 ) -> int:
     """Prepare legacy non-ABC reports, then render the outcome and exit code.
 
@@ -1187,7 +1650,9 @@ def _emit_pipeline_result(
         report_path if out_format == "json" or (report_path and Path(report_path).exists()) else None,
         yaml_path if out_format == "json" or (yaml_path and Path(yaml_path).exists()) else None,
         out_format=out_format,
-        command=command, started_at=started_at,
+        command=command,
+        started_at=started_at,
+        file=file,
     )
 
 
@@ -1195,32 +1660,56 @@ def _render_pipeline_result(
     phases: list, report_path, yaml_path, *, out_format: str = "table",
     command: str = "suews validate", started_at: str | None = None,
     evidence_dir: Path | None = None, cleanup_warning: str | None = None,
+    file: str | Path | None = None,
 ) -> int:
     """Render this invocation's result without reading or writing published files."""
-    from ..data_model.validation.pipeline.report_schema import ValidationReport
+    from ..data_model.validation.pipeline.report_schema import (
+        SEVERITY_ERROR,
+        SEVERITY_WARNING,
+        Issue,
+        ValidationReport,
+    )
 
     ok = not any(phase.has_errors for phase in phases)
     validation_report = ValidationReport(phases=list(phases))
     verdict = validation_report.verdict
     if out_format == "json":
+        resolved_file = (
+            file
+            if file is not None
+            else next((phase.yaml_in for phase in phases if phase.yaml_in), None)
+        )
         data = {
             "validation_report": validation_report.to_dict(),
             "findings": validation_report.findings,
+            "rule_evaluations": validation_report.rule_evaluations,
             "verdict": verdict,
-            "report_file": str(report_path),
+            "report_file": str(report_path) if report_path else None,
             "updated_yaml": str(yaml_path) if yaml_path else None,
         }
         error_issues, warning_issues = validation_report.partition_findings()
-        warnings = [issue.to_finding_dict() for issue in warning_issues]
+        warnings = [
+            _envelope_entry(issue, file=resolved_file)
+            for issue in warning_issues
+        ]
         if evidence_dir:
             data["evidence_dir"] = str(evidence_dir)
         if cleanup_warning:
-            warnings.append({
-                "code": "validator.cleanup_warning",
-                "rule_id": "temporary_cleanup_failed",
-                "message": f"Outputs published; temporary cleanup failed: {cleanup_warning}",
-                "path": str(evidence_dir) if evidence_dir else None,
-            })
+            cleanup_issue = Issue(
+                phase="C",
+                severity=SEVERITY_WARNING,
+                code="validator.cleanup_warning",
+                message=f"Outputs published; temporary cleanup failed: {cleanup_warning}",
+                yaml_path=None,
+                rule_id="temporary_cleanup_failed",
+            )
+            warnings.append(
+                _envelope_entry(
+                    cleanup_issue,
+                    file=resolved_file,
+                    error_code=ErrorCode.FILE_WRITE_ERROR,
+                )
+            )
         if ok:
             Envelope.success(
                 data=data,
@@ -1230,23 +1719,22 @@ def _render_pipeline_result(
             ).emit(ensure_ascii=True)
         else:
             errors = [
-                {
-                    **issue.to_finding_dict(),
-                    **(
-                        {"field": issue.yaml_path, "schema_path": issue.yaml_path}
-                        if issue.code == "document.schema_unsupported"
-                        else {}
-                    ),
-                    **(
-                        {"code_name": ErrorCode.INVALID_YAML.name, "issue_code": issue.code}
-                        if issue.code == "document.yaml_syntax"
-                        else {}
-                    ),
-                }
+                _envelope_entry(issue, file=resolved_file)
                 for issue in error_issues
             ]
+            if not errors:
+                fallback_issue = Issue(
+                    phase="A",
+                    severity=SEVERITY_ERROR,
+                    code=INTERNAL_ERROR,
+                    message="Pipeline reported errors",
+                    yaml_path=None,
+                    rule_id="pipeline_exception",
+                )
+                errors = [_envelope_entry(fallback_issue, file=resolved_file)]
             Envelope.error(
-                errors=errors or [{"message": "Pipeline reported errors"}],
+                errors=errors,
+                warnings=warnings,
                 command=command,
                 data=data,
                 started_at=started_at,
@@ -1281,37 +1769,112 @@ def _emit_pipeline_startup_error(
     *,
     out_format: str,
     command: str,
-    started_at: Optional[str],
-    code: str,
-    data: Optional[dict] = None,
+    started_at: str | None,
+    file: str | Path | None = None,
+    error_code: ErrorCode | None = None,
+    data: dict[str, Any] | None = None,
     verdict: str = "cannot_run",
-    extra_errors: Optional[list[dict]] = None,
-    issue_code: str | None = None,
-    rule_id: str | None = None,
-    findings: list[dict] | None = None,
+    issues: list[Any] | None = None,
+    error_entries: list[dict[str, Any]] | None = None,
+    warnings: list[Any] | None = None,
+    issue_code: str = INTERNAL_ERROR,
+    rule_id: str | None = "pipeline_exception",
+    findings: list[dict[str, Any]] | None = None,
+    rule_evaluations: list[dict[str, Any]] | None = None,
 ) -> int:
-    """Emit an early pipeline error before validation reports exist.
+    """Emit an early pipeline or publication error in the unified envelope shape.
 
-    *extra_errors* are further errors found before the stop (JSON only;
-    the table route prints its own), listed after the main one.
+    Every entry in ``errors[]`` and ``warnings[]`` uses :func:`_envelope_entry`
+    so startup and publication failures match dry-run and full-pipeline runs
+    (gh#2874).
     """
+    from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        SEVERITY_ERROR,
+        Issue,
+    )
+
     payload_data = dict(data) if data else {}
+    resolved_file = file if file is not None else payload_data.get("file")
+    if resolved_file is not None:
+        payload_data["file"] = str(resolved_file)
     payload_data.setdefault("verdict", verdict)
-    if findings is not None:
-        payload_data["findings"] = findings
+
+    if error_entries is not None:
+        resolved_errors = list(error_entries)
+        if findings is None:
+            findings = [issue.to_finding_dict() for issue in (issues or ())]
+    elif issues:
+        resolved_errors = [
+            _envelope_entry(issue, file=resolved_file, error_code=error_code)
+            for issue in issues
+        ]
+        if findings is None:
+            findings = [issue.to_finding_dict() for issue in issues]
+    else:
+        primary_issue = Issue(
+            phase="A",
+            severity=SEVERITY_ERROR,
+            code=issue_code,
+            message=message,
+            yaml_path=None,
+            rule_id=rule_id,
+        )
+        resolved_errors = [
+            _envelope_entry(primary_issue, file=resolved_file, error_code=error_code)
+        ]
+        if findings is None:
+            findings = [primary_issue.to_finding_dict()]
+
+    payload_data["findings"] = findings
+    if rule_evaluations is not None:
+        payload_data["rule_evaluations"] = rule_evaluations
+
+    resolved_warnings = [
+        _envelope_entry(warn, file=resolved_file)
+        for warn in (warnings or ())
+    ]
     if out_format == "json":
-        error = {"message": message, "code": code}
-        if rule_id:
-            error["rule_id"] = rule_id
-        if issue_code == "document.yaml_syntax":
-            error["code_name"] = ErrorCode.INVALID_YAML.name
-            error["issue_code"] = issue_code
-        Envelope.error(
-            errors=[error, *(extra_errors or [])],
-            command=command,
-            data=payload_data,
-            started_at=started_at,
-        ).emit(ensure_ascii=True)
+        try:
+            Envelope.error(
+                errors=resolved_errors,
+                warnings=resolved_warnings or None,
+                command=command,
+                data=payload_data,
+                started_at=started_at,
+            ).emit(ensure_ascii=True)
+        except (TypeError, ValueError) as ser_exc:
+            fallback_issue = Issue(
+                phase="A",
+                severity=SEVERITY_ERROR,
+                code=issue_code,
+                message=f"{message} (envelope serialisation fallback: {ser_exc})",
+                yaml_path=None,
+                rule_id=rule_id,
+            )
+            fallback_data: dict[str, Any] = {
+                "verdict": "incomplete",
+                "findings": [fallback_issue.to_finding_dict()],
+            }
+            if resolved_file is not None:
+                fallback_data["file"] = str(resolved_file)
+            if rule_evaluations is not None:
+                try:
+                    json.dumps(rule_evaluations, ensure_ascii=True)
+                    fallback_data["rule_evaluations"] = rule_evaluations
+                except (TypeError, ValueError):
+                    pass
+            Envelope.error(
+                errors=[
+                    _envelope_entry(
+                        fallback_issue,
+                        file=resolved_file,
+                        error_code=error_code,
+                    )
+                ],
+                command=command,
+                data=fallback_data,
+                started_at=started_at,
+            ).emit(ensure_ascii=True)
     else:
         # Soft wrap keeps long output paths intact for copying.
         console.print(_status_text(message, ok=False), soft_wrap=True)
@@ -1334,6 +1897,39 @@ def _interrupted_publication_message(exc) -> str:
         )
         lines.append(f"  {item.path}: {item.error} ({recovery})")
     return "\n".join(lines)
+
+
+def _post_validation_error_payload(
+    report: Any | None,
+    failure_issue: Any,
+    *,
+    file: str | Path | None,
+    forcing: str,
+    error_code: ErrorCode,
+) -> tuple[list[dict[str, Any]], list[Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Combine a post-validation failure with any completed report diagnostics.
+
+    Preserves the completed report's errors (with their original integer
+    ``ErrorCode``) and warnings in the top-level arrays, appends the failure
+    entry itself, and retains ``report.findings`` and ``report.rule_evaluations``
+    (falling back to :func:`_missing_run_ready_for_issues` when ``report`` is
+    ``None``).
+    """
+    failure_entry = _envelope_entry(failure_issue, file=file, error_code=error_code)
+    if report is None:
+        return (
+            [failure_entry],
+            [],
+            [failure_issue.to_finding_dict()],
+            _missing_run_ready_for_issues([failure_issue], file=file, forcing=forcing),
+        )
+    report_errors, report_warnings = report.partition_findings()
+    error_entries = [
+        *(_envelope_entry(issue, file=file) for issue in report_errors),
+        failure_entry,
+    ]
+    findings = [*report.findings, failure_issue.to_finding_dict()]
+    return error_entries, report_warnings, findings, report.rule_evaluations
 
 
 def _execute_pipeline(
@@ -1372,12 +1968,38 @@ def _execute_pipeline(
         _processor_move_report_with_json,
         _processor_unlink_report_with_json,
     ]):
+        from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+            Issue,
+            SEVERITY_ERROR,
+        )
+
+        init_message = (
+            "YAML processor is unavailable. "
+            "Ensure supy.data_model.validation.pipeline is present."
+        )
+        init_issue = Issue(
+            phase="A",
+            severity=SEVERITY_ERROR,
+            code="validator.init_failed",
+            message=init_message,
+            yaml_path=None,
+            rule_id="validation_initialization",
+        )
+        try:
+            init_evals = _missing_run_ready_for_issues(
+                [init_issue], file=file, forcing=forcing
+            )
+        except ImportError:
+            init_evals = []
         return _emit_pipeline_startup_error(
-            "YAML processor is unavailable. Ensure supy.data_model.validation.pipeline is present.",
+            init_message,
             out_format=out_format,
             command=command_str,
             started_at=started_at,
-            code="yaml_processor_unavailable",
+            file=file,
+            error_code=ErrorCode.PROCESSING_ERROR,
+            issues=[init_issue],
+            rule_evaluations=init_evals,
             verdict="incomplete",
         )
 
@@ -1387,30 +2009,19 @@ def _execute_pipeline(
     try:
         user_yaml_file = _processor_validate_input_file(file, text_out=entry_text)
     except Exception as e:
-        from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
-            catalogue_category,
+        input_issue = _input_file_error_issue(e)
+        input_evals = _missing_run_ready_for_issues(
+            [input_issue], file=file, forcing=forcing
         )
-
-        not_found = isinstance(e, FileNotFoundError)
-        finding_rule = "file_not_found" if not_found else "read_error"
         return _emit_pipeline_startup_error(
             str(e),
             out_format=out_format,
             command=command_str,
             started_at=started_at,
-            code="invalid_input_file",
-            rule_id=finding_rule,
-            findings=[
-                {
-                    "code": "document.not_found" if not_found else "document.unreadable",
-                    "rule_id": finding_rule,
-                    "severity": "ERROR",
-                    "message": str(e),
-                    "yaml_path": None,
-                    "category": catalogue_category(finding_rule),
-                }
-            ],
-            data={"file": str(file)},
+            file=file,
+            issues=[input_issue],
+            rule_evaluations=input_evals,
+            verdict="cannot_run",
         )
     source_text = entry_text[0] if entry_text else None
 
@@ -1420,9 +2031,19 @@ def _execute_pipeline(
         ABCPublicationInterrupted,
         publish_validation_outputs,
     )
+    from ..data_model.validation.pipeline.report_schema import (
+        SEVERITY_ERROR,
+        Issue,
+        PhaseReport,
+        ValidationReport,
+        populate_blocked_rules,
+    )
+    from ..data_model.validation.readiness import missing_run_ready_records
 
     logger = logging.getLogger("SuPy")
     was_disabled = logger.disabled
+    report = None
+    display_file = str(file)
     try:
         if out_format == "json":
             # The configured handler may hold the original stdout stream,
@@ -1453,20 +2074,46 @@ def _execute_pipeline(
                     if prepared and prepared.refusal and prepared.refusal.issues
                     else None
                 )
+                if refusal_issue is not None:
+                    refusal_findings = [refusal_issue.to_finding_dict()]
+                    refusal_entry = {
+                        **_envelope_entry(refusal_issue, file=display_file),
+                        "message": read_error,
+                    }
+                    refusal_evals = [
+                        *prepared.refusal.rule_evaluations,
+                        *missing_run_ready_records(
+                            [prepared.refusal], forcing=forcing
+                        ),
+                    ]
+                else:
+                    fallback_read_issue = Issue(
+                        phase="A",
+                        severity=SEVERITY_ERROR,
+                        code="document.unreadable",
+                        message=read_error,
+                        yaml_path=None,
+                        rule_id="read_error",
+                    )
+                    refusal_findings = [fallback_read_issue.to_finding_dict()]
+                    refusal_entry = _envelope_entry(
+                        fallback_read_issue, file=display_file
+                    )
+                    refusal_evals = _missing_run_ready_for_issues(
+                        [fallback_read_issue],
+                        file=display_file,
+                        forcing=forcing,
+                    )
                 return _emit_pipeline_startup_error(
                     read_error,
                     out_format=out_format,
                     command=command_str,
                     started_at=started_at,
-                    code="yaml_read_failed",
-                    issue_code=refusal_issue.code if refusal_issue else None,
-                    rule_id=refusal_issue.rule_id if refusal_issue else None,
-                    findings=(
-                        [refusal_issue.to_finding_dict()]
-                        if refusal_issue is not None
-                        else []
-                    ),
-                    data={"file": str(user_yaml_file)},
+                    file=display_file,
+                    error_entries=[refusal_entry],
+                    findings=refusal_findings,
+                    rule_evaluations=refusal_evals,
+                    verdict="cannot_run",
                 )
             if not continue_on_error:
                 # The run stops here, so each value written in two places is
@@ -1475,40 +2122,92 @@ def _execute_pipeline(
                     issue.to_finding_dict() for issue in gate_clash_issues
                 ]
                 if out_format == "json":
+                    from dataclasses import replace as _replace_dc  # ruff: ignore[import-outside-top-level]
+                    from ..data_model.validation.catalogue.rules_core import (  # ruff: ignore[import-outside-top-level]
+                        invalid_field_result,
+                    )
                     from ..data_model.validation.engine import (  # ruff: ignore[import-outside-top-level]
-                        build_experimental_feature_issues,
+                        _evaluate_experimental_features_policy,
                     )
 
-                    startup_policy_issues = build_experimental_feature_issues(
-                        prepared.document if prepared else preloaded_user_data,
-                        mode=mode,
-                        phase="A",
-                    )
-                    notice_findings = [
-                        issue.to_finding_dict()
-                        for issue in (
-                            prepared.notice if prepared and prepared.notice else ()
+                    if prepared is not None and prepared.policy_eval is not None:
+                        startup_policy_issues, policy_record, policy_invalid_fields = (
+                            prepared.policy_eval[2]
                         )
+                    else:
+                        startup_policy_issues, policy_record, policy_invalid_fields = (
+                            _evaluate_experimental_features_policy(
+                                prepared.document if prepared else preloaded_user_data,
+                                mode_norm=mode,
+                                first_phase="A",
+                                written_paths=(
+                                    prepared.written_switch_paths if prepared else None
+                                ),
+                            )
+                        )
+                    notice_issues = (
+                        list(prepared.notice)
+                        if prepared and prepared.notice
+                        else []
+                    )
+                    early_issues = [
+                        *notice_issues,
+                        *gate_clash_issues,
+                        *startup_policy_issues,
+                        *(
+                            _replace_dc(
+                                invalid_field_result(exc).to_issue(), phase="A"
+                            )
+                            for exc in policy_invalid_fields.values()
+                        ),
                     ]
-                    startup_findings = [
-                        *notice_findings,
-                        *clash_errors,
-                        *(issue.to_finding_dict() for issue in startup_policy_issues),
-                    ]
+                    early_phase = PhaseReport(
+                        phase="A",
+                        issues=early_issues,
+                        yaml_in=display_file,
+                        extra={"rule_evaluations": [policy_record.to_dict()]},
+                    )
+                    early_phase.extra["rule_evaluations"].extend(
+                        missing_run_ready_records([early_phase], forcing=forcing)
+                    )
+                    populate_blocked_rules([early_phase])
+                    early_report = ValidationReport(
+                        phases=[early_phase],
+                        _run_ready_checked=False,
+                    )
+                    early_error_issues, early_warning_issues = (
+                        early_report.partition_findings()
+                    )
+                    if not early_error_issues:
+                        early_error_issues = [
+                            Issue(
+                                phase="A",
+                                severity=SEVERITY_ERROR,
+                                code="scheme.experimental",
+                                message=(
+                                    "Configuration contains experimental features "
+                                    "restricted in public mode."
+                                ),
+                                yaml_path=None,
+                                rule_id="experimental_features",
+                            )
+                        ]
                     return _emit_pipeline_startup_error(
                         "Configuration contains experimental features restricted in public mode.",
                         out_format=out_format,
                         command=command_str,
                         started_at=started_at,
-                        code="experimental_features_restricted",
-                        rule_id="experimental_features",
-                        findings=startup_findings,
+                        file=display_file,
+                        issues=early_error_issues,
+                        warnings=early_warning_issues,
+                        findings=early_report.findings,
+                        rule_evaluations=early_report.rule_evaluations,
+                        verdict="cannot_run",
                         data={
-                            "file": str(user_yaml_file),
+                            "file": display_file,
                             "mode": mode,
                             "restrictions": restrictions_violated,
                         },
-                        extra_errors=clash_errors,
                     )
                 _print_experimental_features_restriction(
                     restrictions_violated, clash_errors
@@ -1541,14 +2240,36 @@ def _execute_pipeline(
         # Name the outputs left inconsistent before the interrupt
         # propagates; Click would otherwise print only "Aborted!".
         logger.disabled = was_disabled
+        pub_message = _interrupted_publication_message(exc)
+        pub_issue = Issue(
+            phase="C" if report is not None else "A",
+            severity=SEVERITY_ERROR,
+            code=INTERNAL_ERROR,
+            message=pub_message,
+            yaml_path=None,
+            rule_id="pipeline_exception",
+        )
+        pub_errors, pub_warnings, pub_findings, pub_evals = (
+            _post_validation_error_payload(
+                report,
+                pub_issue,
+                file=display_file,
+                forcing=forcing,
+                error_code=ErrorCode.FILE_WRITE_ERROR,
+            )
+        )
         _emit_pipeline_startup_error(
-            _interrupted_publication_message(exc),
+            pub_message,
             out_format=out_format,
             command=command_str,
             started_at=started_at,
-            code="output_publication_interrupted",
+            file=display_file,
+            error_entries=pub_errors,
+            warnings=pub_warnings,
+            findings=pub_findings,
+            rule_evaluations=pub_evals,
             data={
-                "file": user_yaml_file,
+                "file": display_file,
                 "evidence_dir": str(exc.evidence_dir),
                 "unrestored_outputs": [
                     {
@@ -1563,25 +2284,76 @@ def _execute_pipeline(
         )
         raise
     except ABCOutputError as exc:
+        pub_issue = Issue(
+            phase="C" if report is not None else "A",
+            severity=SEVERITY_ERROR,
+            code=INTERNAL_ERROR,
+            message=str(exc),
+            yaml_path=None,
+            rule_id="pipeline_exception",
+        )
+        pub_errors, pub_warnings, pub_findings, pub_evals = (
+            _post_validation_error_payload(
+                report,
+                pub_issue,
+                file=display_file,
+                forcing=forcing,
+                error_code=ErrorCode.FILE_WRITE_ERROR,
+            )
+        )
         return _emit_pipeline_startup_error(
             str(exc),
             out_format=out_format,
             command=command_str,
             started_at=started_at,
-            code="output_write_failed",
-            data={"file": user_yaml_file, "evidence_dir": str(exc.evidence_dir)},
+            file=display_file,
+            error_entries=pub_errors,
+            warnings=pub_warnings,
+            findings=pub_findings,
+            rule_evaluations=pub_evals,
+            data={
+                "file": display_file,
+                "evidence_dir": str(exc.evidence_dir),
+            },
             verdict="incomplete",
         )
     except Exception as exc:
         # Keep rollback-failure notes a non-OSError publication failure carries.
         notes = [str(note) for note in getattr(exc, "__notes__", ())]
+        exc_message = "; ".join([str(exc), *notes])
+        exc_issue = Issue(
+            phase="C" if report is not None else "A",
+            severity=SEVERITY_ERROR,
+            code=INTERNAL_ERROR,
+            message=exc_message,
+            yaml_path=None,
+            rule_id="pipeline_exception",
+        )
+        exc_error_code = (
+            ErrorCode.FILE_WRITE_ERROR
+            if (report is not None and isinstance(exc, OSError))
+            else ErrorCode.PROCESSING_ERROR
+        )
+        exc_errors, exc_warnings, exc_findings, exc_evals = (
+            _post_validation_error_payload(
+                report,
+                exc_issue,
+                file=display_file,
+                forcing=forcing,
+                error_code=exc_error_code,
+            )
+        )
         return _emit_pipeline_startup_error(
-            "; ".join([str(exc), *notes]),
+            exc_message,
             out_format=out_format,
             command=command_str,
             started_at=started_at,
-            code="pipeline_execution_failed",
-            data={"file": user_yaml_file},
+            file=display_file,
+            error_entries=exc_errors,
+            warnings=exc_warnings,
+            findings=exc_findings,
+            rule_evaluations=exc_evals,
+            data={"file": display_file},
             verdict="incomplete",
         )
     finally:
@@ -1596,6 +2368,7 @@ def _execute_pipeline(
         started_at=started_at,
         evidence_dir=result.evidence_dir,
         cleanup_warning=result.cleanup_warning,
+        file=display_file,
     )
 
 

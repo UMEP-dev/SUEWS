@@ -1940,6 +1940,7 @@ class SUEWSSimulation:
                     # A deep copy, so the empty frame does not keep the
                     # chunk's buffer alive.
                     df_empty = df_chunk.iloc[:0].copy()
+                    df_empty.attrs["supy_output_interval_s"] = int(settings["freq_s"])
                 # Drop this chunk's frame before the next one is allocated.
                 del df_chunk
                 logger_supy.info(

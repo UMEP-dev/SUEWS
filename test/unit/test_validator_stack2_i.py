@@ -555,8 +555,11 @@ def test_staged_cli_startup_failures_emit_verdict_and_readiness_line(
     assert res_yaml_json.exit_code == 1
     env_yaml = json.loads(res_yaml_json.stdout)
     assert env_yaml["status"] == "error"
-    assert env_yaml["errors"][0]["code"] == "yaml_read_failed"
+    assert env_yaml["errors"][0]["code"] == 2004
+    assert env_yaml["errors"][0]["code_name"] == "INVALID_YAML"
+    assert env_yaml["errors"][0]["issue_code"] == "document.yaml_syntax"
     assert env_yaml["data"]["verdict"] == "cannot_run"
+    assert env_yaml["data"]["rule_evaluations"]
 
     res_yaml_text = runner.invoke(validate_cli, ["--mode", "public", str(bad_yaml)])
     assert res_yaml_text.exit_code == 1
@@ -574,8 +577,12 @@ def test_staged_cli_startup_failures_emit_verdict_and_readiness_line(
     assert res_exp_json.exit_code == 1
     env_exp = json.loads(res_exp_json.stdout)
     assert env_exp["status"] == "error"
-    assert env_exp["errors"][0]["code"] == "experimental_features_restricted"
+    assert env_exp["errors"][0]["code"] == 1005
+    assert env_exp["errors"][0]["code_name"] == "PHYSICS_INCOMPATIBLE"
+    assert env_exp["errors"][0]["issue_code"] == "scheme.experimental"
+    assert env_exp["errors"][0]["rule_id"] == "experimental_features"
     assert env_exp["data"]["verdict"] == "cannot_run"
+    assert env_exp["data"]["rule_evaluations"]
     assert env_exp["data"]["restrictions"]
 
     res_exp_text = runner.invoke(
@@ -591,8 +598,11 @@ def test_staged_cli_startup_failures_emit_verdict_and_readiness_line(
     res_missing_json = runner.invoke(validate_cli, ["--format", "json", str(non_yaml)])
     assert res_missing_json.exit_code == 1
     env_missing = json.loads(res_missing_json.stdout)
-    assert env_missing["errors"][0]["code"] == "invalid_input_file"
+    assert env_missing["errors"][0]["code"] == 2002
+    assert env_missing["errors"][0]["code_name"] == "FILE_READ_ERROR"
+    assert env_missing["errors"][0]["issue_code"] == "document.unreadable"
     assert env_missing["data"]["verdict"] == "cannot_run"
+    assert env_missing["data"]["rule_evaluations"]
 
     res_missing_text = runner.invoke(validate_cli, [str(non_yaml)])
     assert res_missing_text.exit_code == 1

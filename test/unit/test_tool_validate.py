@@ -25,10 +25,33 @@ def test_returns_envelope_from_subprocess(
 
     envelope = {
         "status": "success",
-        "data": {"errors": [], "warnings": [], "schema_version": "2026.5.dev5"},
+        "data": {
+            "files": [
+                {
+                    "file": str(config),
+                    "valid": True,
+                    "error_count": 0,
+                    "verdict": "config_runnable",
+                    "findings": [],
+                    "rule_evaluations": [
+                        {
+                            "rule_id": "pydantic_model",
+                            "status": "completed",
+                            "verdict": None,
+                            "blocks": False,
+                            "issue_count": 0,
+                            "error": None,
+                        }
+                    ],
+                }
+            ],
+            "is_valid": True,
+            "verdict": "config_runnable",
+            "schema_version": None,
+        },
         "errors": [],
         "warnings": [],
-        "meta": {"command": "suews validate config.yml --format json"},
+        "meta": {"command": "suews validate --dry-run --format json config.yml"},
     }
 
     captured: dict = {}

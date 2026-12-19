@@ -237,7 +237,9 @@ def test_the_command_refuses_a_file_that_is_not_utf8_at_its_one_read(
 
     assert result.exit_code != 0
     errors = json.loads(result.output)["errors"]
-    assert [e.get("code") for e in errors] == ["invalid_input_file"]
+    assert [(e.get("code"), e.get("code_name"), e.get("issue_code")) for e in errors] == [
+        (2002, "FILE_READ_ERROR", "document.unreadable")
+    ]
     assert "utf-8" in errors[0]["message"]
     assert len(opens.sites) == 1, opens.sites
     assert sorted(p.name for p in tmp_path.iterdir()) == ["bad.yml"]

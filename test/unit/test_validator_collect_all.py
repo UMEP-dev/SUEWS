@@ -543,8 +543,8 @@ def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_
 ) -> None:
     """The command and both dry runs report the same two faults, the clash once.
 
-    The full run since gh#2671; the dry runs, which carry the validator's
-    code as ``issue_code`` and its path as ``schema_path``, since gh#2680.
+    All JSON envelope routes carry the validator's problem code as
+    ``issue_code`` and its location as ``yaml_path`` (gh#2874).
     """
     case = (keep, remove)
     path = _clash_file(tmp_path, case)
@@ -552,12 +552,9 @@ def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_
 
     errors = _command_errors(path, extra)
 
-    code_key, path_key = (
-        ("issue_code", "schema_path") if extra else ("code", "yaml_path")
-    )
     _assert_each_message_once(errors, [message])
     [clash] = [e for e in errors if message in e.get("message", "")]
-    assert (clash.get(code_key), clash.get(path_key)) == (
+    assert (clash.get("issue_code"), clash.get("yaml_path")) == (
         "field.spelling_clash",
         remove,
     )
@@ -691,7 +688,7 @@ def _command_errors_json(path, *extra: str) -> list[tuple[Any, Any]]:
         cli, ["validate", str(path), "--forcing", "off", "--format", "json", *extra]
     )
     envelope = json.loads(result.stdout)
-    errors = sorted((e.get("code"), e.get("yaml_path")) for e in envelope["errors"])
+    errors = sorted((e.get("issue_code"), e.get("yaml_path")) for e in envelope["errors"])
     assert result.exit_code == (1 if errors else 0), result.output
     return errors
 
@@ -789,7 +786,12 @@ def test_a_fold_error_of_another_kind_still_gives_a_report(
         cli, ["validate", str(path), "--forcing", "on", "--format", "json", *extra]
     )
     assert result.exit_code == 1, result.output
-    assert "pipeline_execution_failed" not in result.output
+    envelope = json.loads(result.stdout)
+    assert envelope["errors"]
+    assert envelope["data"]["validation_report"]["overall_status"] == "FAILED"
+    assert all(
+        err.get("rule_id") != "pipeline_exception" for err in envelope["errors"]
+    ), envelope["errors"]
 
 
 @pytest.mark.parametrize(
@@ -1047,7 +1049,10 @@ def test_command_public_restriction_is_reported_with_the_other_issues(tmp_path) 
 
     stop_result, stop_envelope = _run_command(tmp_path, cfg, "--stop-on-error")
     assert stop_result.exit_code == 1, stop_result.output
-    assert stop_envelope["errors"][0]["code"] == "experimental_features_restricted"
+    assert stop_envelope["errors"][0]["code"] == 1005
+    assert stop_envelope["errors"][0]["code_name"] == "PHYSICS_INCOMPATIBLE"
+    assert stop_envelope["errors"][0]["issue_code"] == "scheme.experimental"
+    assert stop_envelope["errors"][0]["rule_id"] == "experimental_features"
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
@@ -1156,7 +1161,7 @@ def test_a_dry_run_stops_at_the_stage_the_library_stops_at(
     dry_errors = json.loads(result.stdout)["errors"]
     assert all("phase" not in err for err in dry_errors)
     dry_run = {
-        (err.get("issue_code"), err.get("schema_path")) for err in dry_errors
+        (err.get("issue_code"), err.get("yaml_path")) for err in dry_errors
     }
     assert dry_run == {(issue.code, issue.yaml_path) for issue in library.errors}
     assert len({issue.phase for issue in library.errors}) == 1

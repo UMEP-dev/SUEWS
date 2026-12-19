@@ -1950,9 +1950,9 @@ def _diag_temporary_cleanup_failed(with_warning: bool) -> DiagnosticRunner:
         findings = tuple(
             DiagnosticFinding(
                 rule_id=item["rule_id"],
-                severity="WARNING",
-                code=item["code"],
-                yaml_path=item.get("path"),
+                severity=item["severity"],
+                code=item["issue_code"],
+                yaml_path=item.get("yaml_path"),
             )
             for item in raw_warnings
         )

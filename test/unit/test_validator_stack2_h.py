@@ -439,7 +439,10 @@ def test_staged_cli_public_blocks_and_dev_warns_for_experimental_features(
     )
     assert res_staged_pub.exit_code == 1, res_staged_pub.output
     env_staged_pub = json.loads(res_staged_pub.stdout)
-    assert env_staged_pub["errors"][0]["code"] == "experimental_features_restricted"
+    assert env_staged_pub["errors"][0]["code"] == 1005
+    assert env_staged_pub["errors"][0]["code_name"] == "PHYSICS_INCOMPATIBLE"
+    assert env_staged_pub["errors"][0]["issue_code"] == "scheme.experimental"
+    assert env_staged_pub["errors"][0]["rule_id"] == "experimental_features"
 
     dev_dir = tmp_path / "staged_dev"
     dev_dir.mkdir()

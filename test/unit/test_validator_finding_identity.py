@@ -600,7 +600,7 @@ def test_library_and_cli_json_emit_identical_phase_free_findings(tmp_path: Path)
     assert all("phase" not in f for f in payload["data"]["findings"])
     assert all("phase" not in e for e in payload["errors"])
     assert [
-        (e["code"], e["rule_id"], e["yaml_path"], e["message"])
+        (e["issue_code"], e["rule_id"], e["yaml_path"], e["message"])
         for e in payload["errors"]
     ] == [
         (i.code, i.rule_id, i.yaml_path, i.message)
@@ -744,7 +744,9 @@ def test_r1_review_regressions_blocked_ec_and_startup_json(
     )
     assert res_pub.exit_code == 1, res_pub.output
     env_pub = json.loads(res_pub.stdout)
-    assert env_pub["errors"][0]["code"] == "yaml_read_failed"
+    assert env_pub["errors"][0]["code"] == 2004
+    assert env_pub["errors"][0]["code_name"] == "INVALID_YAML"
+    assert env_pub["errors"][0]["issue_code"] == "document.yaml_syntax"
     assert env_pub["errors"][0]["rule_id"] == "yaml_parse_error"
     assert env_pub["data"]["findings"]
     assert all("phase" not in f for f in env_pub["data"]["findings"])
@@ -760,13 +762,22 @@ def test_r1_review_regressions_blocked_ec_and_startup_json(
     )
     assert res_clash.exit_code == 1, res_clash.output
     env_clash = json.loads(res_clash.stdout)
-    assert env_clash["errors"][0]["code"] == "experimental_features_restricted"
-    assert env_clash["errors"][0]["rule_id"] == "experimental_features"
+    assert any(
+        e.get("rule_id") == "experimental_features"
+        and e.get("issue_code") == "scheme.experimental"
+        and e.get("code") == 1005
+        and e.get("code_name") == "PHYSICS_INCOMPATIBLE"
+        for e in env_clash["errors"]
+    ), env_clash["errors"]
     assert any(
         e.get("rule_id") == "spelling_clash"
+        and e.get("issue_code") == "field.spelling_clash"
+        and e.get("code") == 1003
         and "legacy_code" not in e
         for e in env_clash["errors"]
     ), env_clash["errors"]
+    err_rules = [e["rule_id"] for e in env_clash["errors"]]
+    assert err_rules.index("spelling_clash") < err_rules.index("experimental_features")
     assert env_clash["data"]["findings"]
     assert all("phase" not in f for f in env_clash["data"]["findings"])
     clash_rules = [f["rule_id"] for f in env_clash["data"]["findings"]]
@@ -961,7 +972,6 @@ def test_cross_rule_dedup_identity_provenance_and_hazards() -> None:
         rule_id="snow_rule_b",
         verdict="needs_input",
         suggested_value=0.0,
-        _envelope_error="INVALID_VALUE",
     )
     s_diff_code = rs.Issue(
         "B",
@@ -992,7 +1002,6 @@ def test_cross_rule_dedup_identity_provenance_and_hazards() -> None:
         assert target.also_reported_by == ("snow_rule_b",)
         assert target.to_finding_dict()["also_reported_by"] == ["snow_rule_b"]
         assert target.suggested_value == 0.0
-        assert target._envelope_error == "INVALID_VALUE"
     evals = {rec["rule_id"]: rec for rec in phase_b.rule_evaluations}
     assert evals["snow_rule_a"]["blocks"] is True
     assert evals["snow_rule_a"]["verdict"] == "needs_input"

@@ -567,7 +567,8 @@ def test_older_stebbs_master_spellings_are_extra_keys_not_restricted_features(
         tmp_path, monkeypatch, source, extra=("--stop-on-error",)
     )
     assert all(
-        error.get("code") != "experimental_features_restricted"
+        error.get("issue_code") != "scheme.experimental"
+        and error.get("rule_id") != "experimental_features"
         for error in envelope.get("errors", [])
     ), envelope
     issues = envelope["data"]["validation_report"]["findings"]
@@ -596,7 +597,9 @@ def test_malformed_yaml_error_paths_across_cli_phase_a_and_loader(
     pub_code, pub_env = _invoke_phase_a_cli(tmp_path, monkeypatch, bad, mode="public")
     assert pub_code == 1, pub_env
     assert pub_env["status"] == "error"
-    assert pub_env["errors"][0]["code"] == "yaml_read_failed"
+    assert pub_env["errors"][0]["code"] == 2004
+    assert pub_env["errors"][0]["code_name"] == "INVALID_YAML"
+    assert pub_env["errors"][0]["issue_code"] == "document.yaml_syntax"
 
     # 2. Dev CLI bypasses the public gate and fails inside the validator
     dev_code, dev_env = _invoke_phase_a_cli(tmp_path, monkeypatch, bad, mode="dev")

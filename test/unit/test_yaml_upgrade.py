@@ -518,7 +518,6 @@ class TestYamlUpgradeModule:
         assert "parameter_source" not in stebbs
         assert master_key not in reloaded["model"]["physics"]
 
-    @pytest.mark.medium
     def test_missing_signature_raises_error_message_points_at_from_flag(
         self, release_yaml: Path, tmp_path: Path
     ):

@@ -1131,15 +1131,8 @@ def test_mcp_non_mapping_deferral_is_limited_to_validate_config(
     ):
         assert result["status"] == "error"
         assert "Cannot preflight config" in result["errors"][0]["message"]
-
-    validated = mcp_validate_config("shape.yml", project_root=str(tmp_path))
-    cli = _invoke_json(
-        ["--dry-run", "--forcing", "off", "--format", "json", str(cfg.resolve())],
-        expected_exit=1,
-    )
-    assert validated["status"] == "error"
-    assert validated["errors"] == cli["errors"]
-    assert "Cannot preflight config" not in json.dumps(validated)
+    # The validate_config side, which runs the installed CLI, is covered by
+    # test/e2e/test_tool_validate_cli.py (non-mapping and model: null cases).
 
 
 def test_mcp_non_yaml_extension_with_duplicate_keys_matches_cli_precedence(

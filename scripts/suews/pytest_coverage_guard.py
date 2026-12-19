@@ -36,9 +36,6 @@ GUARD_SCHEMA_VERSION = 1
 _TIMEOUT_PROP = "suews_pytest_timeout"
 _FIXTURE_ERROR_PROP = "suews_fixture_error"
 _TIMEOUT_EXCTEXT_RE = re.compile(r"Timeout \(>[\d.]+s\) from pytest-timeout\.")
-_TIMEOUT_FAIL_RE = re.compile(
-    r"(?:^|\n)\s*(?:E\s+)?Failed: Timeout \(>[\d.]+s\) from pytest-timeout\."
-)
 
 
 class _CoverageWorkerTimeoutMarker:
@@ -55,7 +52,12 @@ class _CoverageWorkerTimeoutMarker:
         excinfo = call.excinfo
         if excinfo is None:
             return
-        if _TIMEOUT_EXCTEXT_RE.search(str(excinfo.value)):
+        # Only pytest-timeout's own failure (signal method) counts: its message
+        # is exactly "Timeout (>Ns) from pytest-timeout.". An ordinary failure
+        # whose text merely quotes that line (e.g. inner pytest output) does not.
+        if excinfo.errisinstance(pytest.fail.Exception) and _TIMEOUT_EXCTEXT_RE.fullmatch(
+            str(excinfo.value).strip()
+        ):
             report.user_properties.append((_TIMEOUT_PROP, True))
         if call.when in {"setup", "teardown"} and not excinfo.errisinstance(
             (pytest.skip.Exception, pytest.xfail.Exception)
@@ -76,9 +78,6 @@ class _CoverageShardGuard:
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         props = getattr(report, "user_properties", ()) or ()
         is_timeout = (_TIMEOUT_PROP, True) in props
-        if not is_timeout:
-            text = getattr(report, "longreprtext", "") or ""
-            is_timeout = bool(_TIMEOUT_FAIL_RE.search(text))
         if is_timeout:
             self._timed_out.add(report.nodeid)
         is_fixture_error = (_FIXTURE_ERROR_PROP, True) in props or (

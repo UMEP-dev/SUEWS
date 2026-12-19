@@ -479,6 +479,17 @@ def test_validate_staged_shards_fails_closed_on_missing_flat_duplicate_or_tamper
     _, errors = shards.validate_staged_shards(shards_dir=shards_dir, expected_shards=4)
     assert any("duplicate inventory fingerprint" in e for e in errors)
 
+    # The same fingerprint with a trailing newline must not pass as "distinct".
+    shards_dir = _stage_four_synthetic_shards(tmp_path / "dup_inventory_newline")
+    m2_path = (
+        shards_dir / shards.shard_artifact_name(2, 4) / shards.shard_marker_filename(2)
+    )
+    m2_data = json.loads(m2_path.read_text(encoding="utf-8"))
+    m2_data["node_id_sha256"] = m1_data["node_id_sha256"] + "\n"
+    m2_path.write_text(json.dumps(m2_data), encoding="utf-8")
+    _, errors = shards.validate_staged_shards(shards_dir=shards_dir, expected_shards=4)
+    assert any("node_id_sha256 is invalid" in e for e in errors), errors
+
     # Unexpected extra directory
     shards_dir = _stage_four_synthetic_shards(tmp_path / "extra_case")
     (shards_dir / "python-coverage-shard-5-of-4").mkdir()
@@ -577,34 +588,51 @@ def test_combine_preserves_existing_workdir_files_and_rolls_back_report_pair(
     assert xml_out.read_text(encoding="utf-8") == "<previous/>\n"
 
 
+@pytest.mark.parametrize(
+    ("leave_fragment", "warning", "refusal"),
+    [
+        (True, "", "left unconsumed shard file"),
+        (False, "CoverageWarning: Couldn't use data file '.coverage.4'\n", "emitted warning"),
+    ],
+    ids=["leftover-fragment", "warning-only"],
+)
 def test_combine_rejects_unconsumed_shard_file_left_by_coverage_combine(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    leave_fragment: bool,
+    warning: str,
+    refusal: str,
 ) -> None:
-    """If coverage combine skips an input file and exits 0, combine_shards still fails closed."""
+    """If coverage combine exits 0 but skips an input or warns, combine_shards still fails closed.
+
+    Each safeguard is exercised on its own, so removing either one fails a case.
+    """
     shards_dir = _stage_four_synthetic_shards(tmp_path / "unconsumed")
     work_dir = tmp_path / "work"
     work_dir.mkdir()
     json_out = tmp_path / "out/coverage.json"
     xml_out = tmp_path / "out/coverage.xml"
 
-    def _fake_combine_skipping_shard4(
+    def _fake_combine(
         cmd: list[str], **kwargs: object
     ) -> subprocess.CompletedProcess[str]:
         env = kwargs["env"]
         assert isinstance(env, dict)
         cov_file = Path(env["COVERAGE_FILE"])
         temp_dir = cov_file.parent
-        for k in (1, 2, 3):
+        consumed = (1, 2, 3) if leave_fragment else (1, 2, 3, 4)
+        for k in consumed:
             (temp_dir / f".coverage.{k}").unlink()
         _make_synthetic_coverage_db(cov_file)
         return subprocess.CompletedProcess(
             cmd,
             0,
-            stdout="Combined 3 files\n",
-            stderr="CoverageWarning: Couldn't use data file '.coverage.4'\n",
+            stdout=f"Combined {len(consumed)} files\n",
+            stderr=warning,
         )
 
-    monkeypatch.setattr(shards.subprocess, "run", _fake_combine_skipping_shard4)
+    monkeypatch.setattr(shards.subprocess, "run", _fake_combine)
     rc = shards.combine_shards(
         shards_dir=shards_dir,
         expected_shards=4,
@@ -614,6 +642,7 @@ def test_combine_rejects_unconsumed_shard_file_left_by_coverage_combine(
         require_coverage_reader=False,
     )
     assert rc == 1
+    assert refusal in capsys.readouterr().err
     assert not json_out.exists()
     assert not xml_out.exists()
 
@@ -840,6 +869,20 @@ def test_xdist_certification_rejects_posix_signal_timeouts(tmp_path: Path) -> No
     assert pytest_rc == 1
     assert stage_rc == 1
 
+    # An ordinary failure whose message merely quotes pytest-timeout's line
+    # (as an inner-pytest test might) is an assertion failure, not a timeout.
+    pytest_rc, stage_rc = _run_xdist_guard_case(
+        tmp_path,
+        "quoted_timeout_text",
+        "from demo_pkg.mod import f\n"
+        "def test_ok():\n    assert f(1) == 2\n"
+        "def test_quotes():\n"
+        "    f(-1)\n"
+        "    raise AssertionError('inner run said: Timeout (>1.0s) from pytest-timeout.')\n",
+    )
+    assert pytest_rc == 1
+    assert stage_rc == 0
+
     pytest_rc, stage_rc = _run_xdist_guard_case(
         tmp_path,
         "xfail_signal_timeout",
@@ -926,24 +969,27 @@ def test_coverage_guard_rejects_worker_missing_pytest_cov_acknowledgement(
     assert proc.returncode == 0, proc.stdout + proc.stderr
     guard_data = json.loads(guard_path.read_text(encoding="utf-8"))
     assert "gw0" in guard_data["missing_cov_workers"]
-    stage_rc = shards.main([
-        "stage",
-        "--shard",
-        "1",
-        "--total",
-        "1",
-        "--pytest-exit-code",
-        str(proc.returncode),
-        "--metrics-json",
-        str(metrics_path),
-        "--guard-json",
-        str(guard_path),
-        "--source-db",
-        str(case_dir / ".coverage"),
-        "--out-dir",
-        str(case_dir / "staged"),
-    ])
+    stage_err = io.StringIO()
+    with contextlib.redirect_stderr(stage_err):
+        stage_rc = shards.main([
+            "stage",
+            "--shard",
+            "1",
+            "--total",
+            "1",
+            "--pytest-exit-code",
+            str(proc.returncode),
+            "--metrics-json",
+            str(metrics_path),
+            "--guard-json",
+            str(guard_path),
+            "--source-db",
+            str(case_dir / ".coverage"),
+            "--out-dir",
+            str(case_dir / "staged"),
+        ])
     assert stage_rc == 1
+    assert "xdist worker missing pytest-cov acknowledgement" in stage_err.getvalue()
 
 
 @pytest.mark.core
@@ -1411,3 +1457,26 @@ def test_combine_rejects_unmapped_wheel_path_missing_from_checkout_before_shard_
 def test_guard_schema_version_matches_between_plugin_and_stager() -> None:
     """The stager's copy of the guard schema version tracks the plugin's."""
     assert shards.GUARD_SCHEMA_VERSION == coverage_guard.GUARD_SCHEMA_VERSION
+
+
+def test_unmapped_check_rejects_production_sources_outside_the_checkout(
+    tmp_path: Path,
+) -> None:
+    """A production source recorded under another root would be dropped by --include."""
+    root = tmp_path / "checkout"
+    root.mkdir()
+    inside = (root / "src/supy/_run.py").as_posix()
+    fixture = (tmp_path / "pytest-of-runner/fixture/supy_tmp.py").as_posix()
+    shards._check_no_unmapped_wheel_paths(
+        Path("db"), {inside, fixture}, checkout_root=root
+    )
+    foreign = "/other/root/src/supy/_run.py"
+    with pytest.raises(ValueError, match="outside the checkout"):
+        shards._check_no_unmapped_wheel_paths(
+            Path("db"), {inside, foreign}, checkout_root=root
+        )
+    foreign_mcp = "/other/root/mcp/src/suews_mcp/server.py"
+    with pytest.raises(ValueError, match="outside the checkout"):
+        shards._check_no_unmapped_wheel_paths(
+            Path("db"), {foreign_mcp}, checkout_root=root
+        )

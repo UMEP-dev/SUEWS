@@ -1079,9 +1079,21 @@ def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
     assert 'SUEWS_COVERAGE_GUARD_JSON="$SHARD_GUARD"' in run
     assert "-n 4" in run
     assert re.search(r"--cov-report=(?:\s|$)", run)
+    # The wiring between the run and staging steps: ids the later `if:`s
+    # read, the bare --cov that turns measurement on, and the shard env.
+    assert run_step["id"] == "run_coverage"
+    assert re.search(r"(?m)^\s*--cov\s*\\?$", run)
+    assert run_step["env"]["SHARD_INDEX"] == "${{ matrix.shard }}"
+    assert run_step["env"]["SHARD_TOTAL"] == "4"
 
     stage_step = next(
         s for s in job["steps"] if "coverage_shards.py stage" in str(s.get("run", ""))
+    )
+    assert stage_step["id"] == "stage_coverage"
+    assert stage_step["env"]["SHARD_TOTAL"] == "4"
+    assert stage_step["env"]["SHARD_INDEX"] == "${{ matrix.shard }}"
+    assert stage_step["env"]["PYTEST_EXIT_CODE"] == (
+        "${{ steps.run_coverage.outputs.pytest_exit_code }}"
     )
     assert "steps.run_coverage.outputs.shard_completed == 'true'" in stage_step["if"]
     assert "!cancelled()" in stage_step["if"]

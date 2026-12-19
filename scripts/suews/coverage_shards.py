@@ -69,6 +69,7 @@ EXPECTED_COVERAGE_SCHEMA_VERSION = 7
 ALLOWED_PYTEST_EXIT_CODES = (0, 1)
 REPORT_INCLUDE_PATTERNS = "src/supy/*,mcp/src/suews_mcp/*"
 _UNMAPPED_WHEEL_SEGMENTS = ("/site-packages/supy/", "/site-packages/suews_mcp/")
+_PRODUCTION_SOURCE_SEGMENTS = ("/src/supy/", "/mcp/src/suews_mcp/")
 REQUIRED_TABLES = frozenset({
     "coverage_schema",
     "meta",
@@ -78,7 +79,7 @@ REQUIRED_TABLES = frozenset({
     "line_bits",
     "tracer",
 })
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_SHA256_RE = re.compile(r"[0-9a-f]{64}")  # always used with fullmatch()
 _FLAT_MARKER_RE = re.compile(r"^shard-(\d+)-marker\.json$")
 _FLAT_DB_RE = re.compile(r"^coverage-shard-(\d+)\.db$")
 _COMBINE_WARNING_MARKERS = (
@@ -215,14 +216,20 @@ def _query_coverage_db(con: sqlite3.Connection, db_path: Path) -> tuple[int, int
     return file_count, arc_count
 
 
-def _check_no_unmapped_wheel_paths(db_path: Path, measured_files: set[str]) -> None:
-    """Fail closed if any installed wheel path was not remapped to the checkout tree.
+def _check_no_unmapped_wheel_paths(
+    db_path: Path, measured_files: set[str], *, checkout_root: Path | None = None
+) -> None:
+    """Fail closed if any production source path would be dropped by `--include`.
 
     `coverage.py` only applies `[tool.coverage.paths]` when the destination file
     exists on disk. If a production wheel module is missing from the checkout,
     its path stays under `site-packages/...` and `--include` would silently drop
-    it. Temporary fixture files loaded from outside `site-packages` are allowed
-    here and excluded by `--include` during reporting.
+    it. With ``checkout_root``, a production source path (`.../src/supy/...` or
+    `.../mcp/src/suews_mcp/...`) recorded under any other root is rejected for
+    the same reason: `[tool.coverage.paths]` maps only wheel paths, so such a
+    file would also fall outside the relative `--include` patterns. Temporary
+    fixture files loaded from elsewhere are allowed here and excluded by
+    `--include` during reporting.
     """
     unmapped_wheel = sorted(
         path
@@ -238,6 +245,21 @@ def _check_no_unmapped_wheel_paths(db_path: Path, measured_files: set[str]) -> N
             f"{db_path} contains {len(unmapped_wheel)} unmapped wheel source(s) "
             f"whose checkout file is missing: {sample}"
         )
+    if checkout_root is None:
+        return
+    root = checkout_root.resolve().as_posix().rstrip("/") + "/"
+    foreign = sorted(
+        path
+        for path in measured_files
+        if any(seg in path.replace("\\", "/") for seg in _PRODUCTION_SOURCE_SEGMENTS)
+        and not path.replace("\\", "/").startswith(root)
+    )
+    if foreign:
+        sample = ", ".join(foreign[:5])
+        raise ValueError(
+            f"{db_path} contains {len(foreign)} production source(s) outside the "
+            f"checkout {root} that the report filter would drop: {sample}"
+        )
 
 
 def _validate_with_coverage_reader(
@@ -246,6 +268,7 @@ def _validate_with_coverage_reader(
     *,
     required: bool,
     reject_unmapped_wheel: bool = False,
+    checkout_root: Path | None = None,
 ) -> None:
     """Read ``db_path`` through coverage.py's own CoverageData reader."""
     try:
@@ -273,7 +296,9 @@ def _validate_with_coverage_reader(
             f"(SQLite file table has {expected_files})"
         )
     if reject_unmapped_wheel:
-        _check_no_unmapped_wheel_paths(db_path, measured_files)
+        _check_no_unmapped_wheel_paths(
+            db_path, measured_files, checkout_root=checkout_root
+        )
 
 
 def validate_coverage_db(
@@ -281,6 +306,7 @@ def validate_coverage_db(
     *,
     require_coverage_reader: bool = False,
     reject_unmapped_wheel: bool = False,
+    checkout_root: Path | None = None,
 ) -> tuple[int, int]:
     """Validate that ``db_path`` is an intact branch-coverage SQLite database.
 
@@ -317,6 +343,7 @@ def validate_coverage_db(
         file_count,
         required=require_coverage_reader,
         reject_unmapped_wheel=reject_unmapped_wheel,
+        checkout_root=checkout_root,
     )
     return file_count, arc_count
 
@@ -415,7 +442,7 @@ def _validate_session_metrics(
         raise ValueError(
             f"shard ran zero tests (inventory.node_count={node_count!r})"
         )
-    if not isinstance(node_id_sha256, str) or not _SHA256_RE.match(node_id_sha256):
+    if not isinstance(node_id_sha256, str) or not _SHA256_RE.fullmatch(node_id_sha256):
         raise ValueError(
             f"invalid inventory.node_id_sha256 in shard metrics: {node_id_sha256!r}"
         )
@@ -593,7 +620,7 @@ def _validate_marker_hashes_and_counts(
 
     for hash_field in ("db_sha256", "node_id_sha256"):
         digest = marker.get(hash_field)
-        if not isinstance(digest, str) or not _SHA256_RE.match(digest):
+        if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
             raise ValueError(f"marker {hash_field} is invalid: {digest!r}")
 
     for count_field in ("node_count", "measured_files", "measured_arcs"):
@@ -933,6 +960,7 @@ def _run_and_verify_combine(
             coverage_file,
             require_coverage_reader=require_coverage_reader,
             reject_unmapped_wheel=True,
+            checkout_root=work_dir,
         )
     except ValueError as exc:
         return None, f"combined .coverage failed validation: {exc}"

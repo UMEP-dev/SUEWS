@@ -2929,7 +2929,10 @@ def test_r17_refused_switch_alias(monkeypatch, public, canonical, rule):
     path = f"model.physics.{canonical}"
     bad = {"value": 1, "ref": 3}
     for spelling in (canonical, public):
-        physics = {"stebbs": {"enabled": True}}
+        # experimental_features applies on any one switch that is on, so a
+        # STEBBS switch that is on would decide it (gh#2993); keep STEBBS off
+        # there so the refused snow alias is what holds the rule back.
+        physics = {"stebbs": {"enabled": rule != "experimental_features"}}
         if spelling == "ohm_inc_qf":
             physics["storage_heat"] = 1
         parent = physics

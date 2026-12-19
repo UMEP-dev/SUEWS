@@ -1141,6 +1141,37 @@ def test_mcp_non_yaml_extension_with_duplicate_keys_matches_cli_precedence(
     assert lib_errors[0].details["issue_code"] == "document.unreadable"
 
 
+def test_full_cli_matches_dry_run_when_invalid_switch_holds_back_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An invalid snow switch holds back the STEBBS policy on both routes alike.
+
+    The full CLI judges experimental features with the engine's check, so it
+    reports the same errors as dry-run; reporting the STEBBS restriction
+    beside the invalid switch is tracked separately (gh#2993).
+    """
+    data = _load_sample_dict()
+    data["model"]["physics"]["snow"] = 999
+    data["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
+    cfg = _write_yaml(tmp_path / "mixed.yml", data)
+    monkeypatch.chdir(tmp_path)
+    common = ["--mode", "public", "--forcing", "off", "--format", "json"]
+
+    dry = _invoke_json(["--dry-run", *common, str(cfg)], expected_exit=1)
+    full = _invoke_json(["--stop-on-error", *common, str(cfg)], expected_exit=1)
+
+    def _keys(env: dict[str, Any]) -> list[tuple[Any, ...]]:
+        return sorted(
+            (e["issue_code"], e["rule_id"], e["yaml_path"]) for e in env["errors"]
+        )
+
+    assert _keys(full) == _keys(dry)
+    assert all(e["issue_code"] != "scheme.experimental" for e in full["errors"])
+    records = {r["rule_id"]: r for r in full["data"]["rule_evaluations"]}
+    assert records["experimental_features"]["status"] == "blocked"
+    assert records["experimental_features"]["blocked_by"] == ["model.physics.snow"]
+
+
 def test_full_cli_evaluates_experimental_policy_once_for_admitted_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

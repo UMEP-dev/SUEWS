@@ -116,6 +116,7 @@ from .report_schema import (
     _UNSET,
     PhaseReport,
     is_invalid_field_finding,
+    json_safe_value as _json_safe_value,
     public_yaml_path,
 )
 from .report_writer import REPORT_WRITER
@@ -353,30 +354,6 @@ def _is_textual_leaf(path: str) -> bool:
     return leaf in _TEXTUAL_LEAF_NAMES
 
 
-def _json_safe_value(value: Any) -> Any:
-    """Convert raw patch payloads (including non-finite floats, tuples, and NumPy scalars) to strict JSON-safe Python values."""
-    if value is None or isinstance(value, (bool, int, str)):
-        return value
-    if isinstance(value, float):
-        if math.isnan(value):
-            return "NaN"
-        if math.isinf(value):
-            return "Infinity" if value > 0 else "-Infinity"
-        return value
-    if hasattr(value, "item") and not isinstance(value, (dict, list, tuple, Mapping)):
-        try:
-            scalar = value.item()
-            if scalar is None or isinstance(scalar, (bool, int, float, str)):
-                return _json_safe_value(scalar)
-        except Exception:
-            pass
-    if isinstance(value, (list, tuple)):
-        return [_json_safe_value(v) for v in value]
-    if isinstance(value, Mapping):
-        return {str(k): _json_safe_value(v) for k, v in value.items()}
-    return str(value)
-
-
 def _is_nullified_value(value: Any) -> bool:
     """Return True for scalar ``None`` or a list/tuple whose elements are all ``None``."""
     return value is None or (
@@ -497,8 +474,9 @@ def _patch_to_change_entries(
     item["proposed_value"] = (
         None if patch.action == "delete" else _json_safe_value(patch.new_value)
     )
-    if unit is not None:
-        item["unit"] = unit
+    resolved_unit = unit if unit is not None else _leaf_unit(patch.path)
+    if resolved_unit is not None:
+        item["unit"] = resolved_unit
     return [item]
 
 
@@ -657,7 +635,7 @@ class ScienceSuggestion:
             "code": self.code,
             "severity": self.severity,
             "path": self.path,
-            "site_gridid": self.site_gridid,
+            "site_gridid": _json_safe_value(self.site_gridid),
             "message": self.message,
             "suggested_value": _json_safe_value(self.suggested_value),
             "source": self.source,

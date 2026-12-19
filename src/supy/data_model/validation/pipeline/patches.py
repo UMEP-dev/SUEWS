@@ -888,7 +888,16 @@ class PatchPlan:
                 and adj.patches[0].path == surviving[0].path
                 and surviving[0].action == "set"
             )
-            adj_old = surviving[0].old_value if single_set_match else adj.old_value
+            if single_set_match and not _strict_equal(
+                surviving[0].old_value, adj.patches[0].old_value
+            ):
+                adj_old = (
+                    surviving[0].old_value
+                    if isinstance(adj.old_value, str)
+                    else _coerce_numeric_metadata(surviving[0].old_value)
+                )
+            else:
+                adj_old = adj.old_value
             adj_new = (
                 surviving[0].new_value
                 if single_set_match

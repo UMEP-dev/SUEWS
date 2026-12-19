@@ -7,6 +7,7 @@ from importlib.resources import files
 import json
 
 from click.testing import CliRunner
+import numpy as np
 import pytest
 import yaml
 
@@ -958,3 +959,77 @@ def test_quoted_numeric_inputs_biogenic_snowalb_and_soilstore() -> None:
     assert soil_f["current_value"] == pytest.approx(250.0)
     assert isinstance(soil_f["changes"][0]["current_value"], float)
     assert soil_f["changes"][0]["current_value"] == pytest.approx(250.0)
+
+
+def test_issue_to_dict_strict_json_safety() -> None:
+    """Direct Issue serialisation enforces strict JSON safety across all fields."""
+    direct = Issue(
+        phase="B",
+        severity=SEVERITY_SUGGESTION,
+        code="initial_state.seasonal_value",
+        message="Update temperature",
+        yaml_path="sites[0].initial_states.paved.tsfc",
+        site_gridid=np.int64(7),
+        rule_id="initial_state_temperatures",
+        current_value=float("nan"),
+        suggested_value=np.float64(float("-inf")),
+        unit="C",
+        changes=(
+            {
+                "path": "sites[0].initial_states.paved.tsfc",
+                "action": "set",
+                "current_value": np.float64(1.5),
+                "proposed_value": float("inf"),
+                "unit": "C",
+            },
+        ),
+        action_kind="tool_apply",
+    )
+    dumped = json.dumps(direct.to_dict(), allow_nan=False)
+    reloaded = json.loads(dumped)
+    assert reloaded["site_gridid"] == 7
+    assert type(reloaded["site_gridid"]) is int
+    assert reloaded["current_value"] == "NaN"
+    assert reloaded["suggested_value"] == "-Infinity"
+    assert reloaded["changes"][0]["current_value"] == pytest.approx(1.5)
+    assert reloaded["changes"][0]["proposed_value"] == "Infinity"
+
+
+def test_normalised_plan_preserves_typed_metadata_and_leaf_units() -> None:
+    """Normalised plans preserve typed numeric metadata, NumPy gridiv JSON safety, and per-leaf units."""
+    cfg_np = _load_sample()
+    cfg_np["sites"][0]["gridiv"] = np.int64(42)
+    cfg_np["sites"][0]["initial_states"]["dectr"]["lai_id"] = {"value": "1.0"}
+    norm_plan = plan_seasonal_patches(cfg_np, "2023-07-01", 2023).normalised(cfg_np)
+    lai_adj = next(
+        a
+        for a in science_checks._to_scientific_adjustments(norm_plan.adjustments)
+        if a.parameter == "dectr.lai_id"
+    )
+    assert lai_adj.patches[0].old_value == "1.0"
+    lai_dict = science_checks._adjustment_to_suggestion(lai_adj).to_issue().to_dict()
+    reloaded_lai = json.loads(json.dumps(lai_dict, allow_nan=False))
+    assert reloaded_lai["site_gridid"] == 42
+    assert isinstance(reloaded_lai["current_value"], float)
+    assert reloaded_lai["current_value"] == pytest.approx(1.0)
+    assert isinstance(reloaded_lai["changes"][0]["current_value"], float)
+
+    cfg_stebbs = _load_sample()
+    cfg_stebbs["sites"][0]["properties"]["stebbs"] = {
+        "temperature_mains_water": {"value": "12.0"},
+        "setpoint_temperature_heating_water": {"value": "60.0"},
+    }
+    raw_null = plan_model_dependent_nullification_patches(cfg_stebbs)
+    norm_null = raw_null.normalised(cfg_stebbs, expand_nullify_tree=True)
+    raw_stebbs = next(
+        science_checks._adjustment_to_suggestion(a).to_issue().to_dict()
+        for a in science_checks._to_scientific_adjustments(raw_null.adjustments)
+        if a.parameter == "stebbs"
+    )
+    norm_stebbs = next(
+        science_checks._adjustment_to_suggestion(a).to_issue().to_dict()
+        for a in science_checks._to_scientific_adjustments(norm_null.adjustments)
+        if a.parameter == "stebbs"
+    )
+    assert norm_stebbs["changes"] == raw_stebbs["changes"]
+    assert all(ch.get("unit") == "C" for ch in norm_stebbs["changes"])

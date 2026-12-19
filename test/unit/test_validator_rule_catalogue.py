@@ -2592,26 +2592,39 @@ def _assert_rule_reporting_contract(
             e.rule_id == rule_id or rule_id in e.also_reported_by
             for e in report.errors
         )
+    null_proposal_rules = frozenset({
+        "disabled_scheme_nullification",
+        "setpoint_cleanup",
+        "wwr_wall_window_cleanup",
+    })
     if severity == "SUGGESTION":
         assert all(i.action_kind == "tool_apply" for i in hits)
         for i in hits:
             if i.suggested_value is None:
                 assert i.changes, (rule_id, i)
-                assert all(
-                    ch.get("action") in {"delete", "nullify_tree"}
-                    or (
-                        ch.get("action") == "set"
-                        and "proposed_value" in ch
-                        and (
-                            ch["proposed_value"] is None
-                            or (
-                                isinstance(ch["proposed_value"], list)
-                                and all(v is None for v in ch["proposed_value"])
+                if i.rule_id == "seasonal_lai_albedo":
+                    assert all(
+                        ch.get("action") == "delete"
+                        and str(ch.get("path", "")).endswith(".snowalb")
+                        for ch in i.changes
+                    ), (rule_id, i)
+                else:
+                    assert i.rule_id in null_proposal_rules, (rule_id, i)
+                    assert all(
+                        ch.get("action") in {"delete", "nullify_tree"}
+                        or (
+                            ch.get("action") == "set"
+                            and "proposed_value" in ch
+                            and (
+                                ch["proposed_value"] is None
+                                or (
+                                    isinstance(ch["proposed_value"], list)
+                                    and all(v is None for v in ch["proposed_value"])
+                                )
                             )
                         )
-                    )
-                    for ch in i.changes
-                ), (rule_id, i)
+                        for ch in i.changes
+                    ), (rule_id, i)
         assert all(not i.applied_fix for i in hits)
 
     record = _evaluation(report, rule_id)

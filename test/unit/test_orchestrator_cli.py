@@ -382,7 +382,9 @@ def test_module_abc_repeat_run_updates_canonical_outputs(
         assert "Validation stopped at:" not in report
         if run and changed_input:
             assert "sfr" in report
-            assert "Suggested fix: 0.43" in report
+            assert any(
+                line.strip() == "Suggested fix: 0.43" for line in report.splitlines()
+            )
             assert any(
                 i["code"] == "land_cover.fraction_drift"
                 and isinstance(i.get("suggested_value"), float)
@@ -647,12 +649,20 @@ def test_module_abc_reports_repeat_exactly_across_hash_seeds(
         snapshots.append(outputs)
         # Under #2363, emissions=2 preserves QF-consumed CO2 metabolism/activity
         # fields. The 12 other parameters and 48 hourly traffic values are cleared.
-        expected_phrase = (
-            b"would set 60 related parameters to null"
-            if science_fixes == "suggest"
-            else b"set 60 related parameters to null"
-        )
-        assert expected_phrase in outputs["report_sample_config.txt"]
+        if science_fixes == "suggest":
+            assert (
+                b"would set 60 related parameters to null"
+                in outputs["report_sample_config.txt"]
+            )
+        else:
+            assert (
+                b"set 60 related parameters to null"
+                in outputs["report_sample_config.txt"]
+            )
+            assert (
+                b"would set 60 related parameters to null"
+                not in outputs["report_sample_config.txt"]
+            )
         assert not leftovers
     assert snapshots[0] == snapshots[1] == snapshots[2]
 

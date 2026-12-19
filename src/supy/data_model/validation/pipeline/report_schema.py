@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import math
 import re
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
@@ -79,6 +80,30 @@ class _UnsetType:
 
 
 _UNSET: Any = _UnsetType()
+
+
+def json_safe_value(value: Any) -> Any:
+    """Convert values (including non-finite floats, tuples, and NumPy scalars) to strict JSON-safe Python values."""
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "Infinity" if value > 0 else "-Infinity"
+        return value
+    if hasattr(value, "item") and not isinstance(value, (dict, list, tuple, Mapping)):
+        try:
+            scalar = value.item()
+            if scalar is None or isinstance(scalar, (bool, int, float, str)):
+                return json_safe_value(scalar)
+        except Exception:
+            pass
+    if isinstance(value, (list, tuple)):
+        return [json_safe_value(v) for v in value]
+    if isinstance(value, Mapping):
+        return {str(k): json_safe_value(v) for k, v in value.items()}
+    return str(value)
 
 
 def is_invalid_field_finding(finding: Any) -> bool:
@@ -361,21 +386,21 @@ class Issue:
             "severity": self.severity,
             "message": self.message,
             "yaml_path": self.yaml_path,
-            "site_gridid": self.site_gridid,
+            "site_gridid": json_safe_value(self.site_gridid),
             "site_index": self.site_index,
             "category": category,
-            "suggested_value": self.suggested_value,
+            "suggested_value": json_safe_value(self.suggested_value),
             "applied_fix": self.applied_fix,
             "verdict": self.verdict,
         }
         if self.current_value is not _UNSET:
-            out["current_value"] = self.current_value
+            out["current_value"] = json_safe_value(self.current_value)
         if self.unit is not None:
             out["unit"] = self.unit
         if self.source is not None:
             out["source"] = self.source
         if self.changes:
-            out["changes"] = [deepcopy(c) for c in self.changes]
+            out["changes"] = [json_safe_value(c) for c in self.changes]
         effective_action_kind = self._resolved_action_kind()
         if effective_action_kind is not None:
             out["action_kind"] = effective_action_kind

@@ -938,16 +938,23 @@ _STEBBS = "model.physics.stebbs.enabled"
 
 
 def _physics_edit(**changes: Any):
-    """Return an edit of ``model.physics``: ``stebbs_enabled``/``stebbs`` keys, ``_drop`` keys."""
+    """Return an edit of a configuration's ``model.physics``.
 
-    def _edit(physics: dict[str, Any]) -> None:
+    ``stebbs_enabled``/``stebbs_capacitance`` set STEBBS sub-keys, ``_drop``
+    removes keys, and ``_two_sites`` appends a copy of the first site.
+    """
+
+    def _edit(cfg: dict[str, Any]) -> None:
+        if changes.get("_two_sites"):
+            cfg["sites"].append(copy.deepcopy(cfg["sites"][0]))
+        physics = cfg["model"]["physics"]
         for key in changes.get("_drop", ()):
             if key == "stebbs.enabled":
                 physics["stebbs"].pop("enabled", None)
             else:
                 physics.pop(key, None)
         for key, value in changes.items():
-            if key == "_drop":
+            if key in {"_drop", "_two_sites"}:
                 continue
             if key == "stebbs_enabled":
                 physics["stebbs"]["enabled"] = value
@@ -979,9 +986,13 @@ _ANY_SWITCH_ON_CASES: tuple[tuple[Any, ...], ...] = (
     ("E16", _physics_edit(stebbs_enabled=[True], snow="enabled"), "public", "completed", (), (_SNOW_MSG,), (_STEBBS,)),
     ("E17", _physics_edit(stebbs_enabled=True, snow=-1), "public", "completed", (), (_STEBBS_MSG,), (_SNOW,)),
     ("E18", _physics_edit(stebbs_enabled=False, snow={"mode": "enabled"}), "public", "blocked", (_SNOW,), (), (_SNOW,)),
+    ("E19", _physics_edit(stebbs_enabled=True, stebbs_capacitance=999), "public", "completed", (), (_STEBBS_MSG,), ("model.physics.stebbs.capacitance",)),
+    ("E20", _physics_edit(stebbs_enabled=False, snow=None), "public", "completed", (), (), ()),
+    ("E21", _physics_edit(_drop=("snow",), stebbs_enabled=False), "public", "completed", (), (), ()),
     ("E21b", _physics_edit(_drop=("stebbs.enabled",), snow="enabled"), "public", "completed", (), (_SNOW_MSG,), ()),
     ("E22", _physics_edit(_drop=("stebbs",), snow=999), "public", "blocked", (_SNOW,), (), (_SNOW,)),
     ("E23", _physics_edit(stebbs_enabled="true", snow=1), "public", "completed", (), (_STEBBS_MSG, _SNOW_MSG), ()),
+    ("E25", _physics_edit(_two_sites=True, stebbs_enabled=True, snow=999), "public", "completed", (), (_STEBBS_MSG,), (_SNOW,)),
 )
 
 
@@ -1000,7 +1011,7 @@ def test_experimental_features_decided_by_a_valid_switch_that_is_on(
 ) -> None:
     """An invalid switch does not hide a restriction a valid switch already shows (gh#2993)."""
     cfg = _fresh_sample()
-    edit(cfg["model"]["physics"])
+    edit(cfg)
 
     report = validate_config(cfg, mode=mode, forcing="off")
 

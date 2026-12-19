@@ -785,7 +785,7 @@ def test_xdist_certification_rejects_crashes_collection_errors_and_timeouts(
         "    raise RuntimeError('xfail teardown broke')\n"
         "def test_ok():\n    assert f(1) == 2\n"
         "@pytest.mark.xfail(strict=True, reason='expected failure')\n"
-        "def test_xfail_broken_teardown(broken_td):\n    assert f(-1) == 1\n",
+        "def test_xfail_broken_teardown(broken_td):\n    assert f(-1) == 999\n",
     )
     assert pytest_rc == 0
     assert stage_rc == 1

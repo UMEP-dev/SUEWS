@@ -1103,12 +1103,18 @@ def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
         "${{ steps.run_coverage.outputs.pytest_exit_code }}"
     )
     assert '--metrics-json "$SHARD_METRICS"' in stage_step["run"]
+    assert '--pytest-exit-code "$PYTEST_EXIT_CODE"' in stage_step["run"]
+    assert '--total "$SHARD_TOTAL"' in stage_step["run"]
     assert '--guard-json "$SHARD_GUARD"' in stage_step["run"]
     shard_upload = job["steps"][-1]
     assert shard_upload["if"] == (
         "${{ !cancelled() && steps.stage_coverage.outcome == 'success' }}"
     )
     assert shard_upload["with"]["name"] == "python-coverage-shard-${{ matrix.shard }}-of-6"
+    # Staging writes where the upload reads.
+    stage_out = re.search(r"--out-dir (\S+)", stage_step["run"])
+    assert stage_out is not None
+    assert shard_upload["with"]["path"].rstrip("/") == stage_out.group(1)
 
 
 def test_python_coverage_combine_job_fails_closed_and_avoids_self_dependency() -> None:
@@ -1124,10 +1130,11 @@ def test_python_coverage_combine_job_fails_closed_and_avoids_self_dependency() -
     assert combine["needs"] == ["build", "python_coverage"]
     assert combine["continue-on-error"] is True
     assert 0 < combine["timeout-minutes"] <= 30
-    assert "!cancelled()" in combine["if"]
-    assert "inputs.run_python_coverage" in combine["if"]
-    assert "needs.build.result == 'success'" in combine["if"]
-    assert "needs.python_coverage.result != 'skipped'" in combine["if"]
+    assert combine["if"] == (
+        "${{ !cancelled() && inputs.run_python_coverage"
+        " && needs.build.result == 'success'"
+        " && needs.python_coverage.result != 'skipped' }}"
+    )
 
     shard_install = next(
         s["run"] for s in job["steps"] if "pytest-cov==" in str(s.get("run", ""))
@@ -1153,6 +1160,10 @@ def test_python_coverage_combine_job_fails_closed_and_avoids_self_dependency() -
         if "coverage_shards.py combine" in str(s.get("run", ""))
     )
     assert "--expected-shards 6" in combine_step["run"]
+    # The combine reads the directory the download wrote.
+    shards_dir = re.search(r"--shards-dir (\S+)", combine_step["run"])
+    assert shards_dir is not None
+    assert download_step["with"]["path"].rstrip("/") == shards_dir.group(1)
     assert "--json-out coverage/coverage.json" in combine_step["run"]
     assert "--xml-out coverage/coverage.xml" in combine_step["run"]
 

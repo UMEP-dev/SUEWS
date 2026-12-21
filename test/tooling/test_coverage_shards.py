@@ -935,6 +935,25 @@ def test_xdist_certification_rejects_posix_signal_timeouts(tmp_path: Path) -> No
     )
     assert pytest_rc == 1
 
+    # `raise ... from cause` sets __cause__ to the new cause; the timeout is
+    # still reachable through __context__ and must still refuse the shard.
+    pytest_rc, stage_rc = _run_xdist_guard_case(
+        tmp_path,
+        "explicit_cause_signal_timeout",
+        "import time, pytest\n"
+        "from demo_pkg.mod import f\n"
+        "def test_ok():\n    assert f(1) == 2\n"
+        "@pytest.mark.timeout(1, method='signal')\n"
+        "def test_masked_with_cause():\n"
+        "    try:\n"
+        "        f(-1)\n"
+        "        time.sleep(5)\n"
+        "    finally:\n"
+        "        raise RuntimeError('cleanup broke') from ValueError('cause')\n",
+        refusal="pytest-timeout failure",
+    )
+    assert pytest_rc == 1
+
     # An ordinary failure whose message merely quotes pytest-timeout's line
     # (as an inner-pytest test might) is an assertion failure, not a timeout.
     pytest_rc, stage_rc = _run_xdist_guard_case(

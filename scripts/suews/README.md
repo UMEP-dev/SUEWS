@@ -622,7 +622,8 @@ python scripts/suews/nightly_streak.py --json     # machine-readable
 
 A run counts as green when it concluded `success` and no gating job failed --
 the condition under which the `report_scheduled_run` alert stays silent. The
-recording jobs (`tolerance_spread`, `cost_markers`, `python_coverage`) are
+recording jobs (`tolerance_spread`, `cost_markers`, `python_coverage` and
+`python_coverage_combine`) are
 `continue-on-error` and are listed separately, so their failures do not break
 the streak. Runs and jobs
 come from `gh api`; `--runs-json` and `--jobs-json` read saved payloads instead.

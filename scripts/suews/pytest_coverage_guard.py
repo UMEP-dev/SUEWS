@@ -39,15 +39,25 @@ _TIMEOUT_EXCTEXT_RE = re.compile(r"Timeout \(>[\d.]+s\) from pytest-timeout\.")
 
 
 def _is_pytest_timeout(exc: BaseException | None) -> bool:
-    """Whether ``exc`` or an exception it was raised from is pytest-timeout's failure."""
+    """Whether ``exc`` or any exception linked to it is pytest-timeout's failure.
+
+    Both links are followed: ``raise ... from cause`` sets ``__cause__`` but
+    leaves the timeout that was being handled in ``__context__``.
+    """
     seen: set[int] = set()
-    while exc is not None and id(exc) not in seen:
-        seen.add(id(exc))
-        if isinstance(exc, pytest.fail.Exception) and _TIMEOUT_EXCTEXT_RE.fullmatch(
-            str(exc).strip()
+    pending: list[BaseException] = [exc] if exc is not None else []
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, pytest.fail.Exception) and _TIMEOUT_EXCTEXT_RE.fullmatch(
+            str(current).strip()
         ):
             return True
-        exc = exc.__cause__ or exc.__context__
+        pending.extend(
+            link for link in (current.__cause__, current.__context__) if link is not None
+        )
     return False
 
 

@@ -925,6 +925,242 @@ def test_invalid_snow_selector_direct_helpers_and_cli_stop_on_error(
     ), envelope
 
 
+# gh#2993: ``experimental_features`` applies when any one of its switches is
+# on, so one valid switch known to be on decides that it applies even when the
+# other switch is invalid. Examples 1-3 and 5-7 come from the rule sections on
+# #2993; the E-numbered ones are the independent reviewer's counter-examples.
+# Each case: (id, edits to model.physics, mode, record status, blocked_by,
+# restriction messages this rule reports, invalid-switch paths reported).
+_STEBBS_MSG = "STEBBS is enabled"
+_SNOW_MSG = "Snow calculations are enabled"
+_SNOW = "model.physics.snow"
+_STEBBS = "model.physics.stebbs.enabled"
+
+
+def _physics_edit(**changes: Any):
+    """Return an edit of a configuration's ``model.physics``.
+
+    ``stebbs_enabled``/``stebbs_capacitance`` set STEBBS sub-keys, ``_drop``
+    removes keys, and ``_two_sites`` appends a copy of the first site.
+    """
+
+    def _edit(cfg: dict[str, Any]) -> None:
+        if changes.get("_two_sites"):
+            cfg["sites"].append(copy.deepcopy(cfg["sites"][0]))
+        physics = cfg["model"]["physics"]
+        for key in changes.get("_drop", ()):
+            if key == "stebbs.enabled":
+                physics["stebbs"].pop("enabled", None)
+            else:
+                physics.pop(key, None)
+        for key, value in changes.items():
+            if key in {"_drop", "_two_sites"}:
+                continue
+            if key == "stebbs_enabled":
+                physics["stebbs"]["enabled"] = value
+            elif key == "stebbs_capacitance":
+                physics["stebbs"]["capacitance"] = value
+            else:
+                physics[key] = value
+
+    return _edit
+
+
+_ANY_SWITCH_ON_CASES: tuple[tuple[Any, ...], ...] = (
+    # Rule-section examples.
+    ("ex1", _physics_edit(stebbs_enabled=True, snow=999), "public", "completed", (), (_STEBBS_MSG,), (_SNOW,)),
+    ("ex1-dev", _physics_edit(stebbs_enabled=True, snow=999), "dev", "completed", (), (_STEBBS_MSG,), (_SNOW,)),
+    ("ex2", _physics_edit(stebbs_enabled="maybe", snow="enabled"), "public", "completed", (), (_SNOW_MSG,), (_STEBBS,)),
+    ("ex3", _physics_edit(stebbs_enabled=None, snow="enabled"), "public", "completed", (), (_SNOW_MSG,), (_STEBBS,)),
+    ("ex5", _physics_edit(stebbs_enabled=False, snow=999), "public", "blocked", (_SNOW,), (), (_SNOW,)),
+    ("ex6", _physics_edit(stebbs_enabled="maybe"), "public", "blocked", (_STEBBS,), (), (_STEBBS,)),
+    ("ex7", _physics_edit(stebbs_enabled="maybe", snow=999), "public", "blocked", (_STEBBS, _SNOW), (), (_STEBBS, _SNOW)),
+    # Independent counter-examples.
+    ("E8", _physics_edit(stebbs_enabled={"value": True}, snow=999), "public", "completed", (), (_STEBBS_MSG,), (_SNOW,)),
+    ("E9", _physics_edit(stebbs_enabled={"value": "maybe"}, snow={"value": 999}), "public", "blocked", (_STEBBS, _SNOW), (), (_STEBBS, _SNOW)),
+    ("E10", _physics_edit(_drop=("snow",), snow_use=999, stebbs_enabled=True), "public", "completed", (), (_STEBBS_MSG,), ("model.physics.snow_use",)),
+    ("E11", _physics_edit(stebbs=1, snow=999), "public", "completed", (), (_STEBBS_MSG,), (_SNOW,)),
+    ("E12", _physics_edit(stebbs_enabled=True, snow="enabled"), "public", "completed", (), (_STEBBS_MSG, _SNOW_MSG), ()),
+    ("E13", _physics_edit(stebbs_enabled=True, snow="enabled"), "dev", "completed", (), (_STEBBS_MSG, _SNOW_MSG), ()),
+    ("E15", _physics_edit(stebbs_enabled=False, snow=999), "dev", "blocked", (_SNOW,), (), (_SNOW,)),
+    ("E16", _physics_edit(stebbs_enabled=[True], snow="enabled"), "public", "completed", (), (_SNOW_MSG,), (_STEBBS,)),
+    ("E17", _physics_edit(stebbs_enabled=True, snow=-1), "public", "completed", (), (_STEBBS_MSG,), (_SNOW,)),
+    ("E18", _physics_edit(stebbs_enabled=False, snow={"mode": "enabled"}), "public", "blocked", (_SNOW,), (), (_SNOW,)),
+    ("E19", _physics_edit(stebbs_enabled=True, stebbs_capacitance=999), "public", "completed", (), (_STEBBS_MSG,), ("model.physics.stebbs.capacitance",)),
+    ("E20", _physics_edit(stebbs_enabled=False, snow=None), "public", "completed", (), (), ()),
+    ("E21", _physics_edit(_drop=("snow",), stebbs_enabled=False), "public", "completed", (), (), ()),
+    ("E21b", _physics_edit(_drop=("stebbs.enabled",), snow="enabled"), "public", "completed", (), (_SNOW_MSG,), ()),
+    ("E22", _physics_edit(_drop=("stebbs",), snow=999), "public", "blocked", (_SNOW,), (), (_SNOW,)),
+    ("E23", _physics_edit(stebbs_enabled="true", snow=1), "public", "completed", (), (_STEBBS_MSG, _SNOW_MSG), ()),
+    ("E25", _physics_edit(_two_sites=True, stebbs_enabled=True, snow=999), "public", "completed", (), (_STEBBS_MSG,), (_SNOW,)),
+    # Snow under both spellings with different values: the clash is reported on
+    # its own and this rule reads the value written under ``snow``.
+    ("clash-snow-on-stebbs-invalid", _physics_edit(stebbs_enabled="maybe", snow="enabled", snow_use="disabled"), "public", "completed", (), (_SNOW_MSG,), (_STEBBS,)),
+    ("clash-snow-on-stebbs-null", _physics_edit(stebbs_enabled=None, snow="enabled", snow_use=0), "public", "completed", (), (_SNOW_MSG,), (_STEBBS,)),
+    ("clash-snow-off-stebbs-invalid", _physics_edit(stebbs_enabled="maybe", snow="disabled", snow_use="enabled"), "public", "blocked", (_STEBBS,), (), (_STEBBS,)),
+    ("clash-snow-off-stebbs-on", _physics_edit(stebbs_enabled=True, snow="disabled", snow_use="enabled"), "public", "completed", (), (_STEBBS_MSG,), ()),
+)
+
+
+@pytest.mark.parametrize(
+    ("edit", "mode", "status", "blocked_by", "messages", "invalid_paths"),
+    [case[1:] for case in _ANY_SWITCH_ON_CASES],
+    ids=[case[0] for case in _ANY_SWITCH_ON_CASES],
+)
+def test_experimental_features_decided_by_a_valid_switch_that_is_on(
+    edit: Any,
+    mode: str,
+    status: str,
+    blocked_by: tuple[str, ...],
+    messages: tuple[str, ...],
+    invalid_paths: tuple[str, ...],
+) -> None:
+    """An invalid switch does not hide a restriction a valid switch already shows (gh#2993)."""
+    cfg = _fresh_sample()
+    edit(cfg)
+    both_spellings = {"snow", "snow_use"} <= cfg["model"]["physics"].keys()
+
+    report = validate_config(cfg, mode=mode, forcing="off", science_fixes="suggest")
+
+    record = _records_by_id(report)["experimental_features"]
+    assert record["status"] == status, record
+    assert tuple(record.get("blocked_by") or ()) == blocked_by, record
+    assert bool(record.get("blocks")) == (mode == "public" and bool(messages)), record
+    own = [i for i in _all_issues(report) if i.rule_id == "experimental_features"]
+    assert len(own) == len(messages), [(i.severity, i.message) for i in own]
+    for issue, text in zip(own, messages, strict=True):
+        assert issue.code == "scheme.experimental"
+        assert issue.yaml_path == "model.physics"
+        assert text in issue.message
+        assert issue.severity == ("ERROR" if mode == "public" else "WARNING")
+    # Each invalid switch is still reported exactly once, as a blocking error.
+    invalid = sorted(
+        i.yaml_path
+        for i in _all_issues(report)
+        if i.phase != "C"
+        and i.rule_id == "invalid_field_value"
+        and i.category == "VALIDATOR"
+    )
+    assert invalid == sorted(invalid_paths), invalid
+    # Snow under both spellings is reported exactly once, as a blocking error.
+    clashes = [
+        (i.code, i.yaml_path, i.severity, i.verdict)
+        for i in _all_issues(report)
+        if i.rule_id == "spelling_clash"
+    ]
+    assert clashes == (
+        [("field.spelling_clash", "model.physics.snow_use", "ERROR", "needs_input")]
+        if both_spellings
+        else []
+    ), clashes
+
+
+def test_experimental_features_any_switch_table_matches_rule_body() -> None:
+    """The applicability table's idea of "on" agrees with the rule body for each spelling."""
+    from supy.data_model.validation import (  # ruff: ignore[import-outside-top-level]
+        check_public_mode_restrictions,
+    )
+    from supy.data_model.validation.applicability import (  # ruff: ignore[import-outside-top-level]
+        _ANY_SWITCH_ON_RULES,  # ruff: ignore[import-private-name]
+        _source_view_value,  # ruff: ignore[import-private-name]
+        inspect_switches,
+    )
+
+    for rule_id, on_tests in _ANY_SWITCH_ON_RULES.items():
+        switch_paths = rules_core.STATIC_RULE_CATALOGUE[rule_id].switch_paths
+        assert set(on_tests) <= set(switch_paths), (rule_id, set(on_tests))
+
+    stebbs_spellings = (
+        (True, True), ({"value": True}, True), ("true", True), (1, True),
+        (False, False), ({"value": False}, False), ("false", False), (0, False),
+    )
+    for raw, on in stebbs_spellings:
+        cfg = _fresh_sample()
+        cfg["model"]["physics"]["stebbs"]["enabled"] = raw
+        inspection = inspect_switches(cfg)
+        table_on = _ANY_SWITCH_ON_RULES["experimental_features"][_STEBBS](
+            _source_view_value(inspection.src_view, _STEBBS)
+        )
+        body_on = any("STEBBS" in m for m in check_public_mode_restrictions(cfg))
+        assert table_on == body_on == on, (raw, table_on, body_on)
+
+    snow_spellings = (
+        ("snow", "enabled", True), ("snow", {"value": 1}, True), ("snow", 1, True),
+        ("snow", True, True), ("snow_use", 1, True), ("snow", "disabled", False),
+        ("snow", 0, False), ("snow_use", {"value": 0}, False),
+    )
+    for key, raw, on in snow_spellings:
+        cfg = _fresh_sample()
+        cfg["model"]["physics"].pop("snow", None)
+        cfg["model"]["physics"][key] = raw
+        inspection = inspect_switches(cfg)
+        table_on = _ANY_SWITCH_ON_RULES["experimental_features"]["model.physics.snow_use"](
+            _source_view_value(inspection.src_view, "model.physics.snow_use")
+        )
+        body_on = any("Snow" in m for m in check_public_mode_restrictions(cfg))
+        assert table_on == body_on == on, (key, raw, table_on, body_on)
+
+
+def test_experimental_features_any_switch_on_decision_direct() -> None:
+    """``decide_rule_applicability`` decides "applies" from one valid switch that is on."""
+    from supy.data_model.validation.applicability import (  # ruff: ignore[import-outside-top-level]
+        decide_rule_applicability,
+    )
+
+    meta = rules_core.STATIC_RULE_CATALOGUE["experimental_features"]
+    cfg = _fresh_sample()
+    cfg["model"]["physics"]["snow"] = 999
+    cfg["model"]["physics"]["stebbs"]["enabled"] = True
+    invalid: dict[str, Any] = {}
+    decision = decide_rule_applicability(meta, cfg, invalid_out=invalid)
+    assert decision.value == "applies"
+    assert decision.blocked_by == ()
+    # The invalid switch is still handed on to be reported.
+    assert "model.physics.snow" in invalid
+
+    cfg["model"]["physics"]["stebbs"]["enabled"] = False
+    decision = decide_rule_applicability(meta, cfg)
+    assert decision.value == "unknown"
+    assert decision.blocked_by == ("model.physics.snow",)
+
+
+def test_invalid_snow_with_stebbs_on_dry_run_reports_both(
+    tmp_path: Path,
+) -> None:
+    """gh#2993 reproducer: the dry run reports the STEBBS restriction beside the invalid snow value."""
+    from click.testing import CliRunner  # ruff: ignore[import-outside-top-level]
+
+    from supy.cmd.suews_cli import cli  # ruff: ignore[import-outside-top-level]
+
+    cfg = _fresh_sample()
+    cfg["model"]["physics"]["snow"] = 999
+    cfg["model"]["physics"]["stebbs"]["enabled"] = True
+    yaml_path = tmp_path / "mixed.yml"
+    yaml_path.write_text(_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "validate",
+            "--dry-run",
+            "--mode",
+            "public",
+            "--forcing",
+            "off",
+            "--format",
+            "json",
+            str(yaml_path),
+        ],
+    )
+    assert result.exit_code == 1, result.output
+    errors = json.loads(result.output).get("errors", [])
+    rules = [err.get("rule_id") for err in errors]
+    assert "experimental_features" in rules, errors
+    assert "invalid_field_value" in rules, errors
+    snow_errors = [e for e in errors if "model.physics.snow" in str(e.get("message"))]
+    assert snow_errors, errors
+
+
 @pytest.mark.core
 @pytest.mark.slow
 def test_planners_without_errors_collector_run_when_enabled_and_block_invalid_switches() -> (

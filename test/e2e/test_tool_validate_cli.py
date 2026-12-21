@@ -67,7 +67,7 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     # of its surfaces have zero fraction; the dry run reports the full run's
     # advisories as they are (gh#2680). The config still validates.
     assert valid_env["status"] == "warning", valid_env
-    assert [w.get("issue_code") for w in valid_env["warnings"]] == [
+    assert [w.get("rule_id") for w in valid_env["warnings"]] == [
         "land_cover",
         "land_cover",
         "morphology",
@@ -159,7 +159,7 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
         isinstance(w, dict)
         and "phase" not in w
         and "legacy_code" not in w
-        and w.get("issue_code") == "seasonal_bounds_unavailable"
+        and w.get("issue_code") == "run.season_unknown"
         and w.get("rule_id") == "seasonal_bounds_unavailable"
         for w in warn_env["warnings"]
     ), warn_env["warnings"]

@@ -436,14 +436,21 @@ def test_r6_oversized_input_keeps_second_site():
             "working_day"
         ]["1"] = bad if idx == 0 else "oops"
     results = _errors(data)
-    codes = {
-        "vegetation_albedo_range": "LAND_COVER.ALBEDO.OUT_OF_RANGE",
-        "drainage_coefficients": "LAND_COVER.DRAINAGE.DRAIN_COEF_1",
-        "stebbs_ten_minute_profiles_complete": "STEBBS.PROFILE_INCOMPLETE",
-    }
-    assert [(r.rule_id, r.site_index, r.code) for r in results if r.rule_id in codes] == [
-        (rule, idx, code) for rule, code in codes.items() for idx in (0, 1)
+    # Each site names its own problem: an oversized alb_min or drain_coef_1
+    # is not finite on the first site; on the second, alb_min is out of range
+    # and drain_coef_1 is missing.
+    expected = [
+        ("vegetation_albedo_range", 0, "value.not_finite"),
+        ("vegetation_albedo_range", 1, "value.out_of_range"),
+        ("drainage_coefficients", 0, "value.not_finite"),
+        ("drainage_coefficients", 1, "field.missing"),
+        ("stebbs_ten_minute_profiles_complete", 0, "profile.incomplete"),
+        ("stebbs_ten_minute_profiles_complete", 1, "profile.incomplete"),
     ]
+    rules = {rule for rule, _, _ in expected}
+    assert [
+        (r.rule_id, r.site_index, r.code) for r in results if r.rule_id in rules
+    ] == expected
 
 
 @pytest.mark.parametrize("key", ["to_paved", "to_bldgs"])
@@ -879,21 +886,21 @@ def test_r11_site_sections(section, mixed, frozen):
 
     data["model"]["control"]["output"]["timestamp_reference"] = "daylight"
     expected = {
-        "land_cover": ("LAND_COVER.PAVED_SFR", "not a finite number"),
+        "land_cover": ("value.wrong_type", "not a finite number"),
         "dyohm_storage_inputs": (
-            "PHYSICS.DYOHM_STORAGE_INPUTS",
+            "field.needed_by_scheme",
             "thermal_layers.dz must be",
         ),
         "vegetation_albedo_range": (
-            "INITIAL_STATES.ALB_ID.OUT_OF_RANGE",
+            "value.out_of_range",
             "alb_id (1.5)",
         ),
         "soil_observation_consistency": (
-            "SOIL_OBSERVATION.INCONSISTENT",
+            "soil_observation.inconsistent",
             "finite positive soil_observation.layer_depth",
         ),
         "output_daylight_timezone": (
-            "MODEL_CONTROL.OUTPUT_TIMESTAMP_REFERENCE",
+            "output.timestamp_reference",
             "requires both anthropogenic_emissions.startdls",
         ),
     }
@@ -2019,6 +2026,7 @@ def test_r13_stale(action, key, value, field):
         patches=patches,
         rule_id="wwr_wall_window_cleanup",
         destructive=True,
+        code="value.invalid",
     )
     errors = []
     updated, applied = apply_science_suggestions(
@@ -2149,6 +2157,7 @@ def test_r14_replay(rule):
     )
     assert data == expected
     assert [(e.category, e.rule_id) for e in errors] == [("OSCILLATION", rule)]
+    assert errors[0].code in RulesRegistry.catalogue()[rule].effective_codes
     assert [s.rule_id for s in applied] == [valid.rule_id]
     apply_patches_in_place(expected, valid.patches)
     assert result == expected
@@ -2225,32 +2234,32 @@ _BAD_REF = {"value": 2, "ref": {"typo": 1}}
             "paved",
             {"soil_depth": 0, "soil_store_capacity": 150},
             "soil_depth_capacity",
-            "LAND_COVER.SOIL_DEPTH.ZERO_WITH_CAPACITY",
+            "land_cover.soil_depth_zero",
         ),
         (
             "water",
             {"waterdist": "bad"},
             "water_distribution_routing",
-            "LAND_COVER.WATER_DISTRIBUTION.INVALID",
+            "land_cover.water_routing",
         ),
         (
             "paved",
             {"waterdist": {"ref": {"desc": "survey"}}},
             "water_distribution_routing",
-            "LAND_COVER.WATER_DISTRIBUTION.INVALID",
+            "land_cover.water_routing",
         ),
         (
             "grass",
             {"lai": {"lai_max": _BAD_REF}},
             "vegetation_lai_max_positive",
-            "LAND_COVER.LAI_MAX.NOT_POSITIVE",
+            "value.out_of_range",
         ),
         *(
             (
                 "grass",
                 {k: _BAD_REF},
                 "vegetation_albedo_range",
-                "LAND_COVER.ALBEDO.OUT_OF_RANGE",
+                "value.out_of_range",
             )
             for k in ("alb_min", "alb_max")
         ),
@@ -2259,7 +2268,7 @@ _BAD_REF = {"value": 2, "ref": {"typo": 1}}
                 "dectr",
                 {k: _BAD_REF},
                 "deciduous_porosity_range",
-                "LAND_COVER.POROSITY.OUT_OF_RANGE",
+                "value.out_of_range",
             )
             for k in ("porosity_min_deciduous", "porosity_max_deciduous")
         ),
@@ -2638,7 +2647,7 @@ def test_r16_batch(route, reverse):
     cleanup = _r15_choice(data, "anthropogenic_emissions.co2")
     switch = ConfigPatch("model.physics.emissions", "set", 11)
     if route == "selected":
-        custom = ScienceSuggestion(switch.path, patches=(switch,), suggested_value=11)
+        custom = ScienceSuggestion(switch.path, patches=(switch,), suggested_value=11, code="value.invalid")
         soil = _r15_choice(data, "initial_states.paved.soilstore", 1)
         items = [cleanup, custom] if reverse else [custom, cleanup]
         errors = []
@@ -2814,7 +2823,7 @@ def test_r16_wall_selector(reverse):
     item = _r15_choice(data, "building_archetype.emissivity_wall_external")
     path = "model.physics.stebbs.same_emissivity_wall"
     change = ConfigPatch(path, "set", 1, default_wrapped=False)
-    custom = ScienceSuggestion(path, patches=(change,), suggested_value=1)
+    custom = ScienceSuggestion(path, patches=(change,), suggested_value=1, code="value.invalid")
     selected = [item, custom] if reverse else [custom, item]
     batch = [p for choice in selected for p in choice.patches]
     before = deepcopy(data)
@@ -3568,7 +3577,7 @@ def test_r21_independent_cleanup(bad, apply):
         )
     else:
         items = collect_science_suggestions(data, None, None, errors=errors)
-    assert [e.path for e in errors if e.code == "VALIDATOR.INVALID_FIELD_VALUE"] == [
+    assert [e.path for e in errors if (e.rule_id == "invalid_field_value" and e.category == "VALIDATOR")] == [
         "model.physics." + bad
     ]
     co2 = bad != "emissions"
@@ -3590,7 +3599,7 @@ def test_r21_albedo_independent_of_initial_bounds():
     row["properties"]["land_cover"]["grass"].update(alb_min=0.8, alb_max=0.2)
     row["initial_states"]["dectr"]["alb_id"] = 2
     findings = RulesRegistry.rules["vegetation_albedo_range"](ValidationContext(data))
-    assert [item.code for item in findings] == ["LAND_COVER.ALBEDO.MIN_ABOVE_MAX"]
+    assert [item.code for item in findings] == ["value.wrong_order"]
 
 
 @pytest.mark.parametrize(
@@ -3764,13 +3773,15 @@ def test_r22_stebbs_blocks_with_bad_storage(enabled, bad):
     decision = decide_rule_applicability(RulesRegistry.catalogue()[rule], data)
     report = validate_config(data, mode="dev")
     issues = [i for phase in report.phases for i in phase.issues]
-    assert [i.yaml_path for i in issues if i.code == "invalid_field_value"] == [
+    assert [i.yaml_path for i in issues if i.rule_id == "invalid_field_value"] == [
         "model.physics." + bad
     ]
+    # The structure pass codes an absent switch by its own read condition
+    # (gh#2870), so its ``ohm_inc_qf`` notice is not a STEBBS block finding.
     blocks = [
         i.message
         for i in issues
-        if i._internal_code == "STEBBS.BLOCKS"
+        if i.code == "field.needed_by_scheme" and i.rule_id != "schema_completeness"
     ]
     if enabled:
         assert decision.value == "applies"
@@ -3791,8 +3802,8 @@ def test_r22_nonfinite_field_independent_of_storage(bad):
     physics.update(storage_heat=5, control_ehc_stability=math.inf)
     physics[bad] = "bogus"
     results = _errors(data)
-    assert any(i.code == "PHYSICS.SCHEME_FIELD_NON_FINITE" for i in results)
-    assert any(i.code == "VALIDATOR.INVALID_FIELD_VALUE" for i in results)
+    assert any(i.code == "value.not_finite" for i in results)
+    assert any((i.rule_id == "invalid_field_value" and i.category == "VALIDATOR") for i in results)
 
 
 @pytest.mark.parametrize("bad", ["same_albedo_roof", "same_albedo_wall"])
@@ -3804,10 +3815,12 @@ def test_r22_independent_uniform_surface(bad):
     data["sites"][0]["properties"]["vertical_layers"] = None
     results = _errors(data)
     other = "WALL" if bad.endswith("roof") else "ROOF"
-    assert [i.code for i in results if i.rule_id == "same_surface_property_uniform"] == [
-        f"SAME_SURFACE.SAME_ALBEDO_{other}.NO_LAYERS"
+    findings = [i for i in results if i.rule_id == "same_surface_property_uniform"]
+    assert [(i.code, i.parameter) for i in findings] == [
+        ("building.same_value_no_layers", f"vertical_layers.{other.lower()}s")
     ]
-    assert any(i.code == "VALIDATOR.INVALID_FIELD_VALUE" for i in results)
+    assert f"same_albedo_{other.lower()}=1" in findings[0].message
+    assert any((i.rule_id == "invalid_field_value" and i.category == "VALIDATOR") for i in results)
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -4006,7 +4019,7 @@ def test_r22_wall_candidate_rows(path, expected):
 
     data = {"sites": Rows({"gridiv": idx} for idx in range(3))}
     patch = ConfigPatch(path, "delete", path_tokens=() if not path else None)
-    item = ScienceSuggestion(parameter="x", patches=(patch,))
+    item = ScienceSuggestion(parameter="x", patches=(patch,), code="value.invalid")
     hits = list(planner_reads._unsafe_wall_targets(data, [item]))
     assert visited == expected
     assert {idx for idx, _, _ in hits} == set(expected)
@@ -4122,7 +4135,7 @@ def test_r23_invalid_selector_preserves_required_parameters(selector, rule, bad)
     report = validate_config(data, mode="dev")
     issues = [issue for phase in report.phases for issue in phase.issues]
     path = f"model.physics.stebbs.{selector}"
-    assert [i.yaml_path for i in issues if i.code == "invalid_field_value"] == [path]
+    assert [i.yaml_path for i in issues if i.rule_id == "invalid_field_value"] == [path]
     records = {r["rule_id"]: r for r in report.rule_evaluations}
     assert records[rule]["blocked_by"] == [path]
     messages = [i.message for i in issues if i.rule_id == "stebbs_required_parameters"]
@@ -4377,7 +4390,7 @@ def test_r24_invalid_timestep_and_negative_frequency():
     report = validate_config(data)
     issues = [i for phase in report.phases for i in phase.issues]
     assert any(
-        i.yaml_path == "model.control.tstep" and i.code == "pydantic_model"
+        i.yaml_path == "model.control.tstep" and i.rule_id == "pydantic_model"
         for i in issues
     )
     assert any(

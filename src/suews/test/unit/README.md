@@ -20,7 +20,7 @@ The run prints one `SUMMARY` line per suite and a final total, and exits non-zer
 
 ## How the build works
 
-`Makefile` recompiles the kernel subset the tests use (constants, the state types, `module_ctrl_type`, the error modules, `module_util_meteo`, and the stability, LUMPS and OHM modules) into `build/fortran-unit-tests/` at the repository root, with its own module directory.
+`Makefile` recompiles the kernel subset the tests use (constants, the state types, `module_ctrl_type`, the error modules, `module_util_meteo`, and the stability, LUMPS, DyOHM and OHM modules) into `build/fortran-unit-tests/` at the repository root, with its own module directory.
 That directory is deliberately outside `src/suews/`: the library's `make -C src/suews clean` deletes every `*.o` and `*.mod` under `src/suews/`, and `make dev` clears the same objects when its build configuration changes, so test artefacts kept there could vanish mid-build.
 `make dev` writes only `build/cpXY/`, and nothing is linked from `src/suews/src/*.o`, `mod/` or `lib/`, so neither build can change the other.
 The top-level `make clean` removes the whole `build/` directory, harness included.
@@ -43,6 +43,7 @@ No floating-point traps are enabled, matching every shipped profile: NaN propaga
 - `test_atmmoiststab.f95`: `cal_AtmMoist` against its definitions and physical ranges (including saturation, sub-zero and low-pressure inputs), the stability functions at neutral, the unsupported-method error (code 107), and `cal_Stab` on the neutral (`H = 0` and `|H|` below `eps_fp`), unstable, stable, clipped and near-zero-wind branches, checked against Monin-Obukhov identities, plus the non-finite-input error (code 110).
 - `test_lumps.f95`: `LUMPS_cal_QHQE` energy closure `QH + QE = Q* + QF - QS - Qm` across vegetation states and signs of `Q*`, the beta offset at zero available energy, vegetation bounds and monotonicity, absent vegetated surfaces (#2363), the snow path, and the later-iteration branch.
 - `test_ohm.f95`: `OHM_QS_cal` and the `OHM_dqndt_cal` filter (cold start, an equilibrium preserved from the cold start, exponential convergence from a displaced state past the cold start at the 0.5 h timescale, ramp slope recovered at 60 s, 300 s and 3600 s timesteps).
+- `test_dyohm.f95`: the timestep warning of `cal_tsfc_dyohm` (#2815): it fires exactly when some node of the explicit update gives its own previous temperature a negative weight, with node 2 bounded through the flux boundary, on the driver's grid (sample building: silent at 3499 s, warns at 3501 s) and on grids where node 3 or the last interior node binds; below the limit a perturbation never grows, far above it one grows, and the warning never changes the returned profile.
 - `test_selftest_failures.f95`: asserts three false things on purpose (a false condition, a NaN compared with a huge tolerance, a NaN checked for finiteness).
   The runner requires it to exit non-zero with exactly three failures, so a framework change that lets a false or NaN assertion pass fails the run.
 

@@ -22,6 +22,7 @@ the stdout ``--format json`` envelope's ``data.validation_report``.
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 from collections.abc import Mapping, Sequence
@@ -30,7 +31,16 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, List, Optional, Union
 
+from ..problem_codes import (
+    ABSENT_FIELD_CODES,
+    LAYER_LENGTH,
+    PARSE_FAILURE_CODES,
+    RULE_FAILED,
+    is_known_problem_code,
+)
+
 if TYPE_CHECKING:  # pragma: no cover - import only for annotations (cycle at runtime)
+    from ...core.resolution import ResolutionReport
     from ..readiness import ReadinessSummary
 
 PathLike = Union[str, Path]
@@ -52,6 +62,21 @@ VALID_SEVERITIES = frozenset({
 })
 
 VALID_PHASES = frozenset({"A", "B", "C"})
+
+
+def is_invalid_field_finding(finding: Any) -> bool:
+    """Whether *finding* is an ``invalid_field_value`` report with catalogue category ``VALIDATOR``.
+
+    Matches both the rule runner's ``invalid_field_result`` and Phase C
+    model-check ``Issue`` instances whose ``rule_id`` is ``invalid_field_value``
+    (now that ``Issue.category`` is resolved from the rule catalogue, gh#2875).
+    Works on an ``Issue`` and on a ``ValidationResult``; callers that need to
+    separate the rule runner from Phase C inspect ``phase``.
+    """
+    return (
+        getattr(finding, "rule_id", None) == "invalid_field_value"
+        and getattr(finding, "category", None) == "VALIDATOR"
+    )
 
 
 _SITE_HEAD_RE = re.compile(r"^sites(?:\.(\d+)|\[(\d+)\])(?=$|[.\[])")
@@ -148,13 +173,35 @@ def _site_places(raw: str) -> list[str]:
     ]
 
 
+def catalogue_category(rule_id: str | None) -> str | None:
+    """Return the declared rule-catalogue category for *rule_id*, or ``None`` if absent."""
+    if not isinstance(rule_id, str):
+        return None
+    rid = rule_id.strip()
+    if not rid:
+        return None
+    from ..catalogue import (  # ruff: ignore[import-outside-top-level]
+        STATIC_RULE_CATALOGUE,
+        RulesRegistry,
+    )
+
+    meta = RulesRegistry.rule_metadata.get(rid) or STATIC_RULE_CATALOGUE.get(rid)
+    if meta is not None:
+        return meta.category
+    if rid in RulesRegistry.rules:
+        return RulesRegistry.get_metadata(rid).category
+    return None
+
+
 @dataclass
 class Issue:
     """One discrete validator finding.
 
-    ``code`` is the canonical ``rule_id`` when present (gh#2681). Serialised
-    dictionaries (``to_dict`` and ``to_finding_dict``) are phase-free and omit
-    phase-era compatibility aliases (gh#2624).
+    ``code`` names the problem, chosen where the problem is detected, as a
+    lowercase ``domain.problem`` code (aiming for one code per problem across
+    routes; ``rule_id`` names the rule that found it, gh#2870).
+    Serialised dictionaries (``to_dict`` and ``to_finding_dict``) are
+    phase-free and omit phase-era compatibility aliases (gh#2624).
     """
 
     phase: str
@@ -169,13 +216,40 @@ class Issue:
     applied_fix: bool = False
     verdict: Optional[str] = None
     rule_id: Optional[str] = None
-    _detail_code: str = field(default="", repr=False, compare=False)
+    blocked_rules: tuple[str, ...] = ()
+    also_reported_by: tuple[str, ...] = field(default=(), kw_only=True)
+    #: The ``ErrorCode`` name the CLI envelope reports when this finding is an
+    #: error, for a model-check finding whose envelope code depends on how the
+    #: model check refused the input rather than on the problem (``None``: the
+    #: envelope code follows from ``code`` and ``rule_id``). A stopgap that
+    #: keeps the integer envelope codes unchanged; gh#2874, which gives the
+    #: envelope one shape, retires it.
+    _envelope_error: Optional[str] = field(default=None, repr=False, compare=False)
     #: The path as the rule wrote it, before ``public_yaml_path``; it keeps
     #: findings that name no field apart in deduplication.
     _source_path: Optional[str] = field(default=None, repr=False, compare=False)
     #: Set by a producer whose path is read off the document as written, from
     #: its root (``public_yaml_path``, *rooted*).
     _rooted: bool = field(default=False, repr=False, compare=False)
+    #: What a ``vertical_layer_dimensions`` finding reports (``LAYER_LENGTH``,
+    #: ``LAYER_LIMIT`` or ``LAYER_INPUT`` in ``problem_codes``). Deduplication
+    #: of the structure and science passes reads it instead of ``code``, so
+    #: renaming a code cannot change which findings are dropped.
+    _layer_check: Optional[str] = field(default=None, repr=False, compare=False)
+    #: Canonical/written switch paths whose ``invalid_field_value`` error was
+    #: suppressed by this blocking finding (e.g. ``irrigation_weekday_flags``).
+    _covered_switches: tuple[str, ...] = field(default=(), repr=False, compare=False)
+    #: Schema-version drift hint attached to an unknown-field finding so
+    #: severity promotion and merging keep it without parsing message text.
+    _drift_hint: Optional[str] = field(default=None, repr=False, compare=False)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "code" and not is_known_problem_code(value):
+            raise ValueError(
+                f"Unknown problem code {value!r}; register it in "
+                "supy.data_model.validation.problem_codes.PROBLEM_CODES (gh#2870)."
+            )
+        object.__setattr__(self, name, value)
 
     def __post_init__(self) -> None:
         if self.phase not in VALID_PHASES:
@@ -186,6 +260,11 @@ class Issue:
         if self.severity not in VALID_SEVERITIES:
             raise ValueError(
                 f"Invalid severity {self.severity!r}; expected one of {sorted(VALID_SEVERITIES)}"
+            )
+        if not is_known_problem_code(self.code):
+            raise ValueError(
+                f"Unknown problem code {self.code!r}; register it in "
+                "supy.data_model.validation.problem_codes.PROBLEM_CODES (gh#2870)."
             )
         if self.verdict is not None:
             valid_verdicts = {
@@ -206,20 +285,26 @@ class Issue:
             self.yaml_path, site_index=self.site_index, rooted=self._rooted
         )
         if isinstance(self.rule_id, str) and self.rule_id.strip():
-            rid = self.rule_id.strip()
-            self.rule_id = rid
-            if not self._detail_code and self.code and self.code != rid:
-                self._detail_code = self.code
-            self.code = rid
-
-    @property
-    def _internal_code(self) -> str:
-        """Internal diagnostic sub-code when present, otherwise ``code``."""
-        return self._detail_code or self.code
+            self.rule_id = self.rule_id.strip()
+        self.also_reported_by = tuple(
+            sorted(
+                {
+                    r.strip()
+                    for r in self.also_reported_by
+                    if isinstance(r, str) and r.strip() and r.strip() != self.rule_id
+                }
+            )
+        )
+        self.blocked_rules = tuple(self.blocked_rules)
+        resolved_category = catalogue_category(self.rule_id)
+        if resolved_category is not None:
+            self.category = resolved_category
 
     def to_finding_dict(self) -> dict:
         """Return the phase-free unified finding representation (gh#2681, gh#2624)."""
-        return {
+        resolved_category = catalogue_category(self.rule_id)
+        category = resolved_category if resolved_category is not None else self.category
+        out: dict[str, Any] = {
             "code": self.code,
             "rule_id": self.rule_id,
             "severity": self.severity,
@@ -227,11 +312,16 @@ class Issue:
             "yaml_path": self.yaml_path,
             "site_gridid": self.site_gridid,
             "site_index": self.site_index,
-            "category": self.category,
+            "category": category,
             "suggested_value": self.suggested_value,
             "applied_fix": self.applied_fix,
             "verdict": self.verdict,
         }
+        if self.also_reported_by:
+            out["also_reported_by"] = list(self.also_reported_by)
+        if self.blocked_rules:
+            out["blocked_rules"] = list(self.blocked_rules)
+        return out
 
     def to_dict(self) -> dict:
         """Return the JSON-serialisable finding representation without phase keys."""
@@ -249,6 +339,12 @@ class PhaseReport:
     text_report_path: Optional[str] = None
     json_report_path: Optional[str] = None
     extra: dict = field(default_factory=dict)
+    #: Rule IDs whose ``ERROR`` finding in this phase was absorbed into another
+    #: finding during deduplication, kept so sibling warnings are not promoted
+    #: into ``blocking_findings`` when the rule's evaluation remains blocking.
+    _absorbed_error_rules: set[str] = field(
+        default_factory=set, repr=False, compare=False
+    )
 
     @property
     def rule_evaluations(self) -> list[dict[str, Any]]:
@@ -266,9 +362,7 @@ class PhaseReport:
                 if rid and rid not in found:
                     found.append(str(rid))
         for issue in self.issues:
-            if issue.verdict == "incomplete" or issue._internal_code.startswith(
-                "VALIDATOR.RULE_FAILED."
-            ):
+            if issue.verdict == "incomplete" or issue.code == RULE_FAILED:
                 rid = issue.rule_id or issue.yaml_path or issue.code
                 if rid and rid not in found:
                     found.append(str(rid))
@@ -303,11 +397,12 @@ class PhaseReport:
         that ERROR, so their sibling WARNING/INFO advisories stay out of
         ``blocking_findings``.
         """
-        error_rule_ids = {
-            issue.rule_id
-            for issue in self.issues
-            if issue.severity == SEVERITY_ERROR and issue.rule_id is not None
-        }
+        error_rule_ids = set(self._absorbed_error_rules)
+        for issue in self.issues:
+            if issue.severity == SEVERITY_ERROR:
+                if issue.rule_id is not None:
+                    error_rule_ids.add(issue.rule_id)
+                error_rule_ids.update(issue.also_reported_by)
         warning_rule_ids = {
             issue.rule_id
             for issue in self.issues
@@ -329,10 +424,10 @@ class PhaseReport:
         return [
             issue
             for issue in self.issues
-            if issue.severity != SEVERITY_ERROR
+            if issue.severity not in {SEVERITY_ERROR, SEVERITY_PASS}
             and (
                 issue.verdict in {"needs_input", "incomplete"}
-                or issue._internal_code.startswith("VALIDATOR.RULE_FAILED.")
+                or issue.code == RULE_FAILED
                 or (
                     issue.rule_id is not None
                     and issue.rule_id in rule_level_blocking_ids
@@ -379,7 +474,9 @@ class PhaseReport:
     def to_dict(self) -> dict:
         return {
             "status": self.status,
-            "issues": [i.to_dict() for i in self.issues],
+            "issues": [
+                i.to_dict() for i in self.issues if i.severity != SEVERITY_PASS
+            ],
             "yaml_in": self.yaml_in,
             "yaml_out": self.yaml_out,
             "text_report_path": self.text_report_path,
@@ -400,6 +497,9 @@ class ValidationReport:
         default=None, repr=False, compare=False
     )
     _required_accounted_rules: frozenset[str] | None = field(
+        default=None, repr=False, compare=False
+    )
+    resolution_report: ResolutionReport | None = field(
         default=None, repr=False, compare=False
     )
 
@@ -449,7 +549,7 @@ class ValidationReport:
         )
 
         parse_failed = any(
-            i._internal_code.endswith((".YAML_PARSE_ERROR", ".YAML_NOT_MAPPING", ".FILE_NOT_FOUND"))
+            i.code in PARSE_FAILURE_CODES
             for i in self.issues
             if i.severity == SEVERITY_ERROR
         )
@@ -512,8 +612,13 @@ class ValidationReport:
 
     @property
     def issues(self) -> List[Issue]:
-        """Flat list of every issue emitted across all executed phases."""
-        return [issue for phase in self.phases for issue in phase.issues]
+        """Flat list of every non-PASS issue emitted across all executed phases."""
+        return [
+            issue
+            for phase in self.phases
+            for issue in phase.issues
+            if issue.severity != SEVERITY_PASS
+        ]
 
     @property
     def errors(self) -> List[Issue]:
@@ -574,7 +679,7 @@ class ValidationReport:
 
     @property
     def findings(self) -> list[dict[str, Any]]:
-        """Phase-free unified findings list across all executed checks (gh#2681)."""
+        """Phase-free unified findings list across all executed checks (gh#2681, gh#2875)."""
         return [issue.to_finding_dict() for issue in self.issues]
 
     def to_dict(self) -> dict:
@@ -597,7 +702,7 @@ class JSONReportWriter:
         self, filepath: PathLike, report: Union[PhaseReport, ValidationReport]
     ) -> None:
         path = Path(filepath)
-        text = json.dumps(report.to_dict(), indent=self.indent, ensure_ascii=False)
+        text = json.dumps(report.to_dict(), indent=self.indent, ensure_ascii=True)
         with path.open("w", encoding=self.encoding, newline="\n") as handle:
             handle.write(text)
             handle.write("\n")
@@ -621,43 +726,32 @@ def _normalise_identity_path(
     yaml_path: str | None,
     *,
     site_index: int | None = None,
-    source_path: str | None = None,
     rooted: bool = False,
-) -> str:
-    """Return a canonical dotted path for ``(rule_id, path)`` deduplication.
+) -> str | None:
+    """Return a canonical dotted path for ``(path, code)`` deduplication, or ``None``.
 
-    A path is first put in its public form (``public_yaml_path``). A finding
-    that names no field is keyed by the text its rule wrote (*source_path*)
-    under its site, so two such findings of one rule stay apart.
+    A path is first put in its public form (``public_yaml_path``). Findings
+    that name no field return ``None`` so unrelated pathless findings never
+    collapse across rules or phases.
     """
     public = public_yaml_path(yaml_path, site_index=site_index, rooted=rooted)
     if public is None:
-        label = (source_path or "").strip()
-        parts = [p for p in ("" if site_index is None else f"sites.{site_index}", label) if p]
-        return ".".join(parts)
+        return None
     return _BRACKET_INDEX_RE.sub(r".\1", public)
-
-
-_IDENTITY_RULE_ALIASES: Mapping[str, str] = {
-    # Phase C's static kernel rule checks the same fraction-sum invariant as
-    # Phase B's ``land_cover`` rule on the same ``paved.sfr`` path (gh#2681).
-    "land_cover_sum_kernel": "land_cover",
-}
 
 
 def finding_identity_key(
     issue: Issue,
-) -> tuple[str, str]:
-    """Return the ``(rule_id, normalised_path)`` deduplication key for *issue*."""
-    rule_id = (issue.rule_id or "").strip()
-    rule_id = _IDENTITY_RULE_ALIASES.get(rule_id, rule_id)
+) -> tuple[str, str] | None:
+    """Return the ``(normalised_path, code)`` deduplication key for *issue*, or ``None``."""
     path = _normalise_identity_path(
         issue.yaml_path,
         site_index=issue.site_index,
-        source_path=issue._source_path,
         rooted=issue._rooted,
     )
-    return (rule_id, path)
+    if path is None:
+        return None
+    return (path, issue.code)
 
 
 def _match_written_prefix(
@@ -746,17 +840,118 @@ def rewrite_written_paths(
                 issue.yaml_path = public_yaml_path(
                     rewritten, site_index=issue.site_index, rooted=issue._rooted
                 )
+        evals = phase_rep.extra.get("rule_evaluations")
+        if isinstance(evals, list):
+            for rec in evals:
+                if not isinstance(rec, dict):
+                    continue
+                blocked_by = rec.get("blocked_by")
+                if not blocked_by:
+                    continue
+                rewritten_paths = [
+                    _rewrite_one_path(path, written_paths, site_index=None)
+                    if isinstance(path, str) and path
+                    else path
+                    for path in blocked_by
+                ]
+                if rewritten_paths != list(blocked_by):
+                    rec["blocked_by"] = rewritten_paths
+
+
+def populate_blocked_rules(phases: Sequence[PhaseReport]) -> None:
+    """Derive ``Issue.blocked_rules`` solely from ``blocked`` rule evaluations.
+
+    Resets ``blocked_rules`` on every issue first so repeated calls after
+    finding merges or runtime-readiness attachment stay idempotent. Matches
+    ``blocked_by`` entries against blocking ``ERROR`` findings using
+    ``public_yaml_path`` and ``canonical_switch_path``, attaching once to
+    ``invalid_field_value`` findings (preferring non-Phase-C when both survive
+    deduplication), falling back to matching blocking ``ERROR`` findings on the
+    same path or declaring the path in ``_covered_switches``.
+    """
+    from ..applicability import (  # ruff: ignore[import-outside-top-level]
+        canonical_switch_path,
+    )
+
+    def _norm(path: str) -> str:
+        return canonical_switch_path(public_yaml_path(path) or path)
+
+    for phase_rep in phases:
+        for issue in phase_rep.issues:
+            issue.blocked_rules = ()
+
+    by_path: dict[str, set[str]] = {}
+    for phase_rep in phases:
+        for rec in phase_rep.rule_evaluations:
+            if not isinstance(rec, Mapping) or rec.get("status") != "blocked":
+                continue
+            rid = rec.get("rule_id")
+            blocked_by = rec.get("blocked_by")
+            if not isinstance(rid, str) or not rid or not blocked_by:
+                continue
+            for path in blocked_by:
+                if isinstance(path, str) and path:
+                    by_path.setdefault(_norm(path), set()).add(rid)
+
+    if not by_path:
+        return
+
+    errors_by_path: dict[str, list[Issue]] = {}
+    errors_by_covered: dict[str, list[Issue]] = {}
+    for phase_rep in phases:
+        for issue in phase_rep.issues:
+            if issue.severity != SEVERITY_ERROR:
+                continue
+            if issue.yaml_path:
+                errors_by_path.setdefault(_norm(issue.yaml_path), []).append(issue)
+            for covered in issue._covered_switches:
+                if covered:
+                    errors_by_covered.setdefault(_norm(covered), []).append(issue)
+
+    accum: dict[int, tuple[Issue, set[str]]] = {}
+    for cpath, rids in by_path.items():
+        matching = errors_by_path.get(cpath)
+        if matching:
+            invalid_hits = [
+                issue
+                for issue in matching
+                if is_invalid_field_finding(issue)
+                or "invalid_field_value" in issue.also_reported_by
+            ]
+            if invalid_hits:
+                targets = [
+                    issue for issue in invalid_hits if issue.phase != "C"
+                ] or invalid_hits
+            else:
+                targets = matching
+        else:
+            targets = errors_by_covered.get(cpath, [])
+        for issue in targets:
+            slot = accum.get(id(issue))
+            if slot is None:
+                accum[id(issue)] = (issue, set(rids))
+            else:
+                slot[1].update(rids)
+
+    for issue, rids in accum.values():
+        issue.blocked_rules = tuple(sorted(rids))
 
 
 def _promote_duplicate_targets(targets: Sequence[Issue], incoming: Issue) -> bool:
-    """Promote severity, verdict, and site metadata on surviving findings."""
+    """Promote severity, verdict, metadata, and provenance on surviving findings."""
     incoming_rank = _SEVERITY_RANK.get(incoming.severity, 0)
     incoming_blocks = (
         incoming.severity == SEVERITY_ERROR
         or incoming.verdict in _BLOCKING_VERDICTS
     )
+    incoming_rules = {
+        r.strip()
+        for r in (incoming.rule_id, *incoming.also_reported_by)
+        if isinstance(r, str) and r.strip()
+    }
     for target in targets:
-        if incoming_rank > _SEVERITY_RANK.get(target.severity, 0):
+        promoted_severity = incoming_rank > _SEVERITY_RANK.get(target.severity, 0)
+        if promoted_severity:
             target.severity = incoming.severity
         if incoming_blocks and target.verdict not in _BLOCKING_VERDICTS:
             target.verdict = incoming.verdict or "needs_input"
@@ -764,6 +959,32 @@ def _promote_duplicate_targets(targets: Sequence[Issue], incoming: Issue) -> boo
             target.site_index = incoming.site_index
         if target.site_gridid is None and incoming.site_gridid is not None:
             target.site_gridid = incoming.site_gridid
+        if incoming.suggested_value is not None and (
+            target.suggested_value is None
+            or (
+                incoming.severity == SEVERITY_SUGGESTION
+                and target.severity != SEVERITY_SUGGESTION
+            )
+        ):
+            target.suggested_value = incoming.suggested_value
+        if incoming._envelope_error is not None and (
+            target._envelope_error is None or promoted_severity
+        ):
+            target._envelope_error = incoming._envelope_error
+        if incoming._covered_switches:
+            target._covered_switches = tuple(
+                dict.fromkeys((*target._covered_switches, *incoming._covered_switches))
+            )
+        if incoming_rules:
+            target_rid = (target.rule_id or "").strip()
+            merged_rules = (set(target.also_reported_by) | incoming_rules) - (
+                {target_rid} if target_rid else set()
+            )
+            target.also_reported_by = tuple(sorted(merged_rules))
+        if incoming._drift_hint and target._drift_hint is None:
+            target._drift_hint = incoming._drift_hint
+        if target._drift_hint and target._drift_hint not in target.message:
+            target.message = f"{target.message}\n{target._drift_hint}"
     return incoming_blocks
 
 
@@ -774,18 +995,31 @@ def _decrement_phase_evaluations(
     evals = phase_rep.extra.get("rule_evaluations")
     if not isinstance(evals, list):
         return
-    total_dropped = sum(dropped_by_rule.values())
+    owned_rule_ids = {
+        rec.get("rule_id")
+        for rec in evals
+        if isinstance(rec, dict)
+        and rec.get("rule_id")
+        and rec.get("rule_id") != "pydantic_model"
+    }
+    unowned_dropped = sum(
+        count for rid, count in dropped_by_rule.items() if rid not in owned_rule_ids
+    )
     for rec in evals:
         if not isinstance(rec, dict):
             continue
         rid = rec.get("rule_id")
-        if rid in dropped_by_rule:
-            rec["issue_count"] = max(
-                0, int(rec.get("issue_count", 0)) - dropped_by_rule[rid]
-            )
-        elif rid == "pydantic_model" and phase_rep.phase == "C":
-            rec["issue_count"] = max(
-                0, int(rec.get("issue_count", 0)) - total_dropped
+        if rid == "pydantic_model" and phase_rep.phase == "C":
+            if unowned_dropped:
+                rec["issue_count"] = max(
+                    0, int(rec.get("issue_count", 0)) - unowned_dropped
+                )
+        elif rid in dropped_by_rule:
+            rec["issue_count"] = sum(
+                1
+                for issue in phase_rep.issues
+                if issue.severity != SEVERITY_PASS
+                and (issue.rule_id or "").strip() == rid
             )
 
 
@@ -796,78 +1030,170 @@ def _hashable_token(value: Any) -> Any:
     return (type(value).__qualname__, repr(value))
 
 
+def _should_replace_target(targets: Sequence[Issue], incoming: Issue) -> bool:
+    """Return True when *incoming* should take primary ownership from a single *target*.
+
+    Same-rule merges always keep the earlier-phase finding and promote it in
+    place. Multi-finding container paths are never replaced by a single finding.
+    Across distinct rules, a strictly higher-severity finding owns the fault,
+    and the generic ``schema_completeness`` presence check yields on equal
+    severity to a specific domain rule.
+    """
+    if len(targets) != 1:
+        return False
+    target = targets[0]
+    target_rid = (target.rule_id or "").strip()
+    incoming_rid = (incoming.rule_id or "").strip()
+    if not incoming_rid or incoming_rid == target_rid:
+        return False
+    incoming_rank = _SEVERITY_RANK.get(incoming.severity, 0)
+    target_rank = _SEVERITY_RANK.get(target.severity, 0)
+    if incoming_rank > target_rank:
+        return True
+    return (
+        incoming_rank == target_rank
+        and target_rid == "schema_completeness"
+        and incoming_rid != "pydantic_model"
+    )
+
+
+def _group_outranks(
+    current_key: tuple[int, str],
+    current_issues: Sequence[Issue],
+    cand_key: tuple[int, str],
+    cand_issues: Sequence[Issue],
+) -> bool:
+    """Return True when *cand* should take primary ownership over *current*.
+
+    Preserves multi-finding container groups over single-finding groups
+    regardless of input order; for single-finding groups of distinct rules,
+    prefers strictly higher severity and lets specific domain rules (other
+    than ``pydantic_model``) take ownership from ``schema_completeness`` on
+    equal severity. Same-rule cross-phase merges always keep the earlier phase.
+    """
+    _, current_rid = current_key
+    _, cand_rid = cand_key
+    if cand_rid == current_rid:
+        return False
+    if (
+        len(current_issues) == 1
+        and len(cand_issues) > 1
+        and cand_rid != "pydantic_model"
+        and (
+            cand_key[0] == current_key[0]
+            or current_rid == "schema_completeness"
+            or max(_SEVERITY_RANK.get(i.severity, 0) for i in cand_issues)
+            > _SEVERITY_RANK.get(current_issues[0].severity, 0)
+        )
+    ):
+        return True
+    if len(current_issues) > 1 or len(cand_issues) > 1:
+        return False
+    return _should_replace_target(current_issues, cand_issues[0])
+
+
 def merge_phase_findings(
     phases: Sequence[PhaseReport],
 ) -> None:
-    """Merge duplicate findings across *phases* by ``(rule_id, path)``.
+    """Merge duplicate findings across rules and *phases* by ``(path, code)``.
 
-    A fault found by both a catalogue rule and the model check (or two routes)
-    is reported once, retaining the stricter severity and blocking verdict.
-    Within a single phase, distinct messages on a container path are preserved
-    while exact duplicates are dropped.
+    A fault found by two rules (in the same phase or across phases) or by the
+    same rule across phases is reported once, retaining the stricter severity,
+    blocking verdict, and provenance in ``also_reported_by``. Same-rule distinct
+    findings are grouped before ownership selection so multi-fault container
+    paths survive regardless of input order; across single-finding groups of
+    distinct rules, a strictly higher-severity rule (or a non-``pydantic_model``
+    domain rule tying with ``schema_completeness``) takes primary ownership and
+    records the superseded rule in ``also_reported_by``. Exact duplicates within
+    a phase merge severity and metadata before being dropped, and pathless
+    findings never collapse across rules or phases.
     """
-    seen_cross_phase: dict[tuple[str, str], tuple[int, list[Issue]]] = {}
+    dropped_ids_by_phase: dict[int, set[int]] = {}
+    dropped_by_phase_rule: dict[int, dict[str, int]] = {}
     promoted_rules: dict[int, set[str]] = {}
+    groups: dict[tuple[str, str], dict[tuple[int, str], list[Issue]]] = {}
+
+    def _mark_dropped(p_idx: int, issue: Issue, *, absorbed_error: bool) -> None:
+        dropped_ids_by_phase.setdefault(p_idx, set()).add(id(issue))
+        rid = (issue.rule_id or "").strip()
+        if rid:
+            counts = dropped_by_phase_rule.setdefault(p_idx, {})
+            counts[rid] = counts.get(rid, 0) + 1
+            if absorbed_error and issue.severity == SEVERITY_ERROR:
+                phases[p_idx]._absorbed_error_rules.add(rid)
 
     for phase_idx, phase_rep in enumerate(phases):
-        kept: list[Issue] = []
-        seen_in_phase: set[tuple[str, str, int | None, Any, str]] = set()
-        dropped_by_rule: dict[str, int] = {}
-
+        seen_in_phase: dict[tuple[str, str, int | None, Any, str, str], Issue] = {}
         for issue in phase_rep.issues:
             orig_rule_id = (issue.rule_id or "").strip()
-            key = finding_identity_key(issue)
-            rule_id = key[0]
-            if not rule_id:
-                kept.append(issue)
+            if not orig_rule_id:
                 continue
-
-            raw_path = key[1]
+            key = finding_identity_key(issue)
+            loc_token = (
+                (issue._source_path or "").strip() if key is None else key[0]
+            )
             exact_key = (
-                rule_id,
-                raw_path,
+                orig_rule_id,
+                issue.code,
                 issue.site_index,
                 _hashable_token(issue.site_gridid),
+                loc_token,
                 issue.message,
             )
-            if exact_key in seen_in_phase:
-                dropped_by_rule[orig_rule_id] = (
-                    dropped_by_rule.get(orig_rule_id, 0) + 1
-                )
+            existing_exact = seen_in_phase.get(exact_key)
+            if existing_exact is not None:
+                if _promote_duplicate_targets([existing_exact], issue):
+                    promoted_rules.setdefault(phase_idx, set()).add(orig_rule_id)
+                _mark_dropped(phase_idx, issue, absorbed_error=False)
+                continue
+            seen_in_phase[exact_key] = issue
+            if key is not None:
+                groups.setdefault(key, {}).setdefault(
+                    (phase_idx, orig_rule_id), []
+                ).append(issue)
+
+    for sub_groups_map in groups.values():
+        if len(sub_groups_map) <= 1:
+            continue
+        entries = list(sub_groups_map.items())
+        has_phase_a_vld = any(
+            rid == "vertical_layer_dimensions" and phases[p_idx].phase == "A"
+            for (p_idx, rid), _ in entries
+        )
+        if has_phase_a_vld:
+            mergeable: list[tuple[tuple[int, str], list[Issue]]] = []
+            for (p_idx, rid), grp_issues in entries:
+                if rid == "vertical_layer_dimensions" and phases[p_idx].phase == "B":
+                    merge_in = [i for i in grp_issues if i._layer_check == LAYER_LENGTH]
+                    if merge_in:
+                        mergeable.append(((p_idx, rid), merge_in))
+                else:
+                    mergeable.append(((p_idx, rid), grp_issues))
+            entries = mergeable
+            if len(entries) <= 1:
                 continue
 
-            existing = seen_cross_phase.get(key)
-            if (
-                existing is not None
-                and existing[0] != phase_idx
-                and not (
-                    rule_id == "vertical_layer_dimensions"
-                    and phases[existing[0]].phase == "A"
-                    and phase_rep.phase == "B"
-                    and issue._internal_code != "STRUCTURE.VERTICAL_LAYER_DIMENSIONS"
-                )
-            ):
-                if _promote_duplicate_targets(existing[1], issue):
-                    target_rules = promoted_rules.setdefault(existing[0], set())
-                    target_rules.add(rule_id)
-                    for target in existing[1]:
-                        if target.rule_id:
-                            target_rules.add(target.rule_id.strip())
-                dropped_by_rule[orig_rule_id] = (
-                    dropped_by_rule.get(orig_rule_id, 0) + 1
-                )
+        winner_key, winner_issues = entries[0]
+        for cand_key, cand_issues in entries[1:]:
+            if _group_outranks(winner_key, winner_issues, cand_key, cand_issues):
+                winner_key, winner_issues = cand_key, cand_issues
+
+        for loser_key, loser_issues in entries:
+            if loser_key == winner_key:
                 continue
+            for issue in loser_issues:
+                if _promote_duplicate_targets(winner_issues, issue):
+                    promoted_rules.setdefault(winner_key[0], set()).add(winner_key[1])
+                _mark_dropped(loser_key[0], issue, absorbed_error=True)
 
-            seen_in_phase.add(exact_key)
-            kept.append(issue)
-            if existing is None:
-                seen_cross_phase[key] = (phase_idx, [issue])
-            else:
-                existing[1].append(issue)
-
-        if dropped_by_rule:
-            phase_rep.issues = kept
-            _decrement_phase_evaluations(phase_rep, dropped_by_rule)
+    for phase_idx, dropped_ids in dropped_ids_by_phase.items():
+        phase_rep = phases[phase_idx]
+        phase_rep.issues = [
+            item for item in phase_rep.issues if id(item) not in dropped_ids
+        ]
+        counts = dropped_by_phase_rule.get(phase_idx)
+        if counts:
+            _decrement_phase_evaluations(phase_rep, counts)
 
     for first_phase_idx, rule_ids in promoted_rules.items():
         evals = phases[first_phase_idx].extra.get("rule_evaluations")
@@ -884,57 +1210,313 @@ def filter_duplicate_runtime_issues(
     phases: Sequence[PhaseReport],
     runtime_issues: Sequence[Issue],
 ) -> list[Issue]:
-    """Drop *runtime_issues* already reported in *phases* by ``(rule_id, path)``.
+    """Drop *runtime_issues* already reported in *phases* by ``(path, code)``.
 
-    Promotes severity and blocking verdict on the surviving finding(s) in
-    *phases*, including their ``rule_evaluations`` entries, while preserving
-    multiple distinct messages emitted together inside *runtime_issues*.
+    Delegates to :func:`merge_phase_findings` so ownership transfer, severity
+    and verdict promotion, provenance (``also_reported_by``), and pathless or
+    container-path guards match the main validation pass.
     """
-    existing_by_key: dict[tuple[str, str], tuple[int, list[Issue]]] = {}
+    if not runtime_issues:
+        return []
+    rt_phase = PhaseReport(phase="C", issues=list(runtime_issues))
+    merge_phase_findings([*phases, rt_phase])
+    return rt_phase.issues
+
+
+_TYPO_PATH_PART_RE = re.compile(r"^([^\[\].]+)((?:\[\d+\])*)$")
+_TYPO_INDEX_RE = re.compile(r"\[(\d+)\]")
+
+
+def _split_typo_path(
+    yaml_path: str | None,
+) -> tuple[tuple[str | int, ...], str, tuple[str | int, ...]] | None:
+    """Split a public YAML path into ``(parent_tokens, leaf, full_loc)``.
+
+    Returns ``None`` for empty paths, paths ending in a list index (which
+    address a sequence element rather than a mapping key), or paths containing
+    overlong bracketed digit sequences.
+    """
+    if not yaml_path or yaml_path.endswith("]"):
+        return None
+    tokens: list[str | int] = []
+    for part in yaml_path.split("."):
+        match = _TYPO_PATH_PART_RE.match(part)
+        if not match:
+            return None
+        tokens.append(match.group(1))
+        for idx_str in _TYPO_INDEX_RE.findall(match.group(2)):
+            if len(idx_str) > 9:
+                return None
+            tokens.append(int(idx_str))
+    if not tokens or not isinstance(tokens[-1], str):
+        return None
+    return (tuple(tokens[:-1]), tokens[-1], tuple(tokens))
+
+
+def _ascii_label(text: str) -> str:
+    """Escape non-ASCII or control characters so diagnostics stay printable ASCII."""
+    return "".join(
+        ch if 0x20 <= ord(ch) <= 0x7E else ch.encode("unicode_escape").decode("ascii")
+        for ch in text
+    )
+
+
+def _resolve_parent_mapping(
+    raw_data: Mapping[str, Any] | None,
+    parent_tokens: tuple[str | int, ...],
+) -> Mapping[str, Any] | None:
+    """Resolve *parent_tokens* inside *raw_data*, returning the mapping or ``None``."""
+    if not isinstance(raw_data, Mapping):
+        return None
+    cur: Any = raw_data
+    for tok in parent_tokens:
+        if isinstance(tok, int):
+            if (
+                isinstance(cur, Sequence)
+                and not isinstance(cur, (str, bytes))
+                and 0 <= tok < len(cur)
+            ):
+                cur = cur[tok]
+            else:
+                return None
+        elif isinstance(cur, Mapping) and tok in cur:
+            cur = cur[tok]
+        else:
+            return None
+    return cur if isinstance(cur, Mapping) else None
+
+
+def _osa_distance(a: str, b: str) -> int:
+    """Return the optimal string alignment distance between *a* and *b*."""
+    if a == b:
+        return 0
+    la, lb = len(a), len(b)
+    if la == 0:
+        return lb
+    if lb == 0:
+        return la
+    prev2 = [0] * (lb + 1)
+    prev1 = list(range(lb + 1))
+    curr = [0] * (lb + 1)
+    for i in range(1, la + 1):
+        curr[0] = i
+        ai = a[i - 1]
+        for j in range(1, lb + 1):
+            cost = 0 if ai == b[j - 1] else 1
+            val = min(
+                prev1[j] + 1,
+                curr[j - 1] + 1,
+                prev1[j - 1] + cost,
+            )
+            if i > 1 and j > 1 and ai == b[j - 2] and a[i - 2] == b[j - 1]:
+                val = min(val, prev2[j - 2] + 1)
+            curr[j] = val
+        prev2, prev1, curr = prev1, curr, prev2
+    return prev1[lb]
+
+
+def _typo_distance(unknown_leaf: str, missing_leaf: str) -> int | None:
+    """Return edit distance when *unknown_leaf* is a high-confidence typo of *missing_leaf*."""
+    a = unknown_leaf.casefold()
+    b = missing_leaf.casefold()
+    if a == b:
+        return 0
+    if min(len(a), len(b)) < 2 or abs(len(a) - len(b)) > 2:
+        return None
+    dl = _osa_distance(a, b)
+    if dl == 1:
+        return 1
+    if (
+        max(len(a), len(b)) >= 6
+        and dl == 2
+        and difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.80
+    ):
+        return 2
+    return None
+
+
+def merge_typo_findings(
+    phases: Sequence[PhaseReport],
+    *,
+    raw_data: Mapping[str, Any] | None = None,
+) -> None:
+    """Merge an unrecognised key with its uniquely matching missing sibling.
+
+    Runs after :func:`merge_phase_findings` and before
+    :func:`populate_blocked_rules`. Within each parent mapping, pairs a
+    surviving ``field.unknown`` finding with a strictly absent sibling in
+    ``ABSENT_FIELD_CODES`` only when:
+
+    - the unknown key is neither a known legacy rename nor a moved input path;
+    - when *raw_data* is supplied, the missing key is absent from the resolved
+      parent mapping (so an explicit ``null`` is never treated as a typo);
+    - the pair passes :func:`_typo_distance` and is strictly 1-to-1 mutually
+      unique among qualifying candidates in that parent mapping; and
+    - no already-present non-unknown sibling in the parent mapping is strictly
+      closer (smaller edit distance) to the unknown key.
+
+    The surviving finding remains anchored at the unknown key with
+    ``code="field.unknown"``, promotes severity and blocking verdict, omits any
+    schema-version drift hint, records a rename suggestion, merges provenance
+    into ``also_reported_by``, appends the missing path to ``_covered_switches``
+    so downstream ``blocked_rules`` attach to it, drops the absorbed missing
+    finding, and updates ``rule_evaluations`` counts.
+    """
+    unknown_by_parent: dict[
+        tuple[str | int, ...],
+        dict[str, tuple[tuple[str | int, ...], list[tuple[int, Issue]]]],
+    ] = {}
+    missing_by_parent: dict[
+        tuple[str | int, ...], dict[str, list[tuple[int, Issue]]]
+    ] = {}
+
     for phase_idx, phase_rep in enumerate(phases):
         for issue in phase_rep.issues:
-            key = finding_identity_key(issue)
-            if not key[0]:
+            if not issue.yaml_path:
                 continue
-            entry = existing_by_key.get(key)
-            if entry is None:
-                existing_by_key[key] = (phase_idx, [issue])
-            else:
-                entry[1].append(issue)
+            if issue.code == "field.unknown":
+                parsed = _split_typo_path(issue.yaml_path)
+                if parsed is None:
+                    continue
+                parent_tokens, leaf, full_loc = parsed
+                bucket = unknown_by_parent.setdefault(parent_tokens, {})
+                entry = bucket.get(leaf)
+                if entry is None:
+                    bucket[leaf] = (full_loc, [(phase_idx, issue)])
+                else:
+                    entry[1].append((phase_idx, issue))
+            elif issue.code in ABSENT_FIELD_CODES:
+                parsed = _split_typo_path(issue.yaml_path)
+                if parsed is None:
+                    continue
+                parent_tokens, leaf, _ = parsed
+                missing_by_parent.setdefault(parent_tokens, {}).setdefault(
+                    leaf, []
+                ).append((phase_idx, issue))
 
-    kept: list[Issue] = []
-    seen_runtime: set[tuple[str, str, int | None, Any, str]] = set()
+    shared_parents = unknown_by_parent.keys() & missing_by_parent.keys()
+    if not shared_parents:
+        return
+
+    from ...core.config import (  # ruff: ignore[import-outside-top-level]
+        _legacy_yaml_key_suggestion,
+        _moved_input_location,
+    )
+
+    dropped_ids_by_phase: dict[int, set[int]] = {}
+    dropped_by_phase_rule: dict[int, dict[str, int]] = {}
     promoted_rules: dict[int, set[str]] = {}
-    for issue in runtime_issues:
-        key = finding_identity_key(issue)
-        rule_id = key[0]
-        if not rule_id:
-            kept.append(issue)
-            continue
-        raw_path = key[1]
-        exact_key = (
-            rule_id,
-            raw_path,
-            issue.site_index,
-            _hashable_token(issue.site_gridid),
-            issue.message,
-        )
-        if exact_key in seen_runtime:
-            continue
-        existing = existing_by_key.get(key)
-        if existing is not None:
-            if _promote_duplicate_targets(existing[1], issue):
-                target_rules = promoted_rules.setdefault(existing[0], set())
-                target_rules.add(rule_id)
-                for target in existing[1]:
-                    if target.rule_id:
-                        target_rules.add(target.rule_id.strip())
-            continue
-        seen_runtime.add(exact_key)
-        kept.append(issue)
 
-    for first_phase_idx, rule_ids in promoted_rules.items():
-        evals = phases[first_phase_idx].extra.get("rule_evaluations")
+    has_raw_data = isinstance(raw_data, Mapping)
+    for parent_tokens in shared_parents:
+        raw_unknown = unknown_by_parent[parent_tokens]
+        raw_missing = missing_by_parent[parent_tokens]
+        all_unknown_leaves = set(raw_unknown)
+        parent_map = _resolve_parent_mapping(raw_data, parent_tokens)
+        if has_raw_data and parent_map is None:
+            continue
+
+        eligible_unknown = {
+            leaf: entries
+            for leaf, (full_loc, entries) in raw_unknown.items()
+            if (parent_map is None or leaf in parent_map)
+            and _legacy_yaml_key_suggestion(leaf) is None
+            and _moved_input_location(full_loc) is None
+        }
+        eligible_missing = {
+            leaf: entries
+            for leaf, entries in raw_missing.items()
+            if leaf not in all_unknown_leaves
+            and (parent_map is None or leaf not in parent_map)
+        }
+        if not eligible_unknown or not eligible_missing:
+            continue
+
+        u_to_m: dict[str, list[tuple[int, str]]] = {}
+        m_to_u: dict[str, list[str]] = {}
+        for u_leaf in eligible_unknown:
+            for m_leaf in eligible_missing:
+                dist = _typo_distance(u_leaf, m_leaf)
+                if dist is None:
+                    continue
+                u_to_m.setdefault(u_leaf, []).append((dist, m_leaf))
+                m_to_u.setdefault(m_leaf, []).append(u_leaf)
+
+        if not u_to_m:
+            continue
+
+        present_valid_folded: list[str] = []
+        if parent_map is not None:
+            present_valid_folded = [
+                k.casefold()
+                for k in parent_map
+                if isinstance(k, str)
+                and k not in all_unknown_leaves
+                and not k.startswith("_")
+            ]
+
+        for u_leaf, partners in u_to_m.items():
+            if len(partners) != 1:
+                continue
+            dist, m_leaf = partners[0]
+            if len(m_to_u.get(m_leaf, ())) != 1:
+                continue
+            if dist > 0 and present_valid_folded:
+                u_folded = u_leaf.casefold()
+                if any(
+                    abs(len(u_folded) - len(k_folded)) < dist
+                    and _osa_distance(u_folded, k_folded) < dist
+                    for k_folded in present_valid_folded
+                ):
+                    continue
+
+            u_entries = eligible_unknown[u_leaf]
+            m_entries = eligible_missing[m_leaf]
+            u_phase_idx, u_issue = u_entries[0]
+            orig_envelope = u_issue._envelope_error
+            u_issue._drift_hint = None
+
+            for m_phase_idx, m_issue in m_entries:
+                m_blocks = _promote_duplicate_targets([u_issue], m_issue)
+                if m_blocks:
+                    u_rid = (u_issue.rule_id or "").strip()
+                    if u_rid:
+                        promoted_rules.setdefault(u_phase_idx, set()).add(u_rid)
+                if m_issue.yaml_path:
+                    u_issue._covered_switches = tuple(
+                        dict.fromkeys((*u_issue._covered_switches, m_issue.yaml_path))
+                    )
+                dropped_ids_by_phase.setdefault(m_phase_idx, set()).add(id(m_issue))
+                m_rid = (m_issue.rule_id or "").strip()
+                if m_rid:
+                    counts = dropped_by_phase_rule.setdefault(m_phase_idx, {})
+                    counts[m_rid] = counts.get(m_rid, 0) + 1
+                    if m_issue.severity == SEVERITY_ERROR:
+                        phases[m_phase_idx]._absorbed_error_rules.add(m_rid)
+
+            if orig_envelope is not None:
+                u_issue._envelope_error = orig_envelope
+            u_issue._drift_hint = None
+            u_label = _ascii_label(u_leaf)
+            m_label = _ascii_label(m_leaf)
+            path_label = _ascii_label(u_issue.yaml_path or "")
+            u_issue.message = (
+                f"Unknown parameter '{u_label}' at {path_label}; "
+                f"did you mean '{m_label}'? Rename '{u_label}' to '{m_label}'."
+            )
+            u_issue.suggested_value = f"Rename '{u_label}' to '{m_label}'"
+
+    for phase_idx, dropped_ids in dropped_ids_by_phase.items():
+        phase_rep = phases[phase_idx]
+        phase_rep.issues = [
+            item for item in phase_rep.issues if id(item) not in dropped_ids
+        ]
+        counts = dropped_by_phase_rule.get(phase_idx)
+        if counts:
+            _decrement_phase_evaluations(phase_rep, counts)
+
+    for u_phase_idx, rule_ids in promoted_rules.items():
+        evals = phases[u_phase_idx].extra.get("rule_evaluations")
         if not isinstance(evals, list):
             continue
         for rec in evals:
@@ -942,4 +1524,3 @@ def filter_duplicate_runtime_issues(
                 rec["blocks"] = True
                 if rec.get("verdict") not in _BLOCKING_VERDICTS:
                     rec["verdict"] = "needs_input"
-    return kept

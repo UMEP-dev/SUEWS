@@ -291,10 +291,30 @@ class SUEWSSimulation:
                 # explicitly-set fields plus this update), so from_dict's
                 # default raw snapshot of it is the correct record for
                 # raw-gated completeness checks.
-                merged = self._merge_config_updates(self._config, config)
+                patched_paths: set[str] = set()
+                seeded_containers: set[str] = set()
+                derived_alb_refs: dict[str, bool] = {}
+                merged = self._merge_config_updates(
+                    self._config,
+                    config,
+                    patched_paths_out=patched_paths,
+                    seeded_containers_out=seeded_containers,
+                    derived_alb_refs_out=derived_alb_refs,
+                )
                 candidate = SUEWSConfig.from_dict(
                     merged,
                     yaml_path=str(self._config_path) if self._config_path else None,
+                )
+                from .data_model.core.provenance import (  # ruff: ignore[import-outside-top-level]
+                    restore_unset_containers_after_merge,
+                )
+
+                restore_unset_containers_after_merge(
+                    self._config,
+                    candidate,
+                    patched_paths,
+                    seeded_containers=seeded_containers,
+                    derived_alb_refs=derived_alb_refs,
                 )
                 candidate_state = candidate.to_df_state()
                 self._config = candidate
@@ -316,7 +336,14 @@ class SUEWSSimulation:
         return self
 
     @staticmethod
-    def _merge_config_updates(config: SUEWSConfig, updates: dict) -> dict:
+    def _merge_config_updates(
+        config: SUEWSConfig,
+        updates: dict,
+        *,
+        patched_paths_out: set[str] | None = None,
+        seeded_containers_out: set[str] | None = None,
+        derived_alb_refs_out: dict[str, bool] | None = None,
+    ) -> dict:
         """Merge a partial update dict onto a validated config's dump.
 
         Returns a plain dict ready for re-validation through
@@ -335,22 +362,74 @@ class SUEWSSimulation:
           ``{index: patch}``, ``{site_name: patch}``, or a single-site
           shorthand patch
         """
-        # Dump only what the user explicitly set (exclude_unset): merging
-        # onto a full dump would materialise pydantic defaults as if the
-        # user had declared them, so conditional validators gated on
-        # model_fields_set or on the raw-input snapshot (e.g. RSL/faibldg,
-        # site completeness) would fire false errors on sparse configs.
+        # Dump with provenance_include so both explicitly-set fields and
+        # in-place mutations inside default-built nested models or facet lists
+        # survive unrelated dict patches, without materialising untouched
+        # Pydantic defaults as user-authored input (gh#2930).
         # round_trip omits computed outputs: they must be re-derived after
         # a patch, rather than carried back as stale user input.
         # Internal bookkeeping keys are re-stamped by from_dict; carrying
         # them through the merge would nest snapshots inside snapshots.
+        from .data_model.core import exit_gate  # ruff: ignore[import-outside-top-level]
+        from .data_model.core.provenance import (  # ruff: ignore[import-outside-top-level]
+            _same_physical_value,
+        )
+
+        include = exit_gate.provenance_include(config) or {}
         base = {
             k: v
             for k, v in config.model_dump(
-                exclude_unset=True, round_trip=True, mode="json"
+                include=include,
+                round_trip=True,
+                mode="json",
+                warnings=False,
             ).items()
             if not k.startswith("_")
         }
+        # Strip/restore unchanged auto-derived vegetation alb_id so partial
+        # updates (e.g. updating lai_id) do not freeze a derived value as an
+        # explicit input or erase its original omitted/null distinction.
+        base_sites = base.get("sites")
+        if isinstance(base_sites, list) and hasattr(config, "sites"):
+            for idx, site in enumerate(config.sites or ()):
+                if idx >= len(base_sites) or not isinstance(base_sites[idx], dict):
+                    continue
+                init_states = getattr(site, "initial_states", None)
+                base_init = base_sites[idx].get("initial_states")
+                if init_states is None or not isinstance(base_init, dict):
+                    continue
+                for surf_name in ("evetr", "dectr", "grass"):
+                    surf_state = getattr(init_states, surf_name, None)
+                    base_surf = base_init.get(surf_name)
+                    if surf_state is None or not isinstance(base_surf, dict):
+                        continue
+                    derived = getattr(surf_state, "_derived_alb_id", None)
+                    if (
+                        isinstance(derived, tuple)
+                        and len(derived) == 2
+                        and _same_physical_value(surf_state.alb_id, derived[0])
+                    ):
+                        _, was_null = derived
+                        existing_entry = base_surf.get("alb_id")
+                        existing_ref = (
+                            existing_entry.get("ref")
+                            if isinstance(existing_entry, dict)
+                            and "ref" in existing_entry
+                            else None
+                        )
+                        if existing_ref is not None:
+                            base_surf["alb_id"] = {
+                                "value": None,
+                                "ref": existing_ref,
+                            }
+                            if derived_alb_refs_out is not None:
+                                derived_alb_refs_out[
+                                    f"sites[{idx}].initial_states.{surf_name}.alb_id"
+                                ] = was_null
+                        elif was_null:
+                            base_surf["alb_id"] = None
+                        else:
+                            base_surf.pop("alb_id", None)
 
         def normalise_legacy_input(model_cls, upd):
             """Run the model's mode='before' validators on an update dict.
@@ -398,9 +477,14 @@ class SUEWSSimulation:
                     ):
                         # Alternate readable input form; replace wholesale
                         base_dict[key] = copy.deepcopy(value)
+                        if patched_paths_out is not None:
+                            patched_paths_out.add(key_path)
                         continue
                     # Scalars become {"value": ...} so the field keeps its
                     # RefValue shape (and any ref metadata) across updates
+                    is_metadata_only = isinstance(value, dict) and "value" not in value
+                    if patched_paths_out is not None and not is_metadata_only:
+                        patched_paths_out.add(key_path)
                     patch = (
                         copy.deepcopy(value)
                         if isinstance(value, dict)
@@ -411,17 +495,58 @@ class SUEWSSimulation:
                         base_val.update(patch)
                     else:
                         if "value" not in patch:
-                            # Metadata-only patch with no dumped base entry
-                            # (field at its default): seed the current value
-                            # so re-validation does not see a value-less dict
-                            seed = attr.model_dump(exclude_none=True, mode="json")
+                            derived_alb = (
+                                getattr(node_obj, "_derived_alb_id", None)
+                                if key == "alb_id"
+                                else None
+                            )
+                            if (
+                                isinstance(derived_alb, tuple)
+                                and len(derived_alb) == 2
+                                and _same_physical_value(attr, derived_alb[0])
+                            ):
+                                # Keep value as None so set_default_vegetation_albedo
+                                # re-derives cleanly instead of freezing the stale value.
+                                seed = {"value": None}
+                                if derived_alb_refs_out is not None:
+                                    derived_alb_refs_out[key_path] = derived_alb[1]
+                            else:
+                                # Metadata-only patch with no dumped base entry
+                                # (field at its default): seed the current value
+                                # so re-validation does not see a value-less dict
+                                dumped = attr.model_dump(exclude_none=True, mode="json")
+                                seed = (
+                                    dumped
+                                    if isinstance(dumped, dict)
+                                    else {"value": dumped}
+                                )
                             seed.update(patch)
                             patch = seed
                         base_dict[key] = patch
                 elif isinstance(value, dict) and isinstance(attr, BaseModel):
                     base_val = base_dict.get(key)
                     if not isinstance(base_val, dict):
-                        base_dict[key] = base_val = {}
+                        # Seed omitted WaterDistribution with its effective
+                        # factory fractions so patching one destination (e.g. a
+                        # metadata-only ref edit) does not drop siblings or fail
+                        # completeness validation; restore_unset_containers_after_merge
+                        # clears the untouched sibling markers afterwards.
+                        if type(attr).__name__ == "WaterDistribution":
+                            dumped_wd = attr.model_dump(
+                                exclude_none=True, mode="json", warnings=False
+                            )
+                            base_val = (
+                                dumped_wd if isinstance(dumped_wd, dict) else {}
+                            )
+                            if (
+                                seeded_containers_out is not None
+                                and isinstance(node_obj, BaseModel)
+                                and key not in node_obj.__pydantic_fields_set__
+                            ):
+                                seeded_containers_out.add(key_path)
+                        else:
+                            base_val = {}
+                        base_dict[key] = base_val
                     merge_node(attr, base_val, value, key_path)
                 elif (
                     isinstance(value, dict)
@@ -431,16 +556,37 @@ class SUEWSSimulation:
                     and not isinstance(attr, (dict, list))
                 ):
                     # Metadata-only RefValue-shaped patch on a bare-valued
-                    # field: seed the current value before re-validation
-                    current = attr.value if isinstance(attr, Enum) else attr
-                    base_dict[key] = {
-                        "value": copy.deepcopy(current),
-                        **copy.deepcopy(value),
-                    }
+                    # field: seed the current value before re-validation,
+                    # unless this is an unmodified auto-derived alb_id (keep
+                    # value=None so re-derivation runs without freezing it).
+                    derived_alb = (
+                        getattr(node_obj, "_derived_alb_id", None)
+                        if key == "alb_id"
+                        else None
+                    )
+                    if (
+                        isinstance(derived_alb, tuple)
+                        and len(derived_alb) == 2
+                        and _same_physical_value(attr, derived_alb[0])
+                    ):
+                        base_dict[key] = {
+                            "value": None,
+                            **copy.deepcopy(value),
+                        }
+                        if derived_alb_refs_out is not None:
+                            derived_alb_refs_out[key_path] = derived_alb[1]
+                    else:
+                        current = attr.value if isinstance(attr, Enum) else attr
+                        base_dict[key] = {
+                            "value": copy.deepcopy(current),
+                            **copy.deepcopy(value),
+                        }
                 else:
                     # Scalars, enums, lists, and dict input for non-model
                     # nodes replace wholesale; validation coerces the result
                     base_dict[key] = copy.deepcopy(value)
+                    if patched_paths_out is not None:
+                        patched_paths_out.add(key_path)
 
         def apply_site_patch(index, patch):
             if not isinstance(patch, dict):
@@ -463,6 +609,8 @@ class SUEWSSimulation:
         def merge_sites(base_dict, sites_value):
             if isinstance(sites_value, list):
                 # Plain list replaces the sites list wholesale
+                if patched_paths_out is not None:
+                    patched_paths_out.add("sites")
                 base_dict["sites"] = copy.deepcopy(sites_value)
                 return
             if not isinstance(sites_value, dict) or not sites_value:
@@ -1801,6 +1949,7 @@ class SUEWSSimulation:
                     # A deep copy, so the empty frame does not keep the
                     # chunk's buffer alive.
                     df_empty = df_chunk.iloc[:0].copy()
+                    df_empty.attrs["supy_output_interval_s"] = int(settings["freq_s"])
                 # Drop this chunk's frame before the next one is allocated.
                 del df_chunk
                 logger_supy.info(
@@ -1930,8 +2079,15 @@ class SUEWSSimulation:
                 for site in getattr(self._config, "sites", [])
             ]
             try:
+                from .data_model.core.resolution import (  # ruff: ignore[import-outside-top-level]
+                    resolve_config_parameters,
+                )
+
+                resolved_cfg, _ = resolve_config_parameters(
+                    self._config, copy_on_noop=False
+                )
                 config_block["effective_sha256"] = json_sha256(
-                    self._config.model_dump(mode="json")
+                    resolved_cfg.model_dump(mode="json")
                 )
             except Exception:  # pragma: no cover - never let hashing fail a run
                 config_block["effective_sha256"] = None
@@ -2746,7 +2902,7 @@ class SUEWSSimulation:
 
         See Also
         --------
-        :ref:`df_state_var` : Complete state data structure and variable descriptions
+        :ref:`df_state_init` : Initial state DataFrame structure and references
         checkpoint : Typed checkpoint after simulation
         from_checkpoint : Create simulation from checkpoint
 
@@ -2772,7 +2928,7 @@ class SUEWSSimulation:
 
         See Also
         --------
-        :ref:`df_state_var` : Complete state data structure and variable descriptions
+        :ref:`df_state_final` : Legacy final state DataFrame structure and references
         state_init : Initial state before simulation
         reset : Clear results and reset to initial state
         checkpoint : Typed restart artifact

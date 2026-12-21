@@ -513,6 +513,7 @@ def resolve_scalar_name(field_name: str, name: str) -> int:
     raise InvalidFieldValue(
         _physics_field_path(field_name),
         f"'{field_name}' got unknown scheme name {name!r}; valid names: {valid}.{hint}",
+        code="scheme.unknown_name",
     )
 
 

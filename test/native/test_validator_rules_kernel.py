@@ -542,11 +542,12 @@ def test_rules_kernel_hardening_nan_gridid_shading_and_typed_view() -> None:
         present_fields={"reduction_factor_shading"},
         require_explicit_presence=True,
     )
-    assert any(v.code == "STEBBS.REDUCTION_FACTOR_SHADING.MISSING" for v in null_sh)
+    assert any(v.code == "field.needed_by_scheme" for v in null_sh)
     bad_mode = check_stebbs_internal_shading([], {})
-    assert any(v.code == "STEBBS.INTERNAL_SHADING.INVALID_MODE" for v in bad_mode)
+    assert any(v.code == "value.not_allowed" for v in bad_mode)
+    # An integer too large for a float is named as the model route names it.
     huge_sh = check_stebbs_internal_shading(1, {"reduction_factor_shading": 10**400})
-    assert any(v.code == "STEBBS.REDUCTION_FACTOR_SHADING.OUT_OF_RANGE" for v in huge_sh)
+    assert any(v.code == "value.not_finite" for v in huge_sh)
 
     # TypedView handles RefValue gridiv without MappingProxyType pickle errors, exact SPARTACUS, overflow.
     assert as_float(10**400) is None
@@ -619,7 +620,13 @@ def test_rules_kernel_hardening_nan_gridid_shading_and_typed_view() -> None:
     assert any("spans 1 days" in f.message for f in leap_adv)
 
     # ValidationResult preserves explicit severity and rejects invalid mutations.
-    res = ValidationResult(status="PASS", severity="ERROR", category="TEST", parameter="x")
+    res = ValidationResult(
+        status="PASS",
+        severity="ERROR",
+        category="TEST",
+        parameter="x",
+        code="validator.check_passed",
+    )
     assert res.severity == "ERROR"
     with pytest.raises(ValueError, match="Invalid validation severity"):
         res.severity = "NOT_A_SEVERITY"
@@ -1215,56 +1222,56 @@ def test_phase_b_cli_reports_malformed_sites_instead_of_silently_skipping(
             {"paved": 0.6, "bldgs": 0.4 + 2e-6},
             "auto_fix",
             "WARNING",
-            "LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT",
+            "land_cover.fraction_drift",
         ),
         (
             {"paved": 0.5 + LAND_COVER_SUM_AUTO_FIX_TOL, "bldgs": 0.5},
             "auto_fix",
             "WARNING",
-            "LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT",
+            "land_cover.fraction_drift",
         ),
         (
             {"paved": 0.6, "bldgs": 0.4 + 2e-4},
             "error",
             "ERROR",
-            "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR",
+            "land_cover.fraction_sum",
         ),
         (
             {"paved": 0.6, "bldgs": 0.4 - 2e-4},
             "error",
             "ERROR",
-            "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR",
+            "land_cover.fraction_sum",
         ),
         (
             {"paved": 0.0, "bldgs": 0.0},
             "error",
             "ERROR",
-            "LAND_COVER.SURFACE_FRACTIONS.ALL_ZERO",
+            "land_cover.all_fractions_zero",
         ),
-        ({}, "error", "ERROR", "LAND_COVER.SURFACE_FRACTIONS.ALL_ZERO"),
+        ({}, "error", "ERROR", "land_cover.all_fractions_zero"),
         (
             {"paved": -0.2, "bldgs": 1.2},
             "error",
             "ERROR",
-            "LAND_COVER.SFR.OUT_OF_RANGE",
+            "value.out_of_range",
         ),
         (
             {"paved": 1.1, "bldgs": 0.0},
             "error",
             "ERROR",
-            "LAND_COVER.SFR.OUT_OF_RANGE",
+            "value.out_of_range",
         ),
         (
             {"paved": float("nan"), "bldgs": 1.0},
             "error",
             "ERROR",
-            "LAND_COVER.SFR.NON_FINITE",
+            "value.not_finite",
         ),
         (
             {"paved": True, "bldgs": 0.0},
             "error",
             "ERROR",
-            "LAND_COVER.SFR.NON_FINITE",
+            "value.wrong_type",
         ),
     ],
 )
@@ -1352,7 +1359,7 @@ def test_land_cover_sum_parity_phase_b_patches_and_phase_c(tmp_path: Path) -> No
     apply_info = [
         r
         for r in rule(_land_cover_ctx(0.6, 0.4 + 5e-5, "apply"))
-        if r.code == "LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT"
+        if r.code == "land_cover.fraction_drift"
     ]
     assert len(apply_info) == 1
     assert apply_info[0].status == "INFO"
@@ -1361,7 +1368,7 @@ def test_land_cover_sum_parity_phase_b_patches_and_phase_c(tmp_path: Path) -> No
         notices = [
             r
             for r in rule(_land_cover_ctx(0.6, 0.4 + 5e-5, mode))
-            if r.code == "LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT"
+            if r.code == "land_cover.fraction_drift"
         ]
         assert len(notices) == 1
         assert notices[0].status == "WARNING"
@@ -1370,7 +1377,7 @@ def test_land_cover_sum_parity_phase_b_patches_and_phase_c(tmp_path: Path) -> No
         errs = [
             r
             for r in rule(_land_cover_ctx(0.6, 0.4 + 2e-4, mode))
-            if r.code == "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"
+            if r.code == "land_cover.fraction_sum"
         ]
         assert len(errs) == 1
         assert errs[0].status == "ERROR"
@@ -1405,7 +1412,7 @@ def test_land_cover_sum_parity_phase_b_patches_and_phase_c(tmp_path: Path) -> No
         lc_issues = [
             i
             for i in report.issues
-            if i.code in {"land_cover", "land_cover_sum_kernel"}
+            if i.rule_id in {"land_cover", "land_cover_sum_kernel"}
             and "Surface fractions sum to" in i.message
         ]
         if expected_severity is None:
@@ -1462,7 +1469,7 @@ def test_numeric_string_sfr_parity_between_rule_planner_and_public_apply(
     rule_hits = [
         r
         for r in rule(str_ctx)
-        if r.code == "LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT"
+        if r.code == "land_cover.fraction_drift"
     ]
     assert len(rule_hits) == 1
     assert rule_hits[0].status == "INFO"
@@ -1615,7 +1622,7 @@ def test_boolean_sfr_rejected_across_model_assignment_phase_b_phase_c_and_dry_ru
     np_sum = check_land_cover_fraction_sum({"paved": 1.0, "water": np.bool_(False)})
     assert np_sum.band == "error"
     assert np_sum.violation is not None
-    assert np_sum.violation.code == "LAND_COVER.SFR.NON_FINITE"
+    assert np_sum.violation.code == "value.wrong_type"
 
     np_ctx = _land_cover_ctx(1.0, np.bool_(False), "apply")
     assert plan_land_cover_fraction_patches(np_ctx.yaml_data).patches == []

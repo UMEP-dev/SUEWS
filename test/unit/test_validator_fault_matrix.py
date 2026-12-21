@@ -78,11 +78,12 @@ def _spelling_clash(cfg: dict[str, Any]) -> None:
 
 
 class Entry(NamedTuple):
-    """One reported error: its code, message, and the field it names, if any."""
+    """One reported error: its code, message, the field it names, and its rule."""
 
     code: str
     message: str
     location: str
+    rule_id: str = ""
 
 
 # Each fault: how to inject it, and how to recognise its own diagnostic in a
@@ -93,7 +94,7 @@ FAULTS: dict[str, tuple[Callable[[dict[str, Any]], None], Callable[[Entry], bool
     "missing_forcing": (
         _missing_forcing,
         lambda e: (
-            "FORCING" in e.code.upper()
+            "FORCING" in e.rule_id.upper()
             and "Forcing file not found" in e.message
             and "no_such_forcing.txt" in e.message
         ),
@@ -165,8 +166,10 @@ _INTERNAL_FAILURE_PREFIXES = (
     "Error reading YAML file:",
 )
 _INTERNAL_FAILURE_CODES = (
-    "VALIDATOR.RULE_FAILED",
-    "validation_incomplete",
+    "validator.rule_failed",
+    "validator.internal_error",
+    "document.not_found",
+    "document.unreadable",
     "pipeline_execution_failed",
     "yaml_processor_unavailable",
     "yaml_read_failed",
@@ -207,7 +210,7 @@ def _run(route: str, path, *, stop: bool) -> Outcome:
         return Outcome(
             report.is_config_runnable,
             [
-                Entry(issue.code, issue.message, issue.yaml_path or "")
+                Entry(issue.code, issue.message, issue.yaml_path or "", issue.rule_id or "")
                 for issue in report.errors
             ],
         )
@@ -233,7 +236,14 @@ def _run(route: str, path, *, stop: bool) -> Outcome:
                 or error.get("path")
                 or ""
             )
-            entries.append(Entry(code, str(error.get("message") or ""), location))
+            entries.append(
+                Entry(
+                    code,
+                    str(error.get("message") or ""),
+                    location,
+                    str(error.get("rule_id") or ""),
+                )
+            )
         else:
             entries.append(Entry("", str(error), ""))
     return Outcome(result.exit_code == 0, entries)
@@ -334,8 +344,8 @@ def test_each_pair_of_faults(tmp_path, route: str, pair) -> None:
 @pytest.mark.parametrize(
     "code,prefix",
     [
-        ("VALIDATOR.RULE_FAILED.TEST", ""),
-        ("validation_incomplete", ""),
+        ("validator.rule_failed", ""),
+        ("validator.internal_error", ""),
         ("pipeline_execution_failed", ""),
         ("yaml_processor_unavailable", ""),
         ("yaml_read_failed", ""),

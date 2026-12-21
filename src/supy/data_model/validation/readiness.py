@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import Enum
 import hashlib
@@ -34,6 +34,8 @@ from pydantic import BaseModel
 
 from .catalogue.rules_core import (
     ConfigVerdict,
+    EvaluationReason,
+    EvaluationStatus,
     RuleEvaluationRecord,
     compute_rule_verdict,
 )
@@ -43,6 +45,7 @@ from .pipeline.report_schema import (
     PhaseReport,
     ValidationReport,
 )
+from .problem_codes import FIELD_MISSING, PARSE_FAILURE_CODES
 
 if TYPE_CHECKING:
     from ...suews_sim import SUEWSSimulation
@@ -147,24 +150,9 @@ def summarise_readiness(report: ValidationReport) -> ReadinessSummary:
 
 def _extract_site_gridids(raw_data: Any) -> list[int]:
     """Return site ``gridiv`` integers from a raw YAML mapping when present."""
-    if not isinstance(raw_data, Mapping):
-        return []
-    sites = raw_data.get("sites")
-    if not isinstance(sites, Sequence) or isinstance(sites, (str, bytes)):
-        return []
-    gridids: list[int] = []
-    for site in sites:
-        if not isinstance(site, Mapping):
-            continue
-        raw_grid = site.get("gridiv")
-        if isinstance(raw_grid, Mapping) and "value" in raw_grid:
-            raw_grid = raw_grid.get("value")
-        try:
-            # Matches Site.gridiv default (= 1) when omitted.
-            gridids.append(int(raw_grid) if raw_grid is not None else 1)
-        except (TypeError, ValueError):
-            continue
-    return gridids
+    from .rules.site_kernels import extract_site_gridids  # ruff: ignore[import-outside-top-level]
+
+    return extract_site_gridids(raw_data)
 
 
 def _make_restart_issue(
@@ -345,6 +333,7 @@ def _check_checkpoint_compatibility(
     source_path: Path | None = None,
     config_obj: Any | None = None,
     _entry_prepared: bool = False,
+    duplicate_gridiv_reported: bool = False,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Validate an explicit checkpoint file or ``SUEWSCheckpoint`` against *raw_data*.
 
@@ -374,7 +363,7 @@ def _check_checkpoint_compatibility(
         ckpt.validate_for_continuation()
     except Exception as exc:
         return _restart_error_result(
-            "C.RUNTIME.RESTART_INVALID",
+            "runtime.restart_invalid",
             f"Checkpoint cannot be used for restart: {exc}",
         )
 
@@ -384,28 +373,32 @@ def _check_checkpoint_compatibility(
         if config_obj is not None
         else _resolve_config_model_from_raw(cfg_data, _entry_prepared=_entry_prepared)
     )
+    duplicate_gridids_failed = False
     try:
         _validate_unique_site_gridids(resolved_config, cfg_data)
     except Exception as exc:
-        return _restart_error_result(
-            "C.RUNTIME.RESTART_INVALID", str(exc), yaml_path="sites"
-        )
+        if not duplicate_gridiv_reported:
+            return _restart_error_result(
+                "runtime.restart_invalid", str(exc), yaml_path="sites"
+            )
+        duplicate_gridids_failed = True
 
-    expected_grids = (
-        [
-            int(getattr(site.gridiv, "value", site.gridiv))
-            for site in resolved_config.sites
-        ]
-        if resolved_config is not None
-        else _extract_site_gridids(cfg_data)
-    )
-    ckpt_grids = sorted(ckpt.grid_states.keys())
-    if expected_grids and sorted(expected_grids) != ckpt_grids:
-        return _restart_error_result(
-            "C.RUNTIME.RESTART_GRID_MISMATCH",
-            f"Checkpoint grids {ckpt_grids} do not match configuration "
-            f"site grids {sorted(expected_grids)}.",
+    if not duplicate_gridids_failed:
+        expected_grids = (
+            [
+                int(getattr(site.gridiv, "value", site.gridiv))
+                for site in resolved_config.sites
+            ]
+            if resolved_config is not None
+            else _extract_site_gridids(cfg_data)
         )
+        ckpt_grids = sorted(ckpt.grid_states.keys())
+        if expected_grids and sorted(expected_grids) != ckpt_grids:
+            return _restart_error_result(
+                "runtime.restart_grid_mismatch",
+                f"Checkpoint grids {ckpt_grids} do not match configuration "
+                f"site grids {sorted(expected_grids)}.",
+            )
 
     expected_tstep = tstep
     if expected_tstep is None and isinstance(cfg_data, Mapping):
@@ -424,9 +417,15 @@ def _check_checkpoint_compatibility(
             and expected_tstep is not None
         ):
             validate_checkpoint_continuity(ckpt, forcing_index[0], expected_tstep)
-        _run_native_checkpoint_preflight(resolved_config, ckpt)
+        if not duplicate_gridids_failed:
+            _run_native_checkpoint_preflight(resolved_config, ckpt)
     except Exception as exc:
-        return _restart_error_result("C.RUNTIME.RESTART_INVALID", str(exc))
+        return _restart_error_result("runtime.restart_invalid", str(exc))
+
+    if duplicate_gridids_failed:
+        return [], RuleEvaluationRecord(
+            rule_id="restart_readiness", status="blocked", reason="upstream_failed"
+        )
 
     return (
         [],
@@ -534,7 +533,7 @@ def _forcing_failure(
     issue = Issue(
         phase="A",
         severity=SEVERITY_ERROR,
-        code="A.FORCING.TIMESTEP" if cadence else "A.FORCING.RUN_PERIOD",
+        code="forcing.timestep_mismatch" if cadence else "forcing.run_period",
         message=str(exc),
         yaml_path="model.control.tstep" if cadence else period_path,
         category="FORCING",
@@ -612,7 +611,7 @@ def _probe_backend_readiness(
             issue = Issue(
                 phase="C",
                 severity=SEVERITY_ERROR,
-                code="C.RUNTIME.BACKEND_UNAVAILABLE",
+                code="runtime.backend_unavailable",
                 message=f"Simulation backend is unavailable: {exc}",
                 yaml_path="model.physics",
                 category="RUNTIME",
@@ -634,7 +633,8 @@ def _probe_backend_readiness(
             [],
             RuleEvaluationRecord(
                 rule_id="backend_readiness",
-                status="skipped",
+                status="blocked",
+                reason="backend_unavailable",
                 verdict=None,
                 blocks=False,
                 issue_count=0,
@@ -669,11 +669,127 @@ def _phase_a_forcing_completed_clean(phases: Sequence[PhaseReport]) -> bool:
     return False
 
 
+def _phase_a_forcing_deferred(phases: Sequence[PhaseReport]) -> bool:
+    """Return True when Phase A recorded ``forcing_data`` as deferred."""
+    for phase_rep in phases:
+        if phase_rep.phase != "A":
+            continue
+        for rec in phase_rep.rule_evaluations:
+            if (
+                rec.get("rule_id") == "forcing_data"
+                and rec.get("status") == "blocked"
+                and rec.get("reason") == "deferred_input"
+            ):
+                return True
+    return False
+
+
+_LOAD_PARSE_FAILURE_CODES: frozenset[str] = PARSE_FAILURE_CODES | frozenset({
+    "document.unreadable",
+    "document.invalid",
+})
+
+
+def _phase_a_forcing_parse_failed(phases: Sequence[PhaseReport]) -> bool:
+    """Return True when Phase A recorded ``forcing_data`` as blocked by parse failure."""
+    for phase_rep in phases:
+        if phase_rep.phase != "A":
+            continue
+        for rec in phase_rep.rule_evaluations:
+            if (
+                rec.get("rule_id") == "forcing_data"
+                and rec.get("status") == "blocked"
+                and rec.get("reason") == "parse_failed"
+            ):
+                return True
+    return False
+
+
+def _has_parse_failure_issue(phases: Sequence[PhaseReport]) -> bool:
+    """Return True when *phases* records a read, parse, or graph-refusal error."""
+    return any(
+        issue.code in _LOAD_PARSE_FAILURE_CODES
+        for phase_rep in phases
+        for issue in phase_rep.issues
+    )
+
+
+def missing_run_ready_records(
+    phases: Sequence[PhaseReport],
+    *,
+    forcing: str,
+    checkpoint_requested: bool = False,
+) -> list[dict[str, Any]]:
+    """Return serialised records for any ``RUN_READY_RULE_IDS`` absent from *phases*.
+
+    Used on load/parse-failure, early policy-stop, and error-gated paths where
+    :func:`evaluate_runtime_readiness_for_config` does not run (or when a
+    preceding phase aborted before emitting ``forcing_data``).
+    """
+    present = {
+        rec.get("rule_id")
+        for phase_rep in phases
+        for rec in phase_rep.rule_evaluations
+        if isinstance(rec, Mapping)
+    }
+    missing = [rid for rid in RUN_READY_RULE_IDS if rid not in present]
+    if not missing:
+        return []
+    if _phase_a_forcing_parse_failed(phases) or _has_parse_failure_issue(phases):
+        status: EvaluationStatus = "blocked"
+        reason: EvaluationReason = "parse_failed"
+    elif forcing != "on":
+        status = "not_applicable"
+        reason = "disabled"
+    elif _phase_a_forcing_deferred(phases):
+        status = "blocked"
+        reason = "deferred_input"
+    else:
+        status = "blocked"
+        reason = "upstream_failed"
+    records: list[dict[str, Any]] = []
+    for rid in missing:
+        rec_status = status
+        rec_reason = reason
+        if (
+            checkpoint_requested
+            and rid == "restart_readiness"
+            and status == "not_applicable"
+            and reason == "disabled"
+        ):
+            rec_status = "blocked"
+            rec_reason = "upstream_failed"
+        records.append(
+            RuleEvaluationRecord(
+                rule_id=rid, status=rec_status, reason=rec_reason
+            ).to_dict()
+        )
+    return records
+
+
+def _plain_error_code(exc: BaseException) -> str:
+    """Name the problem of an engine-contract refusal that carries no finding.
+
+    A null on a field that takes none names its field and is named by the
+    field's read condition (gh#2870); a refusal that names its problem
+    (``WrongTypeError``) keeps it; any other refusal is ``value.invalid``.
+    """
+    from ..core.field_errors import NullValueError, WrongTypeError  # ruff: ignore[import-outside-top-level]
+    from .read_conditions import absent_field_code  # ruff: ignore[import-outside-top-level]
+
+    if isinstance(exc, NullValueError):
+        return absent_field_code(exc.path, unresolved=FIELD_MISSING)
+    if isinstance(exc, WrongTypeError):
+        return exc.code
+    return "value.invalid"
+
+
 def _check_config_engine_contract(
     config_obj: Any | None,
     config_err: str | None,
     *,
     rule_id_on_missing: str = "pydantic_model",
+    just_built: bool = True,
 ) -> list[Issue]:
     """Validate configuration-only execution invariants via ``validate_for_engine()``.
 
@@ -686,7 +802,7 @@ def _check_config_engine_contract(
             Issue(
                 phase="C",
                 severity=SEVERITY_ERROR,
-                code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+                code="config.unavailable",
                 message=(
                     "Could not reconstruct configuration for runtime readiness: "
                     f"{config_err}"
@@ -702,7 +818,10 @@ def _check_config_engine_contract(
     from ..core import exit_gate  # ruff: ignore[import-outside-top-level]
 
     try:
-        with exit_gate.just_built(config_obj):
+        if just_built:
+            with exit_gate.just_built(config_obj):
+                config_obj.validate_for_engine()
+        else:
             config_obj.validate_for_engine()
     except Exception as exc:
         from ..core.field_errors import StructuredRuleError
@@ -717,7 +836,7 @@ def _check_config_engine_contract(
                 Issue(
                     phase="C",
                     severity=SEVERITY_ERROR,
-                    code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+                    code=finding.code,
                     message=finding.message,
                     yaml_path=finding.path,
                     site_index=finding.site_index,
@@ -731,7 +850,7 @@ def _check_config_engine_contract(
             Issue(
                 phase="C",
                 severity=SEVERITY_ERROR,
-                code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+                code=_plain_error_code(exc),
                 message=str(exc),
                 category="CONFIG_CONSISTENCY",
                 verdict="needs_input",
@@ -754,6 +873,7 @@ def _evaluate_config_restart_readiness(
     tstep: int | None,
     source_path: Path | None,
     _entry_prepared: bool = False,
+    duplicate_gridiv_reported: bool = False,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Evaluate grid-ID uniqueness, checkpoint compatibility, and streaming preflight."""
     restart_issues: list[Issue] = []
@@ -763,8 +883,9 @@ def _evaluate_config_restart_readiness(
                 None, config_err, rule_id_on_missing="restart_readiness"
             )
         )
+    ckpt_rec: RuleEvaluationRecord | None = None
     if checkpoint is not None:
-        ckpt_issues, _ = _check_checkpoint_compatibility(
+        ckpt_issues, ckpt_rec = _check_checkpoint_compatibility(
             checkpoint,
             cfg_data,
             forcing_index=forcing_index,
@@ -772,28 +893,32 @@ def _evaluate_config_restart_readiness(
             source_path=source_path,
             config_obj=config_obj,
             _entry_prepared=_entry_prepared,
+            duplicate_gridiv_reported=duplicate_gridiv_reported,
         )
         restart_issues.extend(ckpt_issues)
     else:
         try:
             _validate_unique_site_gridids(config_obj, cfg_data)
         except Exception as exc:
-            restart_issues.append(
-                _make_restart_issue(
-                    "C.RUNTIME.RESTART_INVALID", str(exc), yaml_path="sites"
+            if not duplicate_gridiv_reported:
+                restart_issues.append(
+                    _make_restart_issue(
+                        "runtime.restart_invalid", str(exc), yaml_path="sites"
+                    )
                 )
-            )
     if config_obj is not None:
         try:
             _validate_streaming_output_preflight(config_obj)
         except Exception as exc:
             restart_issues.append(
                 _make_restart_issue(
-                    "C.RUNTIME.RESTART_INVALID",
+                    "runtime.restart_invalid",
                     str(exc),
                     yaml_path="model.control.output",
                 )
             )
+    if ckpt_rec is not None and ckpt_rec.status == "blocked" and not restart_issues:
+        return restart_issues, ckpt_rec
     rec = RuleEvaluationRecord(
         rule_id="restart_readiness",
         status="completed",
@@ -818,7 +943,6 @@ def engine_contract_issues_alongside_errors(
     _entry_prepared: bool = False,
     invalid_paths: Iterable[str] = (),
     reported_rule_ids: Iterable[str] = (),
-    skipped_rule_ids: Iterable[str] = (),
     profile: str = "public",
 ) -> list[Issue]:
     """Check the configuration-only engine contract when other checks failed.
@@ -832,7 +956,7 @@ def engine_contract_issues_alongside_errors(
     and backend readiness are not judged here, since they presuppose a clean
     configuration.
 
-    Findings already reported under the same ``(rule_id, path)`` key
+    Findings already reported under the same ``(path, code)`` key
     (*reported_keys*) are dropped rather than repeated. See
     :func:`engine_contract_alongside_errors_with_records` for the other
     arguments.
@@ -844,7 +968,6 @@ def engine_contract_issues_alongside_errors(
         reported_keys=reported_keys,
         invalid_paths=invalid_paths,
         reported_rule_ids=reported_rule_ids,
-        skipped_rule_ids=skipped_rule_ids,
         profile=profile,
     )
     return issues
@@ -858,8 +981,8 @@ def engine_contract_alongside_errors_with_records(
     reported_keys: Iterable[tuple[str, str]] = (),
     invalid_paths: Iterable[str] = (),
     reported_rule_ids: Iterable[str] = (),
-    skipped_rule_ids: Iterable[str] = (),
     profile: str = "public",
+    raw_issues_out: list[Issue] | None = None,
 ) -> tuple[list[Issue], list[RuleEvaluationRecord]]:
     """Return the engine-contract issues and evaluation records beside other errors.
 
@@ -871,13 +994,13 @@ def engine_contract_alongside_errors_with_records(
         YAML file read when *raw_data* is not a mapping.
     reported_messages : iterable of str
         Deprecated unused compatibility parameter; deduplication uses
-        *reported_keys* (``(rule_id, path)``).
+        *reported_keys* (``(path, code)``).
     reported_keys : iterable of (str, str)
-        ``(rule_id, normalised_path)`` keys of findings already reported.
+        ``(normalised_path, code)`` keys of findings already reported.
     invalid_paths : iterable of str
         Fields already found invalid; a check reading one is held back.
-    reported_rule_ids, skipped_rule_ids : iterable of str
-        Rules already reported, or already reported as skipped.
+    reported_rule_ids : iterable of str
+        Rules already reported.
     profile : str
         Validation profile.
 
@@ -895,8 +1018,8 @@ def engine_contract_alongside_errors_with_records(
         reported_keys=reported_keys,
         invalid_paths=invalid_paths,
         reported_rule_ids=reported_rule_ids,
-        skipped_rule_ids=skipped_rule_ids,
         profile=profile,
+        raw_issues_out=raw_issues_out,
     )
 
 
@@ -923,7 +1046,8 @@ def evaluate_runtime_readiness_for_config(
     is present and output-layout compatible.
 
     If the compiled backend is unavailable in a pure-Python source environment,
-    ``backend_readiness`` is recorded as ``skipped`` (non-blocking) so config
+    ``backend_readiness`` is recorded as ``blocked`` (``backend_unavailable``,
+    non-blocking) so config
     validity remains intact while the verdict honestly stays ``config_runnable``.
     An explicit invalid ``checkpoint`` always emits a blocking error.
     """
@@ -935,13 +1059,30 @@ def evaluate_runtime_readiness_for_config(
     if not any(phase.has_errors for phase in phases):
         issues.extend(_check_config_engine_contract(config_obj, config_err))
 
+    duplicate_gridiv_reported = any(
+        issue.rule_id == "site_gridiv_unique"
+        for phase in phases
+        for issue in phase.issues
+    )
     if not (
         forcing == "on"
         and source_path is not None
         and _phase_a_forcing_completed_clean(phases)
     ):
+        if _phase_a_forcing_parse_failed(phases) or _has_parse_failure_issue(phases):
+            gate_status: EvaluationStatus = "blocked"
+            gate_reason: EvaluationReason = "parse_failed"
+        elif forcing != "on":
+            gate_status = "not_applicable"
+            gate_reason = "disabled"
+        elif source_path is None or _phase_a_forcing_deferred(phases):
+            gate_status = "blocked"
+            gate_reason = "deferred_input"
+        else:
+            gate_status = "blocked"
+            gate_reason = "upstream_failed"
         restart_record = RuleEvaluationRecord(
-            rule_id="restart_readiness", status="skipped"
+            rule_id="restart_readiness", status=gate_status, reason=gate_reason
         )
         if checkpoint is not None:
             ckpt_issues, restart_record = _check_checkpoint_compatibility(
@@ -950,12 +1091,32 @@ def evaluate_runtime_readiness_for_config(
                 source_path=source_path,
                 config_obj=config_obj,
                 _entry_prepared=_entry_prepared,
+                duplicate_gridiv_reported=duplicate_gridiv_reported,
             )
             issues.extend(ckpt_issues)
+            if (
+                not ckpt_issues
+                and restart_record.status == "completed"
+                and (gate_reason == "parse_failed" or config_obj is None)
+            ):
+                unverified_reason: EvaluationReason = (
+                    "parse_failed"
+                    if gate_reason == "parse_failed"
+                    else "upstream_failed"
+                )
+                restart_record = RuleEvaluationRecord(
+                    rule_id="restart_readiness",
+                    status="blocked",
+                    reason=unverified_reason,
+                )
         return issues, [
-            RuleEvaluationRecord(rule_id="run_period", status="skipped"),
+            RuleEvaluationRecord(
+                rule_id="run_period", status=gate_status, reason=gate_reason
+            ),
             restart_record,
-            RuleEvaluationRecord(rule_id="backend_readiness", status="skipped"),
+            RuleEvaluationRecord(
+                rule_id="backend_readiness", status=gate_status, reason=gate_reason
+            ),
         ]
 
     selected_index, tstep, period_issues, period_record = (
@@ -974,6 +1135,7 @@ def evaluate_runtime_readiness_for_config(
         tstep=tstep,
         source_path=source_path,
         _entry_prepared=_entry_prepared,
+        duplicate_gridiv_reported=duplicate_gridiv_reported,
     )
     issues.extend(restart_issues)
 
@@ -981,8 +1143,12 @@ def evaluate_runtime_readiness_for_config(
     issues.extend(backend_issues)
     records = [period_record]
     if period_record.rule_id == "forcing_data":
-        _drop_phase_a_forcing_record(phases)
-        records.append(RuleEvaluationRecord(rule_id="run_period", status="skipped"))
+        _drop_rule_evaluation_records(phases, ("forcing_data",))
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="run_period", status="blocked", reason="upstream_failed"
+            )
+        )
     return issues, [*records, restart_record, backend_record]
 
 
@@ -1011,7 +1177,7 @@ def _resolve_sim_config(
                             Issue(
                                 phase="C",
                                 severity=SEVERITY_ERROR,
-                                code="C.CONFIG_CONSISTENCY.NO_CONFIG",
+                                code="config.unavailable",
                                 message=f"Could not reconstruct configuration from state: {exc}",
                                 category="CONFIG_CONSISTENCY",
                                 verdict="needs_input",
@@ -1032,7 +1198,7 @@ def _resolve_sim_config(
                         Issue(
                             phase="A",
                             severity=SEVERITY_ERROR,
-                            code="A.PIPELINE.NO_CONFIG",
+                            code="config.unavailable",
                             message="No configuration loaded. Use update_config() first.",
                             category="PIPELINE",
                             verdict="needs_input",
@@ -1108,7 +1274,7 @@ def _check_sim_forcing(
         Issue(
             phase="A",
             severity=SEVERITY_ERROR,
-            code="A.FORCING",
+            code="forcing.invalid",
             message=msg,
             yaml_path="model.control.forcing",
             category="FORCING",
@@ -1133,14 +1299,19 @@ def _check_sim_forcing(
 
 
 def _check_sim_restart(
-    sim: SUEWSSimulation, config_obj: Any, df_forcing_slice: Any | None
+    sim: SUEWSSimulation,
+    config_obj: Any,
+    df_forcing_slice: Any | None,
+    *,
+    duplicate_gridiv_reported: bool = False,
+    missing_forcing_reason: EvaluationReason = "upstream_failed",
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Validate initial state, unique site IDs, checkpoint preflight/continuity, and streaming output."""
     restart_issues: list[Issue] = []
     if getattr(sim, "_df_state_init", None) is None:
         restart_issues.append(
             _make_restart_issue(
-                "C.RUNTIME.RESTART_INVALID",
+                "runtime.restart_invalid",
                 "No initial state loaded. Use update_config() first.",
             )
         )
@@ -1150,11 +1321,12 @@ def _check_sim_restart(
         _validate_unique_site_gridids(config_obj)
     except Exception as exc:
         gridids_valid = False
-        restart_issues.append(
-            _make_restart_issue(
-                "C.RUNTIME.RESTART_INVALID", str(exc), yaml_path="sites"
+        if not duplicate_gridiv_reported:
+            restart_issues.append(
+                _make_restart_issue(
+                    "runtime.restart_invalid", str(exc), yaml_path="sites"
+                )
             )
-        )
 
     checkpoint = getattr(sim, "_checkpoint", None)
     if checkpoint is not None:
@@ -1178,7 +1350,7 @@ def _check_sim_restart(
         except Exception as exc:
             restart_issues.append(
                 _make_restart_issue(
-                    "C.RUNTIME.RESTART_INVALID", str(exc)
+                    "runtime.restart_invalid", str(exc)
                 )
             )
 
@@ -1187,10 +1359,35 @@ def _check_sim_restart(
     except Exception as exc:
         restart_issues.append(
             _make_restart_issue(
-                "C.RUNTIME.RESTART_INVALID",
+                "runtime.restart_invalid",
                 str(exc),
                 yaml_path="model.control.output",
             )
+        )
+
+    if not gridids_valid and checkpoint is not None and not restart_issues:
+        return (
+            restart_issues,
+            RuleEvaluationRecord(
+                rule_id="restart_readiness",
+                status="blocked",
+                reason="upstream_failed",
+            ),
+        )
+
+    if (
+        checkpoint is not None
+        and bool(getattr(sim, "_check_continuity", True))
+        and df_forcing_slice is None
+        and not restart_issues
+    ):
+        return (
+            restart_issues,
+            RuleEvaluationRecord(
+                rule_id="restart_readiness",
+                status="blocked",
+                reason=missing_forcing_reason,
+            ),
         )
 
     rec = RuleEvaluationRecord(
@@ -1208,15 +1405,21 @@ def _check_sim_restart(
     return restart_issues, rec
 
 
-def _drop_phase_a_forcing_record(phases: Sequence[PhaseReport]) -> None:
-    """Let the effective forcing result supersede the raw file check."""
+def _drop_rule_evaluation_records(
+    phases: Sequence[PhaseReport],
+    rule_ids: Iterable[str],
+) -> None:
+    """Drop prior evaluation records for *rule_ids* across *phases*."""
+    drop = frozenset(rule_ids)
+    if not drop:
+        return
     for phase_rep in phases:
-        if phase_rep.phase != "A":
-            continue
         evals = phase_rep.extra.get("rule_evaluations", [])
         if isinstance(evals, list):
             phase_rep.extra["rule_evaluations"] = [
-                rec for rec in evals if rec.get("rule_id") != "forcing_data"
+                rec
+                for rec in evals
+                if not (isinstance(rec, Mapping) and rec.get("rule_id") in drop)
             ]
 
 
@@ -1229,16 +1432,37 @@ def _merge_runtime_phase_records(
     from .pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
         filter_duplicate_runtime_issues,
         merge_phase_findings,
+        populate_blocked_rules,
     )
 
-    if any(rec.rule_id == "forcing_data" for rec in runtime_records):
-        _drop_phase_a_forcing_record(phases)
+    _drop_rule_evaluation_records(phases, (rec.rule_id for rec in runtime_records))
 
     deduped_runtime = filter_duplicate_runtime_issues(phases, runtime_issues)
+    kept_ids = {id(issue) for issue in deduped_runtime}
+    dropped_by_rule: dict[str, int] = {}
+    absorbed_error_rules: set[str] = set()
+    for issue in runtime_issues:
+        if id(issue) not in kept_ids:
+            rid = (issue.rule_id or "").strip()
+            if rid:
+                dropped_by_rule[rid] = dropped_by_rule.get(rid, 0) + 1
+                if issue.severity == SEVERITY_ERROR:
+                    absorbed_error_rules.add(rid)
+    if dropped_by_rule:
+        runtime_records = [
+            replace(
+                rec,
+                issue_count=max(0, rec.issue_count - dropped_by_rule[rec.rule_id]),
+            )
+            if rec.rule_id in dropped_by_rule
+            else rec
+            for rec in runtime_records
+        ]
     target_phase = next((p for p in phases if p.phase == "C"), None)
     if target_phase is None:
         target_phase = PhaseReport(phase="C")
         phases.append(target_phase)
+    target_phase._absorbed_error_rules.update(absorbed_error_rules)
     target_phase.issues.extend(deduped_runtime)
     existing = target_phase.extra.get("rule_evaluations", [])
     target_phase.extra["rule_evaluations"] = [
@@ -1246,6 +1470,7 @@ def _merge_runtime_phase_records(
         *(rec.to_dict() for rec in runtime_records),
     ]
     merge_phase_findings(phases)
+    populate_blocked_rules(phases)
     return phases
 
 
@@ -1269,8 +1494,28 @@ def assess_simulation_readiness(
 
     config_obj, cfg_error = _resolve_sim_config(sim, mode)
     if cfg_error is not None:
+        if cfg_error.phases:
+            missing_rt = missing_run_ready_records(cfg_error.phases, forcing="on")
+            if missing_rt:
+                tail = cfg_error.phases[-1]
+                existing = tail.extra.get("rule_evaluations", [])
+                tail.extra["rule_evaluations"] = [
+                    *(list(existing) if isinstance(existing, list) else []),
+                    *missing_rt,
+                ]
         return cfg_error
 
+    # Capture original provenance before applying runtime-derived run bounds
+    # so omitted or explicit-null start_time/end_time are never misclassified
+    # as user-authored dates (gh#2930). Only pass this override for live models
+    # or proxies; raw mapping inputs rely on prepared document provenance.
+    from ..core.resolution import capture_provenance_from_model  # ruff: ignore[import-outside-top-level]
+
+    orig_provenance = (
+        None
+        if isinstance(config_obj, Mapping)
+        else capture_provenance_from_model(config_obj)
+    )
     # Judge the configuration on the period run() would, so both paths reach
     # the same verdict for calendar rules.
     bounded = _with_effective_bounds(
@@ -1292,8 +1537,40 @@ def assess_simulation_readiness(
         science_fixes="off",
         continue_on_error=True,
         _preserve_resolved_defaults=True,
+        _authored_provenance=orig_provenance,
     )
     if not admitted:
+        if not isinstance(sim, Mapping) and report.phases:
+            disabled_rt = [
+                rid
+                for rid in RUN_READY_RULE_IDS
+                if any(
+                    isinstance(rec, Mapping)
+                    and rec.get("rule_id") == rid
+                    and rec.get("status") == "not_applicable"
+                    and rec.get("reason") == "disabled"
+                    for phase_rep in report.phases
+                    for rec in phase_rep.rule_evaluations
+                )
+            ]
+            if disabled_rt:
+                phases = list(report.phases)
+                _drop_rule_evaluation_records(phases, disabled_rt)
+                missing_rt = missing_run_ready_records(phases, forcing="on")
+                if missing_rt:
+                    tail = phases[-1]
+                    existing = tail.extra.get("rule_evaluations", [])
+                    tail.extra["rule_evaluations"] = [
+                        *(list(existing) if isinstance(existing, list) else []),
+                        *missing_rt,
+                    ]
+                return ValidationReport(
+                    phases=phases,
+                    _render_mode=mode,
+                    _render_science_fixes="off",
+                    _run_ready_checked=False,
+                    resolution_report=report.resolution_report,
+                )
         return report
     [admitted_obj] = admitted
     # The runtime checks below resolve the run period themselves, so they
@@ -1325,7 +1602,7 @@ def assess_simulation_readiness(
                 Issue(
                     phase="C",
                     severity=SEVERITY_ERROR,
-                    code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+                    code=finding.code,
                     message=finding.message,
                     yaml_path=finding.path,
                     site_index=finding.site_index,
@@ -1340,7 +1617,7 @@ def assess_simulation_readiness(
                 Issue(
                     phase="C",
                     severity=SEVERITY_ERROR,
-                    code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+                    code=_plain_error_code(exc),
                     message=str(exc),
                     category="CONFIG_CONSISTENCY",
                     verdict="needs_input",
@@ -1351,21 +1628,43 @@ def assess_simulation_readiness(
         if hasattr(config_obj, "__dict__"):
             config_obj.__dict__.pop("_engine_contract_findings", None)
 
+    duplicate_gridiv_reported = any(
+        issue.rule_id == "site_gridiv_unique" for issue in report.issues
+    )
     df_forcing = getattr(sim, "_df_forcing", None)
     if df_forcing is None:
         runtime_records.append(
-            RuleEvaluationRecord(rule_id="run_period", status="skipped")
+            RuleEvaluationRecord(
+                rule_id="forcing_data", status="blocked", reason="deferred_input"
+            )
+        )
+        runtime_records.append(
+            RuleEvaluationRecord(
+                rule_id="run_period", status="blocked", reason="deferred_input"
+            )
         )
         if getattr(sim, "_checkpoint", None) is not None:
-            issues, rec = _check_sim_restart(sim, config_obj, None)
+            issues, rec = _check_sim_restart(
+                sim,
+                config_obj,
+                None,
+                duplicate_gridiv_reported=duplicate_gridiv_reported,
+                missing_forcing_reason="deferred_input",
+            )
             runtime_issues.extend(issues)
             runtime_records.append(rec)
         else:
             runtime_records.append(
-                RuleEvaluationRecord(rule_id="restart_readiness", status="skipped")
+                RuleEvaluationRecord(
+                    rule_id="restart_readiness",
+                    status="blocked",
+                    reason="deferred_input",
+                )
             )
         runtime_records.append(
-            RuleEvaluationRecord(rule_id="backend_readiness", status="skipped")
+            RuleEvaluationRecord(
+                rule_id="backend_readiness", status="blocked", reason="deferred_input"
+            )
         )
     else:
         df_slice, issues, rec = _check_sim_run_period(
@@ -1378,16 +1677,31 @@ def assess_simulation_readiness(
         runtime_issues.extend(issues)
         runtime_records.append(rec)
 
-        # On a cadence failure the config-only pass already marks the period
-        # skipped. Do not replace the failure with a check on unsliced data.
+        # On a cadence failure, record run_period as blocked by the upstream
+        # forcing mismatch (superseding the inner forcing="off" record) and do
+        # not replace the failure with a check on unsliced data.
         if rec.rule_id != "forcing_data":
             issues, rec = _check_sim_forcing(
                 config_obj, df_slice if df_slice is not None else df_forcing
             )
             runtime_issues.extend(issues)
             runtime_records.append(rec)
+        else:
+            runtime_records.append(
+                RuleEvaluationRecord(
+                    rule_id="run_period",
+                    status="blocked",
+                    reason="upstream_failed",
+                )
+            )
 
-        issues, rec = _check_sim_restart(sim, config_obj, df_slice)
+        issues, rec = _check_sim_restart(
+            sim,
+            config_obj,
+            df_slice,
+            duplicate_gridiv_reported=duplicate_gridiv_reported,
+            missing_forcing_reason="upstream_failed",
+        )
         runtime_issues.extend(issues)
         runtime_records.append(rec)
 
@@ -1404,14 +1718,18 @@ def assess_simulation_readiness(
         phases=phases,
         _render_mode=mode,
         _render_science_fixes="off",
+        resolution_report=report.resolution_report,
     )
 
 
+_RunCatalogueCacheKey = tuple[
+    str, str, str, str, tuple[str, ...], Any
+]
 _RUN_CATALOGUE_CACHE_MAXSIZE = 256
 _RUN_CATALOGUE_CACHE_LOCK = threading.Lock()
-_RUN_CATALOGUE_CACHE: OrderedDict[tuple[str, str], tuple[str, bool, tuple[str, ...]]] = (
-    OrderedDict()
-)
+_RUN_CATALOGUE_CACHE: OrderedDict[
+    _RunCatalogueCacheKey, tuple[str, bool, tuple[str, ...]]
+] = OrderedDict()
 
 
 class _UncacheableConfig(Exception):
@@ -1779,6 +2097,9 @@ def _with_effective_bounds(
     new_control = control.model_copy(update=updates)
     new_model = model.model_copy(update={"control": new_control})
     new_config = config.model_copy(update={"model": new_model})
+    from ..core import exit_gate  # ruff: ignore[import-outside-top-level]
+
+    exit_gate.set_admission(new_config, exit_gate.admission(config))
     yaml_path = getattr(config, "_yaml_path", None)
     if yaml_path is not None:
         object.__setattr__(new_config, "_yaml_path", yaml_path)
@@ -1806,20 +2127,47 @@ def validate_simulation_config_catalogue(
     the cache key so stale on-disk forcing files cannot override runtime forcing.
     """
     from ..core import exit_gate  # ruff: ignore[import-outside-top-level]
+    from ..core.resolution import (  # ruff: ignore[import-outside-top-level]
+        capture_provenance_from_model,
+        resolution_registry_signature,
+    )
     from .engine import ValidationEngine  # ruff: ignore[import-outside-top-level]
 
     if exit_gate.admission(config) == exit_gate.ADMISSION_UNCHECKED:
         return
 
     mode_norm = str(mode).lower()
+    orig_provenance = capture_provenance_from_model(config)
     effective_config = _with_effective_bounds(
         config, effective_start_time, effective_end_time
     )
     if _depends_on_external_forcing_dates(effective_config):
         cache_key = None
     else:
-        cfg_hash = config_validation_hash(effective_config)
-        cache_key = (cfg_hash, mode_norm) if cfg_hash is not None else None
+        orig_hash = config_validation_hash(config)
+        eff_hash = (
+            orig_hash
+            if effective_config is config
+            else config_validation_hash(effective_config)
+        )
+        cache_key = (
+            (
+                orig_hash,
+                eff_hash,
+                mode_norm,
+                exit_gate.admission(effective_config),
+                resolution_registry_signature(),
+                (
+                    orig_provenance.user_set_paths,
+                    orig_provenance.explicit_null_paths,
+                    orig_provenance.authored_default_paths,
+                    orig_provenance.container_paths,
+                    orig_provenance.metadata_only_paths,
+                ),
+            )
+            if orig_hash is not None and eff_hash is not None
+            else None
+        )
 
     if cache_key is not None:
         with _RUN_CATALOGUE_CACHE_LOCK:
@@ -1839,6 +2187,7 @@ def validate_simulation_config_catalogue(
         science_fixes="off",
         continue_on_error=True,
         _preserve_resolved_defaults=True,
+        _authored_provenance=orig_provenance,
     )
     verdict = report.verdict
     is_runnable = report.is_config_runnable

@@ -1311,6 +1311,16 @@ def is_ref_wrapper(entry: Any) -> bool:
     )
 
 
+def wrapped_value(entry: Any) -> Any:
+    """Return the value a ``{value, ref}`` mapping carries, else *entry*.
+
+    Unlike :func:`unwrap_entry`, the ``ref`` is not checked: a classifier that
+    names a refused value (gh#2870) names the value itself, and a problem with
+    the ``ref`` is reported at the ``ref``.
+    """
+    return entry["value"] if is_ref_wrapper(entry) else entry
+
+
 def _native_reference_raw(entry: Any) -> Any:
     """Return the model behind a native or read-only reference leaf, else ``None``.
 

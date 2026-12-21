@@ -93,11 +93,14 @@ _DAYWAT_FINDING = "irrigation.daywat.monday is null but modelled water use reads
 
 
 class Entry(NamedTuple):
-    """One reported issue: its severity, code, and message."""
+    """One reported issue: its severity, rule, message, path, and blocked rules."""
 
     severity: str
-    code: str
+    rule_id: str
     message: str
+    yaml_path: str = ""
+    blocked_rules: tuple[str, ...] = ()
+    also_reported_by: tuple[str, ...] = ()
 
 
 def _write(tmp_path, mutations: tuple[Mutation, ...]):
@@ -117,8 +120,11 @@ def _issue_entries(issues) -> list[Entry]:
     return [
         Entry(
             str(issue.get("severity") or "").upper(),
-            str(issue.get("issue_code") or issue.get("code") or ""),
+            str(issue.get("rule_id") or ""),
             str(issue.get("message") or ""),
+            str(issue.get("yaml_path") or ""),
+            tuple(issue.get("blocked_rules") or ()),
+            tuple(issue.get("also_reported_by") or ()),
         )
         for issue in issues
         if isinstance(issue, dict)
@@ -130,7 +136,14 @@ def _run(route: str, path) -> tuple[bool, list[Entry]]:
     if route == "library":
         report = validate_config(path, forcing="on")
         return report.is_config_runnable, [
-            Entry(issue.severity, issue.code or "", issue.message)
+            Entry(
+                issue.severity,
+                issue.rule_id or "",
+                issue.message,
+                issue.yaml_path or "",
+                tuple(issue.blocked_rules),
+                tuple(issue.also_reported_by),
+            )
             for issue in report.issues
         ]
     args = ["validate", str(path), "--forcing", "on", "--format", "json"]
@@ -147,13 +160,7 @@ def _run(route: str, path) -> tuple[bool, list[Entry]]:
         # The published run lists its findings in the report it wrote.
         entries = _issue_entries(out["data"]["validation_report"]["findings"])
     else:
-        entries = [
-            *_issue_entries(out["errors"]),
-            *(
-                Entry("WARNING", *entry[1:])
-                for entry in _issue_entries(out["warnings"])
-            ),
-        ]
+        entries = _issue_entries(out["data"]["files"][0]["findings"])
     return result.exit_code == 0, entries
 
 
@@ -161,13 +168,23 @@ def _reported(entries: list[Entry], text: str) -> bool:
     return any(e.severity == "ERROR" and text in e.message for e in entries)
 
 
+def _rule_evaluations(route: str, path) -> list[dict[str, Any]]:
+    """Return ``rule_evaluations`` for routes that expose them (dry-run is #2874)."""
+    if route == "library":
+        return list(validate_config(path, forcing="on").rule_evaluations)
+    result = CliRunner().invoke(
+        cli, ["validate", str(path), "--forcing", "on", "--format", "json"]
+    )
+    assert result.exit_code in {0, 1}, result.output
+    return list(json.loads(result.stdout)["data"]["validation_report"]["rule_evaluations"])
+
+
 def _skip_notices(entries: list[Entry], rule_id: str) -> list[str]:
+    """Return paths of blocking error findings that list *rule_id* in ``blocked_rules``."""
     return [
-        e.message
+        e.yaml_path
         for e in entries
-        if e.severity == "WARNING"
-        and e.code == rule_id
-        and "was skipped because it depends on" in e.message
+        if e.severity == "ERROR" and rule_id in e.blocked_rules
     ]
 
 
@@ -251,8 +268,7 @@ def test_check_reading_an_invalid_field_is_skipped(
     assert not passed
     for rule_id in rule_ids:
         notices = _skip_notices(entries, rule_id)
-        assert len(notices) == 1, (rule_id, entries)
-        assert f"depends on {path}, whose value is invalid" in notices[0]
+        assert path in notices, (rule_id, path, notices)
     if held_finding is not None:
         assert not _reported(entries, held_finding)
 
@@ -439,11 +455,9 @@ def test_r2_scheme_branches(tmp_path, route, flag):
         assert _reported(entries, _DAYWAT_FINDING), entries
         assert "model.physics.emissions" in skips
     elif flag == 999:
-        path = "sites.0.properties.irrigation.daywat.monday"
+        path = "sites[0].properties.irrigation.daywat"
         assert path in skips, entries
-        assert path in "".join(_skip_notices(entries, "irrigation")).replace(
-            "[0]", ".0"
-        )
+        assert path in "".join(_skip_notices(entries, "irrigation"))
     else:
         assert _reported(entries, "irrigation.daywatper.monday is null"), entries
 
@@ -485,12 +499,9 @@ def test_r2_mirror_skips(tmp_path, route, key, rule):
     if route == "library":
         report = validate_config(path, forcing="on")
         (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule]
-        assert record["issue_count"] == 1 and not record["blocks"]
+        assert record["issue_count"] == 0 and not record["blocks"]
         assert not any(i.rule_id == rule for i in report.errors)
-        if key in {"freq", "porosity_min_deciduous"}:
-            assert record["status"] == "skipped" and field in record["blocked_by"]
-        else:
-            assert record["status"] == "completed"
+        assert record["status"] == "blocked" and field in record["blocked_by"]
 
 
 def test_r2_live_config():
@@ -539,11 +550,12 @@ def test_r2_mirror_keeps_other_sites(tmp_path):
     errors = [issue for issue in report.errors if issue.rule_id == rule]
     assert len(errors) == 1 and "Second" in errors[0].message
     (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule]
-    assert record["status"] == "completed" and record["blocks"]
-    assert record["issue_count"] == 2
-    assert any(
-        issue._internal_code == "VALIDATOR.RULE_SKIPPED.SOIL_DEPTH_CAPACITY"
-        for issue in report.issues
+    assert record["status"] == "blocked" and record["blocks"]
+    assert record["reason"] == "invalid_input"
+    assert record["issue_count"] == 1
+    assert any("sfr" in p for p in record.get("blocked_by", ()))
+    assert not any(
+        issue.code == "validator.rule_skipped" for issue in report.issues
     )
 
 
@@ -622,9 +634,12 @@ def test_r4_ohm_seasonal(tmp_path, route):
     assert "grass.soil_store_capacity" in "".join(
         _skip_notices(entries, "active_scheme_nulls")
     )
-    assert _reported(entries, "grass.ohm_threshold_summer_winter needs a number"), (
-        entries
-    )
+    assert any(
+        e.severity == "ERROR"
+        and "grass.ohm_threshold_summer_winter" in e.yaml_path
+        and (e.rule_id == "active_scheme_nulls" or "active_scheme_nulls" in e.also_reported_by)
+        for e in entries
+    ), entries
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -676,7 +691,7 @@ def test_r3_missing_live_attribute(field):
     del config.__dict__[field]
     report = validate_config(config, forcing="off")
     assert not report.is_config_runnable
-    assert any(i.code == "invalid_model_state" for i in report.errors)
+    assert any(i.rule_id == "invalid_model_state" for i in report.errors)
 
 
 @pytest.mark.parametrize("forcing", ["on", "off"])
@@ -699,11 +714,12 @@ def test_r3_bound_paths():
         "model.control.start_time",
         "model.control.end_time",
     }
-    assert any(
-        i._internal_code == "VALIDATOR.RULE_SKIPPED.GEOGRAPHIC"
-        and "model.control.start_time" in i.message
-        for i in report.warnings
+    geo_rec = next(
+        r for r in report.rule_evaluations if r["rule_id"] == "geographic"
     )
+    assert geo_rec["status"] == "blocked"
+    assert geo_rec["reason"] == "invalid_input"
+    assert "model.control.start_time" in (geo_rec.get("blocked_by") or ())
 
 
 def test_r3_roughness_keeps_other_site():
@@ -711,11 +727,12 @@ def test_r3_roughness_keeps_other_site():
     _second_site(cfg).update(z0m_in=6.0, zdm_in=5.0)
     _props(cfg)["z0m_in"] = "bad"
     report = validate_config(cfg, forcing="off")
-    assert any(
-        i._internal_code == "VALIDATOR.RULE_SKIPPED.ROUGHNESS_LENGTH_ORDER"
-        and "sites[0].properties.z0m_in" in i.message
-        for i in report.warnings
+    rough_rec = next(
+        r for r in report.rule_evaluations if r["rule_id"] == "roughness_length_order"
     )
+    assert rough_rec["status"] == "blocked"
+    assert rough_rec["reason"] == "invalid_input"
+    assert "sites[0].properties.z0m_in" in (rough_rec.get("blocked_by") or ())
     assert [
         i.message for i in report.errors if i.rule_id == "roughness_length_order"
     ] == ["Second: z0m_in (6.0) must be less than zdm_in (5.0)"]
@@ -739,14 +756,18 @@ def test_r4_ohm_nulls(tmp_path, route):
     assert "grass.ohm_threshold_wet_dry" in "".join(
         _skip_notices(entries, "active_scheme_nulls")
     )
-    assert _reported(
-        entries,
-        "grass.ohm_threshold_summer_winter needs a number when storage heat method 1 (OHM)",
-    )
-    assert _reported(
-        entries,
-        "evetr.ohm_threshold_summer_winter needs a number when storage heat method 1 (OHM)",
-    )
+    assert any(
+        e.severity == "ERROR"
+        and "grass.ohm_threshold_summer_winter" in e.yaml_path
+        and (e.rule_id == "active_scheme_nulls" or "active_scheme_nulls" in e.also_reported_by)
+        for e in entries
+    ), entries
+    assert any(
+        e.severity == "ERROR"
+        and "evetr.ohm_threshold_summer_winter" in e.yaml_path
+        and (e.rule_id == "active_scheme_nulls" or "active_scheme_nulls" in e.also_reported_by)
+        for e in entries
+    ), entries
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -777,7 +798,7 @@ def test_r4_profile_days(tmp_path, route, profile):
     for field in expected:
         assert any(
             e.severity == "ERROR"
-            and e.code == "active_scheme_nulls"
+            and e.rule_id == "active_scheme_nulls"
             and field in e.message
             for e in entries
         ), entries
@@ -798,8 +819,11 @@ def test_r4_irrigation_fraction(tmp_path, route, fault):
     assert not passed
     assert any(
         e.severity == "ERROR"
-        and e.code == "irrigation_engine_inputs_present"
-        and "grass.irrigation_fraction" in e.message
+        and (
+            e.rule_id == "irrigation_engine_inputs_present"
+            or "irrigation_engine_inputs_present" in e.also_reported_by
+        )
+        and "grass.irrigation_fraction" in e.yaml_path
         for e in entries
     ), entries
     skips = _skip_notices(entries, "irrigation_engine_inputs_present")
@@ -815,12 +839,20 @@ def test_r4_owner_validator(tmp_path, route):
         cfg["model"]["physics"].update(storage_heat=6, ohm_inc_qf=0)
         _props(cfg).update(timezone=999, lambda_c=True)
 
-    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    cfg_path = _write(tmp_path, (mutate,))
+    passed, entries = _run(route, cfg_path)
     assert not passed
     # Applying science fixes resolves the timezone before the model check.
     expected = "lambda_c must be numeric" if route == "dry_run_apply" else "timezone"
     assert _reported(entries, expected)
-    assert "lambda_c" in "".join(_skip_notices(entries, "dyohm_storage_inputs"))
+    if route == "dry_run_apply":
+        assert "lambda_c" in "".join(_skip_notices(entries, "dyohm_storage_inputs"))
+    elif route in {"library", "command"}:
+        evals = _rule_evaluations(route, cfg_path)
+        rec = next(r for r in evals if r["rule_id"] == "dyohm_storage_inputs")
+        assert rec["status"] == "blocked" and any(
+            "lambda_c" in p for p in rec.get("blocked_by", ())
+        )
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -843,11 +875,15 @@ def test_r4_root_field(tmp_path, route):
         cfg["strict_initial_state_bounds"] = "bad"
         cfg["sites"][0]["initial_states"]["evetr"]["alb_id"] = 0.9
 
-    passed, entries = _run(route, _write(tmp_path, (mutate,)))
+    cfg_path = _write(tmp_path, (mutate,))
+    passed, entries = _run(route, cfg_path)
     assert not passed
-    assert "strict_initial_state_bounds" in "".join(
-        _skip_notices(entries, "vegetation_albedo_range")
-    )
+    if route in {"library", "command"}:
+        evals = _rule_evaluations(route, cfg_path)
+        rec = next(r for r in evals if r["rule_id"] == "vegetation_albedo_range")
+        assert rec["status"] == "blocked" and "strict_initial_state_bounds" in (
+            rec.get("blocked_by") or ()
+        )
     assert not _reported(entries, "alb_id (0.9) must be in range")
 
 
@@ -886,7 +922,7 @@ def test_r4_incomplete_record(monkeypatch):
     report = validate_config(copy.deepcopy(_sample()), forcing="off")
     (record,) = [r for r in report.rule_evaluations if r["rule_id"] == "pydantic_model"]
     errors = [i for i in report.errors if i.rule_id == "pydantic_model"]
-    assert errors and errors[0]._internal_code == "C.PIPELINE.EXCEPTION"
+    assert errors and errors[0].code == "validator.internal_error"
     assert record["issue_count"] == len(errors)
     assert record["status"] == "incomplete"
     assert "unexpected model failure" in record["error"]
@@ -900,7 +936,7 @@ def test_r5_observed_water_ignores_daywat_placeholder():
     report = validate_config(cfg, forcing="off")
     assert report.is_config_runnable, report.to_text()
     assert not any(
-        i._internal_code.startswith("VALIDATOR.RULE_SKIPPED.") for i in report.issues
+        r.get("status") == "blocked" for r in report.rule_evaluations
     ), report.to_text()
 
 
@@ -913,13 +949,14 @@ def test_r5_irrigation_split_instances():
     report = validate_config(cfg, forcing="off")
     assert not report.is_config_runnable
     assert any(
-        i._internal_code == "IRRIGATION.ENGINE_INPUT_MISSING"
+        i.code == "field.missing"
+        and i.rule_id == "irrigation_engine_inputs_present"
         and "internalwateruse_h" in i.message
         for i in report.errors
     ), report.to_text()
     assert not any(
-        i._internal_code == "VALIDATOR.RULE_SKIPPED.IRRIGATION_ENGINE_INPUTS_PRESENT"
-        for i in report.issues
+        r.get("status") == "blocked" and r.get("rule_id") == "irrigation_engine_inputs_present"
+        for r in report.rule_evaluations
     ), report.to_text()
 
     cfg2 = copy.deepcopy(_sample())
@@ -932,21 +969,26 @@ def test_r5_irrigation_split_instances():
     report2 = validate_config(cfg2, forcing="off")
     assert not report2.is_config_runnable
     assert any(
-        i._internal_code == "IRRIGATION.ENGINE_INPUT_MISSING" and "h_maintain" in i.message
+        i.code == "field.missing"
+        and i.rule_id == "irrigation_engine_inputs_present"
+        and "h_maintain" in i.message
         for i in report2.errors
     ), report2.to_text()
     assert any(
-        i._internal_code == "IRRIGATION.ENGINE_INPUT_MISSING"
+        i.code == "field.missing"
+        and i.rule_id == "irrigation_engine_inputs_present"
         and "internalwateruse_h" in i.message
         for i in report2.errors
     ), report2.to_text()
-    skip_msgs = [
-        i.message
-        for i in report2.warnings
-        if i._internal_code == "VALIDATOR.RULE_SKIPPED.IRRIGATION_ENGINE_INPUTS_PRESENT"
-    ]
-    assert skip_msgs and "faut" in "".join(skip_msgs)
-    assert "daywat.monday" not in "".join(skip_msgs)
+    irr_rec2 = next(
+        r
+        for r in report2.rule_evaluations
+        if r["rule_id"] == "irrigation_engine_inputs_present"
+    )
+    assert irr_rec2["status"] == "blocked"
+    blocked_text = " ".join(irr_rec2.get("blocked_by") or ())
+    assert "faut" in blocked_text
+    assert "daywat.monday" not in blocked_text
 
 
 def test_r5_heat_always_ignores_bad_emissions_switch():
@@ -958,7 +1000,9 @@ def test_r5_heat_always_ignores_bad_emissions_switch():
     report = validate_config(cfg, forcing="off")
     assert not report.is_config_runnable
     assert any(
-        i._internal_code == "EMISSIONS.NULL_DAY" and "baset_cooling.working_day" in i.message
+        i.code == "field.needed_by_scheme"
+        and i.rule_id == "active_scheme_nulls"
+        and "baset_cooling.working_day" in i.message
         for i in report.errors
     ), report.to_text()
 
@@ -971,8 +1015,8 @@ def test_r5_lax_bool_output_freq_not_skipped():
     report = validate_config(cfg, forcing="off")
     assert not report.is_config_runnable
     assert not any(
-        i._internal_code == "VALIDATOR.RULE_SKIPPED.OUTPUT_FREQUENCY_TIMESTEP"
-        for i in report.issues
+        r.get("status") == "blocked" and r.get("rule_id") == "output_frequency_timestep"
+        for r in report.rule_evaluations
     ), report.to_text()
 
 
@@ -990,10 +1034,13 @@ def test_r5_albedo_endpoints_run_when_initial_blocked():
         for i in report.errors
     ), report.to_text()
     assert not any("alb_id (0.9) must be in range" in i.message for i in report.errors)
+    alb_rec = next(
+        r for r in report.rule_evaluations if r["rule_id"] == "vegetation_albedo_range"
+    )
+    assert alb_rec["status"] == "blocked"
+    assert alb_rec["reason"] == "invalid_input"
     assert any(
-        i._internal_code == "VALIDATOR.RULE_SKIPPED.VEGETATION_ALBEDO_RANGE"
-        and "strict_initial_state_bounds" in i.message
-        for i in report.warnings
+        "strict_initial_state_bounds" in p for p in (alb_rec.get("blocked_by") or ())
     ), report.to_text()
 
 
@@ -1014,17 +1061,24 @@ def test_r5_biogenic_null_fields_independent():
     report = validate_config(cfg, forcing="off")
     assert not report.is_config_runnable
     assert any(
-        i._internal_code == "LAND_COVER.NULL_DEFAULT" and "beta_enh_bioco2" in i.message
+        i.code == "field.needed_by_scheme"
+        and (i.rule_id == "active_scheme_nulls" or "active_scheme_nulls" in i.also_reported_by)
+        and "beta_enh_bioco2" in (i.yaml_path or "")
         for i in report.errors
     ), report.to_text()
     assert any(
-        i._internal_code == "LAND_COVER.NULL_DEFAULT" and "min_res_bioco2" in i.message
+        i.code == "field.needed_by_scheme"
+        and (i.rule_id == "active_scheme_nulls" or "active_scheme_nulls" in i.also_reported_by)
+        and "min_res_bioco2" in (i.yaml_path or "")
         for i in report.errors
     ), report.to_text()
+    asn_rec = next(
+        r for r in report.rule_evaluations if r["rule_id"] == "active_scheme_nulls"
+    )
+    assert asn_rec["status"] == "blocked"
+    assert asn_rec["reason"] == "invalid_input"
     assert any(
-        i._internal_code == "VALIDATOR.RULE_SKIPPED.ACTIVE_SCHEME_NULLS"
-        and "alpha_enh_bioco2" in i.message
-        for i in report.warnings
+        "alpha_enh_bioco2" in p for p in (asn_rec.get("blocked_by") or ())
     ), report.to_text()
 
 
@@ -1041,8 +1095,8 @@ def test_r6_hourly_profile_isolated_from_bad_sfr():
         for i in report.errors
     ), report.to_text()
     assert not any(
-        i._internal_code == "VALIDATOR.RULE_SKIPPED.HOURLY_PROFILE_COMPLETE"
-        for i in report.issues
+        r.get("status") == "blocked" and r.get("rule_id") == "hourly_profile_complete"
+        for r in report.rule_evaluations
     ), report.to_text()
 
 
@@ -1060,9 +1114,9 @@ def test_r6_observed_water_filters_daywat_switch_with_other_error():
         for i in report.errors
     ), report.to_text()
     assert not any(
-        i._internal_code.startswith("VALIDATOR.RULE_SKIPPED.")
-        and "daywat" in i.message
-        for i in report.issues
+        r.get("status") == "blocked"
+        and any("daywat" in p for p in (r.get("blocked_by") or ()))
+        for r in report.rule_evaluations
     ), report.to_text()
 
 
@@ -1077,13 +1131,16 @@ def test_r7_biogenic_enh_blocked_when_only_veg_sfr_out_of_range():
     report = validate_config(cfg, forcing="off")
     assert not report.is_config_runnable
     assert not any(
-        i._internal_code == "LAND_COVER.NULL_DEFAULT" and "alpha_enh_bioco2" in i.message
+        i.code == "field.needed_by_scheme" and "alpha_enh_bioco2" in i.message
         for i in report.errors
     ), report.to_text()
+    asn_rec = next(
+        r for r in report.rule_evaluations if r["rule_id"] == "active_scheme_nulls"
+    )
+    assert asn_rec["status"] == "blocked"
+    assert asn_rec["reason"] == "invalid_input"
     assert any(
-        i._internal_code == "VALIDATOR.RULE_SKIPPED.ACTIVE_SCHEME_NULLS"
-        and "grass.sfr" in i.message
-        for i in report.warnings
+        "grass.sfr" in p for p in (asn_rec.get("blocked_by") or ())
     ), report.to_text()
 
 

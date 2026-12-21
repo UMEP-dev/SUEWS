@@ -57,7 +57,8 @@ def _one(items, rule):
 def test_inactive_keys_always_apply(document):
     results, records = _run(document)
     for rule in (BLOCKS, PROFILES, REQUIRED, SURFACES):
-        assert _one(records, rule).status == "skipped"
+        assert _one(records, rule).status == "not_applicable"
+        assert _one(records, rule).reason == "inapplicable_physics"
         assert rule not in [r.rule_id for r in results]
     assert _one(records, KEYS).status == "completed"
     assert KEYS not in [r.rule_id for r in results]
@@ -116,7 +117,7 @@ def test_same_surface_adapter(document, prop, field, attr, facet):
     site = cfg.sites[0]
     setattr(getattr(site.properties.vertical_layers, layers)[0], field, 0.01)
     results = RulesRegistry.rules[SURFACES](ValidationContext(document))
-    assert results[0].code.endswith("LAYER_MISMATCH")
+    assert results[0].code == "building.same_value_layers_differ"
     assert [
         result.message for result in results
     ] == cfg._validate_same_surface_property(
@@ -164,7 +165,8 @@ def test_shared_temperature_without_stebbs(document):
     assert "temperature_air_annual_mean" in _one(results, BLOCKS).message
     physics["storage_heat"] = 8
     _, records = _run(document)
-    assert _one(records, BLOCKS).status == "skipped"
+    assert _one(records, BLOCKS).status == "not_applicable"
+    assert _one(records, BLOCKS).reason == "inapplicable_physics"
 
 
 def test_profile_kernel_preserves_input():
@@ -223,7 +225,7 @@ def test_r3_inactive_switch_placeholders(document, mode, master, placeholders):
     document["model"]["physics"]["stebbs"] = master | placeholders
     report = supy.validate_config(document, mode=mode)
     assert not any(
-        i.code == "invalid_field_value"
+        i.rule_id == "invalid_field_value"
         for i in report.issues
     )
     assert not any(
@@ -231,9 +233,10 @@ def test_r3_inactive_switch_placeholders(document, mode, master, placeholders):
     )
     results, records = _run(document, mode)
     for rule in (PROFILES, REQUIRED, SURFACES):
-        assert _one(records, rule).status == "skipped"
+        assert _one(records, rule).status == "not_applicable"
+        assert _one(records, rule).reason == "inapplicable_physics"
         assert rule not in [r.rule_id for r in results]
-    assert not any(r.code == "VALIDATOR.INVALID_FIELD_VALUE" for r in results)
+    assert not any((r.rule_id == "invalid_field_value" and r.category == "VALIDATOR") for r in results)
 
 
 @pytest.mark.parametrize("method", ["ohm", 6, 8])
@@ -245,7 +248,8 @@ def test_document_inactive_ehc(document, method):
     if method == 6:
         assert "temperature_air_annual_mean" in _one(results, BLOCKS).message
     else:
-        assert _one(records, BLOCKS).status == "skipped"
+        assert _one(records, BLOCKS).status == "not_applicable"
+        assert _one(records, BLOCKS).reason == "inapplicable_physics"
         assert BLOCKS not in [r.rule_id for r in results]
 
 
@@ -311,8 +315,7 @@ def test_r3_surface_defaults(document, facet, prop, field, attr, side, state):
         block[name] = None
     findings = RulesRegistry.rules[SURFACES](ValidationContext(document))
     if state == "null":
-        suffix = "MISSING_LAYER_VALUE" if side == "layer" else "MISSING_ARCHETYPE_FIELD"
-        assert findings[0].code.endswith(suffix)
+        assert findings[0].code == "field.needed_by_scheme"
     else:
         assert not findings
 
@@ -338,10 +341,10 @@ def test_r3_profile_initialisation(document, profile):
             (
                 0,
                 "stebbs.profile_appliance.working_day",
-                "STEBBS.PROFILE_INCOMPLETE",
+                "profile.incomplete",
                 "working_day.1",
             ),
-            (0, "stebbs.profile_appliance.holiday", "STEBBS.PROFILE_INCOMPLETE", "holiday"),
+            (0, "stebbs.profile_appliance.holiday", "field.needed_by_scheme", "holiday"),
         ]
     else:
         assert PROFILES not in [r.rule_id for r in results] and REQUIRED not in [
@@ -413,7 +416,7 @@ def test_r4_layer_defaults(document, mode, state, facet, prop, field, attr, defa
         ]
         assert key not in model_error
     else:
-        assert surface_findings[0].code.endswith("NO_LAYERS")
+        assert surface_findings[0].code == "building.same_value_no_layers"
         assert layers in model_error
 
 
@@ -484,7 +487,7 @@ def test_r5_null_vertical_layers_has_no_default_layers(document, mode, facet):
     assert _one(records, SURFACES).status == "completed"
     surface_findings = [r for r in results if r.rule_id == SURFACES]
     assert len(surface_findings) == 1
-    assert surface_findings[0].code.endswith("NO_LAYERS")
+    assert surface_findings[0].code == "building.same_value_no_layers"
     assert f"{facet}s must be defined and non-empty" in _model_error(document)
 
 
@@ -580,9 +583,11 @@ def test_r17_scheduled_day_owner(document, mode, kind, day, shape):
     ]
     assert len(hits) == 1
     assert hits[0].rule_id == PROFILES
-    assert hits[0].code == (
-        "STEBBS.PROFILE_KEYS" if shape == "list" else "STEBBS.PROFILE_INCOMPLETE"
-    )
+    expected_code = {
+        "list": "value.wrong_type",
+        "omitted": "field.needed_by_scheme",
+    }.get(shape, "profile.incomplete")
+    assert hits[0].code == expected_code
     assert f"{key}.{day}" in hits[0].message
 
 
@@ -675,7 +680,11 @@ def test_r18_combined_scheduled_slot_preserves_unrelated_errors(document):
     report = supy.validate_config(document, mode="dev", forcing="off")
     errors = report.errors
     assert sum(i.rule_id == PROFILES for i in errors) == 2
-    model_errors = [i for i in errors if i.rule_id == "pydantic_model"]
+    model_errors = [
+        i
+        for i in errors
+        if i.rule_id == "pydantic_model" or "pydantic_model" in i.also_reported_by
+    ]
     assert model_errors and all(".lat" in i.yaml_path for i in model_errors)
 
 
@@ -726,15 +735,15 @@ def test_r19_structured_merge_and_other_site():
     day = f"properties.{path}.holiday"
     text = f"KCL: {day} must be a 10-minute mapping when STEBBS is enabled"
     science = Issue(
-        "B", "WARNING", "STEBBS.PROFILE_INCOMPLETE", text,
+        "B", "WARNING", "profile.incomplete", text,
         yaml_path=path, site_index=0, site_gridid=7, rule_id=PROFILES,
     )
     dup = Issue(
-        "C", "ERROR", "C.PYDANTIC.VALUE_ERROR", text,
+        "C", "ERROR", "profile.incomplete", text,
         yaml_path=path, site_index=0, rule_id=PROFILES,
     )
     peer = Issue(
-        "C", "ERROR", "C.PYDANTIC.MISSING", "Field required",
+        "C", "ERROR", "field.missing", "Field required",
         yaml_path=f"sites.7.{day}", site_index=1, rule_id=PROFILES,
     )
     model = PhaseReport("C", [dup, peer])
@@ -762,17 +771,17 @@ def test_r20_scheduled_site_punctuation(document, count):
 def test_r20_structured_merge_preserves_independent_findings():
     path = "building_archetype.profile_setpoint_temperature_heating_air"
     slots = [
-        Issue("B", "WARNING", "STEBBS.PROFILE_INCOMPLETE", f"{name}: {path} missing",
+        Issue("B", "WARNING", "profile.incomplete", f"{name}: {path} missing",
               yaml_path=path, site_index=i, rule_id=PROFILES)
         for i, name in enumerate(("North; East", "South; West"))
     ]
     dups = [
-        Issue("C", "ERROR", "C.PYDANTIC.VALUE_ERROR", s.message,
+        Issue("C", "ERROR", "profile.incomplete", s.message,
               yaml_path=path, site_index=s.site_index, rule_id=PROFILES)
         for s in slots
     ]
     independent = Issue(
-        "C", "ERROR", "C.PYDANTIC.VALUE_ERROR", "unrelated failure",
+        "C", "ERROR", "value.invalid", "unrelated failure",
         yaml_path="model.control.tstep", rule_id="pydantic_model",
     )
     model = PhaseReport("C", [*dups, independent])

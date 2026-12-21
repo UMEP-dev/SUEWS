@@ -601,8 +601,8 @@ def test_standalone_model_check_refuses_legacy_ten_minute_profile_aliases(
     report = validate_config(str(in_yaml), mode="public", forcing="off")
     assert report.has_errors
     assert any(
-        issue.code == "pydantic_model"
-        and issue._internal_code == "C.PYDANTIC.EXTRA_FORBIDDEN"
+        issue.rule_id == "pydantic_model"
+        and issue.code == "field.unknown"
         and alias in f"{issue.message} {issue.yaml_path}"
         for issue in report.issues
     ), report.issues

@@ -1,4 +1,4 @@
-//! Native ``suews-engine run`` CLI entry-point guard tests for #2231 (#2202, #2203, #2145).
+//! Native ``suews-engine run`` CLI entry-point guard tests for #2231 (#2202, #2203, #2145, #2945).
 #![cfg(all(feature = "physics", feature = "arrow-output"))]
 // contract: C-VALID, C-NATIVE-ERROR, C-STRICT
 
@@ -137,5 +137,43 @@ fn engine_cli_2145_rejects_missing_and_null_active_drainage_coefficients() {
     assert!(
         err_missing.contains("drain_coef_2") || err_missing.contains("storage_drain_params"),
         "unexpected suews-engine stderr for missing drain_coef_2: {err_missing}"
+    );
+}
+
+#[test]
+fn engine_cli_2945_rejects_unusable_net_radiation_method() {
+    let mut root: Value = serde_yaml::from_str(SAMPLE_YAML).expect("parse sample_resolved.yml");
+    // Flat numeric code, as hand-written engine YAML gives it. The Python data
+    // model would reject 10 (no incoming longwave source in its last digit);
+    // the engine does not validate it, so the kernel's RadMethod guard must.
+    root["model"]["physics"]["net_radiation"] = Value::from(10_i64);
+
+    // RadMethod runs in the first timestep, so unlike the YAML guards above
+    // this case needs forcing: the header and two rows of the sample forcing.
+    let forcing_dir = tempfile::tempdir().expect("tempdir");
+    let sample_forcing = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../supy/sample_data/Kc_2012_data_60.txt");
+    let forcing_text = fs::read_to_string(&sample_forcing).expect("read sample forcing");
+    let forcing_path = forcing_dir.path().join("forcing.txt");
+    let forcing_rows: Vec<&str> = forcing_text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .take(3)
+        .collect();
+    fs::write(&forcing_path, forcing_rows.join("\n") + "\n").expect("write forcing");
+    let control = &mut root["model"]["control"];
+    control["forcing"]["file"]["value"] = Value::from(forcing_path.to_string_lossy().as_ref());
+    control["start_time"] = Value::Null;
+    control["end_time"] = Value::Null;
+
+    let output = run_engine_on_yaml(&root);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "suews-engine run must reject net_radiation = 10"
+    );
+    assert!(
+        stderr.contains("(code 100)") && stderr.contains("NetRadiationMethod value not usable"),
+        "expected fatal code 100 from RadMethod (#2945), got stderr: {stderr}"
     );
 }

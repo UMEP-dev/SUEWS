@@ -65,7 +65,7 @@ def test_validate_sample_config_succeeds() -> None:
         f"Sample config rejected with errors: {envelope.get('errors')}"
     )
     assert not envelope.get("errors"), envelope.get("errors")
-    assert [w.get("issue_code") for w in envelope.get("warnings", [])] == [
+    assert [w.get("rule_id") for w in envelope.get("warnings", [])] == [
         "land_cover",
         "land_cover",
         "morphology",

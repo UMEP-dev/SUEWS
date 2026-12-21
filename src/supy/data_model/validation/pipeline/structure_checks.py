@@ -28,9 +28,10 @@ from ...core.model import (
     REQUIRED_STEBBS_SWITCHES,
 )
 from ...core.type import NULL_REJECTED_FIELDS, RefValue
-from ..rules.spartacus_ehc_kernels import valid_count
+from ..rules.spartacus_ehc_kernels import layer_count_code, valid_count
 from ..rules.typed_view import model_integer
-from ..read_conditions import compile_activation_graph, pattern_of
+from ..problem_codes import FIELD_MISSING, LAYER_INPUT, LAYER_LENGTH, LAYER_LIMIT
+from ..read_conditions import absent_field_code, compile_activation_graph, pattern_of
 from ...core.surface import (
     normalise_vertical_layer_optical_keys_in_raw_config,
 )
@@ -1372,33 +1373,23 @@ def combine_vertical_checks(structure, science) -> None:
     first, second = record(structure), record(science)
     if first is None or second is None:
         return
+    # Matched on the private ``_layer_check`` marks, never on ``code``.
     repaired = {
         issue.yaml_path
         for issue in structure.issues
-        if issue._internal_code == "A.DIMENSION_MISMATCH"
+        if issue._layer_check == LAYER_LENGTH
     }
     limits = {
         issue.yaml_path
         for issue in structure.issues
-        if issue._internal_code == "A.NLAYER_LIMIT"
+        if issue._layer_check == LAYER_LIMIT
     }
     science.issues = [
         issue
         for issue in science.issues
         if not (
-            (
-                issue._internal_code == "STRUCTURE.VERTICAL_LAYER_DIMENSIONS"
-                and issue.yaml_path in repaired
-            )
-            or (
-                issue._internal_code == "STRUCTURE.VERTICAL_LAYER_INPUT"
-                and issue.yaml_path in limits
-            )
-            or (
-                issue.rule_id == rule
-                and first.get("blocked_by")
-                and second.get("blocked_by")
-            )
+            (issue._layer_check == LAYER_LENGTH and issue.yaml_path in repaired)
+            or (issue._layer_check == LAYER_INPUT and issue.yaml_path in limits)
         )
     ]
 
@@ -1406,6 +1397,7 @@ def combine_vertical_checks(structure, science) -> None:
     def priority(entry):
         return (
             entry["status"] == "incomplete",
+            entry["status"] == "blocked",
             bool(entry.get("blocked_by")),
             entry["blocks"],
         )
@@ -1415,11 +1407,35 @@ def combine_vertical_checks(structure, science) -> None:
         if priority(first) >= priority(second)
         else (science, structure)
     )
-    record(keep)["issue_count"] = sum(
-        issue.rule_id == rule
+    kept_rec = record(keep)
+    if first["status"] == "blocked" and second["status"] == "blocked":
+        merged_blocked_by = list(
+            dict.fromkeys([
+                *(first.get("blocked_by") or ()),
+                *(second.get("blocked_by") or ()),
+            ])
+        )
+        if merged_blocked_by:
+            kept_rec["blocked_by"] = merged_blocked_by
+    retained = [
+        issue
         for report in (structure, science)
         for issue in report.issues
-    )
+        if issue.rule_id == rule
+    ]
+    kept_rec["issue_count"] = len(retained)
+    if kept_rec["status"] != "incomplete":
+        has_blocking = any(
+            issue.severity == "ERROR" or issue.verdict == "needs_input"
+            for issue in retained
+        )
+        kept_rec["blocks"] = has_blocking
+        if has_blocking:
+            kept_rec["verdict"] = "needs_input"
+        elif retained:
+            kept_rec["verdict"] = kept_rec.get("verdict") or "notice"
+        else:
+            kept_rec["verdict"] = None
     drop.extra["rule_evaluations"] = [
         r for r in drop.rule_evaluations if r["rule_id"] != rule
     ]
@@ -1855,7 +1871,7 @@ def _validate_single_forcing_file(
 
 
 RUNTIME_FORCING_WARNING = (
-    "model.control.forcing.file is null: forcing-file checks were skipped. "
+    "model.control.forcing.file is null: forcing-file checks were deferred. "
     "Supply forcing with SUEWSSimulation.update_forcing() before run()."
 )
 
@@ -2283,6 +2299,7 @@ def create_analysis_report(
     nlayer_limit_errors=None,
     forcing_warnings=None,
     migration_errors=None,
+    gridiv_issues=None,
 ):
     """Create analysis report with summary of changes."""
     report_lines = []
@@ -2316,6 +2333,7 @@ def create_analysis_report(
         forbidden_extras = categorised["ACTION_NEEDED"]
 
     migration_errors = migration_errors or []
+    gridiv_issues = list(gridiv_issues or ())
     total_action_needed = (
         urgent_count
         + len(forbidden_extras)
@@ -2323,11 +2341,20 @@ def create_analysis_report(
         + nlayer_limit_errors_count
         + forcing_errors_count
         + len(migration_errors)
+        + len(gridiv_issues)
     )
     has_action_items = total_action_needed > 0
 
     if has_action_items:
         report_lines.append("## ACTION NEEDED")
+
+        if gridiv_issues:
+            report_lines.append(
+                f"- Found ({len(gridiv_issues)}) duplicate site gridiv error(s):"
+            )
+            for issue in gridiv_issues:
+                report_lines.append(f"-- {issue.message}")
+            report_lines.append("")
 
         for error_msg in migration_errors:
             report_lines.append(f"- {error_msg}")
@@ -2889,6 +2916,8 @@ def annotate_missing_parameters(
             if forcing == "on"
             else _MISSING
         )
+        # Check duplicate site gridiv values before normalisation and forcing checks (gh#2885).
+        gridiv_applies, gridiv_issues = _evaluate_site_gridiv_unique(raw_user_data)
         legacy_soil = _uses_legacy_observed_soil(raw_user_data)
         soil_conflicts = _soil_contract_conflicts(raw_user_data)
         from ..applicability import capture_written_switch_paths
@@ -2928,8 +2957,9 @@ def annotate_missing_parameters(
             user_file=user_file,
             uptodate_file=uptodate_file,
             report_file=report_file,
-            code="A.PIPELINE.FILE_NOT_FOUND",
+            code="document.not_found",
             message=f"File not found: {e}",
+            rule_id="file_not_found",
         )
     except yaml.YAMLError as e:
         print(f"Error: Invalid YAML - {e}")
@@ -2937,8 +2967,9 @@ def annotate_missing_parameters(
             user_file=user_file,
             uptodate_file=uptodate_file,
             report_file=report_file,
-            code="A.PIPELINE.YAML_PARSE_ERROR",
+            code="document.yaml_syntax",
             message=f"Invalid YAML: {e}",
+            rule_id="yaml_parse_error",
         )
 
     # Decide vertical_layer_dimensions applicability before running nlayer checks.
@@ -2965,12 +2996,13 @@ def annotate_missing_parameters(
 
     # Validate forcing data if enabled
     forcing_errors = []
+    forcing_paths = None
     if forcing == "on":
         # Extract physics configuration if available
         physics_config = None
         if user_data and "model" in user_data and "physics" in user_data["model"]:
             physics_config = user_data["model"]["physics"]
-        forcing_errors, _ = validate_forcing_data(
+        forcing_errors, forcing_paths = validate_forcing_data(
             user_file,
             physics=physics_config,
             _preloaded_user_data=forcing_user_data,
@@ -3010,6 +3042,7 @@ def annotate_missing_parameters(
         or nlayer_limit_errors
         or forcing_warnings
         or migration_errors
+        or gridiv_issues
     )
     uptodate_content = render_structure_document(
         publication_text,
@@ -3035,6 +3068,7 @@ def annotate_missing_parameters(
             nlayer_limit_errors,
             forcing_warnings,
             migration_errors,
+            gridiv_issues=gridiv_issues,
         )
     else:
         print("No missing in standard parameters found!")
@@ -3054,8 +3088,13 @@ def annotate_missing_parameters(
         or nlayer_limit_errors
         or forcing_errors
         or migration_errors
+        or gridiv_issues
     )
     if has_action_needed:
+        if gridiv_issues:
+            print("Action needed: DUPLICATE SITE GRIDIV errors:")
+            for issue in gridiv_issues:
+                print(f"  - {issue.message}")
         if migration_errors:
             print("Action needed: LEGACY SOIL-MOISTURE migration:")
             for error_msg in migration_errors:
@@ -3134,37 +3173,41 @@ def annotate_missing_parameters(
         nlayer_limit_errors=nlayer_limit_errors,
         forcing_warnings=forcing_warnings,
         migration_errors=migration_errors,
+        gridiv_issues=gridiv_issues,
     )
-    if vl_blocked_by:
-        from ..catalogue.rules_core import invalid_field_result, rule_blocked_result
+    if vl_blocked_by and _invalid_fields_out is None:
+        from ..catalogue.rules_core import invalid_field_result
 
-        issues.append(
-            replace(
-                rule_blocked_result(
-                    "vertical_layer_dimensions", vl_blocked_by
-                ).to_issue(),
-                phase="A",
+        for exc in vl_invalid.values():
+            issues.append(
+                replace(invalid_field_result(exc).to_issue(), phase="A")
             )
-        )
-        if _invalid_fields_out is None:
-            for exc in vl_invalid.values():
-                issues.append(
-                    replace(invalid_field_result(exc).to_issue(), phase="A")
-                )
     forcing_deferred = forcing == "on" and forcing_file_is_runtime(user_data)
+    forcing_blocked = (
+        forcing == "on"
+        and not forcing_deferred
+        and not forcing_errors
+        and forcing_paths is None
+    )
     rule_evals = _build_phase_a_rule_evaluations(
+        vl_checked=True,
         vl_active=vl_active,
         vl_blocked_by=vl_blocked_by,
         nlayer_limit_errors=nlayer_limit_errors,
         dimension_errors=dimension_errors,
         forcing_ran=(forcing == "on"),
+        forcing_enabled=(forcing == "on"),
         forcing_deferred=forcing_deferred,
+        forcing_blocked=forcing_blocked,
         forcing_errors=forcing_errors,
         forcing_warnings=forcing_warnings,
         schema_ran=True,
         missing_params=missing_params,
         extra_params=extra_params,
         migration_errors=migration_errors,
+        gridiv_checked=True,
+        gridiv_applies=gridiv_applies,
+        gridiv_issues=gridiv_issues,
     )
     return PhaseReport(
         phase="A",
@@ -3176,21 +3219,60 @@ def annotate_missing_parameters(
     )
 
 
+def _evaluate_site_gridiv_unique(raw_data) -> tuple[bool, list]:
+    """Evaluate ``site_gridiv_unique`` before forcing checks (gh#2885)."""
+    from ..rules.site_kernels import (  # ruff: ignore[import-outside-top-level]
+        find_duplicate_site_gridids,
+    )
+    from .report_schema import (  # ruff: ignore[import-outside-top-level]
+        SEVERITY_ERROR,
+        Issue,
+    )
+
+    applies, duplicates = find_duplicate_site_gridids(raw_data)
+    issues = []
+    for gridiv, indices in duplicates:
+        site_refs = ", ".join(f"sites[{idx}]" for idx in indices)
+        issues.append(
+            Issue(
+                phase="A",
+                severity=SEVERITY_ERROR,
+                code="site.duplicate_gridiv",
+                message=(
+                    f"Duplicate gridiv {gridiv} is shared by {site_refs}. "
+                    "Assign a distinct integer gridiv to each site."
+                ),
+                yaml_path="sites",
+                category="SITE",
+                verdict="needs_input",
+                rule_id="site_gridiv_unique",
+            )
+        )
+    return applies, issues
+
+
 def _build_phase_a_rule_evaluations(
     *,
+    vl_checked: bool = False,
     vl_active: bool = False,
     vl_blocked_by: Sequence[str] = (),
     nlayer_limit_errors=None,
     dimension_errors=None,
     dimension_error_exc: BaseException | None = None,
     forcing_ran: bool = False,
+    forcing_enabled: bool = False,
     forcing_deferred: bool = False,
+    forcing_blocked: bool = False,
     forcing_errors=None,
     forcing_warnings=None,
     schema_ran: bool = False,
     missing_params=None,
     extra_params=None,
     migration_errors=None,
+    gridiv_checked: bool = False,
+    gridiv_applies: bool = False,
+    gridiv_issues=None,
+    stop_reason: str = "upstream_failed",
 ) -> list[dict]:
     """Build ``RuleEvaluationRecord`` dicts for Phase A's static catalogue rules."""
     from ..catalogue.rules_core import (  # ruff: ignore[import-outside-top-level]
@@ -3205,7 +3287,8 @@ def _build_phase_a_rule_evaluations(
         records.append(
             RuleEvaluationRecord(
                 rule_id="schema_completeness",
-                status="skipped",
+                status="blocked",
+                reason=stop_reason,  # type: ignore[arg-type]
                 verdict=None,
                 blocks=False,
                 issue_count=0,
@@ -3250,16 +3333,29 @@ def _build_phase_a_rule_evaluations(
         records.append(
             RuleEvaluationRecord(
                 rule_id="vertical_layer_dimensions",
-                status="skipped",
-                issue_count=1,
+                status="blocked",
+                reason="invalid_input",
+                issue_count=0,
                 blocked_by=tuple(vl_blocked_by),
+            )
+        )
+    elif not vl_checked:
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="vertical_layer_dimensions",
+                status="blocked",
+                reason=stop_reason,  # type: ignore[arg-type]
+                verdict=None,
+                blocks=False,
+                issue_count=0,
             )
         )
     elif not vl_active:
         records.append(
             RuleEvaluationRecord(
                 rule_id="vertical_layer_dimensions",
-                status="skipped",
+                status="not_applicable",
+                reason="inapplicable_physics",
                 verdict=None,
                 blocks=False,
                 issue_count=0,
@@ -3283,17 +3379,90 @@ def _build_phase_a_rule_evaluations(
             )
         )
 
-    # 3. forcing_data
+    # 3. site_gridiv_unique (evaluated before forcing checks; gh#2885)
+    dup_list = list(gridiv_issues or ())
+    if not gridiv_checked:
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="site_gridiv_unique",
+                status="blocked",
+                reason=stop_reason,  # type: ignore[arg-type]
+                verdict=None,
+                blocks=False,
+                issue_count=0,
+            )
+        )
+    elif not gridiv_applies:
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="site_gridiv_unique",
+                status="not_applicable",
+                reason="inapplicable_physics",
+                verdict=None,
+                blocks=False,
+                issue_count=0,
+            )
+        )
+    else:
+        dup_blocks = bool(dup_list)
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="site_gridiv_unique",
+                status="completed",
+                verdict=compute_rule_verdict(
+                    status="completed",
+                    has_issue=dup_blocks,
+                    fix="none",
+                    blocks=dup_blocks,
+                ),
+                blocks=dup_blocks,
+                issue_count=len(dup_list),
+            )
+        )
+
+    # 4. forcing_data
     f_errs = list(forcing_errors or ())
     f_warns = list(forcing_warnings or ())
-    if not forcing_ran or (forcing_deferred and not f_errs):
+    if forcing_deferred and not f_errs:
         records.append(
             RuleEvaluationRecord(
                 rule_id="forcing_data",
-                status="skipped",
+                status="blocked",
+                reason="deferred_input",
                 verdict=None,
                 blocks=False,
-                issue_count=len(f_warns) if forcing_deferred else 0,
+                issue_count=len(f_warns),
+            )
+        )
+    elif not forcing_ran:
+        if stop_reason == "parse_failed":
+            f_status = "blocked"
+            f_reason = "parse_failed"
+        elif forcing_enabled:
+            f_status = "blocked"
+            f_reason = "deferred_input"
+        else:
+            f_status = "not_applicable"
+            f_reason = "disabled"
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="forcing_data",
+                status=f_status,  # type: ignore[arg-type]
+                reason=f_reason,  # type: ignore[arg-type]
+                verdict=None,
+                blocks=False,
+                issue_count=0,
+            )
+        )
+    elif forcing_ran and not f_errs and forcing_blocked:
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="forcing_data",
+                status="blocked",
+                reason="upstream_failed",
+                verdict=None,
+                blocks=False,
+                issue_count=0,
             )
         )
     else:
@@ -3324,12 +3493,11 @@ def _phase_a_failure_report(
     report_file,
     code: str,
     message: str,
-    rule_id: str | None = None,
+    rule_id: str,
 ):
     """Build a single-error ``PhaseReport`` for Phase A I/O failures."""
     from .report_schema import Issue, PhaseReport, SEVERITY_ERROR
 
-    resolved_rule_id = rule_id or code.rsplit(".", 1)[-1].lower()
     return PhaseReport(
         phase="A",
         issues=[Issue(
@@ -3339,12 +3507,16 @@ def _phase_a_failure_report(
             message=message,
             category="PIPELINE",
             verdict="needs_input",
-            rule_id=resolved_rule_id,
+            rule_id=rule_id,
         )],
         yaml_in=user_file,
         yaml_out=uptodate_file,
         text_report_path=report_file,
-        extra={"rule_evaluations": _build_phase_a_rule_evaluations()},
+        extra={
+            "rule_evaluations": _build_phase_a_rule_evaluations(
+                stop_reason="parse_failed"
+            )
+        },
     )
 
 
@@ -3357,6 +3529,7 @@ def _issues_from_phase_a_state(
     nlayer_limit_errors,
     forcing_warnings=None,
     migration_errors=None,
+    gridiv_issues=None,
 ):
     """Translate Phase A's accumulated lists into ``Issue`` objects.
 
@@ -3377,7 +3550,7 @@ def _issues_from_phase_a_state(
         SEVERITY_WARNING,
     )
 
-    issues = []
+    issues = list(gridiv_issues or ())
 
     for entry in missing_params or []:
         full_path, _standard_value, is_physics = entry
@@ -3385,7 +3558,8 @@ def _issues_from_phase_a_state(
         issues.append(Issue(
             phase="A",
             severity=severity,
-            code="A.MISSING_PARAM.CRITICAL" if is_physics else "A.MISSING_PARAM",
+            code=absent_field_code(str(full_path), unresolved=FIELD_MISSING),
+            _envelope_error="MISSING_REQUIRED_FIELD" if is_physics else None,
             message=f"Missing parameter: {full_path}",
             yaml_path=str(full_path),
             category="STRUCTURE",
@@ -3397,7 +3571,7 @@ def _issues_from_phase_a_state(
         issues.append(Issue(
             phase="A",
             severity=SEVERITY_WARNING,
-            code="A.EXTRA_PARAM",
+            code="field.unknown",
             message=f"Parameter not in standard schema: {full_path}",
             yaml_path=str(full_path),
             category="STRUCTURE",
@@ -3417,32 +3591,34 @@ def _issues_from_phase_a_state(
         issues.append(Issue(
             phase="A",
             severity=SEVERITY_ERROR,
-            code="A.DIMENSION_MISMATCH",
+            code="vertical_layers.dimension_mismatch",
             message=message,
             yaml_path=str(path),
             category="STRUCTURE",
             verdict="needs_input",
             rule_id="vertical_layer_dimensions",
+            _layer_check=LAYER_LENGTH,
         ))
 
     for entry in nlayer_limit_errors or []:
-        path, _value, err_message = entry
+        path, value, err_message = entry
         issues.append(Issue(
             phase="A",
             severity=SEVERITY_ERROR,
-            code="A.NLAYER_LIMIT",
+            code=layer_count_code(value),
             message=err_message,
             yaml_path=str(path),
             category="STRUCTURE",
             verdict="needs_input",
             rule_id="vertical_layer_dimensions",
+            _layer_check=LAYER_LIMIT,
         ))
 
     for err_message in forcing_errors or []:
         issues.append(Issue(
             phase="A",
             severity=SEVERITY_ERROR,
-            code="A.FORCING",
+            code="forcing.invalid",
             message=str(err_message),
             category="FORCING",
             verdict="needs_input",
@@ -3453,7 +3629,7 @@ def _issues_from_phase_a_state(
         issues.append(Issue(
             phase="A",
             severity=SEVERITY_ERROR,
-            code="A.LEGACY_SOIL_MIGRATION",
+            code="field.legacy_name",
             message=str(err_message),
             yaml_path="model.physics",
             category="STRUCTURE",
@@ -3465,7 +3641,7 @@ def _issues_from_phase_a_state(
         issues.append(Issue(
             phase="A",
             severity=SEVERITY_WARNING,
-            code="A.FORCING.RUNTIME",
+            code="forcing.runtime_warning",
             message=str(warning_message),
             yaml_path="model.control.forcing.file",
             category="FORCING",

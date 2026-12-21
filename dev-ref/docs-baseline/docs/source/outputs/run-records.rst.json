@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/outputs/run-records.rst",
+  "commit": "0fe4c9e2fff064b53b4cbdf1faf4ebf5ebefa51b",
+  "page_hash": "0f7787030fbc4c0d31af47bd3dd19791e6bb547407cca99efbbbe9bd66c7046a",
+  "cache_key": null,
+  "status": "blocked",
+  "blocking_reason": "No standalone dual-blind exercise-docs run has been executed on this newly extracted page in this Draft PR (requires compiled supy environment and dual-blind compile); temporary Draft placeholder pending maintainer acceptance or full exercise-docs run.",
+  "findings": [],
+  "untested_scope": [
+    "Checkpoint creation/resumption and provenance.json emission checks via suews run / suews diagnose.",
+    "suews://runs/{run_id}/provenance MCP resource (carried forward from d39e44089c2dbdc7bcac80e30a2ea4da268d1328).",
+    "Legacy checkpoint schema v1-3 regeneration errors (carried forward from d39e44089c2dbdc7bcac80e30a2ea4da268d1328)."
+  ],
+  "evidence": [
+    "Blocker: no standalone dual-blind exercise-docs compile/execution has been run in this mechanical-extraction Draft PR (https://github.com/UMEP-dev/SUEWS/pull/2969, commit 0fe4c9e2fff064b53b4cbdf1faf4ebf5ebefa51b); temporary Draft baseline placeholder requiring maintainer acceptance or replacement by a full exercise-docs run before merge (the PR report remains incomplete while blocked).",
+    "Historical lineage: extracted verbatim from docs/source/outputs/index.rst at #2968. An earlier revision of outputs/index.rst was exercised at d39e44089c2dbdc7bcac80e30a2ea4da268d1328 (UMEP-dev/SUEWS#2188 Issue Artifact 7, 'Stage 2 Batch 3 Exercise Report 2026-12-03'); any content added to outputs/index.rst after d39e44089c is not covered by that earlier run.",
+    "Claimed static/build checks on this Draft PR (check_doc_sources, validate_baseline, Sphinx HTML build): not independently re-run as an exercise-docs compile."
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Pending @sunt05 0-docs:exercised sign-off on https://github.com/UMEP-dev/SUEWS/pull/2969 (prior parent baseline at d39e44089c signed off at https://github.com/UMEP-dev/SUEWS/pull/2551#issuecomment-7395697837)."
+  }
+}

@@ -233,7 +233,7 @@ def test_cli_phase_a_annotates_missing_optional_and_critical_params(
     assert opt_code == 0, opt_env
     opt_issues = opt_env["data"]["validation_report"]["findings"]
     assert not any(
-        issue["code"] == "schema_completeness"
+        issue["rule_id"] == "schema_completeness"
         and issue.get("yaml_path") == "model.control.start_time"
         for issue in opt_issues
     )
@@ -259,7 +259,7 @@ def test_cli_phase_a_annotates_missing_optional_and_critical_params(
     assert crit_code == 1, crit_env
     crit_findings = crit_env["data"]["validation_report"]["findings"]
     assert any(
-        issue["code"] == "schema_completeness"
+        "schema_completeness" in (issue["rule_id"], *(issue.get("also_reported_by") or ()))
         and issue.get("severity") == "ERROR"
         and issue.get("yaml_path") == "model.physics.net_radiation"
         for issue in crit_findings
@@ -327,11 +327,11 @@ def test_cli_phase_a_detects_nlayer_mismatch_from_shared_parse(
 
     exit_code, envelope = _invoke_phase_a_cli(tmp_path, monkeypatch, source)
     assert exit_code == 1, envelope
-    codes = {
-        issue["code"]
+    rule_ids = {
+        issue["rule_id"]
         for issue in envelope["data"]["validation_report"]["findings"]
     }
-    assert "vertical_layer_dimensions" in codes
+    assert "vertical_layer_dimensions" in rule_ids
     updated = yaml.load(
         Path(envelope["data"]["updated_yaml"]).read_text(encoding="utf-8"),
         Loader=yaml.SafeLoader,
@@ -390,7 +390,7 @@ def test_cli_phase_a_handles_empty_yaml_without_sentinel_confusion(
     assert envelope["status"] == "error"
     issues = envelope["data"]["validation_report"]["findings"]
     assert any(
-        issue["code"] == "yaml_not_mapping" and "NoneType" in issue["message"]
+        issue["rule_id"] == "yaml_not_mapping" and "NoneType" in issue["message"]
         for issue in issues
     ), issues
 
@@ -425,8 +425,8 @@ def test_direct_phase_a_missing_file_returns_file_not_found(tmp_path: Path) -> N
             forcing="off",
         )
     assert report.has_errors
-    assert report.issues[0].code == "file_not_found"
-    assert report.issues[0]._internal_code == "A.PIPELINE.FILE_NOT_FOUND"
+    assert report.issues[0].rule_id == "file_not_found"
+    assert report.issues[0].code == "document.not_found"
 
 
 # ---------------------------------------------------------------------------
@@ -450,7 +450,7 @@ def test_cli_phase_a_refuses_older_labelled_observed_soil_at_the_entry(
     exit_code, envelope = _invoke_phase_a_cli(tmp_path, monkeypatch, source)
     assert exit_code == 1, envelope
     issues = envelope["data"]["validation_report"]["findings"]
-    assert [issue["code"] for issue in issues] == ["schema_version"]
+    assert [issue["rule_id"] for issue in issues] == ["schema_version"]
     assert "converted together with its xsmd forcing" in issues[0]["message"]
     assert "suews convert" in issues[0]["message"]
     assert source.read_text(encoding="utf-8") == legacy_text
@@ -530,7 +530,7 @@ def test_legacy_key_beside_its_current_spelling_is_not_renamed_onto_it(
     clashes = [
         issue
         for issue in issues
-        if issue["code"] == "spelling_clash"
+        if issue["rule_id"] == "spelling_clash"
     ]
     assert len(clashes) == 1
     assert clashes[0]["yaml_path"] == "model.physics.diagmethod"
@@ -574,7 +574,7 @@ def test_older_stebbs_master_spellings_are_extra_keys_not_restricted_features(
     extra_paths = {
         issue["yaml_path"]
         for issue in issues
-        if issue["code"] == "schema_completeness"
+        if "schema_completeness" in (issue["rule_id"], *(issue.get("also_reported_by") or ()))
     }
     assert any(path.endswith("stebbsmethod") for path in extra_paths), issues
     assert any(path.endswith("stebbs_method") for path in extra_paths), issues
@@ -602,11 +602,11 @@ def test_malformed_yaml_error_paths_across_cli_phase_a_and_loader(
     dev_code, dev_env = _invoke_phase_a_cli(tmp_path, monkeypatch, bad, mode="dev")
     assert dev_code == 1, dev_env
     assert dev_env["status"] == "error"
-    dev_codes = {
-        issue["code"]
+    dev_rule_ids = {
+        issue["rule_id"]
         for issue in dev_env["data"]["validation_report"]["findings"]
     }
-    assert "yaml_parse_error" in dev_codes
+    assert "yaml_parse_error" in dev_rule_ids
 
     # 3. Direct validate_config and annotate_missing_parameters report yaml_parse_error
     with as_file(_SAMPLE_RESOURCE) as standard_path:
@@ -622,12 +622,12 @@ def test_malformed_yaml_error_paths_across_cli_phase_a_and_loader(
         )
     assert direct_run.has_errors
     assert any(
-        i.code == "yaml_parse_error" and i._internal_code == "A.PIPELINE.YAML_PARSE_ERROR"
+        i.rule_id == "yaml_parse_error" and i.code == "document.yaml_syntax"
         for i in direct_run.issues
     )
     assert direct_ann.has_errors
-    assert direct_ann.issues[0].code == "yaml_parse_error"
-    assert direct_ann.issues[0]._internal_code == "A.PIPELINE.YAML_PARSE_ERROR"
+    assert direct_ann.issues[0].rule_id == "yaml_parse_error"
+    assert direct_ann.issues[0].code == "document.yaml_syntax"
 
     # 4. SUEWSConfig.from_yaml raises yaml.YAMLError
     with pytest.raises(yaml.YAMLError):

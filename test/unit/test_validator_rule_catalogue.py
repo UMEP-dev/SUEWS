@@ -13,14 +13,19 @@ through public entry points for:
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Callable, Mapping
+import contextlib
 import copy
 from dataclasses import dataclass, field, fields
 from functools import lru_cache
 from importlib import import_module
 from importlib.resources import files
+import io
+import json
 from pathlib import Path
 import pkgutil
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -38,6 +43,12 @@ from supy.data_model.validation import (
     resolve_rule_execution_order,
 )
 from supy.data_model.validation.catalogue import RulesRegistry
+from supy.data_model.validation.problem_codes import (
+    CHECK_PASSED,
+    PROBLEM_CODES,
+    RULE_FAILED,
+    SHARED_EXECUTION_CODES,
+)
 from supy.data_model.validation.core.yaml_helpers import (
     get_mean_annual_air_temperature,
     get_mean_monthly_air_temperature,
@@ -150,16 +161,6 @@ def _disable_stebbs(data: dict[str, Any]) -> None:
 
 def _evaluation(report: ValidationReport, rule_id: str) -> dict[str, Any] | None:
     records = [r for r in report.rule_evaluations if r["rule_id"] == rule_id]
-    # ``SUEWSSimulation.check_readiness()`` runs an inner ``forcing="off"``
-    # config pass (recording runtime rules as ``skipped``) before appending
-    # the live simulation readiness record for the same ``rule_id``.
-    if (
-        len(records) == 2
-        and records[0]["status"] == "skipped"
-        and records[0]["issue_count"] == 0
-        and not records[0].get("blocked_by")
-    ):
-        return records[1]
     assert len(records) <= 1, f"{rule_id} evaluated more than once: {records}"
     return records[0] if records else None
 
@@ -168,15 +169,8 @@ def _rule_issues(report: ValidationReport, rule_id: str) -> list[Any]:
     return [i for i in report.issues if i.rule_id == rule_id]
 
 
-def _non_pass_rule_issues(report: ValidationReport, rule_id: str) -> list[Any]:
-    return [i for i in _rule_issues(report, rule_id) if i.severity != "PASS"]
-
-
 def _matches(issue: Any, severity: str, code: str) -> bool:
-    raw = issue._internal_code
-    return issue.severity == severity and (
-        raw == code or raw.startswith(code + ",")
-    )
+    return issue.severity == severity and issue.code == code
 
 
 def _has_read_condition_or_guard(rule_id: str, meta: RuleMetadata) -> bool:
@@ -366,25 +360,38 @@ def _observed_water_use_without_internal_use(data: dict[str, Any]) -> None:
 
 
 def _all_surfaces_active_clean_land_cover(data: dict[str, Any]) -> None:
-    """Give every land-cover surface a positive fraction summing to 1.0 with valid soilstore."""
+    """Apply the gh#2883 pass example 1: all seven surfaces active, summing to 1.0."""
     land_cover = _props(data)["land_cover"]
     initial_states = _states(data)
-    transferred = 0.0
-    for surf in ("bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
-        props = land_cover[surf]
-        if float(props["sfr"]["value"]) <= 0.0:
-            props["sfr"]["value"] = 0.01
-            transferred += 0.01
-            if surf != "water" and surf in initial_states:
-                initial_states[surf]["soilstore"] = {"value": 50.0}
-    land_cover["paved"]["sfr"]["value"] = round(
-        float(land_cover["paved"]["sfr"]["value"]) - transferred, 6
-    )
+    land_cover["evetr"]["sfr"]["value"] = 0.01
+    land_cover["bsoil"]["sfr"]["value"] = 0.01
+    land_cover["paved"]["sfr"]["value"] = 0.41
+    initial_states["evetr"]["soilstore"]["value"] = 50.0
+    initial_states["bsoil"]["soilstore"]["value"] = 50.0
 
 
 def _geometry_consistent_faibldg(data: dict[str, Any]) -> None:
     """Set ``bldgs.faibldg`` inside the geometry-advisory band for the sample site."""
     _props(data)["land_cover"]["bldgs"]["faibldg"] = {"value": 0.19}
+
+
+def _two_sites_with_gridids(first: int | None, second: int | None) -> Mutation:
+    """Duplicate the sample site and assign *first* and *second* gridiv values."""
+
+    def _mutate(data: dict[str, Any]) -> None:
+        second_site = copy.deepcopy(data["sites"][0])
+        second_site["name"] = "SecondSite"
+        if first is None:
+            data["sites"][0].pop("gridiv", None)
+        else:
+            data["sites"][0]["gridiv"] = first
+        if second is None:
+            second_site.pop("gridiv", None)
+        else:
+            second_site["gridiv"] = second
+        data["sites"].append(second_site)
+
+    return _mutate
 
 
 def _alb_min_above_alb_max(data: dict[str, Any]) -> None:
@@ -510,8 +517,8 @@ def _forcing_missing_reports(
     cfg_path = _copy_short_sample_case(tmp_path / "forcing_missing", data)
     report = supy.validate_config(cfg_path, forcing="on", science_fixes="off")
     forcing_hits = _rule_issues(report, "forcing_data")
-    assert forcing_hits and {i.code for i in forcing_hits} == {"forcing_data"}
-    assert {i._internal_code for i in forcing_hits} == {"A.FORCING"}
+    assert forcing_hits and {i.rule_id for i in forcing_hits} == {"forcing_data"}
+    assert {i.code for i in forcing_hits} == {"forcing.invalid"}
     return report
 
 
@@ -589,10 +596,10 @@ def _restart_missing_checkpoint_reports(
         checkpoint=tmp_path / "missing_checkpoint.json",
     )
     restart_hits = _rule_issues(report, "restart_readiness")
-    assert [(i.code, i._internal_code, i.yaml_path) for i in restart_hits] == [
+    assert [(i.rule_id, i.code, i.yaml_path) for i in restart_hits] == [
         # The checkpoint is a command argument, not a configuration field, so
         # the finding names no path (gh#2871).
-        ("restart_readiness", "C.RUNTIME.RESTART_INVALID", None)
+        ("restart_readiness", "runtime.restart_invalid", None)
     ]
     return report
 
@@ -705,7 +712,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "experimental_features": RuleCaseSpec(
         reports=_run_in_memory(_enable_stebbs, kwargs={"mode": "public"}),
         severity="ERROR",
-        code="MODE.PUBLIC.RESTRICTED_FEATURE",
+        code="scheme.experimental",
         verdict="cannot_run",
         yaml_path="model.physics",
         applies_quiet=_run_in_memory(kwargs={"mode": "public"}, cacheable=True),
@@ -713,7 +720,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "schema_completeness": RuleCaseSpec(
         reports=_run_in_memory(_pop("net_radiation", _physics)),
         severity="ERROR",
-        code="A.MISSING_PARAM.CRITICAL",
+        code="field.missing",
         verdict="cannot_run",
         yaml_path="model.physics.net_radiation",
         applies_quiet=_QUIET_DEFAULT,
@@ -721,7 +728,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "vertical_layer_dimensions": RuleCaseSpec(
         reports=_run_in_memory(_vertical_layer_mismatch),
         severity="ERROR",
-        code="A.DIMENSION_MISMATCH",
+        code="vertical_layers.dimension_mismatch",
         verdict="cannot_run",
         yaml_path="sites[0].properties.vertical_layers.veg_frac",
         applies_quiet=_run_in_memory(_enable_spartacus, cacheable=True),
@@ -730,7 +737,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "spartacus_inputs_present": RuleCaseSpec(
         reports=_run_in_memory(_invalid_stream),
         severity="ERROR",
-        code="PHYSICS.SPARTACUS_INPUTS",
+        code="value.out_of_range",
         yaml_path="sites[0].properties.spartacus.n_stream_sw_urban",
         verdict="cannot_run",
         applies_quiet=_run_in_memory(_enable_spartacus, cacheable=True),
@@ -739,7 +746,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "spartacus_geometry": RuleCaseSpec(
         reports=_run_in_memory(_high_building),
         severity="ERROR",
-        code="PHYSICS.SPARTACUS_GEOMETRY",
+        code="spartacus.height_exceeds_domain",
         yaml_path="sites[0].properties.land_cover.bldgs.bldgh",
         verdict="cannot_run",
         applies_quiet=_run_in_memory(_enable_spartacus, cacheable=True),
@@ -748,7 +755,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "ehc_facet_inputs_present": RuleCaseSpec(
         reports=_run_in_memory(_short_temperature),
         severity="ERROR",
-        code="PHYSICS.EHC_FACET_INPUTS",
+        code="vertical_layers.dimension_mismatch",
         yaml_path="sites[0].initial_states.paved.temperature",
         verdict="cannot_run",
         applies_quiet=_run_in_memory(_enable_ehc, cacheable=True),
@@ -760,7 +767,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _set(("roughness_sublayer",), {"value": None}, _physics)
         ),
         severity="ERROR",
-        code="PHYSICS.MODEL_PHYSICS_ROUGHNESS_SUBLAYER",
+        code="field.missing",
         verdict="cannot_run",
         yaml_path="model.physics.roughness_sublayer",
         applies_quiet=_QUIET_DEFAULT,
@@ -768,14 +775,14 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "option_dependencies": RuleCaseSpec(
         reports=_run_in_memory(_set(("stability",), {"value": 4}, _physics)),
         severity="ERROR",
-        code="MODEL_OPTIONS.RSLMETHOD-STABILITYMETHOD",
+        code="scheme.incompatible",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
     ),
     "rsl_building_frontal_area": RuleCaseSpec(
         reports=_run_in_memory(_pop("faibldg", _bldgs)),
         severity="ERROR",
-        code="PHYSICS.RSL_BUILDING_FRONTAL_AREA",
+        code="field.missing",
         verdict="cannot_run",
         yaml_path="sites[0].properties.land_cover.bldgs.faibldg",
         applies_quiet=_QUIET_DEFAULT,
@@ -786,7 +793,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "dyohm_storage_inputs": RuleCaseSpec(
         reports=_run_in_memory(_building_dyohm_zero_lambda_c),
         severity="ERROR",
-        code="PHYSICS.DYOHM_LAMBDA_C_POSITIVE",
+        code="value.out_of_range",
         verdict="cannot_run",
         yaml_path="sites[0].properties.lambda_c",
         applies_quiet=_run_in_memory(_building_dyohm, cacheable=True),
@@ -795,7 +802,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "physics_scheme_fields_present": RuleCaseSpec(
         reports=_run_in_memory(_ehc_null_stability_control),
         severity="ERROR",
-        code="PHYSICS.SCHEME_FIELD_NULL",
+        code="field.needed_by_scheme",
         verdict="cannot_run",
         yaml_path="model.physics.control_ehc_stability",
         applies_quiet=_QUIET_DEFAULT,
@@ -804,26 +811,34 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         ),
     ),
     "land_cover": RuleCaseSpec(
-        reports=_run_in_memory(_bump_paved_sfr(0.2)),
-        severity="ERROR",
-        code="LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR",
-        verdict="cannot_run",
-        yaml_path="sites[0].properties.land_cover.paved.sfr",
+        # Built from the gh#2883 specification examples (fail example 1 / pass
+        # example 1) with explicit public/off/suggest settings; verdict
+        # ``config_runnable`` is recorded as observed on the packaged sample.
+        reports=_run_in_memory(
+            kwargs={"mode": "public", "forcing": "off", "science_fixes": "suggest"},
+            cacheable=True,
+        ),
+        severity="WARNING",
+        code="land_cover.surface_inactive",
+        verdict="config_runnable",
+        yaml_path="sites[0].properties.land_cover.evetr",
         applies_quiet=_run_in_memory(
-            _all_surfaces_active_clean_land_cover, cacheable=True
+            _all_surfaces_active_clean_land_cover,
+            kwargs={"mode": "public", "forcing": "off", "science_fixes": "suggest"},
+            cacheable=True,
         ),
     ),
     "geographic": RuleCaseSpec(
         reports=_run_in_memory(_set(("lat",), {"value": None}, _props)),
         severity="ERROR",
-        code="GEOGRAPHY.LAT",
+        code="field.missing",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
     ),
     "irrigation_weekday_flags": RuleCaseSpec(
         reports=_run_in_memory(_set(("irrigation", "daywat", "monday"), 0.5, _props)),
         severity="ERROR",
-        code="IRRIGATION.DAYWAT_FLAG",
+        code="value.not_allowed",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
         not_applicable=_run_in_memory(_set(("water_use",), "observed", _physics)),
@@ -831,7 +846,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "irrigation": RuleCaseSpec(
         reports=_run_in_memory(_active_irrigation_unpaired_end),
         severity="ERROR",
-        code="IRRIGATION.IE_END.OUT_OF_RANGE",
+        code="value.out_of_range",
         verdict="cannot_run",
         applies_quiet=_run_in_memory(
             _active_irrigation_valid_window, cacheable=True
@@ -839,17 +854,36 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         not_applicable=_QUIET_DEFAULT,
     ),
     # --- Site scalars, DLS, irrigation inputs and conductance ----------------
+    "site_gridiv_unique": RuleCaseSpec(
+        reports=_run_in_memory(
+            _two_sites_with_gridids(87, 87),
+            kwargs={"mode": "public", "forcing": "off", "science_fixes": "suggest"},
+        ),
+        severity="ERROR",
+        code="site.duplicate_gridiv",
+        verdict="cannot_run",
+        yaml_path="sites",
+        applies_quiet=_run_in_memory(
+            _two_sites_with_gridids(87, 42),
+            kwargs={"mode": "public", "forcing": "off", "science_fixes": "suggest"},
+            cacheable=True,
+        ),
+        not_applicable=_run_in_memory(
+            kwargs={"mode": "public", "forcing": "off", "science_fixes": "suggest"},
+            cacheable=True,
+        ),
+    ),
     "site_required_scheme_fields": RuleCaseSpec(
         reports=_run_in_memory(_set(("irrigation",), None, _props)),
         severity="ERROR",
-        code="SITE.REQUIRED_FIELD_MISSING",
+        code="field.missing",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
     ),
     "roughness_length_order": RuleCaseSpec(
         reports=_run_in_memory(_z0m_above_zdm),
         severity="ERROR",
-        code="SITE.ROUGHNESS_LENGTH_ORDER",
+        code="value.wrong_order",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
         not_applicable=_run_in_memory(_roughness_inputs_unread, cacheable=True),
@@ -857,14 +891,14 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "site_scheme_scalars_present": RuleCaseSpec(
         reports=_run_in_memory(_set(("n_buildings",), {"value": -1}, _props)),
         severity="ERROR",
-        code="SITE.SCHEME_SCALAR_INVALID",
+        code="value.out_of_range",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
     ),
     "dls_schedule_mismatch": RuleCaseSpec(
         reports=_run_in_memory(_dls_pair(50, 300)),
         severity="INFO",
-        code="GEOGRAPHY.DLS_SCHEDULE_MISMATCH",
+        code="geography.dls_schedule_mismatch",
         verdict="config_runnable",
         # The sample site (London, 2012) computes DST days 85 and 302.
         applies_quiet=_run_in_memory(_dls_pair(85, 302), cacheable=True),
@@ -873,14 +907,14 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "irrigation_engine_inputs_present": RuleCaseSpec(
         reports=_run_in_memory(_observed_water_use_without_internal_use),
         severity="ERROR",
-        code="IRRIGATION.ENGINE_INPUT_MISSING",
+        code="field.missing",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
     ),
     "conductance_parameters_present": RuleCaseSpec(
         reports=_run_in_memory(_set(("conductance", "g_max"), {"value": None}, _props)),
         severity="WARNING",
-        code="CONDUCTANCE.MISSING_PARAMETERS",
+        code="field.missing",
         # A null g_max also fails the model's vegetated-surface check.
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
@@ -888,7 +922,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "forcing_height": RuleCaseSpec(
         reports=_run_in_memory(_set(("z",), {"value": 2.0}, _props)),
         severity="ERROR",
-        code="FORCING.PROPERTIES_Z",
+        code="forcing.height_below_canopy",
         verdict="cannot_run",
         yaml_path="sites[0].properties.z",
         applies_quiet=_QUIET_DEFAULT,
@@ -898,7 +932,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _set(("land_cover", "bldgs", "faibldg"), {"value": 0.0}, _props)
         ),
         severity="ERROR",
-        code="LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE",
+        code="value.out_of_range",
         verdict="cannot_run",
         yaml_path="sites[0].properties.land_cover.bldgs.faibldg",
         applies_quiet=_run_in_memory(_geometry_consistent_faibldg, cacheable=True),
@@ -906,7 +940,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "output_stream_chunk": RuleCaseSpec(
         reports=_run_in_memory(_output_options(stream_chunk=1, freq=2100)),
         severity="ERROR",
-        code="MODEL_CONTROL.OUTPUT_STREAM_CHUNK",
+        code="output.stream_chunk",
         verdict="cannot_run",
         applies_quiet=_run_in_memory(_output_options(stream_chunk=1)),
         not_applicable=_QUIET_DEFAULT,
@@ -914,21 +948,21 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "output_provisional_groups": RuleCaseSpec(
         reports=_run_in_memory(_output_options(groups=["BEERS"])),
         severity="WARNING",
-        code="MODEL_CONTROL.OUTPUT_GROUPS",
+        code="output.provisional_groups",
         verdict="config_runnable",
         applies_quiet=_QUIET_DEFAULT,
     ),
     "output_frequency_timestep": RuleCaseSpec(
         reports=_run_in_memory(_output_options(freq=301)),
         severity="ERROR",
-        code="MODEL_CONTROL.OUTPUT_FREQ",
+        code="output.frequency_timestep",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
     ),
     "output_daylight_timezone": RuleCaseSpec(
         reports=_run_in_memory(_output_options(timestamp_reference="daylight")),
         severity="WARNING",
-        code="MODEL_CONTROL.OUTPUT_TIMESTAMP_REFERENCE",
+        code="output.timestamp_reference",
         verdict="config_runnable",
         applies_quiet=_run_in_memory(_daylight_nonzero_offset),
         not_applicable=_QUIET_DEFAULT,
@@ -936,7 +970,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "net_radiation_observed_ldown_sample_forcing": RuleCaseSpec(
         reports=_run_in_memory(_sample_ldown),
         severity="WARNING",
-        code="MODEL_CONTROL.FORCING_FILE",
+        code="forcing.sample_lacks_ldown",
         verdict="config_runnable",
         applies_quiet=_run_in_memory(_observed_ldown),
         not_applicable=_QUIET_DEFAULT,
@@ -944,7 +978,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "veg_albedo": RuleCaseSpec(
         reports=_run_in_memory(_set(("dectr", "alb_id"), {"value": None}, _states)),
         severity="INFO",
-        code="SEASONAL.DECTR_ALB_ID",
+        code="initial_state.computed_at_run",
         verdict="config_runnable",
         yaml_path="sites[0].initial_states.dectr.alb_id",
         applies_quiet=_QUIET_DEFAULT,
@@ -960,7 +994,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             stebbs=True,
         ),
         severity="ERROR",
-        code="ARCHETYPE.REFLECTIVITY_WALL_EXTERNAL",
+        code="building.facet_radiation_sum",
         verdict="cannot_run",
         applies_quiet=_QUIET_STEBBS,
         not_applicable=_SKIP_STEBBS_OFF,
@@ -971,7 +1005,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             stebbs=True,
         ),
         severity="ERROR",
-        code="MODEL_OPTIONS.BUILDING_ARCHETYPE_PROFILE_METABOLISM",
+        code="stebbs.metabolism_without_occupants",
         verdict="cannot_run",
         yaml_path="sites[0].properties.building_archetype.profile_metabolism",
         applies_quiet=_QUIET_STEBBS,
@@ -983,7 +1017,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             stebbs=True,
         ),
         severity="ERROR",
-        code="MODEL_OPTIONS.STEBBS_DAYLIGHT_CONTROL",
+        code="value.not_allowed",
         verdict="cannot_run",
         yaml_path="sites[0].properties.stebbs.daylight_control",
         applies_quiet=_QUIET_STEBBS,
@@ -992,7 +1026,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "internal_shading": RuleCaseSpec(
         reports=_run_in_memory(_internal_shading_out_of_range, stebbs=True),
         severity="ERROR",
-        code="STEBBS.REDUCTION_FACTOR_SHADING.OUT_OF_RANGE",
+        code="value.out_of_range",
         verdict="cannot_run",
         yaml_path="sites[0].properties.stebbs.reduction_factor_shading",
         applies_quiet=_QUIET_STEBBS,
@@ -1001,7 +1035,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "stebbs_blocks_present": RuleCaseSpec(
         reports=_run_in_memory(_set(("stebbs",), None, _props), stebbs=True, kwargs={"mode": "public"}),
         severity="ERROR",
-        code="STEBBS.BLOCKS",
+        code="field.needed_by_scheme",
         verdict="cannot_run",
         applies_quiet=_QUIET_STEBBS,
         not_applicable=_SKIP_STEBBS_OFF,
@@ -1011,7 +1045,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _set(("stebbs", "depth_ground"), None, _props), stebbs=True, kwargs={"mode": "public"}
         ),
         severity="ERROR",
-        code="STEBBS.REQUIRED_PARAMETERS",
+        code="field.needed_by_scheme",
         verdict="cannot_run",
         applies_quiet=_QUIET_STEBBS,
         not_applicable=_SKIP_STEBBS_OFF,
@@ -1022,7 +1056,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             stebbs=True, kwargs={"mode": "public"},
         ),
         severity="ERROR",
-        code="STEBBS.PROFILE_INCOMPLETE",
+        code="profile.incomplete",
         verdict="cannot_run",
         applies_quiet=_QUIET_STEBBS,
         not_applicable=_SKIP_STEBBS_OFF,
@@ -1030,7 +1064,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "ten_minute_profile_keys": RuleCaseSpec(
         reports=_run_in_memory(_set(("stebbs", "profile_appliance", "holiday", "01"), 0, _props)),
         severity="ERROR",
-        code="STEBBS.PROFILE_KEYS",
+        code="profile.bad_keys",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
     ),
@@ -1039,7 +1073,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _enable_stebbs_same_albedo_checked, kwargs={"mode": "public"}
         ),
         severity="ERROR",
-        code="SAME_SURFACE.SAME_ALBEDO_WALL.ARCHETYPE_MISMATCH",
+        code="building.same_value_archetype_differs",
         verdict="cannot_run",
         applies_quiet=_run_in_memory(_uniform_wall),
         not_applicable=_QUIET_STEBBS,
@@ -1047,7 +1081,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "stebbs_props": RuleCaseSpec(
         reports=_run_in_memory(_non_binary_hot_water_profile, stebbs=True),
         severity="ERROR",
-        code="MODEL_OPTIONS.STEBBS_PROFILE_FLOW_HOT_WATER_WORKING_DAY_1",
+        code="value.not_allowed",
         verdict="cannot_run",
         applies_quiet=_QUIET_STEBBS,
         not_applicable=_SKIP_STEBBS_OFF,
@@ -1061,7 +1095,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             stebbs=True,
         ),
         severity="ERROR",
-        code="MODEL_OPTIONS.SETPOINT_TEMPERATURE_COOLING_AIR",
+        code="field.needed_by_scheme",
         verdict="cannot_run",
         applies_quiet=_QUIET_STEBBS,
         not_applicable=_SKIP_STEBBS_OFF,
@@ -1071,7 +1105,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _provided_capacitance_with_unit_fraction, stebbs=True
         ),
         severity="ERROR",
-        code="MODEL_OPTIONS.BUILDING_ARCHETYPE_FRACTION_HEAT_CAPACITY_WALL_EXTERNAL",
+        code="value.out_of_range",
         verdict="cannot_run",
         applies_quiet=_QUIET_STEBBS,
         not_applicable=_SKIP_STEBBS_OFF,
@@ -1079,7 +1113,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "same_albedo": RuleCaseSpec(
         reports=_run_in_memory(_enable_stebbs),
         severity="WARNING",
-        code="MODEL_OPTIONS.SAME_ALBEDO_WALL",
+        code="building.same_value_unchecked",
         verdict="config_runnable",
         yaml_path="model.physics.stebbs.same_albedo_wall",
         applies_quiet=_run_in_memory(
@@ -1090,7 +1124,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "same_emissivity": RuleCaseSpec(
         reports=_run_in_memory(_enable_stebbs),
         severity="WARNING",
-        code="MODEL_OPTIONS.SAME_EMISSIVITY_WALL",
+        code="building.same_value_unchecked",
         verdict="config_runnable",
         yaml_path="model.physics.stebbs.same_emissivity_wall",
         applies_quiet=_run_in_memory(
@@ -1102,7 +1136,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "land_cover_fraction_fix": RuleCaseSpec(
         reports=_run_in_memory(_bump_paved_sfr(5e-5)),
         severity="SUGGESTION",
-        code="SCIENCE.PAVED_SFR",
+        code="land_cover.fraction_drift",
         verdict="config_runnable",
         yaml_path="sites[0].properties.land_cover.paved.sfr",
         applies_quiet=_QUIET_DEFAULT,
@@ -1110,7 +1144,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "initial_state_temperatures": RuleCaseSpec(
         reports=_run_in_memory(_enable_stebbs),
         severity="SUGGESTION",
-        code="SCIENCE.STEBBS_TEMPERATURE_AIR_OUTDOOR_INITIAL",
+        code="initial_state.seasonal_value",
         verdict="config_runnable",
         yaml_path="sites[0].properties.stebbs.temperature_air_outdoor_initial",
         applies_quiet=_run_in_memory(
@@ -1121,7 +1155,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "seasonal_lai_albedo": RuleCaseSpec(
         reports=_run_in_memory(),
         severity="SUGGESTION",
-        code="SCIENCE.GRASS_ALB_ID",
+        code="initial_state.seasonal_value",
         verdict="config_runnable",
         yaml_path="sites[0].initial_states.grass.alb_id",
         applies_quiet=_run_in_memory(_aligned_seasonal_lai_albedo, cacheable=True),
@@ -1132,7 +1166,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _set(("paved", "soilstore"), {"value": 1.0e6}, _states)
         ),
         severity="SUGGESTION",
-        code="SCIENCE.INITIAL_STATES_PAVED_SOILSTORE",
+        code="value.out_of_range",
         verdict="config_runnable",
         yaml_path="sites[0].initial_states.paved.soilstore",
         applies_quiet=_QUIET_DEFAULT,
@@ -1140,7 +1174,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "dls_timezone_fix": RuleCaseSpec(
         reports=_run_in_memory(_set(("timezone",), {"value": 5}, _props)),
         severity="SUGGESTION",
-        code="SCIENCE.TIMEZONE",
+        code="geography.timezone_mismatch",
         verdict="config_runnable",
         yaml_path="sites[0].properties.timezone",
         applies_quiet=_QUIET_DEFAULT,
@@ -1156,7 +1190,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             stebbs=True,
         ),
         severity="SUGGESTION",
-        code="SCIENCE.BUILDING_ARCHETYPE_FRACTION_HEAT_CAPACITY_WALL_EXTERNAL",
+        code="field.unused_value",
         verdict="config_runnable",
         applies_quiet=_QUIET_STEBBS,
         not_applicable=_SKIP_STEBBS_OFF,
@@ -1167,7 +1201,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "disabled_scheme_nullification": RuleCaseSpec(
         reports=_run_in_memory(),
         severity="SUGGESTION",
-        code="SCIENCE.STEBBS",
+        code="field.unused_value",
         verdict="config_runnable",
         yaml_path="sites[0].properties.stebbs",
         applies_quiet=_run_in_memory(_nulled_disabled_schemes, cacheable=True),
@@ -1175,10 +1209,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "setpoint_cleanup": RuleCaseSpec(
         reports=_run_in_memory(_enable_stebbs),
         severity="SUGGESTION",
-        code=(
-            "SCIENCE.BUILDING_ARCHETYPE_PROFILE_SETPOINT_TEMPERATURE_HEATING_AIR_"
-            "WORKING_DAY"
-        ),
+        code="field.unused_value",
         verdict="config_runnable",
         applies_quiet=_run_in_memory(_cleaned_stebbs_setpoints, cacheable=True),
         not_applicable=_SKIP_STEBBS_OFF,
@@ -1193,7 +1224,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             stebbs=True,
         ),
         severity="SUGGESTION",
-        code="SCIENCE.STEBBS_CONVECTION_COEFFICIENT_WINDOW_INTERNAL",
+        code="field.unused_value",
         verdict="config_runnable",
         yaml_path="sites[0].properties.stebbs.convection_coefficient_window_internal",
         applies_quiet=_QUIET_STEBBS,
@@ -1205,7 +1236,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _set(("anthropogenic_emissions", "heat", "ahprof_24hr", "working_day"), {}, _props)
         ),
         severity="ERROR",
-        code="EMISSIONS.HOURLY_PROFILE",
+        code="profile.incomplete",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
         not_applicable=_run_in_memory(_set(("emissions",), {"heat": "observed"}, _physics)),
@@ -1215,7 +1246,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _set(("anthropogenic_emissions", "heat", "popdensnighttime"), -1, _props)
         ),
         severity="ERROR",
-        code="EMISSIONS.INPUT",
+        code="value.out_of_range",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
         not_applicable=_run_in_memory(_set(("emissions",), {"heat": "observed"}, _physics)),
@@ -1225,7 +1256,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _set(("anthropogenic_emissions", "co2", "emission_factor_co2_fuel"), None, _props)
         ),
         severity="WARNING",
-        code="EMISSIONS.CO2_MISSING",
+        code="field.needed_by_scheme",
         verdict="config_runnable",
         applies_quiet=_QUIET_DEFAULT,
         not_applicable=_run_in_memory(_set(("emissions",), {"heat": "observed"}, _physics)),
@@ -1235,7 +1266,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _set(("land_cover", "grass", "lai", "lai_power", "growth_lai"), None, _props)
         ),
         severity="ERROR",
-        code="EMISSIONS.BIOGENIC",
+        code="field.missing",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
         not_applicable=_run_in_memory(
@@ -1245,7 +1276,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "vegetation_albedo_range": RuleCaseSpec(
         reports=_run_in_memory(_alb_min_above_alb_max),
         severity="ERROR",
-        code="LAND_COVER.ALBEDO.MIN_ABOVE_MAX",
+        code="value.wrong_order",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
     ),
@@ -1258,7 +1289,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             )
         ),
         severity="ERROR",
-        code="LAND_COVER.POROSITY.MIN_NOT_BELOW_MAX",
+        code="value.wrong_order",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
     ),
@@ -1271,7 +1302,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             )
         ),
         severity="ERROR",
-        code="LAND_COVER.WATER_DISTRIBUTION.INVALID",
+        code="land_cover.water_routing",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
     ),
@@ -1280,7 +1311,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _set(("land_cover", "paved", "soil_depth"), {"value": 0.0}, _props)
         ),
         severity="ERROR",
-        code="LAND_COVER.SOIL_DEPTH.ZERO_WITH_CAPACITY",
+        code="land_cover.soil_depth_zero",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
         not_applicable=_run_in_memory(
@@ -1292,7 +1323,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _set(("land_cover", "dectr", "lai", "lai_max"), {"value": 0.0}, _props)
         ),
         severity="ERROR",
-        code="LAND_COVER.LAI_MAX.NOT_POSITIVE",
+        code="value.out_of_range",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
         not_applicable=_run_in_memory(
@@ -1308,7 +1339,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             )
         ),
         severity="ERROR",
-        code="LAND_COVER.DRAINAGE.DRAIN_COEF_1",
+        code="field.missing",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
         not_applicable=_run_in_memory(
@@ -1322,7 +1353,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             )
         ),
         severity="ERROR",
-        code="LAND_COVER.DRAINAGE.STORAGE_DRAIN_PARAMS",
+        code="field.missing",
         verdict="cannot_run",
         applies_quiet=_ENGINE_CONTRACT_QUIET,
         yaml_path="sites[0].properties.land_cover.paved.storage_drain_params",
@@ -1340,7 +1371,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             )
         ),
         severity="ERROR",
-        code="IRRIGATION.NULL_DAY",
+        code="field.missing",
         verdict="cannot_run",
         applies_quiet=_ENGINE_CONTRACT_QUIET,
         yaml_path="sites[0].properties.irrigation.daywat.monday",
@@ -1355,27 +1386,27 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             )
         ),
         severity="WARNING",
-        code="LAND_COVER.LAI_RANGE",
+        code="value.wrong_order",
         verdict="config_runnable",
         applies_quiet=_QUIET_DEFAULT,
         not_applicable=_run_in_memory(
             _shift_sfr_to("paved", _VEGETATED_SURFACES), cacheable=True
         ),
     ),
-    "snow_block_present": _snow_case(_set(("snow",), None, _props), "SNOW.BLOCK"),
+    "snow_block_present": _snow_case(_set(("snow",), None, _props), "field.needed_by_scheme"),
     "snow_parameter_order": _snow_case(
-        _set(("snow", "water_holding_capacity_min"), 0.2, _props), "SNOW.PARAMETERS"
+        _set(("snow", "water_holding_capacity_min"), 0.2, _props), "value.wrong_order"
     ),
     "snow_initial_states_range": _snow_case(
-        _set(("snowalb",), 1.2, _states), "SNOW.STATES"
+        _set(("snowalb",), 1.2, _states), "value.out_of_range"
     ),
     "snow_engine_inputs_present": _snow_case(
-        _set(("snow", "snow_density_min"), None, _props), "SNOW.INPUT"
+        _set(("snow", "snow_density_min"), None, _props), "field.needed_by_scheme"
     ),
     "soil_observation_consistency": RuleCaseSpec(
         reports=_run_in_memory(_observed_soil_moisture(0.5)),
         severity="ERROR",
-        code="SOIL_OBSERVATION.INCONSISTENT",
+        code="soil_observation.inconsistent",
         verdict="cannot_run",
         applies_quiet=_run_in_memory(_observed_soil_moisture(0.35), cacheable=True),
         not_applicable=_QUIET_DEFAULT,
@@ -1386,14 +1417,14 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             lambda data: data["sites"][0]["properties"].__setitem__("lat", "not_a_float")
         ),
         severity="ERROR",
-        code="C.PYDANTIC.FLOAT_PARSING",
+        code="value.wrong_type",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
     ),
     "critical_physics_nulls": RuleCaseSpec(
         reports=_critical_physics_missing_reports,
         severity="ERROR",
-        code="C.MISSING_PARAM.NET_RADIATION",
+        code="field.missing",
         verdict="cannot_run",
         yaml_path="model.physics.net_radiation",
         applies_quiet=_QUIET_DEFAULT,
@@ -1404,7 +1435,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         # consistency kernel rule directly.
         reports=_land_cover_sum_kernel_reports,
         severity="ERROR",
-        code="C.LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR",
+        code="land_cover.fraction_sum",
         verdict="cannot_run",
         applies_quiet=_QUIET_DEFAULT,
     ),
@@ -1412,7 +1443,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "forcing_data": RuleCaseSpec(
         reports=_forcing_missing_reports,
         severity="ERROR",
-        code="A.FORCING",
+        code="forcing.invalid",
         verdict="cannot_run",
         applies_quiet=_forcing_on_clean,
         not_applicable=_forcing_off_skipped,
@@ -1420,7 +1451,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "run_period": RuleCaseSpec(
         reports=_run_period_outside_forcing_reports,
         severity="ERROR",
-        code="A.FORCING.RUN_PERIOD",
+        code="forcing.run_period",
         verdict="cannot_run",
         yaml_path="model.control.start_time",
         applies_quiet=_forcing_on_clean,
@@ -1429,7 +1460,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "restart_readiness": RuleCaseSpec(
         reports=_restart_missing_checkpoint_reports,
         severity="ERROR",
-        code="C.RUNTIME.RESTART_INVALID",
+        code="runtime.restart_invalid",
         verdict="cannot_run",
         applies_quiet=_forcing_on_clean,
         not_applicable=_forcing_off_skipped,
@@ -1437,7 +1468,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "backend_readiness": RuleCaseSpec(
         reports=_backend_unavailable_reports,
         severity="ERROR",
-        code="C.RUNTIME.BACKEND_UNAVAILABLE",
+        code="runtime.backend_unavailable",
         verdict="cannot_run",
         yaml_path="model.physics",
         applies_quiet=_backend_available_quiet,
@@ -1446,18 +1477,852 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
 }
 
 
+def _shipped_catalogue() -> dict[str, RuleMetadata]:
+    """Return the shipped catalogue (excluding any test-registered rules)."""
+    shipped_fns = {
+        rid
+        for rid, fn in RulesRegistry.rules.items()
+        if fn.__module__.startswith("supy.data_model.validation.")
+    }
+    return {
+        rid: meta
+        for rid, meta in RulesRegistry.catalogue().items()
+        if rid in shipped_fns or rid not in RulesRegistry.rules
+    }
+
+
+@dataclass(frozen=True)
+class DiagnosticFinding:
+    """Normalised finding captured from a diagnostic's real emission route."""
+
+    rule_id: str | None
+    severity: str
+    code: str
+    yaml_path: str | None = None
+    verdict: str | None = None
+
+
+@dataclass(frozen=True)
+class DiagnosticObservation:
+    """Findings and optional whole-report verdict from one diagnostic run."""
+
+    findings: tuple[DiagnosticFinding, ...]
+    report_verdict: str | None = None
+
+
+DiagnosticRunner = Callable[[Path, pytest.MonkeyPatch], DiagnosticObservation]
+
+
+@dataclass(frozen=True)
+class DiagnosticCaseSpec:
+    """Emission and matching clean route for one event-driven diagnostic."""
+
+    reports: DiagnosticRunner
+    clean: DiagnosticRunner
+    severity: str
+    code: str
+    verdict: str | None
+    yaml_path: str | None = None
+    allow_pathless: bool = False
+    finding_verdict: str | None = None
+    requires_schema_path: bool = True
+
+
+def _observe_report(report: ValidationReport) -> DiagnosticObservation:
+    return DiagnosticObservation(
+        findings=tuple(
+            DiagnosticFinding(
+                rule_id=issue.rule_id,
+                severity=issue.severity,
+                code=issue.code,
+                yaml_path=issue.yaml_path,
+                verdict=issue.verdict,
+            )
+            for issue in report.issues
+        ),
+        report_verdict=report.verdict,
+    )
+
+
+def _observe_results(results: list[Any]) -> DiagnosticObservation:
+    return DiagnosticObservation(
+        findings=tuple(
+            DiagnosticFinding(
+                rule_id=res.rule_id,
+                severity=(res.severity or res.status).upper(),
+                code=res.code,
+                yaml_path=res.path if hasattr(res, "path") else res.yaml_path,
+                verdict=res.verdict,
+            )
+            for res in results
+        ),
+        report_verdict=None,
+    )
+
+
+def _diag_clean_dict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    return _observe_report(_QUIET_DEFAULT(tmp_path, monkeypatch))
+
+
+def _diag_clean_file(
+    tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    cfg_path = _copy_short_sample_case(tmp_path / "clean_file", _load_sample_dict())
+    return _observe_report(supy.validate_config(cfg_path, mode="dev", science_fixes="off"))
+
+
+def _diag_mutated_dict(
+    mutate: Mutation, *, kwargs: Mapping[str, Any] | None = None
+) -> DiagnosticRunner:
+    extra = {"mode": "dev", "science_fixes": "off", **(kwargs or {})}
+
+    def _run(_tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        data = _load_sample_dict()
+        mutate(data)
+        return _observe_report(supy.validate_config(data, **extra))
+
+    return _run
+
+
+def _diag_file_not_found(
+    tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    return _observe_report(supy.validate_config(tmp_path / "does_not_exist.yml"))
+
+
+def _diag_read_error(
+    tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    bad = tmp_path / "invalid_utf8.yml"
+    bad.write_bytes(b"\xff\xfe\x00")
+    return _observe_report(supy.validate_config(bad))
+
+
+def _diag_yaml_parse_error(
+    tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    bad = tmp_path / "syntax.yml"
+    bad.write_text("model:\n  - [\n", encoding="utf-8")
+    return _observe_report(supy.validate_config(bad))
+
+
+def _diag_yaml_not_mapping(
+    tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    bad = tmp_path / "list.yml"
+    bad.write_text("- item1\n- item2\n", encoding="utf-8")
+    return _observe_report(supy.validate_config(bad))
+
+
+def _diag_invalid_document(
+    tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    bad = tmp_path / "alias.yml"
+    bad.write_text("a: &a\n  self: *a\n", encoding="utf-8")
+    return _observe_report(supy.validate_config(bad))
+
+
+def _diag_spelling_clash(data: dict[str, Any]) -> None:
+    _physics(data)["netradiationmethod"] = _physics(data)["net_radiation"]
+
+
+def _diag_normalisation_error(
+    _tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    engine_mod = import_module("supy.data_model.validation.engine")
+
+    def _boom(_data: Any, *, repair: bool = False) -> Any:
+        raise ValueError("synthetic normalisation failure")
+
+    monkeypatch.setattr(engine_mod, "normalise_config", _boom)
+    return _observe_report(
+        supy.validate_config(_load_sample_dict(), mode="dev", science_fixes="off")
+    )
+
+
+def _diag_schema_version(data: dict[str, Any]) -> None:
+    data["schema_version"] = "99.99"
+
+
+def _diag_schema_converted(
+    _tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    fixture = (
+        Path(__file__).resolve().parents[2]
+        / "test"
+        / "fixtures"
+        / "release_configs"
+        / "2026.6.5.yml"
+    )
+    return _observe_report(
+        supy.validate_config(fixture, mode="dev", science_fixes="off", forcing="off")
+    )
+
+
+def _diag_older_schema(valid: bool) -> DiagnosticRunner:
+    schema = {
+        "type": "object",
+        "required": ["model"],
+        "additionalProperties": False,
+        "properties": {"model": {"type": "object"}},
+    }
+
+    def _run(tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        cmd_mod = import_module("supy.cmd.validate_config")
+        tmp_path.mkdir(parents=True, exist_ok=True)
+        cfg_file = tmp_path / ("ok.yml" if valid else "bad.yml")
+        cfg_file.write_text("model: {}\n" if valid else "other: 1\n", encoding="utf-8")
+        result = cmd_mod._dry_run_older_schema_result(cfg_file, schema)
+        assert result["valid"] is valid, result
+        assert result["error_count"] == (0 if valid else len(result["errors"])), result
+        findings = tuple(
+            DiagnosticFinding(
+                rule_id=item.get("rule_id"),
+                severity=item["severity"],
+                code=item["code"],
+                yaml_path=None if item.get("yaml_path") == "root" else item.get("yaml_path"),
+            )
+            for item in result["findings"]
+        )
+        return DiagnosticObservation(findings=findings, report_verdict=result["verdict"])
+
+    return _run
+
+
+def _diag_invalid_field_value(data: dict[str, Any]) -> None:
+    _physics(data)["stebbs"]["enabled"] = "maybe"
+
+
+def _diag_live_model(
+    mutate: Callable[[Any, pytest.MonkeyPatch], None] | None = None,
+) -> DiagnosticRunner:
+    def _run(_tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        from supy.data_model.core import SUEWSConfig  # noqa: PLC0415
+
+        cfg = SUEWSConfig.from_dict(_load_sample_dict())
+        if mutate is not None:
+            mutate(cfg, monkeypatch)
+        return _observe_report(supy.validate_config(cfg, mode="dev", science_fixes="off"))
+
+    return _run
+
+
+def _diag_site_structure(data: dict[str, Any]) -> None:
+    data["sites"] = "not-a-list"
+
+
+def _diag_default_applied(data: dict[str, Any]) -> None:
+    data.pop("schema_version", None)
+
+
+def _diag_default_applied_clean(
+    _tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    from supy.data_model.core import SUEWSConfig  # noqa: PLC0415
+
+    dumped = SUEWSConfig.from_dict(_load_sample_dict()).model_dump(mode="python")
+    return _observe_report(supy.validate_config(dumped, mode="dev", science_fixes="off"))
+
+
+def _diag_profile_key_error_report(
+    _tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    from supy.data_model.core import SUEWSConfig  # noqa: PLC0415
+
+    doc = _load_sample_dict()
+    cfg = SUEWSConfig.from_dict(copy.deepcopy(doc))
+    site_dict = copy.deepcopy(doc["sites"][0])
+    site_dict["properties"]["anthropogenic_emissions"]["heat"]["ahprof_24hr"][
+        "working_day"
+    ]["25"] = 1.0
+    dict_backed = SUEWSConfig.model_construct(
+        model=cfg.model,
+        sites=[site_dict],
+        schema_version=cfg.schema_version,
+    )
+    return _observe_report(
+        supy.validate_config(dict_backed, mode="dev", science_fixes="off")
+    )
+
+
+def _diag_senescence_state_error(cfg: Any, _monkeypatch: pytest.MonkeyPatch) -> None:
+    object.__setattr__(cfg.sites[0].initial_states.dectr.sdd_id, "value", float("nan"))
+
+
+def _diag_non_null_value_error(cfg: Any, _monkeypatch: pytest.MonkeyPatch) -> None:
+    object.__setattr__(cfg.sites[0].properties.land_cover.paved.sfr, "value", None)
+
+
+def _diag_simulation_bounds(data: dict[str, Any]) -> None:
+    data["model"]["control"]["start_time"] = "not-a-date"
+
+
+def _diag_seasonal_bounds_unavailable(data: dict[str, Any]) -> None:
+    data["model"]["control"].pop("start_time", None)
+    data["model"]["control"].pop("end_time", None)
+    data["model"]["control"]["forcing"] = {"file": "missing_forcing_file.txt"}
+
+
+def _diag_fix_loop(kind: str) -> DiagnosticRunner:
+    def _run(_tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        from supy.data_model.validation.pipeline import patches as patches_mod  # noqa: PLC0415
+        from supy.data_model.validation.pipeline import science_checks as sc_mod  # noqa: PLC0415
+
+        errors: list[Any] = []
+        if kind == "conflict":
+            p1 = patches_mod.ConfigPatch(path="a", action="set", new_value=1, source="r1")
+            p2 = patches_mod.ConfigPatch(path="a", action="set", new_value=2, source="r2")
+
+            def _planner(_d: dict[str, Any]) -> Any:
+                return patches_mod.PatchPlan(patches=[p1, p2])
+
+            sc_mod.run_fix_recheck_loop({"a": 0}, _planner, max_rounds=2, errors=errors)
+        elif kind == "oscillation":
+            def _planner(d: dict[str, Any]) -> Any:
+                nxt = 2 if d["a"] == 1 else 1
+                return patches_mod.PatchPlan(
+                    patches=[patches_mod.ConfigPatch(path="a", action="set", new_value=nxt, source="r")]
+                )
+
+            sc_mod.run_fix_recheck_loop({"a": 1}, _planner, max_rounds=4, errors=errors)
+        elif kind == "round_cap":
+            def _planner(d: dict[str, Any]) -> Any:
+                return patches_mod.PatchPlan(
+                    patches=[
+                        patches_mod.ConfigPatch(
+                            path="a", action="set", new_value=d["a"] + 1, source="r"
+                        )
+                    ]
+                )
+
+            sc_mod.run_fix_recheck_loop({"a": 0}, _planner, max_rounds=2, errors=errors)
+        elif kind == "fingerprint":
+            monkeypatch.setattr(
+                sc_mod,
+                "_canonical_state_fingerprint",
+                lambda _d: (_ for _ in ()).throw(RuntimeError("fp boom")),
+            )
+            sc_mod.run_fix_recheck_loop(
+                {"a": 0}, lambda _d: patches_mod.PatchPlan(), max_rounds=2, errors=errors
+            )
+        elif kind == "clean":
+            def _planner(d: dict[str, Any]) -> Any:
+                if d["a"] == 1:
+                    return patches_mod.PatchPlan()
+                return patches_mod.PatchPlan(
+                    patches=[patches_mod.ConfigPatch(path="a", action="set", new_value=1, source="r")]
+                )
+
+            sc_mod.run_fix_recheck_loop({"a": 0}, _planner, max_rounds=2, errors=errors)
+        else:
+            raise AssertionError(kind)
+        return _observe_results(errors)
+
+    return _run
+
+
+def _diag_apply_patches(fail: bool) -> DiagnosticRunner:
+    def _run(_tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        from supy.data_model.validation.pipeline import science_checks as sc_mod  # noqa: PLC0415
+
+        errors: list[Any] = []
+        if fail:
+            monkeypatch.setattr(
+                sc_mod,
+                "run_fix_recheck_loop",
+                lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("patch boom")),
+            )
+        sc_mod._plan_all_scientific_patches(
+            _load_sample_dict(),
+            "2012-01-01",
+            2012,
+            errors=errors,
+            apply_changes=True,
+            selected_rules={"land_cover_fraction_fix"},
+        )
+        return _observe_results(errors)
+
+    return _run
+
+
+def _diag_apply_science_suggestions(fail: bool) -> DiagnosticRunner:
+    def _run(_tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        from supy.data_model.validation.pipeline import patches as patches_mod  # noqa: PLC0415
+        from supy.data_model.validation.pipeline import science_checks as sc_mod  # noqa: PLC0415
+
+        errors: list[Any] = []
+        patch = patches_mod.ConfigPatch(
+            path="a", action="set", new_value=1, source="land_cover_fraction_fix"
+        )
+        sugg = sc_mod.ScienceSuggestion(
+            parameter="a",
+            code="land_cover.fraction_drift",
+            patches=(patch,),
+            suggested_value=1,
+            rule_id="land_cover_fraction_fix",
+        )
+        if fail:
+            monkeypatch.setattr(
+                sc_mod,
+                "_current_suggestions",
+                lambda *_a, **_k: (_ for _ in ()).throw(ValueError("apply boom")),
+            )
+            sc_mod.apply_science_suggestions(
+                {"a": 0}, [sugg], "2012-01-01", 2012, errors=errors
+            )
+        else:
+            drifted = _load_sample_dict()
+            _bump_paved_sfr(5e-5)(drifted)
+            real_suggs = sc_mod.collect_science_suggestions(drifted, "2012-01-01", 2012)
+            lc_sugg = next(
+                s for s in real_suggs if s.rule_id == "land_cover_fraction_fix"
+            )
+            _updated, applied = sc_mod.apply_science_suggestions(
+                drifted, [lc_sugg], "2012-01-01", 2012, errors=errors
+            )
+            assert [adj.rule_id for adj in applied] == ["land_cover_fraction_fix"]
+        return _observe_results(errors)
+
+    return _run
+
+
+def _diag_validation_initialization(
+    _tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    sc_mod = import_module("supy.data_model.validation.pipeline.science_checks")
+    monkeypatch.setattr(
+        sc_mod,
+        "resolve_simulation_parameters",
+        lambda *_a, **_k: (_ for _ in ()).throw(ValueError("init boom")),
+    )
+    return _observe_report(
+        supy.validate_config(_load_sample_dict(), mode="dev", science_fixes="off")
+    )
+
+
+def _diag_validation_summary_clean(
+    _tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+) -> DiagnosticObservation:
+    data = _load_sample_dict()
+    ae = _props(data)["anthropogenic_emissions"]
+    ae["startdls"] = {"value": 85}
+    ae["enddls"] = {"value": 302}
+    return _observe_report(supy.validate_config(data, mode="dev", science_fixes="off"))
+
+
+def _diag_cleanup_warning(with_warning: bool) -> DiagnosticRunner:
+    def _run(_tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        engine_mod = import_module("supy.data_model.validation.engine")
+        staged = SimpleNamespace(
+            phases=[],
+            cleanup_warning="could not remove temp dir" if with_warning else None,
+            evidence_dir=None,
+        )
+        report = engine_mod.ValidationEngine._staged_report(staged, "cfg.yml", "dev", "off")
+        return _observe_report(report)
+
+    return _run
+
+
+def _diag_temporary_cleanup_failed(with_warning: bool) -> DiagnosticRunner:
+    def _run(_tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        cmd_mod = import_module("supy.cmd.validate_config")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cmd_mod._render_pipeline_result(
+                [],
+                None,
+                None,
+                out_format="json",
+                cleanup_warning="could not remove temp dir" if with_warning else None,
+            )
+        payload = json.loads(buf.getvalue())
+        assert payload["status"] == ("warning" if with_warning else "success"), payload
+        assert payload["errors"] == [], payload
+        raw_warnings = payload["warnings"]
+        assert len(raw_warnings) == (1 if with_warning else 0), raw_warnings
+        findings = tuple(
+            DiagnosticFinding(
+                rule_id=item["rule_id"],
+                severity="WARNING",
+                code=item["code"],
+                yaml_path=item.get("path"),
+            )
+            for item in raw_warnings
+        )
+        return DiagnosticObservation(
+            findings=findings, report_verdict=payload["data"]["verdict"]
+        )
+
+    return _run
+
+
+def _diag_staged_phase_a(mode: str) -> DiagnosticRunner:
+    def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        from supy.data_model.validation.pipeline import orchestrator as orch_mod  # noqa: PLC0415
+        from supy.data_model.validation.pipeline.report_schema import PhaseReport  # noqa: PLC0415
+
+        tmp_path.mkdir(parents=True, exist_ok=True)
+        user_file = tmp_path / "user.yml"
+        uptodate_file = tmp_path / "updated.yml"
+        report_file = tmp_path / "report.txt"
+        user_file.write_text("model: {}\n", encoding="utf-8")
+
+        def _stub(**_kwargs: Any) -> PhaseReport:
+            if mode == "exception":
+                raise RuntimeError("staged boom")
+            if mode == "clean":
+                uptodate_file.write_text("# Updated YAML\nmodel: {}\n", encoding="utf-8")
+                report_file.write_text("ok\n", encoding="utf-8")
+            elif mode == "missing_yaml":
+                report_file.write_text("ok\n", encoding="utf-8")
+            elif mode == "malformed_header":
+                uptodate_file.write_text("model: {}\n", encoding="utf-8")
+                report_file.write_text("ok\n", encoding="utf-8")
+            elif mode == "missing_report":
+                uptodate_file.write_text("# Updated YAML\nmodel: {}\n", encoding="utf-8")
+            else:
+                raise AssertionError(mode)
+            return PhaseReport(
+                phase="A",
+                issues=[],
+                yaml_in=str(user_file),
+                yaml_out=str(uptodate_file),
+                text_report_path=str(report_file),
+            )
+
+        monkeypatch.setattr(orch_mod, "annotate_missing_parameters", _stub)
+        phase_report = orch_mod._run_phase_a(
+            str(user_file), None, str(uptodate_file), str(report_file), silent=True
+        )
+        report = ValidationReport(phases=[phase_report])
+        return _observe_report(report)
+
+    return _run
+
+
+DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
+    # --- Document / entry diagnostics ---------------------------------------
+    "file_not_found": DiagnosticCaseSpec(
+        reports=_diag_file_not_found,
+        clean=_diag_clean_file,
+        severity="ERROR",
+        code="document.not_found",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "read_error": DiagnosticCaseSpec(
+        reports=_diag_read_error,
+        clean=_diag_clean_file,
+        severity="ERROR",
+        code="document.unreadable",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "yaml_parse_error": DiagnosticCaseSpec(
+        reports=_diag_yaml_parse_error,
+        clean=_diag_clean_file,
+        severity="ERROR",
+        code="document.yaml_syntax",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "yaml_not_mapping": DiagnosticCaseSpec(
+        reports=_diag_yaml_not_mapping,
+        clean=_diag_clean_file,
+        severity="ERROR",
+        code="document.not_mapping",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "invalid_document": DiagnosticCaseSpec(
+        reports=_diag_invalid_document,
+        clean=_diag_clean_file,
+        severity="ERROR",
+        code="document.invalid",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "spelling_clash": DiagnosticCaseSpec(
+        reports=_diag_mutated_dict(_diag_spelling_clash),
+        clean=_diag_clean_dict,
+        severity="ERROR",
+        code="field.spelling_clash",
+        verdict="cannot_run",
+        yaml_path="model.physics.netradiationmethod",
+        requires_schema_path=False,
+    ),
+    "normalisation_error": DiagnosticCaseSpec(
+        reports=_diag_normalisation_error,
+        clean=_diag_clean_dict,
+        severity="ERROR",
+        code="document.normalisation_failed",
+        verdict="cannot_run",
+        yaml_path="model.physics",
+    ),
+    "schema_version": DiagnosticCaseSpec(
+        reports=_diag_mutated_dict(_diag_schema_version),
+        clean=_diag_clean_dict,
+        severity="ERROR",
+        code="document.schema_unsupported",
+        verdict="cannot_run",
+        yaml_path="schema_version",
+    ),
+    "schema_converted": DiagnosticCaseSpec(
+        reports=_diag_schema_converted,
+        clean=_diag_clean_dict,
+        severity="WARNING",
+        code="document.schema_older",
+        verdict=None,
+        yaml_path="schema_version",
+        finding_verdict="notice",
+    ),
+    "older_schema_validation": DiagnosticCaseSpec(
+        reports=_diag_older_schema(valid=False),
+        clean=_diag_older_schema(valid=True),
+        severity="ERROR",
+        code="field.missing",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    # --- Live model & runner diagnostics ------------------------------------
+    "invalid_field_value": DiagnosticCaseSpec(
+        reports=_diag_mutated_dict(_diag_invalid_field_value),
+        clean=_diag_clean_dict,
+        severity="ERROR",
+        code="value.wrong_type",
+        verdict="cannot_run",
+        yaml_path="model.physics.stebbs.enabled",
+    ),
+    "invalid_model_state": DiagnosticCaseSpec(
+        reports=_diag_live_model(
+            lambda cfg, _mp: object.__setattr__(cfg, "sites", "bad")
+        ),
+        clean=_diag_live_model(),
+        severity="ERROR",
+        code="config.invalid_state",
+        verdict="cannot_run",
+        yaml_path="sites",
+    ),
+    "site_structure": DiagnosticCaseSpec(
+        reports=_diag_mutated_dict(_diag_site_structure),
+        clean=_diag_clean_dict,
+        severity="ERROR",
+        code="value.wrong_type",
+        verdict="cannot_run",
+        yaml_path="sites",
+    ),
+    "default_applied": DiagnosticCaseSpec(
+        reports=_diag_mutated_dict(_diag_default_applied),
+        clean=_diag_default_applied_clean,
+        severity="INFO",
+        code="field.omitted",
+        verdict="config_runnable",
+        yaml_path="schema_version",
+    ),
+    "profile_key_error": DiagnosticCaseSpec(
+        reports=_diag_profile_key_error_report,
+        clean=_diag_live_model(),
+        severity="ERROR",
+        code="profile.bad_keys",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "senescence_state_error": DiagnosticCaseSpec(
+        reports=_diag_live_model(_diag_senescence_state_error),
+        clean=_diag_live_model(),
+        severity="ERROR",
+        code="value.invalid",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "non_null_value_error": DiagnosticCaseSpec(
+        reports=_diag_live_model(_diag_non_null_value_error),
+        clean=_diag_live_model(),
+        severity="ERROR",
+        code="field.missing",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    # --- Planner & lifecycle diagnostics ------------------------------------
+    "simulation_bounds": DiagnosticCaseSpec(
+        reports=_diag_mutated_dict(_diag_simulation_bounds),
+        clean=_diag_clean_dict,
+        severity="ERROR",
+        code="run.bounds_invalid",
+        verdict="cannot_run",
+        yaml_path="model.control.start_time",
+    ),
+    "seasonal_bounds_unavailable": DiagnosticCaseSpec(
+        reports=_diag_mutated_dict(
+            _diag_seasonal_bounds_unavailable,
+            kwargs={"science_fixes": "suggest"},
+        ),
+        clean=_diag_clean_dict,
+        severity="WARNING",
+        code="run.season_unknown",
+        verdict="config_runnable",
+        yaml_path="model.control.start_time",
+    ),
+    "patch_conflict": DiagnosticCaseSpec(
+        reports=_diag_fix_loop("conflict"),
+        clean=_diag_fix_loop("clean"),
+        severity="ERROR",
+        code="validator.patch_conflict",
+        verdict=None,
+        yaml_path="a",
+        finding_verdict="needs_input",
+        requires_schema_path=False,
+    ),
+    "fix_oscillation": DiagnosticCaseSpec(
+        reports=_diag_fix_loop("oscillation"),
+        clean=_diag_fix_loop("clean"),
+        severity="ERROR",
+        code="validator.fix_oscillation",
+        verdict=None,
+        yaml_path="validation.fix_loop",
+        finding_verdict="needs_input",
+        requires_schema_path=False,
+    ),
+    "fix_round_cap": DiagnosticCaseSpec(
+        reports=_diag_fix_loop("round_cap"),
+        clean=_diag_fix_loop("clean"),
+        severity="ERROR",
+        code="validator.fix_oscillation",
+        verdict=None,
+        yaml_path="validation.fix_loop",
+        finding_verdict="needs_input",
+        requires_schema_path=False,
+    ),
+    "apply_patches": DiagnosticCaseSpec(
+        reports=_diag_apply_patches(fail=True),
+        clean=_diag_apply_patches(fail=False),
+        severity="ERROR",
+        code=RULE_FAILED,
+        verdict=None,
+        finding_verdict="incomplete",
+        requires_schema_path=False,
+    ),
+    "apply_science_suggestions": DiagnosticCaseSpec(
+        reports=_diag_apply_science_suggestions(fail=True),
+        clean=_diag_apply_science_suggestions(fail=False),
+        severity="ERROR",
+        code=RULE_FAILED,
+        verdict=None,
+        finding_verdict="incomplete",
+        requires_schema_path=False,
+    ),
+    "fix_loop_fingerprint": DiagnosticCaseSpec(
+        reports=_diag_fix_loop("fingerprint"),
+        clean=_diag_fix_loop("clean"),
+        severity="ERROR",
+        code=RULE_FAILED,
+        verdict=None,
+        finding_verdict="incomplete",
+        requires_schema_path=False,
+    ),
+    "validation_initialization": DiagnosticCaseSpec(
+        reports=_diag_validation_initialization,
+        clean=_diag_clean_dict,
+        severity="ERROR",
+        code="validator.init_failed",
+        verdict="cannot_run",
+        yaml_path="model.control",
+    ),
+    "validation_summary": DiagnosticCaseSpec(
+        reports=_diag_clean_dict,
+        clean=_diag_validation_summary_clean,
+        severity="INFO",
+        code="validator.summary",
+        verdict="config_runnable",
+        allow_pathless=True,
+    ),
+    "cleanup_warning": DiagnosticCaseSpec(
+        reports=_diag_cleanup_warning(with_warning=True),
+        clean=_diag_cleanup_warning(with_warning=False),
+        severity="WARNING",
+        code="validator.cleanup_warning",
+        verdict="partial",
+        allow_pathless=True,
+    ),
+    "temporary_cleanup_failed": DiagnosticCaseSpec(
+        reports=_diag_temporary_cleanup_failed(with_warning=True),
+        clean=_diag_temporary_cleanup_failed(with_warning=False),
+        severity="WARNING",
+        code="validator.cleanup_warning",
+        verdict="partial",
+        allow_pathless=True,
+    ),
+    # --- Staged orchestrator diagnostics ------------------------------------
+    "pipeline_exception": DiagnosticCaseSpec(
+        reports=_diag_staged_phase_a("exception"),
+        clean=_diag_staged_phase_a("clean"),
+        severity="ERROR",
+        code="validator.internal_error",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "missing_yaml": DiagnosticCaseSpec(
+        reports=_diag_staged_phase_a("missing_yaml"),
+        clean=_diag_staged_phase_a("clean"),
+        severity="ERROR",
+        code="validator.internal_error",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "malformed_yaml_header": DiagnosticCaseSpec(
+        reports=_diag_staged_phase_a("malformed_header"),
+        clean=_diag_staged_phase_a("clean"),
+        severity="ERROR",
+        code="validator.internal_error",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+    "missing_report": DiagnosticCaseSpec(
+        reports=_diag_staged_phase_a("missing_report"),
+        clean=_diag_staged_phase_a("clean"),
+        severity="ERROR",
+        code="validator.internal_error",
+        verdict="cannot_run",
+        allow_pathless=True,
+    ),
+}
+
+
 def verify_catalogue_case_table(
     catalogue: Mapping[str, RuleMetadata],
     cases: Mapping[str, RuleCaseSpec],
+    diagnostic_cases: Mapping[str, DiagnosticCaseSpec] = (),  # type: ignore[assignment]
 ) -> None:
-    """Assert that *cases* covers every rule in *catalogue* with all required cases."""
-    catalogue_ids = set(catalogue)
+    """Assert that *cases* and *diagnostic_cases* partition *catalogue* by kind."""
+    diag_map = dict(diagnostic_cases)
     case_ids = set(cases)
-    assert case_ids == catalogue_ids, {
-        "missing_cases": sorted(catalogue_ids - case_ids),
-        "stale_cases": sorted(case_ids - catalogue_ids),
+    diag_ids = set(diag_map)
+    overlap = sorted(case_ids & diag_ids)
+    assert not overlap, f"RULE_CASES and DIAGNOSTIC_CASES overlap: {overlap}"
+
+    expected_checks = {rid for rid, meta in catalogue.items() if meta.kind == "check"}
+    expected_diags = {
+        rid for rid, meta in catalogue.items() if meta.kind == "diagnostic"
     }
-    for rule_id, meta in catalogue.items():
+    assert case_ids == expected_checks, {
+        "missing_check_cases": sorted(expected_checks - case_ids),
+        "stale_or_misclassified_check_cases": sorted(case_ids - expected_checks),
+    }
+    assert diag_ids == expected_diags, {
+        "missing_diagnostic_cases": sorted(expected_diags - diag_ids),
+        "stale_or_misclassified_diagnostic_cases": sorted(diag_ids - expected_diags),
+    }
+    assert (case_ids | diag_ids) == set(catalogue)
+
+    for rule_id in sorted(expected_checks):
+        meta = catalogue[rule_id]
         spec = cases[rule_id]
         assert callable(spec.reports), f"{rule_id}: missing reporting case"
         assert callable(spec.applies_quiet), (
@@ -1477,6 +2342,11 @@ def verify_catalogue_case_table(
                 f"{rule_id}: unconditional rule should not declare extra non-applicable cases"
             )
 
+    for rule_id in sorted(expected_diags):
+        spec = diag_map[rule_id]
+        assert callable(spec.reports), f"{rule_id}: missing diagnostic reporting case"
+        assert callable(spec.clean), f"{rule_id}: missing diagnostic clean case"
+
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -1484,13 +2354,13 @@ def verify_catalogue_case_table(
 
 
 def test_every_catalogue_rule_has_required_cases() -> None:
-    """Every rule in ``RulesRegistry.catalogue()`` has reporting, quiet, and guard cases."""
-    catalogue = RulesRegistry.catalogue()
-    verify_catalogue_case_table(catalogue, RULE_CASES)
+    """Every shipped catalogue rule is covered by RULE_CASES or DIAGNOSTIC_CASES."""
+    catalogue = _shipped_catalogue()
+    verify_catalogue_case_table(catalogue, RULE_CASES, DIAGNOSTIC_CASES)
 
     sample_view = TypedConfigView.from_mapping(_load_sample_dict())
     for rule_id, meta in catalogue.items():
-        if not _has_read_condition_or_guard(rule_id, meta):
+        if meta.kind == "check" and not _has_read_condition_or_guard(rule_id, meta):
             assert decide_rule_applicability(meta, sample_view) == RuleApplicability(
                 "applies"
             ), rule_id
@@ -1581,13 +2451,51 @@ def test_verify_catalogue_case_table_rejects_omissions() -> None:
             {"uncond_rule": full_spec},
         )
 
-    # Complete synthetic table passes
+    # Complete synthetic table passes (including a diagnostic entry)
+    diagnostic_meta = RuleMetadata(
+        rule_id="diag_rule", kind="diagnostic", codes=("document.not_found",)
+    )
+    diag_spec = DiagnosticCaseSpec(
+        reports=_diag_clean_dict,
+        clean=_diag_clean_dict,
+        severity="ERROR",
+        code="document.not_found",
+        verdict="cannot_run",
+        allow_pathless=True,
+    )
+    with pytest.raises(AssertionError, match="overlap"):
+        verify_catalogue_case_table(
+            {"uncond_rule": unconditional},
+            {"uncond_rule": uncond_spec},
+            {"uncond_rule": diag_spec},
+        )
+    with pytest.raises(AssertionError):
+        verify_catalogue_case_table(
+            {"diag_rule": diagnostic_meta},
+            {"diag_rule": uncond_spec},
+            {},
+        )
+    with pytest.raises(AssertionError, match="clean"):
+        verify_catalogue_case_table(
+            {"diag_rule": diagnostic_meta},
+            {},
+            {
+                "diag_rule": DiagnosticCaseSpec(
+                    reports=_diag_clean_dict,
+                    clean=None,  # type: ignore[arg-type]
+                    severity="ERROR",
+                    code="document.not_found",
+                    verdict="cannot_run",
+                )
+            },
+        )
     verify_catalogue_case_table(
         {
             "uncond_rule": unconditional,
             "read_when_rule": read_when_rule,
             "guarded_rule": guarded_rule,
             "run_ready_rule": run_ready_rule,
+            "diag_rule": diagnostic_meta,
         },
         {
             "uncond_rule": uncond_spec,
@@ -1595,6 +2503,7 @@ def test_verify_catalogue_case_table_rejects_omissions() -> None:
             "guarded_rule": full_spec,
             "run_ready_rule": full_spec,
         },
+        {"diag_rule": diag_spec},
     )
 
 
@@ -1609,29 +2518,36 @@ _PATHLESS_RULES = frozenset({
 })
 
 
-@pytest.mark.parametrize("rule_id", sorted(RulesRegistry.catalogue()))
-def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
+def _assert_rule_reporting_contract(
+    report: ValidationReport,
     rule_id: str,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    *,
+    severity: str,
+    code: str,
+    verdict: str,
+    yaml_path: str | None = None,
 ) -> None:
-    """Every catalogue rule reports when triggered, stays quiet when applicable, and skips when not applicable."""
-    catalogue = RulesRegistry.catalogue()
-    assert rule_id in RULE_CASES, f"Missing RULE_CASES entry for {rule_id!r}"
-    meta = catalogue[rule_id]
-    spec = RULE_CASES[rule_id]
-    blocking = spec.severity == "ERROR"
+    """Assert the shared reporting contract on a catalogue rule's report."""
+    from supy.data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        _SEVERITY_RANK,
+    )
 
-    # 1. Case where the rule reports
-    report = spec.reports(tmp_path / "reports", monkeypatch)
-    non_pass = _non_pass_rule_issues(report, rule_id)
-    hits = [i for i in non_pass if _matches(i, spec.severity, spec.code)]
+    blocking = severity == "ERROR"
+    owned_hits = [i for i in _rule_issues(report, rule_id) if _matches(i, severity, code)]
+    absorbed_hits = [
+        i
+        for i in report.issues
+        if rule_id in i.also_reported_by
+        and i.code == code
+        and _SEVERITY_RANK.get(i.severity, 0) >= _SEVERITY_RANK.get(severity, 0)
+    ]
+    hits = owned_hits or absorbed_hits
     assert hits, (
         rule_id,
-        [(i.rule_id, i.severity, i.code, i.yaml_path) for i in report.issues],
+        [(i.rule_id, i.also_reported_by, i.severity, i.code, i.yaml_path) for i in report.issues],
     )
-    if spec.yaml_path is not None:
-        assert spec.yaml_path in {i.yaml_path for i in hits}
+    if yaml_path is not None:
+        assert yaml_path in {i.yaml_path for i in hits}
     # Every finding of the case, from any rule, points at a position the
     # schema declares, or at nothing (gh#2871).
     unplaced = [
@@ -1644,25 +2560,86 @@ def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
         (i.rule_id, i.severity, i.message)
         for i in report.issues
         if i.yaml_path is None
-        and i.severity != "PASS"
         and i.rule_id not in _PATHLESS_RULES
     ]
     assert pathless == [], (rule_id, pathless)
-    assert report.verdict == spec.verdict, (rule_id, report.verdict, report.errors)
+    catalogue = RulesRegistry.catalogue()
+    for issue in report.issues:
+        assert issue.severity != "PASS", (rule_id, issue.rule_id, issue.code)
+        assert issue.rule_id in catalogue, (rule_id, issue.rule_id, issue.code)
+        assert issue.category == catalogue[issue.rule_id].category, (
+            rule_id,
+            issue.rule_id,
+            issue.category,
+            catalogue[issue.rule_id].category,
+        )
+        allowed = catalogue[issue.rule_id].effective_codes
+        assert issue.code in allowed, (
+            rule_id,
+            issue.rule_id,
+            issue.code,
+            sorted(allowed),
+        )
+    for finding in report.findings:
+        assert finding["severity"] != "PASS", (rule_id, finding)
+        assert finding["category"] == catalogue[finding["rule_id"]].category, (
+            rule_id,
+            finding,
+        )
+    assert report.verdict == verdict, (rule_id, report.verdict, report.errors)
     if blocking:
-        assert any(e.rule_id == rule_id for e in report.errors)
-    if spec.severity == "SUGGESTION":
+        assert any(
+            e.rule_id == rule_id or rule_id in e.also_reported_by
+            for e in report.errors
+        )
+    if severity == "SUGGESTION":
         assert all(i.suggested_value is not None for i in hits)
         assert all(not i.applied_fix for i in hits)
 
     record = _evaluation(report, rule_id)
     assert record is not None and record["status"] == "completed", (rule_id, record)
-    assert record["issue_count"] >= len(hits) >= 1, (rule_id, record)
+    if owned_hits:
+        assert record["issue_count"] >= len(owned_hits) >= 1, (rule_id, record)
+    else:
+        assert record["issue_count"] == 0, (rule_id, record)
     assert record["blocks"] is blocking, (rule_id, record)
+
+
+@pytest.mark.parametrize(
+    "rule_id",
+    sorted(rid for rid, meta in _shipped_catalogue().items() if meta.kind == "check"),
+)
+def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
+    rule_id: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every catalogue rule reports when triggered, stays quiet when applicable, and skips when not applicable."""
+    catalogue = RulesRegistry.catalogue()
+    assert rule_id in RULE_CASES, f"Missing RULE_CASES entry for {rule_id!r}"
+    meta = catalogue[rule_id]
+    spec = RULE_CASES[rule_id]
+
+    # 1. Case where the rule reports
+    report = spec.reports(tmp_path / "reports", monkeypatch)
+    _assert_rule_reporting_contract(
+        report,
+        rule_id,
+        severity=spec.severity,
+        code=spec.code,
+        verdict=spec.verdict,
+        yaml_path=spec.yaml_path,
+    )
 
     # 2. Case where the rule applies and does not report
     quiet_report = spec.applies_quiet(tmp_path / "quiet", monkeypatch)
-    quiet_findings = _non_pass_rule_issues(quiet_report, rule_id)
+    assert all(f["severity"] != "PASS" for f in quiet_report.findings), (
+        rule_id,
+        [f for f in quiet_report.findings if f["severity"] == "PASS"],
+    )
+    quiet_findings = [
+        i for i in quiet_report.issues if rule_id in (i.rule_id, *i.also_reported_by)
+    ]
     assert quiet_findings == [], (
         rule_id,
         [(i.severity, i.code, i.yaml_path, i.message) for i in quiet_findings],
@@ -1683,20 +2660,371 @@ def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
             (spec.not_applicable, *spec.extra_not_applicable)
         ):
             skip_report = skip_runner(tmp_path / f"skip_{idx}", monkeypatch)
-            assert _rule_issues(skip_report, rule_id) == [], (
+            skip_hits = [
+                i for i in skip_report.issues if rule_id in (i.rule_id, *i.also_reported_by)
+            ]
+            assert skip_hits == [], (
                 rule_id,
                 idx,
-                _rule_issues(skip_report, rule_id),
+                skip_hits,
             )
             skip_record = _evaluation(skip_report, rule_id)
-            assert skip_record is not None and skip_record["status"] == "skipped", (
+            expected_status = (
+                "blocked"
+                if skip_runner is _SKIP_NO_START_TIME and meta.fix != "none"
+                else "not_applicable"
+            )
+            assert (
+                skip_record is not None
+                and skip_record["status"] == expected_status
+            ), (
                 rule_id,
                 idx,
                 skip_record,
             )
+            if expected_status == "blocked":
+                assert skip_record["reason"] == "deferred_input", (
+                    rule_id,
+                    idx,
+                    skip_record,
+                )
             assert not skip_record.get("blocked_by"), (rule_id, idx, skip_record)
             assert skip_record["issue_count"] == 0, (rule_id, idx, skip_record)
             assert skip_record["blocks"] is False, (rule_id, idx, skip_record)
+
+
+@pytest.mark.parametrize(
+    "rule_id",
+    sorted(
+        rid for rid, meta in _shipped_catalogue().items() if meta.kind == "diagnostic"
+    ),
+)
+def test_every_diagnostic_rule_reports_and_stays_absent_on_clean_route(
+    rule_id: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every event-driven diagnostic emits on its real route and stays absent on its clean route."""
+    catalogue = _shipped_catalogue()
+    spec = DIAGNOSTIC_CASES[rule_id]
+    meta = catalogue[rule_id]
+
+    with monkeypatch.context() as mp:
+        obs = spec.reports(tmp_path / "reports", mp)
+    hits = [
+        f
+        for f in obs.findings
+        if f.rule_id == rule_id and f.severity == spec.severity and f.code == spec.code
+    ]
+    assert hits, (rule_id, obs.findings)
+    for finding in obs.findings:
+        assert finding.severity != "PASS", (rule_id, finding)
+        assert finding.rule_id in catalogue, (rule_id, finding)
+        allowed = catalogue[finding.rule_id].effective_codes
+        assert finding.code in allowed, (rule_id, finding, sorted(allowed))
+    assert spec.code in meta.effective_codes, (rule_id, spec.code, sorted(meta.effective_codes))
+
+    if spec.yaml_path is not None:
+        assert spec.yaml_path in {f.yaml_path for f in hits}, (rule_id, hits)
+    if not spec.allow_pathless:
+        assert all(f.yaml_path is not None for f in hits), (rule_id, hits)
+    if spec.requires_schema_path:
+        unplaced = [
+            f.yaml_path
+            for f in hits
+            if f.yaml_path is not None and not schema_has_path(f.yaml_path)
+        ]
+        assert unplaced == [], (rule_id, unplaced)
+    if spec.verdict is not None:
+        assert obs.report_verdict == spec.verdict, (rule_id, obs.report_verdict)
+    if spec.finding_verdict is not None:
+        assert any(f.verdict == spec.finding_verdict for f in hits), (rule_id, hits)
+
+    with monkeypatch.context() as mp:
+        clean_obs = spec.clean(tmp_path / "clean", mp)
+    assert all(f.severity != "PASS" for f in clean_obs.findings), (
+        rule_id,
+        [f for f in clean_obs.findings if f.severity == "PASS"],
+    )
+    clean_hits = [f for f in clean_obs.findings if f.rule_id == rule_id]
+    assert clean_hits == [], (rule_id, clean_hits)
+
+
+_CRASH_ONLY_DIAGNOSTICS = frozenset({
+    "apply_patches",
+    "apply_science_suggestions",
+    "fix_loop_fingerprint",
+})
+
+
+def test_catalogue_codes_metadata_and_ast_coverage() -> None:
+    """Validate RuleMetadata.codes, PROBLEM_CODES coverage, and shipped rule_id literals."""
+    catalogue = _shipped_catalogue()
+    declared_union: set[str] = set()
+    for rule_id, meta in catalogue.items():
+        assert isinstance(meta.codes, tuple), rule_id
+        assert list(meta.codes) == sorted(meta.codes), (rule_id, meta.codes)
+        assert set(meta.codes) <= set(PROBLEM_CODES), (rule_id, meta.codes)
+        assert not (set(meta.codes) & SHARED_EXECUTION_CODES), (rule_id, meta.codes)
+        assert CHECK_PASSED not in meta.codes, (rule_id, meta.codes)
+        if rule_id in _CRASH_ONLY_DIAGNOSTICS:
+            assert meta.codes == (), (rule_id, meta.codes)
+        else:
+            assert meta.codes, f"{rule_id!r} must declare at least one problem code"
+        declared_union.update(meta.codes)
+
+    uncovered = (
+        set(PROBLEM_CODES) - declared_union - SHARED_EXECUTION_CODES - {CHECK_PASSED}
+    )
+    assert uncovered == set(), sorted(uncovered)
+
+    with pytest.raises(ValueError, match="unknown problem code"):
+        RuleMetadata(rule_id="probe", codes=("not.a_code",))
+    with pytest.raises(ValueError, match="duplicate problem code"):
+        RuleMetadata(rule_id="probe", codes=("field.missing", "field.missing"))
+    for reserved in (*SHARED_EXECUTION_CODES, CHECK_PASSED):
+        with pytest.raises(ValueError, match="shared lifecycle"):
+            RuleMetadata(rule_id="probe", codes=(reserved,))
+    with pytest.raises(TypeError, match="sequence"):
+        RuleMetadata(rule_id="probe", codes="field.missing")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="invalid kind"):
+        RuleMetadata(rule_id="probe", kind="bogus")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="sequence"):
+        RulesRegistry.add_rule("probe", codes="field.missing")  # type: ignore[arg-type]
+
+    # Positional construction of RuleMetadata remains backwards-compatible
+    pos_meta = RuleMetadata(
+        "probe",
+        "GENERAL",
+        "invariant",
+        "none",
+        False,
+        False,
+        (),
+        (),
+        (),
+        (),
+        (),
+        None,
+        "always",
+        "config_runnable",
+        "legacy description",
+    )
+    assert pos_meta.description == "legacy description"
+    assert pos_meta.kind == "check"
+    assert pos_meta.codes == ()
+
+    repo_root = Path(__file__).resolve().parents[2]
+    unregistered: list[tuple[str, str]] = []
+    positional_rule_id_calls = {
+        "rule_crash_result": 1,
+        "_finding_from_issue_dict": 0,
+        "_record_or_raise_oscillation": 2,
+        "RuleFinding": 0,
+        "RuleEvaluationRecord": 0,
+    }
+    allowed_adjustment_forwarders = frozenset({
+        (
+            "src/supy/data_model/validation/pipeline/patches.py",
+            "normalised",
+            "PlannedAdjustment",
+            "adj.rule_id",
+        ),
+        (
+            "src/supy/data_model/validation/pipeline/science_checks.py",
+            "_adjustment_to_suggestion",
+            "ScienceSuggestion",
+            "adjustment.rule_id",
+        ),
+        (
+            "src/supy/data_model/validation/pipeline/science_checks.py",
+            "_to_scientific_adjustments",
+            "ScientificAdjustment",
+            "item.rule_id",
+        ),
+        (
+            "src/supy/data_model/validation/pipeline/science_checks.py",
+            "apply_science_suggestions",
+            "ScientificAdjustment",
+            "item.rule_id",
+        ),
+    })
+    fallback_sites: list[tuple[str, str, int]] = []
+    observed_forwarders: set[tuple[str, str, str, str]] = set()
+    adjustment_sites_checked = 0
+    for base in (repo_root / "src" / "supy", repo_root / "mcp"):
+        if not base.exists():
+            continue
+        for path in sorted(base.rglob("*.py")):
+            rel = path.relative_to(repo_root).as_posix()
+            tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+
+            class _RuleIdVisitor(ast.NodeVisitor):
+                def __init__(self) -> None:
+                    self.fn_stack: list[str] = []
+
+                def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+                    self.fn_stack.append(node.name)
+                    self.generic_visit(node)
+                    self.fn_stack.pop()
+
+                def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+                    self.fn_stack.append(node.name)
+                    self.generic_visit(node)
+                    self.fn_stack.pop()
+
+                def visit_Constant(self, node: ast.Constant) -> None:
+                    if isinstance(node.value, str) and node.value in {
+                        "science_suggestion",
+                        "scientific_adjustment",
+                    }:
+                        fallback_sites.append((rel, node.value, node.lineno))
+
+                def visit_Call(self, node: ast.Call) -> None:
+                    nonlocal adjustment_sites_checked
+                    fn_name = (
+                        node.func.id
+                        if isinstance(node.func, ast.Name)
+                        else (
+                            node.func.attr if isinstance(node.func, ast.Attribute) else None
+                        )
+                    )
+                    if fn_name in positional_rule_id_calls:
+                        idx = positional_rule_id_calls[fn_name]
+                        if len(node.args) > idx:
+                            arg = node.args[idx]
+                            if (
+                                isinstance(arg, ast.Constant)
+                                and isinstance(arg.value, str)
+                                and arg.value not in catalogue
+                            ):
+                                unregistered.append((arg.value, f"{rel}:{node.lineno}"))
+                    for kw in node.keywords:
+                        if kw.arg in ("rule_id", "rule_id_on_missing"):
+                            if (
+                                isinstance(kw.value, ast.Constant)
+                                and isinstance(kw.value.value, str)
+                                and kw.value.value not in catalogue
+                            ):
+                                unregistered.append(
+                                    (kw.value.value, f"{rel}:{node.lineno}")
+                                )
+                    # Prove fallback IDs ("science_suggestion", "scientific_adjustment")
+                    # are unreachable by shipped producers.
+                    if fn_name in {
+                        "PlannedAdjustment",
+                        "ScientificAdjustment",
+                        "ScienceSuggestion",
+                    }:
+                        adjustment_sites_checked += 1
+                        kw_map = {kw.arg: kw.value for kw in node.keywords}
+                        assert "rule_id" in kw_map, f"{rel}:{node.lineno} missing rule_id"
+                        val = kw_map["rule_id"]
+                        if isinstance(val, ast.Constant):
+                            assert isinstance(val.value, str) and val.value in catalogue, (
+                                rel,
+                                node.lineno,
+                                val.value,
+                            )
+                        else:
+                            enclosing = self.fn_stack[-1] if self.fn_stack else ""
+                            key = (rel, enclosing, fn_name, ast.unparse(val))
+                            assert key in allowed_adjustment_forwarders, (
+                                rel,
+                                node.lineno,
+                                key,
+                            )
+                            observed_forwarders.add(key)
+                    self.generic_visit(node)
+
+                def visit_Dict(self, node: ast.Dict) -> None:
+                    for key, val in zip(node.keys, node.values):
+                        if (
+                            isinstance(key, ast.Constant)
+                            and key.value == "rule_id"
+                            and isinstance(val, ast.Constant)
+                            and isinstance(val.value, str)
+                            and val.value not in catalogue
+                        ):
+                            unregistered.append((val.value, f"{rel}:{node.lineno}"))
+                    self.generic_visit(node)
+
+                def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+                    if (
+                        isinstance(node.target, ast.Name)
+                        and node.target.id == "rule_id"
+                        and isinstance(node.value, ast.Constant)
+                        and isinstance(node.value.value, str)
+                        and node.value.value not in catalogue
+                    ):
+                        unregistered.append((node.value.value, f"{rel}:{node.lineno}"))
+                    self.generic_visit(node)
+
+            _RuleIdVisitor().visit(tree)
+
+    assert unregistered == [], sorted(unregistered)
+    assert adjustment_sites_checked > 0
+    assert observed_forwarders == allowed_adjustment_forwarders
+    assert {(rel, val) for rel, val, _ in fallback_sites} == {
+        ("src/supy/data_model/validation/pipeline/science_checks.py", "science_suggestion"),
+        (
+            "src/supy/data_model/validation/pipeline/science_checks.py",
+            "scientific_adjustment",
+        ),
+    }
+
+    # Exercise both fallback-bearing adapters on a shipped adjustment.
+    from supy.data_model.validation.pipeline import science_checks as sc_mod  # noqa: PLC0415
+
+    drifted = _load_sample_dict()
+    _bump_paved_sfr(5e-5)(drifted)
+    shipped_sugg = next(
+        s
+        for s in sc_mod.collect_science_suggestions(drifted, "2012-01-01", 2012)
+        if s.rule_id == "land_cover_fraction_fix"
+    )
+    sugg_issue = shipped_sugg.to_issue()
+    assert sugg_issue.rule_id == "land_cover_fraction_fix"
+    assert sugg_issue.rule_id in catalogue
+    assert sugg_issue.code in catalogue[sugg_issue.rule_id].effective_codes
+    _updated, shipped_adjs = sc_mod.apply_science_suggestions(
+        drifted, [shipped_sugg], "2012-01-01", 2012, errors=[]
+    )
+    assert len(shipped_adjs) == 1
+    adj_issue = sc_mod._adjustment_to_issue(shipped_adjs[0])
+    assert adj_issue.rule_id == "land_cover_fraction_fix"
+    assert adj_issue.rule_id in catalogue
+    assert adj_issue.code in catalogue[adj_issue.rule_id].effective_codes
+
+    snapshot_path = (
+        repo_root / "test" / "fixtures" / "validator_parity" / "snapshot.json"
+    )
+    snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    snapshot_findings = 0
+
+    def _walk_snapshot(obj: Any, loc: str = "") -> None:
+        nonlocal snapshot_findings
+        if isinstance(obj, dict):
+            if "rule_id" in obj and "code" in obj and "severity" in obj:
+                snapshot_findings += 1
+                rid, code, sev = obj["rule_id"], obj["code"], obj["severity"]
+                assert rid in catalogue, (loc, rid, code)
+                assert sev != "PASS", (loc, rid, code)
+                assert code in catalogue[rid].effective_codes, (loc, rid, code)
+                assert obj.get("category") == catalogue[rid].category, (
+                    loc,
+                    rid,
+                    obj.get("category"),
+                    catalogue[rid].category,
+                )
+            for key, val in obj.items():
+                _walk_snapshot(val, f"{loc}.{key}" if loc else str(key))
+        elif isinstance(obj, list):
+            for idx, val in enumerate(obj):
+                _walk_snapshot(val, f"{loc}[{idx}]")
+
+    _walk_snapshot(snapshot)
+    assert snapshot_findings > 0
 
 
 def test_critical_physics_nulls_and_sum_kernel_fire_in_consistency_kernel() -> None:
@@ -1711,16 +3039,16 @@ def test_critical_physics_nulls_and_sum_kernel_fire_in_consistency_kernel() -> N
     rep_clean = _consistency_kernel_report(_load_sample_dict())
 
     null_hits = _rule_issues(rep_null, "critical_physics_nulls")
-    assert [(i.severity, i.code, i._internal_code, i.yaml_path) for i in null_hits] == [
-        ("ERROR", "critical_physics_nulls", "C.MISSING_PARAM.NET_RADIATION", "model.physics.net_radiation")
+    assert [(i.severity, i.rule_id, i.code, i.yaml_path) for i in null_hits] == [
+        ("ERROR", "critical_physics_nulls", "field.missing", "model.physics.net_radiation")
     ]
     assert _evaluation(rep_null, "critical_physics_nulls")["blocks"] is True
     assert rep_null.verdict == "cannot_run"
 
     sum_hits = _rule_issues(rep_sum, "land_cover_sum_kernel")
     assert sum_hits and all(i.severity == "ERROR" for i in sum_hits)
-    assert {i.code for i in sum_hits} == {"land_cover_sum_kernel"}
-    assert {i._internal_code for i in sum_hits} == {"C.LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR"}
+    assert {i.rule_id for i in sum_hits} == {"land_cover_sum_kernel"}
+    assert {i.code for i in sum_hits} == {"land_cover.fraction_sum"}
     assert "1.4700" in sum_hits[0].message
     assert _evaluation(rep_sum, "land_cover_sum_kernel")["blocks"] is True
 
@@ -1746,7 +3074,8 @@ def test_backend_readiness_non_blocking_on_yaml_validation(
     )
     no_backend = _evaluation(rep_no_backend, "backend_readiness")
     assert no_backend is not None
-    assert no_backend["status"] == "skipped"
+    assert no_backend["status"] == "blocked"
+    assert no_backend["reason"] == "backend_unavailable"
     assert "deliberately unavailable" in no_backend["error"]
     assert rep_no_backend.verdict == "config_runnable"
     assert _rule_issues(rep_no_backend, "backend_readiness") == []
@@ -1895,3 +3224,18 @@ def test_catalogue_lives_under_validation_catalogue_without_phase_metadata_or_mo
         )
     ]
     assert phase_modules == []
+
+
+def test_land_cover_fraction_sum_error_blocks_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Preserves the full land_cover fraction-sum ERROR reporting contract alongside gh#2883."""
+    report = _run_in_memory(_bump_paved_sfr(0.2))(tmp_path, monkeypatch)
+    _assert_rule_reporting_contract(
+        report,
+        "land_cover",
+        severity="ERROR",
+        code="land_cover.fraction_sum",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.land_cover.paved.sfr",
+    )

@@ -32,9 +32,6 @@ pytestmark = [
     pytest.mark.contract("C-VALID", "C-API"),
 ]
 
-ENGINE_CONTRACT = "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
-DYOHM_LAMBDA_C = "PHYSICS.DYOHM_LAMBDA_C_POSITIVE"
-
 
 def _load_sample_dict() -> dict:
     text = (files("supy") / "sample_data" / "sample_config.yml").read_text(
@@ -87,7 +84,7 @@ def test_check_readiness_run_period_and_blocking_backend(
     outside = sim.check_readiness(start_date="2030-01-01", end_date="2030-02-01")
     assert outside.verdict == "cannot_run"
     assert [(e.rule_id, e.code) for e in outside.errors] == [
-        ("run_period", "run_period")
+        ("run_period", "forcing.run_period")
     ]
 
     # backend_readiness: blocking for a simulation (unlike validate_config).
@@ -100,7 +97,7 @@ def test_check_readiness_run_period_and_blocking_backend(
     no_backend = sim.check_readiness()
     assert no_backend.verdict == "cannot_run"
     assert [(e.rule_id, e.code) for e in no_backend.errors] == [
-        ("backend_readiness", "backend_readiness")
+        ("backend_readiness", "runtime.backend_unavailable")
     ]
     assert "deliberately unavailable" in no_backend.errors[0].message
 
@@ -127,13 +124,13 @@ def test_building_dyohm_zero_lambda_c_is_not_ready_and_does_not_run(
         # Python API, in-memory mapping and YAML path.
         rep_dict = supy.validate_config(copy.deepcopy(bad))
         assert rep_dict.verdict == "cannot_run"
-        assert [e.code for e in _lambda_c_errors(rep_dict)] == ["dyohm_storage_inputs"], [
-            (e.code, e.message) for e in rep_dict.errors
+        assert [e.rule_id for e in _lambda_c_errors(rep_dict)] == ["dyohm_storage_inputs"], [
+            (e.rule_id, e.message) for e in rep_dict.errors
         ]
         cfg_path = _copy_sample_case(tmp_path / f"bad_{method}", bad)
         rep_path = supy.validate_config(cfg_path)
         assert rep_path.verdict == "cannot_run"
-        assert [e.code for e in _lambda_c_errors(rep_path)] == ["dyohm_storage_inputs"]
+        assert [e.rule_id for e in _lambda_c_errors(rep_path)] == ["dyohm_storage_inputs"]
 
         # CLI --dry-run.
         res = CliRunner().invoke(
@@ -143,7 +140,7 @@ def test_building_dyohm_zero_lambda_c_is_not_ready_and_does_not_run(
         envelope = json.loads(res.stdout)
         assert envelope["data"]["verdict"] == "cannot_run"
         assert [
-            (e["site_index"], e["issue_code"], e["schema_path"])
+            (e["site_index"], e["rule_id"], e["schema_path"])
             for e in envelope["errors"]
         ] == [(0, "dyohm_storage_inputs", "sites[0].properties.lambda_c")]
         assert all("legacy_code" not in e for e in envelope["errors"])
@@ -168,7 +165,7 @@ def test_building_dyohm_zero_lambda_c_is_not_ready_and_does_not_run(
             errors = _lambda_c_errors(deferred.check_readiness())
             # gh#2681: the runtime engine-contract finding merges into the
             # catalogue finding by (rule_id, path) so the fault is reported once.
-            assert [e.code for e in errors] == ["dyohm_storage_inputs"]
+            assert [e.rule_id for e in errors] == ["dyohm_storage_inputs"]
             with pytest.raises(ValueError, match="lambda_c"):
                 deferred.run()
 
@@ -186,7 +183,7 @@ def test_building_dyohm_zero_lambda_c_is_not_ready_and_does_not_run(
         # gh#2681: the live engine guard merges into the catalogue finding by
         # (rule_id, path) and agrees with run(), reporting the fault once.
         errors = _lambda_c_errors(readiness)
-        assert [e.code for e in errors] == ["dyohm_storage_inputs"]
+        assert [e.rule_id for e in errors] == ["dyohm_storage_inputs"]
         readiness_messages = [e.message for e in errors]
         with pytest.raises(ValueError, match="lambda_c") as run_err:
             sim.run()

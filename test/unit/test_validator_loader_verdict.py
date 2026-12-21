@@ -222,7 +222,7 @@ def test_route_gives_the_loader_verdict(loader_case, route: str) -> None:
         # Graph failures become a structured INVALID_DOCUMENT refusal on validate_config.
         report = validate_config(path, forcing="on")
         assert report.verdict == "cannot_run"
-        assert [i.code for i in report.errors] == ["invalid_document"]
+        assert [i.rule_id for i in report.errors] == ["invalid_document"]
         assert report.errors[0].verdict == "needs_input"
         assert "recursive alias" in report.errors[0].message
         return
@@ -306,9 +306,9 @@ def _cli_json(path: Path, *extra: str) -> tuple[int, dict]:
     return result.exit_code, json.loads(result.stdout)
 
 
-def _report_codes(envelope: dict) -> list[str]:
+def _report_rule_ids(envelope: dict) -> list[str]:
     report = envelope["data"]["validation_report"]
-    return [issue["code"] for issue in report["findings"]]
+    return [issue["rule_id"] for issue in report["findings"]]
 
 
 def test_r13_hybrid_packaged_sample_is_refused(tmp_path: Path) -> None:
@@ -346,8 +346,8 @@ def test_r13_hybrid_packaged_sample_is_refused(tmp_path: Path) -> None:
 def test_library_reports_one_notice_for_an_older_label(tmp_path: Path) -> None:
     path = _write(tmp_path, _forcing_file, "2026.5")
     report = validate_config(path)
-    codes = [issue.code for issue in report.warnings]
-    assert codes.count(_CONVERTED) == 1, codes
+    rule_ids = [issue.rule_id for issue in report.warnings]
+    assert rule_ids.count(_CONVERTED) == 1, rule_ids
     assert report.verdict != "cannot_run"
 
 
@@ -357,7 +357,7 @@ def test_mapping_input_is_converted_and_left_unchanged(tmp_path: Path) -> None:
     before = copy.deepcopy(cfg)
     report = validate_config(cfg)
     assert cfg == before
-    assert sum(i.code == _CONVERTED for i in report.warnings) == 1
+    assert sum(i.rule_id == _CONVERTED for i in report.warnings) == 1
     assert report.verdict != "cannot_run"
 
 
@@ -367,8 +367,8 @@ def test_command_reports_one_notice_for_an_older_label(
 ) -> None:
     path = _write(tmp_path, _forcing_file, "2026.5")
     exit_code, envelope = _cli_json(path, *extra)
-    codes = _report_codes(envelope)
-    assert codes.count(_CONVERTED) == 1, codes
+    rule_ids = _report_rule_ids(envelope)
+    assert rule_ids.count(_CONVERTED) == 1, rule_ids
     assert exit_code == 0, envelope["errors"]
 
 
@@ -391,11 +391,11 @@ def test_command_written_route_converts_an_older_label_at_the_entry(
     """The CLI command converts an older labelled file at the entry before writing."""
     path = _write(tmp_path, _soildepth, "2026.5")
     _exit_code, envelope = _cli_json(path, "--mode", "dev")
-    codes = _report_codes(envelope)
-    assert codes.count(_CONVERTED) == 1, codes
+    rule_ids = _report_rule_ids(envelope)
+    assert rule_ids.count(_CONVERTED) == 1, rule_ids
     all_issues = envelope["data"]["validation_report"]["findings"]
     assert not any(
-        issue["code"] in {"schema_completeness", "pydantic_model"}
+        issue["rule_id"] in {"schema_completeness", "pydantic_model"}
         and (
             "soildepth" in (issue.get("yaml_path") or "")
             or "soildepth" in issue.get("message", "")
@@ -417,10 +417,10 @@ def test_library_written_route_converts_like_the_in_memory_route(
     written = validate_config(path, write_outputs=True)
     in_memory = validate_config(path)
     for report in (written, in_memory):
-        codes = [issue.code for issue in report.warnings]
-        assert codes.count(_CONVERTED) == 1, codes
+        rule_ids = [issue.rule_id for issue in report.warnings]
+        assert rule_ids.count(_CONVERTED) == 1, rule_ids
         assert not any(
-            issue.code in {"schema_completeness", "pydantic_model"}
+            issue.rule_id in {"schema_completeness", "pydantic_model"}
             and (
                 "soildepth" in (issue.yaml_path or "")
                 or "soildepth" in issue.message
@@ -433,7 +433,7 @@ def test_unreadable_label_is_one_error_on_the_library(tmp_path: Path) -> None:
     path = _write(tmp_path, _unchanged, "2099.1")
     report = validate_config(path)
     assert report.verdict == "cannot_run"
-    assert [issue.code for issue in report.errors] == [_UNREADABLE]
+    assert [issue.rule_id for issue in report.errors] == [_UNREADABLE]
 
 
 def test_unreadable_label_is_one_error_on_the_command(
@@ -441,9 +441,9 @@ def test_unreadable_label_is_one_error_on_the_command(
 ) -> None:
     path = _write(tmp_path, _unchanged, "2099.1")
     exit_code, envelope = _cli_json(path, "--mode", "dev")
-    codes = _report_codes(envelope)
+    rule_ids = _report_rule_ids(envelope)
     assert exit_code == 1
-    assert codes == [_UNREADABLE], codes
+    assert rule_ids == [_UNREADABLE], rule_ids
 
 
 def _unknown_site_key(cfg: dict) -> None:
@@ -457,7 +457,8 @@ def test_library_refusal_names_the_label_the_user_wrote(tmp_path: Path) -> None:
     """The model check sees the entry's source label, as the loader does."""
     path = _write(tmp_path, _unknown_site_key, "2026.1")
     report = validate_config(path)
-    hints = [i.message for i in report.issues if i._internal_code == "C.SCHEMA_DRIFT_HINT"]
+    assert not any(i.code == "validator.schema_drift_hint" for i in report.issues)
+    hints = [i.message for i in report.issues if i.code == "field.unknown"]
     assert len(hints) == 1, hints
     assert _LABEL_HINT in hints[0]
 
@@ -492,6 +493,6 @@ def test_written_route_keeps_the_notice_when_the_mode_gate_stops_it(
     written = validate_config(path, write_outputs=True, continue_on_error=False)
     for report in (in_memory, written):
         assert report.verdict == "cannot_run"
-        codes = [issue.code for issue in report.issues]
-        assert codes.count(_CONVERTED) == 1, codes
-        assert "experimental_features" in codes, codes
+        rule_ids = [issue.rule_id for issue in report.issues]
+        assert rule_ids.count(_CONVERTED) == 1, rule_ids
+        assert "experimental_features" in rule_ids, rule_ids

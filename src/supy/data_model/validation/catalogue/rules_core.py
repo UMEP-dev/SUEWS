@@ -39,7 +39,15 @@ from ..applicability import (
 )
 from ..rules.readonly_model import ReadOnlyModelProxy, freeze_model
 from ...core.field_errors import InvalidFieldValue
+from ..problem_codes import (
+    CHECK_PASSED,
+    RULE_FAILED,
+    SHARED_EXECUTION_CODES,
+    is_known_problem_code,
+)
 from ..rules.typed_view import TypedConfigView, stebbs_switch as _switch
+from ..read_conditions import absent_field_code
+from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import deep_freeze, thaw_copy
 
 
@@ -56,8 +64,18 @@ VALID_SEVERITIES = {
 }
 
 FixKind = Literal["none", "unique", "multiple"]
+RuleKind = Literal["check", "diagnostic"]
 RuleLevel = Literal["config_runnable", "run_ready"]
-EvaluationStatus = Literal["completed", "incomplete", "skipped"]
+EvaluationStatus = Literal["completed", "incomplete", "not_applicable", "blocked"]
+EvaluationReason = Literal[
+    "inapplicable_physics",
+    "disabled",
+    "invalid_input",
+    "deferred_input",
+    "backend_unavailable",
+    "parse_failed",
+    "upstream_failed",
+]
 RuleVerdict = Literal[
     "auto_fix",
     "suggest",
@@ -81,12 +99,27 @@ BlockingClass = Literal[
 ]
 
 VALID_FIX_KINDS: frozenset[str] = frozenset({"none", "unique", "multiple"})
+VALID_RULE_KINDS: frozenset[str] = frozenset({"check", "diagnostic"})
 VALID_RULE_LEVELS: frozenset[str] = frozenset({"config_runnable", "run_ready"})
 VALID_EVALUATION_STATUSES: frozenset[str] = frozenset({
     "completed",
     "incomplete",
-    "skipped",
+    "not_applicable",
+    "blocked",
 })
+VALID_REASONS_BY_STATUS: Mapping[str, frozenset[str]] = MappingProxyType({
+    "not_applicable": frozenset({"inapplicable_physics", "disabled"}),
+    "blocked": frozenset({
+        "invalid_input",
+        "deferred_input",
+        "backend_unavailable",
+        "parse_failed",
+        "upstream_failed",
+    }),
+})
+VALID_EVALUATION_REASONS: frozenset[str] = frozenset().union(
+    *VALID_REASONS_BY_STATUS.values()
+)
 VALID_RULE_VERDICTS: frozenset[str] = frozenset({
     "auto_fix",
     "suggest",
@@ -199,6 +232,8 @@ class RuleMetadata:
     when_description: str = "always"
     level: RuleLevel = "config_runnable"
     description: str = ""
+    kind: RuleKind = "check"
+    codes: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.blocking_class not in VALID_BLOCKING_CLASSES:
@@ -215,11 +250,53 @@ class RuleMetadata:
                 f"Rule {self.rule_id!r}: invalid level {self.level!r}; "
                 f"expected one of {sorted(VALID_RULE_LEVELS)}"
             )
+        if self.kind not in VALID_RULE_KINDS:
+            raise ValueError(
+                f"Rule {self.rule_id!r}: invalid kind {self.kind!r}; "
+                f"expected one of {sorted(VALID_RULE_KINDS)}"
+            )
+        if isinstance(self.codes, (str, bytes)):
+            raise TypeError(
+                f"Rule {self.rule_id!r}: codes must be a sequence of problem codes, "
+                f"not {type(self.codes).__name__}"
+            )
+        codes_tuple = tuple(self.codes)
+        unknown_codes = [c for c in codes_tuple if not is_known_problem_code(c)]
+        if unknown_codes:
+            raise ValueError(
+                f"Rule {self.rule_id!r}: unknown problem code(s) {unknown_codes!r}; "
+                "register them in supy.data_model.validation.problem_codes.PROBLEM_CODES "
+                "(gh#2870)."
+            )
+        reserved_codes = [
+            c for c in codes_tuple if c in SHARED_EXECUTION_CODES or c == CHECK_PASSED
+        ]
+        if reserved_codes:
+            raise ValueError(
+                f"Rule {self.rule_id!r}: codes must contain only the rule's own "
+                f"problem codes, not shared lifecycle code(s) {reserved_codes!r}"
+            )
+        if len(set(codes_tuple)) != len(codes_tuple):
+            seen_codes: set[str] = set()
+            duplicates: list[str] = []
+            for code in codes_tuple:
+                if code in seen_codes and code not in duplicates:
+                    duplicates.append(code)
+                seen_codes.add(code)
+            raise ValueError(
+                f"Rule {self.rule_id!r}: duplicate problem code(s) {duplicates!r}"
+            )
         object.__setattr__(self, "reads", tuple(self.reads))
         object.__setattr__(self, "writes", tuple(self.writes))
         object.__setattr__(self, "depends_on", tuple(self.depends_on))
         object.__setattr__(self, "read_when_paths", tuple(self.read_when_paths))
         object.__setattr__(self, "switch_paths", tuple(self.switch_paths))
+        object.__setattr__(self, "codes", codes_tuple)
+
+    @property
+    def effective_codes(self) -> frozenset[str]:
+        """Return this rule's own problem codes plus shared execution codes."""
+        return frozenset(self.codes) | SHARED_EXECUTION_CODES
 
     @property
     def is_conditional(self) -> bool:
@@ -238,7 +315,11 @@ class RuleMetadata:
             first_path = decision.blocked_by[0]
             raise invalid.get(
                 first_path,
-                InvalidFieldValue(first_path, f"{first_path} has an invalid value."),
+                InvalidFieldValue(
+                    first_path,
+                    f"{first_path} has an invalid value.",
+                    code="value.invalid",
+                ),
             )
         return decision.value == "applies"
 
@@ -260,21 +341,50 @@ class RuleEvaluationRecord:
     issue_count: int = 0
     error: str | None = None
     blocked_by: tuple[str, ...] = ()
+    reason: EvaluationReason | None = None
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "blocked_by", tuple(self.blocked_by))
-        if self.blocked_by and self.status != "skipped":
-            raise ValueError("blocked_by is only recorded on a skipped rule")
         if self.status not in VALID_EVALUATION_STATUSES:
             raise ValueError(
                 f"Invalid evaluation status {self.status!r}; "
                 f"expected one of {sorted(VALID_EVALUATION_STATUSES)}"
             )
+        object.__setattr__(self, "blocked_by", tuple(self.blocked_by))
         if self.verdict is not None and self.verdict not in VALID_RULE_VERDICTS:
             raise ValueError(
                 f"Invalid rule verdict {self.verdict!r}; "
                 f"expected one of {sorted(VALID_RULE_VERDICTS)}"
             )
+        if self.status in VALID_REASONS_BY_STATUS:
+            allowed = VALID_REASONS_BY_STATUS[self.status]
+            if self.reason not in allowed:
+                raise ValueError(
+                    f"Evaluation status {self.status!r} requires reason in "
+                    f"{sorted(allowed)}; got {self.reason!r}"
+                )
+            if self.status == "not_applicable" and self.blocked_by:
+                raise ValueError(
+                    "blocked_by is only recorded on a blocked rule"
+                )
+            if (
+                self.status == "blocked"
+                and self.reason == "invalid_input"
+                and not self.blocked_by
+            ):
+                raise ValueError(
+                    "blocked_by must be non-empty when status='blocked' "
+                    "and reason='invalid_input'"
+                )
+        else:
+            if self.reason is not None:
+                raise ValueError(
+                    f"reason must be None when status={self.status!r}; "
+                    f"got {self.reason!r}"
+                )
+            if self.blocked_by:
+                raise ValueError(
+                    "blocked_by is only recorded on a blocked rule"
+                )
         if self.status == "incomplete":
             object.__setattr__(self, "verdict", "incomplete")
             object.__setattr__(self, "blocks", True)
@@ -282,8 +392,8 @@ class RuleEvaluationRecord:
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serialisable dictionary representation.
 
-        ``blocked_by`` appears only on a rule skipped because a field it
-        reads is invalid, so every other record keeps its earlier shape.
+        ``reason`` is included only when set, and ``blocked_by`` only when
+        non-empty on a blocked rule.
         """
         out: dict[str, Any] = {
             "rule_id": self.rule_id,
@@ -293,6 +403,8 @@ class RuleEvaluationRecord:
             "issue_count": self.issue_count,
             "error": self.error,
         }
+        if self.reason is not None:
+            out["reason"] = self.reason
         if self.blocked_by:
             out["blocked_by"] = list(self.blocked_by)
         return out
@@ -312,7 +424,7 @@ def compute_rule_verdict(
     Decision tree (#2348 Tree 1):
     1. Did the rule finish? If ``status == "incomplete"``, return ``"incomplete"``
        (always blocks; never treated as a pass).
-    2. If skipped or no issue found, return ``None``.
+    2. If not applicable, blocked, or no issue found, return ``None``.
     3. Fix cardinality:
        - ``"none"`` -> ``"needs_input"`` if blocking else ``"notice"``.
        - ``"multiple"`` -> ``"choose"``.
@@ -321,7 +433,7 @@ def compute_rule_verdict(
     """
     if status == "incomplete":
         return "incomplete"
-    if status == "skipped" or not has_issue:
+    if status in {"not_applicable", "blocked"} or not has_issue:
         return None
     if fix == "none":
         return "needs_input" if blocks else "notice"
@@ -407,23 +519,17 @@ def _has_full_config_completion_evidence(
     must have ``status == "completed"``. Conditional checks
     (``vertical_layer_dimensions`` and predicate-gated Phase B validation rules
     with ``when is not None``) must be explicitly accounted for with ``status``
-    in ``{"completed", "skipped"}``. A rule skipped because a field it reads
-    is invalid (``blocked_by``) counts as neither.
+    in ``{"completed", "not_applicable"}``. A rule recorded as ``blocked``
+    counts as neither.
     """
     statuses: dict[str, set[str]] = {}
     for record in rule_evaluations:
         if isinstance(record, RuleEvaluationRecord):
             status = record.status
             rid = record.rule_id
-            blocked = bool(record.blocked_by)
         else:
             status = record.get("status")
             rid = record.get("rule_id")
-            blocked = bool(record.get("blocked_by"))
-        if blocked:
-            # A rule skipped because a field it reads is invalid was never
-            # judged, so it neither completes nor accounts for its check.
-            status = "blocked"
         if isinstance(rid, str) and isinstance(status, str):
             statuses.setdefault(rid, set()).add(status)
     if not statuses:
@@ -440,7 +546,7 @@ def _has_full_config_completion_evidence(
         if "completed" not in statuses.get(rid, ()):
             return False
     for rid in required_accounted:
-        if not (statuses.get(rid, set()) & {"completed", "skipped"}):
+        if not (statuses.get(rid, set()) & {"completed", "not_applicable"}):
             return False
     return True
 
@@ -485,8 +591,7 @@ def compute_config_verdict(
 
     for issue in issues:
         verdict = getattr(issue, "verdict", None)
-        code = str(getattr(issue, "_internal_code", None) or getattr(issue, "code", "") or "")
-        if verdict == "incomplete" or code.startswith("VALIDATOR.RULE_FAILED."):
+        if verdict == "incomplete" or getattr(issue, "code", None) == RULE_FAILED:
             return "incomplete"
 
     for record in rule_evaluations:
@@ -893,6 +998,18 @@ def resolve_rule_execution_order(
     return tuple(result)
 
 
+def _site_structure_value(yaml_data: Any, site_idx: int | None, param: str) -> Any:
+    """Return the value a ``site_structure`` refusal names, ``None`` when null."""
+    sites = yaml_data.get("sites") if isinstance(yaml_data, Mapping) else None
+    if site_idx is None:
+        return sites
+    if isinstance(sites, Mapping):
+        return list(sites.values())[site_idx]
+    if isinstance(sites, (list, tuple)):
+        return sites[site_idx]
+    return sites
+
+
 def _when_stebbs_capacitance_default(view: TypedConfigView) -> bool:
     """Guard: STEBBS capacitance selects default mode (``capacitance == 0``)."""
     from ..core.yaml_helpers import read_stebbs_master  # ruff: ignore[import-outside-top-level]
@@ -905,6 +1022,7 @@ def _when_stebbs_capacitance_default(view: TypedConfigView) -> bool:
         raise InvalidFieldValue(
             "model.physics.stebbs.capacitance",
             f"model.physics.stebbs.capacitance has invalid value {raw_cap!r}.",
+            code=switch_value_code(raw_cap, "model.physics.stebbs.capacitance"),
         )
     return code == 0
 
@@ -927,6 +1045,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         switch_paths=("model.physics.stebbs.enabled", "model.physics.snow_use"),
         when_description="always",
         level="config_runnable",
+        codes=("scheme.experimental",),
     ),
     "schema_completeness": RuleMetadata(
         rule_id="schema_completeness",
@@ -934,7 +1053,13 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "Compares the configuration with the ``SUEWSConfig`` schema, skipping "
             "parameters of inactive schemes. Missing physics options are blocking "
             "errors; other missing fields without a default, and keys that are not "
-            "in the schema, are warnings. Outdated parameter names are not renamed: "
+            "in the schema, are warnings. When an unknown key is a unique, "
+            "high-confidence typo of a strictly absent sibling key (excluding explicit "
+            "nulls, known legacy renames, moved paths, and unknown keys strictly closer "
+            "to an already-present valid sibling), it is consolidated with that missing "
+            "finding into a single ``field.unknown`` finding with a rename suggestion, "
+            "promoting severity to a blocking error when the absorbed missing finding "
+            "is an error. Outdated parameter names are not renamed: "
             "they are keys not in the schema, and the model check refuses them as "
             "the loader does. Observed soil "
             "moisture set the legacy way is a blocking error until the "
@@ -947,6 +1072,13 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         writes=("model", "sites"),
         when_description="always",
         level="config_runnable",
+        codes=(
+            "config.unavailable",
+            "field.legacy_name",
+            "field.missing",
+            "field.needed_by_scheme",
+            "field.unknown",
+        ),
     ),
     "vertical_layer_dimensions": RuleMetadata(
         rule_id="vertical_layer_dimensions",
@@ -968,6 +1100,37 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         read_when_paths=("sites.*.properties.vertical_layers",),
         when_description="vertical_layers active (EHC or SPARTACUS)",
         level="config_runnable",
+        codes=(
+            "field.missing",
+            "field.needed_by_scheme",
+            "value.not_allowed",
+            "value.not_finite",
+            "value.out_of_range",
+            "value.wrong_order",
+            "value.wrong_type",
+            "vertical_layers.dimension_mismatch",
+            "vertical_layers.too_many",
+        ),
+    ),
+    "site_gridiv_unique": RuleMetadata(
+        rule_id="site_gridiv_unique",
+        description=(
+            "In a configuration with two or more sites, every site must have "
+            "a distinct effective ``gridiv`` (where an omitted ``gridiv`` "
+            "takes the model default of ``1``). Duplicate effective ``gridiv`` "
+            "values are rejected at configuration level before forcing checks "
+            "run, naming each conflicting ID and all site indices that share "
+            "it once. Explicit ``null`` or non-integer ``gridiv`` values are "
+            "left to schema/model field validation."
+        ),
+        category="SITE",
+        blocking_class="invariant",
+        fix="none",
+        reads=("sites.*.gridiv",),
+        when=lambda view: len(view.sites) > 1,
+        when_description="when two or more sites are configured",
+        level="config_runnable",
+        codes=("site.duplicate_gridiv",),
     ),
     "forcing_data": RuleMetadata(
         rule_id="forcing_data",
@@ -978,7 +1141,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "from ``model.control.start_time`` to ``model.control.end_time``. "
             "Failures are blocking errors. A null file entry means forcing is "
             "supplied at run time; it is reported as a warning and the check is "
-            "skipped."
+            "deferred (recorded as ``blocked`` with reason ``deferred_input``)."
         ),
         category="FORCING",
         blocking_class="invariant",
@@ -986,6 +1149,11 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         reads=("model.control.forcing", "model.control.start_time", "model.control.end_time"),
         when_description="forcing validation enabled",
         level="run_ready",
+        codes=(
+            "forcing.invalid",
+            "forcing.runtime_warning",
+            "forcing.timestep_mismatch",
+        ),
     ),
     "run_period": RuleMetadata(
         rule_id="run_period",
@@ -1008,6 +1176,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         ),
         when_description="forcing validation enabled",
         level="run_ready",
+        codes=("forcing.run_period",),
     ),
     "restart_readiness": RuleMetadata(
         rule_id="restart_readiness",
@@ -1025,13 +1194,19 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         reads=("model.control.output", "sites.*.initial_states"),
         when_description="run-ready evaluation enabled",
         level="run_ready",
+        codes=(
+            "config.unavailable",
+            "runtime.restart_grid_mismatch",
+            "runtime.restart_invalid",
+        ),
     ),
     "backend_readiness": RuleMetadata(
         rule_id="backend_readiness",
         description=(
             "Checks that the compiled simulation backend can be imported and that "
             "its output layout is compatible. When validating a YAML file, a "
-            "missing backend marks the check as skipped; when assessing a loaded "
+            "missing backend marks the check as ``blocked`` "
+            "(``backend_unavailable``); when assessing a loaded "
             "simulation, it is a blocking error."
         ),
         category="RUNTIME",
@@ -1040,13 +1215,21 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         reads=("model.physics",),
         when_description="run-ready evaluation enabled",
         level="run_ready",
+        codes=("runtime.backend_unavailable",),
     ),
     "pydantic_model": RuleMetadata(
         rule_id="pydantic_model",
         description=(
             "Builds a ``SUEWSConfig`` from the configuration and reports each "
             "data-model validation error as a blocking error. An unknown key that "
-            "is a renamed legacy field is reported with its new name. Input "
+            "is a renamed legacy field is reported with its new name; an unknown key "
+            "that uniquely matches a strictly absent sibling typo (excluding explicit "
+            "nulls, legacy renames, moved paths, and unknown keys strictly closer to "
+            "an already-present valid sibling) is merged with the missing-field finding "
+            "into one ``field.unknown`` error carrying a rename suggestion, omitting the "
+            "schema-version drift note (which stays attached to unmatched unknown keys). "
+            "``vertical_layers.nlayer`` values above 15 are reported as "
+            "``vertical_layers.too_many``. Input "
             "rejected while preparing the model, and failures of the final "
             "engine-contract check, are blocking errors too."
         ),
@@ -1056,6 +1239,22 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         reads=("model", "sites"),
         when_description="always",
         level="config_runnable",
+        codes=(
+            "config.unavailable",
+            "field.missing",
+            "field.needed_by_scheme",
+            "field.unknown",
+            "profile.bad_keys",
+            "profile.incomplete",
+            "scheme.unknown_name",
+            "validator.internal_error",
+            "value.invalid",
+            "value.not_allowed",
+            "value.not_finite",
+            "value.out_of_range",
+            "value.wrong_type",
+            "vertical_layers.too_many",
+        ),
     ),
     "critical_physics_nulls": RuleMetadata(
         rule_id="critical_physics_nulls",
@@ -1073,6 +1272,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         reads=("model.physics",),
         when_description="always",
         level="config_runnable",
+        codes=("field.missing", "field.needed_by_scheme", "value.wrong_type"),
     ),
     "land_cover_sum_kernel": RuleMetadata(
         rule_id="land_cover_sum_kernel",
@@ -1089,6 +1289,16 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         reads=("sites.*.properties.land_cover",),
         when_description="always",
         level="config_runnable",
+        codes=(
+            "field.missing",
+            "field.needed_by_scheme",
+            "land_cover.all_fractions_zero",
+            "land_cover.fraction_drift",
+            "land_cover.fraction_sum",
+            "value.not_finite",
+            "value.out_of_range",
+            "value.wrong_type",
+        ),
     ),
     # Scientific fix planners (consent-gated when physics=True or destructive=True)
     "land_cover_fraction_fix": RuleMetadata(
@@ -1109,6 +1319,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         depends_on=("land_cover",),
         when_description="land-cover sum drift within 1e-4",
         level="config_runnable",
+        codes=("land_cover.fraction_drift", "validator.fix_oscillation"),
     ),
     "initial_state_temperatures": RuleMetadata(
         rule_id="initial_state_temperatures",
@@ -1139,6 +1350,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         switch_paths=("model.physics.stebbs.enabled",),
         when_description="start_date and site coordinates available",
         level="config_runnable",
+        codes=("initial_state.seasonal_value", "validator.fix_oscillation"),
     ),
     "seasonal_lai_albedo": RuleMetadata(
         rule_id="seasonal_lai_albedo",
@@ -1164,6 +1376,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         depends_on=("geographic", "land_cover"),
         when_description="start_date and site latitude available",
         level="config_runnable",
+        codes=("initial_state.seasonal_value", "validator.fix_oscillation"),
     ),
     "soilstore_initialisation": RuleMetadata(
         rule_id="soilstore_initialisation",
@@ -1186,6 +1399,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         depends_on=("land_cover",),
         when_description="active non-water surfaces with a null or over-capacity soilstore",
         level="config_runnable",
+        codes=("field.omitted", "validator.fix_oscillation", "value.out_of_range"),
     ),
     "dls_timezone_fix": RuleMetadata(
         rule_id="dls_timezone_fix",
@@ -1207,6 +1421,11 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         depends_on=("geographic",),
         when_description="start date set; timezone differs from the computed offset or DST pair half-specified (never overwrites a full DST pair)",
         level="config_runnable",
+        codes=(
+            "field.omitted",
+            "geography.timezone_mismatch",
+            "validator.fix_oscillation",
+        ),
     ),
     "rcmethod_capacity_fix": RuleMetadata(
         rule_id="rcmethod_capacity_fix",
@@ -1229,6 +1448,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         when=_when_stebbs_capacitance_default,
         when_description="STEBBS active and capacitance == 0",
         level="config_runnable",
+        codes=("field.omitted", "field.unused_value", "validator.fix_oscillation"),
     ),
     "disabled_scheme_nullification": RuleMetadata(
         rule_id="disabled_scheme_nullification",
@@ -1256,6 +1476,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         ),
         when_description="disabled STEBBS or CO2 options with populated unused blocks",
         level="config_runnable",
+        codes=("field.unused_value", "validator.fix_oscillation"),
     ),
     "setpoint_cleanup": RuleMetadata(
         rule_id="setpoint_cleanup",
@@ -1279,6 +1500,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         switch_paths=("model.physics.stebbs.setpoint",),
         when_description="STEBBS active with unused setpoint scalars or profiles",
         level="config_runnable",
+        codes=("field.unused_value", "validator.fix_oscillation"),
     ),
     "wwr_wall_window_cleanup": RuleMetadata(
         rule_id="wwr_wall_window_cleanup",
@@ -1308,13 +1530,529 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         ),
         when_description="STEBBS active with WWR == 0 or WWR == 1",
         level="config_runnable",
+        codes=("field.unused_value", "validator.fix_oscillation"),
+    ),
+    # Event-driven entry, intake, model-input, planner, and lifecycle diagnostics.
+    # These are emitted only when the corresponding condition occurs rather than
+    # being scheduled on every clean configuration.
+    "file_not_found": RuleMetadata(
+        rule_id="file_not_found",
+        description=(
+            "Reports when the requested configuration file path does not exist "
+            "before YAML loading begins."
+        ),
+        category="PIPELINE",
+        blocking_class="invariant",
+        fix="none",
+        when_description="configuration path does not exist",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("document.not_found",),
+    ),
+    "read_error": RuleMetadata(
+        rule_id="read_error",
+        description=(
+            "Reports when an existing configuration file cannot be read from "
+            "disk or decoded as UTF-8 text."
+        ),
+        category="PIPELINE",
+        blocking_class="invariant",
+        fix="none",
+        when_description="configuration file cannot be read or decoded",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("document.unreadable",),
+    ),
+    "yaml_parse_error": RuleMetadata(
+        rule_id="yaml_parse_error",
+        description=(
+            "Reports when the configuration text cannot be parsed as valid YAML, "
+            "including syntax errors and duplicate mapping keys detected during loading."
+        ),
+        category="PIPELINE",
+        blocking_class="invariant",
+        fix="none",
+        when_description="YAML parsing fails",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("document.yaml_syntax",),
+    ),
+    "yaml_not_mapping": RuleMetadata(
+        rule_id="yaml_not_mapping",
+        description=(
+            "Reports when the top-level YAML document is not a key-value mapping "
+            "(for example a list, scalar, or empty file)."
+        ),
+        category="STRUCTURE",
+        blocking_class="invariant",
+        fix="none",
+        when_description="top-level YAML document is not a mapping",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("document.not_mapping",),
+    ),
+    "invalid_document": RuleMetadata(
+        rule_id="invalid_document",
+        description=(
+            "Reports when a YAML document or in-memory configuration violates "
+            "document-graph constraints, such as disallowed aliases or aliased "
+            "shared containers."
+        ),
+        category="PIPELINE",
+        blocking_class="invariant",
+        fix="none",
+        when_description="document graph contains disallowed aliases or cycles",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("document.invalid",),
+    ),
+    "spelling_clash": RuleMetadata(
+        rule_id="spelling_clash",
+        description=(
+            "Reports when a configuration supplies two conflicting spellings or "
+            "aliases for the same field within the same mapping (for example both "
+            "a canonical field name and a retired legacy alias)."
+        ),
+        category="PIPELINE",
+        blocking_class="invariant",
+        fix="none",
+        when_description="conflicting field spellings or aliases appear together",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("field.spelling_clash",),
+    ),
+    "normalisation_error": RuleMetadata(
+        rule_id="normalisation_error",
+        description=(
+            "Reports when the loaded configuration cannot be normalised into the "
+            "canonical representation expected by the validator (for example a "
+            "malformed physics selector block)."
+        ),
+        category="STRUCTURE",
+        blocking_class="invariant",
+        fix="none",
+        when_description="configuration normalisation raises an error",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("document.normalisation_failed",),
+    ),
+    "schema_version": RuleMetadata(
+        rule_id="schema_version",
+        description=(
+            "Reports when the configuration declares a ``schema_version`` (or "
+            "legacy version metadata) that the validator cannot read or convert."
+        ),
+        category="PIPELINE",
+        blocking_class="invariant",
+        fix="none",
+        when_description="declared schema version is unsupported or invalid",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("document.schema_unsupported",),
+    ),
+    "schema_converted": RuleMetadata(
+        rule_id="schema_converted",
+        description=(
+            "Emits a non-blocking warning when an older supported schema version "
+            "is converted in memory to the current schema before running checks."
+        ),
+        category="PIPELINE",
+        blocking_class="advisory",
+        fix="none",
+        when_description="input uses an older supported schema version",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("document.schema_older",),
+    ),
+    "older_schema_validation": RuleMetadata(
+        rule_id="older_schema_validation",
+        description=(
+            "Reports structural JSON Schema errors (or an unexpected validation "
+            "error) when checking a file explicitly against a saved older schema "
+            "version via the CLI."
+        ),
+        category="PIPELINE",
+        blocking_class="invariant",
+        fix="none",
+        when_description="validating against a saved older JSON Schema",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=(
+            "field.missing",
+            "field.needed_by_scheme",
+            "field.unknown",
+            "scheme.unknown_name",
+            "validator.internal_error",
+            "value.invalid",
+            "value.not_allowed",
+            "value.out_of_range",
+            "value.wrong_type",
+        ),
+    ),
+    "invalid_field_value": RuleMetadata(
+        rule_id="invalid_field_value",
+        description=(
+            "Reports when a field's own value cannot be read or resolved (for "
+            "example an unknown physics scheme name, wrong type, non-finite "
+            "number, or disallowed null). Reported once per field while rules "
+            "that depend on that field are marked as ``blocked`` and listed in "
+            "``blocked_rules`` on this finding."
+        ),
+        category="VALIDATOR",
+        blocking_class="invariant",
+        fix="none",
+        when_description="a read or gating field has an invalid value",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=(
+            "field.missing",
+            "field.needed_by_scheme",
+            "field.unknown",
+            "scheme.unknown_name",
+            "value.invalid",
+            "value.not_allowed",
+            "value.not_finite",
+            "value.out_of_range",
+            "value.wrong_type",
+        ),
+    ),
+    "invalid_model_state": RuleMetadata(
+        rule_id="invalid_model_state",
+        description=(
+            "Reports when a live ``SUEWSConfig`` instance fails pre-serialisation "
+            "shape checks or cannot be safely snapshotted or serialised for "
+            "validation."
+        ),
+        category="CONFIG_CONSISTENCY",
+        blocking_class="invariant",
+        fix="none",
+        when_description="a live SUEWSConfig cannot be snapshotted or serialised",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("config.invalid_state",),
+    ),
+    "site_structure": RuleMetadata(
+        rule_id="site_structure",
+        description=(
+            "Reports when a present ``sites`` section is null or not a list or "
+            "mapping, or when an entry in ``sites`` is not a mapping of site "
+            "properties."
+        ),
+        category="STRUCTURE",
+        blocking_class="invariant",
+        fix="none",
+        when_description="sites container or a site entry has the wrong shape",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("field.missing", "field.needed_by_scheme", "value.wrong_type"),
+    ),
+    "default_applied": RuleMetadata(
+        rule_id="default_applied",
+        description=(
+            "Emits an informational notice for each omitted or null scalar field "
+            "in a valid configuration that ``SUEWSConfig`` interprets using its "
+            "model default value."
+        ),
+        category="DEFAULTS",
+        blocking_class="advisory",
+        fix="none",
+        when_description="an omitted or null scalar field receives a model default",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("field.omitted",),
+    ),
+    "profile_key_error": RuleMetadata(
+        rule_id="profile_key_error",
+        description=(
+            "Reports when pre-serialisation validation of a live ``SUEWSConfig`` "
+            "detects invalid or colliding diurnal or sub-hourly profile keys "
+            "without a more specific structured rule finding."
+        ),
+        category="CONFIG_CONSISTENCY",
+        blocking_class="invariant",
+        fix="none",
+        when_description="live model profile-key check raises an error",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=(
+            "field.missing",
+            "field.needed_by_scheme",
+            "profile.bad_keys",
+            "value.wrong_type",
+        ),
+    ),
+    "senescence_state_error": RuleMetadata(
+        rule_id="senescence_state_error",
+        description=(
+            "Reports when pre-serialisation validation of a live ``SUEWSConfig`` "
+            "detects an invalid vegetation senescence degree-day (``sdd_id``) "
+            "value."
+        ),
+        category="CONFIG_CONSISTENCY",
+        blocking_class="invariant",
+        fix="none",
+        when_description="live model senescence-state check raises an error",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("value.invalid",),
+    ),
+    "non_null_value_error": RuleMetadata(
+        rule_id="non_null_value_error",
+        description=(
+            "Reports when pre-serialisation validation of a live ``SUEWSConfig`` "
+            "detects a null value on a non-optional field without a more specific "
+            "structured rule finding."
+        ),
+        category="CONFIG_CONSISTENCY",
+        blocking_class="invariant",
+        fix="none",
+        when_description="live model non-null reference check raises an error",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("field.missing", "field.needed_by_scheme", "value.wrong_type"),
+    ),
+    "simulation_bounds": RuleMetadata(
+        rule_id="simulation_bounds",
+        description=(
+            "Reports when ``model.control.start_time`` or "
+            "``model.control.end_time`` is malformed or unordered, preventing the "
+            "scientific checks from reading the simulation period."
+        ),
+        category="INITIALIZATION",
+        blocking_class="invariant",
+        fix="none",
+        when_description="simulation start or end time is malformed or unordered",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("run.bounds_invalid",),
+    ),
+    "seasonal_bounds_unavailable": RuleMetadata(
+        rule_id="seasonal_bounds_unavailable",
+        description=(
+            "Emits a non-blocking warning when ``model.control.start_time`` is "
+            "not set and the forcing bounds cannot be read, so season-dependent "
+            "checks and suggestions cannot run."
+        ),
+        category="SEASONAL",
+        blocking_class="advisory",
+        fix="none",
+        when_description="start_time is unset and forcing bounds are unavailable",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("run.season_unknown",),
+    ),
+    "patch_conflict": RuleMetadata(
+        rule_id="patch_conflict",
+        description=(
+            "Reports when two proposed scientific fixes target the same or "
+            "overlapping YAML paths with conflicting values; fix application is "
+            "aborted without mutating the configuration."
+        ),
+        category="PATCH_CONFLICT",
+        blocking_class="invariant",
+        fix="none",
+        when_description="proposed scientific fix patches conflict",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("validator.patch_conflict",),
+    ),
+    "fix_oscillation": RuleMetadata(
+        rule_id="fix_oscillation",
+        description=(
+            "Reports when the iterative scientific fix-recheck loop returns to a "
+            "previously visited configuration state; fix application is aborted."
+        ),
+        category="OSCILLATION",
+        blocking_class="invariant",
+        fix="none",
+        when_description="fix-recheck loop repeats a prior state",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("validator.fix_oscillation",),
+    ),
+    "fix_round_cap": RuleMetadata(
+        rule_id="fix_round_cap",
+        description=(
+            "Reports when the iterative scientific fix-recheck loop reaches its "
+            "maximum round limit without converging; fix application is aborted."
+        ),
+        category="OSCILLATION",
+        blocking_class="invariant",
+        fix="none",
+        when_description="fix-recheck loop exhausts max_rounds without converging",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("validator.fix_oscillation",),
+    ),
+    "apply_patches": RuleMetadata(
+        rule_id="apply_patches",
+        description=(
+            "Reports an unexpected failure while applying a planned batch of "
+            "scientific fix patches. Emits only the shared execution code "
+            "``validator.rule_failed``."
+        ),
+        category="VALIDATOR",
+        blocking_class="invariant",
+        fix="none",
+        when_description="applying scientific fix patches raises an exception",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=(),
+    ),
+    "apply_science_suggestions": RuleMetadata(
+        rule_id="apply_science_suggestions",
+        description=(
+            "Reports an unexpected failure while applying caller-selected "
+            "scientific suggestions. Emits only the shared execution code "
+            "``validator.rule_failed``."
+        ),
+        category="VALIDATOR",
+        blocking_class="invariant",
+        fix="none",
+        when_description="applying selected science suggestions raises an exception",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=(),
+    ),
+    "fix_loop_fingerprint": RuleMetadata(
+        rule_id="fix_loop_fingerprint",
+        description=(
+            "Reports an unexpected failure while computing a canonical state "
+            "fingerprint inside the fix-recheck loop. Emits only the shared "
+            "execution code ``validator.rule_failed``."
+        ),
+        category="VALIDATOR",
+        blocking_class="invariant",
+        fix="none",
+        when_description="computing the fix-loop state fingerprint raises an exception",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=(),
+    ),
+    "validation_initialization": RuleMetadata(
+        rule_id="validation_initialization",
+        description=(
+            "Reports when the scientific checks cannot initialise from the "
+            "supplied configuration input."
+        ),
+        category="INITIALIZATION",
+        blocking_class="invariant",
+        fix="none",
+        when_description="scientific-check initialisation raises an error",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("validator.init_failed",),
+    ),
+    "validation_summary": RuleMetadata(
+        rule_id="validation_summary",
+        description=(
+            "Emits informational summary messages attached to a validated "
+            "``SUEWSConfig`` once consistency checks finish with no errors."
+        ),
+        category="CONFIG_CONSISTENCY",
+        blocking_class="advisory",
+        fix="none",
+        when_description="validated model attaches summary info messages",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("validator.summary",),
+    ),
+    "cleanup_warning": RuleMetadata(
+        rule_id="cleanup_warning",
+        description=(
+            "Emits a non-blocking warning when the staged validation engine "
+            "cannot remove its temporary working directory after publishing "
+            "outputs."
+        ),
+        category="PIPELINE",
+        blocking_class="advisory",
+        fix="none",
+        when_description="staged engine cannot remove temporary working files",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("validator.cleanup_warning",),
+    ),
+    "temporary_cleanup_failed": RuleMetadata(
+        rule_id="temporary_cleanup_failed",
+        description=(
+            "Emits a non-blocking warning in the CLI JSON envelope when outputs "
+            "were published but removing the temporary working directory failed."
+        ),
+        category="PIPELINE",
+        blocking_class="advisory",
+        fix="none",
+        when_description="CLI fails to remove temporary working files",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("validator.cleanup_warning",),
+    ),
+    "pipeline_exception": RuleMetadata(
+        rule_id="pipeline_exception",
+        description=(
+            "Reports an unexpected internal exception raised inside a staged "
+            "pipeline runner."
+        ),
+        category="PIPELINE",
+        blocking_class="invariant",
+        fix="none",
+        when_description="a staged pipeline runner raises an unhandled exception",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("validator.internal_error",),
+    ),
+    "missing_yaml": RuleMetadata(
+        rule_id="missing_yaml",
+        description=(
+            "Reports when a staged pipeline runner finishes without errors yet "
+            "fails to write its expected updated YAML output file."
+        ),
+        category="PIPELINE",
+        blocking_class="invariant",
+        fix="none",
+        when_description="staged pipeline runner omits expected YAML output",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("validator.internal_error",),
+    ),
+    "malformed_yaml_header": RuleMetadata(
+        rule_id="malformed_yaml_header",
+        description=(
+            "Reports when the updated YAML file produced by the staged "
+            "structure runner is missing its expected header marker."
+        ),
+        category="PIPELINE",
+        blocking_class="invariant",
+        fix="none",
+        when_description="staged updated YAML output lacks expected header",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("validator.internal_error",),
+    ),
+    "missing_report": RuleMetadata(
+        rule_id="missing_report",
+        description=(
+            "Reports when a staged pipeline runner finishes without errors yet "
+            "fails to write its expected text report file."
+        ),
+        category="PIPELINE",
+        blocking_class="invariant",
+        fix="none",
+        when_description="staged pipeline runner omits expected text report",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("validator.internal_error",),
     ),
 })
 
 
 @dataclass
 class ValidationResult:
-    """Structured result from scientific validation checks."""
+    """Structured result from scientific validation checks.
+
+    ``code`` names the problem (a lowercase ``domain.problem`` code, gh#2870)
+    and is required: the producer that detects the problem chooses it.
+    ``rule_id`` names the rule.
+    """
 
     status: str  # 'ERROR', 'WARNING', 'SUGGESTION', 'APPLIED_FIX', 'INFO', 'PASS'
     category: str  # 'PHYSICS', 'GEOGRAPHY', 'SEASONAL', 'LAND_COVER', 'MODEL_OPTIONS'
@@ -1331,8 +2069,19 @@ class ValidationResult:
     verdict: Optional[str] = None
     rule_id: Optional[str] = None
     covered_switches: tuple[str, ...] = ()
+    #: Carried to ``Issue._layer_check`` (see there).
+    _layer_check: Optional[str] = field(default=None, repr=False, compare=False)
 
     def __setattr__(self, name, value):
+        if (
+            name == "code"
+            and self.__dict__.get("_initialized", False)
+            and not is_known_problem_code(value)
+        ):
+            raise ValueError(
+                f"Unknown problem code {value!r} for {self.parameter!r}; "
+                "register it in supy.data_model.validation.problem_codes.PROBLEM_CODES (gh#2870)."
+            )
         if name in {"status", "severity"} and isinstance(value, str):
             norm = value.upper()
             if self.__dict__.get("_initialized", False) and norm not in VALID_SEVERITIES:
@@ -1361,10 +2110,15 @@ class ValidationResult:
             )
         object.__setattr__(self, "status", status_norm)
         object.__setattr__(self, "severity", severity_norm)
-        if self.code is None:
-            normalised_parameter = self.parameter.replace(".", "_").replace(" ", "_")
-            object.__setattr__(
-                self, "code", f"{self.category}.{normalised_parameter}".upper()
+        if not self.code:
+            raise ValueError(
+                f"ValidationResult for {self.parameter!r} needs a problem code "
+                "chosen by its producer (gh#2870)."
+            )
+        if not is_known_problem_code(self.code):
+            raise ValueError(
+                f"Unknown problem code {self.code!r} for {self.parameter!r}; "
+                "register it in supy.data_model.validation.problem_codes.PROBLEM_CODES (gh#2870)."
             )
         if self.path is None:
             object.__setattr__(self, "path", self.parameter)
@@ -1380,6 +2134,7 @@ class ValidationResult:
         return {
             f.name: thaw_copy(getattr(self, f.name))
             for f in fields(self)
+            if not f.name.startswith("_")
         }
 
     @classmethod
@@ -1410,6 +2165,7 @@ class ValidationResult:
             site_gridid=finding.site_gridid,
             message=finding.message,
             suggested_value=finding.suggested_value,
+            code=finding.code,
             verdict="notice",
         )
 
@@ -1422,7 +2178,6 @@ class ValidationResult:
         from ..pipeline.report_schema import Issue, SEVERITY_INFO
 
         severity = (self.severity or self.status or SEVERITY_INFO).upper()
-        code = self.code or f"B.{self.category}.{self.parameter}".upper()
         # A passing check reports no fault in any one field, and its path
         # often defaults to a label such as ``geographic_coordinates``; it
         # carries no path (gh#2871).
@@ -1431,7 +2186,7 @@ class ValidationResult:
         return Issue(
             phase="B",
             severity=severity,
-            code=code,
+            code=self.code,
             message=self.message,
             yaml_path=yaml_path,
             site_gridid=self.site_gridid,
@@ -1442,6 +2197,8 @@ class ValidationResult:
             verdict=self.verdict,
             rule_id=self.rule_id,
             _source_path=source_path,
+            _layer_check=self._layer_check,
+            _covered_switches=self.covered_switches,
         )
 
 
@@ -1602,6 +2359,8 @@ class RulesRegistry:
         when: Callable[[TypedConfigView], bool] | None = None,
         when_description: str = "always",
         level: RuleLevel = "config_runnable",
+        kind: RuleKind = "check",
+        codes: Sequence[str] = (),
     ):
         meta = metadata or RuleMetadata(
             rule_id=rule_id,
@@ -1618,6 +2377,8 @@ class RulesRegistry:
             when=when,
             when_description=when_description,
             level=level,
+            kind=kind,
+            codes=codes if isinstance(codes, (str, bytes)) else tuple(codes),
         )
 
         def decorator(rule_fn):
@@ -1647,8 +2408,10 @@ class RulesRegistry:
         """Execute the selected rules, returning ``(results, evaluation_records)``.
 
         Invalid inputs hold back only the instances that read them. A partial
-        evaluation counts its notice alongside the surviving findings. A fully
-        blocked rule records the invalid fields in ``blocked_by``.
+        evaluation records ``status="blocked"`` with ``reason="invalid_input"``
+        and ``blocked_by`` while retaining the surviving findings and their
+        count. A fully blocked rule records the invalid fields in ``blocked_by``
+        with ``issue_count=0``.
         """
         validation_results: list[ValidationResult] = []
         evaluation_records: list[RuleEvaluationRecord] = []
@@ -1671,12 +2434,21 @@ class RulesRegistry:
             view = TypedConfigView.from_mapping(context.yaml_data)
 
         for site_idx, param, message in view.site_structure_errors:
+            refused = _site_structure_value(context.yaml_data, site_idx, param)
             validation_results.append(
                 ValidationResult(
                     status="ERROR",
                     category="STRUCTURE",
                     parameter=param,
                     site_index=site_idx,
+                    # Each refusal is a value of the wrong type (``sites`` not
+                    # a list or mapping, an entry not a mapping), or a null,
+                    # named as the model check names it (gh#2870).
+                    code=(
+                        absent_field_code(param)
+                        if refused is None
+                        else "value.wrong_type"
+                    ),
                     message=message,
                     suggested_value=(
                         "Provide a mapping of site properties for each entry in 'sites'."
@@ -1793,14 +2565,12 @@ class RulesRegistry:
 
             decision = applicability_map[rule_id]
             if decision.value == "unknown":
-                validation_results.append(
-                    rule_blocked_result(rule_id, decision.blocked_by)
-                )
                 evaluation_records.append(
                     RuleEvaluationRecord(
                         rule_id=rule_id,
-                        status="skipped",
-                        issue_count=1,
+                        status="blocked",
+                        reason="invalid_input",
+                        issue_count=0,
                         blocked_by=decision.blocked_by,
                     )
                 )
@@ -1810,7 +2580,8 @@ class RulesRegistry:
                 evaluation_records.append(
                     RuleEvaluationRecord(
                         rule_id=rule_id,
-                        status="skipped",
+                        status="not_applicable",
+                        reason="inapplicable_physics",
                         verdict=None,
                         blocks=False,
                         issue_count=0,
@@ -1841,6 +2612,8 @@ class RulesRegistry:
                             if raw_result.rule_id is not None
                             else rule_id
                         ),
+                        covered_switches=raw_result.covered_switches,
+                        _layer_check=raw_result._layer_check,
                     )
                     # Canonical blocking policy controls actual blocking across
                     # records, issues, and reports (Decision 37): an ERROR or
@@ -1875,7 +2648,7 @@ class RulesRegistry:
                 rewritten = (
                     exc
                     if written_path == exc.path
-                    else InvalidFieldValue(written_path, str(exc))
+                    else InvalidFieldValue(written_path, str(exc), code=exc.code)
                 )
                 canonical_key = canonical_switch_path(rewritten.path)
                 if not any(
@@ -1883,15 +2656,19 @@ class RulesRegistry:
                     for existing in invalid_fields
                 ):
                     invalid_fields[rewritten.path] = rewritten
-                validation_results.append(rule_blocked_result(rule_id, rewritten))
+                non_pass, has_blocking, rec_verdict = _summarise_rule_outputs(
+                    rule_outputs, meta, rule_blocks_profile
+                )
+                blocked_paths = tuple(dict.fromkeys((*scope.paths, rewritten.path)))
                 evaluation_records.append(
                     RuleEvaluationRecord(
                         rule_id=rule_id,
-                        status="skipped",
-                        issue_count=(
-                            sum(1 for r in rule_outputs if r.status != "PASS") + 1
-                        ),
-                        blocked_by=(rewritten.path,),
+                        status="blocked",
+                        reason="invalid_input",
+                        verdict=rec_verdict,
+                        blocks=has_blocking,
+                        issue_count=len(non_pass),
+                        blocked_by=blocked_paths,
                     )
                 )
                 continue
@@ -1908,49 +2685,39 @@ class RulesRegistry:
                         status="incomplete",
                         verdict="incomplete",
                         blocks=True,
-                        issue_count=len(rule_outputs) + 1,
+                        issue_count=(
+                            sum(1 for r in rule_outputs if r.status != "PASS") + 1
+                        ),
                         error=f"{type(exc).__name__}: {exc}",
                     )
                 )
                 continue
 
-            non_pass = [r for r in rule_outputs if r.status != "PASS"]
-            has_blocking = any(
-                r.status == "ERROR" for r in non_pass
-            ) and rule_blocks_profile
-            _VERDICT_PRIORITY = {
-                "incomplete": 6,
-                "needs_input": 5,
-                "choose": 4,
-                "suggest": 3,
-                "auto_fix": 2,
-                "notice": 1,
-            }
-            explicit_verdicts = [
-                r.verdict for r in non_pass if r.verdict in _VERDICT_PRIORITY
-            ]
-            if explicit_verdicts:
-                rec_verdict = max(
-                    explicit_verdicts, key=lambda v: _VERDICT_PRIORITY[v]
+            non_pass, has_blocking, rec_verdict = _summarise_rule_outputs(
+                rule_outputs, meta, rule_blocks_profile
+            )
+            if scope.paths:
+                evaluation_records.append(
+                    RuleEvaluationRecord(
+                        rule_id=rule_id,
+                        status="blocked",
+                        reason="invalid_input",
+                        verdict=rec_verdict,
+                        blocks=has_blocking,
+                        issue_count=len(non_pass),
+                        blocked_by=scope.paths,
+                    )
                 )
             else:
-                rec_verdict = compute_rule_verdict(
-                    status="completed",
-                    has_issue=bool(non_pass),
-                    fix=meta.fix,
-                    physics=meta.physics,
-                    destructive=meta.destructive,
-                    blocks=has_blocking,
+                evaluation_records.append(
+                    RuleEvaluationRecord(
+                        rule_id=rule_id,
+                        status="completed",
+                        verdict=rec_verdict,
+                        blocks=has_blocking,
+                        issue_count=len(non_pass),
+                    )
                 )
-            evaluation_records.append(
-                RuleEvaluationRecord(
-                    rule_id=rule_id,
-                    status="completed",
-                    verdict=rec_verdict,
-                    blocks=has_blocking,
-                    issue_count=len(non_pass),
-                )
-            )
 
         # Keep unknown applicability, but report a refused switch only once.
         # Only a blocking result covering that exact path replaces the generic error.
@@ -1985,40 +2752,41 @@ class RulesRegistry:
 _DEFAULT_RUN_VALIDATION = RulesRegistry.run_validation
 
 
-def rule_blocked_result(
-    rule_id: str, blocked_by: InvalidFieldValue | Sequence[str], *, partial: bool = False
-) -> ValidationResult:
-    """Build the notice reported when a rule is skipped over an invalid field.
+_VERDICT_PRIORITY: Mapping[str, int] = MappingProxyType({
+    "incomplete": 6,
+    "needs_input": 5,
+    "choose": 4,
+    "suggest": 3,
+    "auto_fix": 2,
+    "notice": 1,
+})
 
-    The notice does not block: the invalid field is reported, and blocks,
-    once (``invalid_field_result``). It tells the user which check could not
-    run until that field is corrected.
-    """
-    if isinstance(blocked_by, InvalidFieldValue):
-        paths: tuple[str, ...] = (blocked_by.path,)
+
+def _summarise_rule_outputs(
+    rule_outputs: Sequence[ValidationResult],
+    meta: RuleMetadata,
+    rule_blocks_profile: bool,
+) -> tuple[list[ValidationResult], bool, RuleVerdict | None]:
+    """Return ``(non_pass, has_blocking, verdict)`` for a rule's emitted findings."""
+    non_pass = [r for r in rule_outputs if r.status != "PASS"]
+    has_blocking = any(r.status == "ERROR" for r in non_pass) and rule_blocks_profile
+    explicit_verdicts = [
+        r.verdict for r in non_pass if r.verdict in _VERDICT_PRIORITY
+    ]
+    if explicit_verdicts:
+        rec_verdict: RuleVerdict | None = max(
+            explicit_verdicts, key=lambda v: _VERDICT_PRIORITY[v]
+        )
     else:
-        paths = tuple(blocked_by)
-    path_text = ", ".join(paths)
-    subject = f"Part of check '{rule_id}'" if partial else f"Check '{rule_id}'"
-    return ValidationResult(
-        status="WARNING",
-        category="VALIDATOR",
-        parameter=str(rule_id),
-        # The notice points at the field that held the check back, so its
-        # path is a real document path (gh#2871).
-        path=paths[0] if paths else None,
-        code=f"VALIDATOR.RULE_SKIPPED.{rule_id}".upper(),
-        message=(
-            f"{subject} was skipped because it depends on "
-            f"{path_text}, whose value is invalid (the error for that field "
-            "says why). Correct that field and validate again to run this "
-            "check."
-        ),
-        suggested_value=None,
-        severity="WARNING",
-        verdict="notice",
-        rule_id=str(rule_id),
-    )
+        rec_verdict = compute_rule_verdict(
+            status="completed",
+            has_issue=bool(non_pass),
+            fix=meta.fix,
+            physics=meta.physics,
+            destructive=meta.destructive,
+            blocks=has_blocking,
+        )
+    return non_pass, has_blocking, rec_verdict
 
 
 def invalid_field_result(exc: InvalidFieldValue) -> ValidationResult:
@@ -2031,7 +2799,7 @@ def invalid_field_result(exc: InvalidFieldValue) -> ValidationResult:
         status="ERROR",
         category="VALIDATOR",
         parameter=exc.path,
-        code="VALIDATOR.INVALID_FIELD_VALUE",
+        code=exc.code,
         message=f"{exc.path}: {exc}",
         suggested_value=None,
         severity="ERROR",
@@ -2058,7 +2826,7 @@ def rule_crash_result(label: str, rule_id: str, exc: BaseException) -> Validatio
         status="ERROR",
         category="VALIDATOR",
         parameter=str(rule_id),
-        code=f"VALIDATOR.RULE_FAILED.{rule_id}".upper(),
+        code=RULE_FAILED,
         message=(
             f"The validator's {label} failed with {type(exc).__name__}: {exc}. "
             "The remaining checks still ran. This is a validator fault rather "

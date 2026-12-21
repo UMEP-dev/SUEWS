@@ -585,8 +585,17 @@ def test_land_cover_rule_flags_null_in_frozen_list(dz):
     assert [r.parameter for r in errors] == ["paved.thermal_layers.dz"]
 
 
-def test_land_cover_rule_warns_zero_sfr_bare_and_ref_only_params():
-    """Zero-fraction surfaces list bare and ref-only parameters, not only RefValue ones."""
+@pytest.mark.parametrize(
+    "bldgs_extra",
+    [
+        {"bldgh": 10.0},
+        {"faibldg": {"ref": {"desc": "placeholder"}}},
+        {"thermal_layers": {"dz": [0.1, 0.2]}},
+    ],
+    ids=["bare_scalar", "ref_only", "nested_mapping"],
+)
+def test_land_cover_rule_warns_zero_sfr_bare_and_ref_only_params(bldgs_extra):
+    """Zero-fraction surfaces with bare, ref-only, or nested params emit a neutral warning without unsafe advice."""
     data = {
         "sites": [
             {
@@ -594,12 +603,8 @@ def test_land_cover_rule_warns_zero_sfr_bare_and_ref_only_params():
                 "properties": {
                     "land_cover": {
                         "paved": {"sfr": 1.0},
-                        "bldgs": {
-                            "sfr": 0.0,
-                            "bldgh": 10.0,
-                            "faibldg": {"ref": {"desc": "placeholder"}},
-                            "thermal_layers": {"dz": [0.1, 0.2]},
-                        },
+                        "bldgs": {"sfr": 0.0, **bldgs_extra},
+                        "grass": {"sfr": 0.0},
                     }
                 },
             }
@@ -610,10 +615,13 @@ def test_land_cover_rule_warns_zero_sfr_bare_and_ref_only_params():
 
     warnings = [r for r in results if r.parameter == "land_cover.bldgs"]
     assert len(warnings) == 1
-    suggestion = warnings[0].suggested_value
-    for name in ("bldgh", "faibldg", "thermal_layers.dz"):
-        assert name in suggestion
-    assert "faibldg.ref" not in suggestion
+    assert warnings[0].status == "WARNING"
+    assert warnings[0].suggested_value is None
+    assert "surface fraction 0" in warnings[0].message
+    assert "active schemes" in warnings[0].message
+    assert "remove" not in warnings[0].message.lower()
+    assert "> 0" not in warnings[0].message
+    assert not any(r.parameter == "land_cover.grass" for r in results)
 
 
 def test_physics_params_rule_flags_empty_frozen_mapping():
@@ -758,7 +766,9 @@ def test_rules_registry_isolates_a_crashing_rule(monkeypatch):
 
     results = registry.run_validation()
 
-    crashed = [r for r in results if r.code == "VALIDATOR.RULE_FAILED.BOOM"]
+    crashed = [
+        r for r in results if r.code == "validator.rule_failed" and r.rule_id == "boom"
+    ]
     assert len(crashed) == 1
     assert crashed[0].status == "ERROR"
     assert "rule 'boom'" in crashed[0].message
@@ -798,8 +808,8 @@ def test_adjustment_pipeline_isolates_a_crashing_step(monkeypatch):
         data, "2020-01-01", 2020, errors=errors
     )
 
-    assert [e.code for e in errors] == [
-        "VALIDATOR.RULE_FAILED.LAND_COVER_FRACTION_FIX"
+    assert [(e.code, e.rule_id) for e in errors] == [
+        ("validator.rule_failed", "land_cover_fraction_fix")
     ]
     assert updated["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] == pytest.approx(1.0)
     assert {a.parameter for a in adjustments} >= {

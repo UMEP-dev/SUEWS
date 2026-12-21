@@ -1,20 +1,20 @@
 {
   "schema_version": 1,
   "page": "docs/source/api.rst",
-  "commit": "08f3be5abaa869a0fe4f2f028eac56160608e775",
-  "page_hash": "aa89c1fb2cec5726940ca73fc54b5bce1b082e380b4be85ff65c891aad165f3b",
+  "commit": "634eed5df5d0d154daf8f2a1fa270ef6f814278a",
+  "page_hash": "6033108d40d7e89fc731e476a36a8dc91b00021a646afff57cf5fe620a1d2049",
   "cache_key": null,
   "status": "no-executable-steps",
   "blocking_reason": null,
   "findings": [],
   "untested_scope": [],
   "evidence": [
-    "No executable reader journey: navigation, structural, bibliography, or historical release-note page at 08f3be5abaa869a0fe4f2f028eac56160608e775.",
-    "Stage 1 Static Audit Report 2026-12-03 (UMEP-dev/SUEWS#2188 Issue Artifact #3; https://github.com/UMEP-dev/SUEWS/issues/2188)",
-    "scripts/lint/check_doc_sources.py at 08f3be5abaa869a0fe4f2f028eac56160608e775 (118 hand-written, 2 generated)."
+    "No executable reader journey: navigation landing page at 634eed5df5d0d154daf8f2a1fa270ef6f814278a (+4/-0 lines vs 1ad86361205631768e317020da42087893535767, adding api/units toctree entry and summary).",
+    "Added toctree entry and :doc:`api/units` target verified at 634eed5df5d0d154daf8f2a1fa270ef6f814278a; scripts/lint/check_doc_sources.py exited 0 (34 hand-written, 9 generated).",
+    "Prior baseline at 08f3be5abaa869a0fe4f2f028eac56160608e775 signed off at https://github.com/UMEP-dev/SUEWS/pull/2545#issuecomment-7393804415."
   ],
   "sign_off": {
     "maintainer": "@sunt05",
-    "evidence": "https://github.com/UMEP-dev/SUEWS/pull/2545#issuecomment-7393804415"
+    "evidence": "Pending @sunt05 0-docs:exercised sign-off on https://github.com/UMEP-dev/SUEWS/pull/2979"
   }
 }

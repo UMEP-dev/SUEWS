@@ -38,25 +38,27 @@ def _assert_readiness_conflict(report, initial, target):
     (issue,) = [
         i
         for i in report.errors
-        if i.code == "forcing_data"
+        if i.rule_id == "forcing_data"
     ]
     assert issue.yaml_path == "model.control.tstep"
     assert issue.rule_id == "forcing_data"
     assert issue.verdict == "needs_input"
     assert not any(
-        i.code == "run_period"
+        i.rule_id == "run_period"
         for i in report.errors
     )
     records = report.rule_evaluations
     (forcing,) = [r for r in records if r["rule_id"] == "forcing_data"]
     assert forcing["blocks"] and forcing["issue_count"] == 1
     (period,) = [r for r in records if r["rule_id"] == "run_period"]
-    assert period["status"] == "skipped"
+    assert period["status"] == "blocked"
+    assert period["reason"] == "upstream_failed"
     for message in (report.to_text(), str(report.to_dict())):
         assert f"{initial} s" in message and f"{target} s" in message
         assert "update_forcing" in message and "original" in message
 
 
+@pytest.mark.medium
 def test_partial_update_reset_rejects_stale_forcing_before_short_run(
     sample_config_loaded, original_hourly
 ):
@@ -223,7 +225,7 @@ def test_readiness_reports_same_cadence_error(sample_config_loaded, original_hou
     uncovered = sim.check_readiness(start_date="2011-12-31", end_date="2012-01-01")
     assert uncovered.verdict == "cannot_run"
     (issue,) = uncovered.errors
-    assert issue.code == "run_period"
+    assert issue.code == "forcing.run_period"
     assert issue.yaml_path == "model.control.start_time"
     assert issue.rule_id == "run_period"
 
@@ -245,7 +247,11 @@ def test_effective_file_cadence(sample_yaml_path, finer_file, tmp_path):
     config.write_text(yaml.safe_dump(data), encoding="utf-8")
 
     assert validate_config(config).verdict == "config_runnable"
-    _assert_readiness_conflict(validate_config(config, forcing="on"), 300, 600)
+    _assert_readiness_conflict(
+        validate_config(config, forcing="on"),
+        300,
+        600,
+    )
 
 
 def test_finer_original_input_needs_explicit_aggregation(sample_config_loaded, finer_file):

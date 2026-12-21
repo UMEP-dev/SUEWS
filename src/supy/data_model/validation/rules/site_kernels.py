@@ -14,6 +14,93 @@ import math
 from numbers import Integral, Real
 from typing import Any
 
+from pydantic import TypeAdapter, ValidationError
+
+from ..read_conditions import absent_field_code
+
+_GRIDIV_INT = TypeAdapter(int)
+
+
+def effective_site_gridiv(site_raw: Any) -> int | None:
+    """Resolve one site mapping's effective integer ``gridiv`` as ``Site`` does.
+
+    An omitted ``gridiv`` key takes ``Site.gridiv``'s default (``1``). Explicit
+    ``null``, mappings (such as ``{"value": 1}``), fractional floats, and
+    uncoercible strings return ``None`` so field validation reports them
+    without fabricating a duplicate collision.
+    """
+    if not isinstance(site_raw, Mapping):
+        return None
+    from ...core.site import Site  # ruff: ignore[import-outside-top-level]
+
+    if "gridiv" not in site_raw:
+        return int(Site.model_fields["gridiv"].default)
+    raw = site_raw["gridiv"]
+    if raw is None or isinstance(raw, Mapping):
+        return None
+    try:
+        return _GRIDIV_INT.validate_python(raw)
+    except ValidationError:
+        return None
+
+
+def _indexed_site_mappings(raw_data: Any) -> list[tuple[int, Mapping[str, Any]]]:
+    """Return ``(original_index, site_mapping)`` pairs from *raw_data*'s ``sites``."""
+    if not isinstance(raw_data, Mapping):
+        return []
+    sites = raw_data.get("sites")
+    if isinstance(sites, Mapping):
+        return [
+            (idx, site)
+            for idx, site in enumerate(sites.values())
+            if isinstance(site, Mapping)
+        ]
+    if isinstance(sites, Sequence) and not isinstance(sites, (str, bytes)):
+        return [
+            (idx, site)
+            for idx, site in enumerate(sites)
+            if isinstance(site, Mapping)
+        ]
+    return []
+
+
+def extract_site_gridids(raw_data: Any) -> list[int]:
+    """Return resolved integer ``gridiv`` values for every valid site in *raw_data*."""
+    gridids: list[int] = []
+    for _idx, site in _indexed_site_mappings(raw_data):
+        gridiv = effective_site_gridiv(site)
+        if gridiv is not None:
+            gridids.append(gridiv)
+    return gridids
+
+
+def find_duplicate_site_gridids(
+    raw_data: Any,
+) -> tuple[bool, list[tuple[int, tuple[int, ...]]]]:
+    """Return ``(applies, duplicates)`` for site ``gridiv`` uniqueness.
+
+    ``applies`` is True when two or more site mappings are present.
+    ``duplicates`` lists ``(gridiv, site_indices)`` for every effective
+    ``gridiv`` shared by two or more sites, preserving first-seen order and
+    original ``sites`` list indices.
+    """
+    indexed_sites = _indexed_site_mappings(raw_data)
+    if len(indexed_sites) < 2:
+        return False, []
+    indices_by_gridiv: dict[int, list[int]] = {}
+    for idx, site in indexed_sites:
+        gridiv = effective_site_gridiv(site)
+        if gridiv is None:
+            continue
+        indices_by_gridiv.setdefault(gridiv, []).append(idx)
+    duplicates = [
+        (gridiv, tuple(indices))
+        for gridiv, indices in indices_by_gridiv.items()
+        if len(indices) >= 2
+    ]
+    return True, duplicates
+
+
 # ---------------------------------------------------------------------------
 # Site required fields (``SUEWSConfig.validate_site_required_fields``)
 # ---------------------------------------------------------------------------
@@ -247,6 +334,84 @@ def check_site_scheme_scalars(
         if finding is not None:
             findings.append(finding)
     return findings
+
+
+def _wrapped_value(value: Any) -> Any:
+    """Return the value a ``{value, ref}`` wrapper carries, else *value*."""
+    from ..pipeline.document import wrapped_value  # noqa: PLC0415
+
+    return wrapped_value(value)
+
+
+def scalar_value_code(value: Any, path: str, *, integer: bool = False) -> str:
+    """Name the problem with a single scalar value a check refused (gh#2870).
+
+    The shared classifier for every check that refuses one scalar, on the
+    catalogue, model-validator and engine-contract routes alike, so the same
+    value gives the same code whichever route reports it. *path* names the
+    field (public, dotted or relative to its site); a null value is named by
+    its read condition (:func:`~..read_conditions.absent_field_code`), a
+    non-finite one is ``value.not_finite``, one that is not a real number
+    (or, with *integer*, not a whole one) is ``value.wrong_type``, and a
+    finite number the check refused is ``value.out_of_range``. A
+    ``{value, ref}`` wrapper is named by the value it carries; a problem with
+    its ``ref`` is reported at the ``ref`` itself.
+    """
+    value = _wrapped_value(value)
+    if value is None:
+        return absent_field_code(path)
+    if _is_non_finite_value(value):
+        return "value.not_finite"
+    if not _is_finite_real_number(value):
+        return "value.wrong_type"
+    if integer and exact_int(value) is None:
+        return "value.wrong_type"
+    return "value.out_of_range"
+
+
+def switch_value_code(value: Any, path: str) -> str:
+    """Name the problem with a value an option selector refused (gh#2870).
+
+    Shared by the scheme resolution of the document check and the model
+    check, so one written value gets one code on every route, whichever
+    branch of the selector's type refused it. A number or a name that selects
+    nothing is ``scheme.unknown_name`` under ``model.physics`` and
+    ``value.not_allowed`` elsewhere; a value that cannot name an option at
+    all (a list, a boolean, a fractional number) is ``value.wrong_type``. A
+    null or non-finite value is named as :func:`scalar_value_code` names it.
+    """
+    value = _wrapped_value(value)
+    if value is None:
+        return absent_field_code(path)
+    if _is_non_finite_value(value):
+        return "value.not_finite"
+    if isinstance(value, (list, tuple)) or type(value).__name__ in {"bool", "bool_"}:
+        return "value.wrong_type"
+    if isinstance(value, Real) and exact_int(value) is None:
+        return "value.wrong_type"
+    if str(path).startswith("model.physics"):
+        return "scheme.unknown_name"
+    return "value.not_allowed"
+
+
+def boolean_value_code(value: Any, path: str) -> str:
+    """Name the problem with a value a boolean switch refused (gh#2870).
+
+    A null is named by its read condition and a non-finite number is
+    ``value.not_finite``, as the model check names them; anything else a
+    boolean switch refuses is ``value.wrong_type``.
+    """
+    if value is None:
+        return absent_field_code(path)
+    if _is_non_finite_value(value):
+        return "value.not_finite"
+    return "value.wrong_type"
+
+
+def site_scheme_scalar_code(name: str, value: Any) -> str:
+    """Name the problem :func:`check_site_scheme_scalars` found with *name*."""
+    rules = dict(SITE_SCHEME_SCALAR_RULES)
+    return scalar_value_code(value, name, integer=rules.get(name) == "int_ge0")
 
 
 # ---------------------------------------------------------------------------

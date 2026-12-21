@@ -446,8 +446,8 @@ def test_cli_validate_converts_older_label_with_warning(tmp_path):
 
     assert result.exit_code == 0, result.output
     # The dry run gives the engine's notice (gh#2680).
-    assert '"issue_code": "schema_version"' not in result.output
-    assert '"issue_code": "schema_converted"' in result.output
+    assert '"rule_id": "schema_version"' not in result.output
+    assert '"rule_id": "schema_converted"' in result.output
     assert "converted in memory" in result.output
 
 
@@ -469,7 +469,7 @@ def test_unreadable_label_refused(tmp_path, label, reason):
     )
     assert result.exit_code != 0
     # The dry run gives the engine's refusal at the entry (gh#2680).
-    assert '"issue_code": "schema_version"' in result.output
+    assert '"rule_id": "schema_version"' in result.output
     assert reason in result.output
 
 

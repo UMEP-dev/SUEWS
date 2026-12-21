@@ -5197,12 +5197,14 @@ def test_phase_b_report_uses_review_and_suggestion_sections():
                 category="GEOGRAPHY",
                 parameter="timezone",
                 message="Review timezone choice",
+                code="value.invalid",
             )
         ],
         adjustments=[],
         suggestions=[
             ScienceSuggestion(
                 parameter="snowalb",
+                code="initial_state.seasonal_value",
                 old_value=0.8,
                 suggested_value=None,
                 message="Seasonal initialisation suggestion",
@@ -5237,12 +5239,13 @@ def test_phase_b_structured_result_and_rule_order():
         category="LAND_COVER",
         parameter="land_cover.paved.sfr",
         message="Review surface fractions",
+        code="land_cover.fraction_sum",
     )
     payload = result.to_dict()
 
     assert payload["severity"] == "WARNING"
     assert payload["path"] == "land_cover.paved.sfr"
-    assert payload["code"] == "LAND_COVER.LAND_COVER_PAVED_SFR"
+    assert payload["code"] == "land_cover.fraction_sum"
 
     ordered_rule_names = [name for name, _ in RulesRegistry().ordered_rule_items()]
     expected_prefix = [

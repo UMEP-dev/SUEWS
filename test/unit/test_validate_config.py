@@ -414,6 +414,7 @@ def test_site_longitude_normal_pipeline(
     assert "sites[0].properties.lon changed to sites[0].properties.lng" not in report
     assert "A.INPUT.AMBIGUOUS_LONGITUDE" not in report
     assert "A.PIPELINE.EXCEPTION" not in report
+    assert "validator.internal_error" not in {f["code"] for f in findings}
     if entry != "orchestrator":
         assert envelope["data"]["validation_report"] == sidecar
 
@@ -426,14 +427,14 @@ def test_site_longitude_normal_pipeline(
         authored_key = "lng" if spelling == "canonical-invalid" else "lon"
         if stops_at_b:
             assert any(
-                issue["code"] == "geographic"
+                issue["rule_id"] == "geographic"
                 and issue["severity"] == "ERROR"
                 and issue["yaml_path"] == "sites[0].properties.lng"
                 for issue in findings
             )
             if authored_key == "lon":
                 assert any(
-                    issue["code"] == "schema_completeness"
+                    issue["rule_id"] == "schema_completeness"
                     and issue["yaml_path"] == "sites[0].properties.lon"
                     for issue in findings
                 )
@@ -448,7 +449,7 @@ def test_site_longitude_normal_pipeline(
             assert authored_issues, findings
             if authored_key == "lon":
                 assert any(
-                    issue["code"] == "pydantic_model"
+                    issue["rule_id"] == "pydantic_model"
                     for issue in authored_issues
                 )
             assert f"properties.{authored_key}" in report
@@ -891,7 +892,7 @@ def _expected_forcing_on_verdict() -> str:
 # Phase B is valid with exactly this one warning.
 # The dry run reports the full run's warnings with no filter of its own
 # (gh#2680): the two surfaces the sample leaves at zero fraction, and the FAI.
-_SAMPLE_GEOMETRY_WARNING_CODES = [
+_SAMPLE_GEOMETRY_WARNING_RULES = [
     "land_cover",
     "land_cover",
     "morphology",
@@ -906,8 +907,8 @@ _SAMPLE_GEOMETRY_LEGACY_CODES = [
 def _assert_sample_geometry_warning_only(envelope: dict) -> None:
     """Assert a dry-run envelope of the bundled sample carries only its advisories."""
     assert envelope["status"] == "warning"
-    assert [w["issue_code"] for w in envelope["warnings"]] == (
-        _SAMPLE_GEOMETRY_WARNING_CODES
+    assert [w["rule_id"] for w in envelope["warnings"]] == (
+        _SAMPLE_GEOMETRY_WARNING_RULES
     )
 
 
@@ -987,7 +988,7 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
     """Exercise the public command in-process, including its ordinary renderer."""
     path = public_validator_sample
     payload = _load_sample_dict()
-    expected_path = expected_reason = expected_code = None
+    expected_path = expected_reason = expected_rule = None
     # The dry run reports the engine's model check (gh#2680).
     if case == "bad-tstep":
         payload["model"]["control"]["tstep"] = "not an integer"
@@ -995,12 +996,12 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
         expected_reason = (
             "Input should be a valid integer, unable to parse string as an integer"
         )
-        expected_code = "pydantic_model"
+        expected_rule = "pydantic_model"
     elif case == "unknown-property":
         payload["sites"][0]["properties"]["unknown_extra"] = 42
         expected_path = "sites[0].properties.unknown_extra"
         expected_reason = "Extra inputs are not permitted"
-        expected_code = "pydantic_model"
+        expected_rule = "pydantic_model"
     if case != "valid":
         _write_yaml(path, payload)
     # Existing generated files must also remain unchanged in read-only mode.
@@ -1037,8 +1038,12 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
             # or parity with another output produced by the same implementation.
             assert any(
                 issue["schema_path"] == expected_path
-                and issue["message"] == expected_reason
-                and issue["issue_code"] == expected_code
+                and (
+                    issue["message"].startswith(expected_reason)
+                    if case == "unknown-property"
+                    else issue["message"] == expected_reason
+                )
+                and issue["rule_id"] == expected_rule
                 and issue["severity"] == "ERROR"
                 for issue in envelope["errors"]
             ), envelope["errors"]
@@ -1093,7 +1098,7 @@ def test_public_validate_normal_sample_preserves_sources(
         assert envelope["status"] == "warning"
         assert all("phase" not in warning for warning in envelope["warnings"])
         assert any(
-            warning["code"] == "land_cover"
+            warning["rule_id"] == "land_cover"
             and "evetr" in warning.get("message", "").lower()
             for warning in envelope["warnings"]
         )
@@ -1428,7 +1433,7 @@ def test_validate_flat_stebbs_form_refused_as_loader_refuses(tmp_path: Path) -> 
     assert not is_valid
     # The model check names the key by its path (gh#2680).
     assert any(
-        e.get("issue_code") == "pydantic_model"
+        e.get("rule_id") == "pydantic_model"
         and "capacitance" in (e.get("schema_path") or "")
         for e in errors
     ), errors
@@ -1587,7 +1592,7 @@ def test_validate_abc_malformed_input_envelope(tmp_path, content, mode):
         for rec in report.get("rule_evaluations", ())
     )
     assert report["overall_status"] == "FAILED"
-    assert any(issue["code"] == "pydantic_model" for issue in findings)
+    assert any(issue["rule_id"] == "pydantic_model" for issue in findings)
     text = Path(data["report_file"]).read_text(encoding="utf-8")
     assert all(
         issue["message"] in text
@@ -1739,7 +1744,7 @@ def test_emit_pipeline_result_warning_status_matches_inner_report(
             Issue(
                 phase="A",
                 severity=SEVERITY_WARNING,
-                code="A.TEST.WARNING",
+                code="forcing.runtime_warning",
                 message="warning message",
                 yaml_path="model.physics",
             )
@@ -1759,7 +1764,7 @@ def test_emit_pipeline_result_warning_status_matches_inner_report(
     envelope = json.loads(capsys.readouterr().out)
     assert envelope["status"] == "warning"
     assert envelope["errors"] == []
-    assert envelope["warnings"][0]["code"] == "A.TEST.WARNING"
+    assert envelope["warnings"][0]["code"] == "forcing.runtime_warning"
     assert envelope["data"]["validation_report"]["overall_status"] == "WARNING"
 
 
@@ -1803,7 +1808,7 @@ def test_final_text_report_matches_failed_structured_phase(
                 Issue(
                     phase=phase,
                     severity=SEVERITY_ERROR,
-                    code=f"{phase}.TEST.ERROR",
+                    code="value.invalid",
                     message="blocking error",
                 )
             )
@@ -1870,7 +1875,7 @@ def test_completed_pipeline_reports_omit_stopping_phase(
             Issue(
                 phase=phase,
                 severity=SEVERITY_WARNING,
-                code=f"{phase}.TEST.WARNING",
+                code="forcing.runtime_warning",
                 message="review this",
             )
         )
@@ -1975,7 +1980,7 @@ def test_validate_sidecar_includes_non_error_info_messages(tmp_path: Path) -> No
 
     all_issues = payload["findings"]
     assert any(
-        i["code"] == "schema_completeness"
+        "schema_completeness" in (i["rule_id"], *(i.get("also_reported_by") or ()))
         and "emission_factor_co2_fuel" in (i.get("yaml_path") or "")
         and i["severity"] != "ERROR"
         for i in all_issues
@@ -2024,9 +2029,9 @@ def test_validate_sidecar_keeps_info_alongside_errors(tmp_path: Path) -> None:
     payload = json.loads((tmp_path / "report_bad.json").read_text(encoding="utf-8"))
     assert payload["overall_status"] == "FAILED"
     all_issues = payload["findings"]
-    assert any(i["code"] == "pydantic_model" for i in all_issues), all_issues
+    assert any(i["rule_id"] == "pydantic_model" for i in all_issues), all_issues
     assert any(
-        i["code"] == "schema_completeness"
+        "schema_completeness" in (i["rule_id"], *(i.get("also_reported_by") or ()))
         and "emission_factor_co2_fuel" in (i.get("yaml_path") or "")
         for i in all_issues
     ), all_issues
@@ -2049,12 +2054,12 @@ def test_emit_pipeline_result_writes_consolidated_sidecar(
     phases = [
         PhaseReport(
             phase="A",
-            issues=[Issue(phase="A", severity=SEVERITY_INFO, code="A.INFO.NOTE",
+            issues=[Issue(phase="A", severity=SEVERITY_INFO, code="field.omitted",
                           message="informational note", yaml_path="model.physics")],
         ),
         PhaseReport(
             phase="C",
-            issues=[Issue(phase="C", severity=SEVERITY_ERROR, code="C.PYDANTIC.X",
+            issues=[Issue(phase="C", severity=SEVERITY_ERROR, code="value.wrong_type",
                           message="bad value", yaml_path="sites.1.properties.lat")],
         ),
     ]
@@ -2076,8 +2081,8 @@ def test_emit_pipeline_result_writes_consolidated_sidecar(
     assert payload["overall_status"] == "FAILED"
     assert "phases" not in payload
     info_codes = [i["code"] for i in payload["findings"]]
-    assert "A.INFO.NOTE" in info_codes  # non-error info survived
-    assert "C.PYDANTIC.X" in info_codes
+    assert "field.omitted" in info_codes  # non-error info survived
+    assert "value.wrong_type" in info_codes
     capsys.readouterr()  # drain captured table output
 
 
@@ -2109,7 +2114,7 @@ def test_emit_pipeline_result_clears_missing_phase_yaml_paths(
         # Failed Phase B that never produced an output YAML.
         PhaseReport(
             phase="B",
-            issues=[Issue(phase="B", severity=SEVERITY_ERROR, code="B.X", message="boom")],
+            issues=[Issue(phase="B", severity=SEVERITY_ERROR, code="value.out_of_range", message="boom")],
             yaml_out=str(tmp_path / "updatedB_x.yml"),
         ),
     ]
@@ -2176,7 +2181,7 @@ def test_validate_forcing_file_null_is_a_warning(
     result = CliRunner().invoke(validate_cli, [str(config_path)])
 
     assert result.exit_code == exit_code, result.output
-    found = [(i["code"], i["severity"]) for i in _forcing_issues(tmp_path)]
+    found = [(i["rule_id"], i["severity"]) for i in _forcing_issues(tmp_path)]
     assert found == expected, found
 
 
@@ -2369,6 +2374,7 @@ def test_missing_block_gets_no_null_for_null_rejecting_field() -> None:
     assert not any("state" in line for line in lines), lines
 
 
+@pytest.mark.medium
 def test_default_export_survives_annual_mean_science_fix(tmp_path, monkeypatch):
     """A default export carries no stale ``deep_soil_temperature`` (gh#2001).
 
@@ -2511,7 +2517,9 @@ def test_abc_reports_a_crashing_phase_b_rule(tmp_path: Path, monkeypatch) -> Non
     findings = report["findings"]
     crashed = [
         issue for issue in findings
-        if issue["code"] == "boom" and issue["severity"] == "ERROR"
+        if issue["rule_id"] == "boom"
+        and issue["code"] == "validator.rule_failed"
+        and issue["severity"] == "ERROR"
     ]
     assert len(crashed) == 1
     assert crashed[0]["verdict"] == "incomplete"
@@ -2521,7 +2529,7 @@ def test_abc_reports_a_crashing_phase_b_rule(tmp_path: Path, monkeypatch) -> Non
         for rec in report.get("rule_evaluations", ())
     )
     # The registered rules still ran alongside the faulty one.
-    assert any(issue["code"] == "land_cover" for issue in findings)
+    assert any(issue["rule_id"] == "land_cover" for issue in findings)
 
 
 def test_dry_run_forcing_on_format_json_emits_pure_json_stdout(
@@ -2865,7 +2873,7 @@ def test_validate_single_file_reports_engine_findings(tmp_path: Path) -> None:
         ErrorCode.TYPE_ERROR,
         ErrorCode.INVALID_VALUE,
     }
-    assert {err.details["issue_code"] for err in tstep} == {"pydantic_model"}
+    assert {err.details["rule_id"] for err in tstep} == {"pydantic_model"}
     assert all("legacy_code" not in err.details for err in tstep)
     assert all("phase" not in err.details for err in tstep)
 
@@ -2882,8 +2890,8 @@ def test_validate_single_file_fills_the_callers_warnings(tmp_path: Path) -> None
 
     assert is_valid, [err.to_dict() for err in errors]
     assert all(isinstance(warn, dict) for warn in warnings)
-    assert sorted(warn["issue_code"] for warn in warnings) == sorted(
-        _SAMPLE_GEOMETRY_WARNING_CODES
+    assert sorted(warn["rule_id"] for warn in warnings) == sorted(
+        _SAMPLE_GEOMETRY_WARNING_RULES
     )
 
 
@@ -2963,7 +2971,7 @@ def test_dry_run_reports_an_engine_that_could_not_finish(
 
     bad = tmp_path / "recursive.yml"
     bad.write_text(_RECURSIVE_ALIAS, encoding="utf-8")
-    expected = "invalid_document"
+    expected = "document.invalid"
     if engine_failure:
         validate = engine.validate_for_publication
 
@@ -2973,7 +2981,7 @@ def test_dry_run_reports_an_engine_that_could_not_finish(
             return validate(path, **kwargs)
 
         monkeypatch.setattr(engine, "validate_for_publication", fail_one)
-        expected = "validation_incomplete"
+        expected = "validator.internal_error"
 
     good = tmp_path / "sample.yml"
     _write_yaml(good, _load_sample_dict())
@@ -2996,3 +3004,307 @@ def test_dry_run_reports_an_engine_that_could_not_finish(
     lib_valid, lib_errors = validate_command.validate_single_file(bad, {})
     assert not lib_valid
     assert [err.details["issue_code"] for err in lib_errors] == [expected]
+
+
+# ---------------------------------------------------------------------------
+# Legacy version metadata alongside schema_version (gh#2912)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("legacy_fields", "expected_keys"),
+    [
+        ({"config_version": "1.0"}, ["config_version"]),
+        ({"config_version": "v1.0"}, ["config_version"]),
+        ({"version": "2025.8.1"}, ["version"]),
+        ({"version": "2026.4"}, ["version"]),
+        (
+            {"version": "2025.8.1", "config_version": "1.0"},
+            ["version", "config_version"],
+        ),
+    ],
+)
+def test_legacy_version_metadata_beside_schema_version_reports_blocking_finding(
+    tmp_path: Path,
+    legacy_fields: dict[str, Any],
+    expected_keys: list[str],
+) -> None:
+    """Conflicting legacy version keys report blocking findings across API and CLI."""
+    from supy.cmd import validate_config as validate_command
+    from supy.cmd.json_output import ErrorCode
+    from supy.data_model.validation import validate_config
+
+    payload = _load_sample_dict()
+    payload.update(legacy_fields)
+    path = tmp_path / "half_migrated.yml"
+    _write_yaml(path, payload)
+
+    for report in (
+        validate_config(path),
+        validate_config(payload),
+        validate_config(path, write_outputs=True),
+    ):
+        assert report.verdict == "cannot_run"
+        assert not report.is_valid
+        assert report.has_errors
+        assert [issue.yaml_path for issue in report.errors] == expected_keys
+        for key, issue in zip(expected_keys, report.errors, strict=True):
+            assert issue.code == "document.schema_unsupported"
+            assert issue.rule_id == "schema_version"
+            assert issue.severity == "ERROR"
+            assert issue.verdict == "needs_input"
+            assert key in issue.message
+            assert "schema_version" in issue.message
+            assert "remove" in issue.message.lower()
+
+    # Full CLI mode (`suews validate --format json`)
+    full_result = CliRunner().invoke(
+        validate_command.cli, ["--format", "json", str(path)]
+    )
+    assert full_result.exit_code == 1, full_result.output
+    full_env = json.loads(full_result.stdout)
+    assert full_env["status"] == "error"
+    assert full_env["data"]["verdict"] == "cannot_run"
+    assert [f["yaml_path"] for f in full_env["data"]["findings"]] == expected_keys
+    assert [e["field"] for e in full_env["errors"]] == expected_keys
+    assert [e["schema_path"] for e in full_env["errors"]] == expected_keys
+    assert [e["yaml_path"] for e in full_env["errors"]] == expected_keys
+    assert all(
+        e.get("code") == "document.schema_unsupported"
+        and e.get("rule_id") == "schema_version"
+        for e in full_env["errors"]
+    )
+
+    # Full CLI table mode (`suews validate <path>`)
+    full_table_result = CliRunner().invoke(validate_command.cli, [str(path)])
+    assert full_table_result.exit_code == 1, full_table_result.output
+    assert "cannot_run" in full_table_result.stdout
+    for key in expected_keys:
+        assert f"legacy '{key}'" in full_table_result.stdout
+    assert "'schema_version'" in full_table_result.stdout
+    assert "remove" in full_table_result.stdout.lower()
+
+    # Dry-run CLI mode (`suews validate --dry-run --format json`)
+    dry_result = CliRunner().invoke(
+        validate_command.cli, ["--dry-run", "--format", "json", str(path)]
+    )
+    assert dry_result.exit_code == 1, dry_result.output
+    dry_env = json.loads(dry_result.stdout)
+    assert dry_env["status"] == "error"
+    assert dry_env["data"]["verdict"] == "cannot_run"
+    assert dry_env["data"]["files"][0]["verdict"] == "cannot_run"
+    assert [
+        f["yaml_path"] for f in dry_env["data"]["files"][0]["findings"]
+    ] == expected_keys
+    assert [e["field"] for e in dry_env["errors"]] == expected_keys
+    assert [e["schema_path"] for e in dry_env["errors"]] == expected_keys
+    assert all(
+        e.get("code_name") == ErrorCode.SCHEMA_VERSION_MISMATCH.name
+        and e.get("issue_code") == "document.schema_unsupported"
+        and e.get("rule_id") == "schema_version"
+        for e in dry_env["errors"]
+    )
+
+    # Dry-run CLI table mode (`suews validate --dry-run <path>`)
+    dry_table_result = CliRunner().invoke(
+        validate_command.cli, ["--dry-run", str(path)]
+    )
+    assert dry_table_result.exit_code == 1, dry_table_result.output
+    assert "cannot_run" in dry_table_result.stdout
+    for key in expected_keys:
+        assert f"'{key}'" in dry_table_result.stdout
+    assert "'schema_version'" in dry_table_result.stdout
+    assert "remove" in dry_table_result.stdout.lower()
+
+    # Library UMEP entry (`validate_single_file`)
+    lib_valid, lib_errors = validate_command.validate_single_file(path, {})
+    assert not lib_valid
+    assert [err.field for err in lib_errors] == expected_keys
+    assert all(
+        err.code == ErrorCode.SCHEMA_VERSION_MISMATCH
+        and err.details.get("issue_code") == "document.schema_unsupported"
+        and err.details.get("rule_id") == "schema_version"
+        for err in lib_errors
+    )
+
+
+def test_legacy_version_metadata_beside_null_schema_version_reports_finding(
+    tmp_path: Path,
+) -> None:
+    """Explicit null ``schema_version`` beside ``config_version`` still reports cleanly."""
+    from supy.data_model.validation import validate_config
+
+    payload = _load_sample_dict()
+    payload["schema_version"] = None
+    payload["config_version"] = "1.0"
+    path = tmp_path / "null_schema_with_legacy.yml"
+    _write_yaml(path, payload)
+
+    report = validate_config(path)
+
+    assert report.verdict == "cannot_run"
+    assert not report.is_valid
+    [issue] = report.errors
+    assert issue.code == "document.schema_unsupported"
+    assert issue.rule_id == "schema_version"
+    assert issue.yaml_path == "config_version"
+    assert "config_version" in issue.message
+    assert "schema_version" in issue.message
+    assert "remove" in issue.message.lower()
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [float("nan"), float("inf"), float("-inf"), 10**5000, "9" * 5000],
+    ids=["nan", "inf", "neg_inf", "oversized_int", "oversized_quoted"],
+)
+def test_conflicting_nonfinite_or_oversized_legacy_labels_report_all_conflicts(
+    bad_value: Any,
+) -> None:
+    """Presence-based conflicts still report every conflicting key even with bad label values."""
+    from supy.data_model.validation import validate_config
+
+    payload = _load_sample_dict()
+    payload["version"] = "2025.8.1"
+    payload["config_version"] = bad_value
+
+    report = validate_config(payload)
+
+    assert report.verdict == "cannot_run"
+    assert not report.is_valid
+    assert [issue.yaml_path for issue in report.errors] == ["version", "config_version"]
+    for key, issue in zip(("version", "config_version"), report.errors, strict=True):
+        assert issue.code == "document.schema_unsupported"
+        assert issue.rule_id == "schema_version"
+        assert key in issue.message
+        assert "schema_version" in issue.message
+        assert "remove" in issue.message.lower()
+
+
+@pytest.mark.parametrize(
+    "yaml_scalar",
+    [".nan", ".inf", "0x" + "f" * 4000, '"' + "9" * 5000 + '"'],
+    ids=["yaml_nan", "yaml_inf", "yaml_hex_oversized", "yaml_quoted_oversized"],
+)
+def test_conflicting_nonfinite_or_oversized_yaml_legacy_labels(
+    tmp_path: Path, yaml_scalar: str
+) -> None:
+    """YAML files with non-finite or oversized legacy labels beside schema_version report both keys."""
+    from supy.data_model.validation import validate_config
+
+    path = tmp_path / "bad_conflict.yml"
+    path.write_text(
+        f'schema_version: "2026.6"\nversion: "2025.8.1"\nconfig_version: {yaml_scalar}\n',
+        encoding="utf-8",
+    )
+
+    report = validate_config(path)
+
+    assert report.verdict == "cannot_run"
+    assert [issue.yaml_path for issue in report.errors] == ["version", "config_version"]
+    assert all(issue.code == "document.schema_unsupported" for issue in report.errors)
+    assert all("remove" in issue.message.lower() for issue in report.errors)
+
+
+@pytest.mark.parametrize(
+    ("legacy_fields", "expected_keys"),
+    [
+        ({"config_version": "1.0"}, ["config_version"]),
+        ({"version": "2026.4"}, ["version"]),
+        ({"version": "2026.4", "config_version": "1.0"}, ["version", "config_version"]),
+    ],
+)
+def test_unrecognised_legacy_version_metadata_without_schema_version_reports_finding(
+    tmp_path: Path,
+    legacy_fields: dict[str, Any],
+    expected_keys: list[str],
+) -> None:
+    """Unrecognised legacy version keys without ``schema_version`` do not raise."""
+    from supy.data_model.validation import validate_config
+
+    payload = _load_sample_dict()
+    payload.pop("schema_version", None)
+    payload.update(legacy_fields)
+    path = tmp_path / "unrecognised_legacy.yml"
+    _write_yaml(path, payload)
+
+    report = validate_config(path)
+
+    assert report.verdict == "cannot_run"
+    assert not report.is_valid
+    assert [issue.yaml_path for issue in report.errors] == expected_keys
+    for key, issue in zip(expected_keys, report.errors, strict=True):
+        assert issue.code == "document.schema_unsupported"
+        assert issue.rule_id == "schema_version"
+        assert issue.severity == "ERROR"
+        assert issue.verdict == "needs_input"
+        assert key in issue.message
+
+
+def test_unrecognised_non_ascii_legacy_version_renders_ascii_only(
+    tmp_path: Path,
+) -> None:
+    """Non-ASCII unrecognised legacy values are escaped to ASCII in findings and JSON."""
+    from supy.cmd import validate_config as validate_command
+    from supy.data_model.validation import validate_config
+
+    payload = _load_sample_dict()
+    payload.pop("schema_version", None)
+    payload["version"] = "\u00e9t\u00e9"
+    path = tmp_path / "non_ascii_legacy.yml"
+    _write_yaml(path, payload)
+
+    report = validate_config(path)
+    [issue] = report.errors
+    assert issue.code == "document.schema_unsupported"
+    assert issue.yaml_path == "version"
+    assert issue.message.isascii()
+
+    cli_result = CliRunner().invoke(
+        validate_command.cli, ["--format", "json", str(path)]
+    )
+    assert cli_result.exit_code == 1, cli_result.output
+    assert cli_result.stdout.isascii()
+
+
+def test_array_valued_config_version_without_schema_version_reports_finding() -> None:
+    """Array-valued ``config_version`` reports a finding rather than raising."""
+    import numpy as np
+
+    from supy.data_model.validation import validate_config
+
+    report = validate_config({"config_version": np.array(["v1.0", "v2.0"])})
+
+    assert report.verdict == "cannot_run"
+    assert not report.is_valid
+    [issue] = report.errors
+    assert issue.code == "document.schema_unsupported"
+    assert issue.rule_id == "schema_version"
+    assert issue.yaml_path == "config_version"
+    assert "config_version" in issue.message
+
+
+def test_valid_config_and_legacy_migration_paths_remain_intact(tmp_path: Path) -> None:
+    """Valid current configs and genuine pre-0.1 migration paths stay working."""
+    from supy.data_model.configuration.migration import SchemaMigrator
+    from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
+    from supy.data_model.validation import validate_config
+
+    sample = _load_sample_dict()
+    report = validate_config(sample)
+    assert report.verdict == "config_runnable"
+    assert report.is_valid
+
+    legacy = dict(sample)
+    legacy.pop("schema_version", None)
+    legacy["config_version"] = "v1.0"
+    migrated = SchemaMigrator().migrate(legacy)
+    assert migrated["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert "config_version" not in migrated
+
+    legacy_path = tmp_path / "legacy_v1.yml"
+    _write_yaml(legacy_path, legacy)
+    legacy_report = validate_config(legacy_path)
+    assert legacy_report.verdict == "cannot_run"
+    assert not legacy_report.is_valid
+    assert any("config_version" in issue.message for issue in legacy_report.errors)

@@ -6,6 +6,7 @@ Provides a structured interface for accessing and exporting SUEWS model output d
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import copy
 from pathlib import Path
 import re
@@ -344,29 +345,58 @@ class SUEWSOutput:
         # (gh#1849). `.df` hands the table out through `_frame_for_caller`,
         # which shares it without exposing it to writes, and the group
         # accessors through `_group_for_caller`.
-        interval_s = (metadata or {}).get(
-            "tstep_s", df_output.attrs.get("supy_output_interval_s")
-        )
-        if "resampled_to" in (metadata or {}):
-            try:
-                interval_s = pd.tseries.frequencies.to_offset(metadata["resampled_to"]).nanos / 1e9
-            except ValueError:
-                interval_s = None
-        if (
-            interval_s is None
-            and "resampled_to" not in (metadata or {})
-            and "supy_output_interval_s" not in df_output.attrs
-        ):
-            if config is not None:
-                value = getattr(config.model.control, "tstep", None)
-                interval_s = getattr(value, "value", value)
-            if interval_s is None:
-                from ._save import _native_interval_s
+        self._streamed_interval_s: int | float | None = None
+        if self._streamed_paths is not None:
+            if units is not None and not isinstance(units, Mapping):
+                raise TypeError(
+                    "units must be a mapping from output variables to unit strings"
+                )
+            if units:
+                raise ValueError(
+                    "Streamed output cannot be converted after writing; "
+                    "rerun without stream_chunk."
+                )
+            if "supy_output_interval_s" in df_output.attrs:
+                self._streamed_interval_s = df_output.attrs["supy_output_interval_s"]
+            elif config is not None:
+                output_control = getattr(config.model.control, "output", None)
+                value = getattr(output_control, "freq", None)
+                value = getattr(value, "value", value)
+                self._streamed_interval_s = int(
+                    SEC_PER_HOUR if value is None else value
+                )
+            self._df_output = df_output.copy(deep=False)
+        else:
+            interval_s = (metadata or {}).get(
+                "tstep_s", df_output.attrs.get("supy_output_interval_s")
+            )
+            if "resampled_to" in (metadata or {}):
+                try:
+                    interval_s = (
+                        pd.tseries.frequencies.to_offset(
+                            metadata["resampled_to"]
+                        ).nanos
+                        / 1e9
+                    )
+                except ValueError:
+                    interval_s = None
+            if (
+                interval_s is None
+                and "resampled_to" not in (metadata or {})
+                and "supy_output_interval_s" not in df_output.attrs
+            ):
+                if config is not None:
+                    value = getattr(config.model.control, "tstep", None)
+                    interval_s = getattr(value, "value", value)
+                if interval_s is None:
+                    from ._save import _native_interval_s
 
-                interval_s = _native_interval_s(df_state_final)
-        if not df_output.empty:
-            df_output = with_daily_coverage(df_output, interval_s)
-        self._df_output = prepare_output(df_output, units, interval_s=interval_s).copy(deep=False)
+                    interval_s = _native_interval_s(df_state_final)
+            if not df_output.empty:
+                df_output = with_daily_coverage(df_output, interval_s)
+            self._df_output = prepare_output(
+                df_output, units, interval_s=interval_s
+            ).copy(deep=False)
         self._df_state_final = (
             df_state_final.copy() if df_state_final is not None else None
         )
@@ -398,26 +428,36 @@ class SUEWSOutput:
         """Read-only units keyed by column, with CF fields in ``.metadata``.
 
         The held rows use the model timestep; streamed output uses the
-        configured output frequency. Without run context the interval is unknown.
+        configured output frequency (defaulting to hourly when unset).
+        Without run context the interval is unknown.
         """
-        interval_s = self._metadata.get(
-            "tstep_s", self._df_output.attrs.get("supy_output_interval_s")
-        )
-        if self._config is not None and "supy_output_interval_s" not in self._df_output.attrs:
-            control = self._config.model.control
-            value = (
-                control.output.freq
-                if self._streamed_paths is not None
-                else control.tstep
+        if self._streamed_paths is not None:
+            interval_s = self._streamed_interval_s
+        else:
+            interval_s = self._metadata.get(
+                "tstep_s", self._df_output.attrs.get("supy_output_interval_s")
             )
-            interval_s = int(getattr(value, "value", value))
-        if "resampled_to" in self._metadata:
-            try:
-                interval_s = pd.tseries.frequencies.to_offset(self._metadata["resampled_to"]).nanos / 1e9
-            except ValueError:
-                interval_s = None
+            if (
+                self._config is not None
+                and "supy_output_interval_s" not in self._df_output.attrs
+            ):
+                value = getattr(self._config.model.control, "tstep", None)
+                value = getattr(value, "value", value)
+                if value is not None:
+                    interval_s = int(value)
+            if "resampled_to" in self._metadata:
+                try:
+                    interval_s = (
+                        pd.tseries.frequencies.to_offset(
+                            self._metadata["resampled_to"]
+                        ).nanos
+                        / 1e9
+                    )
+                except ValueError:
+                    interval_s = None
         return OutputUnits(
-            self._df_output.columns, interval_s,
+            self._df_output.columns,
+            interval_s,
             self._df_output.attrs.get("supy_output_units"),
             native=self._streamed_paths is None,
         )

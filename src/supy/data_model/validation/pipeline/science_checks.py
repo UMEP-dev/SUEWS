@@ -16,7 +16,7 @@ Phase B assumes Phase A has completed successfully and builds upon clean YAML ou
 without duplicating parameter detection or YAML structure validation.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -107,11 +107,10 @@ from ..catalogue.rules_core import (
     STATIC_RULE_CATALOGUE,
     _DEFAULT_RUN_VALIDATION,
     invalid_field_result,
-    rule_blocked_result,
     rule_crash_result,
     start_failure_message,
 )
-from .report_schema import PhaseReport, public_yaml_path
+from .report_schema import PhaseReport, is_invalid_field_finding, public_yaml_path
 from .report_writer import REPORT_WRITER
 from ..rules.typed_view import TypedConfigView
 
@@ -127,9 +126,9 @@ _START_DATE_PLANNER_RULES: frozenset[str] = frozenset({
 
 
 def _skipped_planner_records() -> List[RuleEvaluationRecord]:
-    """Return ``skipped`` evaluation records for every Phase B planner catalogue rule."""
+    """Return ``blocked`` (``parse_failed``) records for every Phase B planner rule."""
     return [
-        RuleEvaluationRecord(rule_id=rid, status="skipped")
+        RuleEvaluationRecord(rule_id=rid, status="blocked", reason="parse_failed")
         for rid in PHASE_B_PLANNER_RULE_IDS
     ]
 
@@ -140,11 +139,13 @@ def evaluate_skipped_planner_applicability(
     *,
     written_paths: Mapping[str, str] | None = None,
     already_reported_paths: frozenset[str] = frozenset(),
+    skip_reason: str = "disabled",
+    invalid_start_paths: Sequence[str] = (),
 ) -> Tuple[List[RuleEvaluationRecord], List[ValidationResult]]:
     """Record three-valued applicability for planners when planner execution is skipped.
 
     Planners whose applicability is ``"unknown"`` (because a switch they depend
-    on is invalid) still carry ``blocked_by`` and a skip notice; any invalid
+    on is invalid) are recorded as ``blocked`` with ``blocked_by``; any invalid
     switch not already reported by check rules is reported once.
     """
     if not isinstance(yaml_data, Mapping):
@@ -168,14 +169,64 @@ def evaluate_skipped_planner_applicability(
             records.append(
                 RuleEvaluationRecord(
                     rule_id=rid,
-                    status="skipped",
-                    issue_count=1,
+                    status="blocked",
+                    reason="invalid_input",
+                    issue_count=0,
                     blocked_by=decision.blocked_by,
                 )
             )
-            extra_results.append(rule_blocked_result(rid, decision.blocked_by))
+        elif decision.value == "does_not_apply":
+            if rid in _START_DATE_PLANNER_RULES and start_date is None:
+                if invalid_start_paths:
+                    records.append(
+                        RuleEvaluationRecord(
+                            rule_id=rid,
+                            status="blocked",
+                            reason="invalid_input",
+                            issue_count=0,
+                            blocked_by=tuple(invalid_start_paths),
+                        )
+                    )
+                elif skip_reason == "disabled":
+                    records.append(
+                        RuleEvaluationRecord(
+                            rule_id=rid,
+                            status="not_applicable",
+                            reason="disabled",
+                        )
+                    )
+                else:
+                    records.append(
+                        RuleEvaluationRecord(
+                            rule_id=rid,
+                            status="blocked",
+                            reason="deferred_input",
+                        )
+                    )
+            else:
+                records.append(
+                    RuleEvaluationRecord(
+                        rule_id=rid,
+                        status="not_applicable",
+                        reason="inapplicable_physics",
+                    )
+                )
+        elif skip_reason == "disabled":
+            records.append(
+                RuleEvaluationRecord(
+                    rule_id=rid,
+                    status="not_applicable",
+                    reason="disabled",
+                )
+            )
         else:
-            records.append(RuleEvaluationRecord(rule_id=rid, status="skipped"))
+            records.append(
+                RuleEvaluationRecord(
+                    rule_id=rid,
+                    status="blocked",
+                    reason="upstream_failed",
+                )
+            )
     reported_canonical = {canonical_switch_path(p) for p in already_reported_paths}
     for path, exc in invalid_fields.items():
         if canonical_switch_path(path) not in reported_canonical:
@@ -195,6 +246,8 @@ class ScientificAdjustment:
     ----------
     parameter : str
         Name of the parameter that was adjusted.
+    code : str
+        Problem code naming what the adjustment corrects.
     site_index : Optional[int], default=None
         Array index of the site (for internal use).
     site_gridid : Optional[int], default=None
@@ -208,6 +261,7 @@ class ScientificAdjustment:
     """
 
     parameter: str
+    code: str
     site_index: Optional[int] = None  # Array index (for internal use)
     site_gridid: Optional[int] = None  # GRIDID value (for display)
     old_value: Any = None
@@ -236,13 +290,13 @@ class ScienceSuggestion:
     """
 
     parameter: str
+    code: str
     site_index: Optional[int] = None
     site_gridid: Optional[int] = None
     old_value: Any = None
     suggested_value: Any = None
     message: str = ""
     source: str = ""
-    code: Optional[str] = None
     severity: str = "SUGGESTION"
     path: Optional[str] = None
     patches: Tuple[ConfigPatch, ...] = field(default=(), repr=False, compare=False)
@@ -254,9 +308,8 @@ class ScienceSuggestion:
 
     def __post_init__(self):
         self.severity = self.severity.upper()
-        if self.code is None:
-            normalised_parameter = self.parameter.replace(".", "_").replace(" ", "_")
-            self.code = f"SCIENCE.{normalised_parameter}".upper()
+        if not self.code:
+            raise ValueError("ScienceSuggestion requires a problem code")
         if self.path is None:
             self.path = self.parameter
         if self.verdict is None:
@@ -298,7 +351,7 @@ class ScienceSuggestion:
         return Issue(
             phase="B",
             severity=self.severity,
-            code=self.code or f"B.SCIENCE.{self.parameter}".upper(),
+            code=self.code,
             message=msg,
             yaml_path=self.path or self.parameter,
             site_gridid=self.site_gridid,
@@ -337,7 +390,6 @@ def _adjustment_to_issue(adj: "ScientificAdjustment"):
     from .report_schema import Issue, SEVERITY_APPLIED_FIX
 
     parameter = adj.parameter
-    parameter_slug = parameter.replace(".", "_").replace(" ", "_").upper()
     change_summary = f"{adj.old_value} -> {adj.new_value}"
     if adj.reason:
         message = (
@@ -357,7 +409,7 @@ def _adjustment_to_issue(adj: "ScientificAdjustment"):
     return Issue(
         phase="B",
         severity=SEVERITY_APPLIED_FIX,
-        code=f"B.APPLIED_FIX.{parameter_slug}",
+        code=adj.code,
         message=message,
         yaml_path=_adjustment_path(parameter, adj.site_index, adj.patches),
         site_gridid=adj.site_gridid,
@@ -452,6 +504,7 @@ def _adjustment_to_suggestion(adjustment: ScientificAdjustment) -> ScienceSugges
     source = _science_source(adjustment.parameter, adjustment.reason)
     return ScienceSuggestion(
         parameter=adjustment.parameter,
+        code=adjustment.code,
         path=_adjustment_path(
             adjustment.parameter, adjustment.site_index, adjustment.patches
         ),
@@ -660,6 +713,7 @@ def resolve_simulation_parameters(
                 [
                     RuleFinding(
                         rule_id="simulation_bounds",
+                        code="run.bounds_invalid",
                         message=message,
                         path=path,
                     )
@@ -676,6 +730,7 @@ def resolve_simulation_parameters(
                 message=start_failure_message("simulation_bounds", message),
                 severity="ERROR",
                 category="INITIALIZATION",
+                code="run.bounds_invalid",
                 rule_id="simulation_bounds",
             )
             for path, message in zip(invalid_bounds, errors, strict=True)
@@ -696,12 +751,13 @@ def resolve_simulation_parameters(
             ValidationResult(
                 status="WARNING",
                 category="SEASONAL",
+                code="run.season_unknown",
                 parameter="model.control.start_time",
                 message=(
                     "model.control.start_time is not set and the forcing could "
                     "not be read, so the season-dependent checks and suggestions "
                     "(initial temperatures, LAI, albedo, daylight saving, "
-                    "irrigation days) were skipped."
+                    "irrigation days) could not run."
                 ),
                 suggested_value=(
                     "Set model.control.start_time, or name a readable forcing "
@@ -937,6 +993,7 @@ def _to_scientific_adjustments(
     return [
         ScientificAdjustment(
             parameter=item.parameter,
+            code=item.code,
             site_index=item.site_index,
             site_gridid=item.site_gridid,
             old_value=item.old_value,
@@ -1212,6 +1269,7 @@ def _record_or_raise_patch_conflicts(
             ValidationResult(
                 status="ERROR",
                 category="PATCH_CONFLICT",
+                code="validator.patch_conflict",
                 parameter=conflict.path_a,
                 message=(
                     f"Conflicting patches target overlapping path '{path_desc}': "
@@ -1238,6 +1296,7 @@ def _record_or_raise_oscillation(
         ValidationResult(
             status="ERROR",
             category="OSCILLATION",
+            code="validator.fix_oscillation",
             parameter=parameter,
             site_index=site_index,
             site_gridid=site_gridid,
@@ -1498,7 +1557,12 @@ def _plan_all_scientific_patches(
         for rid in PHASE_B_PLANNER_RULE_IDS:
             records.append(
                 step_records.get(
-                    rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
+                    rid,
+                    RuleEvaluationRecord(
+                        rule_id=rid,
+                        status="not_applicable",
+                        reason="inapplicable_physics",
+                    ),
                 )
             )
 
@@ -1513,7 +1577,6 @@ def _plan_all_scientific_patches(
     reported_canonical_paths: set[str] = {
         canonical_switch_path(p) for p in already_reported_paths
     }
-    recorded_blocked_rids: set[str] = set()
 
     def _emit_invalid_fields(invalid_fields: Mapping[str, InvalidFieldValue]) -> None:
         if errors is None:
@@ -1531,13 +1594,11 @@ def _plan_all_scientific_patches(
         for rid in step_rule_ids:
             step_records[rid] = RuleEvaluationRecord(
                 rule_id=rid,
-                status="skipped",
-                issue_count=1,
+                status="blocked",
+                reason="invalid_input",
+                issue_count=0,
                 blocked_by=blocked_by,
             )
-            if errors is not None and rid not in recorded_blocked_rids:
-                recorded_blocked_rids.add(rid)
-                errors.append(rule_blocked_result(rid, blocked_by))
 
     if not any_override:
 
@@ -1563,9 +1624,24 @@ def _plan_all_scientific_patches(
                         if decision.value == "unknown":
                             _record_step_blocked((rid,), decision.blocked_by)
                         elif decision.value == "does_not_apply":
-                            step_records.setdefault(
-                                rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
-                            )
+                            if rid in _START_DATE_PLANNER_RULES and not has_start:
+                                step_records.setdefault(
+                                    rid,
+                                    RuleEvaluationRecord(
+                                        rule_id=rid,
+                                        status="blocked",
+                                        reason="deferred_input",
+                                    ),
+                                )
+                            else:
+                                step_records.setdefault(
+                                    rid,
+                                    RuleEvaluationRecord(
+                                        rule_id=rid,
+                                        status="not_applicable",
+                                        reason="inapplicable_physics",
+                                    ),
+                                )
                         else:
                             any_applies = True
                     if not any_applies:
@@ -1573,7 +1649,12 @@ def _plan_all_scientific_patches(
                 elif needs_start and not has_start:
                     for rid in step_rule_ids:
                         step_records.setdefault(
-                            rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
+                            rid,
+                            RuleEvaluationRecord(
+                                rule_id=rid,
+                                status="blocked",
+                                reason="deferred_input",
+                            ),
                         )
                     continue
                 try:
@@ -1652,9 +1733,24 @@ def _plan_all_scientific_patches(
                 if decision.value == "unknown":
                     _record_step_blocked((rid,), decision.blocked_by)
                 elif decision.value == "does_not_apply":
-                    step_records.setdefault(
-                        rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
-                    )
+                    if rid in _START_DATE_PLANNER_RULES and not has_start:
+                        step_records.setdefault(
+                            rid,
+                            RuleEvaluationRecord(
+                                rule_id=rid,
+                                status="blocked",
+                                reason="deferred_input",
+                            ),
+                        )
+                    else:
+                        step_records.setdefault(
+                            rid,
+                            RuleEvaluationRecord(
+                                rule_id=rid,
+                                status="not_applicable",
+                                reason="inapplicable_physics",
+                            ),
+                        )
                 else:
                     any_applies = True
             if not any_applies:
@@ -1662,7 +1758,12 @@ def _plan_all_scientific_patches(
         elif needs_start and not has_start:
             for rid in step_rule_ids:
                 step_records.setdefault(
-                    rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
+                    rid,
+                    RuleEvaluationRecord(
+                        rule_id=rid,
+                        status="blocked",
+                        reason="deferred_input",
+                    ),
                 )
             continue
         adjust_func = globals()[step_name]
@@ -1882,6 +1983,7 @@ def apply_science_suggestions(
     applied_adjustments = [
         ScientificAdjustment(
             parameter=item.parameter,
+            code=item.code,
             site_index=item.site_index,
             site_gridid=item.site_gridid,
             old_value=item.old_value,
@@ -2325,6 +2427,7 @@ def run_science_check(
     science_fixes: str = "suggest",
     *,
     written_switch_paths: Mapping[str, str] | None = None,
+    planner_skip_reason: str | None = None,
 ) -> Tuple[dict, PhaseReport]:
     """
     Main Phase B workflow: perform scientific validation and scientific adjustments.
@@ -2428,6 +2531,7 @@ def run_science_check(
                 ValidationResult(
                     status="ERROR",
                     category="INITIALIZATION",
+                    code=finding.code,
                     parameter=finding.path or "model.control",
                     path=finding.path or "model.control",
                     site_index=finding.site_index,
@@ -2442,6 +2546,7 @@ def run_science_check(
                 ValidationResult(
                     status="ERROR",
                     category="INITIALIZATION",
+                    code="validator.init_failed",
                     parameter="model.control",
                     message=start_failure_message(None, e),
                     suggested_value=None,
@@ -2470,7 +2575,11 @@ def run_science_check(
 
         from .report_schema import PhaseReport
 
-        issues = [r.to_issue() for r in validation_results]
+        issues = [
+            r.to_issue()
+            for r in validation_results
+            if (r.severity or r.status or "").upper() != "PASS"
+        ]
         phase_report = PhaseReport(
             phase="B",
             issues=issues,
@@ -2484,7 +2593,7 @@ def run_science_check(
     already_reported_paths = frozenset(
         r.path or r.parameter
         for r in validation_results
-        if r.code == "VALIDATOR.INVALID_FIELD_VALUE"
+        if is_invalid_field_finding(r)
     )
     suggestions = []
     adjustments = []
@@ -2544,20 +2653,46 @@ def run_science_check(
             )
             science_checked_data = deepcopy(uptodate_data)
         else:
+            invalid_start_paths = tuple(
+                dict.fromkeys(
+                    r.path
+                    for r in bound_notes
+                    if r.status == "ERROR" and r.path and "start_time" in r.path
+                )
+            )
+            effective_skip_reason = (
+                planner_skip_reason if planner_skip_reason is not None else "disabled"
+            )
             planner_records, planner_notices = evaluate_skipped_planner_applicability(
                 uptodate_data,
                 start_date,
                 written_paths=effective_written_paths,
                 already_reported_paths=already_reported_paths,
+                skip_reason=effective_skip_reason,
+                invalid_start_paths=invalid_start_paths,
             )
             adjustment_errors.extend(planner_notices)
             science_checked_data = deepcopy(uptodate_data)
     else:
+        invalid_start_paths = tuple(
+            dict.fromkeys(
+                r.path
+                for r in bound_notes
+                if r.status == "ERROR" and r.path and "start_time" in r.path
+            )
+        )
+        effective_skip_reason = (
+            planner_skip_reason
+            if planner_skip_reason is not None
+            else ("disabled" if science_fixes == "off" else "upstream_failed")
+        )
         planner_records, planner_notices = evaluate_skipped_planner_applicability(
             uptodate_data,
             start_date,
             written_paths=effective_written_paths,
             already_reported_paths=already_reported_paths,
+            skip_reason=effective_skip_reason,
+            invalid_start_paths=invalid_start_paths,
         )
         adjustment_errors.extend(planner_notices)
         science_checked_data = deepcopy(uptodate_data)
@@ -2601,7 +2736,11 @@ def run_science_check(
 
     from .report_schema import PhaseReport
 
-    issues = [r.to_issue() for r in validation_results]
+    issues = [
+        r.to_issue()
+        for r in validation_results
+        if (r.severity or r.status or "").upper() != "PASS"
+    ]
     issues.extend(_adjustment_to_issue(a) for a in adjustments)
     if science_fixes == "suggest":
         issues.extend(s.to_issue() for s in suggestions)

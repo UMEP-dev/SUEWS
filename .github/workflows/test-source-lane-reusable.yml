@@ -157,9 +157,17 @@ jobs:
           python scripts/security/export_pyproject_requirements.py > "$RUNNER_TEMP/requirements-core.txt"
           python scripts/security/export_pyproject_requirements.py --pyproject mcp/pyproject.toml \
             | grep -vx 'supy' > "$RUNNER_TEMP/requirements-mcp.txt"
+          EXTRA_TOOLS=()
+          if [[ "$LANE" == "tooling" ]]; then
+            # Pin pytest-cov and coverage to match python_coverage in
+            # build-wheels-reusable.yml so tooling coverage contract tests run
+            # without skipping in required PR CI.
+            EXTRA_TOOLS=(pytest-cov==7.1.0 coverage==7.17.3)
+          fi
           uv pip install --python "$(python -c 'import sys; print(sys.executable)')" \
             -r "$RUNNER_TEMP/requirements-core.txt" -r "$RUNNER_TEMP/requirements-mcp.txt" \
-            pytest==9.1.1 pytest-xdist==3.8.0 pytest-timeout==2.4.0 hypothesis==6.168.0
+            pytest==9.1.1 pytest-xdist==3.8.0 pytest-timeout==2.4.0 hypothesis==6.168.0 \
+            ${EXTRA_TOOLS[@]+"${EXTRA_TOOLS[@]}"}
           SHARD_ARGS=()
           if [[ -n "$SHARD" ]]; then
             SHARD_ARGS=(-p scripts.suews.pytest_shard --suews-shard "${SHARD/-of-//}")

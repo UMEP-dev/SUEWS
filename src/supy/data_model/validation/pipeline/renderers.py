@@ -7,8 +7,9 @@ scraping intermediate ``.txt`` files via regular expressions or line parsers.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
+from ..problem_codes import ABSENT_FIELD_CODES
 from .report_schema import (
     SEVERITY_APPLIED_FIX,
     SEVERITY_ERROR,
@@ -46,9 +47,7 @@ def _site_suffix(issue: Issue) -> str:
 def _issue_label(issue: Issue) -> str:
     if issue.yaml_path:
         return issue.yaml_path
-    if issue.code:
-        return issue.code
-    return "configuration"
+    return issue.rule_id or issue.code or "configuration"
 
 
 def _render_action_needed(issues: list[Issue]) -> list[str]:
@@ -59,8 +58,8 @@ def _render_action_needed(issues: list[Issue]) -> list[str]:
     phase_c = [i for i in issues if i.phase == "C"]
 
     if phase_a:
-        phase_a_forcing = [i for i in phase_a if i._internal_code == "A.FORCING"]
-        phase_a_other = [i for i in phase_a if i._internal_code != "A.FORCING"]
+        phase_a_forcing = [i for i in phase_a if i.code == "forcing.invalid"]
+        phase_a_other = [i for i in phase_a if i.code != "forcing.invalid"]
         if phase_a_forcing:
             lines.append(
                 f"- Found ({len(phase_a_forcing)}) forcing data validation error(s):"
@@ -75,6 +74,8 @@ def _render_action_needed(issues: list[Issue]) -> list[str]:
                 lines.append(f"-- {issue.message}")
                 if issue.yaml_path and issue.yaml_path not in issue.message:
                     lines.append(f"   Location: {issue.yaml_path}")
+                if issue.suggested_value is not None:
+                    lines.append(f"   Suggested fix: {issue.suggested_value}")
 
     if phase_b:
         lines.append(
@@ -92,7 +93,11 @@ def _render_action_needed(issues: list[Issue]) -> list[str]:
         )
         for issue in phase_c:
             path = issue.yaml_path or ""
-            field_name = path.split(".")[-1] if path else (issue.code or "configuration")
+            field_name = (
+                path.split(".")[-1]
+                if path
+                else (issue.rule_id or issue.code or "configuration")
+            )
             lines.append(f"-- {field_name}: {issue.message}")
             if path and path != "configuration":
                 lines.append(f"   Location: {path}")
@@ -105,16 +110,18 @@ def _render_action_needed(issues: list[Issue]) -> list[str]:
 def _render_review_advised(issues: list[Issue]) -> list[str]:
     """Render all non-blocking ``WARNING`` issues grouped by phase."""
     lines: list[str] = []
-    a_missing = [
-        i for i in issues if i.phase == "A" and i._internal_code == "A.MISSING_PARAM"
-    ]
-    a_extra = [
-        i for i in issues if i.phase == "A" and i._internal_code == "A.EXTRA_PARAM"
-    ]
+
+    def schema(issue: Issue, codes: frozenset[str]) -> bool:
+        return issue.rule_id == "schema_completeness" and issue.code in codes
+
+    missing = ABSENT_FIELD_CODES
+    unknown = frozenset({"field.unknown"})
+    a_missing = [i for i in issues if i.phase == "A" and schema(i, missing)]
+    a_extra = [i for i in issues if i.phase == "A" and schema(i, unknown)]
     a_other = [
         i
         for i in issues
-        if i.phase == "A" and i._internal_code not in {"A.MISSING_PARAM", "A.EXTRA_PARAM"}
+        if i.phase == "A" and not (schema(i, missing) or schema(i, unknown))
     ]
     b_warnings = [i for i in issues if i.phase == "B"]
     c_warnings = [i for i in issues if i.phase == "C"]
@@ -132,6 +139,8 @@ def _render_review_advised(issues: list[Issue]) -> list[str]:
         )
         for issue in a_extra:
             lines.append(f"-- {issue.yaml_path or issue.message}")
+            if issue.suggested_value is not None:
+                lines.append(f"   Suggested fix: {issue.suggested_value}")
 
     if a_other:
         lines.append(
@@ -148,6 +157,11 @@ def _render_review_advised(issues: list[Issue]) -> list[str]:
         for issue in b_warnings:
             label = _issue_label(issue)
             lines.append(f"-- {label}{_site_suffix(issue)}: {issue.message}")
+            if (
+                "land_cover_fraction_fix" in issue.also_reported_by
+                and issue.suggested_value is not None
+            ):
+                lines.append(f"   Suggested fix: {issue.suggested_value}")
 
     if c_warnings:
         lines.append(
@@ -243,13 +257,21 @@ def render_text_report(
     all_issues = [issue for phase in phases for issue in phase.issues]
 
     mode_title = "Public" if mode.lower() == "public" else mode.title()
-    failed_idx = next((idx for idx, p in enumerate(phases) if p.has_errors), None)
-    # Validation stopped early when a check group failed and the groups after
-    # it never ran (``--stop-on-error``, or a file that could not be read); the
-    # report says so without naming a stage (gh#2872).
+    last_failed_idx = next(
+        (
+            idx
+            for idx in range(len(phases) - 1, -1, -1)
+            if phases[idx].has_errors or bool(phases[idx]._absorbed_error_rules)
+        ),
+        None,
+    )
+    # Validation stopped early when a check group failed (including when its
+    # error was absorbed into an earlier phase during deduplication) and the
+    # groups after it never ran (``--stop-on-error``, or a file that could not
+    # be read); the report says so without naming a stage (gh#2872).
     stopped_early = (
-        failed_idx is not None
-        and failed_idx == len(phases) - 1
+        last_failed_idx is not None
+        and last_failed_idx == len(phases) - 1
         and {p.phase for p in phases} != {"A", "B", "C"}
     )
 
@@ -262,6 +284,20 @@ def render_text_report(
         lines.append(STOPPED_EARLY_LINE)
     if isinstance(report, ValidationReport):
         lines.append(f"# Readiness: {report.verdict}")
+    blocked_rules = sorted({
+        rec["rule_id"]
+        for phase in phases
+        for rec in phase.rule_evaluations
+        if isinstance(rec, Mapping)
+        and rec.get("status") == "blocked"
+        and isinstance(rec.get("rule_id"), str)
+        and rec["rule_id"]
+    })
+    if blocked_rules:
+        lines.append(
+            f"# Checks that could not run ({len(blocked_rules)}): "
+            f"{', '.join(blocked_rules)}"
+        )
     lines.append(_BORDER)
 
     errors = [i for i in all_issues if i.severity == SEVERITY_ERROR]

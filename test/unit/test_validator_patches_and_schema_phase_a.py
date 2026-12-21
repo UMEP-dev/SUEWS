@@ -257,9 +257,13 @@ def test_schema_driven_phase_a_needs_no_sample_config_and_does_not_pad_optional_
 
     assert not report.has_errors
     missing_paths = {
-        i.yaml_path for i in report.issues if i._internal_code == "A.MISSING_PARAM"
+        i.yaml_path
+        for i in report.issues
+        if i.rule_id == "schema_completeness"
+        and i.code == "field.missing"
+        and i.severity == "WARNING"
     }
-    extra_paths = {i.yaml_path for i in report.issues if i._internal_code == "A.EXTRA_PARAM"}
+    extra_paths = {i.yaml_path for i in report.issues if i.code == "field.unknown"}
     assert "model.control.start_time" not in missing_paths
     assert "sites[0].properties.conductance.g_max" in missing_paths
     assert "sites[0].properties.bogus_extra_field" in extra_paths
@@ -295,8 +299,9 @@ def test_schema_driven_phase_a_pads_only_critical_missing_physics(
 
     assert report.has_errors
     assert any(
-        i._internal_code == "A.MISSING_PARAM.CRITICAL"
-        and i.code == "schema_completeness"
+        i.code == "field.missing"
+        and i.severity == "ERROR"
+        and i.rule_id == "schema_completeness"
         and i.yaml_path == "model.physics.net_radiation"
         for i in report.issues
     )
@@ -674,7 +679,7 @@ def test_phase_a_rejects_out_of_range_nlayer_as_error(
     nlayer_issues = [
         i
         for i in report["findings"]
-        if i.get("code") == "vertical_layer_dimensions"
+        if i.get("rule_id") == "vertical_layer_dimensions"
         and i.get("severity") == "ERROR"
     ]
     assert len(nlayer_issues) == 1
@@ -786,6 +791,7 @@ def test_patch_plan_apply_to_dict_copies_once_and_preserves_input(
                 new_value=52.0,
             ),
         ),
+        code="value.invalid",
     )
     updated, applied = phase_b_mod.apply_science_suggestions(
         source, [suggestion], None, None

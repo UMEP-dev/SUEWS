@@ -70,7 +70,7 @@ Output ``4.0.1`` states in the description of each of the 57 STEBBS ``_FA`` colu
 Output ``5.0.0`` renames four DailyState columns in place (breaking change): ``HDD3_Tmean`` becomes ``Tmean``, ``HDD4_T5d`` becomes ``Tmean_5d``, ``P_day`` becomes ``Rain_daily`` and ``DaysSR`` becomes ``DaysSinceRain``; their descriptions now state what each column holds, and every ordinal, unit, level, aggregation and value is unchanged. Output written under an earlier contract keeps its column names; requesting a retired name from newer output raises an error that names the replacement (``supy.data_model.output.former_names``).
 Output ``6.0.0`` removes the nine numbered DailyState water-use columns ``WU_EveTr1-3``, ``WU_DecTr1-3`` and ``WU_Grass1-3`` (breaking change; use ``WU_<veg>_total``, ``WU_<veg>_auto`` and ``WU_<veg>_manual``, added in ``3.1.0`` with the same values), shifting later DailyState ordinals by nine while leaving every remaining column name, unit, level and value unchanged; requesting a removed name names the column to use.
 Output ``7.0.0`` removes the ``QHinit`` column from the ``SUEWS`` output group (breaking change; use ``QH``): the stability seed it reported is set to ``QH`` at the end of each sensible-heat calculation, so the two columns were identical at output. Later ``SUEWS`` ordinals shift by one; every remaining column name, unit, level and value is unchanged.
-Output ``8.0.0-dev.1`` (development; heading for ``8.0.0``) replaces DailyState ``HDD1_h`` and ``HDD2_c`` in place with ``HDD_daily`` and ``CDD_daily``. These amounts in ``K d`` use ``time: sum``, ``temperature: difference`` and sum aggregation. An inactive term is missing; active zero remains zero; partial days scale by represented duration. The model state, J11 heat calculations, layout width and timestamps stay the same. See :ref:`output_daily_degree_days` for the definition and migration.
+Output ``8.0.0-dev.1`` (development; heading for ``8.0.0``) replaces DailyState ``HDD1_h`` and ``HDD2_c`` in place with ``HDD_daily`` and ``CDD_daily``. These amounts in ``K d`` use ``time: sum``, ``temperature: difference`` and sum aggregation. An inactive term is missing; active zero remains zero; partial days scale by represented duration. The model state, J11 heat calculations, layout width and timestamps stay the same. The registry descriptions of the two columns give the definition, and requesting an old name from newer output raises an error that states the change in quantity, unit and aggregation (``supy.data_model.output.former_names``).
 Native in-memory amounts remain available, with their actual units exposed by the output accessor.
 :ref:`units_migration_guide` describes what these forcing and output versions change for users.
 Each forcing release is stored as an immutable canonical
@@ -216,8 +216,8 @@ and ``Tw``), turbulent temperature scales (``TStar``), degree-day indices,
 gradients and coefficients involving temperature differences.
 It is JSON ``null`` for variables whose units contain no temperature.
 The temperature-kind metadata itself does not convert values. Output ``8.0.0-dev.1``'s
-two daily degree-day amounts use ``K d``; their value conversion and migration are
-described in :ref:`output_daily_degree_days`.
+two daily degree-day amounts use ``K d``: the kernel multiplies the daily mean
+departure by the fraction of a day covered when it writes the output copy.
 This distinction follows the `CF units guidance
 <https://cfconventions.org/Data/cf-conventions/cf-conventions-1.13/cf-conventions.html#units>`_.
 

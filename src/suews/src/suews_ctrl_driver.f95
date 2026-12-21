@@ -1955,7 +1955,8 @@ CONTAINS
       clock, config, forcing, siteInfo, & ! input
       modState, & ! input/output:
       dataOutLineSPARTACUS) ! output
-      USE module_phys_narp, ONLY: RadMethod, NARP
+      USE module_phys_narp, ONLY: RadMethod, NARP, NARP_cal_ldown, &
+                                  LDOWN_OBSERVED, LDOWN_CLOUD, LDOWN_AIR
       USE module_phys_spartacus, ONLY: SPARTACUS, split_shortwave_perez, split_shortwave_forcing, split_shortwave_reindl
       USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_CLOCK, SUEWS_CONFIG, SUEWS_FORCING
       USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_CLOCK, SNOW_STATE, SNOW_PRM, &
@@ -1989,7 +1990,10 @@ CONTAINS
 
       REAL(KIND(1D0)), PARAMETER :: NAN = -999
       INTEGER :: NetRadiationMethod_use
-      INTEGER :: AlbedoChoice, ldown_option
+      INTEGER :: AlbedoChoice
+      INTEGER :: ldown_source ! incoming longwave source from RadMethod, one of LDOWN_* [-]
+      LOGICAL :: use_narp ! flag to use NARP to compute upwards shortwave and longwave radiative fluxes
+      LOGICAL :: use_spartacus ! flag to use spartacus surface to compute QN
 
       ! REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(out) :: qn_wall ! net all-wave radiation on the wall [W m-2]
       ! REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(out) :: qn_roof ! net all-wave radiation on the roof [W m-2]
@@ -2005,6 +2009,10 @@ CONTAINS
       ! before gen_building runs in SUEWS_cal_Qs (gfortran 14+ segfaults).
       REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: tsfc_roof_local, tsfc_wall_local
       REAL(KIND(1D0)), DIMENSION(nsurf) :: tsfc_surf_storage
+
+      ! First initialise the SPARTACUS output variables to -999
+      ! (to be filled only where SPARTACUS is used)
+      dataOutLineSPARTACUS = -999.0D0
 
       ASSOCIATE ( &
          solarState => modState%solarState, &
@@ -2179,7 +2187,23 @@ CONTAINS
                CALL RadMethod( &
                   NetRadiationMethod, & !input
                   SnowUse, & !input
-                  NetRadiationMethod_use, AlbedoChoice, ldown_option) !output
+                  NetRadiationMethod_use, AlbedoChoice, ldown_source, & !output
+                  use_narp, use_spartacus) !output
+
+               IF (supy_error_flag()) RETURN
+
+               ! When NARP doesn't run (observed Q* or SPARTACUS, each without snow): define
+               ! NARP-only state outputs (tsurf is read by STEBBS but unused there)
+               IF (.NOT. use_narp) THEN
+                  tsurf = NAN
+                  Tsurf_ind = NAN
+                  qn_ind_snow = NAN
+                  kup_ind_snow = NAN
+                  Tsurf_ind_snow = NAN
+                  ! Set kclear to zero as done in NARP (Not currently used, but makes sure
+                  ! that seeded value does not linger in case where NARP is subsequently skipped)
+                  kclear = 0
+               END IF
 
                SnowFrac = snowFrac_prev
                IF (NetRadiationMethod_use > 0) THEN
@@ -2196,25 +2220,58 @@ CONTAINS
                   alb(ConifSurf) = albEveTr_id
                   alb(GrassSurf) = albGrass_id
 
-                  IF (Diagnose == 1) WRITE (*, *) 'Calling NARP...'
                   ! IF (Diagqn == 1) WRITE (*, *) 'NetRadiationMethodX:', NetRadiationMethod_use
                   ! IF (Diagqn == 1) WRITE (*, *) 'AlbedoChoice:', AlbedoChoice
 
+                  ! Incoming longwave, used by NARP and SPARTACUS: observed values
+                  ! need no correction; otherwise NARP parameterises it.
+                  SELECT CASE (ldown_source)
+                  CASE (LDOWN_OBSERVED)
+                     ldown = ldown_obs
+                     fcld = NAN
+                  CASE (LDOWN_CLOUD, LDOWN_AIR)
+                     CALL NARP_cal_ldown( &
+                        ldown_source, Tair_C, ea_hPa, avRH, fcld_obs, & ! input
+                        ldown, fcld) ! output
+                     IF (supy_error_flag()) RETURN
+                  CASE DEFAULT
+                     ! Unreachable if RadMethod validates the code; guards against future changes
+                     CALL set_supy_error(122, 'SUEWS_cal_Qn: NetRadiationMethod did not ' &
+                                         //'specify a ldown_source value')
+                     ldown = -999.0D0
+                     fcld = -999.0D0
+                     RETURN
+                  END SELECT
+
+                  ! currently, if neither NARP nor SPARTACUS, nor observed QN to be used, then raise error
+                  ! (a means to get lup and kup must be specified)
+                  IF (.NOT. use_narp .AND. .NOT. use_spartacus) THEN
+                     CALL set_supy_error(123, 'SUEWS_cal_Qn: NetRadiationMethod did not ' &
+                                         //'specify a source for kup and lup')
+                     RETURN
+                  END IF
+
+
                   ! TODO: TS 14 Feb 2022, ESTM development:
                   ! here we use uniform `tsurf_0` for all land covers, which should be distinguished in future developments
+                  IF (use_narp) THEN
 
-                  CALL NARP( &
-                     nsurf, sfr_surf, tsfc_surf, SnowFrac, alb, emis, IceFrac, & !
-                     NARP_EMIS_SNOW, &
-                     ZENITH_deg, kdown, Tair_C, avRH, ea_hPa, qn1_obs, ldown_obs, fcld_obs, &
-                     SnowAlb, &
-                     AlbedoChoice, ldown_option, NetRadiationMethod_use, DiagQN, &
-                     qn_surf, & ! output:
-                     qn, qn_snowfree, qn_snow, kclear, kup, LDown, lup, fcld, tsurf, & ! output:
-                     qn_ind_snow, kup_ind_snow, Tsurf_ind_snow, Tsurf_ind, albedo_snowfree)
+                     IF (Diagnose == 1) WRITE (*, *) 'Calling NARP...'
 
-                  IF (Diagqn == 1) WRITE (*, *) 'Calling SPARTACUS:'
-                  IF (NetRadiationMethod > 1000) THEN
+                     CALL NARP( &
+                        nsurf, sfr_surf, tsfc_surf, SnowFrac, alb, emis, IceFrac, & !
+                        NARP_EMIS_SNOW, &
+                        ZENITH_deg, kdown, Tair_C, qn1_obs, ldown, &
+                        SnowAlb, &
+                        AlbedoChoice, NetRadiationMethod_use, DiagQN, &
+                        qn_surf, & ! output:
+                        qn, qn_snowfree, qn_snow, kclear, kup, lup, tsurf, & ! output:
+                        qn_ind_snow, kup_ind_snow, Tsurf_ind_snow, Tsurf_ind, albedo_snowfree)
+                  END IF
+
+                  IF (use_spartacus) THEN
+
+                     IF (Diagqn == 1) WRITE (*, *) 'Calling SPARTACUS:'
                      SELECT CASE (KdownSplitMethod)
                      CASE (1) ! observed kdir (direct-normal) and kdiff (diffuse-horizontal) forcing
                         CALL split_shortwave_forcing( &
@@ -2282,7 +2339,15 @@ CONTAINS
                            ' tair=', Tair_C, &
                            ' qn_surf=', qn_surf
                      END IF
+
+                     IF (.NOT. use_narp) THEN
+                        ! no NARP snow partition: snow-free and snow Q* equal the SPARTACUS
+                        ! total, as in the observed-Q* branch
+                        qn_snowfree = qn
+                        qn_snow = qn
+                     END IF
                   ELSE
+                     ! roof and wall irradiances must come from qn_surf if SPARTACUS not used
                      qn_roof = qn_surf(BldgSurf)
                      qn_wall = qn_surf(BldgSurf)
                   END IF
@@ -2295,10 +2360,8 @@ CONTAINS
                   ldown = NAN
                   lup = NAN
                   kup = NAN
-                  tsurf = NAN
                   lup_ind = NAN
                   kup_ind = NAN
-                  tsurf_ind = NAN
                   qn1_ind = NAN
                   Fcld = NAN
                   qn_surf = qn
@@ -2306,10 +2369,6 @@ CONTAINS
                   qn_wall = qn_surf(BldgSurf)
                END IF
                ! snowFrac_next = SnowFrac
-
-               IF (ldown_option == 1) THEN
-                  Fcld = NAN
-               END IF
 
                ! translate values
                ! alb_next = alb

@@ -186,6 +186,7 @@ from ..validation.required_fields import (
 )
 from .field_errors import RuleFinding, StructuredRuleError
 from ..validation.applicability import inspect_switches
+from ..validation.read_conditions import absent_field_code
 from ..validation.rules import hard_invariants as stebbs_checks, snow_kernels
 from ..validation.rules import spartacus_ehc_kernels as layer_checks
 from ..validation.rules.advisory import check_observed_ldown_sample_forcing
@@ -196,6 +197,7 @@ from ..validation.rules.emissions import (
     PROFILES,
     biogenic_family,
     check_hourly_profile,
+    emission_error_code,
     emission_errors,
     missing_co2_parameters,
     profile_finiteness,
@@ -243,9 +245,11 @@ from ..validation.rules.site_kernels import (
     conductance_missing_message,
     find_invalid_daywat_flags,
     find_missing_conductance_params,
+    scalar_value_code,
     site_missing_properties_message,
     site_required_field_names,
     site_scheme_scalar_activity,
+    site_scheme_scalar_code,
 )
 
 from datetime import datetime
@@ -311,6 +315,7 @@ def _finding_from_issue_dict(rule_id: str, issue: Mapping[str, Any]) -> RuleFind
     return RuleFinding(
         rule_id=rule_id,
         message=str(issue.get("error_text") or issue.get("message") or ""),
+        code=issue["code"],
         path=full_path or None,
         site_index=site_index,
     )
@@ -1800,6 +1805,7 @@ class SUEWSConfig(DataModelBase):
             critical_findings.append(
                 RuleFinding(
                     rule_id="irrigation_weekday_flags",
+                    code=issue["code"],
                     message=str(issue.get("error_text") or ""),
                     path=(
                         f"sites[{site_idx}].properties.irrigation.daywat"
@@ -1907,7 +1913,19 @@ class SUEWSConfig(DataModelBase):
             timestep.
         """
         control = self.model.control
-        check_output_frequency_timestep(control.output.freq, _unwrap_value(control.tstep))
+        try:
+            check_output_frequency_timestep(
+                control.output.freq, _unwrap_value(control.tstep)
+            )
+        except ValueError as exc:
+            raise StructuredRuleError([
+                RuleFinding(
+                    rule_id="output_frequency_timestep",
+                    message=str(exc),
+                    code="output.frequency_timestep",
+                    path="model.control.output.freq",
+                )
+            ]) from exc
         return self
 
     @model_validator(mode="after")
@@ -2076,6 +2094,7 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="site_required_scheme_fields",
+                        code=absent_field_code(f"sites[{i}].properties"),
                         message=site_missing_properties_message(
                             i, getattr(site, "name", "unnamed")
                         ),
@@ -2111,6 +2130,7 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="site_required_scheme_fields",
+                        code=absent_field_code(f"sites[{i}].properties.{field}"),
                         message=msg,
                         path=f"sites[{i}].properties.{field}",
                         site_index=i,
@@ -2133,6 +2153,7 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id="roughness_length_order",
+                            code="value.wrong_order",
                             message=finding,
                             path=f"sites[{i}].properties.z0m_in",
                             site_index=i,
@@ -2218,6 +2239,7 @@ class SUEWSConfig(DataModelBase):
         for i, site in enumerate(self.sites):
             name = getattr(site, "name", f"Site {i}")
             snow = getattr(site.properties, "snow", None)
+            target_path = "snow.snow_profile_24hr" if snow is not None else "snow"
             for msg in snow_kernels.check_snow_block(
                 name,
                 present=snow is not None,
@@ -2227,8 +2249,9 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="snow_block_present",
+                        code=absent_field_code(target_path),
                         message=msg,
-                        path="snow",
+                        path=target_path,
                         site_index=i,
                     )
                 )
@@ -2237,10 +2260,11 @@ class SUEWSConfig(DataModelBase):
                     field: _unwrap_value(getattr(snow, field, None))
                     for field in SnowParams._SNOW_NON_OPTIONAL_SCALAR_FIELDS
                 }
-                for msg in snow_kernels.check_snow_parameters(name, values):
+                for code, msg in snow_kernels.check_snow_parameters(name, values):
                     findings.append(
                         RuleFinding(
                             rule_id="snow_parameter_order",
+                            code=code,
                             message=msg,
                             path="snow",
                             site_index=i,
@@ -2256,12 +2280,13 @@ class SUEWSConfig(DataModelBase):
                         field: _unwrap_value(getattr(state, field, None))
                         for field in snow_kernels.STATE_FIELDS
                     }
-            for msg in snow_kernels.check_snow_states(
+            for code, msg in snow_kernels.check_snow_states(
                 name, _unwrap_value(getattr(states, "snowalb", None)), surfaces
             ):
                 findings.append(
                     RuleFinding(
                         rule_id="snow_initial_states_range",
+                        code=code,
                         message=msg,
                         path="initial_states",
                         site_index=i,
@@ -2370,11 +2395,14 @@ class SUEWSConfig(DataModelBase):
                     key: _unwrap_value(getattr(stebbs_props, key, None))
                     for key in sorted(shared_active)
                 }
-                non_finite_errors.extend(stebbs_checks.check_stebbs_blocks(
-                    site_name, enabled=False, shared=shared,
-                    stebbs_present=stebbs_props is not None,
-                    archetype_present=False,
-                ))
+                non_finite_errors.extend(
+                    message
+                    for _, message in stebbs_checks.check_stebbs_blocks(
+                        site_name, enabled=False, shared=shared,
+                        stebbs_present=stebbs_props is not None,
+                        archetype_present=False,
+                    )
+                )
                 if stebbs_props is not None:
                     if shared_active:
                         shared_payload: dict[str, Any] = {}
@@ -2507,6 +2535,7 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="stebbs_blocks_present",
+                        code=absent_field_code("model.physics.stebbs"),
                         message="model.physics.stebbs is missing when STEBBS is enabled",
                         path="model.physics.stebbs",
                     )
@@ -2524,6 +2553,7 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id="stebbs_required_parameters",
+                            code=absent_field_code("model.physics.stebbs"),
                             message=f"model.physics.stebbs: {exc}",
                             path="model.physics.stebbs",
                         )
@@ -2648,6 +2678,7 @@ class SUEWSConfig(DataModelBase):
                         findings.append(
                             RuleFinding(
                                 rule_id="stebbs_required_parameters",
+                                code=absent_field_code("stebbs"),
                                 message=f"{site_name}: properties.stebbs: {exc}",
                                 path="stebbs",
                                 site_index=i,
@@ -2669,6 +2700,7 @@ class SUEWSConfig(DataModelBase):
                                 findings.append(
                                     RuleFinding(
                                         rule_id="stebbs_ten_minute_profiles_complete",
+                                        code="profile.incomplete",
                                         message=msg,
                                         path=(
                                             f"stebbs.{p_name}.{subpath}"
@@ -2708,6 +2740,7 @@ class SUEWSConfig(DataModelBase):
                         findings.append(
                             RuleFinding(
                                 rule_id="stebbs_required_parameters",
+                                code=absent_field_code("building_archetype"),
                                 message=f"{site_name}: properties.building_archetype: {exc}",
                                 path="building_archetype",
                                 site_index=i,
@@ -2740,6 +2773,7 @@ class SUEWSConfig(DataModelBase):
                                                     findings.append(
                                                         RuleFinding(
                                                             rule_id="stebbs_ten_minute_profiles_complete",
+                                                            code="value.not_finite",
                                                             message=(
                                                                 f"{site_name}: properties.building_archetype.{p_name}.{day_key}.{step_k} ({step_v!r}) must be finite"
                                                             ),
@@ -2755,6 +2789,7 @@ class SUEWSConfig(DataModelBase):
                                 findings.append(
                                     RuleFinding(
                                         rule_id="stebbs_ten_minute_profiles_complete",
+                                        code="profile.incomplete",
                                         message=msg,
                                         path=(
                                             f"building_archetype.{p_name}.{subpath}"
@@ -2827,6 +2862,7 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id="physics_scheme_fields_present",
+                            code=v.code,
                             message=v.message,
                             path=v.parameter or f"model.physics.{field_name}",
                         )
@@ -2841,9 +2877,16 @@ class SUEWSConfig(DataModelBase):
                         {field_name: self._unwrap_ref_for_strict_validation(raw)}
                     )
                 except (ValidationError, ValueError) as exc:
+                    from ..validation.pipeline.consistency_checks import (  # ruff: ignore[import-outside-top-level]
+                        validation_error_code,
+                    )
+
                     findings.append(
                         RuleFinding(
                             rule_id="physics_scheme_fields_present",
+                            code=validation_error_code(
+                                exc, f"model.physics.{field_name}"
+                            ),
                             message=f"model.physics.{field_name}: {exc}",
                             path=f"model.physics.{field_name}",
                         )
@@ -2880,6 +2923,7 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="ehc_facet_inputs_present",
+                        code=f.code,
                         message=f.message,
                         path=f"sites[{i}].{f.path}" if f.path else f"sites[{i}].initial_states",
                         site_index=i,
@@ -2896,6 +2940,7 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="spartacus_inputs_present",
+                        code=f.code,
                         message=f.message,
                         path=f"sites[{i}].{f.path}" if f.path else f"sites[{i}].properties.spartacus",
                         site_index=i,
@@ -2916,9 +2961,16 @@ class SUEWSConfig(DataModelBase):
                 try:
                     validated_sp = SPARTACUSParams.model_validate(sp_payload)
                 except (ValidationError, ValueError) as exc:
+                    from ..validation.pipeline.consistency_checks import (  # ruff: ignore[import-outside-top-level]
+                        validation_error_code,
+                    )
+
                     findings.append(
                         RuleFinding(
                             rule_id="spartacus_inputs_present",
+                            code=validation_error_code(
+                                exc, f"sites[{i}].properties.spartacus", nested=True
+                            ),
                             message=f"{site_name}: properties.spartacus: {exc}",
                             path=f"sites[{i}].properties.spartacus",
                             site_index=i,
@@ -2946,6 +2998,7 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="vertical_layer_dimensions",
+                        code=f.code,
                         message=f.message,
                         path=f"sites[{i}].{f.path}" if f.path else f"sites[{i}].properties.vertical_layers",
                         site_index=i,
@@ -2956,6 +3009,7 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id="ehc_facet_inputs_present",
+                            code=f.code,
                             message=f.message,
                             path=f"sites[{i}].{f.path}" if f.path else f"sites[{i}].properties.vertical_layers",
                             site_index=i,
@@ -2983,6 +3037,7 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id="site_scheme_scalars_present",
+                            code=site_scheme_scalar_code(fname, scalar_values[fname]),
                             message=msg,
                             path=f"sites[{i}].properties.{fname}",
                             site_index=i,
@@ -3001,6 +3056,10 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id="irrigation_engine_inputs_present",
+                            code=scalar_value_code(
+                                _unwrap_value(irr.faut),
+                                f"sites[{i}].properties.irrigation.faut",
+                            ),
                             message=faut_finding,
                             path=f"sites[{i}].properties.irrigation.faut",
                             site_index=i,
@@ -3012,17 +3071,21 @@ class SUEWSConfig(DataModelBase):
             if isinstance(anthro, AnthropogenicEmissions):
                 heat = getattr(anthro, "heat", None)
                 co2 = getattr(anthro, "co2", None)
-                for key, msg in emission_errors(
-                    site_name,
+                heat_values = (
                     {"popdensnighttime": _unwrap_value(heat.popdensnighttime)}
-                    if isinstance(heat, AnthropogenicHeat) else None,
+                    if isinstance(heat, AnthropogenicHeat) else None
+                )
+                co2_values = (
                     {k: _unwrap_value(getattr(co2, k, None)) for k in FRACTIONS}
-                    if isinstance(co2, CO2Params) else None,
-                    active=emissions_active,
+                    if isinstance(co2, CO2Params) else None
+                )
+                for key, msg in emission_errors(
+                    site_name, heat_values, co2_values, active=emissions_active
                 ).items():
                     findings.append(
                         RuleFinding(
                             rule_id="anthropogenic_emission_inputs_present",
+                            code=emission_error_code(key, heat_values, co2_values),
                             message=msg,
                             path=f"sites[{i}].properties.anthropogenic_emissions.{key}",
                             site_index=i,
@@ -3040,6 +3103,7 @@ class SUEWSConfig(DataModelBase):
                     findings.append(
                         RuleFinding(
                             rule_id=prof_rule,
+                            code="value.not_finite",
                             message=msg,
                             path=f"sites[{i}].properties.{name}",
                             site_index=i,
@@ -3159,7 +3223,20 @@ class SUEWSConfig(DataModelBase):
                 # model_validator(mode='after') receives the fully-constructed
                 # object, so attribute assignment is safe here. This runs before
                 # validate_albedo_ranges (validators execute in definition order).
-                surface_state.alb_id = alb_calc
+                existing_alb = surface_state.alb_id
+                existing_ref = (
+                    existing_alb.ref if isinstance(existing_alb, RefValue) else None
+                )
+                was_set = "alb_id" in surface_state.__pydantic_fields_set__
+                surface_state.alb_id = (
+                    RefValue(value=alb_calc, ref=existing_ref)
+                    if existing_ref is not None
+                    else alb_calc
+                )
+                if not was_set:
+                    surface_state.__pydantic_fields_set__.discard("alb_id")
+                if hasattr(surface_state, "_derived_alb_id"):
+                    surface_state._derived_alb_id = (float(alb_calc), was_set)
 
         return self
 
@@ -3215,6 +3292,7 @@ class SUEWSConfig(DataModelBase):
                 findings.extend(
                     RuleFinding(
                         rule_id="vegetation_albedo_range",
+                        code=v.code,
                         message=v.message,
                         path=v.parameter,
                         site_index=i,
@@ -3262,6 +3340,7 @@ class SUEWSConfig(DataModelBase):
             findings.extend(
                 RuleFinding(
                     rule_id="deciduous_porosity_range",
+                    code=v.code,
                     message=v.message,
                     path=v.parameter,
                     site_index=i,
@@ -3937,20 +4016,22 @@ class SUEWSConfig(DataModelBase):
             *(
                 RuleFinding(
                     rule_id="stebbs_blocks_present",
+                    code=absent_field_code(block),
                     message=msg,
                     path="properties",
                     site_index=site_index,
                 )
-                for msg in block_errors
+                for block, msg in block_errors
             ),
             *(
                 RuleFinding(
                     rule_id=rule_id,
+                    code=code,
                     message=msg,
                     path=path,
                     site_index=site_index,
                 )
-                for rule_id, path, msg in req_entries
+                for rule_id, path, msg, code in req_entries
             ),
         ]
 
@@ -4014,6 +4095,7 @@ class SUEWSConfig(DataModelBase):
         return [
             RuleFinding(
                 rule_id="rsl_building_frontal_area",
+                code=v.code,
                 message=v.message,
                 path=v.parameter,
                 site_index=site_index,
@@ -4253,6 +4335,7 @@ class SUEWSConfig(DataModelBase):
             *(
                 RuleFinding(
                     rule_id="option_dependencies",
+                    code=v.code,
                     message=v.message,
                     path=v.finding_path,
                     site_index=None,
@@ -4262,6 +4345,7 @@ class SUEWSConfig(DataModelBase):
             *(
                 RuleFinding(
                     rule_id="dyohm_storage_inputs",
+                    code=v.code,
                     message=v.message,
                     path=v.parameter,
                     site_index=site_index,
@@ -4332,6 +4416,7 @@ class SUEWSConfig(DataModelBase):
         return [
             RuleFinding(
                 rule_id="same_surface_property_uniform",
+                code=v.code,
                 message=v.message,
                 path=v.parameter,
                 site_index=site_index,
@@ -4473,6 +4558,7 @@ class SUEWSConfig(DataModelBase):
         return [
             RuleFinding(
                 rule_id="spartacus_geometry",
+                code=f.code,
                 message=f.message,
                 path=f"sites[{site_index}].{f.path}",
                 site_index=site_index,
@@ -4495,6 +4581,7 @@ class SUEWSConfig(DataModelBase):
         return [
             RuleFinding(
                 rule_id="spartacus_geometry",
+                code=f.code,
                 message=f.message,
                 path=f"sites[{site_index}].{f.path}",
                 site_index=site_index,
@@ -4512,6 +4599,7 @@ class SUEWSConfig(DataModelBase):
         return [
             RuleFinding(
                 rule_id="spartacus_geometry",
+                code=f.code,
                 message=f.message,
                 path=f"sites[{site_index}].{f.path}",
                 site_index=site_index,
@@ -4566,6 +4654,7 @@ class SUEWSConfig(DataModelBase):
         return [
             RuleFinding(
                 rule_id="option_dependencies",
+                code=v.code,
                 message=v.message,
                 path=v.finding_path,
                 site_index=None,
@@ -4594,6 +4683,7 @@ class SUEWSConfig(DataModelBase):
         return [
             RuleFinding(
                 rule_id="option_dependencies",
+                code=v.code,
                 message=v.message,
                 path=v.finding_path,
                 site_index=None,
@@ -4778,12 +4868,9 @@ class SUEWSConfig(DataModelBase):
         return [
             RuleFinding(
                 rule_id="critical_physics_nulls",
+                code=absent_field_code(path),
                 message=critical_physics_null_message(name),
-                path=(
-                    f"model.physics.stebbs.{name}"
-                    if name in stebbs_names
-                    else f"model.physics.{name}"
-                ),
+                path=path,
             )
             for name, kind in find_critical_physics_nulls(
                 entries,
@@ -4796,6 +4883,11 @@ class SUEWSConfig(DataModelBase):
                 missing=missing,
             )
             if kind == CRITICAL_PHYSICS_NULL
+            for path in (
+                f"model.physics.stebbs.{name}"
+                if name in stebbs_names
+                else f"model.physics.{name}",
+            )
         ]
 
     def _check_critical_null_physics_params(self) -> list[str]:
@@ -5029,6 +5121,7 @@ class SUEWSConfig(DataModelBase):
         ) -> None:
             entry = {
                 "error_text": error_text,
+                "code": absent_field_code(f"{path}/{param}"),
                 "path": path,
                 "param": param,
                 "message": message,
@@ -5337,6 +5430,7 @@ class SUEWSConfig(DataModelBase):
             *(
                 RuleFinding(
                     rule_id="irrigation_weekday_flags",
+                    code=issue["code"],
                     message=str(issue.get("error_text") or ""),
                     path=(
                         f"sites[{idx_str}].properties.irrigation.daywat"
@@ -5470,6 +5564,7 @@ class SUEWSConfig(DataModelBase):
                 findings.append(
                     RuleFinding(
                         rule_id="land_cover",
+                        code=sum_check.violation.code,
                         message=f"{site_label}: {sum_check.violation.message}",
                         path=sum_check.violation.finding_path,
                         site_index=idx,
@@ -5650,6 +5745,7 @@ class SUEWSConfig(DataModelBase):
             findings.extend(
                 RuleFinding(
                     rule_id="dyohm_storage_inputs",
+                    code=v.code,
                     message=v.message,
                     path=v.parameter,
                     site_index=idx,
@@ -5674,6 +5770,46 @@ class SUEWSConfig(DataModelBase):
         profiles.
         """
         self.validate_for_engine(require_land_cover=False, require_drainage=False)
+
+    def resolve_parameters(
+        self,
+        *,
+        provenance: Any = None,
+        relations: Any = None,
+        applied_fix_paths: frozenset[str] = frozenset(),
+    ) -> tuple["SUEWSConfig", Any]:
+        """Resolve duplicated parameters onto an independent copy of ``self``.
+
+        Leaves ``self`` and ``self.model_fields_set`` unchanged. Configurations
+        reconstructed via ``from_df_state`` are reported as already resolved;
+        unchecked configurations (``use_conditional_validation=False`` /
+        ``model_construct``) are reported as skipped.
+
+        Parameters
+        ----------
+        provenance : UserProvenance, optional
+            Pre-captured leaf-level authorship. Captured from ``self`` when
+            omitted.
+        relations : RelationRegistry or sequence of ParameterRelation, optional
+            Custom relation registry or sequence (used for isolated testing
+            without mutating global state). Defaults to the production
+            registry.
+        applied_fix_paths : frozenset of str, optional
+            Canonical paths written by Phase B applied scientific fixes.
+
+        Returns
+        -------
+        tuple of (SUEWSConfig, ResolutionReport)
+            Independent resolved copy and its structured resolution report.
+        """
+        from .resolution import resolve_config_parameters  # ruff: ignore[import-outside-top-level]
+
+        return resolve_config_parameters(
+            self,
+            provenance=provenance,
+            relations=relations,
+            applied_fix_paths=applied_fix_paths,
+        )
 
     def _validate_engine_contracts(
         self,
@@ -5863,6 +5999,7 @@ class SUEWSConfig(DataModelBase):
                         f"sites[{i}] ({site_name}): {field} (None) must be a finite "
                         f"number when {user}"
                     ),
+                    "code": absent_field_code(f"sites[{i}].properties.{field}"),
                     "path": f"sites[{i}]/properties/{path}",
                     "param": field.rsplit(".", 1)[-1],
                     "message": f"{field} is missing or null but {user}",
@@ -5935,6 +6072,7 @@ class SUEWSConfig(DataModelBase):
             ):
                 issues.append({
                     "error_text": issue.error_text(i, site_name),
+                    "code": absent_field_code(f"sites[{i}].properties.{issue.field}"),
                     "path": f"sites[{i}]/properties/{issue.path}",
                     "param": issue.field.rsplit(".", 1)[-1],
                     "message": issue.message,
@@ -6069,6 +6207,7 @@ class SUEWSConfig(DataModelBase):
             message = daywat_flag_message(bad)
             issues.append({
                 "error_text": f"sites[{i}] ({site_name}): {message}",
+                "code": "value.not_allowed",
                 "path": f"sites[{i}]/properties/irrigation/daywat",
                 "param": "daywat",
                 "message": message,
@@ -6263,6 +6402,9 @@ class SUEWSConfig(DataModelBase):
                                 f"{field_name} is None but emissions method "
                                 f"{method} uses it"
                             ),
+                            "code": absent_field_code(
+                                f"sites[{i}]/properties/anthropogenic_emissions/co2/{field_name}"
+                            ),
                             "path": f"sites[{i}]/properties/anthropogenic_emissions/co2",
                             "param": field_name,
                             "message": message,
@@ -6357,6 +6499,7 @@ class SUEWSConfig(DataModelBase):
                 f"sites[{i}] ({site_name}): {label} needs a number when "
                 f"{user}; omitted or null, the engine refuses the run"
             ),
+            "code": absent_field_code(f"{path}/{param}"),
             "path": path,
             "param": param,
             "message": f"{param} is missing but {user}",
@@ -7638,7 +7781,7 @@ class SUEWSConfig(DataModelBase):
         validates strictly and rejects any non-null inapplicable destination
         including ``0.0``.
         """
-        errors: list[str] = []
+        findings: list[RuleFinding] = []
         for site_index, site in enumerate(self.sites):
             props = getattr(site, "properties", None)
             land_cover = (
@@ -7667,13 +7810,24 @@ class SUEWSConfig(DataModelBase):
                     elif hasattr(surface_prop, "validate_water_distribution"):
                         surface_prop.validate_water_distribution(surface_type)
                 except ValueError as exc:
-                    errors.append(
-                        f"{site_label}: Invalid surface configuration for "
-                        f"{surface_name}: {exc}"
+                    findings.append(
+                        RuleFinding(
+                            rule_id="water_distribution_routing",
+                            message=(
+                                f"{site_label}: Invalid surface configuration for "
+                                f"{surface_name}: {exc}"
+                            ),
+                            code="land_cover.water_routing",
+                            path=(
+                                f"sites[{site_index}].properties.land_cover."
+                                f"{surface_name}.waterdist"
+                            ),
+                            site_index=site_index,
+                        )
                     )
 
-        if errors:
-            raise ValueError("\n".join(errors))
+        if findings:
+            raise StructuredRuleError(findings, separator="\n")
 
     def validate_water_distributions(self) -> None:
         """Validate water distributions across all sites and land-cover surfaces.
@@ -7747,6 +7901,9 @@ class SUEWSConfig(DataModelBase):
             props = site.properties
             for name, profile, days in self._hourly_profiles(props):
                 if name.startswith("snow."):
+                    # snow_block_present owns absent snow profiles (matches emissions_rules).
+                    if profile is None:
+                        continue
                     active = snow_active and site_non_water_active(props.land_cover)
                 elif name.startswith("irrigation."):
                     active = is_modelled_irrigation_active(water_use, props.irrigation)
@@ -7758,11 +7915,12 @@ class SUEWSConfig(DataModelBase):
                 findings.extend(
                     RuleFinding(
                         rule_id="hourly_profile_complete",
+                        code=code,
                         message=msg,
                         path=f"sites[{site_index}].properties.{name}",
                         site_index=site_index,
                     )
-                    for msg in profile_errors
+                    for code, msg in profile_errors
                 )
                 for day, values in canonical.items():
                     if list(values) != list(days[day]):
@@ -7834,6 +7992,7 @@ class SUEWSConfig(DataModelBase):
                         findings.append(
                             RuleFinding(
                                 rule_id="ten_minute_profile_keys",
+                                code="profile.bad_keys",
                                 message=error,
                                 path=f"{profile_name}.{day_type}",
                                 site_index=site_index,
@@ -8637,10 +8796,12 @@ class SUEWSConfig(DataModelBase):
         Returns:
             pd.DataFrame: DataFrame containing SUEWS configuration state
         """
-        self.validate_for_serialisation()
+        from .resolution import resolve_for_export  # ruff: ignore[import-outside-top-level]
+
+        resolved, _ = resolve_for_export(self, contract="serialisation")
         if use_conditional_validation and _validation_available:
             # Pre-validate configuration before conversion
-            config_data = self.model_dump()
+            config_data = resolved.model_dump()
             try:
                 enhanced_to_df_state_validation(config_data, strict=strict)
             except ValueError:
@@ -8656,7 +8817,7 @@ class SUEWSConfig(DataModelBase):
             )
 
         # Proceed with DataFrame conversion under full scheme-activation context
-        phys = getattr(self.model, "physics", None)
+        phys = getattr(resolved.model, "physics", None)
         stebbs_code = resolve_stebbs_method_code(phys)
         stebbs_phys = getattr(phys, "stebbs", None) if phys is not None else None
         setpoint_raw = (
@@ -8670,22 +8831,23 @@ class SUEWSConfig(DataModelBase):
         try:
             with (
                 storage_heat_code_context(resolve_storage_heat_code(phys)),
-                type(self)._scheme_validation_context(
-                    **type(self)._resolve_scheme_context_kwargs(
-                        self, stebbs_setpoint_profile_active=setpoint_profile_active
+                type(resolved)._scheme_validation_context(
+                    **type(resolved)._resolve_scheme_context_kwargs(
+                        resolved,
+                        stebbs_setpoint_profile_active=setpoint_profile_active,
                     )
                 ),
             ):
                 grid_ids = []
                 site_col_dicts = []
-                for site in self.sites:
+                for site in resolved.sites:
                     grid_id = site.gridiv
                     grid_ids.append(grid_id)
                     site_cols = site._to_df_state_cols(grid_id)
-                    model_cols = self.model._to_df_state_cols(grid_id)
+                    model_cols = resolved.model._to_df_state_cols(grid_id)
                     merge_df_state_cols(site_cols, model_cols)
-                    site_cols[("config", "0")] = self.name
-                    site_cols[("description", "0")] = self.description
+                    site_cols[("config", "0")] = resolved.name
+                    site_cols[("description", "0")] = resolved.description
                     site_col_dicts.append(site_cols)
 
                 if not site_col_dicts:

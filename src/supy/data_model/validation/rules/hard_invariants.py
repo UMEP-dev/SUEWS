@@ -24,6 +24,7 @@ from typing import Any, Literal
 import numpy as np
 
 from ....constants import C2K
+from ..read_conditions import absent_field_code, absent_fields_code
 from ..required_fields import (
     BUILDING_PRESENT_SFR_TOL,
     DYOHM_BUILDING_LAYERS_REQUIRED,
@@ -35,6 +36,7 @@ from ..required_fields import (
     STEBBS_SHADING_REQUIRED_MODES,
     stebbs_shading_requirements,
 )
+from .site_kernels import scalar_value_code
 
 SPARTACUS_METHODS: frozenset[int] = frozenset({1001, 1002, 1003})
 SAME_SURFACE_TOL: float = 1e-9
@@ -207,7 +209,7 @@ def check_spartacus_storage_heat(
             )
         violations.append(
             InvariantViolation(
-                code="SPARTACUS.OBSERVED_STORAGE_HEAT",
+                code="scheme.incompatible",
                 category="MODEL_OPTIONS",
                 parameter="netradiationmethod-storageheatmethod",
                 path="model.physics.storage_heat",
@@ -249,7 +251,7 @@ def check_spartacus_storage_heat(
             )
         violations.append(
             InvariantViolation(
-                code="SPARTACUS.NON_FACET_STORAGE_HEAT",
+                code="scheme.incompatible",
                 category="MODEL_OPTIONS",
                 parameter="netradiationmethod-storageheatmethod-bldgs",
                 path="model.physics.storage_heat",
@@ -268,7 +270,7 @@ def check_spartacus_storage_heat(
         prefix = f"{site_name}: " if site_name is not None else ""
         violations.append(
             InvariantViolation(
-                code="SPARTACUS.STEBBS_STORAGE_DISABLED",
+                code="scheme.incompatible",
                 category="MODEL_OPTIONS",
                 parameter="storageheatmethod-stebbsmethod",
                 path="model.physics.stebbs.enabled",
@@ -330,7 +332,7 @@ def check_stebbs_qf_coupling(
     requirements = (
         (
             storage_heat_code == 7,
-            "STEBBS_QF.STORAGE_HEAT",
+            "scheme.incompatible",
             "emissions-storageheatmethod",
             "model.physics.storage_heat",
             "storage_heat=7 so STEBBS supplies building storage heat",
@@ -338,7 +340,7 @@ def check_stebbs_qf_coupling(
         ),
         (
             stebbs_method in {1, 2},
-            "STEBBS_QF.STEBBS_DISABLED",
+            "scheme.incompatible",
             "emissions-stebbsmethod",
             "model.physics.stebbs.enabled",
             "STEBBS to be enabled (model.physics.stebbs.enabled=true)",
@@ -346,7 +348,7 @@ def check_stebbs_qf_coupling(
         ),
         (
             net_radiation_code in SPARTACUS_METHODS,
-            "STEBBS_QF.NET_RADIATION",
+            "scheme.incompatible",
             "emissions-netradiationmethod",
             "model.physics.net_radiation",
             "SPARTACUS-Surface net radiation (1001, 1002 or 1003)",
@@ -405,7 +407,7 @@ def check_same_surface_property(
     if not layer_values:
         violations.append(
             InvariantViolation(
-                code=f"SAME_SURFACE.{param_name.upper()}.NO_LAYERS",
+                code="building.same_value_no_layers",
                 category="MODEL_OPTIONS",
                 parameter=f"vertical_layers.{layers_attr}",
                 message=(
@@ -421,7 +423,9 @@ def check_same_surface_property(
         if raw is None:
             violations.append(
                 InvariantViolation(
-                    code=f"SAME_SURFACE.{param_name.upper()}.MISSING_LAYER_VALUE",
+                    code=absent_field_code(
+                        f"vertical_layers.{layers_attr}[{idx}].{layer_field}"
+                    ),
                     category="MODEL_OPTIONS",
                     parameter=f"vertical_layers.{layers_attr}[{idx}].{layer_field}",
                     message=(
@@ -435,7 +439,9 @@ def check_same_surface_property(
         if parsed_val is None:
             violations.append(
                 InvariantViolation(
-                    code=f"SAME_SURFACE.{param_name.upper()}.NON_NUMERIC_LAYER",
+                    code=scalar_value_code(
+                        raw, f"vertical_layers.{layers_attr}[{idx}].{layer_field}"
+                    ),
                     category="MODEL_OPTIONS",
                     parameter=f"vertical_layers.{layers_attr}[{idx}].{layer_field}",
                     message=(
@@ -450,7 +456,7 @@ def check_same_surface_property(
     if not vals:
         violations.append(
             InvariantViolation(
-                code=f"SAME_SURFACE.{param_name.upper()}.NO_VALID_VALUES",
+                code="building.same_value_no_layers",
                 category="MODEL_OPTIONS",
                 parameter=f"vertical_layers.{layers_attr}",
                 message=(
@@ -467,7 +473,7 @@ def check_same_surface_property(
         all_str = ", ".join(f"{layers_attr}[{i}]={v}" for i, v in vals)
         violations.append(
             InvariantViolation(
-                code=f"SAME_SURFACE.{param_name.upper()}.LAYER_MISMATCH",
+                code="building.same_value_layers_differ",
                 category="MODEL_OPTIONS",
                 parameter=f"vertical_layers.{layers_attr}",
                 message=(
@@ -480,7 +486,7 @@ def check_same_surface_property(
     if not archetype_present:
         violations.append(
             InvariantViolation(
-                code=f"SAME_SURFACE.{param_name.upper()}.MISSING_ARCHETYPE",
+                code=absent_field_code("building_archetype"),
                 category="MODEL_OPTIONS",
                 parameter="building_archetype",
                 message=(
@@ -494,7 +500,7 @@ def check_same_surface_property(
     if archetype_value is None:
         violations.append(
             InvariantViolation(
-                code=f"SAME_SURFACE.{param_name.upper()}.MISSING_ARCHETYPE_FIELD",
+                code=absent_field_code(f"building_archetype.{archetype_attr}"),
                 category="MODEL_OPTIONS",
                 parameter=f"building_archetype.{archetype_attr}",
                 message=(
@@ -509,7 +515,9 @@ def check_same_surface_property(
     if arch_val is None:
         violations.append(
             InvariantViolation(
-                code=f"SAME_SURFACE.{param_name.upper()}.NON_NUMERIC_ARCHETYPE",
+                code=scalar_value_code(
+                    archetype_value, f"building_archetype.{archetype_attr}"
+                ),
                 category="MODEL_OPTIONS",
                 parameter=f"building_archetype.{archetype_attr}",
                 message=(
@@ -524,7 +532,7 @@ def check_same_surface_property(
         all_str = ", ".join(f"{layers_attr}[{i}]={v}" for i, v in vals)
         violations.append(
             InvariantViolation(
-                code=f"SAME_SURFACE.{param_name.upper()}.ARCHETYPE_MISMATCH",
+                code="building.same_value_archetype_differs",
                 category="MODEL_OPTIONS",
                 parameter=f"building_archetype.{archetype_attr}",
                 message=(
@@ -564,7 +572,7 @@ def check_stebbs_internal_shading(
     if not is_valid_mode:
         violations.append(
             InvariantViolation(
-                code="STEBBS.INTERNAL_SHADING.INVALID_MODE",
+                code="value.not_allowed",
                 category="MODEL_OPTIONS",
                 parameter="stebbs.internal_shading",
                 site_index=site_index,
@@ -592,7 +600,7 @@ def check_stebbs_internal_shading(
             continue
         violations.append(
             InvariantViolation(
-                code=f"STEBBS.{field_name.upper()}.MISSING",
+                code=absent_field_code(f"stebbs.{field_name}"),
                 category="MODEL_OPTIONS",
                 parameter=f"stebbs.{field_name}",
                 site_index=site_index,
@@ -609,7 +617,9 @@ def check_stebbs_internal_shading(
     ):
         violations.append(
             InvariantViolation(
-                code="STEBBS.REDUCTION_FACTOR_SHADING.OUT_OF_RANGE",
+                code=scalar_value_code(
+                    reduction_factor, "stebbs.reduction_factor_shading"
+                ),
                 category="MODEL_OPTIONS",
                 parameter="stebbs.reduction_factor_shading",
                 site_index=site_index,
@@ -638,7 +648,7 @@ def check_stebbs_internal_shading(
             comparison = "at least" if inclusive else "greater than"
             violations.append(
                 InvariantViolation(
-                    code=f"STEBBS.{field_name.upper()}.OUT_OF_RANGE",
+                    code=scalar_value_code(threshold, f"stebbs.{field_name}"),
                     category="MODEL_OPTIONS",
                     parameter=f"stebbs.{field_name}",
                     site_index=site_index,
@@ -811,7 +821,9 @@ def check_irrigation_doy_pair(
             has_type_error = True
             violations.append(
                 InvariantViolation(
-                    code=f"IRRIGATION.{param_name.upper()}.INVALID_TYPE",
+                    code=scalar_value_code(
+                        param_value, f"irrigation.{param_name}", integer=True
+                    ),
                     category="IRRIGATION",
                     parameter=f"{param_name}{site_suffix}",
                     path=f"irrigation.{param_name}",
@@ -844,7 +856,7 @@ def check_irrigation_doy_pair(
                 year_detail = ""
             violations.append(
                 InvariantViolation(
-                    code=f"IRRIGATION.{param_name.upper()}.OUT_OF_RANGE",
+                    code="value.out_of_range",
                     category="IRRIGATION",
                     parameter=f"{param_name}{site_suffix}",
                     path=f"irrigation.{param_name}",
@@ -864,7 +876,7 @@ def check_irrigation_doy_pair(
         prefix = f"{site_name}: " if site_name is not None and model_year is None else ""
         violations.append(
             InvariantViolation(
-                code="IRRIGATION.WINDOW_UNPAIRED",
+                code="irrigation.window_incomplete",
                 category="IRRIGATION",
                 parameter=f"irrigation{site_suffix}",
                 path="irrigation",
@@ -919,7 +931,9 @@ def check_dls_doy_pair(
             parsed[dls_name] = None
             violations.append(
                 InvariantViolation(
-                    code=f"GEOGRAPHY.DLS.{dls_name.upper()}.INVALID_TYPE",
+                    code=scalar_value_code(
+                        dls_val, f"anthropogenic_emissions.{dls_name}", integer=True
+                    ),
                     category="GEOGRAPHY",
                     parameter=f"anthropogenic_emissions.{dls_name}",
                     site_index=site_index,
@@ -948,7 +962,7 @@ def check_dls_doy_pair(
                 )
             violations.append(
                 InvariantViolation(
-                    code=f"GEOGRAPHY.DLS.{dls_name.upper()}.OUT_OF_RANGE",
+                    code="value.out_of_range",
                     category="GEOGRAPHY",
                     parameter=f"anthropogenic_emissions.{dls_name}",
                     site_index=site_index,
@@ -1011,7 +1025,7 @@ def check_land_cover_fraction_sum(
             total=0.0,
             difference=1.0,
             violation=InvariantViolation(
-                code="LAND_COVER.SURFACE_FRACTIONS.ALL_ZERO",
+                code="land_cover.all_fractions_zero",
                 category="LAND_COVER",
                 parameter="land_cover.surface_fractions",
                 path="land_cover",
@@ -1033,7 +1047,9 @@ def check_land_cover_fraction_sum(
                 total=0.0,
                 difference=1.0,
                 violation=InvariantViolation(
-                    code="LAND_COVER.SFR.NON_FINITE",
+                    code=scalar_value_code(
+                        _unwrap_scalar(raw_val), f"{surf_name}.sfr"
+                    ),
                     category="LAND_COVER",
                     parameter=f"{surf_name}.sfr",
                     message=(
@@ -1052,7 +1068,7 @@ def check_land_cover_fraction_sum(
                 total=0.0,
                 difference=1.0,
                 violation=InvariantViolation(
-                    code="LAND_COVER.SFR.OUT_OF_RANGE",
+                    code="value.out_of_range",
                     category="LAND_COVER",
                     parameter=f"{surf_name}.sfr",
                     message=(
@@ -1086,7 +1102,7 @@ def check_land_cover_fraction_sum(
             difference=1.0,
             max_surface=max_surface,
             violation=InvariantViolation(
-                code="LAND_COVER.SURFACE_FRACTIONS.ALL_ZERO",
+                code="land_cover.all_fractions_zero",
                 category="LAND_COVER",
                 parameter="land_cover.surface_fractions",
                 path="land_cover",
@@ -1127,7 +1143,7 @@ def check_land_cover_fraction_sum(
                 max_surface=target_surface,
                 correction=correction,
                 violation=InvariantViolation(
-                    code="LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT",
+                    code="land_cover.fraction_drift",
                     category="LAND_COVER",
                     parameter=f"{target_surface}.sfr",
                     message=(
@@ -1151,7 +1167,7 @@ def check_land_cover_fraction_sum(
             max_surface=max_surface,
             correction=None,
             violation=InvariantViolation(
-                code="LAND_COVER.SURFACE_FRACTIONS.SMALL_DRIFT",
+                code="land_cover.fraction_drift",
                 category="LAND_COVER",
                 parameter=f"{max_surface}.sfr",
                 message=(
@@ -1175,7 +1191,7 @@ def check_land_cover_fraction_sum(
         difference=difference,
         max_surface=max_surface,
         violation=InvariantViolation(
-            code="LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR",
+            code="land_cover.fraction_sum",
             category="LAND_COVER",
             parameter=f"{max_surface}.sfr",
             message=(
@@ -1224,9 +1240,10 @@ def check_roughness_element_morphology(
     the supplied FAI (``frontal_area_index: observed``); under the
     ``modelled`` scheme the kernel derives FAI itself.
 
-    A surface with ``sfr = 0`` is not checked: the kernel ignores its height
-    and FAI, and the ``land_cover`` rule already warns that parameters under
-    a zero-fraction surface are unused.
+    A surface with ``sfr = 0`` is not checked here: the roughness kernel
+    ignores its height and FAI, while ``land_cover`` notes that
+    active-surface completeness checks skip it even though other active
+    schemes may still validate or read parameters under it.
 
     Missing (``None``) values are not reported here: the ``land_cover`` rule
     already reports a missing parameter on an active surface, and a null FAI
@@ -1268,7 +1285,7 @@ def check_roughness_element_morphology(
     if height is not None and height <= 0.0:
         violations.append(
             InvariantViolation(
-                code="LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE",
+                code="value.out_of_range",
                 category="LAND_COVER",
                 parameter=f"{surface}.{height_field}",
                 message=(
@@ -1287,7 +1304,7 @@ def check_roughness_element_morphology(
     if fai_is_read and fai is not None and fai <= 0.0:
         violations.append(
             InvariantViolation(
-                code="LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE",
+                code="value.out_of_range",
                 category="LAND_COVER",
                 parameter=f"{surface}.{fai_field}",
                 message=(
@@ -1420,7 +1437,7 @@ def check_rsl_building_frontal_area(
     prefix = f"sites[{site_index}]." if site_index is not None else ""
     return [
         InvariantViolation(
-            code="PHYSICS.RSL_BUILDING_FRONTAL_AREA",
+            code=absent_field_code(f"properties.land_cover.bldgs.{field_name}"),
             category="PHYSICS",
             parameter=f"{prefix}properties.land_cover.bldgs.{field_name}",
             message=(
@@ -1444,6 +1461,20 @@ def _is_finite_number_list(values: Any) -> bool:
         and len(values) > 0
         and all(_is_finite_real_number(v) for v in values)
     )
+
+
+def _first_refused_item(values: Any) -> Any:
+    """Return what :func:`_is_finite_number_list` refused in *values*.
+
+    The first item that is not a finite real number, ``None`` for an empty
+    list (no values supplied, as for an absent one), or *values* itself when
+    it is not a list, so :func:`scalar_value_code` can name it.
+    """
+    if isinstance(values, (list, tuple)):
+        if not values:
+            return None
+        return next((v for v in values if not _is_finite_real_number(v)), values)
+    return values
 
 
 def initial_soilstore_condition(
@@ -1493,7 +1524,7 @@ def check_dyohm_storage_net_radiation(
         return []
     return [
         InvariantViolation(
-            code="PHYSICS.DYOHM_STORAGE_NET_RADIATION",
+            code="scheme.incompatible",
             category="PHYSICS",
             parameter="model.physics.net_radiation",
             message=(
@@ -1560,7 +1591,7 @@ def check_dyohm_ratio(storage_heat_code, lambda_c, site_name, site_index):
     if not _is_finite_real_number(lambda_c):
         violations.append(
             InvariantViolation(
-                code="PHYSICS.DYOHM_STORAGE_INPUTS",
+                code=scalar_value_code(lambda_c, "properties.lambda_c"),
                 category="PHYSICS",
                 parameter=f"{prefix}properties.lambda_c",
                 message=(
@@ -1585,7 +1616,7 @@ def check_dyohm_layers(
     if bldgs_present is False:
         violations.append(
             InvariantViolation(
-                code="PHYSICS.DYOHM_STORAGE_INPUTS",
+                code=absent_field_code("properties.land_cover.bldgs"),
                 category="PHYSICS",
                 parameter=f"{prefix}properties.land_cover.bldgs",
                 message=(
@@ -1602,7 +1633,10 @@ def check_dyohm_layers(
                 continue
             violations.append(
                 InvariantViolation(
-                    code="PHYSICS.DYOHM_STORAGE_INPUTS",
+                    code=scalar_value_code(
+                        _first_refused_item(layers.get(arr)),
+                        f"properties.land_cover.bldgs.thermal_layers.{arr}",
+                    ),
                     category="PHYSICS",
                     parameter=(
                         f"{prefix}properties.land_cover.bldgs.thermal_layers.{arr}"
@@ -1640,7 +1674,7 @@ def check_dyohm_lambda_c_positive(
     prefix = f"sites[{site_index}]." if site_index is not None else ""
     return [
         InvariantViolation(
-            code="PHYSICS.DYOHM_LAMBDA_C_POSITIVE",
+            code="value.out_of_range",
             category="PHYSICS",
             parameter=f"{prefix}properties.lambda_c",
             message=(
@@ -1758,7 +1792,7 @@ def check_physics_scheme_fields(
         if _is_non_finite_number(inner):
             violations.append(
                 InvariantViolation(
-                    code="PHYSICS.SCHEME_FIELD_NON_FINITE",
+                    code="value.not_finite",
                     category="PHYSICS",
                     parameter=path,
                     message=f"{path} ({inner!r}) must be finite",
@@ -1767,7 +1801,7 @@ def check_physics_scheme_fields(
         elif inner is None and active.get(field_name, False):
             violations.append(
                 InvariantViolation(
-                    code="PHYSICS.SCHEME_FIELD_NULL",
+                    code=absent_field_code(path),
                     category="PHYSICS",
                     parameter=path,
                     message=(
@@ -1916,11 +1950,19 @@ def check_stebbs_blocks(
     shared: Mapping[str, Any],
     stebbs_present: bool,
     archetype_present: bool,
-) -> list[str]:
-    """Check whole blocks and boundary temperatures consumed without STEBBS."""
+) -> list[tuple[str, str]]:
+    """Check whole blocks and boundary temperatures consumed without STEBBS.
+
+    Returns ``(field, message)`` pairs; *field* is the site-relative path of
+    the block or value refused (``stebbs``, ``building_archetype`` or
+    ``stebbs.<key>``), so a caller can name the problem from it.
+    """
     if enabled:
         return [
-            f"{site_name}: Required field '{name}' is missing when STEBBS is enabled"
+            (
+                name,
+                f"{site_name}: Required field '{name}' is missing when STEBBS is enabled",
+            )
             for name, present in (
                 ("stebbs", stebbs_present),
                 ("building_archetype", archetype_present),
@@ -1928,13 +1970,17 @@ def check_stebbs_blocks(
             if not present
         ]
     if shared and not stebbs_present:
-        return [
+        return [(
+            "stebbs",
             f"{site_name}: properties.stebbs cannot be null when active "
-            f"storage-heat scheme consumes {', '.join(sorted(shared))}"
-        ]
+            f"storage-heat scheme consumes {', '.join(sorted(shared))}",
+        )]
     return [
-        f"{site_name}: stebbs.{key} ({value!r}) must be a finite number "
-        "for active EHC/DyOHM boundary temperature"
+        (
+            f"stebbs.{key}",
+            f"{site_name}: stebbs.{key} ({value!r}) must be a finite number "
+            "for active EHC/DyOHM boundary temperature",
+        )
         for key, value in shared.items()
         if finite_float(value) is None
     ]
@@ -2103,8 +2149,14 @@ def check_stebbs_required_findings(
     setpoint: int | None = 0,
     capacitance: int | None = None,
     include_covered: bool = True,
-) -> list[tuple[str, str, str]]:
-    """Return ``(rule_id, path, message)`` tuples for missing required STEBBS inputs."""
+) -> list[tuple[str, str, str, str]]:
+    """Return ``(rule_id, path, message, code)`` for missing required STEBBS inputs.
+
+    *code* names the problem by the read condition of the missing field
+    (:func:`~..read_conditions.absent_field_code`); for the one finding that
+    lists several fields it is ``field.needed_by_scheme`` when any of them is
+    read only under a selected option.
+    """
     wwr = archetype.get("ratio_window_to_wall") if archetype is not None else None
     shading = stebbs.get("internal_shading") if stebbs is not None else None
     excluded = set()
@@ -2149,9 +2201,13 @@ def check_stebbs_required_findings(
         required.extend(_OUTER_FIELDS)
         excluded.difference_update(STEBBS_PARAMETERISED_WALL_BULK_REQUIRED)
 
-    missing = []
-    entries: list[tuple[str, str, str]] = []
-    for block, fields in ((stebbs, STEBBS_REQUIRED_PARAMS), (archetype, required)):
+    missing: list[str] = []
+    missing_paths: list[str] = []
+    entries: list[tuple[str, str, str, str]] = []
+    for name, block, fields in (
+        ("stebbs", stebbs, STEBBS_REQUIRED_PARAMS),
+        ("building_archetype", archetype, required),
+    ):
         if block is None:
             continue
         for key in fields:
@@ -2160,13 +2216,17 @@ def check_stebbs_required_findings(
             covered = _covered_missing_entry(key, capacitance, shading)
             if covered is None:
                 missing.append(key)
+                missing_paths.append(f"{name}.{key}")
             elif include_covered:
-                entries.append(covered)
+                entries.append((*covered, absent_field_code(covered[1])))
     if missing:
+        sections = {p.partition(".")[0] for p in missing_paths}
+        summary_path = next(iter(sections)) if len(sections) == 1 else "properties"
         entries.append((
             "stebbs_required_parameters",
-            "properties",
+            summary_path,
             f"Missing required STEBBS parameters: {', '.join(missing)} (required when STEBBS is enabled)",
+            absent_fields_code(missing_paths),
         ))
     return entries
 
@@ -2186,7 +2246,7 @@ def check_stebbs_required(
     """
     return [
         message
-        for _, _, message in check_stebbs_required_findings(
+        for _, _, message, _ in check_stebbs_required_findings(
             stebbs,
             archetype,
             setpoint=setpoint,

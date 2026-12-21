@@ -224,7 +224,7 @@ def test_albedo_kernel_orders_and_relaxes_initial_bound() -> None:
         alb_id=0.5,
         strict_initial_state_bounds=True,
     )
-    assert [v.code for v in violations] == ["LAND_COVER.ALBEDO.MIN_ABOVE_MAX"]
+    assert [v.code for v in violations] == ["value.wrong_order"]
     assert violations[0].message == (
         "s deciduous trees: alb_min (0.3) must be less than or equal to alb_max (0.1)"
     )
@@ -250,8 +250,8 @@ def test_porosity_kernel_bounds_and_order() -> None:
         for v in check_deciduous_porosity_range(site_name="s", pormin=1.2, pormax=0.9)
     ]
     assert codes == [
-        "LAND_COVER.POROSITY.OUT_OF_RANGE",
-        "LAND_COVER.POROSITY.MIN_NOT_BELOW_MAX",
+        "value.out_of_range",
+        "value.wrong_order",
     ]
     assert check_deciduous_porosity_range(site_name="s", pormin=0.1, pormax=0.9) == []
 
@@ -508,7 +508,8 @@ def test_guarded_rule_skips_when_not_applicable(rule_id: str) -> None:
     """Guarded rules skip, unblocked and silent, when their guard is false."""
     report = _validate(_apply(NOT_APPLICABLE[rule_id]))
     record = _evaluation(report, rule_id)
-    assert record["status"] == "skipped"
+    assert record["status"] == "not_applicable"
+    assert record["reason"] == "inapplicable_physics"
     assert not record.get("blocked_by")
     assert _messages(report, rule_id) == []
 
@@ -579,13 +580,11 @@ def test_r3_endpoint(state, rule, key, default, other, value):
     refusal = _model_refusal(data)
     if state == "null":
         assert key in refusal
-        assert len(messages) == 1 and key in messages[0]
-        assert any(
-            i.rule_id == rule
-            and i.severity == "WARNING"
-            and "skipped" in i.message.lower()
-            for i in report.issues
-        )
+        assert messages == []
+        record = _evaluation(report, rule)
+        assert record["status"] == "blocked"
+        assert record["reason"] == "invalid_input"
+        assert any(key in p for p in record.get("blocked_by", ()))
     else:
         assert messages and messages[0] in refusal
 
@@ -701,7 +700,7 @@ def _model_sum_band(data: dict[str, Any]) -> str:
 def _sum_errors(data: dict[str, Any]) -> list[str]:
     report = _validate(copy.deepcopy(data))
     return [
-        i.code
+        i.rule_id
         for i in report.errors
         if i.rule_id == "land_cover" and "Surface fractions sum to" in i.message
     ]

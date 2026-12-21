@@ -70,10 +70,12 @@ function findTracker(openIssues, { marker, legacyTitle }) {
 }
 
 // Recording jobs by display-name prefix, matched case-insensitively and
-// ignoring punctuation so a renamed leaf ("Python coverage · Linux cp312")
-// still matches. Keep in step with NON_GATING_JOB_PATTERNS in
-// scripts/suews/nightly_streak.py. They are labelled, not hidden: a red run
-// is red, but a reader should see which failures are information only.
+// ignoring punctuation across both top-level names and reusable-workflow
+// segments ("Caller / Inner"), so renamed or nested leaves (e.g. "Build and
+// test (manylinux x86_64) / Python coverage (Linux cp312)") still match.
+// Keep in step with NON_GATING_JOB_PATTERNS in scripts/suews/nightly_streak.py.
+// They are labelled, not hidden: a red run is red, but a reader should see
+// which failures are information only.
 const RECORDING_JOB_PREFIXES = ['tolerance spread', 'cost marker drift', 'python coverage', 'rss growth'];
 
 const BAD_CONCLUSIONS = new Set(['failure', 'cancelled', 'timed_out', 'startup_failure']);
@@ -89,9 +91,16 @@ function normalise(name) {
   return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
+function matchesRecordingPrefix(segment) {
+  const n = normalise(segment);
+  return RECORDING_JOB_PREFIXES.some(p => n === p || n.startsWith(`${p} `));
+}
+
 function isRecordingJob(name) {
-  const n = normalise(name);
-  return RECORDING_JOB_PREFIXES.some(p => n.startsWith(p));
+  // GitHub Actions joins reusable-workflow caller and inner job names with
+  // " / ". Split on that delimiter rather than bare "/" so embedded paths or
+  // shard ratios (e.g. "1/2") do not create false segment boundaries.
+  return String(name || '').split(' / ').some(matchesRecordingPrefix);
 }
 
 // 'green', 'red', or 'ignore' (still running, skipped, neutral, ...).

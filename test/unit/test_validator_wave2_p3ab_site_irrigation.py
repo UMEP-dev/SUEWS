@@ -560,11 +560,13 @@ def test_sole_invalid_weekday(mixed):
     report = validate_config(data, mode="dev")
     errors = report.errors
     expected = (
-        ["irrigation", "irrigation_weekday_flags", "pydantic_model"]
+        ["irrigation", "irrigation_weekday_flags"]
         if mixed
         else ["irrigation_weekday_flags"]
     )
-    assert sorted(i.code for i in errors) == expected
+    assert sorted(i.rule_id for i in errors) == expected
+    if mixed:
+        assert any("pydantic_model" in i.also_reported_by for i in errors), errors
     assert any("sites[0]" in i.message and "monday=0.5" in i.message for i in errors)
 
 
@@ -638,7 +640,7 @@ def test_r3_bad_latitude_keeps_date_error(lat):
     _props(data)["irrigation"]["ie_end"] = 0
     report = validate_config(data, mode="dev")
     assert any(
-        i.code == "irrigation" and "ie_end" in (i.yaml_path or "")
+        i.rule_id == "irrigation" and "ie_end" in (i.yaml_path or "")
         for i in report.errors
     )
 
@@ -654,13 +656,15 @@ def test_r4_weekday_type_error(value):
     flags["monday"] = value
     _props(data)["irrigation"]["daywat"] = flags
     report = validate_config(data, mode="dev")
-    assert sorted(i.code for i in report.errors) == [
-        "invalid_field_value",
-        "pydantic_model",
-    ]
-    assert any(
-        i.rule_id == "irrigation" and "skipped" in i.message.lower()
-        for i in report.warnings
+    assert sorted(i.rule_id for i in report.errors) == ["invalid_field_value"]
+    assert "pydantic_model" in report.errors[0].also_reported_by
+    irr_rec = next(
+        r for r in report.rule_evaluations if r["rule_id"] == "irrigation"
+    )
+    assert irr_rec["status"] == "blocked"
+    assert irr_rec["reason"] == "invalid_input"
+    assert not any(
+        i.rule_id == "irrigation" for i in report.warnings
     )
 
 
@@ -688,12 +692,12 @@ def test_r3_dyohm_owners(method):
     layers.update(k=[], dz=[1.0])
     report = validate_config(data, mode="dev")
     # The schema rejects a negative ratio before DyOHM can use it.
-    assert any(
-        i.rule_id == "dyohm_storage_inputs"
-        and "skipped" in i.message.lower()
-        and "lambda_c" in i.message
-        for i in report.warnings
+    dyohm_rec = next(
+        r for r in report.rule_evaluations if r["rule_id"] == "dyohm_storage_inputs"
     )
+    assert dyohm_rec["status"] == "blocked"
+    assert dyohm_rec["reason"] == "invalid_input"
+    assert any("lambda_c" in p for p in dyohm_rec.get("blocked_by", ()))
     assert not any(i.rule_id == "dyohm_storage_inputs" and "lambda_c" in i.message
                    for i in report.errors)
     for field, owner in (

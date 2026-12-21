@@ -148,6 +148,10 @@ def _when_active_non_water(view):
     when=_when_active_non_water,
     when_description="active non-water surfaces (sfr > 0)",
     level="run_ready",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_drainage_blocks_present(context) -> list[ValidationResult]:
     """Check that each active non-water surface has a drainage block.
@@ -209,7 +213,7 @@ def validate_drainage_blocks_present(context) -> list[ValidationResult]:
                         message=issue["error_text"],
                         fix=issue["fix"],
                         category="LAND_COVER",
-                        code="LAND_COVER.DRAINAGE.STORAGE_DRAIN_PARAMS",
+                        code=issue["code"],
                     )
                 )
     return results
@@ -333,13 +337,13 @@ def _day_profile_sites(view: TypedConfigView, blocked) -> Iterable[SiteDayProfil
         )
 
 
-def _null_category(issue: Mapping[str, str]) -> tuple[str, str]:
+def _null_category(issue: Mapping[str, str]) -> str:
     path = issue["path"]
     if "/land_cover/" in path:
-        return "LAND_COVER", "LAND_COVER.NULL_DEFAULT"
+        return "LAND_COVER"
     if "/irrigation/" in path:
-        return "IRRIGATION", "IRRIGATION.NULL_DAY"
-    return "EMISSIONS", "EMISSIONS.NULL_DAY"
+        return "IRRIGATION"
+    return "EMISSIONS"
 
 
 @RulesRegistry.add_rule(
@@ -360,6 +364,10 @@ def _null_category(issue: Mapping[str, str]) -> tuple[str, str]:
     switch_paths=_SWITCHES,
     when_description="always",
     level="run_ready",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_active_scheme_nulls(context) -> list[ValidationResult]:
     """Check for explicit nulls that an active scheme reads.
@@ -404,7 +412,7 @@ def validate_active_scheme_nulls(context) -> list[ValidationResult]:
     results: list[ValidationResult] = []
     for issue in issues:
         index = int(issue["path"].split("]", 1)[0].removeprefix("sites["))
-        category, code = _null_category(issue)
+        category = _null_category(issue)
         prefix = issue["path"].split("/properties/", 1)[-1].replace("/", ".")
         results.append(
             _result(
@@ -414,7 +422,7 @@ def validate_active_scheme_nulls(context) -> list[ValidationResult]:
                 message=issue["error_text"],
                 fix=issue["fix"],
                 category=category,
-                code=code,
+                code=issue["code"],
             )
         )
     return results

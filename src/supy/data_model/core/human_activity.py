@@ -409,6 +409,7 @@ def _normalise_inactive_hourly_profile(
                 return (False, val)
         out_days[day_key] = coerced_day
     inst = cls_target.model_construct(
+        _fields_set={k for k in ("working_day", "holiday", "ref") if k in val},
         working_day=out_days["working_day"],
         holiday=out_days["holiday"],
         ref=ref_obj,

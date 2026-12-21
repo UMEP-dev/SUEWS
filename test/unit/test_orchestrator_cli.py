@@ -245,7 +245,7 @@ def test_module_abc_c_rejection_keeps_diagnosis_and_last_b_yaml(
     assert sidecar["overall_status"] == "FAILED"
     assert "phases" not in sidecar
     assert any(
-        i["code"] == "pydantic_model"
+        i["rule_id"] == "pydantic_model"
         and "bogus_extra_param" in (i.get("yaml_path") or "")
         for i in sidecar["findings"]
     )
@@ -321,7 +321,9 @@ def test_module_abc_keeps_default_info_separate_from_science(
         sections[heading] += content
     assert "schema_version" in sections["INFO"]
     assert sections["REVIEW ADVISED"].strip()
-    assert "sfr" in sections["SUGGESTED UPDATES"]
+    # land_cover (WARNING) merges land_cover_fraction_fix (SUGGESTION) on the
+    # same (path, land_cover.fraction_drift) key, keeping the higher severity.
+    assert "sfr" in sections["REVIEW ADVISED"]
     assert "schema_version" not in sections["SUGGESTED UPDATES"]
 
 
@@ -380,8 +382,15 @@ def test_module_abc_repeat_run_updates_canonical_outputs(
         assert "Validation stopped at:" not in report
         if run and changed_input:
             assert "sfr" in report
-            assert any(i["severity"] == "SUGGESTION" and "sfr" in (i.get("yaml_path") or "")
-                       for i in sidecar["findings"])
+            assert "Suggested fix: 0.430000" in report
+            assert any(
+                i["code"] == "land_cover.fraction_drift"
+                and i.get("suggested_value") == "0.430000"
+                and "sfr" in (i.get("yaml_path") or "")
+                and "land_cover_fraction_fix"
+                in (i["rule_id"], *(i.get("also_reported_by") or ()))
+                for i in sidecar["findings"]
+            )
         assert {path.name for path in tmp_path.iterdir()} - before == {
             "report_sample_config.txt", "report_sample_config.json", "updated_sample_config.yml",
         }

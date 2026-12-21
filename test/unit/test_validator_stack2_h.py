@@ -304,7 +304,8 @@ def test_rule_and_config_verdict_trees_separated_from_applied_fix() -> None:
         == "notice"
     )
     assert compute_rule_verdict(status="incomplete", has_issue=False) == "incomplete"
-    assert compute_rule_verdict(status="skipped", has_issue=True) is None
+    assert compute_rule_verdict(status="not_applicable", has_issue=True) is None
+    assert compute_rule_verdict(status="blocked", has_issue=True) is None
 
     # Tree 2 overall verdict
     inc_rec = RuleEvaluationRecord(
@@ -318,7 +319,7 @@ def test_rule_and_config_verdict_trees_separated_from_applied_fix() -> None:
     assert (
         compute_config_verdict(
             issues=[
-                Issue(phase="B", severity=SEVERITY_ERROR, code="B.ERR", message="err")
+                Issue(phase="B", severity=SEVERITY_ERROR, code="value.invalid", message="err")
             ]
         )
         == "cannot_run"
@@ -351,25 +352,27 @@ def test_unified_public_vs_dev_experimental_gate_parity(tmp_path: Path) -> None:
     pub_issues = build_experimental_feature_issues(data, mode="public", phase="A")
     dev_issues = build_experimental_feature_issues(data, mode="dev", phase="A")
     assert pub_issues and all(i.severity == SEVERITY_ERROR for i in pub_issues)
-    assert pub_issues[0].code == "experimental_features"
-    assert pub_issues[0]._internal_code == "MODE.PUBLIC.RESTRICTED_FEATURE"
+    assert pub_issues[0].rule_id == "experimental_features"
+    assert pub_issues[0].code == "scheme.experimental"
     assert dev_issues and all(i.severity == SEVERITY_WARNING for i in dev_issues)
-    assert dev_issues[0].code == "experimental_features"
-    assert dev_issues[0]._internal_code == "MODE.DEV.EXPERIMENTAL_FEATURE"
+    assert dev_issues[0].rule_id == "experimental_features"
+    assert dev_issues[0].code == "scheme.experimental"
 
     # Python API parity
     api_pub = validate_config(cfg_path, mode="public", forcing="off")
     api_dev = validate_config(cfg_path, mode="dev", forcing="off")
     assert not api_pub.is_valid
     assert any(
-        i.code == "experimental_features"
-        and i._internal_code == "MODE.PUBLIC.RESTRICTED_FEATURE"
+        i.rule_id == "experimental_features"
+        and i.code == "scheme.experimental"
+        and i.severity == SEVERITY_ERROR
         for i in api_pub.errors
     )
     assert api_dev.is_valid
     assert any(
-        i.code == "experimental_features"
-        and i._internal_code == "MODE.DEV.EXPERIMENTAL_FEATURE"
+        i.rule_id == "experimental_features"
+        and i.code == "scheme.experimental"
+        and i.severity == SEVERITY_WARNING
         for i in api_dev.warnings
     )
 
@@ -405,7 +408,7 @@ def test_unified_public_vs_dev_experimental_gate_parity(tmp_path: Path) -> None:
     env_dev = json.loads(res_dev.stdout)
     assert env_dev["data"]["is_valid"] is True
     assert any(
-        w.get("issue_code") == "experimental_features"
+        w.get("rule_id") == "experimental_features"
         for w in (env_dev.get("warnings") or [])
     ), env_dev
 
@@ -456,7 +459,7 @@ def test_staged_cli_public_blocks_and_dev_warns_for_experimental_features(
     assert res_staged_dev.exit_code == 0, res_staged_dev.output
     env_staged_dev = json.loads(res_staged_dev.stdout)
     assert any(
-        w.get("code") == "experimental_features"
+        w.get("rule_id") == "experimental_features"
         for w in (env_staged_dev.get("warnings") or [])
     ), env_staged_dev
 
@@ -592,8 +595,8 @@ def test_patch_conflict_detection_same_path_and_ancestor_descendant() -> None:
 
     # apply_science_suggestions refuses conflicting suggestions without mutating input.
     data = _load_sample_dict()
-    s1 = ScienceSuggestion(parameter="lat", patches=(p1,))
-    s2 = ScienceSuggestion(parameter="lat", patches=(p2,))
+    s1 = ScienceSuggestion(parameter="lat", patches=(p1,), code="value.invalid")
+    s2 = ScienceSuggestion(parameter="lat", patches=(p2,), code="value.invalid")
     errs: list[ValidationResult] = []
     out, applied = apply_science_suggestions(
         data, [s1, s2], "2023-07-01", 2023, errors=errs
@@ -615,7 +618,7 @@ def test_fix_recheck_loop_oscillation_cap_and_wwr_contradiction() -> None:
         nxt = 1 if cur == 0 else 0
         return PatchPlan(
             patches=[ConfigPatch("x", "set", nxt)],
-            adjustments=[PlannedAdjustment("x", old_value=cur, new_value=nxt)],
+            adjustments=[PlannedAdjustment("x", old_value=cur, new_value=nxt, code="value.invalid")],
         )
 
     osc_errors: list[ValidationResult] = []
@@ -631,7 +634,7 @@ def test_fix_recheck_loop_oscillation_cap_and_wwr_contradiction() -> None:
         cur = doc.get("x", 0)
         return PatchPlan(
             patches=[ConfigPatch("x", "set", cur + 1)],
-            adjustments=[PlannedAdjustment("x", old_value=cur, new_value=cur + 1)],
+            adjustments=[PlannedAdjustment("x", old_value=cur, new_value=cur + 1, code="value.invalid")],
         )
 
     cap_errors: list[ValidationResult] = []
@@ -754,7 +757,7 @@ def test_live_model_shape_check_skips_inactive_schemes_and_rejects_active_nulls(
     cfg_ehc = SUEWSConfig.from_dict(data)
     assert _validate_live_model_shapes(cfg_ehc, ref_value_cls=RefValue) == []
     rep_ehc = validate_config(cfg_ehc, mode="public", forcing="off")
-    assert not any(i.code == "invalid_model_state" for i in rep_ehc.errors), rep_ehc.errors
+    assert not any(i.rule_id == "invalid_model_state" for i in rep_ehc.errors), rep_ehc.errors
 
     # Active/unconditional null (sites=None) and malformed nested shape stay rejected.
     cfg_bad_sites = SUEWSConfig.from_dict(_load_sample_dict()).model_copy(
@@ -961,6 +964,7 @@ def test_apply_science_suggestions_enforces_wwr_contradiction_on_attached_and_fa
                 None,
             ),
         ),
+        code="field.unused_value",
     )
     errs_attached: list[ValidationResult] = []
     out_att, app_att = apply_science_suggestions(
@@ -980,6 +984,7 @@ def test_apply_science_suggestions_enforces_wwr_contradiction_on_attached_and_fa
         parameter="building_archetype.reflectivity_wall_external",
         site_index=0,
         patches=(),
+        code="field.unused_value",
     )
     errs_fb: list[ValidationResult] = []
     out_fb, app_fb = apply_science_suggestions(
@@ -1132,6 +1137,7 @@ def test_land_cover_verdicts_and_profile_blocking_enforcement(
                 category="EXPERIMENTAL",
                 parameter="model.physics.custom_exp",
                 message="experimental check triggered",
+                code="scheme.experimental",
             )
         ]
 
@@ -1256,8 +1262,8 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
             science_fixes="off",
         )
         assert not any(
-            i.code == "invalid_model_state"
-            or "INVALID_MODEL_STATE" in i._internal_code
+            i.rule_id == "invalid_model_state"
+            or i.code == "config.invalid_state"
             for i in rep_unread.errors
         ), f"storage_heat={sh_code} must skip unread profile_appliance in shape check: {rep_unread.errors}"
         if sh_code in (5, 6):
@@ -1332,8 +1338,8 @@ def test_phase_a_skips_inactive_vertical_layers_nlayer_and_dimensions(
     )
     assert rep_mem.is_valid, rep_mem.errors
     assert not any(
-        i.code == "vertical_layer_dimensions"
-        or i._internal_code in {"A.NLAYER_LIMIT", "A.DIMENSION_MISMATCH"}
+        i.rule_id == "vertical_layer_dimensions"
+        or i.code in {"vertical_layers.too_many", "vertical_layers.dimension_mismatch"}
         for i in rep_mem.issues
     )
     vl_rec = next(
@@ -1341,7 +1347,8 @@ def test_phase_a_skips_inactive_vertical_layers_nlayer_and_dimensions(
         for rec in rep_mem.rule_evaluations
         if rec["rule_id"] == "vertical_layer_dimensions"
     )
-    assert vl_rec["status"] == "skipped"
+    assert vl_rec["status"] == "not_applicable"
+    assert vl_rec["reason"] == "inapplicable_physics"
 
     # Finite nlayer with mismatched array lengths is also skipped when inactive.
     data_finite = deepcopy(data)
@@ -1369,7 +1376,14 @@ def test_phase_a_skips_inactive_vertical_layers_nlayer_and_dimensions(
         data_active, mode="public", forcing="off", science_fixes="off"
     )
     assert not rep_active.is_valid
-    assert any(i._internal_code == "A.NLAYER_LIMIT" for i in rep_active.errors)
+    # nlayer -1 is a whole number below the range, so its code is
+    # value.out_of_range; vertical_layers.too_many is kept for a count above 15.
+    assert any(
+        i.rule_id == "vertical_layer_dimensions"
+        and i.code == "value.out_of_range"
+        and str(i.yaml_path).endswith("vertical_layers.nlayer")
+        for i in rep_active.errors
+    )
 
 
 def test_run_ready_requires_explicit_four_part_readiness_evidence(
@@ -1476,7 +1490,8 @@ def test_static_catalogue_and_planner_evaluation_accounting(
         _load_sample_dict(), mode="public", forcing="off"
     )
     a_records = {rec["rule_id"]: rec for rec in rep_a.rule_evaluations}
-    assert a_records["forcing_data"]["status"] == "skipped"
+    assert a_records["forcing_data"]["status"] == "not_applicable"
+    assert a_records["forcing_data"]["reason"] == "disabled"
     assert a_records["schema_completeness"]["status"] == "completed"
 
     # 3. Missing start_time records seasonal/temperature planners as skipped.
@@ -1487,9 +1502,12 @@ def test_static_catalogue_and_planner_evaluation_accounting(
         no_start, mode="public", forcing="off", science_fixes="suggest"
     )
     b_nostart_records = {rec["rule_id"]: rec for rec in rep_b_nostart.rule_evaluations}
-    assert b_nostart_records["initial_state_temperatures"]["status"] == "skipped"
-    assert b_nostart_records["seasonal_lai_albedo"]["status"] == "skipped"
-    assert b_nostart_records["dls_timezone_fix"]["status"] == "skipped"
+    assert b_nostart_records["initial_state_temperatures"]["status"] == "blocked"
+    assert b_nostart_records["initial_state_temperatures"]["reason"] == "deferred_input"
+    assert b_nostart_records["seasonal_lai_albedo"]["status"] == "blocked"
+    assert b_nostart_records["seasonal_lai_albedo"]["reason"] == "deferred_input"
+    assert b_nostart_records["dls_timezone_fix"]["status"] == "blocked"
+    assert b_nostart_records["dls_timezone_fix"]["reason"] == "deferred_input"
     assert b_nostart_records["land_cover_fraction_fix"]["status"] == "completed"
 
     # 4. Planner crash records catalogue rule ID (not helper name) as incomplete and blocks.
@@ -1507,7 +1525,7 @@ def test_static_catalogue_and_planner_evaluation_accounting(
     assert rep_crash.verdict == "incomplete"
     assert "initial_state_temperatures" in rep_crash.incomplete_rules
     assert any(
-        i._internal_code == "VALIDATOR.RULE_FAILED.INITIAL_STATE_TEMPERATURES"
+        i.code == "validator.rule_failed" and i.rule_id == "initial_state_temperatures"
         and i.rule_id == "initial_state_temperatures"
         for i in rep_crash.errors
     ), rep_crash.errors
@@ -1607,7 +1625,7 @@ def test_ehc_only_skips_spartacus_veg_and_facet_arrays_in_phase_a() -> None:
     )
     assert rep_ehc.is_valid, rep_ehc.errors
     assert not any(
-        i.code == "vertical_layer_dimensions" or i._internal_code == "A.DIMENSION_MISMATCH"
+        i.rule_id == "vertical_layer_dimensions" or i.code == "vertical_layers.dimension_mismatch"
         for i in rep_ehc.issues
     )
 
@@ -1621,7 +1639,7 @@ def test_ehc_only_skips_spartacus_veg_and_facet_arrays_in_phase_a() -> None:
     )
     assert not rep_geom.is_valid
     assert any(
-        i._internal_code == "A.DIMENSION_MISMATCH" and "height" in (i.yaml_path or "")
+        i.code == "vertical_layers.dimension_mismatch" and "height" in (i.yaml_path or "")
         for i in rep_geom.errors
     )
 
@@ -1633,7 +1651,7 @@ def test_ehc_only_skips_spartacus_veg_and_facet_arrays_in_phase_a() -> None:
     )
     assert not rep_sp.is_valid
     mismatch_paths = {
-        i.yaml_path for i in rep_sp.errors if i._internal_code == "A.DIMENSION_MISMATCH"
+        i.yaml_path for i in rep_sp.errors if i.code == "vertical_layers.dimension_mismatch"
     }
     assert any("veg_frac" in (p or "") for p in mismatch_paths)
     assert any("roofs" in (p or "") for p in mismatch_paths)
@@ -1906,6 +1924,7 @@ def test_profile_downgrading_reconciles_explicit_needs_input_verdict_in_dev(
                 parameter="model.physics.custom_exp",
                 message="experimental check with explicit verdict",
                 verdict="needs_input",
+                code="scheme.experimental",
             )
         ]
 
@@ -2029,11 +2048,12 @@ def test_deferred_runtime_forcing_records_forcing_data_as_skipped(
         cfg_path, mode="public", forcing="on", science_fixes="off"
     )
     assert rep_mem.is_valid, rep_mem.errors
-    assert any(i._internal_code == "A.FORCING.RUNTIME" for i in rep_mem.warnings)
+    assert any(i.code == "forcing.runtime_warning" for i in rep_mem.warnings)
     f_rec_mem = next(
         r for r in rep_mem.rule_evaluations if r["rule_id"] == "forcing_data"
     )
-    assert f_rec_mem["status"] == "skipped"
+    assert f_rec_mem["status"] == "blocked"
+    assert f_rec_mem["reason"] == "deferred_input"
     assert f_rec_mem["blocks"] is False
 
     rep_staged = validate_config(
@@ -2044,11 +2064,12 @@ def test_deferred_runtime_forcing_records_forcing_data_as_skipped(
         write_outputs=True,
     )
     assert rep_staged.is_valid, rep_staged.errors
-    assert any(i._internal_code == "A.FORCING.RUNTIME" for i in rep_staged.warnings)
+    assert any(i.code == "forcing.runtime_warning" for i in rep_staged.warnings)
     f_rec_staged = next(
         r for r in rep_staged.rule_evaluations if r["rule_id"] == "forcing_data"
     )
-    assert f_rec_staged["status"] == "skipped"
+    assert f_rec_staged["status"] == "blocked"
+    assert f_rec_staged["reason"] == "deferred_input"
     assert f_rec_staged["blocks"] is False
 
 
@@ -2324,6 +2345,7 @@ def test_multiple_choice_fixes_require_consent_across_all_representations() -> N
         destructive=False,
         rule_id="multi_choice_rule",
         fix_kind="multiple",
+        code="value.invalid",
     )
     assert planned.requires_consent is True
 
@@ -2338,7 +2360,7 @@ def test_multiple_choice_fixes_require_consent_across_all_representations() -> N
     assert sugg.verdict == "choose"
     assert sugg.requires_consent is True
 
-    direct_sugg = ScienceSuggestion("x", fix_kind="multiple")
+    direct_sugg = ScienceSuggestion("x", fix_kind="multiple", code="value.invalid")
     assert direct_sugg.verdict == "choose"
     assert direct_sugg.requires_consent is True
 
@@ -2580,6 +2602,7 @@ def test_dry_run_rejects_blocking_evaluation_record_without_error_severity(
                 parameter="model.physics.storage_heat",
                 message="blocking evaluation record carried on WARNING severity",
                 verdict="needs_input",
+                code="value.invalid",
             )
         ]
 
@@ -2627,6 +2650,7 @@ def test_blocking_warning_beside_an_error_is_listed_with_the_errors(
                 parameter="model.physics.storage_heat",
                 message="blocking record beside an error",
                 verdict="needs_input",
+                code="value.invalid",
             )
         ]
 
@@ -2666,7 +2690,7 @@ def test_rule_with_error_and_advisory_keeps_advisory_out_of_errors(
     """A rule that emits an ERROR beside WARNING/INFO advisories never drags advisories into errors."""
     data = _load_sample_dict()
     # Trigger BOTH land-cover ERROR (sum != 1) alongside zero-fraction WARNING advisories
-    # AND pydantic EXTRA_FORBIDDEN ERROR alongside C.SCHEMA_DRIFT_HINT INFO.
+    # AND pydantic extra_forbidden ERROR (whose schema-drift hint is folded into its message).
     data["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.9}
     data["sites"][0]["properties"]["latt"] = 51.5
     cfg_path = _write_yaml(tmp_path / "error_and_advisories.yml", data)
@@ -2682,7 +2706,7 @@ def test_rule_with_error_and_advisory_keeps_advisory_out_of_errors(
         str(err.get("issue_code") or err.get("code") or "")
         for err in payload["errors"]
     ]
-    assert not any("SCHEMA_DRIFT_HINT" in code for code in error_codes), payload["errors"]
+    assert "validator.schema_drift_hint" not in error_codes, payload["errors"]
     assert all(
         err.get("severity") == "ERROR" for err in payload["errors"]
     ), payload["errors"]
@@ -2809,6 +2833,7 @@ def test_failed_post_fix_validation_rolls_back_and_clears_applied_fixes(
                     parameter="initial_states.paved.soilstore",
                     message="post-fix evaluation-only blocker triggered",
                     verdict="needs_input",
+                    code="value.invalid",
                 )
             ]
         return []
@@ -2900,7 +2925,11 @@ def test_sparse_evaluation_records_yield_partial_not_config_runnable() -> None:
     full_records = [
         RuleEvaluationRecord(rule_id="experimental_features", status="completed"),
         RuleEvaluationRecord(rule_id="schema_completeness", status="completed"),
-        RuleEvaluationRecord(rule_id="vertical_layer_dimensions", status="skipped"),
+        RuleEvaluationRecord(
+            rule_id="vertical_layer_dimensions",
+            status="not_applicable",
+            reason="inapplicable_physics",
+        ),
         RuleEvaluationRecord(rule_id="pydantic_model", status="completed"),
         RuleEvaluationRecord(rule_id="critical_physics_nulls", status="completed"),
         RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="completed"),
@@ -2911,7 +2940,8 @@ def test_sparse_evaluation_records_yield_partial_not_config_runnable() -> None:
             full_records.append(
                 RuleEvaluationRecord(
                     rule_id=rid,
-                    status="completed" if meta.when is None else "skipped",
+                    status="completed" if meta.when is None else "not_applicable",
+                    reason=None if meta.when is None else "inapplicable_physics",
                 )
             )
     assert compute_config_verdict(rule_evaluations=full_records) == "config_runnable"
@@ -3193,6 +3223,7 @@ def test_run_validation_does_not_mutate_retained_rule_results_across_profiles(
         parameter="model.physics.stebbs",
         message="retained experimental feature error",
         verdict="needs_input",
+        code="value.invalid",
     )
     exp_meta = RuleMetadata(
         rule_id="retained_exp_rule",

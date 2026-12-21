@@ -27,7 +27,7 @@ def test_issue_round_trips_through_dict():
     issue = Issue(
         phase="B",
         severity=SEVERITY_ERROR,
-        code="B.PHYSICS.LAIMAX",
+        code="value.wrong_order",
         message="laimax must exceed laimin",
         yaml_path="sites.0.properties.land_cover.evetr.lai.laimax",
         site_gridid=1,
@@ -36,7 +36,7 @@ def test_issue_round_trips_through_dict():
     )
     payload = issue.to_dict()
     assert payload["severity"] == "ERROR"
-    assert payload["code"] == "B.PHYSICS.LAIMAX"
+    assert payload["code"] == "value.wrong_order"
     assert payload["yaml_path"].endswith("laimax")
     assert "phase" not in payload
     assert "legacy_code" not in payload
@@ -44,16 +44,18 @@ def test_issue_round_trips_through_dict():
     assert json.loads(json.dumps(payload)) == payload
 
 
-def test_issue_rejects_invalid_phase_or_severity():
+def test_issue_rejects_invalid_phase_severity_or_code():
     with pytest.raises(ValueError):
-        Issue(phase="Z", severity=SEVERITY_ERROR, code="X", message="m")
+        Issue(phase="Z", severity=SEVERITY_ERROR, code="value.invalid", message="m")
     with pytest.raises(ValueError):
-        Issue(phase="A", severity="OOPS", code="X", message="m")
+        Issue(phase="A", severity="OOPS", code="value.invalid", message="m")
+    with pytest.raises(ValueError, match="Unknown problem code"):
+        Issue(phase="A", severity=SEVERITY_ERROR, code="not_registered.code", message="m")
 
 
 def test_phase_report_status_derives_from_issues():
-    err = Issue(phase="A", severity=SEVERITY_ERROR, code="A.X", message="bad")
-    warn = Issue(phase="A", severity=SEVERITY_WARNING, code="A.Y", message="hmm")
+    err = Issue(phase="A", severity=SEVERITY_ERROR, code="field.missing", message="bad")
+    warn = Issue(phase="A", severity=SEVERITY_WARNING, code="field.unknown", message="hmm")
 
     failed = PhaseReport(phase="A", issues=[err, warn])
     assert failed.has_errors is True
@@ -70,7 +72,7 @@ def test_phase_report_status_derives_from_issues():
 def test_phase_report_to_dict_is_json_safe():
     report = PhaseReport(
         phase="B",
-        issues=[Issue(phase="B", severity=SEVERITY_WARNING, code="B.X", message="x")],
+        issues=[Issue(phase="B", severity=SEVERITY_WARNING, code="forcing.height_unusual", message="x")],
         yaml_in="/tmp/in.yml",
         yaml_out="/tmp/out.yml",
         text_report_path="/tmp/report.txt",
@@ -87,14 +89,14 @@ def test_validation_report_aggregates_overall_status():
     a = PhaseReport(phase="A", issues=[])
     b = PhaseReport(
         phase="B",
-        issues=[Issue(phase="B", severity=SEVERITY_WARNING, code="B.W", message="w")],
+        issues=[Issue(phase="B", severity=SEVERITY_WARNING, code="land_cover.surface_inactive", message="w")],
     )
     report = ValidationReport(phases=[a, b])
     assert report.overall_status == "WARNING"
 
     c = PhaseReport(
         phase="C",
-        issues=[Issue(phase="C", severity=SEVERITY_ERROR, code="C.E", message="e")],
+        issues=[Issue(phase="C", severity=SEVERITY_ERROR, code="value.wrong_type", message="e")],
     )
     report.phases.append(c)
     assert report.overall_status == "FAILED"
@@ -110,7 +112,7 @@ def test_json_report_writer_emits_utf8_with_trailing_newline(tmp_path):
     writer = JSONReportWriter()
     report = PhaseReport(
         phase="A",
-        issues=[Issue(phase="A", severity=SEVERITY_ERROR, code="A.X", message="é")],
+        issues=[Issue(phase="A", severity=SEVERITY_ERROR, code="document.yaml_syntax", message="é")],
     )
     out = tmp_path / "report.json"
     writer.write(out, report)
@@ -138,7 +140,7 @@ def test_report_header_names_no_validation_stage(failed_phase):
                 Issue(
                     phase=failed_phase,
                     severity=SEVERITY_ERROR,
-                    code=f"{failed_phase}.TEST.ERROR",
+                    code="value.invalid",
                     message="blocking error",
                 )
             ],
@@ -164,7 +166,7 @@ def _failing(phase):
             Issue(
                 phase=phase,
                 severity=SEVERITY_ERROR,
-                code=f"{phase}.TEST.ERROR",
+                code="value.out_of_range",
                 message="blocking error",
             )
         ],
@@ -205,7 +207,7 @@ def test_report_header_omits_stopping_phase_without_errors(status):
             Issue(
                 phase="A",
                 severity=SEVERITY_WARNING,
-                code="A.TEST.WARNING",
+                code="forcing.runtime_warning",
                 message="review this",
             )
         )

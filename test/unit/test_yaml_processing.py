@@ -776,7 +776,7 @@ sites:
             )
             self.assertIsInstance(result, PhaseReport)
             self.assertTrue(result.has_errors)
-            self.assertEqual(result.issues[0].code, "file_not_found")
+            self.assertEqual(result.issues[0].rule_id, "file_not_found")
 
             # Test with invalid YAML -> yaml_parse_error
             invalid_yaml = os.path.join(temp_dir, "invalid.yml")
@@ -788,7 +788,7 @@ sites:
             )
             self.assertIsInstance(result, PhaseReport)
             self.assertTrue(result.has_errors)
-            self.assertEqual(result.issues[0].code, "yaml_parse_error")
+            self.assertEqual(result.issues[0].rule_id, "yaml_parse_error")
 
 class TestEndToEndWorkflow(unittest.TestCase):
     """Comprehensive end-to-end workflow testing."""

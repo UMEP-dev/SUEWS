@@ -5,29 +5,43 @@
 Input Files
 ===========
 
-This section documents SUEWS input files and configuration tooling.
+SUEWS (Surface Urban Energy and Water Balance Scheme) reads two primary inputs:
+a YAML configuration file (``config_suews.yml``) describing the site, initial
+states, and model options, and a meteorological forcing dataset.
 
-SUEWS supports two configuration formats:
+.. note::
 
-1. **YAML format**: the current, recommended format using a single ``config_suews.yml`` file.
-2. **Table-based format**: legacy format (deprecated); ``suews run`` still accepts ``RunControl.nml`` with a deprecation warning. Convert legacy inputs to YAML with ``suews convert``.
+   The legacy table-based input format (``RunControl.nml``) is deprecated;
+   ``suews run`` still accepts it with a deprecation warning. Convert legacy
+   inputs to YAML with ``suews convert`` (see :doc:`transition_guide`).
 
 .. toctree::
-   :maxdepth: 2
-   :caption: YAML-based Input Format
+   :maxdepth: 1
+   :caption: Configuration
 
    yaml/index
    yaml/temporal-profiles
    yaml/layer-conventions
-   forcing-data
-   ../data-structures/df_forcing
-   timestamp-convention
    surface-data-preparation
    yaml/config-reference/index
 
 .. toctree::
-   :maxdepth: 2
-   :caption: Tools and Utilities
+   :maxdepth: 1
+   :caption: Forcing
+
+   forcing-data
+   ../data-structures/df_forcing
+   timestamp-convention
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Validation
+
+   yaml/validation
+   yaml/rulebook
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Migration
 
    transition_guide
-   yaml/validation

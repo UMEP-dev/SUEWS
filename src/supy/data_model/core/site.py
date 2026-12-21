@@ -1,3 +1,4 @@
+from .field_errors import RuleFinding, StructuredRuleError
 from .field_names import bridge_renames
 from .field_names import bridge_columns
 from collections.abc import Mapping
@@ -1760,9 +1761,14 @@ class SnowParams(DataModelBase):
                 and not isinstance(val, bool)
                 and not math.isfinite(float(val))
             ):
-                raise ValueError(
-                    f"snow.{field_name} must be a finite number, got {val!r}"
-                )
+                raise StructuredRuleError([
+                    RuleFinding(
+                        rule_id="pydantic_model",
+                        message=f"snow.{field_name} must be a finite number, got {val!r}",
+                        code="value.not_finite",
+                        path=None,
+                    )
+                ])
         return self
 
     @field_serializer(

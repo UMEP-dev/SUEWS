@@ -182,7 +182,7 @@ def test_render_text_report_emits_all_sections_without_stage_names() -> None:
                     Issue(
                         phase="A",
                         severity=SEVERITY_WARNING,
-                        code="A.MISSING_PARAM",
+                        code="field.missing",
                         message="Missing parameter: sites[0].properties.optional_field",
                         yaml_path="sites[0].properties.optional_field",
                     ),
@@ -194,7 +194,7 @@ def test_render_text_report_emits_all_sections_without_stage_names() -> None:
                     Issue(
                         phase="B",
                         severity=SEVERITY_WARNING,
-                        code="LAND_COVER.EVETR",
+                        code="land_cover.surface_inactive",
                         message="evetr fraction is 0",
                         yaml_path="land_cover.evetr",
                         site_gridid=1,
@@ -202,7 +202,7 @@ def test_render_text_report_emits_all_sections_without_stage_names() -> None:
                     Issue(
                         phase="B",
                         severity=SEVERITY_SUGGESTION,
-                        code="SCIENCE.PAVED_SFR",
+                        code="land_cover.fraction_drift",
                         message="Auto-correct paved.sfr",
                         yaml_path="paved.sfr",
                         site_gridid=1,
@@ -210,7 +210,7 @@ def test_render_text_report_emits_all_sections_without_stage_names() -> None:
                     Issue(
                         phase="B",
                         severity=SEVERITY_APPLIED_FIX,
-                        code="SCIENCE.GRASS_SFR",
+                        code="land_cover.fraction_sum",
                         message="grass.sfr adjusted to close the fractions",
                         yaml_path="grass.sfr",
                         site_gridid=1,
@@ -224,14 +224,14 @@ def test_render_text_report_emits_all_sections_without_stage_names() -> None:
                     Issue(
                         phase="C",
                         severity=SEVERITY_ERROR,
-                        code="C.PYDANTIC.EXTRA_FORBIDDEN",
+                        code="field.unknown",
                         message="Extra inputs are not permitted",
                         yaml_path="sites.1.properties.bogus",
                     ),
                     Issue(
                         phase="C",
                         severity=SEVERITY_INFO,
-                        code="C.DEFAULT_APPLIED.SCHEMA_VERSION",
+                        code="field.omitted",
                         message="schema_version found missing in user YAML",
                         yaml_path="schema_version",
                     ),
@@ -288,8 +288,8 @@ def test_phase_c_runs_single_pydantic_pass_and_emits_schema_version_default(
     assert calls == 1
     assert not phase_report.has_errors
     assert any(
-        issue.code == "default_applied"
-        and issue._internal_code == "C.DEFAULT_APPLIED.SCHEMA_VERSION"
+        issue.rule_id == "default_applied"
+        and issue.code == "field.omitted"
         and "schema_version" in issue.message
         and issue.severity == SEVERITY_INFO
         for issue in phase_report.issues
@@ -404,7 +404,7 @@ def _installed_suews_validate_cmd() -> list[str]:
 def test_phase_c_extra_forbidden_emits_drift_hint_in_single_pass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """extra_forbidden emits C.SCHEMA_DRIFT_HINT without running Pydantic twice."""
+    """extra_forbidden folds the schema-drift hint into field.unknown without running Pydantic twice."""
     config_path = _copy_sample_case(tmp_path)
     payload = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     payload["schema_version"] = "2026.1"
@@ -425,13 +425,14 @@ def test_phase_c_extra_forbidden_emits_drift_hint_in_single_pass(
     result = validate_phase_c(str(config_path))
     assert calls == 1
     assert result.has_errors
+    assert not any(i.code == "validator.schema_drift_hint" for i in result.issues)
     hint_issues = [
         i
         for i in result.issues
-        if i.code == "pydantic_model" and i._internal_code == "C.SCHEMA_DRIFT_HINT"
+        if i.rule_id == "pydantic_model" and i.code == "field.unknown"
     ]
     assert len(hint_issues) == 1
-    assert hint_issues[0].severity == SEVERITY_INFO
+    assert hint_issues[0].severity == SEVERITY_ERROR
     # The file was converted in memory already, so the hint names the key
     # instead of suggesting a conversion that would keep it (#2690).
     assert "labelled 2026.1 and was converted in memory" in hint_issues[0].message
@@ -502,7 +503,6 @@ def test_installed_cli_phase_c_drift_hint_outer_boundary(
         (tmp_path / "report_sample_config.json").read_text(encoding="utf-8")
     )
     assert "## ACTION NEEDED" in report_txt
-    assert "## INFO" in report_txt
     assert expected_snippet in report_txt
     if schema_mode == "unsigned":
         assert "suews-convert -i <old.yml> -o <new.yml> -f <release-tag>" in report_txt
@@ -511,15 +511,17 @@ def test_installed_cli_phase_c_drift_hint_outer_boundary(
 
     assert "phases" not in report_json
     assert report_json["overall_status"] == "FAILED"
+    assert not any(
+        i["code"] == "validator.schema_drift_hint" for i in report_json["findings"]
+    )
     drift_issues = [
         i
         for i in report_json["findings"]
-        if i["code"] == "pydantic_model"
-        and i["severity"] == SEVERITY_INFO
-        and i.get("yaml_path") == "schema_version"
+        if i["code"] == "field.unknown"
+        and i.get("yaml_path") == "sites[0].properties.unexpected_drifted_key"
     ]
     assert len(drift_issues) == 1
-    assert drift_issues[0]["severity"] == SEVERITY_INFO
+    assert drift_issues[0]["severity"] == SEVERITY_ERROR
     assert expected_snippet in drift_issues[0]["message"]
     if schema_mode == "unsigned":
         assert (
@@ -539,6 +541,7 @@ def test_applied_updates_renderer_preserves_old_and_new_values() -> None:
 
     adj = ScientificAdjustment(
         parameter="initial_states.paved.temperature",
+        code="initial_state.seasonal_value",
         old_value=10.0,
         new_value=14.5,
         reason="Initialised from CRU TS4.06 mean air temperature",
@@ -554,3 +557,41 @@ def test_applied_updates_renderer_preserves_old_and_new_values() -> None:
     assert "## APPLIED UPDATES" in rendered
     assert "10.0 -> 14.5" in rendered
     assert "Initialised from CRU TS4.06 mean air temperature" in rendered
+
+
+def test_review_advised_renders_absorbed_land_cover_fix_when_value_matches_sum() -> None:
+    """Keep `Suggested fix:` even when the corrected fraction equals the original sum."""
+    from supy.data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        merge_phase_findings,
+    )
+
+    # paved.sfr=0.999900, grass.sfr=0.000050 -> sum 0.999950 == corrected paved.sfr.
+    warning = Issue(
+        phase="B",
+        severity=SEVERITY_WARNING,
+        code="land_cover.fraction_drift",
+        message=(
+            "Surface fractions sum to 0.999950 (difference 5.00e-05 within "
+            "auto-normalisation tolerance 1.0e-04: paved=0.9999, grass=0.0001). "
+            "Re-run with --science-fixes apply to auto-normalise paved.sfr."
+        ),
+        yaml_path="sites[0].properties.land_cover.paved.sfr",
+        rule_id="land_cover",
+        suggested_value="Normalise paved.sfr (or adjust surface fractions) so they sum to 1.0",
+    )
+    suggestion = Issue(
+        phase="B",
+        severity=SEVERITY_SUGGESTION,
+        code="land_cover.fraction_drift",
+        message="Auto-corrected paved.sfr from 0.999900 to 0.999950",
+        yaml_path="sites[0].properties.land_cover.paved.sfr",
+        rule_id="land_cover_fraction_fix",
+        suggested_value="0.999950",
+    )
+    phase_b = PhaseReport(phase="B", issues=[warning, suggestion])
+    merge_phase_findings([phase_b])
+    rendered = render_text_report(
+        ValidationReport(phases=[phase_b]), mode="public", science_fixes="suggest"
+    )
+    assert "## REVIEW ADVISED" in rendered
+    assert "   Suggested fix: 0.999950" in rendered

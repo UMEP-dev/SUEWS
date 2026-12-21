@@ -109,8 +109,9 @@ def test_hourly_omitted_and_live_normalisation():
     errors, _ = check_hourly_profile("test site", AH, raw, active=True, em_code=2)
     with pytest.raises(ValueError, match="missing hours") as exc:
         cfg.validate_hourly_profile_hours()
+    assert errors == [("profile.incomplete", str(exc.value))]
     assert (
-        errors
+        [message for _, message in errors]
         == [str(exc.value)]
         == [r.message for r in _findings(HOURLY, _context(_props(AH, raw)))]
     )

@@ -161,6 +161,7 @@ class SurfaceInitialState(DataModelBase):
     _ehc_validation_active: bool = PrivateAttr(default=True)
     _ehc_requires_spartacus: bool = PrivateAttr(default=False)
     _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
+    _derived_alb_id: tuple[float, bool] | None = PrivateAttr(default=None)
 
     ref: Optional[Reference] = None
 
@@ -354,6 +355,8 @@ class SurfaceInitialState(DataModelBase):
         return handler(value)
 
     def __setattr__(self, name: str, value: Any) -> None:
+        if name == "alb_id" and getattr(self, "__pydantic_private__", None) is not None:
+            self.__pydantic_private__["_derived_alb_id"] = None
         if name == "temperature":
             if not self._is_ehc_validation_active():
                 ok, normalised = normalise_inactive_float_list_value(
@@ -1502,11 +1505,17 @@ class InitialStates(DataModelBase):
         for surfaces in (self.roofs, self.walls):
             if surfaces:
                 for surf in surfaces:
-                    surf.snowfrac = None
-                    surf.snowpack = None
-                    surf.icefrac = None
-                    surf.snowwater = None
-                    surf.snowdens = None
+                    for snow_field in (
+                        "snowfrac",
+                        "snowpack",
+                        "icefrac",
+                        "snowwater",
+                        "snowdens",
+                    ):
+                        was_set = snow_field in surf.__pydantic_fields_set__
+                        setattr(surf, snow_field, None)
+                        if not was_set:
+                            surf.__pydantic_fields_set__.discard(snow_field)
         return self
 
     dqndt: float = Field(

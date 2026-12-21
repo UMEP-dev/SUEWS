@@ -84,8 +84,8 @@ which it always equalled at output), shifting later `SUEWS` ordinals by one.
 Output contract `8.0.0-dev.1` (development; heading for `8.0.0`) replaces the
 DailyState mean departures `HDD1_h` and `HDD2_c` in place with daily heating
 and cooling degree days (`HDD_daily`, `CDD_daily`, `K d`, `time: sum`, `SUM`
-aggregation); inactive terms are missing and active zero remains zero. See the
-[migration guide](../../../../docs/source/outputs/index.rst#daily-heating-and-cooling-degree-days).
+aggregation); inactive terms are missing and active zero remains zero. See
+`former_names.py` for the guidance given when an old name is requested.
 
 A group is covered when that group is
 present; the contract does not promise that every optional group is emitted by

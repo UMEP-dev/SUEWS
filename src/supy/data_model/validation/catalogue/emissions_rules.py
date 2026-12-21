@@ -15,6 +15,7 @@ from ...core.type import (
     resolve_snow_use_code,
 )
 from ..pipeline.document import unwrap_entry
+from ..read_conditions import absent_field_code
 from ..required_fields import BIOGENIC_CO2_REQUIRED, LAI_POWER_REQUIRED
 from ..rules.emissions import (
     CO2_FIELDS,
@@ -23,6 +24,7 @@ from ..rules.emissions import (
     PROFILES,
     biogenic_family,
     check_hourly_profile,
+    emission_error_code,
     emission_errors,
     missing_co2_parameters,
     profile_finiteness,
@@ -63,8 +65,10 @@ def _result(site, path, message, code, *, warning=False):
 
 
 def _profile(raw, path):
-    if not isinstance(raw, Mapping):
+    if raw is None:
         return None
+    if not isinstance(raw, Mapping):
+        return raw
     # HourlyProfile supplies both days only when called with no arguments.
     if not raw:
         value = (
@@ -131,6 +135,7 @@ def _profiles(view, site, *, emissions_only=False, blocked=()):
 
 
 def _hourly_errors(view, site, path, days, active):
+    """Return ``(code, message)`` pairs for one hourly profile."""
     errors, _ = check_hourly_profile(
         site.model_name,
         path,
@@ -139,7 +144,10 @@ def _hourly_errors(view, site, path, days, active):
         em_code=resolve_emissions_code(view.physics.raw),
     )
     if not path.startswith("anthropogenic_emissions."):
-        errors.extend(profile_finiteness(days, f"{site.model_name}: {path}"))
+        errors.extend(
+            ("value.not_finite", message)
+            for message in profile_finiteness(days, f"{site.model_name}: {path}")
+        )
     return errors
 
 
@@ -168,16 +176,33 @@ def _when_hourly(view):
     switch_paths=(_SWITCH, "model.physics.snow_use", "model.physics.water_use"),
     when=_when_hourly,
     when_description="An hourly profile is active or a supplied inactive profile is malformed.",
+    codes=(
+        "field.needed_by_scheme",
+        "profile.bad_keys",
+        "profile.incomplete",
+        "value.not_finite",
+    ),
 )
 def validate_hourly_profile_complete(context):
-    """Check hourly coverage, slot values and day/night bounds for all four owners."""
+    """Check hourly coverage, slot values and day/night bounds for the four owners.
+
+    Omitted profile blocks and empty mappings (``{}``) default to complete
+    profiles. For anthropogenic emissions and irrigation, an active 24-hour
+    profile block set explicitly to null reports its read-condition absent-field
+    code (``field.needed_by_scheme``) rather than ``profile.incomplete``; a
+    non-mapping profile value, missing day mapping, or incomplete or malformed
+    profile stays ``profile.incomplete`` (or ``profile.bad_keys``). For
+    ``snow.snow_profile_24hr``, ``snow_block_present`` owns absent or
+    non-mapping profile diagnostics and this rule validates only supplied
+    mapping profiles.
+    """
     return [
-        _result(site, path, error, "EMISSIONS.HOURLY_PROFILE")
+        _result(site, path, error, code)
         for site in context.view.sites
         for path, days, active in _profiles(
             context.view, site, blocked=context.blocked_instances
         )
-        for error in _hourly_errors(context.view, site, path, days, active)
+        for code, error in _hourly_errors(context.view, site, path, days, active)
     ]
 
 
@@ -205,10 +230,14 @@ def _emission_errors(view, site):
     for key, message in emission_errors(
         site.model_name, heat, co2, active=_emissions_active(view)
     ).items():
-        yield f"anthropogenic_emissions.{key}", message
+        yield (
+            f"anthropogenic_emissions.{key}",
+            message,
+            emission_error_code(key, heat, co2),
+        )
     for path, days, _ in _profiles(view, site, emissions_only=True):
         for message in profile_finiteness(days, f"{site.model_name}: {path}"):
-            yield path, message
+            yield path, message, "value.not_finite"
 
 
 def _when_emissions(view):
@@ -225,13 +254,20 @@ def _when_emissions(view):
     switch_paths=(_SWITCH,),
     when=_when_emissions,
     when_description="Anthropogenic emissions are active or a supplied input is non-finite.",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_anthropogenic_emission_inputs(context):
     """Check population, fossil fuel fractions and emissions profile finiteness."""
     return [
-        _result(site, path, error, "EMISSIONS.INPUT")
+        _result(site, path, error, code)
         for site in context.view.sites
-        for path, error in _emission_errors(context.view, site)
+        for path, error, code in _emission_errors(context.view, site)
     ]
 
 
@@ -243,6 +279,10 @@ def validate_anthropogenic_emission_inputs(context):
     switch_paths=(_SWITCH,),
     when=_emissions_active,
     when_description="Anthropogenic emissions are active.",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_co2_parameters(context):
     """Warn about missing CO2 fuel factors and fossil fuel fractions."""
@@ -258,7 +298,7 @@ def validate_co2_parameters(context):
                     site,
                     f"anthropogenic_emissions.co2.{key}",
                     message,
-                    "EMISSIONS.CO2_MISSING",
+                    absent_field_code(f"anthropogenic_emissions.co2.{key}"),
                     warning=True,
                 )
             )
@@ -299,6 +339,10 @@ def _when_vegetated(view):
     switch_paths=(_SWITCH, "model.physics.laimethod"),
     when=_when_vegetated,
     when_description="Vegetation is present and biogenic CO2 or modelled LAI reads its parameters.",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_biogenic_co2_inputs(context):
     """Check photosynthesis, respiration and LAI powers above their area thresholds."""
@@ -338,7 +382,7 @@ def validate_biogenic_co2_inputs(context):
                         site,
                         f"{path}.{issue['param']}",
                         issue["error_text"],
-                        "EMISSIONS.BIOGENIC",
+                        issue["code"],
                     )
                 )
     return results

@@ -15,7 +15,7 @@ the compiler and the schema declarations against model source.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import cache, lru_cache
@@ -26,7 +26,7 @@ from typing import Annotated, Any, Union, get_args, get_origin
 
 from pydantic import BaseModel
 
-from ..core.physics_families import resolve_scalar_name
+from ..core.physics_families import PHYSICS_PUBLIC_KEY_ALIASES, resolve_scalar_name
 from ..core.read_when import (
     AUTHORED_WHEN_KEY,
     READ_WHEN_FIELDS_KEY,
@@ -35,12 +35,15 @@ from ..core.read_when import (
     REQUIRED_WHEN_KEY,
 )
 from ..core.type import RefValue
+from .problem_codes import FIELD_MISSING, FIELD_NEEDED_BY_SCHEME
 
 __all__ = [
     "ActivationGraph",
     "Atom",
     "DeclarationSite",
     "ReadConditionError",
+    "absent_field_code",
+    "absent_fields_code",
     "compile_activation_graph",
     "compile_class",
 ]
@@ -759,6 +762,84 @@ def compile_activation_graph(root: type[BaseModel] | None = None) -> ActivationG
         edges={s: frozenset(t) for s, t in edges.items()},
         sites=sites,
     )
+
+
+# --- absent or null fields ----------------------------------------------
+
+#: Where under a site a path written relative to that site can sit, nearest
+#: first (the same places ``public_yaml_path`` roots such a path at).
+_SITE_RELATIVE_ROOTS = ("properties.", "properties.land_cover.", "initial_states.", "")
+#: Keys below a field that name its value or reference, not another field.
+_ENTRY_KEYS = frozenset({"value", "ref"})
+
+
+@lru_cache(maxsize=4096)
+def _node_pattern(path: str) -> str | None:
+    """Return the graph position *path* names, or None when it names none.
+
+    *path* is public (``sites[0].properties.lat``), dotted (``sites.0.lat``),
+    slash-separated as the engine-contract issues write it
+    (``sites[0]/properties/lat``) or written relative to its site (``lat``,
+    ``paved.emis``). A trailing ``value`` or ``ref`` key that is not itself a
+    field, a trailing list index (an entry is read when its list is), and the
+    public spellings of the physics switches
+    (``model.physics.leaf_area_index``) name the field they belong to.
+    """
+    graph = compile_activation_graph()
+    segments = list(_parse_path(path.strip().replace("/", "."))[1].split("."))
+    if segments[:2] == ["model", "physics"] and len(segments) >= 3:
+        segments[2] = PHYSICS_PUBLIC_KEY_ALIASES.get(segments[2], segments[2])
+    while True:
+        pattern = ".".join(segments)
+        if pattern in graph.nodes:
+            return pattern
+        if segments[0] not in {"sites", "model"}:
+            for root in _SITE_RELATIVE_ROOTS:
+                candidate = f"sites.*.{root}{pattern}"
+                if candidate in graph.nodes:
+                    return candidate
+        if len(segments) > 1 and segments[-1] in _ENTRY_KEYS:
+            segments.pop()
+            continue
+        if len(segments) > 1 and segments[-1] == "*":
+            # An entry of a list (``sites[0]``) is read when its list is.
+            segments.pop()
+            continue
+        return None
+
+
+def absent_field_code(path: str, *, unresolved: str = FIELD_NEEDED_BY_SCHEME) -> str:
+    """Name the problem of a field at *path* that is absent or null (gh#2870).
+
+    The field's read condition decides, not the rule or route that found it:
+    ``field.missing`` for a field the model always reads (no ``read_when``
+    condition, such as a physics switch or ``lat``), ``field.needed_by_scheme``
+    for one it reads only under a selected option or other condition. Every
+    producer of either code calls this, so an absent or null field carries the
+    same code on every route.
+
+    *path* is public, dotted or relative to its site (see
+    :func:`_node_pattern`). A path that names no position in the schema (a
+    forcing column, a list of fields) is named *unresolved*:
+    ``field.needed_by_scheme`` unless the caller knows better, as the model
+    check does when the schema itself reports the field missing.
+    """
+    pattern = _node_pattern(path) if path else None
+    if pattern is None:
+        return unresolved
+    condition = compile_activation_graph().nodes[pattern].condition
+    return FIELD_MISSING if condition == ALWAYS else FIELD_NEEDED_BY_SCHEME
+
+
+def absent_fields_code(paths: Iterable[str]) -> str:
+    """Name the problem of one finding that lists several absent or null fields.
+
+    ``field.needed_by_scheme`` when any of *paths* is read only under a
+    selected option or condition, otherwise ``field.missing``
+    (:func:`absent_field_code`).
+    """
+    codes = {absent_field_code(path) for path in paths}
+    return FIELD_NEEDED_BY_SCHEME if FIELD_NEEDED_BY_SCHEME in codes else FIELD_MISSING
 
 
 # --- evaluation ----------------------------------------------------------

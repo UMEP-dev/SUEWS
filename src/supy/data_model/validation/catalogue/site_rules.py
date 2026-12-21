@@ -34,6 +34,7 @@ from ...core.type import (
 from ..applicability import thaw_for_source_view
 from ..core.yaml_helpers import DLSCheck, DSTSchedule, resolve_dst_schedule
 from ..pipeline.document import is_ref_only, is_ref_wrapper, unwrap_entry
+from ..read_conditions import absent_field_code, absent_fields_code
 from ..required_fields import (
     DYOHM_BUILDING_METHODS,
     IRRIGATION_MODELLED_REQUIRED_FIELDS,
@@ -58,9 +59,11 @@ from ..rules.site_kernels import (
     check_site_scheme_scalars,
     conductance_missing_message,
     find_missing_conductance_params,
+    scalar_value_code,
     site_missing_properties_message,
     site_required_field_names,
     site_scheme_scalar_activity,
+    site_scheme_scalar_code,
 )
 from ..rules.typed_view import SiteView, TypedConfigView, as_float, surface_fraction
 from .rules_core import RulesRegistry, ValidationContext, ValidationResult
@@ -282,6 +285,10 @@ _SCHEME_SWITCHES = (
     switch_paths=_SCHEME_SWITCHES,
     when_description="always; scheme blocks only where their scheme reads them",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_site_required_scheme_fields(
     context: ValidationContext,
@@ -326,7 +333,7 @@ def validate_site_required_scheme_fields(
                 _error(
                     site,
                     "properties",
-                    "SITE.PROPERTIES_MISSING",
+                    absent_field_code("properties"),
                     site_missing_properties_message(site.index, site.model_name),
                 )
             )
@@ -349,7 +356,7 @@ def validate_site_required_scheme_fields(
             (message,) = check_site_required_fields(
                 {name: state}, (name,), site.model_name
             )
-            results.append(_error(site, name, "SITE.REQUIRED_FIELD_MISSING", message))
+            results.append(_error(site, name, absent_field_code(name), message))
     return results
 
 
@@ -376,6 +383,7 @@ def _roughness_inputs_read(view: TypedConfigView) -> bool:
     ),
     when_description="z0m_in and zdm_in are read (fixed momentum roughness or RSL other than HF08)",
     level="config_runnable",
+    codes=("value.wrong_order",),
 )
 def validate_roughness_length_order(
     context: ValidationContext,
@@ -414,7 +422,7 @@ def validate_roughness_length_order(
         finding = check_roughness_length_order(z0m, zdm, site.model_name)
         if finding is not None:
             results.append(
-                _error(site, "z0m_in", "SITE.ROUGHNESS_LENGTH_ORDER", finding)
+                _error(site, "z0m_in", "value.wrong_order", finding)
             )
     return results
 
@@ -450,6 +458,13 @@ def validate_roughness_length_order(
     ),
     when_description="always; range checks only where the scheme reads the scalar",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_site_scheme_scalars_present(
     context: ValidationContext,
@@ -513,7 +528,9 @@ def validate_site_scheme_scalars_present(
                 {name: value}, active, site.model_name
             ):
                 results.append(
-                    _error(site, name, "SITE.SCHEME_SCALAR_INVALID", message)
+                    _error(
+                        site, name, site_scheme_scalar_code(name, value), message
+                    )
                 )
     return results
 
@@ -578,6 +595,14 @@ def _has_valid_coordinates(lat: float | None, lng: float | None) -> bool:
     when=_when_dls_comparable,
     when_description="start date set and a site gives both startdls and enddls",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "geography.dls_schedule_mismatch",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_dls_schedule_mismatch(
     context: ValidationContext,
@@ -643,7 +668,7 @@ def validate_dls_schedule_mismatch(
                     site,
                     "GEOGRAPHY",
                     f"anthropogenic_emissions.{name}",
-                    "GEOGRAPHY.DLS_SCHEDULE_MISMATCH",
+                    "geography.dls_schedule_mismatch",
                     message,
                     status="INFO",
                 )
@@ -701,6 +726,13 @@ def _null_fraction_surfaces(props: Mapping[str, Any]) -> list[str]:
     switch_paths=("model.physics.water_use",),
     when_description="always; each input only where water use reads it",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_irrigation_engine_inputs_present(
     context: ValidationContext,
@@ -783,7 +815,7 @@ def validate_irrigation_engine_inputs_present(
                     site_index=site.index,
                     site_gridid=site.model_gridiv,
                     message=issue.error_text(site.index, site.model_name),
-                    code="IRRIGATION.ENGINE_INPUT_MISSING",
+                    code=absent_field_code(issue.field),
                     verdict="needs_input",
                 )
             )
@@ -806,7 +838,7 @@ def validate_irrigation_engine_inputs_present(
                         site_index=site.index,
                         site_gridid=site.model_gridiv,
                         message=finding,
-                        code="IRRIGATION.FAUT_INVALID",
+                        code=scalar_value_code(faut, "irrigation.faut"),
                         verdict="needs_input",
                     )
                 )
@@ -821,6 +853,10 @@ def validate_irrigation_engine_inputs_present(
     reads=("sites.*.properties.conductance", *_SITE_IDENTITY_READS),
     when_description="always",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_conductance_parameters_present(
     context: ValidationContext,
@@ -855,21 +891,26 @@ def validate_conductance_parameters_present(
         conductance = _block(props, "conductance")
         if conductance is None:
             continue
-        missing = find_missing_conductance_params({
+        values = {
             name: (
                 unwrap_entry(conductance[name])
                 if name in conductance
                 else _default("conductance", name)
             )
             for name in CONDUCTANCE_CRITICAL_PARAMS
-        })
+        }
+        missing = find_missing_conductance_params(values)
         if missing:
             results.append(
                 _warning(
                     site,
                     "CONDUCTANCE",
                     "conductance",
-                    "CONDUCTANCE.MISSING_PARAMETERS",
+                    absent_fields_code(
+                        f"conductance.{name}"
+                        for name, value in values.items()
+                        if value is None
+                    ),
                     conductance_missing_message(missing),
                 )
             )

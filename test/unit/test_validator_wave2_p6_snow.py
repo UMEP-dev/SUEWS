@@ -85,7 +85,8 @@ def test_inactive_placeholders(document, physics):
     site["initial_states"] = {"snowalb": "TBD"}
     results, records = _run(document)
     for key in RULES:
-        assert records[key].status == "skipped"
+        assert records[key].status == "not_applicable"
+        assert records[key].reason == "inapplicable_physics"
         assert not records[key].blocked_by
         assert not results[key]
 
@@ -192,11 +193,14 @@ def test_live_model_and_kernel_parity():
         }
     )
     results, _ = _run(data)
-    assert checks.check_snow_states(site.name, -0.1, {}) == [results[STATES][0].message]
+    assert checks.check_snow_states(site.name, -0.1, {}) == [
+        (results[STATES][0].code, results[STATES][0].message)
+    ]
     with pytest.raises(ValueError) as exc:
         cfg.validate_snow_parameters()
-    assert [(f.rule_id, f.message) for f in exc.value.findings] == [
-        (key, results[key][0].message) for key in (BLOCK, ORDER, STATES)
+    assert [(f.rule_id, f.code, f.message) for f in exc.value.findings] == [
+        (key, results[key][0].code, results[key][0].message)
+        for key in (BLOCK, ORDER, STATES)
     ]
     assert results[INPUTS][0].message in [
         issue["error_text"] for issue in cfg._iter_active_snow_irrigation_issues()
@@ -252,11 +256,24 @@ def test_snow_profile_owner(document, mode, profile):
         if "snow_profile_24hr" in i.message
         and i.rule_id in {BLOCK, "hourly_profile_complete"}
     ]
-    assert owners == [BLOCK]
-    assert any(
-        i.rule_id == BLOCK
-        for i in (report.warnings if mode == "dev" else report.errors)
-    )
+    if mode == "dev" and profile is None:
+        # In dev mode, snow_block_present is WARNING (experimental_feature), so
+        # Phase C's ERROR on snow.snow_profile_24hr takes ownership and records
+        # snow_block_present (never hourly_profile_complete) in also_reported_by.
+        assert any(
+            i.yaml_path == "sites[0].properties.snow.snow_profile_24hr"
+            and i.phase == "C"
+            and i.rule_id == "pydantic_model"
+            and BLOCK in i.also_reported_by
+            and "hourly_profile_complete" not in i.also_reported_by
+            for i in report.errors
+        ), report.issues
+    else:
+        assert owners == [BLOCK]
+        assert any(
+            i.rule_id == BLOCK
+            for i in (report.warnings if mode == "dev" else report.errors)
+        )
 
 
 def test_snow_boolean_contract():
@@ -294,3 +311,29 @@ def test_snowpack_limit_null_owned_by_snow_rule(document, mode):
         if i.rule_id == INPUTS and "snowpack_limit" in i.message
     ]
     assert len(snow_issues) == 1
+
+
+def test_snow_profile_missing_not_absorbed_by_scalar_errors(document):
+    """Missing snow_profile_24hr keeps its own path alongside multiple null snow scalars (gh#2876)."""
+    snow = document["sites"][0]["properties"]["snow"]
+    snow["snow_profile_24hr"] = None
+    snow["tau_cold_snow"] = {"value": None}
+    snow["tau_melting_snow"] = {"value": None}
+
+    report = validate_config(document, mode="public", forcing="off")
+    profile_hits = [
+        i
+        for i in report.errors
+        if i.rule_id == BLOCK
+        and i.yaml_path == "sites[0].properties.snow.snow_profile_24hr"
+    ]
+    scalar_hits = [
+        i
+        for i in report.errors
+        if i.rule_id == "snow_parameter_order"
+        and i.code == "field.needed_by_scheme"
+        and i.yaml_path == "sites[0].properties.snow"
+    ]
+    assert len(profile_hits) == 1, report.errors
+    assert len(scalar_hits) == 2, report.errors
+    assert all(BLOCK not in i.also_reported_by for i in scalar_hits), scalar_hits

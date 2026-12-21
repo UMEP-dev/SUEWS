@@ -8,10 +8,16 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class RuleFinding:
-    """One discrete validator finding carried by :class:`StructuredRuleError`."""
+    """One discrete validator finding carried by :class:`StructuredRuleError`.
+
+    ``rule_id`` names the rule that found the problem; ``code`` names the
+    problem itself (a lowercase ``domain.problem`` code, gh#2870), matching the
+    catalogue route's problem vocabulary where shared.
+    """
 
     rule_id: str
     message: str
+    code: str
     path: str | None = None
     site_index: int | None = None
 
@@ -56,19 +62,63 @@ class InvalidFieldValue(ValueError):
     path : str
         Dotted YAML path of the invalid field, for example
         ``model.physics.net_radiation``.
+    code : str
+        The problem with the value (gh#2870): ``scheme.unknown_name`` for a
+        physics option that names no scheme, otherwise a shared ``field.*`` or
+        ``value.*`` code.
     """
 
     rule_id: str = "invalid_field_value"
+
+    def __init__(self, path: str, message: str, *, code: str) -> None:
+        super().__init__(message)
+        self.path = path
+        self.code = code
+
+
+class NullValueError(ValueError):
+    """A null on a field that does not accept one.
+
+    ``path`` names the field as the check wrote it, so a route that reports
+    the error can name the problem by the field's read condition (gh#2870).
+    """
 
     def __init__(self, path: str, message: str) -> None:
         super().__init__(message)
         self.path = path
 
 
-class ProfileKeyError(ValueError):
-    """Invalid or colliding step key in a temporal profile mapping."""
+class WrongTypeError(ValueError):
+    """A field's own check refused a value of a type the field does not take.
 
-    rule_id: str = "ten_minute_profile_keys"
+    Raised in place of a plain ``ValueError`` (for example a boolean written
+    into a numeric field), so the model check names the problem
+    ``value.wrong_type`` (gh#2870) while callers that catch ``ValueError``
+    and the message they see are unchanged.
+    """
+
+    code: str = "value.wrong_type"
+
+
+class ProfileKeyError(ValueError):
+    """Invalid or colliding step key in a temporal profile mapping.
+
+    ``code`` names the problem (gh#2870); ``rule_id`` names the rule that
+    owns the keys of a 10-minute profile.
+    """
+
+    rule_id: str | None = "ten_minute_profile_keys"
+    code: str = "profile.bad_keys"
+
+
+class HourlyProfileKeyError(ProfileKeyError):
+    """Invalid or colliding hour key in a 24-hour profile mapping.
+
+    It names the same problem as :class:`ProfileKeyError` but no rule: the
+    route that finds it reports it under its own rule.
+    """
+
+    rule_id: str | None = None
 
 
 class ProfileSlotValueError(ValueError):

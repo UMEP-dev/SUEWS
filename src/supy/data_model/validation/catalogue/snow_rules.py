@@ -2,6 +2,7 @@
 
 from ...core.type import resolve_snow_use_code, site_non_water_active
 from ..pipeline.document import unwrap_entry
+from ..read_conditions import absent_field_code
 from ..required_fields import (
     LAND_COVER_SURFACES,
     NON_WATER_SURFACES,
@@ -28,7 +29,8 @@ def _number(block, field, default):
     return model_number(unwrap_entry(block.get(field, default)), allow_bool=True)
 
 
-def _findings(site, parameter, code, errors):
+def _findings(site, parameter, errors):
+    """Wrap each ``(code, message)`` diagnostic as an error on *site*."""
     return [
         ValidationResult(
             status="ERROR",
@@ -36,10 +38,10 @@ def _findings(site, parameter, code, errors):
             parameter=parameter,
             site_index=site.index,
             site_gridid=site.model_gridiv,
-            message=error,
+            message=message,
             code=code,
         )
-        for error in errors
+        for code, message in errors
     ]
 
 
@@ -51,6 +53,10 @@ def _findings(site, parameter, code, errors):
     switch_paths=(_SWITCH,),
     when=_active,
     when_description="snow_use is enabled",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_snow_block(context):
     """Require snow parameters and a profile where non-water surfaces are active."""
@@ -71,7 +77,9 @@ def validate_snow_block(context):
             ),
             non_water=site_non_water_active(cover),
         )
-        results.extend(_findings(site, "snow", "SNOW.BLOCK", errors))
+        target_path = "snow.snow_profile_24hr" if snow is not None else "snow"
+        code = absent_field_code(target_path)
+        results.extend(_findings(site, target_path, [(code, e) for e in errors]))
     return results
 
 
@@ -83,6 +91,14 @@ def validate_snow_block(context):
     switch_paths=(_SWITCH,),
     when=_active,
     when_description="snow_use is enabled",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_order",
+        "value.wrong_type",
+    ),
 )
 def validate_snow_parameters(context):
     """Check snow water retention, albedo, emissivity and reset thresholds."""
@@ -98,7 +114,7 @@ def validate_snow_parameters(context):
             for field in SnowParams._SNOW_NON_OPTIONAL_SCALAR_FIELDS
         }
         errors = checks.check_snow_parameters(site.model_name, values)
-        results.extend(_findings(site, "snow", "SNOW.PARAMETERS", errors))
+        results.extend(_findings(site, "snow", errors))
     return results
 
 
@@ -110,6 +126,13 @@ def validate_snow_parameters(context):
     switch_paths=(_SWITCH,),
     when=_active,
     when_description="snow_use is enabled",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_snow_states(context):
     """Check initial snow albedo, fractions, stores and density."""
@@ -131,7 +154,7 @@ def validate_snow_states(context):
                     }
                 )
         errors = checks.check_snow_states(site.model_name, albedo, surfaces)
-        results.extend(_findings(site, "initial_states", "SNOW.STATES", errors))
+        results.extend(_findings(site, "initial_states", errors))
     return results
 
 
@@ -143,6 +166,10 @@ def validate_snow_states(context):
     switch_paths=(_SWITCH, _STORAGE),
     when=_active,
     when_description="snow_use is enabled",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_snow_inputs(context):
     """Require active snow scalars, surface limits and winter wet OHM inputs."""
@@ -185,5 +212,7 @@ def validate_snow_inputs(context):
             message = checks.missing_input_message(
                 site.index, site.model_name, field, reason
             )
-            results.extend(_findings(site, field, "SNOW.INPUT", [message]))
+            results.extend(
+                _findings(site, field, [(absent_field_code(field), message)])
+            )
     return results

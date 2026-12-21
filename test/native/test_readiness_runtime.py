@@ -129,7 +129,7 @@ def test_simulation_check_readiness_two_level_and_period_guards(
     assert not rep_bad_period.is_valid
     assert rep_bad_period.verdict == "cannot_run"
     assert any(
-        i.code == "run_period"
+        i.rule_id == "run_period"
         for i in rep_bad_period.errors
     )
 
@@ -170,7 +170,7 @@ def test_simulation_checkpoint_readiness(tmp_path: Path) -> None:
     assert not rep_gap.is_valid
     assert rep_gap.verdict == "cannot_run"
     assert any(
-        i.code == "restart_readiness"
+        i.rule_id == "restart_readiness"
         for i in rep_gap.errors
     )
 
@@ -193,7 +193,7 @@ def test_validator_file_based_checkpoint_continuity(tmp_path: Path) -> None:
     assert not rep_overlap.is_valid
     assert rep_overlap.verdict == "cannot_run"
     assert any(
-        i.code == "restart_readiness"
+        i.rule_id == "restart_readiness"
         and "overlaps" in i.message
         for i in rep_overlap.errors
     )
@@ -224,7 +224,7 @@ def test_validator_file_based_checkpoint_continuity(tmp_path: Path) -> None:
     assert not rep_gap.is_valid
     assert rep_gap.verdict == "cannot_run"
     assert any(
-        i.code == "restart_readiness"
+        i.rule_id == "restart_readiness"
         and "gap" in i.message
         for i in rep_gap.errors
     )
@@ -235,7 +235,7 @@ def test_validator_file_based_checkpoint_continuity(tmp_path: Path) -> None:
     assert not rep_no_ts.is_valid
     assert rep_no_ts.verdict == "cannot_run"
     assert any(
-        i.code == "restart_readiness"
+        i.rule_id == "restart_readiness"
         and "last_timestamp" in i.message
         for i in rep_no_ts.errors
     )
@@ -268,7 +268,7 @@ def test_validator_file_based_checkpoint_schema_and_grid_mismatch(
         assert not rep_legacy.is_valid
         assert rep_legacy.verdict == "cannot_run"
         assert any(
-            i.code == "restart_readiness"
+            i.rule_id == "restart_readiness"
             for i in rep_legacy.errors
         )
 
@@ -280,7 +280,7 @@ def test_validator_file_based_checkpoint_schema_and_grid_mismatch(
     assert not rep_mismatch.is_valid
     assert rep_mismatch.verdict == "cannot_run"
     assert any(
-        i.code == "restart_readiness"
+        i.rule_id == "restart_readiness"
         for i in rep_mismatch.errors
     )
 
@@ -308,7 +308,7 @@ def test_checkpoint_timestep_mismatch_rejected_across_readiness_and_run(
         assert not rep.is_valid
         assert rep.verdict == "cannot_run"
         assert any(
-            i.code == "restart_readiness"
+            i.rule_id == "restart_readiness"
             and "timestep" in i.message.lower()
             for i in rep.errors
         )
@@ -319,7 +319,7 @@ def test_checkpoint_timestep_mismatch_rejected_across_readiness_and_run(
     assert not rep_sim_noforcing.is_valid
     assert rep_sim_noforcing.verdict == "cannot_run"
     assert any(
-        i.code == "restart_readiness"
+        i.rule_id == "restart_readiness"
         and "timestep" in i.message.lower()
         for i in rep_sim_noforcing.errors
     )
@@ -329,7 +329,7 @@ def test_checkpoint_timestep_mismatch_rejected_across_readiness_and_run(
     assert not rep_sim.is_valid
     assert rep_sim.verdict == "cannot_run"
     assert any(
-        i.code == "restart_readiness"
+        i.rule_id == "restart_readiness"
         and "timestep" in i.message.lower()
         for i in rep_sim.errors
     )
@@ -379,7 +379,7 @@ def test_checkpoint_ehc_dimension_mismatch_rejected_across_readiness_and_run(
         assert not rep.is_valid
         assert rep.verdict == "cannot_run"
         assert any(
-            i.code == "restart_readiness"
+            i.rule_id == "restart_readiness"
             and "nlayer" in i.message
             for i in rep.errors
         )
@@ -392,7 +392,7 @@ def test_checkpoint_ehc_dimension_mismatch_rejected_across_readiness_and_run(
     assert not rep_sim.is_valid
     assert rep_sim.verdict == "cannot_run"
     assert any(
-        i.code == "restart_readiness"
+        i.rule_id == "restart_readiness"
         and "nlayer" in i.message
         for i in rep_sim.errors
     )
@@ -490,7 +490,7 @@ def test_validate_config_forcing_rejects_conflicting_multifile_with_unset_bounds
     assert not rep_conflict.is_valid
     assert rep_conflict.verdict == "cannot_run"
     assert any(
-        i.code == "run_period"
+        i.rule_id == "run_period"
         for i in rep_conflict.errors
     )
 
@@ -554,7 +554,7 @@ def test_single_file_and_singleton_list_resampled_forcing_validated(
         assert not rep.is_valid
         assert rep.verdict == "cannot_run"
         assert any(
-            i.code == "run_period"
+            i.rule_id == "run_period"
             for i in rep.errors
         )
 
@@ -633,9 +633,16 @@ def test_cold_start_duplicate_gridiv_rejected_across_readiness_and_run(
     rep_file = supy.validate_config(cfg_path, forcing="on")
     assert not rep_file.is_valid
     assert rep_file.verdict == "cannot_run"
-    assert any(
-        i.code == "restart_readiness"
-        and "Duplicate gridiv" in i.message
+    assert (
+        len([
+            i
+            for i in rep_file.errors
+            if i.rule_id == "site_gridiv_unique" and "Duplicate gridiv" in i.message
+        ])
+        == 1
+    ), rep_file.errors
+    assert not any(
+        i.rule_id == "restart_readiness" and "Duplicate gridiv" in i.message
         for i in rep_file.errors
     )
 
@@ -643,9 +650,16 @@ def test_cold_start_duplicate_gridiv_rejected_across_readiness_and_run(
     rep_oop = sim.check_readiness()
     assert not rep_oop.is_valid
     assert rep_oop.verdict == "cannot_run"
-    assert any(
-        i.code == "restart_readiness"
-        and "Duplicate gridiv" in i.message
+    assert (
+        len([
+            i
+            for i in rep_oop.errors
+            if i.rule_id == "site_gridiv_unique" and "Duplicate gridiv" in i.message
+        ])
+        == 1
+    ), rep_oop.errors
+    assert not any(
+        i.rule_id == "restart_readiness" and "Duplicate gridiv" in i.message
         for i in rep_oop.errors
     )
     with pytest.raises(ValueError, match="Duplicate gridiv"):
@@ -664,6 +678,54 @@ def test_cold_start_duplicate_gridiv_rejected_across_readiness_and_run(
     rep_ok_oop = sim_ok.check_readiness()
     assert rep_ok_oop.is_valid, rep_ok_oop.errors
     assert rep_ok_oop.verdict == "run_ready"
+
+
+def test_checkpoint_duplicate_gridiv_oop_check_readiness_skips_restart_preflight(
+    tmp_path: Path,
+) -> None:
+    """OOP ``from_checkpoint().check_readiness()`` marks ``restart_readiness`` skipped on duplicate gridiv."""
+    sim, ckpt, part2_contiguous, part2_gapped = _build_short_checkpoint(tmp_path)
+    dup_cfg = sim.config.model_copy(deep=True)
+    site2 = dup_cfg.sites[0].model_copy(deep=True)
+    site2.name = "SiteCopy"
+    dup_cfg.sites.append(site2)
+
+    sim_dup_ok = SUEWSSimulation.from_checkpoint(dup_cfg, ckpt)
+    sim_dup_ok.update_forcing(part2_contiguous)
+    rep_ok = sim_dup_ok.check_readiness(
+        start_date=part2_contiguous.index[0], end_date=part2_contiguous.index[-1]
+    )
+    assert not rep_ok.is_valid
+    assert rep_ok.verdict == "cannot_run"
+    gridiv_hits = [i for i in rep_ok.errors if i.rule_id == "site_gridiv_unique"]
+    assert len(gridiv_hits) == 1, rep_ok.errors
+    assert not any(i.rule_id == "restart_readiness" for i in rep_ok.errors), rep_ok.errors
+    restart_recs = [
+        r for r in rep_ok.rule_evaluations if r["rule_id"] == "restart_readiness"
+    ]
+    assert len(restart_recs) == 1, restart_recs
+    assert restart_recs[0]["status"] == "blocked", restart_recs
+    assert restart_recs[0]["reason"] == "upstream_failed", restart_recs
+
+    # Independent continuity failure still surfaces alongside duplicate gridiv.
+    sim_dup_gap = SUEWSSimulation.from_checkpoint(dup_cfg, ckpt)
+    sim_dup_gap.update_forcing(part2_gapped)
+    rep_gap = sim_dup_gap.check_readiness(
+        start_date=part2_gapped.index[0], end_date=part2_gapped.index[-1]
+    )
+    assert not rep_gap.is_valid
+    assert rep_gap.verdict == "cannot_run"
+    assert len([i for i in rep_gap.errors if i.rule_id == "site_gridiv_unique"]) == 1
+    gap_restart = [i for i in rep_gap.errors if i.rule_id == "restart_readiness"]
+    assert len(gap_restart) == 1, rep_gap.errors
+    assert "leaving a gap" in gap_restart[0].message
+    assert "Expected the first forcing timestamp" in gap_restart[0].message
+    assert "duplicate gridiv" not in gap_restart[0].message.lower()
+    gap_recs = [
+        r for r in rep_gap.rule_evaluations if r["rule_id"] == "restart_readiness"
+    ]
+    assert len(gap_recs) == 1, gap_recs
+    assert gap_recs[0]["status"] == "completed", gap_recs
 
 
 def test_streaming_output_preflight_parity_across_file_oop_and_run(
@@ -693,7 +755,7 @@ def test_streaming_output_preflight_parity_across_file_oop_and_run(
         assert not rep.is_valid
         assert rep.verdict == "cannot_run"
         assert any(
-            i.code == "restart_readiness"
+            i.rule_id == "restart_readiness"
             and "provisional" in i.message.lower()
             for i in rep.errors
         )
@@ -732,7 +794,7 @@ def test_oop_check_readiness_blocks_on_backend_output_layout_mismatch(
         assert not rep.is_valid
         assert rep.verdict == "cannot_run"
         assert any(
-            i.code == "backend_readiness"
+            i.rule_id == "backend_readiness"
             and "output column counts" in i.message.lower()
             for i in rep.errors
         )
@@ -762,7 +824,7 @@ def test_file_and_oop_readiness_reject_omitted_storage_drain_params_block(
     assert not rep_file.is_valid
     assert rep_file.verdict == "cannot_run"
     assert any(
-        i.code == "drainage_blocks_present"
+        i.rule_id == "drainage_blocks_present"
         and "storage_drain_params" in i.message
         for i in rep_file.errors
     )
@@ -772,7 +834,7 @@ def test_file_and_oop_readiness_reject_omitted_storage_drain_params_block(
     assert not rep_oop.is_valid
     assert rep_oop.verdict == "cannot_run"
     assert any(
-        i.code == "drainage_blocks_present"
+        i.rule_id == "drainage_blocks_present"
         and "storage_drain_params" in i.message
         for i in rep_oop.errors
     )

@@ -30,7 +30,8 @@ from ..core.yaml_helpers import (
     read_stebbs_master,
 )
 from ..pipeline.document import unwrap_entry
-from ..read_conditions import compile_activation_graph
+from ..problem_codes import CHECK_PASSED
+from ..read_conditions import absent_field_code, compile_activation_graph
 from ..required_fields import (
     BUILDING_PRESENT_SFR_TOL,
     DYOHM_BUILDING_LAYERS_REQUIRED,
@@ -58,6 +59,7 @@ from ..rules.hard_invariants import (
     check_stebbs_qf_coupling,
     format_site_label,
 )
+from ..rules.site_kernels import scalar_value_code
 from ..rules.typed_view import (
     Kind,
     TypedConfigView,
@@ -117,6 +119,7 @@ def validate_spartacus_dependencies(
         ValidationResult(
             status="PASS",
             category="MODEL_OPTIONS",
+            code=CHECK_PASSED,
             parameter="netradiationmethod-storageheatmethod-bldgs",
             message="SPARTACUS storage heat method compatibility validated",
         )
@@ -136,6 +139,12 @@ def validate_spartacus_dependencies(
     ),
     when_description="always",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "scheme.section_empty",
+        "value.wrong_type",
+    ),
 )
 def validate_physics_parameters(context) -> List[ValidationResult]:
     """Validate that the required physics options are present and set.
@@ -174,6 +183,7 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
             ValidationResult(
                 status="WARNING",
                 category="PHYSICS",
+                code="scheme.section_empty",
                 parameter="model.physics",
                 message="Physics section is empty - skipping physics parameter validation",
             )
@@ -193,6 +203,7 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="PHYSICS",
+                    code=absent_field_code(path),
                     parameter=path,
                     message=f"Physics parameter '{key}' is required but missing or null. This parameter controls critical model behaviour and must be specified for the simulation to run properly.",
                     suggested_value=f"Set '{key}' to an appropriate value. Consult the SUEWS documentation for parameter descriptions and typical values: https://docs.suews.io/latest/",
@@ -206,6 +217,7 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="PHYSICS",
+                    code="value.wrong_type" if kind == "malformed" else absent_field_code(path),
                     parameter=path,
                     message=f"Physics parameter '{key}' {problem}. This parameter controls critical model behaviour and must be set for proper simulation.",
                     suggested_value=f"Set '{key}' to an appropriate non-null value. Check documentation for parameter details: https://docs.suews.io/stable",
@@ -217,6 +229,7 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
             ValidationResult(
                 status="PASS",
                 category="PHYSICS",
+                code=CHECK_PASSED,
                 parameter="model.physics",
                 message="All required physics parameters present and non-empty",
             )
@@ -250,6 +263,7 @@ def validate_rslmethod_dependency(rslmethod, stabilitymethod):
         return ValidationResult(
             status="ERROR",
             category="MODEL_OPTIONS",
+            code="scheme.incompatible",
             parameter="rslmethod-stabilitymethod",
             path="model.physics.stability",
             message="If rslmethod == 2, stabilitymethod must be 3",
@@ -260,6 +274,7 @@ def validate_rslmethod_dependency(rslmethod, stabilitymethod):
         return ValidationResult(
             status="ERROR",
             category="MODEL_OPTIONS",
+            code=absent_field_code("model.physics.roughness_sublayer"),
             parameter="stabilitymethod-rslmethod",
             path="model.physics.roughness_sublayer",
             message="If stabilitymethod == 1, rslmethod parameter is required for atmospheric stability calculations",
@@ -269,6 +284,7 @@ def validate_rslmethod_dependency(rslmethod, stabilitymethod):
     return ValidationResult(
         status="PASS",
         category="MODEL_OPTIONS",
+        code=CHECK_PASSED,
         parameter="rslmethod-stabilitymethod",
         message="rslmethod-stabilitymethod constraints satisfied",
     )
@@ -327,6 +343,7 @@ def validate_storageheatmethod_dependencies(
             ValidationResult(
                 status="PASS",
                 category="MODEL_OPTIONS",
+                code=CHECK_PASSED,
                 parameter="storageheatmethod-ohmincqf",
                 message=(
                     f"StorageHeatMethod={storageheatmethod} does not use OHM; "
@@ -339,6 +356,7 @@ def validate_storageheatmethod_dependencies(
             ValidationResult(
                 status="ERROR",
                 category="MODEL_OPTIONS",
+                code="scheme.incompatible",
                 parameter="storageheatmethod-ohmincqf",
                 path="model.physics.ohm_inc_qf",
                 message=f"StorageHeatMethod is set to {storageheatmethod} and OhmIncQf is set to {ohmincqf}. You should switch to OhmIncQf=0.",
@@ -350,6 +368,7 @@ def validate_storageheatmethod_dependencies(
             ValidationResult(
                 status="ERROR",
                 category="MODEL_OPTIONS",
+                code="scheme.incompatible",
                 parameter="storageheatmethod-ohmincqf",
                 path="model.physics.ohm_inc_qf",
                 message=(
@@ -365,6 +384,7 @@ def validate_storageheatmethod_dependencies(
             ValidationResult(
                 status="ERROR",
                 category="MODEL_OPTIONS",
+                code="scheme.incompatible",
                 parameter="storageheatmethod-ohmincqf",
                 path="model.physics.ohm_inc_qf",
                 message=(
@@ -380,6 +400,7 @@ def validate_storageheatmethod_dependencies(
             ValidationResult(
                 status="PASS",
                 category="MODEL_OPTIONS",
+                code=CHECK_PASSED,
                 parameter="storageheatmethod-ohmincqf",
                 message="StorageHeatMethod-OhmIncQf compatibility validated",
             )
@@ -404,6 +425,7 @@ def validate_storageheatmethod_dependencies(
             ValidationResult(
                 status="PASS",
                 category="MODEL_OPTIONS",
+                code=CHECK_PASSED,
                 parameter="storageheatmethod-netradiationmethod",
                 message=message,
             )
@@ -417,6 +439,7 @@ def validate_storageheatmethod_dependencies(
                 ValidationResult(
                     status="ERROR",
                     category="MODEL_OPTIONS",
+                    code="scheme.incompatible",
                     parameter="storageheatmethod-netradiationmethod",
                     path="model.physics.net_radiation",
                     message=(
@@ -435,6 +458,7 @@ def validate_storageheatmethod_dependencies(
                 ValidationResult(
                     status="PASS",
                     category="MODEL_OPTIONS",
+                    code=CHECK_PASSED,
                     parameter="storageheatmethod-netradiationmethod",
                     message=(
                         "StorageHeatMethod STEBBS-SPARTACUS compatibility validated"
@@ -447,6 +471,7 @@ def validate_storageheatmethod_dependencies(
                 ValidationResult(
                     status="ERROR",
                     category="MODEL_OPTIONS",
+                    code="scheme.incompatible",
                     parameter="storageheatmethod-stebbsmethod",
                     path="model.physics.stebbs.enabled",
                     message=(
@@ -461,6 +486,7 @@ def validate_storageheatmethod_dependencies(
                 ValidationResult(
                     status="PASS",
                     category="MODEL_OPTIONS",
+                    code=CHECK_PASSED,
                     parameter="storageheatmethod-stebbsmethod",
                     message="StorageHeatMethod-STEBBS compatibility validated",
                 )
@@ -493,6 +519,7 @@ def validate_stebbs_qf_dependency(
         ValidationResult(
             status="PASS",
             category="MODEL_OPTIONS",
+            code=CHECK_PASSED,
             parameter="emissions-stebbs",
             message="STEBBS anthropogenic heat coupling validated",
         )
@@ -515,6 +542,7 @@ def validate_rcmethod_stebbs_dependency(rcmethod, stebbsmethod):
             ValidationResult(
                 status="ERROR",
                 category="MODEL_OPTIONS",
+                code="scheme.incompatible",
                 parameter="rcmethod-stebbsmethod",
                 path="model.physics.stebbs.capacitance",
                 message=(
@@ -528,6 +556,7 @@ def validate_rcmethod_stebbs_dependency(rcmethod, stebbsmethod):
         ValidationResult(
             status="PASS",
             category="MODEL_OPTIONS",
+            code=CHECK_PASSED,
             parameter="rcmethod-stebbsmethod",
             message="RC/capacitance-STEBBS compatibility validated",
         )
@@ -574,6 +603,7 @@ def validate_smdmethod_dependency(smdmethod, yaml_data):
                 ValidationResult(
                     status="ERROR",
                     category="MODEL_OPTIONS",
+                    code=absent_field_code("soil_observation"),
                     parameter="smdmethod-soil_observation",
                     path="model.physics.soil_moisture",
                     message=(
@@ -592,6 +622,7 @@ def validate_smdmethod_dependency(smdmethod, yaml_data):
                 ValidationResult(
                     status="PASS",
                     category="MODEL_OPTIONS",
+                    code=CHECK_PASSED,
                     parameter="smdmethod-soil_observation",
                     message="SMDMethod-soil_observation configuration validated",
                 )
@@ -635,6 +666,11 @@ def _locate_displaced_ohm_error(results, written_paths):
     ),
     when_description="always",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "scheme.incompatible",
+    ),
 )
 def validate_model_option_dependencies(context) -> List[ValidationResult]:
     """Validate the consistency of interdependent physics options.
@@ -782,6 +818,10 @@ def _when_rsl_variable(view: TypedConfigView) -> bool:
     when=_when_rsl_variable,
     when_description="roughness_sublayer set to the variable RSL method (2)",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+    ),
 )
 def validate_rsl_building_frontal_area(context) -> list[ValidationResult]:
     """Require the building frontal area index under the variable RSL method.
@@ -854,6 +894,13 @@ def _when_building_dyohm(view: TypedConfigView) -> bool:
     when=_when_building_dyohm,
     when_description="storage_heat set to building DyOHM (dyohm or dyohm_building)",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_dyohm_storage_inputs(context) -> list[ValidationResult]:
     """Require the building inputs of building DyOHM storage heat.
@@ -985,6 +1032,17 @@ def _when_scheme_fields(view):
     ),
     when_description="an OHM or EHC field is read or non-finite",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "field.unknown",
+        "scheme.unknown_name",
+        "value.invalid",
+        "value.not_allowed",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_physics_scheme_fields_present(context) -> list[ValidationResult]:
     """Refuse null or non-finite scheme-gated physics fields.
@@ -1054,6 +1112,7 @@ def check_rcmethod2_facet(
                 ValidationResult(
                     status="ERROR",
                     category="MODEL_OPTIONS",
+                    code=absent_field_code(f"building_archetype.{param}"),
                     parameter=f"building_archetype.{param}",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -1068,6 +1127,7 @@ def check_rcmethod2_facet(
             ValidationResult(
                 status="WARNING",
                 category="MODEL_OPTIONS",
+                code="stebbs.facet_parameters_used",
                 parameter=f"building_archetype.{facet.lower()}_external_parameters",
                 site_index=site_idx,
                 site_gridid=site_gridid,
@@ -1084,28 +1144,35 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
     key = f"fraction_heat_capacity_{facet}_external"
     from ...core.site import ArchetypeProperties  # ruff: ignore[import-outside-top-level]
 
-    facet_frac = read_field(
+    entry = read_field(
         building_archetype, key, default=ArchetypeProperties.model_fields[key].default
-    ).or_none()
+    )
+    facet_frac = entry.or_none()
 
-    result = ValidationResult(
+    if facet_frac is None:
+        # A value the reader refuses (NaN, text) is named as such, not as
+        # absent (gh#2870).
+        code = scalar_value_code(entry.raw, f"building_archetype.{key}")
+        message = f"{key} must be non-null when rcmethod == 1."
+        suggestion = f"Set {key} to a value between 0 and 1 (exclusive)."
+    elif not (0 < facet_frac < 1):
+        code = "value.out_of_range"
+        message = (
+            f"{key} value {facet_frac} is out of valid range (0, 1) when rcmethod == 1."
+        )
+        suggestion = f"Set {key} to a value strictly between 0 and 1."
+    else:
+        return None
+    return ValidationResult(
         status="ERROR",
         category="MODEL_OPTIONS",
         parameter=f"building_archetype.{key}",
         site_index=site_idx,
         site_gridid=site_gridid,
+        message=message,
+        suggested_value=suggestion,
+        code=code,
     )
-
-    if facet_frac is None:
-        result.message = f"{key} must be non-null when rcmethod == 1."
-        result.suggested_value = f"Set {key} to a value between 0 and 1 (exclusive)."
-        return result
-    elif not (0 < facet_frac < 1):
-        result.message = (
-            f"{key} value {facet_frac} is out of valid range (0, 1) when rcmethod == 1."
-        )
-        result.suggested_value = f"Set {key} to a value strictly between 0 and 1."
-        return result
 
 
 @RulesRegistry.add_rule(
@@ -1119,6 +1186,14 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
     switch_paths=("model.physics.stebbs.capacitance",),
     when_description="STEBBS enabled",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "stebbs.facet_parameters_used",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_model_option_rcmethod(context) -> List[ValidationResult]:
     """Validate building-material inputs for the STEBBS capacitance option.
@@ -1238,6 +1313,7 @@ def validate_model_option_same_albedo_facet(site_data, facet, *, site_view=None)
     ),
     when_description="STEBBS enabled",
     level="config_runnable",
+    codes=("building.same_value_unchecked",),
 )
 def validate_model_option_same_albedo(context) -> List[ValidationResult]:
     """Advise when facet albedos are not checked against the archetype.
@@ -1303,6 +1379,7 @@ def validate_model_option_same_albedo(context) -> List[ValidationResult]:
     ),
     when_description="STEBBS enabled",
     level="config_runnable",
+    codes=("building.same_value_unchecked",),
 )
 def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
     """Advise when facet emissivities are not checked against the archetype.
@@ -1462,6 +1539,16 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
     ),
     when_description="sites with buildings (bldgs.sfr > 0) or with the RSL branch active",
     level="config_runnable",
+    codes=(
+        "field.missing",
+        "field.needed_by_scheme",
+        "forcing.height_below_canopy",
+        "forcing.height_unchecked",
+        "forcing.height_unusual",
+        "value.not_finite",
+        "value.out_of_range",
+        "value.wrong_type",
+    ),
 )
 def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     """Validate the forcing height against building and effective RSL canopy height.
@@ -1524,6 +1611,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="FORCING",
+                    code=scalar_value_code(raw_z, "z"),
                     parameter="properties.z",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -1550,6 +1638,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                     ValidationResult(
                         status="ERROR",
                         category="FORCING",
+                        code="forcing.height_below_canopy",
                         parameter="properties.z",
                         site_index=site_idx,
                         site_gridid=site_gridid,
@@ -1583,6 +1672,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="WARNING",
                     category="FORCING",
+                    code="forcing.height_unchecked",
                     parameter="properties.land_cover.bldgs",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -1618,6 +1708,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="FORCING",
+                    code="forcing.height_below_canopy",
                     parameter="properties.z",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -1636,6 +1727,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="FORCING",
+                    code="forcing.height_below_canopy",
                     parameter="properties.z",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -1653,6 +1745,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="WARNING",
                     category="FORCING",
+                    code="forcing.height_unusual",
                     parameter="properties.z",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -1667,6 +1760,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="WARNING",
                     category="FORCING",
+                    code="forcing.height_unusual",
                     parameter="properties.z",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -1683,6 +1777,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="WARNING",
                     category="FORCING",
+                    code="forcing.height_unusual",
                     parameter="properties.z",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -1697,6 +1792,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="WARNING",
                     category="FORCING",
+                    code="forcing.height_unusual",
                     parameter="properties.z",
                     site_index=site_idx,
                     site_gridid=site_gridid,
@@ -1725,6 +1821,10 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     switch_paths=("model.physics.frontal_area_index",),
     when_description="sites with buildings or trees (sfr > 0)",
     level="config_runnable",
+    codes=(
+        "land_cover.frontal_area",
+        "value.out_of_range",
+    ),
 )
 def validate_roughness_element_morphology(context) -> list[ValidationResult]:
     """Check plan fraction, height and frontal area index of buildings and trees.

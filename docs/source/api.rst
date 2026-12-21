@@ -15,6 +15,7 @@ The Python interface provides the complete API for SUEWS with functionality for 
    api/utility-functions
    api/command-line
    api/io-data-structures
+   api/units
 
 **Object-Oriented Interface**
     The :class:`~supy.SUEWSSimulation` class provides the primary interface for running simulations (including the migration table for retired procedural functions). See :doc:`api/simulation`.
@@ -27,3 +28,6 @@ The Python interface provides the complete API for SUEWS with functionality for 
 
 **Data Structures**
     DataFrame structures and typed checkpoints (``SUEWSCheckpoint``) for model inputs, outputs, and continuation runs. See :doc:`api/io-data-structures`.
+
+**Units and unit syntax**
+    Strict CF / UDUNITS-2 ASCII unit vocabulary, parser rules, boundary-conversion summary, and the ``supy.units`` Python API. See :doc:`api/units`.

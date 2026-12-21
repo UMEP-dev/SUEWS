@@ -49,7 +49,8 @@ without the original session:
   configuration's ``start_time`` / ``end_time``), the period actually
   simulated with its number of timesteps, and the model timestep in seconds.
   Comparing ``requested`` with ``actual`` shows whether a request was clipped
-  to the available forcing; ``clipped`` and ``policy`` carry the verdict of
+  to the available forcing, which happens only when ``run()`` is given
+  ``clip_to_forcing=True``; ``clipped`` and ``policy`` carry the verdict of
   the period-coverage check when it ran, and are ``null`` otherwise.
 - ``timestamps``: the labelling convention (``interval_end``; timestamps mark
   the end of each interval, see :ref:`timestamp_convention`) and the forcing
@@ -61,8 +62,8 @@ without the original session:
 - ``output``: format, output frequency, the files written and the checkpoint
   file name.
 
-``suews diagnose`` checks for this file (``provenance_present``), and the MCP
-resource ``suews://runs/{run_id}/provenance`` returns its content. A
+``suews diagnose <run_dir>`` checks for this file (``provenance_present``), and
+the MCP resource ``suews://runs/{run_id}/provenance`` returns its content. A
 top-level ``format_version`` (currently ``1``) identifies the layout.
 
 

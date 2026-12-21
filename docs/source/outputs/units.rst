@@ -163,9 +163,10 @@ To read the sidecar of the text output saved at the top of this page:
    meta["columns"]["Rain"]["cell_methods"]   # "time: mean (interval: 1 hour)"
 
 Parquet output needs a run of its own, saved with ``format: parquet``: the text
-run above writes none. To read its metadata, open the single file or, for a
-streamed run (see :ref:`output_stream_chunk`), one of its parts. Data fields are
-named by output group and variable:
+run above writes none. The path below is one part of a run streamed with
+``stream_chunk`` set (see :ref:`output_stream_chunk`). Without ``stream_chunk``
+the run writes one file, ``Output/KCL_SUEWS_output.parquet``, which is read in
+the same way. Data fields are named by output group and variable:
 
 .. code-block:: python
 

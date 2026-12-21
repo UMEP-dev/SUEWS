@@ -58,7 +58,8 @@ The supported output values are:
 - ``daylight``: label saved output in local daylight time, adding one hour to
   local standard time inside the configured ``startdls`` / ``enddls`` window.
 
-``daylight`` requires both DLS boundaries. Relabelling is presentation-only: it
+``daylight`` requires both boundaries, which are set in the site's
+``properties.anthropogenic_emissions``. Relabelling is presentation-only: it
 does not change forcing interpretation, daily boundaries, model timesteps,
 fluxes, or state values. Explicit ``utc``, ``local_standard_time``, and
 ``daylight`` selections add ``_UTC``, ``_STANDARD``, or ``_DAYLIGHT`` to saved

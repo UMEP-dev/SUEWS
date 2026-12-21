@@ -7,7 +7,11 @@ import pandas as pd
 import pytest
 
 from supy.data_model.output import OUTPUT_REGISTRY
-from supy.data_model.output.former_names import FORMER_OUTPUT_NAMES, former_name_hint
+from supy.data_model.output.former_names import (
+    FORMER_OUTPUT_NAMES,
+    FormerOutputName,
+    former_name_hint,
+)
 from supy.data_model.output.version import OUTPUT_VERSIONS
 from supy.suews_output import SUEWSOutput
 
@@ -91,6 +95,33 @@ def test_hint_for_qhinit_names_qh():
     assert "request 'QH', which holds the same values" in hint
 
 
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("HDD1_h", "HDD_daily"),
+        ("HDD2_c", "CDD_daily"),
+    ],
+)
+def test_hint_for_replaced_degree_days_explains_semantic_change(old, new):
+    hint = former_name_hint(old, "DailyState")
+    assert hint is not None
+    assert f"replaced by '{new}' in output contract 8.0.0-dev.1" in hint
+    assert "K d" in hint
+    assert "LAST aggregation" in hint
+    assert "sums across days" in hint
+    assert "verified covered duration" in hint
+    assert "original emissions configuration" in hint
+    assert former_name_hint(old.lower(), "dailystate") == hint
+    assert former_name_hint(old, "SUEWS") is None
+
+
+def test_replaced_entry_requires_semantic_note():
+    with pytest.raises(ValueError, match="non-empty semantic-change note"):
+        FormerOutputName("DailyState", "old", "new", "8.0.0-dev.1", "replaced")
+    with pytest.raises(ValueError, match="non-empty semantic-change note"):
+        FormerOutputName("DailyState", "old", "new", "8.0.0-dev.1", "replaced", "   ")
+
+
 def test_hint_is_none_for_current_and_unknown_names():
     assert former_name_hint("Tmean") is None
     assert former_name_hint("QH") is None
@@ -136,6 +167,20 @@ def test_output_lookup_of_unknown_name_keeps_listing():
     output = _dailystate_output(["Tmean", "Rain_daily"])
     with pytest.raises(ValueError, match="Available variables"):
         output.get_variable("no_such_column")
+
+
+def test_output_lookup_of_replaced_degree_day_explains_semantic_change():
+    """New output has no HDD1_h/HDD2_c: every lookup route including to_units explains K d replacement."""
+    output = _dailystate_output(["HDD_daily", "CDD_daily"])
+    pattern = r"replaced by 'HDD_daily'.*K d.*verified covered duration"
+    with pytest.raises(ValueError, match=pattern):
+        output.get_variable("HDD1_h")
+    with pytest.raises(ValueError, match=pattern):
+        output.get_variable("HDD1_h", group="DailyState")
+    with pytest.raises(AttributeError, match=pattern):
+        _ = output.HDD1_h
+    with pytest.raises(ValueError, match=pattern):
+        output.to_units({("DailyState", "HDD1_h"): "K d"})
 
 
 def test_output_written_under_old_contract_still_reads():

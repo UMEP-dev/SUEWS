@@ -119,8 +119,8 @@ CONTAINS
       REAL(KIND(1D0)) :: &
          ! get_Prof_SpecTime_inst, &
          ! get_Prof_SpecTime_mean, & !external function to get profile value at specified timestamp
-         HDD_daily, & !daily HDD
-         CDD_daily, & !daily HDD
+         HDD_daily, & !latest saved mean heating departure [K]
+         CDD_daily, & !latest saved mean cooling departure [K]
          Tair_avg_daily, & !daily mean air temperature
          NumCapita(2), &
          DP_x_RhoPop, DP_x_RhoPop_traff, &

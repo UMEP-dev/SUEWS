@@ -141,7 +141,7 @@ def test_sub_daily_and_daily_dailystate_saves_one_row_per_day(output, tmp_path, 
     assert len(saved) == 61  # 1 January to 1 March: the days the run completes
     assert saved["DOY"].is_unique
     meta = json.loads(path.with_name(path.name + ".units.json").read_text(encoding="utf-8"))
-    assert meta["columns"]["HDD1_h"]["interval"] == "1 day"
+    assert meta["columns"]["HDD_daily"]["interval"] == "covered day"
 
 
 def test_parquet_save_coarser_than_a_day_refuses_dailystate(output, tmp_path):

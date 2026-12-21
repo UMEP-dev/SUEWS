@@ -54,7 +54,7 @@ def test_text_layout_prefix_sentinel_and_filenames(tmp_path: Path):
     ]
     assert rows[1].split("\t")[5].strip() == "-999.0000"
 
-    daily = pd.DataFrame({"HDD1_h": [2.0]}, index=index[:1])
+    daily = pd.DataFrame({"HDD_daily": [2.0]}, index=index[:1])
     path_daily = save_df_grid_group(daily, 7, "DailyState", tmp_path, "site")
     assert path_daily.name == "site7_2012_DailyState.txt"
 

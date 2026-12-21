@@ -14,6 +14,8 @@ from supy.cmd.contracts_cli import contracts_group
 from supy.cmd.suews_cli import cli
 from supy.data_model.contracts import (
     BUNDLE_FILENAMES,
+    get_published_contract_version,
+    get_released_contract_versions,
     sha256_digest,
 )
 from supy.data_model.forcing.version import CURRENT_FORCING_VERSION, FORCING_VERSIONS
@@ -302,8 +304,15 @@ def test_contracts_publish_and_validate_cli(tmp_path: Path) -> None:
     assert val_res.exit_code == 0, val_res.output
     val_env = json.loads(val_res.output)
     assert val_env["status"] == "success"
-    assert val_env["data"]["interfaces"]["forcing"] == list(FORCING_VERSIONS)
-    assert val_env["data"]["interfaces"]["output"] == list(OUTPUT_VERSIONS)
+    expected_forcing = [ver for ver in FORCING_VERSIONS if "-dev." not in ver]
+    expected_output = [ver for ver in OUTPUT_VERSIONS if "-dev." not in ver]
+    assert list(get_released_contract_versions("forcing")) == expected_forcing
+    assert list(get_released_contract_versions("output")) == expected_output
+    assert get_published_contract_version("output") == expected_output[-1]
+    assert val_env["data"]["interfaces"]["forcing"] == expected_forcing
+    assert val_env["data"]["interfaces"]["output"] == expected_output
+    for dev_ver in (ver for ver in OUTPUT_VERSIONS if "-dev." in ver):
+        assert not (site_contracts / "output" / dev_ver).exists()
     assert val_env["data"]["relative_links_checked"] > 0
 
 

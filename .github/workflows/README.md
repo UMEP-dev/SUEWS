@@ -130,18 +130,18 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   dispatch with the `tolerance_spread` input) installs the built wheel on the
   two CPython bookends per platform and records the zero-tolerance spread of
   the sample comparison; it records and never gates.
-- The nightly Python coverage jobs (`Python coverage (Linux cp312 shard K-of-4)`
+- The nightly Python coverage jobs (`Python coverage (Linux cp312 shard K-of-6)`
   and `Python coverage combine (Linux cp312)`, also on dispatch with the
   `python_coverage` input), chained inside the Linux `build-wheels-reusable.yml`
-  call behind that wheel only, install the Linux cp312 wheel on four parallel
+  call behind that wheel only, install the Linux cp312 wheel on six parallel
   runners, run the whole suite except `qgis` and the exhaustive validator
-  mutation sweep (which the nightly unit lane runs) across four SHA-256 node-id
+  mutation sweep (which the nightly unit lane runs) across six SHA-256 node-id
   shards (`scripts.suews.pytest_shard`) with four workers each under coverage,
   certify each shard session via `scripts.suews.pytest_ci_metrics` and
   `scripts.suews.pytest_coverage_guard` and stage its combined `.coverage`
   database under a non-dot filename beside a completion marker
   (`scripts/suews/coverage_shards.py stage`), and then validate and combine all
-  four shard databases in `python_coverage_combine` (`scripts/suews/coverage_shards.py combine`, failing
+  six shard databases in `python_coverage_combine` (`scripts/suews/coverage_shards.py combine`, failing
   closed if any shard is missing, incomplete, or corrupt) before uploading
   `coverage.json` and `coverage.xml` as the `python-coverage` artefact with a
   per-package summary; the coverage settings live in `pyproject.toml`, and

@@ -5,7 +5,7 @@
 membership (`shard_of`), rejects signal-based `pytest-timeout` failures via
 `scripts.suews.pytest_coverage_guard`, stages each shard's `.coverage` SQLite
 database under a non-dot filename beside a completion marker, and fails closed
-in `python_coverage_combine` (without importing `pytest`) unless all four shards
+in `python_coverage_combine` (without importing `pytest`) unless all six shards
 are complete, certified with distinct inventories, and readable by the pinned
 `coverage.py` implementation.
 """

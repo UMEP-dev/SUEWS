@@ -1008,11 +1008,11 @@ def test_checkout_abba_workflow_is_manual_sequential_and_non_production() -> Non
 def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
     """The sharded nightly coverage jobs never gate, preserve pins, and fail closed.
 
-    The four shard jobs and the downstream combine job must stay out of the
+    The six shard jobs and the downstream combine job must stay out of the
     nightly alert and the PR gate like the other recording jobs, carry
     continue-on-error and bounded timeouts, install the wheel lane's exact test
     requirements plus pinned pytest-cov and coverage, and only publish the
-    canonical `python-coverage` artefact after all four shards pass fail-closed
+    canonical `python-coverage` artefact after all six shards pass fail-closed
     validation.
     """
     root = Path(__file__).resolve().parents[2]
@@ -1029,11 +1029,11 @@ def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
     job = wheels["jobs"]["python_coverage"]
     trigger = caller["jobs"]["build_wheels"]["with"]["run_python_coverage"]
 
-    assert job["name"] == "Python coverage (Linux cp312 shard ${{ matrix.shard }}-of-4)"
+    assert job["name"] == "Python coverage (Linux cp312 shard ${{ matrix.shard }}-of-6)"
     assert job["needs"] == "build"
     assert job["if"] == "inputs.run_python_coverage"
     assert job["continue-on-error"] is True
-    assert job["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2, 3, 4]}}
+    assert job["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2, 3, 4, 5, 6]}}
     assert 0 < job["timeout-minutes"] <= 120
     run_step = next(s for s in job["steps"] if "--cov" in str(s.get("run", "")))
     # The step times out before the job does so timed-out shards never stage data.
@@ -1084,7 +1084,7 @@ def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
     assert run_step["id"] == "run_coverage"
     assert re.search(r"(?m)^\s*--cov\s*\\?$", run)
     assert run_step["env"]["SHARD_INDEX"] == "${{ matrix.shard }}"
-    assert run_step["env"]["SHARD_TOTAL"] == "4"
+    assert run_step["env"]["SHARD_TOTAL"] == "6"
 
     stage_step = next(
         s for s in job["steps"] if "coverage_shards.py stage" in str(s.get("run", ""))
@@ -1097,7 +1097,7 @@ def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
     assert stage_step["if"] == (
         "${{ !cancelled() && steps.run_coverage.outputs.shard_completed == 'true' }}"
     )
-    assert stage_step["env"]["SHARD_TOTAL"] == "4"
+    assert stage_step["env"]["SHARD_TOTAL"] == "6"
     assert stage_step["env"]["SHARD_INDEX"] == "${{ matrix.shard }}"
     assert stage_step["env"]["PYTEST_EXIT_CODE"] == (
         "${{ steps.run_coverage.outputs.pytest_exit_code }}"
@@ -1112,11 +1112,11 @@ def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
     )
     assert "steps.stage_coverage.outcome == 'success'" in shard_upload["if"]
     assert "!cancelled()" in shard_upload["if"]
-    assert shard_upload["with"]["name"] == "python-coverage-shard-${{ matrix.shard }}-of-4"
+    assert shard_upload["with"]["name"] == "python-coverage-shard-${{ matrix.shard }}-of-6"
 
 
 def test_python_coverage_combine_job_fails_closed_and_avoids_self_dependency() -> None:
-    """python_coverage_combine validates all 4 shards before publishing and has no DAG cycle."""
+    """python_coverage_combine validates all six shards before publishing and has no DAG cycle."""
     root = Path(__file__).resolve().parents[2]
     wheels = yaml.safe_load(
         (root / ".github/workflows/build-wheels-reusable.yml").read_text(encoding="utf-8")
@@ -1148,7 +1148,7 @@ def test_python_coverage_combine_job_fails_closed_and_avoids_self_dependency() -
         for s in combine["steps"]
         if str(s.get("uses", "")).startswith("actions/download-artifact@")
     )
-    assert download_step["with"]["pattern"] == "python-coverage-shard-*-of-4"
+    assert download_step["with"]["pattern"] == "python-coverage-shard-*-of-6"
     assert download_step["with"]["merge-multiple"] is False
 
     combine_step = next(
@@ -1156,7 +1156,7 @@ def test_python_coverage_combine_job_fails_closed_and_avoids_self_dependency() -
         for s in combine["steps"]
         if "coverage_shards.py combine" in str(s.get("run", ""))
     )
-    assert "--expected-shards 4" in combine_step["run"]
+    assert "--expected-shards 6" in combine_step["run"]
     assert "--json-out coverage/coverage.json" in combine_step["run"]
     assert "--xml-out coverage/coverage.xml" in combine_step["run"]
 
@@ -1182,7 +1182,7 @@ def test_python_coverage_combine_job_fails_closed_and_avoids_self_dependency() -
     )
     assert "Build and test (manylinux x86_64) / Python coverage *" not in declared_needs
     shard_name = (
-        "Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard 1-of-4)"
+        "Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard 1-of-6)"
     )
     combine_name = (
         "Build and test (manylinux x86_64) / Python coverage combine (Linux cp312)"
@@ -1210,14 +1210,14 @@ def test_python_coverage_combine_job_fails_closed_and_avoids_self_dependency() -
             ),
             *[
                 _job(
-                    f"Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard {k}-of-4)",
+                    f"Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard {k}-of-6)",
                     40,
                     41,
                     100 + k,
                 )
-                for k in range(1, 5)
+                for k in range(1, 7)
             ],
-            _job(combine_name, 104, 105, 120),
+            _job(combine_name, 106, 107, 120),
         ]
     }
     report = analyse_run(
@@ -1233,7 +1233,7 @@ def test_python_coverage_combine_job_fails_closed_and_avoids_self_dependency() -
     )
     assert report["workflow"]["elapsed_seconds"] == pytest.approx(120.0)
     assert report["observed_critical_path"]["job_names"][-2:] == [
-        "Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard 4-of-4)",
+        "Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard 6-of-6)",
         combine_name,
     ]
 

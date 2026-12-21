@@ -384,7 +384,7 @@ reader of that table.
 The nightly `python_coverage` job in `build-wheels-reusable.yml` runs the
 whole suite except `qgis` and the exhaustive validator mutation sweep
 (`test_exhaustive_all_leaf_mutation_matrix`, which the nightly unit lane runs)
-across four parallel Linux cp312 shards (`scripts.suews.pytest_shard`) with
+across six parallel Linux cp312 shards (`scripts.suews.pytest_shard`) with
 session certification via `scripts.suews.pytest_ci_metrics` and timeout,
 fixture-error, and worker-acknowledgement checks via
 `scripts.suews.pytest_coverage_guard`. Each shard calls
@@ -396,8 +396,8 @@ its combined `.coverage` SQLite database, rename it to a non-dot filename
 (`coverage-shard-K.db`) so `actions/upload-artifact` includes it, and write a
 completion marker JSON (`shard-K-marker.json`). The downstream
 `python_coverage_combine` job calls `coverage_shards.py combine`, which fails
-closed unless all four shards are present, certified with distinct inventories,
-and readable by `coverage.py`, restores `.coverage.1`..`.coverage.4` in an
+closed unless all six shards are present, certified with distinct inventories,
+and readable by `coverage.py`, restores `.coverage.1`..`.coverage.6` in an
 isolated temporary directory, runs `coverage combine`, and writes `coverage.json`
 and `coverage.xml` scoped to `src/supy/*` and `mcp/src/suews_mcp/*` (after
 rejecting any unmapped wheel sources under `site-packages`) with rollback if

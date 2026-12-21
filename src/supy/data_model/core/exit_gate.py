@@ -46,6 +46,7 @@ from ._yaml_io import (
     GraphError,
     _plain_mapping_key,
     check_renderable_int_values,
+    snapshot_model,
 )
 
 ADMISSION_VALIDATED = "validated"
@@ -350,9 +351,7 @@ def _snapshot(model: BaseModel) -> dict[str, Any]:
     try:
         include = visit(model, 0)
     except _NeedsIsolation:
-        from ..validation.rules.readonly_model import _safe_snapshot_copy  # ruff: ignore[import-outside-top-level]
-
-        return provenance_dump(_safe_snapshot_copy(model, admit=True))
+        return provenance_dump(snapshot_model(model))
     finally:
         visit = None
     # A later sibling can still fail admission. Only now may a factory run

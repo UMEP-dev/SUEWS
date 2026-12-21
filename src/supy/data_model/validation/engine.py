@@ -29,6 +29,7 @@ import yaml
 
 from ..core._yaml_io import (
     GraphError, check_renderable_int_values, detached_copy, is_graph_refusal, load_user_yaml,
+    snapshot_model,
 )
 from ..core import exit_gate
 from ..core import field_names as ledger
@@ -77,7 +78,8 @@ from .pipeline import (
     science_checks as phase_b,
     structure_checks as phase_a,
 )
-from .pipeline.document import thaw_copy, unwrap_entry
+from .pipeline.document import deep_freeze, thaw_copy, unwrap_entry
+from .pipeline.patch_normaliser import _strict_equal
 from .pipeline.orchestrator import (
     publish_validation_outputs,
     render_yaml_with_standard_header,
@@ -122,12 +124,6 @@ from .pipeline.report_schema import (
     rewrite_written_paths,
 )
 from .problem_codes import FIELD_MISSING, RULE_FAILED
-from .rules.readonly_model import (
-    ReadOnlyModelProxy,
-    _dump_with_vetted_serializers,
-    _safe_snapshot_copy,
-    _unwrap_model_for_validation,
-)
 
 if TYPE_CHECKING:
     from ..core.config import SUEWSConfig
@@ -534,9 +530,7 @@ def _restore_explicit_and_non_optional_nulls(
                     )
 
 
-def _validate_dict_backed_profile_keys(
-    config_copy: SUEWSConfig, *, from_readonly_proxy: bool = False
-) -> None:
+def _validate_dict_backed_profile_keys(config_copy: SUEWSConfig) -> None:
     """Validate hourly and 10-minute profile keys on a Python-mode dump before JSON coercion.
 
     Catches mixed integer/string key collisions (such as ``1`` alongside ``"1"``)
@@ -551,11 +545,7 @@ def _validate_dict_backed_profile_keys(
         normalise_ten_minute_profile_mapping,
     )
 
-    raw_py = (
-        _dump_with_vetted_serializers(config_copy, mode="python", round_trip=True)
-        if from_readonly_proxy
-        else config_copy.model_dump(mode="python", round_trip=True)
-    )
+    raw_py = config_copy.model_dump(mode="python", round_trip=True)
     sites = raw_py.get("sites") if isinstance(raw_py, Mapping) else None
     if not isinstance(sites, list):
         return
@@ -611,7 +601,6 @@ def _validate_suews_config_before_dump(
     config: SUEWSConfig,
     *,
     first_phase: str,
-    from_readonly_proxy: bool = False,
 ) -> tuple[SUEWSConfig, PhaseReport | None]:
     """Validate live model shapes, profile keys, and senescence states on a deep copy.
 
@@ -624,7 +613,6 @@ def _validate_suews_config_before_dump(
     ``SUEWSConfig`` instance or letting malformed nested values escape as raw
     exceptions.
     """
-    from ..core.config import SUEWSConfig as _SUEWSConfig  # noqa: PLC0415
     from ..core.site import Site  # noqa: PLC0415
     from ..core.type import RefValue  # noqa: PLC0415
 
@@ -657,39 +645,21 @@ def _validate_suews_config_before_dump(
     if isinstance(config_copy.sites, list) and all(
         isinstance(site, Site) for site in config_copy.sites
     ):
-        if from_readonly_proxy:
-            validators.extend([
-                (
-                    "PROFILE_KEY_ERROR",
-                    lambda: _SUEWSConfig.validate_hourly_profile_hours(config_copy),
-                ),
-                (
-                    "PROFILE_KEY_ERROR",
-                    lambda: _SUEWSConfig.validate_ten_minute_profile_keys(config_copy),
-                ),
-            ])
-        else:
-            validators.extend([
-                ("PROFILE_KEY_ERROR", config_copy.validate_hourly_profile_hours),
-                ("PROFILE_KEY_ERROR", config_copy.validate_ten_minute_profile_keys),
-            ])
+        validators.extend([
+            ("PROFILE_KEY_ERROR", config_copy.validate_hourly_profile_hours),
+            ("PROFILE_KEY_ERROR", config_copy.validate_ten_minute_profile_keys),
+        ])
     validators.append((
         "PROFILE_KEY_ERROR",
-        lambda: _validate_dict_backed_profile_keys(
-            config_copy, from_readonly_proxy=from_readonly_proxy
-        ),
+        lambda: _validate_dict_backed_profile_keys(config_copy),
     ))
     validators.append((
         "SENESCENCE_STATE_ERROR",
-        (lambda: _SUEWSConfig._validate_senescence_states(config_copy))
-        if from_readonly_proxy
-        else config_copy._validate_senescence_states,
+        config_copy._validate_senescence_states,
     ))
     validators.append((
         "NON_NULL_VALUE_ERROR",
-        (lambda: _SUEWSConfig.validate_non_null_ref_values(config_copy))
-        if from_readonly_proxy
-        else config_copy.validate_non_null_ref_values,
+        config_copy.validate_non_null_ref_values,
     ))
 
     issues: list[Issue] = []
@@ -772,7 +742,6 @@ def _dump_suews_config(
     config: SUEWSConfig,
     *,
     dumped_copy: SUEWSConfig | None = None,
-    from_readonly_proxy: bool = False,
     preserve_resolved_defaults: bool = False,
 ) -> dict[str, Any]:
     """Serialise an in-memory ``SUEWSConfig`` to a YAML-equivalent dict.
@@ -788,14 +757,8 @@ def _dump_suews_config(
     from ..core.type import RefValue  # noqa: PLC0415
 
     source_for_dump = config if dumped_copy is None else dumped_copy
-    raw_data = (
-        _dump_with_vetted_serializers(
-            source_for_dump, exclude_none=True, mode="json", round_trip=True
-        )
-        if from_readonly_proxy
-        else source_for_dump.model_dump(
-            exclude_none=True, mode="json", round_trip=True, warnings=False
-        )
+    raw_data = source_for_dump.model_dump(
+        exclude_none=True, mode="json", round_trip=True, warnings=False
     )
     _restore_explicit_and_non_optional_nulls(
         source_for_dump, raw_data, ref_value_cls=RefValue
@@ -840,11 +803,65 @@ def _capture_mapping(source):
     """Check and detach before the ledger visits each written occurrence."""
     from ...util.converter.yaml_upgrade import _ALIAS_EXPANSION_LIMIT  # ruff: ignore[import-outside-top-level]
 
-    return detached_copy(source, limit=_ALIAS_EXPANSION_LIMIT, copy_leaf=thaw_copy)
+    return detached_copy(source, limit=_ALIAS_EXPANSION_LIMIT, copy_leaf=_capture_leaf)
+
+
+def _capture_leaf(value):
+    """Copy one written value, refusing one that no rule could read safely.
+
+    A model becomes the mapping it stands for: rules read mappings, so a block
+    written as a model would look absent.
+    """
+    name = type(value).__name__
+    try:
+        deep_freeze(value)
+    except TypeError as exc:
+        raise GraphError(
+            f"Cannot check a configuration that holds a value of type {name!r}."
+        ) from exc
+    captured = thaw_copy(value)
+    if not isinstance(captured, BaseModel):
+        return captured
+    try:
+        _mark_nested_edits(captured)
+        return _dump_written(captured)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise GraphError(f"Cannot read the {name} model in this mapping: {exc}") from exc
+
+
+def _dump_written(value: Any) -> Any:
+    """Dump *value* with only the fields that were written."""
+    if isinstance(value, BaseModel):
+        return value.model_dump(exclude_unset=True, round_trip=True, warnings=False)
+    if isinstance(value, list):
+        return [_dump_written(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _dump_written(item) for key, item in value.items()}
+    return value
+
+
+def _mark_nested_edits(value: Any) -> None:
+    """Mark a defaulted block as written once something inside it was edited.
+
+    Pydantic marks only the innermost edited field, so a dump of the written
+    fields would drop the edit together with its unwritten parent.
+    """
+    if isinstance(value, (list, dict)):
+        for item in value.values() if isinstance(value, dict) else value:
+            _mark_nested_edits(item)
+    if not isinstance(value, BaseModel):
+        return
+    for name, info in type(value).model_fields.items():
+        item = getattr(value, name)
+        _mark_nested_edits(item)
+        if name not in value.model_fields_set and isinstance(item, (BaseModel, list, dict)):
+            default = info.get_default(call_default_factory=True)
+            if not _strict_equal(_dump_written(item), _dump_written(default)):
+                value.model_fields_set.add(name)
 
 
 def _load_source_in_memory(
-    source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
+    source: str | Path | Mapping[str, Any] | SUEWSConfig,
     *,
     first_phase: str,
     preserve_resolved_defaults: bool = False,
@@ -862,14 +879,9 @@ def _load_source_in_memory(
     """
     from ..core.config import SUEWSConfig, _check_live_label  # noqa: PLC0415
 
-    from_readonly_proxy = isinstance(source, ReadOnlyModelProxy)
-    if from_readonly_proxy or isinstance(source, SUEWSConfig):
+    if isinstance(source, SUEWSConfig):
         try:
-            source = (
-                _unwrap_model_for_validation(source)
-                if from_readonly_proxy
-                else _safe_snapshot_copy(source, admit=True)
-            )
+            source = snapshot_model(source)
         except GraphError as exc:
             return None, None, _graph_refusal(first_phase, exc)
         except TypeError as exc:
@@ -883,11 +895,7 @@ def _load_source_in_memory(
                             phase=first_phase,
                             severity=SEVERITY_ERROR,
                             code="config.invalid_state",
-                            message=(
-                                f"Could not serialise read-only config proxy safely: {exc}"
-                                if from_readonly_proxy
-                                else f"Could not snapshot configuration safely: {exc}"
-                            ),
+                            message=f"Could not snapshot configuration safely: {exc}",
                             category="CONFIG_CONSISTENCY",
                             rule_id="invalid_model_state",
                         )
@@ -895,8 +903,6 @@ def _load_source_in_memory(
                     yaml_in=None,
                 ),
             )
-
-    if isinstance(source, SUEWSConfig):
         if model_out is not None:
             model_out.append(source)
         # JSON mode can turn a byte-valued label into an apparently valid string.
@@ -907,7 +913,6 @@ def _load_source_in_memory(
         validated_copy, pre_dump_err = _validate_suews_config_before_dump(
             source,
             first_phase=first_phase,
-            from_readonly_proxy=from_readonly_proxy,
         )
         if pre_dump_err is not None and (
             not recover_live
@@ -924,7 +929,6 @@ def _load_source_in_memory(
             dumped = _dump_suews_config(
                 source,
                 dumped_copy=validated_copy,
-                from_readonly_proxy=from_readonly_proxy,
                 preserve_resolved_defaults=preserve_resolved_defaults,
             )
         except (ValueError, TypeError, AttributeError) as exc:
@@ -1092,14 +1096,14 @@ def _convert_source_to_current(
         _convert_ranked_to_current,
     )
 
-    if isinstance(source, (SUEWSConfig, ReadOnlyModelProxy)) or not isinstance(
+    if isinstance(source, SUEWSConfig) or not isinstance(
         raw_data, dict
     ):
         return raw_data, None, live_error.issues if live_error else [], None
     where = str(source_path) if source_path is not None else "configuration"
     yaml_in = str(source_path) if source_path is not None else None
     try:
-        if isinstance(source, (SUEWSConfig, ReadOnlyModelProxy)):
+        if isinstance(source, SUEWSConfig):
             return raw_data, None, [], None
         document, source_label, notice = _convert_ranked_to_current(raw_data, where)
     except ValueError as exc:
@@ -1197,8 +1201,8 @@ def _prepare_validation_entry(
     yaml_in = str(source_path) if source_path is not None else None
     try:
         # JSON-mode model dumps are already detached. They still need
-        # bounded admission, but contain no proxies that require thawing.
-        if isinstance(source, (BaseModel, ReadOnlyModelProxy)):
+        # bounded admission, but contain no frozen views to thaw.
+        if isinstance(source, BaseModel):
             raw_data = detached_copy(raw_data)
         else:
             raw_data = _capture_mapping(raw_data)
@@ -1248,7 +1252,7 @@ def _prepare_validation_entry(
     )
     doc_provenance = (
         capture_provenance_from_document(document)
-        if error is None and not isinstance(source, (BaseModel, ReadOnlyModelProxy))
+        if error is None and not isinstance(source, BaseModel)
         else None
     )
     entry = PreparedEntry(
@@ -1946,22 +1950,6 @@ def _render_consistency_document(
     return restamp_yaml_header(previous)
 
 
-def _prepare_typed_model_proxy(
-    typed_model: BaseModel | ReadOnlyModelProxy | None,
-) -> ReadOnlyModelProxy | None:
-    """Return a read-only proxy for Phase B rules, or ``None`` if safe freezing fails."""
-    if isinstance(typed_model, ReadOnlyModelProxy):
-        return typed_model
-    if not isinstance(typed_model, BaseModel):
-        return None
-    try:
-        # Entry already owns this detached model. Keep Phase B on precisely
-        # the same snapshot, including when the caller supplied a proxy.
-        return ReadOnlyModelProxy(typed_model, _detached=True)
-    except TypeError:
-        return None
-
-
 def _run_phase_b_in_memory(
     working_data: Any,
     *,
@@ -1971,7 +1959,6 @@ def _run_phase_b_in_memory(
     collect_all: bool = False,
     mode: str = "public",
     base_dir: Path | None = None,
-    typed_model: BaseModel | ReadOnlyModelProxy | None = None,
     written_switch_paths: Mapping[str, str] | None = None,
     applied_fix_paths_out: set[str] | None = None,
 ) -> tuple[Any, PhaseReport]:
@@ -2018,13 +2005,11 @@ def _run_phase_b_in_memory(
                 collect_all=collect_all,
             )
         )
-        frozen_typed_model = _prepare_typed_model_proxy(typed_model)
         validation_context = ValidationContext(
             yaml_data=data,
             start_date=start_date,
             model_year=model_year,
             effective_fixes=effective_fixes,
-            typed_model=frozen_typed_model,
             profile=mode,
             written_switch_paths=written_switch_paths,
         )
@@ -2118,7 +2103,6 @@ def _run_phase_b_in_memory(
                     start_date=start_date,
                     model_year=model_year,
                     effective_fixes=effective_fixes,
-                    typed_model=None,
                     profile=mode,
                     written_switch_paths=written_switch_paths,
                 )
@@ -2545,7 +2529,7 @@ class ValidationEngine:
 
     def _validate_staged(
         self,
-        source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
+        source: str | Path | Mapping[str, Any] | SUEWSConfig,
         *,
         mode_norm: str,
         forcing_norm: str,
@@ -2635,7 +2619,7 @@ class ValidationEngine:
 
     def validate(
         self,
-        source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
+        source: str | Path | Mapping[str, Any] | SUEWSConfig,
         *,
         mode: str = "public",
         forcing: str = "off",
@@ -2685,7 +2669,7 @@ class ValidationEngine:
     @shared_build.one_build_per_document()
     def _validate_in_memory(
         self,
-        source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
+        source: str | Path | Mapping[str, Any] | SUEWSConfig,
         *,
         mode_norm: str,
         forcing_norm: str,
@@ -2803,7 +2787,7 @@ class ValidationEngine:
             authored_provenance = _authored_provenance
         elif models:
             authored_provenance = capture_provenance_from_model(models[0])
-        elif isinstance(source, (BaseModel, ReadOnlyModelProxy)):
+        elif isinstance(source, BaseModel):
             authored_provenance = capture_provenance_from_model(source)
         elif entry.provenance is not None:
             authored_provenance = entry.provenance
@@ -2917,7 +2901,6 @@ class ValidationEngine:
             )
         applied_fix_paths: set[str] = set()
         if not has_errors or continue_on_error:
-            phase_b_typed_source = models[0] if models else None
             phase_b_out, phase_b_report = _run_phase_b_in_memory(
                 working_data,
                 source_path=source_path,
@@ -2926,7 +2909,6 @@ class ValidationEngine:
                 collect_all=continue_on_error,
                 mode=mode_norm,
                 base_dir=bound_base_dir,
-                typed_model=phase_b_typed_source,
                 written_switch_paths=written_switch_paths,
                 applied_fix_paths_out=applied_fix_paths,
             )
@@ -3128,7 +3110,7 @@ def validate_for_publication(
 
 
 def validate_config(
-    source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
+    source: str | Path | Mapping[str, Any] | SUEWSConfig,
     *,
     mode: str = "public",
     forcing: str = "off",
@@ -3149,10 +3131,9 @@ def validate_config(
 
     Parameters
     ----------
-    source : str, pathlib.Path, Mapping, SUEWSConfig, or ReadOnlyModelProxy
-        Path to a SUEWS YAML configuration, an in-memory config mapping, an
-        already-loaded :class:`~supy.data_model.SUEWSConfig`, or a
-        :class:`~supy.data_model.validation.rules.readonly_model.ReadOnlyModelProxy`.
+    source : str, pathlib.Path, Mapping, or SUEWSConfig
+        Path to a SUEWS YAML configuration, an in-memory config mapping, or an
+        already-loaded :class:`~supy.data_model.SUEWSConfig`.
     mode : str, default "public"
         Validation mode: ``"public"`` (rejects experimental features such as
         STEBBS and snow) or ``"dev"``.

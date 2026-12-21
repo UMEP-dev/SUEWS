@@ -155,14 +155,6 @@ _NUMPY_IMMUTABLE_SCALARS = (
     np.timedelta64,
 )
 
-_ENUM_INTERNAL_ATTRS = frozenset({
-    "_name_",
-    "_value_",
-    "__objclass__",
-    "_sort_order_",
-    "_inverted_",
-})
-
 _FROZEN_ARRAY_STATE: dict[int, tuple[bytes, np.dtype[Any], tuple[int, ...]]] = {}
 _FROZEN_SLICE_STATE: dict[int, tuple[Any, Any, Any]] = {}
 _FROZEN_SCALAR_STATE: dict[int, tuple[type[Any], Any, Any, int]] = {}
@@ -243,57 +235,6 @@ def _clone_copy_on_read_scalar(value: Any) -> Any:
     return _build_copy_on_read_scalar(value_type, arg1, arg2)
 
 
-_STD_ENUM_GETATTRIBUTES = frozenset({
-    object.__getattribute__,
-    int.__getattribute__,
-    str.__getattribute__,
-    float.__getattribute__,
-    bytes.__getattribute__,
-    tuple.__getattribute__,
-})
-
-
-def _is_descriptor(obj: Any) -> bool:
-    """Return True iff *obj*'s class hierarchy defines ``__get__`` without invoking hooks."""
-    return any("__get__" in base.__dict__ for base in type(obj).__mro__)
-
-
-def _enum_has_standard_accessors(member: Enum) -> bool:
-    """Return True when *member* uses standard ``__getattribute__``, ``name``, and ``value``."""
-    cls = type(member)
-    if cls.__getattribute__ not in _STD_ENUM_GETATTRIBUTES:
-        return False
-    for attr_name in ("name", "value"):
-        found = None
-        for base in cls.__mro__:
-            if attr_name in base.__dict__:
-                found = base.__dict__[attr_name]
-                break
-        if found is not Enum.__dict__[attr_name]:
-            return False
-    for internal in ("_name_", "_value_"):
-        for base in cls.__mro__:
-            if internal in base.__dict__:
-                desc = base.__dict__[internal]
-                if _is_descriptor(desc) and not isinstance(desc, MemberDescriptorType):
-                    return False
-                break
-    return True
-
-
-def _read_enum_raw_name_value(member: Enum) -> tuple[Any, Any]:
-    """Read ``(_name_, _value_)`` without executing overridden properties or descriptors."""
-    if not _enum_has_standard_accessors(member):
-        raise TypeError(
-            f"Cannot safely inspect Enum {type(member).__name__!r} with overridden "
-            "__getattribute__, name, or value accessor"
-        )
-    return (
-        object.__getattribute__(member, "_name_"),
-        object.__getattribute__(member, "_value_"),
-    )
-
-
 def _get_instance_dict_descriptor(cls: type[Any]) -> GetSetDescriptorType | None:
     """Return the verified C ``__dict__`` descriptor for *cls*, rejecting shadowed descriptors."""
     for base in cls.__mro__:
@@ -322,96 +263,6 @@ def _read_instance_dict(obj: Any) -> dict[str, Any] | None:
             f"{type(inst_dict).__name__!r}, not builtin dict"
         )
     return inst_dict
-
-
-def _write_instance_dict(obj: Any, new_dict: dict[str, Any]) -> None:
-    """Write *obj*'s real instance ``__dict__`` via its verified descriptor."""
-    desc = _get_instance_dict_descriptor(type(obj))
-    if desc is None:
-        raise TypeError(f"{type(obj).__name__!r} has no instance __dict__")
-    desc.__set__(obj, new_dict)
-
-
-def _enum_extra_attrs_immutable(value: Enum, seen: set[int]) -> bool:
-    """Return True when all custom instance/slot attributes of *value* are immutable."""
-    if not _enum_has_standard_accessors(value):
-        return False
-    try:
-        inst_dict = _read_instance_dict(value)
-    except TypeError:
-        return False
-    if inst_dict is not None and any(
-        not _is_deeply_immutable_payload(attr_val, seen)
-        for attr_name, attr_val in inst_dict.items()
-        if attr_name not in _ENUM_INTERNAL_ATTRS
-    ):
-        return False
-    for cls in type(value).__mro__:
-        slots = cls.__dict__.get("__slots__")
-        if not slots:
-            continue
-        slot_names = (slots,) if isinstance(slots, str) else slots
-        for slot_name in slot_names:
-            if slot_name in _ENUM_INTERNAL_ATTRS or slot_name in {
-                "__dict__",
-                "__weakref__",
-            }:
-                continue
-            resolved_name = slot_name
-            if slot_name.startswith("__") and not slot_name.endswith("__"):
-                stripped = cls.__name__.lstrip("_")
-                if stripped:
-                    resolved_name = f"_{stripped}{slot_name}"
-            slot_desc = cls.__dict__.get(resolved_name)
-            if not isinstance(slot_desc, MemberDescriptorType):
-                continue
-            try:
-                slot_val = slot_desc.__get__(value, cls)
-            except AttributeError:
-                continue
-            if not _is_deeply_immutable_payload(slot_val, seen):
-                return False
-    return True
-
-
-def _is_deeply_immutable_payload(value: Any, active: set[int]) -> bool:
-    """Return True when *value* contains no reachable mutable or cyclic objects."""
-    if isinstance(value, Enum):
-        if not _enum_has_standard_accessors(value):
-            return False
-        obj_id = id(value)
-        if obj_id in active:
-            return False
-        active.add(obj_id)
-        try:
-            _raw_name, raw_value = _read_enum_raw_name_value(value)
-            return _is_deeply_immutable_payload(
-                raw_value, active
-            ) and _enum_extra_attrs_immutable(value, active)
-        finally:
-            active.discard(obj_id)
-    if _is_exact_immutable_scalar(value) or _is_copy_on_read_scalar(value):
-        return True
-    if type(value) is slice:
-        return all(
-            _is_deeply_immutable_payload(bound, active)
-            for bound in (value.start, value.stop, value.step)
-        )
-    if type(value) in {tuple, frozenset}:
-        obj_id = id(value)
-        if obj_id in active:
-            return False
-        active.add(obj_id)
-        try:
-            return all(_is_deeply_immutable_payload(item, active) for item in value)
-        finally:
-            active.discard(obj_id)
-    return False
-
-
-def _is_immutable_enum(member: Enum) -> bool:
-    """Return True when an ``Enum`` member carries only deeply immutable state."""
-    return _is_deeply_immutable_payload(member, set())
 
 
 _UNSAFE_DTYPE_META_MSG = (
@@ -902,7 +753,7 @@ def _copy_numpy_payload(value: np.ndarray[Any, Any] | np.void) -> Any:
 
 
 def _copy_non_container_payload(value: Any) -> Any:
-    """Copy slices, NumPy values, lazy frozen specs, or proxies while keeping representations."""
+    """Copy slices, NumPy values, lazy frozen specs while keeping representations."""
     if isinstance(value, _LAZY_FROZEN_SPECS):
         return _copy_payload(value.materialise())
     if _is_copy_on_read_scalar(value):
@@ -919,28 +770,11 @@ def _copy_non_container_payload(value: Any) -> Any:
 
 
 def _copy_snapshot_leaf(value: Any) -> Any:
-    """Keep enum proxies immutable and export reference leaves for editing."""
-    from ..rules.readonly_model import (  # noqa: PLC0415
-        ReadOnlyDataclassProxy,
-        ReadOnlyEnumProxy,
-        ReadOnlyModelProxy,
-        _detach_snapshot_tree,
-    )
-
-    if isinstance(value, ReadOnlyEnumProxy):
-        return value
+    """Copy one leaf, exporting reference models as editable mappings."""
+    if isinstance(value, memoryview):
+        return bytes(value)
     wrapper = canonical_wrapper(value)
-    if wrapper is not value:
-        return wrapper
-    if isinstance(value, (ReadOnlyModelProxy, ReadOnlyDataclassProxy)):
-        return value.unwrap_copy()
-    if isinstance(value, (BaseModel, memoryview, bytearray)) or (
-        is_dataclass(value) and not isinstance(value, type)
-    ):
-        # deepcopy populates a mutable __slotnames__ cache on a dataclass's
-        # class, which prevents a later frozen_data() round trip.
-        return _detach_snapshot_tree(value, {})
-    return deepcopy(value)
+    return wrapper if wrapper is not value else deepcopy(value)
 
 
 def _copy_mapping_key(key: Any) -> Any:
@@ -1133,24 +967,20 @@ def _freeze_numpy_value(value: np.ndarray[Any, Any] | np.void, active: set[int])
 
 
 def _freeze_model_or_object(value: Any) -> Any:
-    """Freeze byte buffers, models, dataclasses, or already-frozen proxies, or reject."""
+    """Freeze byte buffers and reference leaves, detach other models, or reject.
+
+    A model or dataclass left in a raw document has no field a rule may read,
+    so a private copy is enough: changing it cannot reach the caller.
+    """
     if type(value) in {bytearray, memoryview}:
         return bytes(value)
-    from ..rules.readonly_model import (  # noqa: PLC0415
-        ReadOnlyDataclassProxy,
-        ReadOnlyEnumProxy,
-        ReadOnlyModelProxy,
-        freeze_model,
-    )
-
-    if isinstance(
-        value, (ReadOnlyModelProxy, ReadOnlyDataclassProxy, ReadOnlyEnumProxy)
+    wrapper = canonical_wrapper(value)
+    if wrapper is not value:
+        return _deep_freeze_internal(wrapper)
+    if isinstance(value, BaseModel) or (
+        is_dataclass(value) and not isinstance(value, type)
     ):
-        return value
-    if isinstance(value, BaseModel):
-        return freeze_model(value)
-    if is_dataclass(value) and not isinstance(value, type):
-        return ReadOnlyDataclassProxy(value)
+        return deepcopy(value)
     raise TypeError(
         f"deep_freeze cannot safely freeze mutable object of type {type(value).__name__!r}"
     )
@@ -1210,9 +1040,7 @@ def _deep_freeze_internal(value: Any, active: set[int] | None = None) -> Any:
     if active is None:
         active = set()
     if isinstance(value, Enum):
-        from ..rules.readonly_model import ReadOnlyEnumProxy  # noqa: PLC0415
-
-        return ReadOnlyEnumProxy(value)
+        return value
     if type(value) is slice:
         return _freeze_slice_value(
             value, lambda bound: _deep_freeze_internal(bound, active)
@@ -1238,7 +1066,7 @@ def deep_freeze(value: Any) -> Any:
 
 
 def _thaw_non_container(value: Any) -> Any:
-    """Thaw slices, lazy frozen specs, read-only proxies, or fall back to ``deepcopy``."""
+    """Thaw slices, lazy frozen specs, or fall back to ``deepcopy``."""
     if isinstance(value, _LAZY_FROZEN_SPECS):
         return thaw_copy(value.materialise())
     if _is_copy_on_read_scalar(value):
@@ -1255,7 +1083,7 @@ def _thaw_non_container(value: Any) -> Any:
 
 
 def thaw_copy(value: Any) -> Any:
-    """Recursively copy *value*, thawing frozen mappings, sequences, and model/dataclass proxies."""
+    """Recursively copy *value*, thawing frozen mappings and sequences."""
     if value is None or type(value) in {bool, int, float, str, bytes}:
         return value
     _reject_unsupported_collection_hooks(value)
@@ -1295,10 +1123,17 @@ def canonical_wrapper(entry: Any) -> Any:
     """Represent native reference leaves as editable mappings at the write boundary."""
     if type(entry) in _FAST_SCALAR_TYPES or type(entry) in _FAST_CONTAINER_TYPES:
         return entry
-    if type(entry).__name__ == "ReadOnlyModelProxy" or isinstance(entry, BaseModel):
-        from ..rules.readonly_model import snapshot_reference  # ruff: ignore[import-outside-top-level]
+    if not isinstance(entry, BaseModel):
+        return entry
+    from ...core.type import Reference, RefValue  # ruff: ignore[import-outside-top-level]
 
-        return snapshot_reference(entry)
+    if isinstance(entry, Reference):
+        return entry.model_dump(exclude_none=True)
+    if isinstance(entry, RefValue):
+        wrapper = {"value": _copy_payload(entry.value)}
+        if entry.ref is not None:
+            wrapper["ref"] = _copy_snapshot_leaf(entry.ref)
+        return wrapper
     return entry
 
 
@@ -1322,7 +1157,7 @@ def wrapped_value(entry: Any) -> Any:
 
 
 def _native_reference_raw(entry: Any) -> Any:
-    """Return the model behind a native or read-only reference leaf, else ``None``.
+    """Return *entry* when it is a native reference leaf, else ``None``.
 
     Read-only helpers inspect native ``RefValue`` / ``Reference`` leaves in
     place; only write-boundary callers export them through
@@ -1330,17 +1165,11 @@ def _native_reference_raw(entry: Any) -> Any:
     """
     if type(entry) in _FAST_SCALAR_TYPES or type(entry) in _FAST_CONTAINER_TYPES:
         return None
-    if type(entry).__name__ == "ReadOnlyModelProxy":
-        from ..rules.readonly_model import _PROXY_STATE  # noqa: PLC0415
-
-        raw = _PROXY_STATE[id(entry)][0]
-    elif isinstance(entry, BaseModel):
-        raw = entry
-    else:
+    if not isinstance(entry, BaseModel):
         return None
     from ...core.type import Reference, RefValue  # noqa: PLC0415
 
-    return raw if isinstance(raw, (Reference, RefValue)) else None
+    return entry if isinstance(entry, (Reference, RefValue)) else None
 
 
 def _unwrap_native_reference(entry: Any, raw: Any, default: Any) -> Any:

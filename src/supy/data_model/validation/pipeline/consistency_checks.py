@@ -582,12 +582,13 @@ def _phase_c_input(raw_data, input_yaml_file, prepared):
             return load_user_yaml(fh)
     if prepared:
         return raw_data
-    from ..rules.readonly_model import _is_config, _safe_snapshot_copy  # ruff: ignore[import-outside-top-level]
+    from ...core._yaml_io import snapshot_model  # ruff: ignore[import-outside-top-level]
+    from ...core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
 
     if isinstance(raw_data, Mapping):
         result = detached_copy(raw_data)
-    elif _is_config(raw_data):
-        result = _safe_snapshot_copy(raw_data, admit=True)
+    elif isinstance(raw_data, SUEWSConfig):
+        result = snapshot_model(raw_data)
     else:
         check_graph(raw_data)
         result = raw_data

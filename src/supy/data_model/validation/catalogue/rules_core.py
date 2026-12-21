@@ -27,8 +27,6 @@ import logging
 from types import MappingProxyType
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel
-
 from ..applicability import (
     RuleApplicability,
     canonical_switch_path,
@@ -37,7 +35,6 @@ from ..applicability import (
     inspect_switches,
     publish_unconditional_switch_errors,
 )
-from ..rules.readonly_model import ReadOnlyModelProxy, freeze_model
 from ...core.field_errors import InvalidFieldValue
 from ..problem_codes import (
     CHECK_PASSED,
@@ -2210,7 +2207,6 @@ class ValidationContext:
     start_date: Optional[str] = None
     model_year: Optional[int] = None
     effective_fixes: str = "suggest"
-    typed_model: BaseModel | ReadOnlyModelProxy | None = None
     profile: str = "public"
     written_switch_paths: Mapping[str, str] | None = None
     blocked_instances: tuple[tuple[int, str], ...] = ()
@@ -2221,14 +2217,7 @@ class ValidationContext:
             if not f.init:
                 continue
             value = getattr(self, f.name)
-            if f.name == "typed_model":
-                if isinstance(value, (BaseModel, ReadOnlyModelProxy)):
-                    object.__setattr__(self, f.name, freeze_model(value))
-                elif value is not None:
-                    raise TypeError(
-                        "typed_model must be a Pydantic BaseModel, ReadOnlyModelProxy, or None"
-                    )
-            elif f.name == "profile":
+            if f.name == "profile":
                 norm = str(value or "public").lower()
                 if norm not in VALID_PROFILES:
                     raise ValueError(

@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Mapping, Sequence, Set
-from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from enum import Enum
 import operator
 import re
 import sys
-from types import MappingProxyType
 from typing import Any
 
+import numpy as np
 from pydantic import BaseModel
 import yaml
 from yaml import safe_load as safe_load_yaml
@@ -78,14 +77,9 @@ def check_renderable_int_values(document: object) -> None:
             pending.extend((node.start, node.stop, node.step))
         elif kind not in _SCALARS and isinstance(node, BaseModel):
             # Standalone Phase C admits a detached live model. Read its
-            # stored fields without invoking user serialisers or properties.
-            from ..validation.rules.readonly_model import (  # ruff: ignore[import-outside-top-level]
-                _read_instance_dict,
-                _read_pydantic_internal,
-            )
-
-            pending.append(_read_instance_dict(node))
-            pending.append(_read_pydantic_internal(node, "__pydantic_extra__"))
+            # stored fields without invoking serialisers or properties.
+            pending.append(node.__dict__)
+            pending.append(node.__pydantic_extra__)
 
 
 def _check_mapping_key(key) -> None:
@@ -144,12 +138,6 @@ def is_graph_refusal(exc: BaseException) -> bool:
     return not isinstance(exc, yaml.YAMLError) and isinstance(exc, GraphError)
 
 
-class GraphProxy:
-    """Marker for snapshots whose state lives outside the proxy."""
-
-    __slots__ = ()
-
-
 def _sequence(node):
     return isinstance(node, memoryview) or (
         isinstance(node, Sequence) and not isinstance(node, (str, bytes, bytearray))
@@ -199,7 +187,7 @@ def _view_items(view):
 
 def _container(node):
     return isinstance(
-        node, (Mapping, Set, slice, BaseModel, GraphProxy, yaml.MappingNode, yaml.SequenceNode)
+        node, (Mapping, Set, slice, BaseModel, yaml.MappingNode, yaml.SequenceNode)
     ) or _sequence(node)
 
 
@@ -246,6 +234,19 @@ def check_graph(root, limit=MAX_REPEATED_ENTRIES):
         _capture(root, limit)
 
 
+def snapshot_model(model):
+    """Return a detached copy of a live model after bounding its size and depth.
+
+    The copy stops validation from changing the caller's model. It is a guard
+    against our own code, not against objects written to defeat ``deepcopy``.
+    """
+    check_graph(model)
+    try:
+        return deepcopy(model)
+    except RecursionError as exc:
+        raise GraphError(f"Configuration nesting depth exceeds {_MAX_DEPTH}.") from exc
+
+
 class Admission:
     """Account for expanded size and longest path as each child is copied."""
 
@@ -255,20 +256,6 @@ class Admission:
         self.frames = []
         self.active = set()
         self.sizes = {}
-        self._visible = None
-
-    @contextmanager
-    def backing_state(self, visible):
-        """Check hidden edges without charging the mapping for its backing store."""
-        frame = self.frames[-1]
-        emitted_size = frame.size
-        previous = self._visible
-        self._visible = visible
-        try:
-            yield
-        finally:
-            self._visible = previous
-            frame.size = emitted_size
 
     def enter(self, node):
         if len(self.frames) >= _MAX_DEPTH:
@@ -282,10 +269,7 @@ class Admission:
         if id(node) not in self.sizes:
             return False
         size, height, _ = self.sizes[id(node)]
-        # Mapping wrappers may expose the same child through both items()
-        # and their backing store. Only the former emits another occurrence.
-        if self._visible is None or id(node) not in self._visible:
-            self.repeated += size
+        self.repeated += size
         self._fold(size, height)
         return True
 
@@ -339,16 +323,11 @@ def _visit_yaml_children(node, visit):
 
 def _document_children(node):
     """Select raw edges before any generic sequence iteration."""
-    if type(node) in {dict, MappingProxyType}:
+    if isinstance(node, Mapping):
+        # A frozen view builds fresh values on each lookup, so the caller
+        # retains the first pairs for replay.
         _check_collection_length(node)
         return node.items()
-    if isinstance(node, Mapping):
-        from ..validation.pipeline.document import _ReadOnlyMaterialisingMapping  # ruff: ignore[import-outside-top-level]
-
-        # Each lookup produces fresh views. Retain the first pairs for replay.
-        if type(node) is _ReadOnlyMaterialisingMapping:
-            _check_collection_length(node)
-            return node.items()
     elif type(node) is slice:
         return enumerate((node.start, node.stop, node.step))
     elif isinstance(node, memoryview):
@@ -359,13 +338,22 @@ def _document_children(node):
     return None
 
 
-def _admit(root, limit, captured, replay=None):
-    """Iterate document edges, delegating embedded model state to its copier."""
+def _stored_state(node):
+    """Return what a model, dataclass or object array holds, or ``None`` for a leaf."""
+    if isinstance(node, BaseModel):
+        return (node.__dict__, node.__pydantic_extra__, node.__pydantic_private__)
+    if is_dataclass(node) and not isinstance(node, type):
+        return tuple(getattr(node, item.name, None) for item in fields(node))
+    if isinstance(node, np.ndarray) and node.dtype == object:
+        return tuple(node.flat)
+    return None
+
+
+def _admit(root, limit, captured):
+    """Iterate document edges, and the stored state of embedded models."""
     budget = Admission(limit)
-    memo = None
 
     def visit(node):
-        nonlocal memo
         kind = type(node)
         if kind in _SCALARS or kind is object:
             budget.leaf()
@@ -385,24 +373,14 @@ def _admit(root, limit, captured, replay=None):
             _check_range(node, budget.limit)
         children = _document_children(node)
         if children is None:
-            # Objects can hide further edges in slots, dataclass fields,
-            # array elements or proxy state. Use the live-model visitor
-            # with this capture's budget, including aliases back into it.
-            from ..validation.rules.readonly_model import (  # ruff: ignore[import-outside-top-level]
-                _AdmittingMemo,
-                _detach_snapshot_tree,
-            )
-
-            if memo is None:
-                memo = _AdmittingMemo(budget, replay)
-            try:
-                clone = _detach_snapshot_tree(node, memo)
-            except TypeError as exc:
-                raise GraphError(str(exc)) from exc
-            # Mapping snapshots live in the memo. Only raw mappings have
-            # a list of captured pairs for materialise() to replay.
-            if captured is not None and not isinstance(node, Mapping):
-                captured[id(node)] = clone
+            state = _stored_state(node)
+            if state is None:
+                budget.leaf()
+                return
+            budget.enter(node)
+            for child in state:
+                visit(child)
+            budget.leave(node)
             return
         budget.enter(node)
         mapping = isinstance(node, Mapping)
@@ -426,18 +404,12 @@ def _admit(root, limit, captured, replay=None):
         raise GraphError(f"Configuration nesting depth exceeds {_MAX_DEPTH}.") from exc
     finally:
         visit = None
-    return memo
 
 
 def _capture(root, limit):
-    # An alias can cross between ordinary document data and model state in
-    # either direction. Reuse what the first visitor recorded.
     captured = {}
-
-    def replay(node, memo):
-        return _materialise(node, captured, memo, deepcopy, True)
-
-    return captured, _admit(root, limit, captured, replay) or {}
+    _admit(root, limit, captured)
+    return captured
 
 
 class _GeneralGraph(Exception):
@@ -501,11 +473,13 @@ def detached_copy(
             return _plain_tree(root)
         except _GeneralGraph:
             pass
-    captured, snapshots = _capture(root, limit)
-    return _materialise(root, captured, snapshots, copy_leaf, preserve_tuples)
+    captured = _capture(root, limit)
+    return _materialise(root, captured, copy_leaf, preserve_tuples)
 
 
-def _materialise(root, captured, snapshots, copy_leaf, preserve_tuples):
+def _materialise(root, captured, copy_leaf, preserve_tuples):
+    from ..validation.pipeline.document import _copy_mapping_key  # ruff: ignore[import-outside-top-level]
+
     def detach_key(key):
         if key is None or type(key) in {str, int, float, bool}:
             return key
@@ -517,13 +491,8 @@ def _materialise(root, captured, snapshots, copy_leaf, preserve_tuples):
             return frozenset(detach_key(item) for _, item in captured[id(key)])
         if isinstance(key, Mapping) or (_sequence(key) and type(key) is not tuple):
             raise GraphError(f"Unsupported mapping key of type {type(key).__name__!r}")
-        from ..validation.pipeline.document import _copy_mapping_key  # ruff: ignore[import-outside-top-level]
-
         try:
-            clone = captured.get(id(key), snapshots.get(id(key), key))
-            if clone is not key and type(key).__eq__ is object.__eq__:
-                raise ValueError(f"Unsupported identity-based mapping key of type {type(key).__name__!r}")
-            return _copy_mapping_key(clone)
+            return _copy_mapping_key(key)
         except (TypeError, ValueError) as exc:
             raise GraphError(str(exc)) from exc
 
@@ -536,27 +505,9 @@ def _materialise(root, captured, snapshots, copy_leaf, preserve_tuples):
             out[detached_k] = emit(value)
         return out
 
-    def emit_snapshot(clone):
-        """Emit only the already admitted snapshot, once per document edge."""
-        if type(clone) in _SCALARS:
-            return clone if copy_leaf is deepcopy else copy_leaf(clone)
-        if isinstance(clone, Mapping):
-            return emit_mapping(clone.items(), emit_snapshot)
-        if isinstance(clone, Set):
-            factory = set if isinstance(clone, set) else frozenset
-            return factory(detach_key(item) for item in clone)
-        if type(clone) is slice:
-            return slice(*(emit_snapshot(part) for part in (clone.start, clone.stop, clone.step)))
-        if _sequence(clone):
-            items = [emit_snapshot(item) for item in clone]
-            return tuple(items) if preserve_tuples and isinstance(clone, tuple) else items
-        return copy_leaf(clone)
-
     def materialise(node):
         if type(node) in _SCALARS:
             return node if copy_leaf is deepcopy else copy_leaf(node)
-        if id(node) not in captured and id(node) in snapshots:
-            return emit_snapshot(snapshots[id(node)])
         if isinstance(node, Mapping):
             return emit_mapping(captured[id(node)], materialise)
         if isinstance(node, Set):
@@ -569,12 +520,17 @@ def _materialise(root, captured, snapshots, copy_leaf, preserve_tuples):
             else:
                 result = tuple(items) if preserve_tuples and isinstance(node, tuple) else items
             return result
-        return copy_leaf(captured.get(id(node), node))
+        try:
+            return copy_leaf(node)
+        except TypeError as exc:
+            raise GraphError(
+                f"Cannot safely detach object of type {type(node).__name__!r}: {exc}"
+            ) from exc
 
     try:
         return materialise(root)
     finally:
-        materialise = emit_snapshot = detach_key = None
+        materialise = detach_key = None
 
 
 def checked_yaml_root(loader, limit=MAX_REPEATED_ENTRIES):

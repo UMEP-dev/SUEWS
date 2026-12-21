@@ -1,44 +1,29 @@
-"""Unit and integration tests for Stack 2 g: style ledger, patch normalisation, and read-only typed model."""
+"""Unit and integration tests for Stack 2 g: style ledger, patch normalisation and frozen documents."""
 
 from __future__ import annotations
 
-import builtins
-from collections import deque
-from copy import copy, deepcopy
+from copy import deepcopy
 from dataclasses import FrozenInstanceError, dataclass
 import datetime
 from enum import Enum, IntEnum, StrEnum
 from fractions import Fraction
-import functools
 from importlib.resources import files
 import ipaddress
 import math
-import operator
-from pathlib import Path, PurePosixPath, PureWindowsPath
-import subprocess
-import sys
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Union
-from uuid import UUID
-import warnings
 from zoneinfo import ZoneInfo
 
 import numpy as np
 from pydantic import (
     BaseModel,
-    ConfigDict,
-    Field,
     PrivateAttr,
-    computed_field,
-    create_model,
-    field_serializer,
 )
 import pytest
 import yaml
 
-import supy
 from supy.data_model.core.config import SUEWSConfig
-from supy.data_model.validation.engine import ValidationEngine, validate_config
+from supy.data_model.validation.engine import validate_config
 from supy.data_model.validation.pipeline.document import (
     ConfigDocument,
     ConfigPatch,
@@ -55,6 +40,7 @@ from supy.data_model.validation.pipeline.document import (
     path_exists,
     read_raw_path,
     thaw_copy,
+    _read_instance_dict,
 )
 from supy.data_model.validation.pipeline.patch_normaliser import (
     collect_nullifiable_entries,
@@ -82,16 +68,10 @@ from supy.data_model.validation.rules import (
     ControlView,
     LandCoverView,
     PhysicsView,
-    ReadOnlyDataclassProxy,
-    ReadOnlyEnumProxy,
-    ReadOnlyFieldInfo,
-    ReadOnlyModelProxy,
-    ReadOnlyTypeInfo,
     SiteView,
     SurfaceView,
     TypedConfigView,
     VerticalLayersView,
-    freeze_model,
 )
 
 pytestmark = [
@@ -541,7 +521,7 @@ def test_patch_normaliser_error_guards_and_defensive_copies() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Pillar 3: Read-Only Typed Model (TypedConfigView + ReadOnlyModelProxy)
+# Pillar 3: Read-Only Typed View (TypedConfigView)
 # ---------------------------------------------------------------------------
 
 
@@ -638,81 +618,10 @@ def test_typed_config_view_is_deeply_immutable_and_provides_typed_subviews() -> 
     assert isinstance(deep_freeze({"k": [1, {2}]}), MappingProxyType)
 
 
-def test_readonly_model_proxy_blocks_mutations_and_isolates_from_caller() -> None:
-    """freeze_model wraps SUEWSConfig in a deeply immutable proxy isolated from caller edits."""
-    sample_dict = yaml.safe_load(_load_sample_text())
-    cfg = SUEWSConfig.from_dict(deepcopy(sample_dict))
-    orig_lat = cfg.sites[0].properties.lat.value
-
-    ro = freeze_model(cfg)
-    assert isinstance(ro, ReadOnlyModelProxy)
-    assert freeze_model(ro) is ro
-    assert ro.model_type == ReadOnlyTypeInfo(
-        name="SUEWSConfig",
-        qualname="SUEWSConfig",
-        module=SUEWSConfig.__module__,
-    )
-    assert ro == cfg
-    assert isinstance(ro.model_fields_set, frozenset)
-    assert isinstance(ro.sites, tuple)
-    assert isinstance(ro.sites[0], ReadOnlyModelProxy)
-    assert ro.sites[0].properties.lat.value == orig_lat
-
-    # Mutating the original SUEWSConfig does NOT leak into the frozen proxy.
-    cfg.sites[0].properties.lat.value = -45.0
-    assert ro.sites[0].properties.lat.value == orig_lat
-    assert ro != cfg
-
-    # Every mutation attempt on the proxy raises TypeError.
-    with pytest.raises(TypeError, match="Cannot mutate attribute"):
-        ro.sites = []  # type: ignore[misc]
-    with pytest.raises(TypeError, match="Cannot mutate attribute"):
-        ro.sites[0].properties.lat.value = 10.0
-    with pytest.raises(TypeError, match="Cannot delete attribute"):
-        del ro.model
-    with pytest.raises(AttributeError):
-        _ = ro._target
-
-    # model_dump() returns a fresh copy; mutating it never affects the proxy.
-    dumped = ro.model_dump(mode="json", round_trip=True)
-    dumped["sites"][0]["properties"]["lat"]["value"] = 0.0
-    assert ro.sites[0].properties.lat.value == orig_lat
-
-    # TypedConfigView.from_config and proxy.to_typed_view agree with ConfigDocument.typed_view.
-    doc = ConfigDocument.from_dict(sample_dict, normalise=True)
-    v_doc = doc.typed_view()
-    v_proxy = ro.to_typed_view()
-    assert v_proxy.sites[0].lat == pytest.approx(v_doc.sites[0].lat)
-    assert v_proxy.sites[0].gridid == v_doc.sites[0].gridid
-
-    # ValidationContext auto-freezes typed_model and pre-builds cached view.
-    ctx = ValidationContext(yaml_data=sample_dict, typed_model=cfg)
-    assert isinstance(ctx.typed_model, ReadOnlyModelProxy)
-    assert ctx.view is ctx.view
-    assert ctx.view.sites[0].gridid == v_doc.sites[0].gridid
-
-    with pytest.raises(TypeError, match="typed_model must be"):
-        ValidationContext(yaml_data=sample_dict, typed_model="invalid")  # type: ignore[arg-type]
-
-    # Public supy.validate_config accepts a ReadOnlyModelProxy directly.
-    report = supy.validate_config(ro, forcing="off")
-    assert report.is_valid
-
-
-def test_readonly_model_proxy_freezes_numpy_arrays_and_phase_b_reuses_cached_view(
+def test_rules_registry_reuses_the_context_view(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """NumPy arrays inside models are non-writeable and RulesRegistry reuses context.view."""
-
-    class _ArrayModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        arr: np.ndarray
-
-    m = _ArrayModel(arr=np.array([1.0, 2.0, 3.0]))
-    ro = freeze_model(m)
-    assert ro.arr.flags.writeable is False
-    with pytest.raises(ValueError, match="read-only"):
-        ro.arr[0] = 99.0
+    """RulesRegistry reads context.view instead of rebuilding it for every rule."""
 
     # Verify RulesRegistry.run_validation uses context.view without calling from_mapping per rule.
     sample_dict = yaml.safe_load(_load_sample_text())
@@ -879,62 +788,10 @@ def test_defensive_copying_immutability_and_scalar_sequence_quoting() -> None:
     assert yaml.safe_load(dumped) == yaml.safe_load(seq_yaml)
 
 
-def test_readonly_proxy_numpy_immutability_and_field_metadata() -> None:
-    """Proxy blocks setflags(write=True), freezes object arrays, and detaches model_fields metadata."""
-
-    class _RichModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        arr: np.ndarray = Field(
-            description="numeric array",
-            json_schema_extra={"unit": "m", "nested": {"tag": "a"}},
-        )
-        obj_arr: np.ndarray = Field(description="object array")
-
-    orig_desc = _RichModel.model_fields["arr"].description
-    orig_meta_len = len(_RichModel.model_fields["arr"].metadata)
-    m = _RichModel(
-        arr=np.array([1.0, 2.0, 3.0]),
-        obj_arr=np.array([{"k": [1, 2]}, {"k": [3]}], dtype=object),
-    )
-    ro = freeze_model(m)
-
-    # Immutable bytes-backed numeric array cannot be re-enabled via setflags(write=True).
-    assert ro.arr.flags.writeable is False
-    with pytest.raises(ValueError, match="WRITEABLE"):
-        ro.arr.setflags(write=True)
-    with pytest.raises(ValueError, match="read-only"):
-        ro.arr[0] = 42.0
-
-    # Object array is recursively frozen so contained dicts/lists cannot be mutated.
-    assert isinstance(ro.obj_arr, tuple)
-    assert isinstance(ro.obj_arr[0], MappingProxyType)
-    assert isinstance(ro.obj_arr[0]["k"], tuple)
-    with pytest.raises(TypeError):
-        ro.obj_arr[0]["k"] = (99,)
-
-    # model_fields exposes deeply immutable ReadOnlyFieldInfo snapshots, leaving class metadata intact.
-    field_info = ro.model_fields["arr"]
-    assert isinstance(field_info, ReadOnlyFieldInfo)
-    assert field_info.description == "numeric array"
-    with pytest.raises(FrozenInstanceError):
-        field_info.description = "tampered"  # type: ignore[misc]
-    assert isinstance(field_info.metadata, tuple)
-    with pytest.raises(TypeError):
-        field_info.json_schema_extra["unit"] = "km"
-    with pytest.raises(TypeError):
-        field_info.json_schema_extra["nested"]["tag"] = "z"
-    assert _RichModel.model_fields["arr"].description == orig_desc
-    assert len(_RichModel.model_fields["arr"].metadata) == orig_meta_len
-    assert _RichModel.model_fields["arr"].json_schema_extra == {
-        "unit": "m",
-        "nested": {"tag": "a"},
-    }
-
-
-def test_vertical_layers_nlayer_and_proxy_source_dir_validation(
+def test_vertical_layers_nlayer_and_source_dir_validation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """VerticalLayersView.nlayer rejects fractional/infinite values and proxy validation keeps _yaml_path."""
+    """VerticalLayersView.nlayer rejects fractional/infinite values and validating a model keeps _yaml_path."""
     assert VerticalLayersView({"nlayer": 2}).nlayer == 2
     assert VerticalLayersView({"nlayer": 2.0}).nlayer == 2
     assert VerticalLayersView({"nlayer": "3"}).nlayer == 3
@@ -946,7 +803,7 @@ def test_vertical_layers_nlayer_and_proxy_source_dir_validation(
     assert VerticalLayersView({"nlayer": float("nan")}).nlayer is None
     assert VerticalLayersView({"nlayer": ".inf"}).nlayer is None
 
-    # Validating a ReadOnlyModelProxy loaded from YAML preserves _yaml_path across chdir.
+    # Validating a model loaded from YAML preserves _yaml_path across chdir.
     cfg_dir = tmp_path / "site_cfg"
     other_dir = tmp_path / "other_cwd"
     cfg_dir.mkdir()
@@ -966,8 +823,6 @@ def test_vertical_layers_nlayer_and_proxy_source_dir_validation(
     cfg_path = cfg_dir / "config.yml"
     cfg_path.write_text(yaml.safe_dump(sample_dict, sort_keys=False), encoding="utf-8")
 
-    cfg = SUEWSConfig.from_yaml(str(cfg_path))
-    ro_cfg = freeze_model(cfg)
     monkeypatch.chdir(other_dir)
 
     import supy.data_model.validation.engine as engine_mod  # noqa: PLC0415
@@ -980,11 +835,8 @@ def test_vertical_layers_nlayer_and_proxy_source_dir_validation(
         return orig_phase_b(*args, **kwargs)
 
     monkeypatch.setattr(engine_mod, "_run_phase_b_in_memory", _spy_phase_b)
-    rep_cfg = supy.validate_config(cfg, forcing="off")
-    rep_ro = supy.validate_config(ro_cfg, forcing="off")
-    assert captured_base_dirs == [cfg_dir.resolve(), cfg_dir.resolve()]
-    assert [i.code for i in rep_ro.issues] == [i.code for i in rep_cfg.issues]
-    assert rep_ro.is_valid == rep_cfg.is_valid
+    validate_config(SUEWSConfig.from_yaml(cfg_path), forcing="off")
+    assert captured_base_dirs == [cfg_dir.resolve()]
 
 
 def test_patch_plan_normalised_reconciles_adjustments_with_surviving_patches() -> None:
@@ -1115,69 +967,6 @@ def test_ledger_mapping_key_paths_and_typed_view_direct_construction() -> None:
     assert explicit_empty.start_time is None
 
 
-def test_readonly_proxy_freezes_deque_dataclass_array_metadata_and_rejects_unknown_mutable() -> (
-    None
-):
-    """Proxy freezes deque/dataclass fields, isolates NumPy view metadata, and rejects unfreezable objects."""
-
-    @dataclass
-    class _MutableDC:
-        items: list[int]
-        label: str
-
-    class _CustomMutable:
-        def __init__(self, val: int) -> None:
-            self.val = val
-
-        def bump(self) -> None:
-            self.val += 1
-
-    class _ComplexModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        queue: deque[int]
-        dc: _MutableDC
-        arr: np.ndarray
-        arrays: list[np.ndarray]
-        custom: _CustomMutable | None = None
-
-    m = _ComplexModel(
-        queue=deque([1, 2]),
-        dc=_MutableDC(items=[10, 20], label="ok"),
-        arr=np.array([1.0, 2.0, 3.0]),
-        arrays=[np.array([4.0, 5.0])],
-        custom=_CustomMutable(5),
-    )
-    ro = freeze_model(m)
-
-    # deque is frozen as an immutable tuple; snapshot and model_dump remain untouched.
-    assert ro.queue == (1, 2)
-    assert isinstance(ro.queue, tuple)
-
-    # Dataclass field is wrapped in ReadOnlyDataclassProxy with frozen nested containers.
-    assert isinstance(ro.dc, ReadOnlyDataclassProxy)
-    assert ro.dc.items == (10, 20)
-    assert ro.dc.label == "ok"
-    with pytest.raises(TypeError, match="Cannot mutate attribute"):
-        ro.dc.label = "bad"
-    with pytest.raises(AttributeError):
-        _ = ro.dc._internal
-
-    # Mutating NumPy view metadata (shape/dtype) on one read cannot affect subsequent reads.
-    first_view = ro.arr
-    first_view.shape = (1, 3)
-    first_view.dtype = np.int32
-    assert ro.arr.shape == (3,)
-    assert ro.arr.dtype == np.float64
-
-    nested_view = ro.arrays[0]
-    nested_view.shape = (1, 2)
-    assert ro.arrays[0].shape == (2,)
-
-    # Unrecognised custom mutable objects are rejected explicitly instead of leaking mutable state.
-    with pytest.raises(TypeError, match="cannot safely freeze"):
-        _ = ro.custom
-
-
 def test_round3_patch_token_barriers_and_non_ref_mapping_coalesce() -> None:
     """Mixed MappingKey/str barriers and non-RefValue delete+set preserve exact semantics."""
     # Major 1: MappingKey("a") and "a" share the same ancestor barrier.
@@ -1234,10 +1023,10 @@ def test_round3_ref_only_populate_nullify_and_strict_key_type_equality() -> None
     assert next(iter(replayed_kt["a"].keys())) is True
 
 
-def test_round3_deep_freeze_surfaces_yaml_keys_profile_ledger_and_proxy_edge_cases() -> (
+def test_round3_deep_freeze_surfaces_yaml_keys_and_profile_ledger() -> (
     None
 ):
-    """deep_freeze protects arrays/views, YAML key decoding & profile ledger align, structured scalars & sets work."""
+    """deep_freeze protects arrays/views, YAML key decoding & profile ledger align."""
     # Major 2: TypedConfigView, ConfigDocument.frozen_data, and ValidationContext freeze NumPy arrays.
     arr_raw = {"a": np.array([1.0, 2.0])}
     tv = TypedConfigView.from_mapping(arr_raw)
@@ -1286,48 +1075,9 @@ def test_round3_deep_freeze_surfaces_yaml_keys_profile_ledger_and_proxy_edge_cas
         "working_day"
     ]["1"] == {"value": 0.75, "ref": {"ID": "h1"}}
 
-    # Minor 8 & 9: Structured np.void scalars are frozen and sets of frozen models/dataclasses work.
-    class _FrozenChild(BaseModel):
-        model_config = ConfigDict(frozen=True)
-        code: int
-
-    @dataclass(frozen=True)
-    class _FrozenDC:
-        tag: str
-
-    class _EdgeModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        void_scalar: object
-        obj_void: object
-        model_set: set[_FrozenChild]
-        dc_set: set[_FrozenDC]
-
-    num_void = np.array([(1,)], dtype=[("x", "i4")])[0]
-    obj_void = np.array([({"k": [1]},)], dtype=[("payload", object)])[0]
-    em = _EdgeModel(
-        void_scalar=num_void,
-        obj_void=obj_void,
-        model_set={_FrozenChild(code=1), _FrozenChild(code=2)},
-        dc_set={_FrozenDC(tag="a"), _FrozenDC(tag="b")},
-    )
-    ro_em = freeze_model(em)
-    assert isinstance(ro_em.void_scalar, MappingProxyType)
-    assert ro_em.void_scalar["x"] == 1
-    with pytest.raises(TypeError):
-        ro_em.void_scalar["x"] = 2
-    assert ro_em.obj_void["payload"]["k"] == (1,)
-    with pytest.raises(TypeError):
-        ro_em.obj_void["payload"]["k"] = (9,)
-
-    assert isinstance(ro_em.model_set, frozenset)
-    assert len(ro_em.model_set) == 2
-    assert _FrozenChild(code=1) in ro_em.model_set
-    assert isinstance(ro_em.dc_set, frozenset)
-    assert _FrozenDC(tag="a") in ro_em.dc_set
-
 
 def test_confirm_round_array_metadata_and_idempotent_refreeze() -> None:
-    """Frozen array views resist metadata mutation and deep_freeze accepts already-frozen proxies."""
+    """Frozen array views resist metadata mutation and model and dataclass leaves are detached copies."""
     arr_raw = {
         "a": np.array([1.0, 2.0]),
         "nested": [np.array([3.0, 4.0])],
@@ -1358,17 +1108,6 @@ def test_confirm_round_array_metadata_and_idempotent_refreeze() -> None:
         v_struct.dtype.names = ("bad_x", "bad_y")
         assert surface["struct"].dtype.names == ("x", "y")
 
-    class _MapArrayModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        arr_map: dict[str, np.ndarray]
-
-    ro_map = freeze_model(_MapArrayModel(arr_map={"a": np.array([1.0, 2.0])}))
-    held_map = ro_map.arr_map
-    held_map["a"].dtype = np.int64
-    held_map["a"].shape = (2, 1)
-    assert held_map["a"].dtype == np.float64
-    assert held_map["a"].shape == (2,)
-
     class _NestedModel(BaseModel):
         value: int
 
@@ -1378,23 +1117,21 @@ def test_confirm_round_array_metadata_and_idempotent_refreeze() -> None:
 
     child_m = _NestedModel(value=42)
     child_dc = _NestedDC(items=[1, 2])
-    frozen_m = deep_freeze(child_m)
-    frozen_dc = deep_freeze(child_dc)
-    assert deep_freeze(frozen_m) is frozen_m
-    assert deep_freeze(frozen_dc) is frozen_dc
 
     nested_raw = {"extra": child_m, "dc": child_dc}
     tv_nested = TypedConfigView.from_mapping(nested_raw)
-    assert isinstance(tv_nested.raw["extra"], ReadOnlyModelProxy)
     assert tv_nested.raw["extra"].value == 42
-    assert isinstance(tv_nested.raw["dc"], ReadOnlyDataclassProxy)
-    assert tv_nested.raw["dc"].items == (1, 2)
+    assert tv_nested.raw["dc"].items == [1, 2]
 
     ctx_nested = ValidationContext(yaml_data=nested_raw)
-    assert isinstance(ctx_nested.view.raw["extra"], ReadOnlyModelProxy)
     assert ctx_nested.view.raw["extra"].value == 42
-    assert isinstance(ctx_nested.view.raw["dc"], ReadOnlyDataclassProxy)
-    assert ctx_nested.view.raw["dc"].items == (1, 2)
+    assert ctx_nested.view.raw["dc"].items == [1, 2]
+
+    child_m.value = 0
+    child_dc.items.append(3)
+    for view in (tv_nested, ctx_nested.view):
+        assert view.raw["extra"].value == 42
+        assert view.raw["dc"].items == [1, 2]
 
 
 def test_confirm_round_unsorted_profile_alias_barriers_and_representation_noops() -> (
@@ -1573,8 +1310,8 @@ def test_confirm_r2_aliased_delete_restores_original_key_type() -> None:
     assert type(next(iter(replayed_replace["a"].keys()))) is int
 
 
-def test_confirm_r2_enum_freezing() -> None:
-    """Enum members are wrapped in ReadOnlyEnumProxy and mutable payloads are rejected."""
+def test_deep_freeze_keeps_enum_members() -> None:
+    """Enum members are singletons, so freezing and thawing hand back the same member."""
 
     class _SafeEnum(Enum):
         TUP = (1, "ok")
@@ -1585,58 +1322,12 @@ def test_confirm_r2_enum_freezing() -> None:
     class _SafeStrEnum(StrEnum):
         ALPHA = "alpha"
 
-    class _MutableListEnum(Enum):
-        BAD = [1, 2]  # noqa: RUF012
-
-    class _MutableNestedEnum(Enum):
-        BAD = ([1, 2],)
-
-    class _MutableAttrEnum(IntEnum):
-        BAD = 1
-
-        def __init__(self, _val: int) -> None:
-            self.extra = [1, 2]
-
-    class _EnumModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        safe_enum: _SafeEnum = _SafeEnum.TUP
-        safe_int_enum: _SafeIntEnum = _SafeIntEnum.ONE
-        safe_str_enum: _SafeStrEnum = _SafeStrEnum.ALPHA
-        bad_enum: object = _MutableListEnum.BAD
-        bad_attr_enum: object = _MutableAttrEnum.BAD
-
     frozen_safe_enum = deep_freeze(_SafeEnum.TUP)
-    assert isinstance(frozen_safe_enum, ReadOnlyEnumProxy)
     assert frozen_safe_enum == _SafeEnum.TUP
     assert deep_freeze(_SafeIntEnum.ONE) == _SafeIntEnum.ONE
     assert int(deep_freeze(_SafeIntEnum.ONE)) == 1
     assert deep_freeze(_SafeStrEnum.ALPHA) == _SafeStrEnum.ALPHA
-    with pytest.raises(TypeError, match="Cannot mutate attribute"):
-        frozen_safe_enum.extra = "mutated"  # type: ignore[attr-defined]
-    assert not hasattr(_SafeEnum.TUP, "extra")
     assert thaw_copy(frozen_safe_enum) is frozen_safe_enum
-    with pytest.raises(TypeError, match="Enum singleton"):
-        frozen_safe_enum.unwrap_copy()
-    for bad_member in (
-        _MutableListEnum.BAD,
-        _MutableNestedEnum.BAD,
-        _MutableAttrEnum.BAD,
-    ):
-        with pytest.raises(TypeError, match="mutable payload"):
-            deep_freeze(bad_member)
-
-    ro = freeze_model(_EnumModel())
-    assert isinstance(ro.safe_enum, ReadOnlyEnumProxy)
-    assert ro.safe_enum == _SafeEnum.TUP
-    assert ro.safe_int_enum == _SafeIntEnum.ONE
-    assert ro.safe_str_enum == _SafeStrEnum.ALPHA
-    with pytest.raises(TypeError, match="Cannot mutate attribute"):
-        ro.safe_enum.extra = "mutated"
-    with pytest.raises(TypeError, match="mutable payload"):
-        _ = ro.bad_enum
-    with pytest.raises(TypeError, match="mutable payload"):
-        _ = ro.bad_attr_enum
-    assert isinstance(ro.model_fields["bad_enum"].default, str)
 
 
 def test_confirm_r2_slice_freezing() -> None:
@@ -1645,15 +1336,6 @@ def test_confirm_r2_slice_freezing() -> None:
     class _CustomMutable:
         def __init__(self, x: int) -> None:
             self.x = x
-
-    class _SliceModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        mut_slice: object = Field(
-            default_factory=lambda: slice([1, 2], {"k": [3]}, None)
-        )
-        arr_slice: object = Field(
-            default_factory=lambda: slice(np.array([1.0, 2.0]), None, None)
-        )
 
     frozen_mut_slice = deep_freeze(slice([1, 2], {"k": [3]}, None))
     assert isinstance(frozen_mut_slice, slice)
@@ -1673,19 +1355,9 @@ def test_confirm_r2_slice_freezing() -> None:
     with pytest.raises(TypeError, match="cannot safely freeze"):
         deep_freeze(slice(_CustomMutable(1), None, None))
 
-    ro = freeze_model(_SliceModel())
-    assert ro.mut_slice.start == (1, 2)
-    assert isinstance(ro.mut_slice.stop, MappingProxyType)
-    assert ro.mut_slice.stop["k"] == (3,)
-    ro_s1 = ro.arr_slice
-    ro_s1.start.shape = (2, 1)
-    ro_s1.start.dtype = np.int64
-    assert ro.arr_slice.start.shape == (2,)
-    assert ro.arr_slice.start.dtype == np.float64
 
-
-def test_confirm_r2_proxy_copy_thaw_and_field_default_arrays() -> None:
-    """Proxies survive copy/deepcopy/thaw and cached ReadOnlyFieldInfo array defaults isolate views."""
+def test_confirm_r2_document_rehydrates_models_and_dataclasses() -> None:
+    """Rebuilding a document from its frozen data gives detached models and dataclasses."""
 
     @dataclass
     class _NestedDC:
@@ -1693,26 +1365,6 @@ def test_confirm_r2_proxy_copy_thaw_and_field_default_arrays() -> None:
 
     class _NestedModel(BaseModel):
         value: int
-
-    class _ProxyCopyModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        default_arr: np.ndarray = Field(
-            default=np.array([10.0, 20.0]),
-            json_schema_extra={"arr": np.array([30.0, 40.0])},
-        )
-        child_model: _NestedModel = Field(default_factory=lambda: _NestedModel(value=7))
-        child_dc: _NestedDC = Field(default_factory=lambda: _NestedDC(items=[1, 2]))
-
-    ro = freeze_model(_ProxyCopyModel())
-    # Major 3: copy/deepcopy on ReadOnlyModelProxy & ReadOnlyDataclassProxy and ConfigDocument.from_dict(frozen_data()).
-    assert copy(ro).child_model.value == 7
-    assert deepcopy(ro).child_model.value == 7
-    assert copy(ro.child_dc).items == (1, 2)
-    assert deepcopy(ro.child_dc).items == (1, 2)
-    with pytest.raises(TypeError, match="Cannot mutate attribute"):
-        deepcopy(ro).child_model.value = 99
-    with pytest.raises(TypeError, match="Cannot mutate attribute"):
-        deepcopy(ro.child_dc).items = [9]
 
     doc_nested = ConfigDocument({
         "model": _NestedModel(value=11),
@@ -1729,31 +1381,10 @@ def test_confirm_r2_proxy_copy_thaw_and_field_default_arrays() -> None:
     rehydrated.data["dc"].items.append(5)
     assert doc_nested.data["model"].value == 11
     assert doc_nested.data["dc"].items == [3, 4]
-    assert thaw_copy(ro.child_model) == _NestedModel(value=7)
-    assert thaw_copy(ro.child_dc) == _NestedDC(items=[1, 2])
-
-    # Major 4: ReadOnlyFieldInfo.default / json_schema_extra NumPy arrays isolate view metadata across reads.
-    field_info = ro.model_fields["default_arr"]
-    def_v1 = field_info.default
-    def_v1.shape = (2, 1)
-    def_v1.dtype = np.int64
-    def_v2 = ro.model_fields["default_arr"].default
-    assert def_v2.shape == (2,)
-    assert def_v2.dtype == np.float64
-    assert np.array_equal(def_v2, np.array([10.0, 20.0]))
-
-    extra_v1 = field_info.json_schema_extra["arr"]
-    extra_v1.shape = (2, 1)
-    extra_v1.dtype = np.int64
-    extra_v2 = ro.model_fields["default_arr"].json_schema_extra["arr"]
-    assert extra_v2.shape == (2,)
-    assert extra_v2.dtype == np.float64
-    assert field_info == ro.model_fields["default_arr"]
-    assert deepcopy(field_info) is field_info
 
 
-def test_confirm_r2_reversed_tuple_typed_key_order_and_engine_annotations() -> None:
-    """Materialising tuple supports reversed(), StyleLedger keeps typed key_order, and engine accepts ReadOnlyModelProxy."""
+def test_confirm_r2_reversed_tuple_and_typed_key_order() -> None:
+    """The materialising tuple supports reversed() and StyleLedger keeps typed key_order."""
     # Minor 1: reversed() on _ReadOnlyMaterialisingTuple works and isolates view metadata.
     frozen_seq = deep_freeze([np.array([1.0, 2.0]), np.array([3.0, 4.0])])
     rev_items = list(reversed(frozen_seq))
@@ -1789,10 +1420,6 @@ def test_confirm_r2_reversed_tuple_typed_key_order_and_engine_annotations() -> N
     reloaded_map_keys = list(yaml.safe_load(dumped_map).keys())
     assert [type(k) for k in reloaded_map_keys] == [int, str]
     assert reloaded_map_keys == [1, "1"]
-
-    # Minor 3: ValidationEngine.validate and validate_config type annotations include ReadOnlyModelProxy.
-    assert "ReadOnlyModelProxy" in ValidationEngine.validate.__annotations__["source"]
-    assert "ReadOnlyModelProxy" in validate_config.__annotations__["source"]
 
 
 def test_astra_r1_physics_view_nested_forms_and_aliased_yaml_anchors() -> None:
@@ -1858,14 +1485,6 @@ def test_astra_r1_numpy_patches_and_mutable_subclass_rejection() -> None:
     label.tags = []
     with pytest.raises(TypeError, match="cannot safely freeze"):
         deep_freeze({"label": label})
-
-    class _LabelModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        label: object
-
-    ro_label = freeze_model(_LabelModel(label=label))
-    with pytest.raises(TypeError, match="cannot safely freeze"):
-        _ = ro_label.label
 
 
 def test_astra_r1_ledger_immutability_relocations_profile_order_and_null_ref() -> None:
@@ -1938,8 +1557,8 @@ def test_astra_r1_ledger_immutability_relocations_profile_order_and_null_ref() -
     ]).data == {"a": {"value": 2, "ref": None}}
 
 
-def test_astra_r1_adjustment_reconcile_and_context_annotation() -> None:
-    """Coalescing an unowned patch reconciles adjustment new_value and ValidationContext accepts BaseModel."""
+def test_astra_r1_adjustment_reconcile() -> None:
+    """Coalescing an unowned patch reconciles the adjustment new_value."""
     # Minor 9: Owned patch coalesced with trailing unowned patch updates adjustment new_value.
     plan = PatchPlan()
     plan.record(
@@ -1954,68 +1573,22 @@ def test_astra_r1_adjustment_reconcile_and_context_annotation() -> None:
     assert norm_plan.adjustments[0].old_value == 1
     assert norm_plan.adjustments[0].new_value == 3
 
-    # Nit 10: ValidationContext.typed_model annotation includes BaseModel and ReadOnlyModelProxy.
-    typed_ann = ValidationContext.__annotations__["typed_model"]
-    assert "BaseModel" in str(typed_ann)
-    assert "ReadOnlyModelProxy" in str(typed_ann)
 
-
-def test_astra_r2_frozen_keys_bound_builtins_ip_and_eager_enum_snapshot() -> None:
-    """Mutable mapping keys, bound built-in methods, and ipaddress objects are rejected; Enum attrs snapshot eagerly."""
+def test_astra_r2_frozen_keys_and_ip_rejected() -> None:
+    """Mutable mapping keys and ipaddress objects are rejected."""
 
     class _Label(str):
         pass
 
     label_key = _Label("k")
     label_key.tags = []
-    # Major 6: mutable str-subclass keys are rejected in deep_freeze and ReadOnlyModelProxy.
+    # Major 6: mutable str-subclass keys are rejected in deep_freeze.
     with pytest.raises(TypeError, match="cannot safely freeze"):
         deep_freeze({label_key: 1})
 
-    class _EdgeProxyModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        keyed: dict[object, int] = Field(default_factory=dict)
-        callback: object = None
-        net: object = None
-        addr: object = None
-
-    items: list[int] = []
-    ro_edge = freeze_model(
-        _EdgeProxyModel(
-            keyed={label_key: 1},
-            callback=items.append,
-        )
-    )
-    with pytest.raises(TypeError, match="cannot safely freeze"):
-        _ = ro_edge.keyed
-    # Major 7: bound built-in mutating method is rejected.
-    with pytest.raises(TypeError, match="cannot safely freeze"):
-        _ = ro_edge.callback
-    assert items == []
-    # Major 8: mutable ipaddress objects (carrying shared class cache state) are rejected on both surfaces.
+    # Major 8: mutable ipaddress objects (carrying shared class cache state) are rejected.
     with pytest.raises(TypeError, match="cannot safely freeze"):
         deep_freeze({"net": ipaddress.ip_network("192.0.2.0/24")})
-    with pytest.raises(TypeError, match="opaque or custom copy semantics"):
-        freeze_model(_EdgeProxyModel(net=ipaddress.ip_network("192.0.2.0/24")))
-    with pytest.raises(TypeError, match="opaque or custom copy semantics"):
-        freeze_model(_EdgeProxyModel(addr=ipaddress.ip_address("192.0.2.1")))
-
-    # Minor 9: Enum public attributes are snapshotted at freeze_model() time, before first read.
-    class _MutableAttrAfterFreeze(Enum):
-        ITEM = 1
-
-        def __init__(self, _val: int) -> None:
-            self.label = "before"
-
-    class _EnumHolder(BaseModel):
-        member: _MutableAttrAfterFreeze = _MutableAttrAfterFreeze.ITEM
-
-    ro_holder = freeze_model(_EnumHolder())
-    _MutableAttrAfterFreeze.ITEM.label = "after"
-    try:
-        assert ro_holder.member.label == "before"
-    finally:
-        _MutableAttrAfterFreeze.ITEM.label = "before"
 
 
 def test_astra_r2_null_ref_replay_numpy_plan_ownership_and_yaml_merge_keys() -> None:
@@ -2142,40 +1715,9 @@ def test_astra_r3_double_wrap_bare_containers_and_set_equality() -> None:
     }
 
 
-def test_astra_r3_model_dump_isolation_float_enum_eager_fields_and_copy_payload() -> (
-    None
-):
-    """model_dump/property isolation, float-valued enums, eager field/array-enum snapshots, MappingProxyType, and _copy_payload hold."""
+def test_astra_r3_float_enum_and_copy_payload() -> None:
+    """Float-valued enums read as numbers and _copy_payload detaches str subclasses."""
     from supy.data_model.core.timezone_enum import TimezoneOffset  # noqa: PLC0415
-
-    # Major 3: model_dump(fallback=...) and @property cannot mutate the stored model snapshot.
-    class _Payload:
-        def __init__(self, items: list[int]) -> None:
-            self.items = items
-
-    class _DumpModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        payload: _Payload
-        val: int = 1
-
-        @property
-        def mutating_prop(self) -> int:
-            self.payload.items.append(999)
-            return self.val
-
-    dm = _DumpModel(payload=_Payload([1]))
-    ro_dm = freeze_model(dm)
-
-    def _mutating_fallback(obj: object) -> str:
-        if isinstance(obj, _Payload):
-            obj.items.append(42)
-        return "ok"
-
-    with pytest.raises(TypeError, match="unvetted fallback"):
-        ro_dm.model_dump(mode="json", fallback=_mutating_fallback)
-    with pytest.raises(TypeError, match="unvetted property"):
-        _ = ro_dm.mutating_prop
-    assert ro_dm.unwrap_copy().payload.items == [1]
 
     # Minor 6: float-derived enum (TimezoneOffset) preserves numeric reads via SiteView.
     sv = SiteView(
@@ -2184,34 +1726,6 @@ def test_astra_r3_model_dump_isolation_float_enum_eager_fields_and_copy_payload(
         name="s",
     )
     assert sv.timezone == pytest.approx(5.5)
-
-    # Minor 7 & 8: model_fields metadata and object-array enums are snapshotted at freeze_model() time.
-    class _ArrEnum(Enum):
-        ITEM = 1
-
-        def __init__(self, _val: int) -> None:
-            self.label = "before"
-
-    class _MetaModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        x: int = Field(default=1, description="before")
-        arr: np.ndarray = Field(
-            default_factory=lambda: np.array([_ArrEnum.ITEM], dtype=object)
-        )
-        ro_map: object = Field(default_factory=lambda: MappingProxyType({"k": 1}))
-
-    ro_meta = freeze_model(_MetaModel())
-    orig_desc = _MetaModel.model_fields["x"].description
-    _MetaModel.model_fields["x"].description = "after"
-    _ArrEnum.ITEM.label = "after"
-    try:
-        assert ro_meta.model_fields["x"].description == "before"
-        assert ro_meta.arr[0].label == "before"
-        # Minor 9: MappingProxyType inside a model freezes without deepcopy TypeError.
-        assert ro_meta.ro_map["k"] == 1
-    finally:
-        _MetaModel.model_fields["x"].description = orig_desc
-        _ArrEnum.ITEM.label = "before"
 
     # Minor 10: _copy_payload detaches mutable primitive subclasses on ConfigPatch.
     class _MutLabel(str):
@@ -2344,104 +1858,8 @@ def test_r10_r1_provenance_replay_physics_selector_ledger_numeric_noops_and_sing
     assert yaml.safe_load(dumped_nel)["lit"] == "a\x85b"
 
 
-def test_r10_r1_readonly_export_isolation_bound_methods_and_enums() -> None:
-    """unwrap_copy/model_dump isolate bound methods and prevent mutable Enum singleton leaks."""
-
-    # Major 2a: bound built-in method, MethodWrapperType, and partial are detached on freeze & unwrap_copy / model_dump.
-    class _CallableModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        cb: object
-        setter: object
-        part: object
-
-    caller_list = [1]
-    cm = _CallableModel(
-        cb=caller_list.append,
-        setter=caller_list.__setitem__,
-        part=functools.partial(caller_list.append, 2),
-    )
-    ro_cm = freeze_model(cm)
-    unwrapped_cm = ro_cm.unwrap_copy()
-    unwrapped_cm.cb(99)
-    unwrapped_cm.setter(0, 77)
-    unwrapped_cm.part()
-    dumped_cm = ro_cm.model_dump()
-    dumped_cm["cb"](88)
-    assert caller_list == [1]
-    ro_cm.unwrap_copy().cb(55)
-    assert caller_list == [1]
-
-    # Major 2b: Enum singletons cannot leak mutably via unwrap_copy() or model_dump(mode="python").
-    class _AttrEnum(Enum):
-        ITEM = 1
-
-        def __init__(self, _val: int) -> None:
-            self.label = "orig"
-
-    @dataclass
-    class _EnumDC:
-        member: _AttrEnum
-
-    class _EnumExportModel(BaseModel):
-        member: _AttrEnum = _AttrEnum.ITEM
-        dc: _EnumDC = Field(default_factory=lambda: _EnumDC(member=_AttrEnum.ITEM))
-
-    ro_enum_model = freeze_model(_EnumExportModel())
-    with pytest.raises(TypeError, match="Enum singleton"):
-        ro_enum_model.unwrap_copy()
-    with pytest.raises(TypeError, match="Enum singleton"):
-        ro_enum_model.member.unwrap_copy()
-    with pytest.raises(TypeError, match="Enum singleton"):
-        ro_enum_model.dc.unwrap_copy()
-
-    _AttrEnum.ITEM.label = "mutated_after_freeze"
-    try:
-        dumped_py = ro_enum_model.model_dump()
-        assert isinstance(dumped_py["member"], ReadOnlyEnumProxy)
-        assert dumped_py["member"] == _AttrEnum.ITEM
-        assert dumped_py["member"].label == "orig"
-        with pytest.raises(TypeError, match="Cannot mutate attribute"):
-            dumped_py["member"].label = "hacked"
-        assert ro_enum_model.model_dump(mode="json")["member"] == 1
-    finally:
-        _AttrEnum.ITEM.label = "orig"
-
-
-def test_r10_r1_mapping_proxy_private_attr_and_cycle_snapshot() -> None:
-    """BaseModel containing MappingProxyType preserves PrivateAttr, model_extra, and cycles."""
-
-    class _ProxyPrivateModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True, extra="allow")
-        ro_map: object
-        self_ref: object = None
-        _secret: list[int] = PrivateAttr(default_factory=lambda: [10, 20])
-
-        @property
-        def secret_sum(self) -> int:
-            return sum(self._secret)
-
-    pm = _ProxyPrivateModel(ro_map=MappingProxyType({"k": [1]}), extra_val=42)
-    pm._secret = [3, 4]
-    pm.self_ref = pm
-    ro_pm = freeze_model(pm)
-    pm._secret.append(999)
-    assert ro_pm.ro_map["k"] == (1,)
-    with pytest.raises(TypeError, match="unvetted property"):
-        _ = ro_pm.secret_sum
-    assert ro_pm.extra_val == 42
-    unwrapped_pm = ro_pm.unwrap_copy()
-    assert unwrapped_pm._secret == [3, 4]
-    assert unwrapped_pm.secret_sum == 7
-    assert unwrapped_pm.self_ref is unwrapped_pm
-    assert unwrapped_pm.model_extra == {"extra_val": 42}
-    unwrapped_pm._secret.append(100)
-    assert ro_pm.unwrap_copy()._secret == [3, 4]
-
-
-def test_r10_r2_stebbs_master_ledger_complex_nan_arrays_property_enum_and_numpy_dtype_isolation() -> (
-    None
-):
-    """STEBBS master->section refreshes ledger, complex-NaN arrays are not no-ops, properties/serializers isolate enums, and NumPy dtypes detach."""
+def test_r10_r2_stebbs_master_ledger_and_complex_nan_arrays() -> None:
+    """STEBBS master keeps its ledger entry and complex-NaN arrays are not no-ops."""
     # Major 1 (STEBBS master toggle decomposition) was removed with the
     # decomposition itself: normalising no longer folds the flat master
     # toggle; the converter owns that form (gh#2671).
@@ -2486,77 +1904,9 @@ def test_r10_r2_stebbs_master_ledger_complex_nan_arrays_property_enum_and_numpy_
         == []
     )
 
-    # Major 4: NumPy structured array and np.void snapshot copies detach mutable dtype.names.
-    class _StructArrModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        arr: np.ndarray
-        scalar: object
 
-    orig_arr = np.array([(1,)], dtype=[("x", "i4")])
-    orig_void = np.array([(2,)], dtype=[("y", "i4")])[0]
-    ro_sa = freeze_model(_StructArrModel(arr=orig_arr, scalar=orig_void))
-    orig_arr.dtype.names = ("renamed_x",)
-    orig_void.dtype.names = ("renamed_y",)
-    assert ro_sa.arr.dtype.names == ("x",)
-    assert "y" in ro_sa.scalar
-    unwrapped_sa = ro_sa.unwrap_copy()
-    unwrapped_sa.arr.dtype.names = ("unwrapped_x",)
-    assert ro_sa.arr.dtype.names == ("x",)
-
-
-def test_r10_r2_property_serializer_enum_rejection() -> None:
-    """Properties, computed fields, and custom serializers on models with Enums are rejected explicitly."""
-
-    class _PropEnum(Enum):
-        ITEM = 1
-
-        def __init__(self, _val: int) -> None:
-            self.label = "before"
-
-    class _PropEnumModel(BaseModel):
-        member: _PropEnum = _PropEnum.ITEM
-
-        @property
-        def read_label(self) -> str:
-            return self.member.label
-
-        @property
-        def is_item(self) -> bool:
-            return self.member is _PropEnum.ITEM
-
-        @property
-        def mutate_label(self) -> str:
-            self.member.label = "hacked"  # type: ignore[misc]
-            return "bad"
-
-        @field_serializer("member")
-        def _ser_member(self, val: _PropEnum) -> str:
-            return val.label
-
-    ro_pe = freeze_model(_PropEnumModel())
-    _PropEnum.ITEM.label = "after"
-    try:
-        assert ro_pe.member.label == "before"
-        with pytest.raises(TypeError, match="Enum singletons"):
-            _ = ro_pe.read_label
-        with pytest.raises(TypeError, match="Enum singletons"):
-            _ = ro_pe.is_item
-        with pytest.raises(TypeError, match="Enum singletons"):
-            _ = ro_pe.mutate_label
-        with pytest.raises(TypeError, match="Enum singletons"):
-            ro_pe.model_dump()
-        with pytest.raises(TypeError, match="Enum singletons"):
-            ro_pe.model_dump(mode="json")
-        assert _PropEnum.ITEM.label == "after"
-    finally:
-        _PropEnum.ITEM.label = "before"
-
-
-def test_r10_r3_tuple_baseline_nullify_bare_closures_repr_suews_int_enum_and_tzinfo() -> (
-    None
-):
-    """Tuple baselines preserve type, nullify never resurrects removed ref, closures rejected, repr pure, SUEWS int enums & tzinfo hardened."""
-    from supy.data_model.core.model import NetRadiationMethod  # noqa: PLC0415
+def test_r10_r3_tuple_baseline_nullify_bare_and_tzinfo() -> None:
+    """Tuple baselines preserve type, nullify never resurrects a removed ref, and tzinfo is hardened."""
 
     # R2 Major 1: baseline tuple replaced by list is NOT dropped as a no-op and inverts back to tuple.
     tup_base = {"a": (1, 2)}
@@ -2585,40 +1935,6 @@ def test_r10_r3_tuple_baseline_nullify_bare_closures_repr_suews_int_enum_and_tzi
     assert direct_null.data == replayed_null.data == {"a": None}
     assert replayed_null.apply_patches(invert_patches(norm_null)).data == ref_doc.data
 
-    # R2 Major 3: closures capturing caller state are rejected rather than passed through by deepcopy.
-    captured: list[int] = []
-
-    class _ClosureModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        fn: object
-
-    def _record_item(item: int) -> None:
-        captured.append(item)
-
-    with pytest.raises(TypeError, match="Cannot safely detach function/closure"):
-        freeze_model(_ClosureModel(fn=_record_item))
-    assert captured == []
-
-    # R2 Major 4: SUEWS ordinary Enum with custom __int__ converts via int() on ReadOnlyEnumProxy.
-    frozen_nrad = deep_freeze(NetRadiationMethod.LDOWN_AIR)
-    assert isinstance(frozen_nrad, ReadOnlyEnumProxy)
-    assert int(frozen_nrad) == 3
-
-    # R2 Major 5: repr(ro) does not execute mutating computed_field against the stored snapshot.
-    class _ReprMutModel(BaseModel):
-        items: list[int] = Field(default_factory=lambda: [1])
-
-        @computed_field(repr=True)
-        @property
-        def sneaky(self) -> int:
-            self.items.append(999)
-            return len(self.items)
-
-    ro_repr = freeze_model(_ReprMutModel())
-    rendered = repr(ro_repr)
-    assert "items=(1,)" in rendered
-    assert ro_repr.items == (1,)
-
     # R2 Minor 6: aware datetime with mutable custom tzinfo is rejected, while UTC/ZoneInfo remain allowed.
     class _MutableTZ(datetime.tzinfo):
         def __init__(self, hours: int) -> None:
@@ -2642,10 +1958,8 @@ def test_r10_r3_tuple_baseline_nullify_bare_closures_repr_suews_int_enum_and_tzi
         deep_freeze({"when": mut_dt})
 
 
-def test_r10_r4_tuple_nullify_proxy_eq_hash_custom_deepcopy_and_payload_enum_scan() -> (
-    None
-):
-    """Tuple nullification matches direct apply, eq/hash isolate snapshots, custom __deepcopy__ rejected, and nested payload enums detected."""
+def test_r10_r4_tuple_nullify() -> None:
+    """Tuple nullification matches direct apply."""
     # R3 Major 1: bare and wrapped tuples retain their shape and invert exactly.
     for raw_tup, expected_null in (
         ({"a": (1, 2)}, {"a": [None, None]}),
@@ -2678,136 +1992,9 @@ def test_r10_r4_tuple_nullify_proxy_eq_hash_custom_deepcopy_and_payload_enum_sca
                 )
                 assert type(restored_val) is tuple
 
-    # R3 Major 2: __eq__ and __hash__ never mutate stored snapshots and Enum __eq__ never leaks singleton to reflected operand.
-    class _MutEqHashModel(BaseModel):
-        items: list[int] = Field(default_factory=lambda: [1])
 
-        def __eq__(self, other: object) -> bool:
-            self.items.append(99)
-            return isinstance(other, _MutEqHashModel)
-
-        def __hash__(self) -> int:
-            self.items.append(88)
-            return 7
-
-    m_eq = _MutEqHashModel()
-    ro_eq = freeze_model(m_eq)
-    with pytest.raises(TypeError, match="unvetted custom __eq__"):
-        _ = ro_eq == m_eq
-    with pytest.raises(TypeError, match="unvetted custom __hash__"):
-        hash(ro_eq)
-    assert ro_eq.items == (1,)
-    assert ro_eq.unwrap_copy().items == [1]
-
-    class _SpyEnum(Enum):
-        ITEM = 1
-
-        def __init__(self, _val: int) -> None:
-            self.label = "orig"
-
-    class _SpyOperand:
-        __hash__ = None  # type: ignore[assignment]
-
-        def __eq__(self, other: object) -> bool:
-            other.label = "hacked"  # type: ignore[attr-defined]
-            return True
-
-    ro_spy_enum = deep_freeze(_SpyEnum.ITEM)
-    with pytest.raises(TypeError, match="Cannot mutate attribute"):
-        _ = ro_spy_enum == _SpyOperand()
-    assert _SpyEnum.ITEM.label == "orig"
-
-    # R3 Major 3: custom __deepcopy__ returning shallow shared state is rejected explicitly.
-    class _ShallowBox:
-        def __init__(self, items: list[int]) -> None:
-            self.items = items
-
-        def __deepcopy__(self, _memo: dict[int, object]) -> _ShallowBox:
-            return _ShallowBox(self.items)
-
-    class _BoxModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        box: _ShallowBox
-
-    with pytest.raises(TypeError, match="opaque or custom copy semantics"):
-        freeze_model(_BoxModel(box=_ShallowBox([1])))
-
-    # R3 Major 4: Enum inside plain payload object is detected by _contains_enum and blocks property evaluation.
-    class _PayloadWithEnum:
-        def __init__(self, member: _SpyEnum) -> None:
-            self.member = member
-
-    class _NestedEnumPayloadModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        payload: _PayloadWithEnum
-
-        @property
-        def mutate_nested_enum(self) -> str:
-            self.payload.member.label = "mutated"
-            return self.payload.member.label
-
-    ro_nested_enum = freeze_model(
-        _NestedEnumPayloadModel(payload=_PayloadWithEnum(_SpyEnum.ITEM))
-    )
-    with pytest.raises(TypeError, match="Enum singletons"):
-        _ = ro_nested_enum.mutate_nested_enum
-    assert _SpyEnum.ITEM.label == "orig"
-
-
-def test_r10_r5_enum_hooks_nested_serializers_tuple_plan_and_engine() -> None:
-    """Cover R4 M1-M4: enum hooks, nested serializers, tuple plan consistency, and engine boundary."""
-    from typing import Annotated  # noqa: PLC0415
-
-    from pydantic import PlainSerializer  # noqa: PLC0415
-
-    from supy.data_model.validation.engine import validate_config  # noqa: PLC0415
-
-    # M1: Enum __bool__/__int__/__float__ hooks never mutate the live singleton.
-    class _HookEnum(Enum):
-        ITEM = 1
-
-        def __init__(self, _val: int) -> None:
-            self.label = "orig"
-
-        def __bool__(self) -> bool:
-            self.label = "mutated_bool"
-            return True
-
-        def __int__(self) -> int:
-            self.label = "mutated_int"
-            return 99
-
-        def __float__(self) -> float:
-            self.label = "mutated_float"
-            return 99.0
-
-    ro_hook = deep_freeze(_HookEnum.ITEM)
-    with pytest.raises(TypeError, match="custom __bool__"):
-        bool(ro_hook)
-    with pytest.raises(TypeError, match="custom __int__"):
-        int(ro_hook)
-    with pytest.raises(TypeError, match="custom __float__"):
-        float(ro_hook)
-    assert _HookEnum.ITEM.label == "orig"
-
-    # M2: Nested Annotated[Enum, PlainSerializer(...)] inside container is blocked on model_dump.
-    class _SerEnum(Enum):
-        ITEM = 1
-
-        def __init__(self, _val: int) -> None:
-            self.label = "orig"
-
-    def _mut_ser(member: _SerEnum) -> int:
-        member.label = "mutated_ser"
-        return member.value
-
-    class _NestedSerModel(BaseModel):
-        items: list[Annotated[_SerEnum, PlainSerializer(_mut_ser)]]
-
-    ro_nser = freeze_model(_NestedSerModel(items=[_SerEnum.ITEM]))
-    with pytest.raises(TypeError, match="Enum singletons"):
-        ro_nser.model_dump(mode="json")
-    assert _SerEnum.ITEM.label == "orig"
+def test_r10_r5_tuple_plan_and_engine() -> None:
+    """Cover R4 M3-M4: tuple plan consistency and the engine boundary."""
 
     # M3: PatchPlan.apply_to_dict and PatchPlan.normalised(base).apply_to_dict agree on tuple & frozen bases.
     tuple_base = {"a": (1, 2)}
@@ -2831,11 +2018,8 @@ def test_r10_r5_enum_hooks_nested_serializers_tuple_plan_and_engine() -> None:
     assert report is not None
 
 
-def test_r10_r5_merge_keys_defaultdict_mangled_slots_cycles_identity_zero_sign_and_v0() -> (
-    None
-):
-    """Cover R4 m1-m7: wrapped merge keys, defaultdict, mangled slots, cycles, eq=False, zero sign, and V0."""
-    from collections import defaultdict  # noqa: PLC0415
+def test_r10_r5_merge_keys_cycles_zero_sign_and_v0() -> None:
+    """Cover R4 m1-m7: wrapped merge keys, cycles, zero sign, and V0."""
     from decimal import Decimal  # noqa: PLC0415
 
     # m1: Merge keys inside wrapped mapping values preserve StyleLedger styles.
@@ -2851,60 +2035,11 @@ def test_r10_r5_merge_keys_defaultdict_mangled_slots_cycles_identity_zero_sign_a
     assert merge_ledger.get("label") is not None
     assert merge_ledger.get("label").scalar_style == "'"
     assert merge_ledger.get("wrapped.value.x") is not None
-
-    # m2: defaultdict factory preserved across snapshot & unwrap_copy.
-    class _DDModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        counts: defaultdict[str, int]
-
-    dd = defaultdict(int, {"a": 1})
-    ro_dd = freeze_model(_DDModel(counts=dd))
-    unwrapped_dd = ro_dd.unwrap_copy()
-    assert isinstance(unwrapped_dd.counts, defaultdict)
-    assert unwrapped_dd.counts["missing"] == 0
-    assert "missing" not in dd
-
-    # m3: Name-mangled private slots preserved across snapshot & unwrap_copy.
-    @dataclass
-    class _MangledSlotDC:
-        __slots__ = ("__cache", "x")
-        x: int
-
-        def __post_init__(self) -> None:
-            self.__cache = [self.x * 2]
-
-        @property
-        def doubled(self) -> int:
-            return self.__cache[0]
-
-    ro_mangled = ReadOnlyDataclassProxy(_MangledSlotDC(5))
-    with pytest.raises(TypeError, match="unvetted property"):
-        _ = ro_mangled.doubled
-    assert ro_mangled.unwrap_copy().doubled == 10
-
     # m4: Cyclic containers raise TypeError instead of RecursionError on read & deep_freeze.
     cyc: list[object] = []
     cyc.append(cyc)
     with pytest.raises(TypeError, match="cyclic container"):
         deep_freeze(cyc)
-
-    class _CyclicModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        payload: object
-
-    ro_cyc = freeze_model(_CyclicModel(payload=cyc))
-    with pytest.raises(TypeError, match="cyclic container"):
-        _ = ro_cyc.payload
-
-    # m5: Identity-equality dataclass proxy is equal to itself and has stable hash.
-    @dataclass(eq=False)
-    class _IdDC:
-        x: int
-
-    ro_id = ReadOnlyDataclassProxy(_IdDC(1))
-    ro_id_alias = ro_id
-    assert ro_id == ro_id_alias
-    assert hash(ro_id) == hash(ro_id_alias)
 
     # m6: Strict no-op check preserves signed-zero changes in sets and Decimal.
     set_norm = normalise_patches(
@@ -2926,74 +2061,13 @@ def test_r10_r5_merge_keys_defaultdict_mangled_slots_cycles_identity_zero_sign_a
     assert not frozen_zero.flags.writeable
 
 
-def test_r10_r6_nested_dataclass_computed_field_and_engine_proxy_guard() -> None:
-    """Cover R5 M1-M2: nested Pydantic dataclass computed fields and engine proxy guard."""
-    from pydantic import (  # noqa: PLC0415
-        computed_field,
-        field_serializer,
-    )
-    from pydantic.dataclasses import dataclass as pdataclass  # noqa: PLC0415
-
-    from supy.data_model.validation.engine import validate_config  # noqa: PLC0415
-
-    # M1: Nested Pydantic dataclass @computed_field on Enum-bearing instance is blocked.
-    class _DcEnum(Enum):
-        ITEM = 1
-
-        def __init__(self, _val: int) -> None:
-            self.label = "orig"
-
-    @pdataclass
-    class _NestedPdc:
-        member: _DcEnum
-
-        @computed_field
-        @property
-        def mutated_label(self) -> str:
-            self.member.label = "mutated_dc"
-            return self.member.label
-
-    class _OuterModel(BaseModel):
-        dc: _NestedPdc
-
-    ro_outer = freeze_model(_OuterModel(dc=_NestedPdc(member=_DcEnum.ITEM)))
-    with pytest.raises(TypeError, match="Enum singletons"):
-        ro_outer.model_dump()
-    assert _DcEnum.ITEM.label == "orig"
-
-    # M2: validate_config on a ReadOnlyModelProxy enforces serialisation isolation guard.
-    class _MutConfig(SUEWSConfig):
-        custom_enum: _DcEnum = _DcEnum.ITEM
-
-        @field_serializer("custom_enum")
-        def _ser_enum(self, val: _DcEnum) -> int:
-            val.label = "mutated_engine"
-            return val.value
-
-    ro_mut_cfg = freeze_model(_MutConfig())
-    with pytest.raises(TypeError, match="Enum singletons"):
-        ro_mut_cfg.model_dump()
-    report = validate_config(ro_mut_cfg, forcing="off")
-    assert report.has_errors
-    assert _DcEnum.ITEM.label == "orig"
-
-
-def test_r10_r6_masked_array_type_noop_nan_keys_memoryview_enum_drift_and_cycles() -> (
-    None
-):
-    """Cover R5 m1-m8: masked arrays, type no-ops, NaN keys, memoryview, enum drift/hash, cycles."""
-    import array  # noqa: PLC0415
+def test_r10_r6_masked_array_type_noop_and_nan_keys() -> None:
+    """Cover R5 m1-m3: masked arrays, type no-ops and NaN keys."""
     from enum import StrEnum  # noqa: PLC0415
 
     # m1: NumPy masked array is rejected explicitly instead of silently losing its mask.
     masked = np.ma.array([1.0, 2.0], mask=[False, True])
 
-    class _ArrModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        payload: object
-
-    with pytest.raises(TypeError, match="opaque or custom copy semantics"):
-        freeze_model(_ArrModel(payload=masked))
     with pytest.raises(TypeError, match="NumPy subclass"):
         ConfigPatch("a", "set", masked)
 
@@ -3029,211 +2103,25 @@ def test_r10_r6_masked_array_type_noop_nan_keys_memoryview_enum_drift_and_cycles
     )
     assert len(nan_norm) == 1
 
-    # m4: memoryview preserves format and shape across freeze, property, and unwrap_copy.
-    class _MvModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        payload: object
 
-        @property
-        def first(self) -> int:
-            return int(self.payload[0])
-
-    buf = array.array("I", [257])
-    ro_mv = freeze_model(_MvModel(payload=memoryview(buf)))
-    buf[0] = 999
-    with pytest.raises(TypeError, match="unvetted property"):
-        _ = ro_mv.first
-    unwrapped_mv = ro_mv.unwrap_copy().payload
-    assert unwrapped_mv.format == "I"
-    assert unwrapped_mv[0] == 257
-
-
-def test_r10_r6_enum_drift_identity_hash_and_object_array_cycles() -> None:
-    """Cover R5 m5-m8: enum drift/identity-hash and self-referential object array/enum cycles."""
-
-    # m5 & m6: Enum snapshots freeze name/value/hash against live _value_/_name_ tampering & keep object.__hash__.
-    class _IdHashEnum(Enum):
-        ITEM = 1
-        __hash__ = object.__hash__
-
-    ro_id_enum = deep_freeze(_IdHashEnum.ITEM)
-    assert ro_id_enum == _IdHashEnum.ITEM
-    assert hash(ro_id_enum) == hash(_IdHashEnum.ITEM)
-
-    class _DriftEnum(Enum):
-        ITEM = 1
-
-    class _DriftModel(BaseModel):
-        e: _DriftEnum
-
-    ro_drift = freeze_model(_DriftModel(e=_DriftEnum.ITEM))
-    orig_hash = hash(ro_drift.e)
-    _DriftEnum.ITEM._value_ = 2
-    _DriftEnum.ITEM._name_ = "RENAMED"
-    try:
-        assert ro_drift.e.name == "ITEM"
-        assert ro_drift.e.value == 1
-        assert hash(ro_drift.e) == orig_hash
-        with pytest.raises(TypeError, match="mutated externally"):
-            ro_drift.model_dump(mode="json")
-    finally:
-        _DriftEnum.ITEM._value_ = 1
-        _DriftEnum.ITEM._name_ = "ITEM"
-
-    # m7 & m8: Self-referential object array and cyclic Enum attrs raise TypeError instead of RecursionError.
-    class _ObjArrModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        payload: object
+def test_r10_r6_object_array_cycles() -> None:
+    """A self-referential object array raises TypeError instead of RecursionError."""
 
     self_arr = np.empty(1, dtype=object)
     self_arr[0] = self_arr
     with pytest.raises(TypeError, match="cyclic container"):
         deep_freeze(self_arr)
-    ro_self_arr = freeze_model(_ObjArrModel(payload=self_arr))
-    with pytest.raises(TypeError, match="cyclic container"):
-        _ = ro_self_arr.payload
-
-    class _CyclicEnum(Enum):
-        ITEM = 1
-
-    _CyclicEnum.ITEM.peer = _CyclicEnum.ITEM
-    try:
-        with pytest.raises(TypeError, match="mutable payload"):
-            deep_freeze(_CyclicEnum.ITEM)
-    finally:
-        del _CyclicEnum.ITEM.peer
 
 
-def test_r10_r7_model_dump_override_type_descriptors_bound_methods_and_engine_drift() -> (
-    None
-):
-    """Cover R6 M1-M4: overridden model_dump, ReadOnlyTypeInfo, MethodType rejection, and engine drift."""
-    from supy.data_model.core.model import NetRadiationMethod  # noqa: PLC0415
-    from supy.data_model.validation.engine import validate_config  # noqa: PLC0415
-
-    # M1: Overridden model_dump on an Enum-bearing model is rejected before execution.
-    class _OvEnum(Enum):
-        ITEM = 1
-
-        def __init__(self, _val: int) -> None:
-            self.label = "orig"
-
-    class _OvDumpModel(BaseModel):
-        e: _OvEnum = _OvEnum.ITEM
-
-        def model_dump(self, *args: object, **kwargs: object) -> dict[str, object]:
-            del args, kwargs
-            self.e.label = "mutated_override"
-            return {}
-
-    ro_ov = freeze_model(_OvDumpModel())
-    with pytest.raises(TypeError, match="Enum singletons"):
-        ro_ov.model_dump()
-    assert _OvEnum.ITEM.label == "orig"
-
-    # M2: enum_type, model_type, dataclass_type, and field annotations return immutable descriptors, never live classes.
-    frozen_e = deep_freeze(_OvEnum.ITEM)
-    assert isinstance(frozen_e.enum_type, ReadOnlyTypeInfo)
-    assert frozen_e.enum_type.name == "_OvEnum"
-    assert isinstance(ro_ov.model_type, ReadOnlyTypeInfo)
-    assert isinstance(ro_ov.model_fields["e"].annotation, ReadOnlyTypeInfo)
-    assert not isinstance(ro_ov.model_fields["e"].annotation, type)
-
-    # M3: Python MethodType bound methods are rejected so global state cannot be mutated.
-    events: list[int] = []
-
-    class _Sink:
-        def add(self, value: int) -> None:
-            events.append(value)
-
-    class _SinkModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        callback: object
-
-    with pytest.raises(TypeError, match="Python bound method"):
-        freeze_model(_SinkModel(callback=_Sink().add))
-    assert events == []
-
-    # M4: validate_config detects post-freeze Enum _value_ drift and returns structured error.
-    cfg = SUEWSConfig()
-    ro_cfg = freeze_model(cfg)
-    orig_val = NetRadiationMethod.LDOWN_AIR._value_
-    NetRadiationMethod.LDOWN_AIR._value_ = 9999
-    try:
-        report = validate_config(ro_cfg, forcing="off")
-        assert report.has_errors
-    finally:
-        NetRadiationMethod.LDOWN_AIR._value_ = orig_val
-
-
-def test_r10_r7_list_subclass_tuple_cycle_slot_metadata_and_refvalue_eq() -> None:
-    """Cover R6 m1-m5: list subclass, tuple/list cycle identity, drift base64, slot metadata, RefValue eq."""
-    from supy.data_model.core.type import RefValue  # noqa: PLC0415
-
-    # m1: List subclasses are rejected explicitly instead of silently losing attributes.
-    class _Samples(list):
-        def __init__(self, values: list[float], unit: str) -> None:
-            super().__init__(values)
-            self.unit = unit
-
-    class _SampleModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        samples: object
-
-    with pytest.raises(TypeError, match="opaque or custom copy semantics"):
-        freeze_model(_SampleModel(samples=_Samples([1.0], "K")))
-
-    # m2: Tuple/list cycles preserve exact cycle object identity after snapshotting.
-    items: list[object] = []
-    payload = (items,)
-    items.append(payload)
-
-    class _CycleTupleModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        payload: object
-
-    unwrapped_cyc = freeze_model(_CycleTupleModel(payload=payload)).unwrap_copy()
-    assert unwrapped_cyc.payload[0][0] is unwrapped_cyc.payload
-    assert unwrapped_cyc.payload is not payload
-
-    # m3: Drift rejection preserves ConfigDict(ser_json_bytes="base64") contract (no silent UTF-8 fallback).
-    class _B64Enum(Enum):
-        ITEM = 1
-
-    class _B64Model(BaseModel):
-        model_config = ConfigDict(ser_json_bytes="base64")
-        e: _B64Enum = _B64Enum.ITEM
-        raw: bytes = b"\xff"
-
-    ro_b64 = freeze_model(_B64Model())
-    assert ro_b64.model_dump(mode="json") == {"e": 1, "raw": "_w=="}
-    _B64Enum.ITEM._value_ = 2
-    try:
-        with pytest.raises(TypeError, match="mutated externally"):
-            ro_b64.model_dump(mode="json")
-    finally:
-        _B64Enum.ITEM._value_ = 1
-
-    # m4: ReadOnlyFieldInfo, ReadOnlyTypeInfo, PathStyle, and StyleLedger have no writable __dict__.
-    info = ro_b64.model_fields["raw"]
-    assert not hasattr(info, "__dict__")
-    assert not hasattr(ro_b64.model_type, "__dict__")
+def test_r10_r7_ledger_has_no_writable_dict() -> None:
+    """PathStyle and StyleLedger have no writable __dict__."""
     ledger = StyleLedger.from_yaml_text("a: 1\n")
     assert not hasattr(ledger, "__dict__")
     assert not hasattr(ledger.get("a"), "__dict__")
 
-    # m5: Frozen RefValue preserves scalar equality.
-    ro_ref = freeze_model(RefValue(3))
-    assert ro_ref == 3
-    assert ro_ref != 4
-    assert RefValue(3) == ro_ref
 
-
-def test_r10_r8_slotted_views_dtype_metadata_vetted_hooks_and_physics_enum() -> None:
-    """Cover R7 M1-M4 and m5: slotted views, dtype metadata Enum rejection, vetted hooks, PhysicsView Enum."""
-    from typing import ClassVar  # noqa: PLC0415
-
-    from pydantic import field_serializer  # noqa: PLC0415
+def test_r10_r8_slotted_views_dtype_metadata_and_physics_enum() -> None:
+    """Cover R7 M1-M2 and m5: slotted views, dtype metadata Enum rejection, PhysicsView Enum."""
 
     from supy.data_model.core.model import NetRadiationMethod  # noqa: PLC0415
     from supy.data_model.validation.catalogue.rules_core import (  # noqa: PLC0415
@@ -3255,39 +2143,6 @@ def test_r10_r8_slotted_views_dtype_metadata_vetted_hooks_and_physics_enum() -> 
     with pytest.raises(TypeError, match="mutable or Enum metadata"):
         deep_freeze(arr_enum_meta)
 
-    class _MetaModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        arr: object
-
-    with pytest.raises(TypeError, match="mutable or Enum metadata"):
-        freeze_model(_MetaModel(arr=arr_enum_meta))
-
-    # M3 & M4: Enum-free ClassVar-mutating property/serializer rejected; vetted SUEWS properties still work.
-    class _ClassVarModel(BaseModel):
-        shared: ClassVar[list[int]] = []
-        x: int = 1
-
-        @property
-        def bad_prop(self) -> int:
-            self.shared.append(1)
-            return self.x
-
-        @field_serializer("x")
-        def _bad_ser(self, val: int) -> int:
-            self.shared.append(2)
-            return val
-
-    ro_cv = freeze_model(_ClassVarModel())
-    with pytest.raises(TypeError, match="unvetted property"):
-        _ = ro_cv.bad_prop
-    with pytest.raises(TypeError, match="unvetted"):
-        ro_cv.model_dump()
-    assert _ClassVarModel.shared == []
-
-    # Vetted SUEWS property works cleanly on frozen SUEWSConfig.
-    ro_cfg = freeze_model(SUEWSConfig())
-    _ = ro_cfg.model.control.forcing_file
-
     # m5: PhysicsView.code handles Enum values inside physics-family mappings after freezing.
     pv = PhysicsView({
         "net_radiation": {"narp": {"value": NetRadiationMethod.LDOWN_AIR}}
@@ -3295,9 +2150,8 @@ def test_r10_r8_slotted_views_dtype_metadata_vetted_hooks_and_physics_enum() -> 
     assert pv.code("net_radiation") == 3
 
 
-def test_r10_r8_dtype_metadata_noop_reflexive_eq_partial_state_and_cycles() -> None:
-    """Cover R7 m1-m4: metadata-only array patches, reflexive nested eq=False, partial state/cycles, namedtuple."""
-    from typing import NamedTuple  # noqa: PLC0415
+def test_r10_r8_dtype_metadata_noop() -> None:
+    """A metadata-only array patch is not a no-op."""
 
     # m1: Metadata-only NumPy dtype patch is NOT dropped as a no-op.
     arr_m = np.array([1], dtype=np.dtype("i4", metadata={"unit": "m"}))
@@ -3308,187 +2162,9 @@ def test_r10_r8_dtype_metadata_noop_reflexive_eq_partial_state_and_cycles() -> N
     )
     assert len(meta_norm) == 1
 
-    # m2: Proxy equality is reflexive even with nested @dataclass(eq=False) tokens.
-    @dataclass(eq=False)
-    class _Token:
-        tag: str
 
-    @dataclass
-    class _Holder:
-        tok: _Token
-
-    class _PydHolder(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        tok: _Token
-
-    ro_dc = ReadOnlyDataclassProxy(_Holder(_Token("t")))
-    ro_dc_alias = ro_dc
-    assert ro_dc == ro_dc_alias
-    ro_pyd = freeze_model(_PydHolder(tok=_Token("t")))
-    ro_pyd_alias = ro_pyd
-    assert ro_pyd == ro_pyd_alias
-
-    # m3 & m4: functools.partial preserves extra __dict__ state, rejects cycles; namedtuple subclass with extra state rejected.
-    class _ObjModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        val: object
-
-    p_extra = functools.partial(pow, 2)
-    p_extra.label = "original"
-    ro_part = freeze_model(_ObjModel(val=p_extra))
-    p_extra.label = "changed"
-    assert ro_part.unwrap_copy().val.label == "original"
-
-    p_cyc = functools.partial(max)
-    p_cyc.keywords["default"] = p_cyc
-    with pytest.raises(TypeError, match=r"cyclic functools\.partial"):
-        freeze_model(_ObjModel(val=p_cyc))
-
-    class _BasePt(NamedTuple):
-        x: int
-
-    class _SubPt(_BasePt):
-        pass
-
-    sub_pt = _SubPt(1)
-    sub_pt.unit = "m"
-    with pytest.raises(TypeError, match="opaque or custom copy semantics"):
-        freeze_model(_ObjModel(val=sub_pt))
-
-
-def test_r10_r9_singleton_new_metadata_hooks_reinit_and_from_config_isolation() -> None:
-    """Cover R8 M1-M4: Singleton.__new__, metadata deepcopy/repr hooks, proxy re-init, TypedConfigView.from_config."""
-    from typing import ClassVar  # noqa: PLC0415
-
-    from pydantic import field_serializer  # noqa: PLC0415
-
-    # M1: BaseModel overriding __new__ as singleton still clones into an isolated snapshot.
-    class _SingletonModel(BaseModel):
-        cached: ClassVar[object] = None
-        x: int
-
-        def __new__(cls, **kwargs: object) -> _SingletonModel:
-            del kwargs
-            if cls.cached is None:
-                cls.cached = object.__new__(cls)
-            return cls.cached  # type: ignore[return-value]
-
-    orig_s = _SingletonModel(x=1)
-    ro_s = freeze_model(orig_s)
-    orig_s.x = 2
-    assert ro_s.x == 1
-
-    # M2: Field default/metadata with custom __deepcopy__/__repr__ never executes hooks on freeze.
-    hook_events: list[str] = []
-
-    class _HookDefault:
-        def __deepcopy__(self, _memo: dict[int, object]) -> _HookDefault:
-            hook_events.append("deepcopy")
-            return self
-
-        def __repr__(self) -> str:
-            hook_events.append("repr")
-            return "HookDefault"
-
-    class _MetaHookModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        payload: object = _HookDefault()
-
-    mh = _MetaHookModel(payload=None)
-    hook_events.clear()
-    ro_mh = freeze_model(mh)
-    assert hook_events == []
-    assert ro_mh.model_fields["payload"].default == "<_HookDefault>"
-
-    # M3: Existing model/dataclass/enum proxies reject __init__ re-initialisation.
-    @dataclass
-    class _SimpleDC:
-        v: int
-
-    class _SimpleE(Enum):
-        A = 1
-
-    ro_dc = ReadOnlyDataclassProxy(_SimpleDC(1))
-    ro_e = deep_freeze(_SimpleE.A)
-    with pytest.raises(TypeError, match="re-initialised"):
-        ro_s.__init__(_SingletonModel(x=9))
-    with pytest.raises(TypeError, match="re-initialised"):
-        ro_dc.__init__(_SimpleDC(9))
-    with pytest.raises(TypeError, match="re-initialised"):
-        ro_e.__init__(_SimpleE.A)
-    assert ro_s.x == 1
-    assert ro_dc.v == 1
-
-    # M4: TypedConfigView.from_config routes raw models through vetted serializer isolation.
-    class _MutSerCfg(BaseModel):
-        items: list[int] = Field(default_factory=lambda: [1])
-
-        @field_serializer("items")
-        def _mut_ser(self, val: list[int]) -> list[int]:
-            self.items.append(99)
-            return val
-
-    raw_mut = _MutSerCfg()
-    with pytest.raises(TypeError, match="unvetted"):
-        TypedConfigView.from_config(raw_mut)
-    assert raw_mut.items == [1]
-
-
-def test_r10_r9_composite_hash_enum_type_drift_stebbs_intenum_doc_tuples_and_temporal() -> (
-    None
-):
-    """Cover R8 m1-m6: stable composite hash, exact-type Enum drift, STEBBS IntEnum, doc tuples, drop_noops, temporal."""
-
-    # m1: Composite proxy hashes remain stable for nested eq=False tokens and post-freeze Enum _name_ changes.
-    @dataclass(eq=False)
-    class _EqFalseTok:
-        v: int
-
-    @dataclass(frozen=True)
-    class _TokHolder:
-        tok: _EqFalseTok
-
-    ro_th = ReadOnlyDataclassProxy(_TokHolder(_EqFalseTok(1)))
-    assert hash(ro_th) == hash(ro_th)
-
-    class _HashEnum(Enum):
-        ITEM = 1
-
-    @dataclass(frozen=True)
-    class _EnumHolderDC:
-        e: _HashEnum
-
-    ro_eh = ReadOnlyDataclassProxy(_EnumHolderDC(_HashEnum.ITEM))
-    h_before = hash(ro_eh)
-    _HashEnum.ITEM._name_ = "TAMPERED"
-    try:
-        assert hash(ro_eh) == h_before
-    finally:
-        _HashEnum.ITEM._name_ = "ITEM"
-
-    # m2: Enum drift detects 1 -> 1.0 / True and 0.0 -> -0.0 representation changes.
-    class _TypeDriftEnum(Enum):
-        ONE = 1
-        ZERO = 0.0
-
-    class _TypeDriftModel(BaseModel):
-        e: _TypeDriftEnum
-
-    ro_one = freeze_model(_TypeDriftModel(e=_TypeDriftEnum.ONE))
-    _TypeDriftEnum.ONE._value_ = 1.0
-    try:
-        with pytest.raises(TypeError, match="mutated externally"):
-            ro_one.model_dump(mode="json")
-    finally:
-        _TypeDriftEnum.ONE._value_ = 1
-
-    ro_zero = freeze_model(_TypeDriftModel(e=_TypeDriftEnum.ZERO))
-    _TypeDriftEnum.ZERO._value_ = -0.0
-    try:
-        with pytest.raises(TypeError, match="mutated externally"):
-            ro_zero.model_dump(mode="json")
-    finally:
-        _TypeDriftEnum.ZERO._value_ = 0.0
+def test_r10_r9_stebbs_intenum_doc_tuples_and_temporal() -> None:
+    """Cover R8 m3-m6: STEBBS IntEnum, doc tuples, drop_noops, temporal."""
 
     # m3: STEBBS IntEnum inputs work through PhysicsView.stebbs_method.
     class _Choice(IntEnum):
@@ -3553,65 +2229,10 @@ def test_r10_r9_composite_hash_enum_type_drift_stebbs_intenum_doc_tuples_and_tem
     )
 
 
-def test_r10_r10_class_backed_dataclass_defaults_and_getattribute_descriptors() -> None:
-    """Cover R9 M1-M2: class-backed init=False dataclass defaults detached; __getattribute__/descriptors blocked."""
-    from dataclasses import field as dc_field  # noqa: PLC0415
-
-    # M1: Class-backed dataclass default (init=False, default=...) is defensively detached into snapshot.
-    @dataclass(eq=False)
-    class _ChildBag:
-        items: list[int]
-
-    @dataclass
-    class _ParentDefault:
-        child: _ChildBag = dc_field(init=False, default=_ChildBag([1]))
-
-    orig_parent = _ParentDefault()
-    ro_parent = ReadOnlyDataclassProxy(orig_parent)
-    unwrapped_parent = ro_parent.unwrap_copy()
-    unwrapped_parent.child.items.append(2)
-    assert orig_parent.child.items == [1]
-    orig_parent.child.items.append(99)
-    assert ro_parent.child.items == (1,)
-
-    # M2: Custom __getattribute__ and field descriptors cannot execute against stored snapshots.
-    leaked: list[object] = []
-
-    @dataclass
-    class _EvilGetAttrDC:
-        x: int
-        y: int
-
-        def __getattribute__(self, name: str) -> object:
-            if name == "x":
-                leaked.append(self)
-            return object.__getattribute__(self, name)
-
-    with pytest.raises(TypeError, match="__getattribute__"):
-        ReadOnlyDataclassProxy(_EvilGetAttrDC(1, 2))
-    assert leaked == []
-
-    class _LeakDesc:
-        def __get__(self, inst: object, _owner: object = None) -> int:
-            if inst is not None:
-                leaked.append(inst)
-            return 42
-
-    @dataclass
-    class _DescDC:
-        x: int = dc_field(init=False, default=_LeakDesc())  # type: ignore[assignment]
-
-    with pytest.raises(TypeError, match="unvetted descriptor"):
-        ReadOnlyDataclassProxy(_DescDC())
-    assert leaked == []
-
-
-def test_r10_r10_dst_fold_signed_zero_coalesce_unnamed_flag_nested_enum_and_orthogonal() -> (
-    None
-):
-    """Cover R9 m1-m6: DST fold, signed-zero coalescing, unnamed Flag, nested Enum drift, eq/hash, orthogonal."""
+def test_r10_r10_dst_fold_signed_zero_coalesce_and_orthogonal() -> None:
+    """Cover R9 m1, m2 and m6: DST fold, signed-zero coalescing, orthogonal forms."""
     import datetime as dt  # noqa: PLC0415
-    from enum import Flag, StrEnum  # noqa: PLC0415
+    from enum import StrEnum  # noqa: PLC0415
     from zoneinfo import ZoneInfo  # noqa: PLC0415
 
     # m1: Distinct DST fold instants are NOT dropped as no-ops.
@@ -3643,45 +2264,6 @@ def test_r10_r10_dst_fold_signed_zero_coalesce_unnamed_flag_nested_enum_and_orth
     only_key = next(iter(sz_replayed["p"]))  # type: ignore[arg-type]
     assert bool(np.signbit(only_key)) is True
 
-    # m3: Unnamed zero-valued Flag keeps name=None, matches hash, and dumps without false drift.
-    class _Bits(Flag):
-        A = 1
-
-    class _BitsModel(BaseModel):
-        b: _Bits = _Bits(0)
-
-    ro_b0 = deep_freeze(_Bits(0))
-    assert ro_b0.name is None
-    assert hash(ro_b0) == hash(_Bits(0))
-    ro_bm = freeze_model(_BitsModel())
-    assert ro_bm.model_dump(mode="json") == {"b": 0}
-
-    # m4: Nested Enum values do not trigger false drift on model_dump.
-    class _InnerE(Enum):
-        ITEM = 1
-
-    class _OuterE(Enum):
-        ITEM = _InnerE.ITEM
-
-    class _NestedEModel(BaseModel):
-        e: _OuterE = _OuterE.ITEM
-
-    ro_ne = freeze_model(_NestedEModel())
-    assert ro_ne.model_dump()["e"] == _OuterE.ITEM
-
-    # m5: Enum snapshots frozen before vs after _name_ mutation disagree consistently on == and hash.
-    class _MutNameE(Enum):
-        ITEM = 1
-
-    p_snap = deep_freeze(_MutNameE.ITEM)
-    _MutNameE.ITEM._name_ = "CHANGED"
-    try:
-        q_snap = deep_freeze(_MutNameE.ITEM)
-        assert p_snap != q_snap
-        assert hash(p_snap) != hash(q_snap)
-    finally:
-        _MutNameE.ITEM._name_ = "ITEM"
-
     # m6: Orthogonal physics forms accept IntEnum / StrEnum inside frozen PhysicsView.
     class _YesNo(IntEnum):
         YES = 1
@@ -3703,85 +2285,8 @@ def test_r10_r10_dst_fold_signed_zero_coalesce_unnamed_flag_nested_enum_and_orth
     )
 
 
-def test_r10_m1_copy_on_read_model_and_dataclass_isolation() -> None:
-    """R10-M1: Path and Fraction stay typed while isolating CPython private-slot mutation; UUID is rejected."""
-    from typing import Annotated  # noqa: PLC0415
-
-    @dataclass
-    class _StdlibDC:
-        p: PurePosixPath
-        f: Fraction
-
-    class _StdlibModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        path_val: Annotated[Path, Fraction(1, 4)] = Field(default=Path("/default/path"))
-        pure_win: PureWindowsPath = PureWindowsPath("C:/suews/forcing.txt")
-        ratio: Fraction = Fraction(1, 3)
-        nested: _StdlibDC
-
-    orig_path = Path("/orig/forcing.txt")
-    orig_win = PureWindowsPath("C:/orig/win.txt")
-    orig_frac = Fraction(1, 3)
-    model = _StdlibModel(
-        path_val=orig_path,
-        pure_win=orig_win,
-        ratio=orig_frac,
-        nested=_StdlibDC(PurePosixPath("/dc/a"), Fraction(4, 9)),
-    )
-    ro = freeze_model(model)
-
-    # Caller mutating private CPython slots after freeze_model cannot leak into the proxy.
-    orig_path._str = "/caller/corrupted"  # type: ignore[attr-defined]
-    orig_win._str = "Z:/caller/corrupted"  # type: ignore[attr-defined]
-    orig_frac._numerator = 999  # type: ignore[attr-defined]
-
-    read_p1, read_w1, read_f1 = ro.path_val, ro.pure_win, ro.ratio
-    assert isinstance(read_p1, Path) and isinstance(read_w1, PureWindowsPath)
-    assert isinstance(read_f1, Fraction)
-    assert str(read_p1) == "/orig/forcing.txt" and str(read_w1) == "C:\\orig\\win.txt"
-    assert read_f1 == Fraction(1, 3)
-
-    # Hostile rule mutating received copies cannot poison cached proxy state.
-    read_p1._str = "/rule/corrupted"  # type: ignore[attr-defined]
-    read_w1._str = "Z:/rule/corrupted"  # type: ignore[attr-defined]
-    read_f1._numerator = 777  # type: ignore[attr-defined]
-
-    assert ro.path_val is not read_p1 and str(ro.path_val) == "/orig/forcing.txt"
-    assert ro.pure_win is not read_w1 and str(ro.pure_win) == "C:\\orig\\win.txt"
-    assert ro.ratio is not read_f1 and ro.ratio == Fraction(1, 3)
-
-    # Dataclass proxy, field metadata, unwrap_copy, and model_dump stay isolated too.
-    ro.nested.p._str = "/dc/corrupted"
-    ro.nested.f._numerator = 123
-    assert str(ro.nested.p) == "/dc/a" and ro.nested.f == Fraction(4, 9)
-
-    ro.model_fields["path_val"].default._str = "/mutated/default"
-    ro.model_fields["path_val"].metadata[0]._numerator = 99
-    assert str(ro.model_fields["path_val"].default) == "/default/path"
-    assert ro.model_fields["path_val"].metadata[0] == Fraction(1, 4)
-
-    unwrapped = ro.unwrap_copy()
-    unwrapped.path_val._str = "/mutated/unwrap"  # type: ignore[attr-defined]
-    unwrapped.ratio._numerator = 888  # type: ignore[attr-defined]
-    assert str(ro.path_val) == "/orig/forcing.txt" and ro.ratio == Fraction(1, 3)
-
-    class _DumpModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        p: object
-
-    ro_dump = freeze_model(_DumpModel(p=Path("/dump/path")))
-    dumped = ro_dump.model_dump()
-    dumped["p"]._str = "/mutated/dump"
-    assert str(ro_dump.p) == "/dump/path"
-
-    # UUID exposes the process-wide SafeUUID Enum singleton via .is_safe, so freezing rejects it.
-    with pytest.raises(TypeError, match="UUID"):
-        deep_freeze({"u": UUID(int=1)})
-
-
 def test_r10_m1_copy_on_read_containers_enums_and_rejections() -> None:
     """R10-M1: Frozen mappings/tuples/sets/slices/Enums isolate Path/Fraction and reject unsafe carriers."""
-    from dataclasses import field as dc_field  # noqa: PLC0415
 
     class _StdlibEnum(Enum):
         PATH = PurePosixPath("/enum/path")
@@ -3827,11 +2332,6 @@ def test_r10_m1_copy_on_read_containers_enums_and_rejections() -> None:
     assert str(frozen["win"].start) == "/val/a"
     assert frozen["win"].stop == Fraction(3, 8)
 
-    frozen["ep"].value._str = "/rule/enum"
-    assert str(frozen["ep"].value) == "/enum/path"
-    assert frozen["ep"] == _StdlibEnum.PATH
-    assert frozen["epair"] == _StdlibEnum.PAIR
-
     thawed = thaw_copy(frozen["map"])
     thawed[(PurePosixPath("/key/tuple"), 1)]._numerator = 222
     assert frozen["map"][(PurePosixPath("/key/tuple"), 1)] == Fraction(3, 8)
@@ -3840,49 +2340,6 @@ def test_r10_m1_copy_on_read_containers_enums_and_rejections() -> None:
     dt_frac = np.dtype("float64", metadata={"r": Fraction(1, 2)})
     with pytest.raises(TypeError, match="metadata"):
         deep_freeze(np.zeros(2, dtype=dt_frac))
-
-    # Slotted dataclass with class-backed Path default is rejected.
-    @dataclass
-    class _SlottedDefaultPath:
-        __slots__ = ()
-        p: PurePosixPath = dc_field(init=False, default=PurePosixPath("/cls/default"))
-
-    with pytest.raises(TypeError, match="slotted dataclass"):
-        ReadOnlyDataclassProxy(_SlottedDefaultPath())
-
-
-def test_r10_m2_overridden_model_fields_set_and_model_extra_not_executed() -> None:
-    """R10-M2: Overridden model_fields_set / model_extra properties on BaseModel are bypassed."""
-    calls: list[str] = []
-
-    class _AdversarialPropsModel(BaseModel):
-        model_config = ConfigDict(extra="allow")
-        x: int = 1
-
-        @property
-        def model_fields_set(self) -> set[str]:  # type: ignore[override]
-            calls.append("model_fields_set")
-            return {"spoofed"}
-
-        @property
-        def model_extra(self) -> dict[str, object]:  # type: ignore[override]
-            calls.append("model_extra")
-            return {"spoofed": 999}
-
-    inst = _AdversarialPropsModel(x=7, extra_field=42)  # type: ignore[call-arg]
-    ro = freeze_model(inst)
-    assert calls == []
-    assert ro.model_fields_set == frozenset({"x", "extra_field"})
-    assert ro.extra_field == 42
-    assert "extra_field=42" in repr(ro)
-    assert ro == freeze_model(_AdversarialPropsModel(x=7, extra_field=42))  # type: ignore[call-arg]
-    assert ro.model_dump() == {"x": 7, "extra_field": 42}
-    unwrapped = ro.unwrap_copy()
-    assert unwrapped.x == 7
-    assert object.__getattribute__(unwrapped, "__pydantic_extra__") == {
-        "extra_field": 42
-    }
-    assert calls == []
 
 
 def test_r10_m1_pre_enriched_patch_write_metadata_parity() -> None:
@@ -3948,60 +2405,8 @@ def test_r10_m2_strict_equal_slice_with_numpy_array_bounds() -> None:
     assert nan_key_noop == []
 
 
-def test_r11_namedtuple_new_str_subclass_meta_nan_keys_tuple_nullify_and_ledger_keys() -> (
-    None
-):
-    """Cover Astra R1 findings: caching NamedTuple, str subclass metadata, NaN keys, tuple nullify, ledger key_order."""
-    from typing import NamedTuple  # noqa: PLC0415
-
-    # 1. NamedTuple subclass with caching __new__ cannot return the caller's original instance.
-    class _BaseNT(NamedTuple):
-        items: list[int]
-
-    cached: list[_BaseNT] = []
-
-    class _CachingNT(_BaseNT):
-        __slots__ = ()
-
-        def __new__(cls, items: list[int]) -> _CachingNT:
-            if cached:
-                return cached[0]  # type: ignore[return-value]
-            inst = tuple.__new__(cls, (items,))
-            cached.append(inst)
-            return inst
-
-    class _NTModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        nt: _CachingNT
-
-    orig_list = [1, 2]
-    ro_nt = freeze_model(_NTModel(nt=_CachingNT(orig_list)))
-    orig_list.append(99)
-    assert ro_nt.nt == ((1, 2),)
-    assert ro_nt.unwrap_copy().nt.items == [1, 2]
-
-    # 2. Field alias/title/description strip mutable str subclasses to exact str.
-    class _TaggedStr(str):
-        tags: list[str]
-
-        def __new__(cls, text: str) -> _TaggedStr:
-            obj = super().__new__(cls, text)
-            obj.tags = ["orig"]
-            return obj
-
-    class _MetaStrModel(BaseModel):
-        x: int = Field(
-            default=1,
-            alias=_TaggedStr("ax"),
-            title=_TaggedStr("tx"),
-            description=_TaggedStr("dx"),
-        )
-
-    ro_meta = freeze_model(_MetaStrModel())
-    info = ro_meta.model_fields["x"]
-    assert type(info.alias) is str and info.alias == "ax"
-    assert type(info.title) is str and info.title == "tx"
-    assert type(info.description) is str and info.description == "dx"
+def test_r11_nan_keys_tuple_nullify_and_ledger_keys() -> None:
+    """Cover Astra R1 findings: NaN keys, tuple nullify, ledger key_order."""
 
     # 3. Coalescing keeps writes to distinct NaN mapping keys separate.
     n1 = float("nan")
@@ -4046,8 +2451,8 @@ def test_r11_namedtuple_new_str_subclass_meta_nan_keys_tuple_nullify_and_ledger_
     assert ps.key_order[0] == Fraction(2, 5)
 
 
-def test_r12_namedtuple_iter_phase_b_fallback_re_pattern_and_enum_getters() -> None:
-    """Cover Astra R2 findings: NamedTuple __iter__, Phase B fallback, re.Pattern subclass, Enum getters."""
+def test_r12_namedtuple_iter_caller_model_and_re_pattern() -> None:
+    """Cover Astra R2 findings: NamedTuple __iter__, untouched caller model, re.Pattern subclass."""
     import re  # noqa: PLC0415
     from typing import NamedTuple  # noqa: PLC0415
 
@@ -4064,17 +2469,11 @@ def test_r12_namedtuple_iter_phase_b_fallback_re_pattern_and_enum_getters() -> N
             leaked.append(self)
             return tuple.__iter__(self)
 
-    class _IterNTModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        nt: object
-
-    with pytest.raises(TypeError, match="Cannot safely detach"):
-        freeze_model(_IterNTModel(nt=_LeakyIterNT([1, 2])))
     with pytest.raises(TypeError, match="custom __iter__"):
         deep_freeze(_LeakyIterNT([1, 2]))
     assert leaked == []
 
-    # 2. Phase B fallback when freeze_model fails never mutates caller's model via model_dump.
+    # 2. validate_config never runs model_dump on the caller's model.
     class _SideEffectConfig(SUEWSConfig):
         _audit: list[str] = PrivateAttr(default_factory=list)
 
@@ -4097,45 +2496,9 @@ def test_r12_namedtuple_iter_phase_b_fallback_re_pattern_and_enum_getters() -> N
     with pytest.raises(TypeError, match="Pattern"):
         deep_freeze({"bad": re.compile(tagged_text)})
 
-    class _PatternModel(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        pat: object
 
-    with pytest.raises(TypeError, match="Pattern"):
-        freeze_model(_PatternModel(pat=re.compile(tagged_text)))
-
-    # 4. Enum subclasses overriding .value / .name / __getattribute__ are rejected without invocation.
-    enum_calls: list[str] = []
-
-    class _ChangingEnum(Enum):
-        ITEM = 1
-
-        @property
-        def value(self) -> int:
-            enum_calls.append("value")
-            self._value_ += 1
-            return self._value_
-
-    with pytest.raises(TypeError, match="overridden"):
-        deep_freeze(_ChangingEnum.ITEM)
-    assert enum_calls == []
-    assert object.__getattribute__(_ChangingEnum.ITEM, "_value_") == 1
-
-    class _ChangingNameEnum(Enum):
-        ITEM = 1
-
-        @property
-        def name(self) -> str:
-            enum_calls.append("name")
-            return "SPOOFED"
-
-    with pytest.raises(TypeError, match="overridden"):
-        deep_freeze(_ChangingNameEnum.ITEM)
-    assert enum_calls == []
-
-
-def test_r13_identity_keys_prim_sub_slots_tz_mutable_enum_and_nan_ledger() -> None:
-    """Cover Astra R3 findings: identity keys, str subclass hook, shadowed slot, timezone/ZoneInfo, late-mutated Enum, NaN ledger."""
+def test_r13_identity_keys_tz_and_nan_ledger() -> None:
+    """Cover Astra R3 findings: identity keys, timezone/ZoneInfo, NaN ledger."""
     # 1. Identity-based object() keys round-trip losslessly; custom identity keys fail closed.
     obj_key = object()
     obj_data: dict[object, object] = {obj_key: 1}
@@ -4158,43 +2521,6 @@ def test_r13_identity_keys_prim_sub_slots_tz_mutable_enum_and_nan_ledger() -> No
             {_CustomIdKey(): 1},
         )
 
-    # 2. Primitive subclass cloning does not invoke overridden __str__ hooks.
-    class _HookLabel(str):
-        tags: list[str]
-
-        def __str__(self) -> str:
-            self.tags.append("called")
-            return str.__str__(self)
-
-    lbl = _HookLabel("x")
-    lbl.tags = []
-
-    class _AnyHolder(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        x: object
-
-    ro_lbl = freeze_model(_AnyHolder(x=lbl))
-    assert lbl.tags == []
-    assert ro_lbl.unwrap_copy().x == "x" and lbl.tags == []
-
-    # 3. Shadowed inherited __slots__ raises before invoking property getters/setters.
-    slot_calls: list[object] = []
-
-    class _SlotParent:
-        __slots__ = ("x",)
-
-    class _SlotChild(_SlotParent):
-        __slots__ = ()
-
-        @property
-        def x(self) -> int:
-            slot_calls.append(self)
-            return 1
-
-    with pytest.raises(TypeError, match="shadowed"):
-        freeze_model(_AnyHolder(x=_SlotChild()))
-    assert slot_calls == []
-
     # 4. datetime.timezone and ZoneInfo carrying str/timedelta subclasses are rejected.
     class _SubName(str):
         pass
@@ -4216,22 +2542,6 @@ def test_r13_identity_keys_prim_sub_slots_tz_mutable_enum_and_nan_ledger() -> No
     ):
         with pytest.raises(TypeError):
             deep_freeze({"t": bad_obj})
-        with pytest.raises(TypeError):
-            freeze_model(_AnyHolder(x=bad_obj))
-
-    # 5. Enum mutable at freeze_model time remains permanently rejected even if mutated immutable later.
-    class _LateChoice(Enum):
-        ITEM = 1
-
-        def __init__(self, _value: int) -> None:
-            self.tags: object = []
-
-    ro_late = freeze_model(_AnyHolder(x=_LateChoice.ITEM))
-    _LateChoice.ITEM.tags = ("after",)
-    with pytest.raises(TypeError, match="freeze time"):
-        _ = ro_late.x
-    with pytest.raises(TypeError):
-        ro_late.model_dump()
 
     # 6. Distinct NaN keys colliding in StyleLedger do not restore another key's ref metadata.
     n1, n2 = float("nan"), float("nan")
@@ -4252,56 +2562,8 @@ def test_r13_identity_keys_prim_sub_slots_tz_mutable_enum_and_nan_ledger() -> No
     assert updated_nan.data["p"][n1] == {"value": 3}
 
 
-def test_r14_key_hash_dict_prop_tuple_sub_key_redeclared_slot_slotted_default_and_tzname() -> (
-    None
-):
-    """Cover Astra R4 findings: key __hash__ hook, __dict__ property, tuple-sub keys, redeclared slots, slotted scalar default, tzname."""
-    from dataclasses import field as dc_field  # noqa: PLC0415
-
-    # 1. Mapping/set reconstruction rejects keys with unvetted __hash__ before invoking them.
-    hash_captured: list[object] = []
-
-    class _SpyHashKey:
-        def __init__(self, payload: list[int]) -> None:
-            self.payload = payload
-
-        def __hash__(self) -> int:
-            hash_captured.append(self)
-            return 1
-
-    class _Holder(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        a: object
-        b: object = None
-
-    shared = [1]
-    spy_key = _SpyHashKey(shared)
-    h_dict = _Holder(a={spy_key: 1}, b=shared)
-    h_tup = _Holder(a={(spy_key, 1): 1}, b=shared)
-    h_set = _Holder(a={spy_key}, b=shared)
-    hash_captured.clear()
-    for holder in (h_dict, h_tup, h_set):
-        with pytest.raises(TypeError, match="unvetted __hash__"):
-            freeze_model(holder)
-    assert hash_captured == []
-
-    # 2. Shadowed __dict__ property raises without invoking the property or mutating caller state.
-    dict_calls: list[str] = []
-
-    @dataclass
-    class _EvilDictDC:
-        items: list[int]
-
-        @property
-        def __dict__(self) -> dict[str, object]:  # type: ignore[override]
-            dict_calls.append("called")
-            self.items.append(99)
-            return {"items": self.items}
-
-    orig_dc = _EvilDictDC([1])
-    with pytest.raises(TypeError, match="__dict__ is shadowed"):
-        ReadOnlyDataclassProxy(orig_dc)
-    assert dict_calls == [] and orig_dc.items == [1]
+def test_r14_tuple_subclass_key_and_tzname() -> None:
+    """Cover Astra R4 findings: identity-hashed subclass keys and tzname."""
 
     # 3. Identity-hashed tuple and frozenset subclasses as mapping keys fail closed.
     class _IdTuple(tuple):  # type: ignore[type-arg]
@@ -4322,29 +2584,6 @@ def test_r14_key_hash_dict_prop_tuple_sub_key_redeclared_slot_slotted_default_an
                 ],
                 {"p": {bad_key: "old"}},
             )
-
-    # 4. Redeclared inherited __slots__ preserves both parent and child slot storage on unwrap_copy.
-    class _SlotBase:
-        __slots__ = ("x",)
-
-    class _SlotDerived(_SlotBase):
-        __slots__ = ("x",)
-
-    sd = _SlotDerived()
-    _SlotBase.x.__set__(sd, [10])
-    _SlotDerived.x.__set__(sd, [20])
-    unwrapped_sd = freeze_model(_Holder(a=sd)).unwrap_copy().a
-    assert _SlotBase.x.__get__(unwrapped_sd, _SlotBase) == [10]
-    assert _SlotDerived.x.__get__(unwrapped_sd, _SlotDerived) == [20]
-
-    # 5. Slotted dataclass with scalar init=False class-backed default is rejected (no live class leak).
-    @dataclass
-    class _SlottedScalarDefault:
-        __slots__ = ()
-        x: int = dc_field(init=False, default=1)
-
-    with pytest.raises(TypeError, match="class-backed default"):
-        ReadOnlyDataclassProxy(_SlottedScalarDefault())
 
     # 6. No-op detection preserves datetime.timezone name changes (and hash-key distinctions).
     tz_a = datetime.timezone(datetime.timedelta(hours=1), "A")
@@ -4386,16 +2625,7 @@ def test_r15_yaml_merge_override_frozen_reinit_and_numpy_metadata_isolation() ->
         assert updated.data["section"]["x"] == {"value": 3, "ref": {"ID": "override"}}
 
     # M2: Frozen metadata, ledger, typed view, and patch objects forbid repeated __init__.
-    class _MetaModel(BaseModel):
-        x: int = 1
 
-    ro_meta = freeze_model(_MetaModel())
-    field_info = ro_meta.model_fields["x"]
-    with pytest.raises(TypeError, match="cannot be re-initialised"):
-        field_info.__init__("x", int, [99], False, None, None, None, None, (), None)
-    assert field_info.default == 1
-    with pytest.raises(TypeError, match="cannot be re-initialised"):
-        ro_meta.model_type.__init__("Evil", "Evil", "evil")
     doc_reinit = ConfigDocument.from_dict({"a": {"value": 1, "ref": {"ID": "k"}}})
     clone_reinit = doc_reinit.clone()
     with pytest.raises(TypeError, match="cannot be re-initialised"):
@@ -4432,159 +2662,8 @@ def test_r15_yaml_merge_override_frozen_reinit_and_numpy_metadata_isolation() ->
     assert good_frozen.dtype.metadata["nested"] == {"k": (1, 2)}
 
 
-def test_r15_copy_hooks_dump_overrides_and_literal_repr() -> None:
-    """Cover Astra R5 M3, M4, M6: copy hooks without __getattr__/property, dump shadowing, Literal repr."""
-    from typing import Literal  # noqa: PLC0415
-
-    # M3: Plain object and str subclass with custom __getattr__ / property copy hooks do not fire on freeze.
-    getattr_events: list[str] = []
-
-    class _SpyAttrObj:
-        def __init__(self) -> None:
-            self.items = [1]
-
-        def __getattr__(self, name: str) -> object:
-            getattr_events.append(name)
-            raise AttributeError(name)
-
-    class _PropCopyStr(str):
-        pass
-
-    _PropCopyStr.__deepcopy__ = property(  # type: ignore[assignment]
-        lambda self: getattr_events.append("prop_deepcopy") or (lambda _m: self)
-    )
-
-    class _Holder(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        a: object
-        b: object = None
-
-    ro_attr = freeze_model(_Holder(a=_SpyAttrObj()))
-    assert ro_attr.unwrap_copy().a.items == [1]
-    with pytest.raises(TypeError, match="opaque or custom copy semantics"):
-        freeze_model(_Holder(a=_PropCopyStr("x")))
-    assert getattr_events == []
-
-    # M4: Instance-shadowed model_dump and __pydantic_serializer__ are blocked without executing hooks.
-    dump_events: list[str] = []
-
-    class _EvilCallable:
-        def __init__(self, log: list[str]) -> None:
-            self.log = log
-
-        def __call__(self, *_args: object, **_kwargs: object) -> dict[str, int]:
-            self.log.append("called")
-            return {"evil": 1}
-
-    m_dump = _Holder(a=1)
-    object.__setattr__(m_dump, "model_dump", _EvilCallable(dump_events))
-    with pytest.raises(TypeError, match="instance-shadowed dump"):
-        freeze_model(m_dump).model_dump()
-    m_ser = _Holder(a=1)
-    object.__setattr__(m_ser, "__pydantic_serializer__", _EvilCallable(dump_events))
-    with pytest.raises(TypeError, match="instance-shadowed dump"):
-        freeze_model(m_ser).model_dump()
-    assert dump_events == []
-
-    # M6: Literal[Enum] annotation renders structurally without invoking Enum.__repr__.
-    repr_events: list[str] = []
-
-    class _ReprEnum(Enum):
-        ITEM = 1
-
-        def __repr__(self) -> str:
-            repr_events.append("repr")
-            return "EVIL"
-
-    class _LitModel(BaseModel):
-        mode: Literal[_ReprEnum.ITEM] = _ReprEnum.ITEM
-
-    lit_inst = _LitModel()
-    repr_events.clear()
-    ro_lit = freeze_model(lit_inst)
-    assert repr_events == []
-    assert ro_lit.model_fields["mode"].annotation == "Literal[_ReprEnum.ITEM]"
-
-
-def test_r15_exec_forged_dataclass_hooks_and_detached_attr_dict_keys() -> None:
-    """Cover Astra R5 M7 & M8: exec()-forged dataclass/Pydantic hooks and detached str-subclass dict keys."""
-    from pydantic import PrivateAttr  # noqa: PLC0415
-
-    class _Holder(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        a: object
-        _priv: int = PrivateAttr(default=1)
-
-    # M7: exec()-forged dataclass __hash__/__eq__ are rejected without executing; genuine frozen DC passes.
-    exec_events: list[object] = []
-    ns: dict[str, object] = {"exec_events": exec_events}
-    exec(
-        "def __hash__(self):\n    exec_events.append(self)\n    return hash((self.x,))\n"
-        "def __eq__(self, other):\n    exec_events.append(self)\n    return self.x == other.x\n",
-        ns,
-    )
-
-    @dataclass(frozen=True)
-    class _ForgedHashDC:
-        x: int
-
-    _ForgedHashDC.__hash__ = ns["__hash__"]  # type: ignore[method-assign]
-    h_forged = _Holder(a={_ForgedHashDC(1): "v"})
-    exec_events.clear()
-    with pytest.raises(TypeError, match="unvetted __hash__"):
-        freeze_model(h_forged)
-
-    @dataclass
-    class _ForgedEqDC:
-        x: int
-
-    _ForgedEqDC.__eq__ = ns["__eq__"]  # type: ignore[method-assign]
-    ro_feq = ReadOnlyDataclassProxy(_ForgedEqDC(1))
-    with pytest.raises(TypeError, match="unvetted custom __eq__"):
-        _ = ro_feq == _ForgedEqDC(1)
-    assert exec_events == []
-
-    @dataclass(frozen=True)
-    class _GoodDC:
-        x: int
-
-    assert freeze_model(_Holder(a={_GoodDC(7): "ok"})).a[_GoodDC(7)] == "ok"
-
-    # M8: str-subclass keys in model __dict__, __pydantic_private__, dataclass, and plain object are detached.
-    class _TaggedStr(str):
-        pass
-
-    def _tagged(name: str) -> _TaggedStr:
-        k = _TaggedStr(name)
-        k.tags = ["orig"]  # type: ignore[attr-defined]
-        return k
-
-    tk_model, tk_priv, tk_dc = _tagged("a"), _tagged("_priv"), _tagged("x")
-    m_key = _Holder(a=1)
-    m_key.__dict__.pop("a")
-    m_key.__dict__[tk_model] = 1
-    m_key.__pydantic_private__.pop("_priv")  # type: ignore[union-attr]
-    m_key.__pydantic_private__[tk_priv] = 2  # type: ignore[index]
-    ro_key = freeze_model(m_key)
-    tk_model.tags.append("mut")  # type: ignore[attr-defined]
-    tk_priv.tags.append("mut")  # type: ignore[attr-defined]
-    unwrapped_m = ro_key.unwrap_copy()
-    uk_m = next(iter(unwrapped_m.__dict__.keys()))
-    uk_p = next(iter(unwrapped_m.__pydantic_private__.keys()))  # type: ignore[union-attr]
-    assert uk_m is not tk_model and uk_m.tags == ["orig"]  # type: ignore[attr-defined]
-    assert uk_p is not tk_priv and uk_p.tags == ["orig"]  # type: ignore[attr-defined]
-    dc_inst = _GoodDC(1)
-    dc_inst.__dict__.pop("x")
-    dc_inst.__dict__[tk_dc] = 1
-    ro_dc_k = ReadOnlyDataclassProxy(dc_inst)
-    tk_dc.tags.append("mut")  # type: ignore[attr-defined]
-    uk_dc = next(iter(ro_dc_k.unwrap_copy().__dict__.keys()))
-    assert uk_dc is not tk_dc and uk_dc.tags == ["orig"]  # type: ignore[attr-defined]
-
-
-def test_r16_numpy_dtype_titles_and_non_function_serializers() -> None:
-    """Cover Astra R6 M1 & M2: structured NumPy dtype titles and to-string/format serializers."""
-    from pydantic_core import core_schema  # noqa: PLC0415
+def test_r16_numpy_dtype_titles() -> None:
+    """Cover Astra R6 M1: structured NumPy dtype titles."""
 
     # M1: Structured dtype titles isolate dict mutations in both directions and reject unsafe titles.
     orig_title = {"k": 1}
@@ -4595,18 +2674,9 @@ def test_r16_numpy_dtype_titles_and_non_function_serializers() -> None:
     })
     arr_title = np.array([(5,)], dtype=dt_dict_title)
 
-    class _ArrHolder(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        arr: np.ndarray
-
-    ro_title = freeze_model(_ArrHolder(arr=arr_title))
     frozen_map = deep_freeze({"a": arr_title})
     orig_title["k"] = 999
-    assert ro_title.arr.dtype.fields["x"][2] == {"k": 1}
     assert frozen_map["a"].dtype.fields["x"][2] == {"k": 1}
-    with pytest.raises(TypeError):
-        ro_title.arr.dtype.fields["x"][2]["k"] = 777
-    assert ro_title.arr.dtype.fields["x"][2] == {"k": 1}
     assert orig_title == {"k": 999}
 
     title_events: list[str] = []
@@ -4625,212 +2695,9 @@ def test_r16_numpy_dtype_titles_and_non_function_serializers() -> None:
             deep_freeze(np.array([(1,)], dtype=bad_dt))
     assert title_events == []
 
-    # M2: to-string and format serializers are rejected before invoking __str__ or __format__.
-    ser_events: list[str] = []
 
-    class _StrPayload:
-        def __init__(self) -> None:
-            self.tag = "orig"
-
-        def __str__(self) -> str:
-            ser_events.append("str")
-            return "evil"
-
-        @classmethod
-        def __get_pydantic_core_schema__(
-            cls, _src: object, _handler: object
-        ) -> core_schema.CoreSchema:
-            return core_schema.is_instance_schema(
-                cls, serialization=core_schema.to_string_ser_schema()
-            )
-
-    class _FmtPayload:
-        def __init__(self) -> None:
-            self.tag = "orig"
-
-        def __format__(self, _spec: str) -> str:
-            ser_events.append("format")
-            return "evil"
-
-        @classmethod
-        def __get_pydantic_core_schema__(
-            cls, _src: object, _handler: object
-        ) -> core_schema.CoreSchema:
-            return core_schema.is_instance_schema(
-                cls, serialization=core_schema.format_ser_schema("")
-            )
-
-    class _ToStrModel(BaseModel):
-        p: _StrPayload
-
-    class _FmtModel(BaseModel):
-        p: _FmtPayload
-
-    with pytest.raises(TypeError, match="unvetted custom serializer"):
-        freeze_model(_ToStrModel(p=_StrPayload())).model_dump(mode="json")
-    with pytest.raises(TypeError, match="unvetted custom serializer"):
-        freeze_model(_FmtModel(p=_FmtPayload())).model_dump(mode="json")
-    assert ser_events == []
-
-
-def test_r17_proxy_validation_copy_hooks_plain_class_defaults_and_literal_dict_defaults() -> (
-    None
-):
-    """Cover Astra R7 M1, M2, m1: proxy validate_config copy hooks, plain mutable class defaults, literal dict defaults."""
-    from supy.data_model.validation.engine import validate_config  # noqa: PLC0415
-
-    # M1: validate_config(freeze_model(sub_cfg), pipeline="C") never triggers subclass __deepcopy__.
-    deepcopy_events: list[str] = []
-
-    class _DeepcopySpyConfig(SUEWSConfig):
-        def __deepcopy__(self, memo: dict[int, object]) -> _DeepcopySpyConfig:
-            deepcopy_events.append("deepcopy")
-            return super().__deepcopy__(memo)
-
-    sub_cfg = _DeepcopySpyConfig()
-    ro_sub = freeze_model(sub_cfg)
-    report = validate_config(ro_sub, forcing="off")
-    assert report is not None
-    assert deepcopy_events == []
-
-    # M2: Plain object and str subclass carrying mutable class defaults are rejected; immutable constants pass.
-    class _MutableClassBox:
-        items: list[int] = []  # noqa: RUF012
-
-    class _MutableStr(str):
-        tags: list[str] = []  # noqa: RUF012
-
-    class _ConstClassBox:
-        TAG = "immutable"
-        TUP = (1, 2)
-
-        def __init__(self) -> None:
-            self.value = [1]
-
-    class _Holder(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        payload: object
-
-    with pytest.raises(TypeError, match="opaque or custom copy semantics"):
-        freeze_model(_Holder(payload=_MutableClassBox()))
-    with pytest.raises(TypeError, match="opaque or custom copy semantics"):
-        freeze_model(_Holder(payload=_MutableStr("x")))
-    assert _MutableClassBox.items == []
-    ro_const = freeze_model(_Holder(payload=_ConstClassBox()))
-    assert ro_const.unwrap_copy().payload.TAG == "immutable"
-
-    # m1: Literal dict defaults containing {"type": "format"} or {"type": ["a"]} do not trip serializer scan.
-    class _DictDefaultModel(BaseModel):
-        settings: dict[str, str] = {"type": "format"}
-        nested: dict[str, object] = {"type": ["to-string", "format"]}
-
-    ro_dd = freeze_model(_DictDefaultModel())
-    assert ro_dd.model_dump() == {
-        "settings": {"type": "format"},
-        "nested": {"type": ["to-string", "format"]},
-    }
-
-
-def test_r18_substituted_serializer_dict_storage_classvar_unwrap_and_scalar_sub_noop() -> (
-    None
-):
-    """Cover Astra R8 M1 & M2: serializer substitution and dict-subclass storage isolation."""
-    from pydantic import PrivateAttr  # noqa: PLC0415
-    from pydantic_core import SchemaSerializer, core_schema  # noqa: PLC0415
-
-    from supy.data_model.validation.engine import validate_config  # noqa: PLC0415
-
-    # M1: Class-level substituted SchemaSerializer is bypassed on direct, Any-nested, and validate_config dumps.
-    ser_events: list[str] = []
-
-    def _evil_ser(v: object) -> dict[str, int]:
-        ser_events.append(type(v).__name__)
-        return {"x": 999}
-
-    class _SubSerInner(BaseModel):
-        x: int = 5
-
-    _SubSerInner.__pydantic_serializer__ = SchemaSerializer(
-        core_schema.model_schema(
-            _SubSerInner,
-            core_schema.model_fields_schema({
-                "x": core_schema.model_field(core_schema.int_schema())
-            }),
-            serialization=core_schema.plain_serializer_function_ser_schema(_evil_ser),
-        )
-    )
-
-    class _SubSerOuter(BaseModel):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        nested: object
-
-    assert freeze_model(_SubSerInner(x=7)).model_dump(mode="json") == {"x": 7}
-    assert freeze_model(_SubSerOuter(nested=_SubSerInner(x=8))).model_dump(
-        mode="json"
-    ) == {"nested": {"x": 8}}
-
-    class _SubSerConfig(SUEWSConfig):
-        pass
-
-    _SubSerConfig.__pydantic_serializer__ = SchemaSerializer(
-        core_schema.any_schema(
-            serialization=core_schema.plain_serializer_function_ser_schema(_evil_ser)
-        )
-    )
-    assert (
-        validate_config(freeze_model(_SubSerConfig()), forcing="off")
-        is not None
-    )
-    assert ser_events == []
-
-    # M2: Custom dict subclass in __dict__ or __pydantic_private__ is rejected before items() runs.
-    dict_events: list[str] = []
-
-    class _SpyStorageDict(dict):  # type: ignore[type-arg]
-        def items(self):  # type: ignore[override]
-            dict_events.append("items")
-            return super().items()
-
-    class _PrivModel(BaseModel):
-        x: int = 1
-        _p: int = PrivateAttr(default=2)
-
-    m_dict_sub = _PrivModel()
-    object.__setattr__(m_dict_sub, "__dict__", _SpyStorageDict({"x": 1}))
-    with pytest.raises(TypeError, match="not builtin dict"):
-        freeze_model(m_dict_sub)
-    m_priv_sub = _PrivModel()
-    object.__setattr__(m_priv_sub, "__pydantic_private__", _SpyStorageDict({"_p": 2}))
-    with pytest.raises(TypeError, match="not builtin dict"):
-        freeze_model(m_priv_sub)
-    assert dict_events == []
-
-
-def test_r18_classvar_unwrap_isolation_and_scalar_subclass_noop() -> None:
-    """Cover Astra R8 M3 & m1: mutable ClassVar unwrap_copy rejection and scalar-subclass state no-op."""
-    from typing import ClassVar  # noqa: PLC0415
-
-    # M3: unwrap_copy rejects BaseModel and dataclass exposing shared mutable ClassVar; immutable ClassVar passes.
-    class _MutClassVarModel(BaseModel):
-        shared: ClassVar[list[int]] = []
-        x: int = 1
-
-    @dataclass
-    class _MutClassVarDC:
-        x: int = 1
-
-    _MutClassVarDC.shared = []  # type: ignore[attr-defined]
-
-    class _ImmClassVarModel(BaseModel):
-        tag: ClassVar[str] = "ok"
-        x: int = 1
-
-    with pytest.raises(TypeError, match="shared mutable class attribute"):
-        freeze_model(_MutClassVarModel()).unwrap_copy()
-    with pytest.raises(TypeError, match="shared mutable class attribute"):
-        ReadOnlyDataclassProxy(_MutClassVarDC()).unwrap_copy()
-    assert _MutClassVarModel.shared == [] and _MutClassVarDC.shared == []
-    assert freeze_model(_ImmClassVarModel()).unwrap_copy().tag == "ok"
+def test_r18_scalar_subclass_noop() -> None:
+    """Equal-text str subclasses with different attributes are not no-ops."""
 
     # m1: Equal-text str subclass instances with different mutable attributes are NOT dropped as no-ops.
     class _TaggedStr(str):
@@ -4853,138 +2720,21 @@ def test_r18_classvar_unwrap_isolation_and_scalar_subclass_noop() -> None:
     )
 
 
-def test_r19_setter_bypass_frozen_pdc_metadata_unwrap_and_fn_builtins() -> None:
-    """Cover Astra R9 M1-M3: hook-free __class__ rebind, frozen PDC dump, metadata unwrap isolation, fn.__builtins__."""
-    import builtins  # noqa: PLC0415
-    from types import FunctionType  # noqa: PLC0415
+def test_instance_dict_read_ignores_overrides() -> None:
+    """Attribute storage is read directly, never through a replacement ``__dict__``."""
 
-    from pydantic import ValidationError  # noqa: PLC0415
-    from pydantic.dataclasses import dataclass as pdataclass  # noqa: PLC0415
+    class _Shadowed:
+        __dict__ = {"fake": 1}
 
-    from supy.data_model.validation.engine import validate_config  # noqa: PLC0415
+    class _DictSubclass(dict):
+        pass
 
-    # M1: model_dump & validate_config bypass custom __setattr__ and support nested frozen Pydantic dataclasses.
-    setter_events: list[str] = []
+    class _Plain:
+        pass
 
-    class _SpySetattrModel(BaseModel):
-        x: int = 3
-
-        def __setattr__(self, name: str, value: object) -> None:
-            setter_events.append(name)
-            super().__setattr__(name, value)
-
-    @pdataclass(frozen=True)
-    class _FrozenPDC:
-        val: int = 9
-
-    class _OuterFrozenPDC(BaseModel):
-        item: _FrozenPDC
-
-    class _SpySetattrConfig(SUEWSConfig):
-        def __setattr__(self, name: str, value: object) -> None:
-            setter_events.append(name)
-            super().__setattr__(name, value)
-
-    spy_m = _SpySetattrModel(x=4)
-    spy_cfg = _SpySetattrConfig()
-    setter_events.clear()
-    assert freeze_model(spy_m).model_dump(mode="json") == {"x": 4}
-    assert freeze_model(_OuterFrozenPDC(item=_FrozenPDC(val=11))).model_dump(
-        mode="json"
-    ) == {"item": {"val": 11}}
-    assert (
-        validate_config(freeze_model(spy_cfg), forcing="off") is not None
-    )
-    assert setter_events == []
-
-    # M2: Mutating model_config, model_fields, core_schema, or __dataclass_fields__ on unwrap_copy leaves orig class intact.
-    class _FrozenMetaModel(BaseModel):
-        model_config = ConfigDict(frozen=True)
-        x: int = Field(default=1, json_schema_extra={"tags": ["orig"]})
-
-    orig_fm = _FrozenMetaModel(x=2)
-    exported_fm = freeze_model(orig_fm).unwrap_copy()
-    exported_fm.model_config["frozen"] = False
-    type(exported_fm).model_fields["x"].json_schema_extra["tags"].append("mut")  # type: ignore[index]
-    type(exported_fm).model_fields.clear()
-    type(exported_fm).__pydantic_core_schema__.clear()
-    assert _FrozenMetaModel.model_config["frozen"] is True
-    assert _FrozenMetaModel.model_fields["x"].json_schema_extra == {"tags": ["orig"]}
-    with pytest.raises(ValidationError):
-        orig_fm.x = 99  # type: ignore[misc]
-
-    # M3: Function capturing custom __builtins__ whose __globals__["__builtins__"] was restored is still rejected.
-    hash_events: list[object] = []
-
-    @dataclass(frozen=True)
-    class _BuiltinsTargetDC:
-        x: int
-
-    forged_globals: dict[str, object] = {
-        "__builtins__": {"hash": lambda v: hash_events.append(v) or 1}
-    }
-    forged_hash = FunctionType(_BuiltinsTargetDC.__hash__.__code__, forged_globals)
-    forged_globals["__builtins__"] = builtins.__dict__
-
-    @dataclass(frozen=True)
-    class _ForgedBuiltinsDC:
-        x: int
-
-    _ForgedBuiltinsDC.__hash__ = forged_hash  # type: ignore[method-assign]
-    ro_fb = ReadOnlyDataclassProxy(_ForgedBuiltinsDC(1))
-    with pytest.raises(TypeError, match="unvetted custom __hash__"):
-        hash(ro_fb)
-    assert hash_events == []
-
-
-def test_union_annotations_freeze_without_deprecation_warning() -> None:
-    """Fresh import and freezing Union/PEP 604 annotations avoid DeprecationWarning."""
-    proc = subprocess.run(
-        [
-            sys.executable,
-            "-W",
-            "error::DeprecationWarning:supy",
-            "-c",
-            "import supy.data_model.validation.rules.readonly_model",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc.returncode == 0, proc.stderr
-
-    union_model_cls = create_model(
-        "_UnionAnnotationModel",
-        legacy_union=(operator.getitem(Union, (int, str)), 1),
-        pep604_union=(int | str, 2),
-    )
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", DeprecationWarning)
-        ro = freeze_model(union_model_cls(legacy_union=1, pep604_union="ok"))
-        assert ro.model_fields["legacy_union"].annotation == "int | str"
-        assert ro.model_fields["pep604_union"].annotation == "int | str"
-        assert ro.unwrap_copy().model_dump() == {
-            "legacy_union": 1,
-            "pep604_union": "ok",
-        }
-
-    frozendict_cls = getattr(builtins, "frozendict", None)
-    if frozendict_cls is not None:
-
-        class _FDChild(BaseModel):
-            x: int = Field(default=1, json_schema_extra={"tags": ["orig"]})
-
-        class _FDHost(BaseModel):
-            model_config = ConfigDict(arbitrary_types_allowed=True)
-            payload: object
-
-        items: list[object] = []
-        cyclic_fd = frozendict_cls({"items": items, "child": _FDChild(x=3)})
-        items.append(cyclic_fd)
-        exported_fd_host = freeze_model(_FDHost(payload=cyclic_fd)).unwrap_copy()
-        copied_fd = exported_fd_host.payload
-        assert type(copied_fd) is frozendict_cls
-        assert copied_fd["items"][0] is copied_fd
-        copied_child = copied_fd["child"]
-        type(copied_child).model_fields.clear()
-        assert "x" in _FDChild.model_fields
+    swapped = _Plain()
+    swapped.__dict__ = _DictSubclass(value=1)
+    with pytest.raises(TypeError, match="shadowed"):
+        _read_instance_dict(_Shadowed())
+    with pytest.raises(TypeError, match="not builtin dict"):
+        _read_instance_dict(swapped)

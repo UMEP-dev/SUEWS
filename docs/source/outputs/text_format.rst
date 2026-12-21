@@ -105,9 +105,9 @@ variable is documented in :doc:`variables/index`.
 
 ``BEERS``, ``EHC``, ``NHood``, ``SPARTACUS``, and ``STEBBS`` are classified as
 provisional in :ref:`OutputControl <outputcontrol>`: their variable definitions
-may change between releases, and naming one in ``groups`` stops the save with
-an error unless ``include_provisional: true`` is also set in the output block,
-in which case the save proceeds with a warning.
+may change between releases. For text and streamed Parquet output, naming one in
+``groups`` stops the save with an error unless ``include_provisional: true`` is
+also set in the output block, in which case the save proceeds with a warning.
 
 In text output, a group whose rows hold no data at all over the saved period is
 not written: for example, ``snow`` with the snow module disabled, or ``BL`` and

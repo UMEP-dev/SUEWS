@@ -144,8 +144,8 @@ if no regular interval can be determined.
 string. The ``output.units.metadata`` mapping exposes the same CF fields,
 including ``units_metadata`` for temperature kind, and is read-only at both
 levels. Its interval describes the held rows (or, for streamed output without a
-stored ``supy_output_interval_s`` attribute, the explicitly configured
-``model.control.output.freq``); a resampled output object reports its new
+stored ``supy_output_interval_s`` attribute, the configured
+``model.control.output.freq``, hourly when unset); a resampled output object reports its new
 interval for fixed frequencies, while calendar frequencies such as ``"ME"``
 and outputs without run context (or a stored interval attribute) omit
 ``interval`` for columns outside ``DailyState``.

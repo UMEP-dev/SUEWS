@@ -555,7 +555,7 @@ def test_stage_refuses_when_the_directory_cannot_be_listed(
         raise PermissionError(13, "Permission denied", str(path))
 
     monkeypatch.setattr(shards.os, "scandir", denied)
-    with pytest.raises(ValueError, match="could not list .*Permission denied"):
+    with pytest.raises(ValueError, match=r"could not list .*Permission denied"):
         _stage_one(tmp_path, source_db)
     monkeypatch.undo()
     assert not (tmp_path / "out").exists()

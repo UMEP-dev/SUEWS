@@ -993,6 +993,12 @@ _ANY_SWITCH_ON_CASES: tuple[tuple[Any, ...], ...] = (
     ("E22", _physics_edit(_drop=("stebbs",), snow=999), "public", "blocked", (_SNOW,), (), (_SNOW,)),
     ("E23", _physics_edit(stebbs_enabled="true", snow=1), "public", "completed", (), (_STEBBS_MSG, _SNOW_MSG), ()),
     ("E25", _physics_edit(_two_sites=True, stebbs_enabled=True, snow=999), "public", "completed", (), (_STEBBS_MSG,), (_SNOW,)),
+    # Snow under both spellings with different values: the clash is reported on
+    # its own and this rule reads the value written under ``snow``.
+    ("clash-snow-on-stebbs-invalid", _physics_edit(stebbs_enabled="maybe", snow="enabled", snow_use="disabled"), "public", "completed", (), (_SNOW_MSG,), (_STEBBS,)),
+    ("clash-snow-on-stebbs-null", _physics_edit(stebbs_enabled=None, snow="enabled", snow_use=0), "public", "completed", (), (_SNOW_MSG,), (_STEBBS,)),
+    ("clash-snow-off-stebbs-invalid", _physics_edit(stebbs_enabled="maybe", snow="disabled", snow_use="enabled"), "public", "blocked", (_STEBBS,), (), (_STEBBS,)),
+    ("clash-snow-off-stebbs-on", _physics_edit(stebbs_enabled=True, snow="disabled", snow_use="enabled"), "public", "completed", (), (_STEBBS_MSG,), ()),
 )
 
 
@@ -1012,6 +1018,7 @@ def test_experimental_features_decided_by_a_valid_switch_that_is_on(
     """An invalid switch does not hide a restriction a valid switch already shows (gh#2993)."""
     cfg = _fresh_sample()
     edit(cfg)
+    both_spellings = {"snow", "snow_use"} <= cfg["model"]["physics"].keys()
 
     report = validate_config(cfg, mode=mode, forcing="off")
 
@@ -1035,6 +1042,17 @@ def test_experimental_features_decided_by_a_valid_switch_that_is_on(
         and i.category == "VALIDATOR"
     )
     assert invalid == sorted(invalid_paths), invalid
+    # Snow under both spellings is reported exactly once, as a blocking error.
+    clashes = [
+        (i.code, i.yaml_path, i.severity, i.verdict)
+        for i in _all_issues(report)
+        if i.rule_id == "spelling_clash"
+    ]
+    assert clashes == (
+        [("field.spelling_clash", "model.physics.snow_use", "ERROR", "needs_input")]
+        if both_spellings
+        else []
+    ), clashes
 
 
 def test_experimental_features_any_switch_table_matches_rule_body() -> None:

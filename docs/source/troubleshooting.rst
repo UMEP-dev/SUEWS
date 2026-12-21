@@ -6,9 +6,9 @@ Troubleshooting
 ===============
 
 This page collects common issues encountered when installing, configuring, and
-running SUEWS through SuPy and the ``suews`` command-line interface. Sections follow the usual workflow from
-initial diagnostics to physical-output checks and issue reporting, so you can
-search the whole page at once.
+running SUEWS through SuPy and the ``suews`` command-line interface. Sections
+follow the usual workflow from initial diagnostics to physical-output checks and
+issue reporting, so you can search the whole page at once.
 
 If a check points to a dedicated reference -- such as the installation guide,
 the YAML validator, or the forcing-data specification -- follow that link for
@@ -22,9 +22,9 @@ Before digging into a specific error, gather the basic diagnostic evidence:
 - **Runtime logs**: SuPy logs to the console by default; legacy
   ``problems.txt`` and ``warnings.txt`` files are no longer written. To also
   write logs to a file, call :func:`supy.enable_file_logging` (writes
-  ``SuPy.log`` in the current directory by default, or to a given path) or set
+  ``supy.log`` in the current directory by default, or to a given path) or set
   an environment variable before importing ``supy``: ``SUPY_LOGFILE`` for an
-  explicit file path (preferred), or ``SUPY_LOG_DIR`` to write ``SuPy.log``
+  explicit file path (preferred), or ``SUPY_LOG_DIR`` to write ``supy.log``
   inside that directory (see :ref:`api_core_functions`).
 - **Configuration validation and readiness**: run
   ``suews validate config.yml`` and resolve every item under

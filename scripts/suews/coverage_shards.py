@@ -6,8 +6,9 @@ runs the test suite across six parallel shards using `scripts.suews.pytest_shard
 Because `actions/upload-artifact` excludes dotfiles by default, each shard
 verifies session completeness through `pytest_ci_metrics.validate_lane_document()`,
 checks shard membership (`shard_of(node_id, shard_total) == shard_index`),
-rejects signal-based `pytest-timeout` failures via the guard document, validates
-its combined `.coverage` SQLite database, and stages it under a non-dot filename
+rejects fixture errors and missing `pytest-cov` worker acknowledgements via the
+guard document, folds in any coverage data file written after pytest-cov's
+combine, validates its combined `.coverage` SQLite database, and stages it under a non-dot filename
 (`coverage-shard-K.db`) beside a completion marker JSON (`shard-K-marker.json`).
 
 The downstream `python_coverage_combine` job downloads the shard artefacts and
@@ -24,7 +25,7 @@ closed.
 
 Certification boundary (advisory nightly recording job): each shard certifies
 its own session (`validate_lane_document()`, `shard_of` membership, and
-`pytest_coverage_guard` timeout/fixture/worker-ack checks) and `combine` checks
+`pytest_coverage_guard` fixture and worker-ack checks) and `combine` checks
 distinct shard inventories and database integrity. Nothing checks that the
 shards together ran the whole selection: the node-id hash split is
 deterministic, and no other job reads these shards' metrics (the gating lanes'
@@ -49,6 +50,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import glob
 import hashlib
 import json
 import os
@@ -64,7 +66,7 @@ from typing import Any
 SCHEMA_VERSION = 1
 # Must equal pytest_coverage_guard.GUARD_SCHEMA_VERSION; this module cannot
 # import that plugin because combine runs without pytest installed.
-GUARD_SCHEMA_VERSION = 1
+GUARD_SCHEMA_VERSION = 2
 EXPECTED_COVERAGE_SCHEMA_VERSION = 7
 ALLOWED_PYTEST_EXIT_CODES = (0, 1)
 REPORT_INCLUDE_PATTERNS = "src/supy/*,mcp/src/suews_mcp/*"
@@ -337,7 +339,7 @@ def _load_stage_helpers() -> tuple[Any, Any]:
 
 
 def _validate_coverage_guard(guard_json: Path) -> None:
-    """Reject shards with signal timeouts, fixture errors, or missing worker cov acks."""
+    """Reject shards with fixture errors or missing worker cov acks."""
     if guard_json.is_symlink():
         raise ValueError(f"coverage guard file {guard_json} must not be a symlink")
     if not guard_json.is_file():
@@ -358,7 +360,6 @@ def _validate_coverage_guard(guard_json: Path) -> None:
         )
 
     for key, label in (
-        ("timed_out_nodes", "pytest-timeout failure"),
         ("fixture_error_nodes", "fixture setup/teardown error"),
         ("missing_cov_workers", "xdist worker missing pytest-cov acknowledgement"),
     ):
@@ -434,6 +435,72 @@ def _validate_session_metrics(
     return node_count, node_id_sha256
 
 
+def _fragments_beside(source_db: Path) -> list[Path]:
+    """Return the parallel data files left beside ``source_db``, sorted by name."""
+    return sorted(
+        (
+            p
+            for p in source_db.parent.glob(f"{glob.escape(source_db.name)}.*")
+            if p.is_file() or p.is_symlink()
+        ),
+        key=lambda p: p.name,
+    )
+
+
+def _fold_late_fragments(source_db: Path) -> list[str]:
+    """Combine data files written after pytest-cov's combine into ``source_db``.
+
+    A Python process that outlives an xdist worker writes its data file when it
+    exits, after pytest-cov has combined the session. The multiprocessing
+    resource tracker that every ``spawn`` start creates is one: it measures
+    nothing, but with ``patch = ["subprocess"]`` it still leaves an empty data
+    file. Such files are folded in with ``coverage combine --append`` rather
+    than refused, so that their data (if any) is kept. A fragment that cannot
+    be combined, or that combining leaves behind, still refuses the shard.
+    """
+    fragments = _fragments_beside(source_db)
+    if not fragments:
+        return []
+    names = [p.name for p in fragments]
+    work_dir = source_db.parent.resolve()
+    proc = _run_coverage_cmd(
+        work_dir,
+        [
+            "combine",
+            "--append",
+            *_rcfile_args(work_dir),
+            *(str(p.resolve()) for p in fragments),
+        ],
+        coverage_file=source_db.resolve(),
+    )
+    output = "\n".join(
+        part.strip() for part in (proc.stdout, proc.stderr) if part and part.strip()
+    )
+    problem = None
+    if proc.returncode != 0:
+        problem = f"coverage combine failed (exit {proc.returncode})"
+    else:
+        problem = next(
+            (
+                f"coverage combine emitted warning ({marker_text})"
+                for marker_text in _COMBINE_WARNING_MARKERS
+                if marker_text in output
+            ),
+            None,
+        )
+    remaining = [p.name for p in _fragments_beside(source_db)]
+    if problem is None and remaining:
+        problem = f"combining left {', '.join(remaining[:10])}"
+    if problem is not None:
+        detail = f"; output: {output}" if output else ""
+        raise ValueError(
+            f"uncombined coverage fragments remain beside {source_db} "
+            f"({', '.join(names[:10])}) and could not be folded in: "
+            f"{problem}{detail}"
+        )
+    return names
+
+
 def stage_shard(
     *,
     shard_index: int,
@@ -469,15 +536,11 @@ def stage_shard(
         shard_total=shard_total,
     )
 
-    leftovers = sorted(
-        p.name
-        for p in source_db.parent.glob(f"{source_db.name}.*")
-        if p.is_file() or p.is_symlink()
-    )
-    if leftovers:
-        raise ValueError(
-            f"uncombined coverage fragments remain beside {source_db}: "
-            f"{', '.join(leftovers[:10])}"
+    folded = _fold_late_fragments(source_db)
+    if folded:
+        print(
+            f"Folded {len(folded)} late coverage fragment(s) into {source_db}: "
+            f"{', '.join(folded[:10])}"
         )
 
     measured_files, measured_arcs = validate_coverage_db(source_db)
@@ -1048,7 +1111,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--guard-json",
         type=Path,
         required=True,
-        help="Private pytest_coverage_guard JSON recording any signal-based timeouts",
+        help="Private pytest_coverage_guard JSON recording fixture errors and missing worker acknowledgements",
     )
     stage_p.add_argument(
         "--source-db",

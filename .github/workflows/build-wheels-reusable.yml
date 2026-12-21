@@ -637,9 +637,11 @@ jobs:
       # run, because the hash places tests differently.
       # The step timeout sits under the job timeout so a timed-out or crashed
       # shard exits without setting `shard_completed=true`; staging and upload
-      # run only after pytest exits with 0 or 1 (so ordinary test assertion
-      # failures still contribute coverage, while timeouts, worker crashes,
-      # collection errors, and interruptions fail closed).
+      # run only after pytest exits with 0 or 1, so ordinary test failures
+      # (including a test that times out under the `signal` method) still
+      # contribute coverage. Step timeouts and interruptions fail closed here;
+      # staging refuses worker crashes (tests stopped by the default `thread`
+      # timeout method among them), collection errors, and fixture errors.
       # The exhaustive validator mutation sweep is left out: it reads 37 to
       # 64 CPU-s per case on the nightly unit lane, which already runs it.
       - name: Run the suite under coverage

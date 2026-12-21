@@ -2,7 +2,7 @@
 
 `scripts/suews/coverage_shards.py` certifies each shard session via
 `scripts.suews.pytest_ci_metrics.validate_lane_document()`, checks shard
-membership (`shard_of`), rejects signal-based `pytest-timeout` failures via
+membership (`shard_of`), rejects fixture errors and missing worker acknowledgements via
 `scripts.suews.pytest_coverage_guard`, stages each shard's `.coverage` SQLite
 database under a non-dot filename beside a completion marker, and fails closed
 in `python_coverage_combine` (without importing `pytest`) unless all six shards
@@ -71,7 +71,6 @@ def _node_id_for_shard(shard_index: int, shard_total: int = 4) -> str:
 def _make_guard_json(
     path: Path,
     *,
-    timed_out_nodes: list[str] | None = None,
     fixture_error_nodes: list[str] | None = None,
     missing_cov_workers: list[str] | None = None,
 ) -> Path:
@@ -79,7 +78,6 @@ def _make_guard_json(
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "schema_version": shards.GUARD_SCHEMA_VERSION,
-        "timed_out_nodes": list(timed_out_nodes or []),
         "fixture_error_nodes": list(fixture_error_nodes or []),
         "missing_cov_workers": list(missing_cov_workers or []),
     }
@@ -273,6 +271,94 @@ def test_stage_renames_dotfile_and_writes_certified_marker(tmp_path: Path) -> No
     assert marker["db_sha256"] == shards.sha256_file(db_file)
 
 
+def test_stage_folds_late_fragments_into_the_shard_database(tmp_path: Path) -> None:
+    """A data file written after pytest-cov's combine is folded in, not lost.
+
+    The empty fragment stands in for the multiprocessing resource tracker,
+    which exits after its xdist worker and so writes its (empty) data file
+    after the session has been combined; the second carries real arcs, which
+    must reach the staged database.
+    """
+    coverage = pytest.importorskip("coverage", reason=_COV_SKIP_REASON)
+    source_db = tmp_path / ".coverage"
+    session = coverage.CoverageData(str(source_db))
+    session.add_arcs({"src/supy/_run.py": {(-1, 1), (1, 2)}})
+    session.write()
+    empty = coverage.CoverageData(str(source_db), suffix=True)
+    empty.add_arcs({})
+    empty.write()
+    late = coverage.CoverageData(str(source_db), suffix=True)
+    late.add_arcs({"src/supy/_late.py": {(-1, 3), (3, -1)}})
+    late.write()
+    assert len(list(tmp_path.glob(".coverage.*"))) == 2
+
+    marker = shards.stage_shard(
+        shard_index=1,
+        shard_total=4,
+        pytest_exit_code=0,
+        metrics_json=_make_certified_metrics(
+            tmp_path / "metrics.json", node_id=_node_id_for_shard(1, 4), exit_code=0
+        ),
+        guard_json=_make_guard_json(tmp_path / "guard.json"),
+        source_db=source_db,
+        out_dir=tmp_path / "out",
+    )
+
+    assert not list(tmp_path.glob(".coverage.*"))
+    assert marker["measured_files"] == 2
+    assert marker["measured_arcs"] == 4
+    staged = coverage.CoverageData(str(tmp_path / "out" / marker["db_filename"]))
+    staged.read()
+    assert {Path(f).name for f in staged.measured_files()} == {"_run.py", "_late.py"}
+
+
+@pytest.mark.parametrize(
+    ("kind", "reason"),
+    [
+        ("statement-data", r"coverage combine failed \(exit 1\)"),
+        ("symlink", "combining left"),
+        ("garbage-beside-good", r"emitted warning \(CoverageWarning\)"),
+    ],
+)
+def test_stage_refuses_a_late_fragment_it_cannot_fold(
+    tmp_path: Path, kind: str, reason: str
+) -> None:
+    """A fragment that coverage cannot combine, or leaves behind, refuses the shard."""
+    coverage = pytest.importorskip("coverage", reason=_COV_SKIP_REASON)
+    source_db = tmp_path / ".coverage"
+    session = coverage.CoverageData(str(source_db))
+    session.add_arcs({"src/supy/_run.py": {(-1, 1), (1, 2)}})
+    session.write()
+    if kind == "statement-data":
+        late = coverage.CoverageData(str(source_db), suffix=True)
+        late.add_lines({"src/supy/_late.py": {1, 2}})
+        late.write()
+    elif kind == "garbage-beside-good":
+        good = coverage.CoverageData(str(source_db), suffix=True)
+        good.add_arcs({"src/supy/_late.py": {(-1, 3)}})
+        good.write()
+        (tmp_path / ".coverage.runner.pid2.Xgarbagex").write_bytes(b"fragment")
+    else:
+        target = coverage.CoverageData(str(tmp_path / "elsewhere"))
+        target.add_arcs({"src/supy/_late.py": {(-1, 3)}})
+        target.write()
+        (tmp_path / ".coverage.runner.pid1.Xabcdefx").symlink_to(tmp_path / "elsewhere")
+
+    with pytest.raises(ValueError, match=f"uncombined coverage fragments.*{reason}"):
+        shards.stage_shard(
+            shard_index=1,
+            shard_total=4,
+            pytest_exit_code=0,
+            metrics_json=_make_certified_metrics(
+                tmp_path / "metrics.json", node_id=_node_id_for_shard(1, 4), exit_code=0
+            ),
+            guard_json=_make_guard_json(tmp_path / "guard.json"),
+            source_db=source_db,
+            out_dir=tmp_path / "out",
+        )
+    assert not (tmp_path / "out").exists()
+
+
 def test_stage_rejects_bad_exit_codes_membership_leftovers_and_db_corruption(
     tmp_path: Path,
 ) -> None:
@@ -308,22 +394,6 @@ def test_stage_rejects_bad_exit_codes_membership_leftovers_and_db_corruption(
             pytest_exit_code=0,
             metrics_json=wrong_shard_metrics,
             guard_json=guard_path,
-            source_db=source_db,
-            out_dir=out_dir,
-        )
-
-    # Signal-based pytest timeout recorded in guard file.
-    bad_guard = _make_guard_json(
-        tmp_path / "bad_guard.json",
-        timed_out_nodes=["test/unit/test_ingress_parity.py::test_selector_terminates"],
-    )
-    with pytest.raises(ValueError, match="pytest-timeout failure"):
-        shards.stage_shard(
-            shard_index=1,
-            shard_total=4,
-            pytest_exit_code=0,
-            metrics_json=metrics_path,
-            guard_json=bad_guard,
             source_db=source_db,
             out_dir=out_dir,
         )
@@ -897,8 +967,13 @@ def test_xdist_certification_rejects_crashes_collection_errors_and_timeouts(
     not hasattr(signal, "SIGALRM"),
     reason="pytest-timeout method='signal' requires POSIX SIGALRM",
 )
-def test_xdist_certification_rejects_posix_signal_timeouts(tmp_path: Path) -> None:
-    """POSIX signal-based pytest-timeout fails closed both directly and under xfail."""
+def test_signal_timeout_counts_as_an_ordinary_failure(tmp_path: Path) -> None:
+    """A call-phase signal timeout stages like any failure; in a fixture it refuses.
+
+    The shard keeps the coverage of what ran, exactly as for an assertion
+    failure. A timeout inside a fixture is a fixture error, which refuses the
+    shard because it can stop many test bodies running.
+    """
     pytest.importorskip("coverage", reason=_COV_SKIP_REASON)
     pytest.importorskip("pytest_cov", reason=_PYTEST_COV_SKIP_REASON)
     pytest.importorskip("xdist", reason="Requires pytest-xdist for signal-timeout test")
@@ -908,82 +983,35 @@ def test_xdist_certification_rejects_posix_signal_timeouts(tmp_path: Path) -> No
 
     pytest_rc, stage_rc = _run_xdist_guard_case(
         tmp_path,
-        "signal_timeout",
+        "call_signal_timeout",
         "import time, pytest\n"
         "from demo_pkg.mod import f\n"
         "def test_ok():\n    assert f(1) == 2\n"
         "@pytest.mark.timeout(1, method='signal')\n"
         "def test_sig_timeout():\n    f(-1)\n    time.sleep(5)\n",
-        refusal="pytest-timeout failure",
-    )
-    assert pytest_rc == 1
-    assert stage_rc == 1
-
-    # A timeout followed by another exception (raised in `finally:`) is still
-    # a timeout: the guard walks the exception chain.
-    pytest_rc, stage_rc = _run_xdist_guard_case(
-        tmp_path,
-        "masked_signal_timeout",
-        "import time, pytest\n"
-        "from demo_pkg.mod import f\n"
-        "def test_ok():\n    assert f(1) == 2\n"
-        "@pytest.mark.timeout(1, method='signal')\n"
-        "def test_masked():\n"
-        "    try:\n"
-        "        f(-1)\n"
-        "        time.sleep(5)\n"
-        "    finally:\n"
-        "        raise RuntimeError('cleanup broke')\n",
-        refusal="pytest-timeout failure",
-    )
-    assert pytest_rc == 1
-
-    # `raise ... from cause` sets __cause__ to the new cause; the timeout is
-    # still reachable through __context__ and must still refuse the shard.
-    pytest_rc, stage_rc = _run_xdist_guard_case(
-        tmp_path,
-        "explicit_cause_signal_timeout",
-        "import time, pytest\n"
-        "from demo_pkg.mod import f\n"
-        "def test_ok():\n    assert f(1) == 2\n"
-        "@pytest.mark.timeout(1, method='signal')\n"
-        "def test_masked_with_cause():\n"
-        "    try:\n"
-        "        f(-1)\n"
-        "        time.sleep(5)\n"
-        "    finally:\n"
-        "        raise RuntimeError('cleanup broke') from ValueError('cause')\n",
-        refusal="pytest-timeout failure",
-    )
-    assert pytest_rc == 1
-
-    # An ordinary failure whose message merely quotes pytest-timeout's line
-    # (as an inner-pytest test might) is an assertion failure, not a timeout.
-    pytest_rc, stage_rc = _run_xdist_guard_case(
-        tmp_path,
-        "quoted_timeout_text",
-        "from demo_pkg.mod import f\n"
-        "def test_ok():\n    assert f(1) == 2\n"
-        "def test_quotes():\n"
-        "    f(-1)\n"
-        "    raise AssertionError('inner run said: Timeout (>1.0s) from pytest-timeout.')\n",
     )
     assert pytest_rc == 1
     assert stage_rc == 0
+    staged = json.loads(
+        (tmp_path / "call_signal_timeout/staged/shard-1-marker.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert staged["node_count"] == 2
 
     pytest_rc, stage_rc = _run_xdist_guard_case(
         tmp_path,
-        "xfail_signal_timeout",
+        "setup_signal_timeout",
         "import time, pytest\n"
         "from demo_pkg.mod import f\n"
+        "@pytest.fixture\n"
+        "def slow():\n    time.sleep(5)\n"
         "def test_ok():\n    assert f(1) == 2\n"
-        "@pytest.mark.xfail(reason='expected fail')\n"
         "@pytest.mark.timeout(1, method='signal')\n"
-        "def test_xfail_sig_timeout():\n    f(-1)\n    time.sleep(5)\n",
-        refusal="pytest-timeout failure",
+        "def test_sig_timeout_in_setup(slow):\n    f(-1)\n",
+        refusal="fixture setup/teardown error",
     )
-    assert pytest_rc == 0
-    assert stage_rc == 1
+    assert pytest_rc == 1
 
 
 @pytest.mark.core

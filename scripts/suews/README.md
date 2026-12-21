@@ -385,14 +385,17 @@ The nightly `python_coverage` job in `build-wheels-reusable.yml` runs the
 whole suite except `qgis` and the exhaustive validator mutation sweep
 (`test_exhaustive_all_leaf_mutation_matrix`, which the nightly unit lane runs)
 across six parallel Linux cp312 shards (`scripts.suews.pytest_shard`) with
-session certification via `scripts.suews.pytest_ci_metrics` and timeout,
-fixture-error, and worker-acknowledgement checks via
-`scripts.suews.pytest_coverage_guard`. Each shard calls
-`coverage_shards.py stage` to verify `validate_lane_document()` and shard
-membership (rejecting xdist worker crashes, collection errors, missing
-`pytest-cov` worker acknowledgements, fixture setup/teardown errors, and
-signal-based `pytest-timeout` failures even when pytest exits `1`), validate
-its combined `.coverage` SQLite database, rename it to a non-dot filename
+session certification via `scripts.suews.pytest_ci_metrics` and fixture-error
+and worker-acknowledgement checks via `scripts.suews.pytest_coverage_guard`.
+Each shard calls `coverage_shards.py stage` to verify `validate_lane_document()`
+and shard membership (rejecting xdist worker crashes, which include tests
+stopped by the default `thread` timeout method, collection errors, missing
+`pytest-cov` worker acknowledgements, and fixture setup/teardown errors even
+when pytest exits `1`; a test that times out under the `signal` method counts
+as an ordinary failure), fold in any coverage data file written after
+pytest-cov's combine (the multiprocessing resource tracker writes an empty one
+when it exits after its worker), validate its combined `.coverage` SQLite
+database, rename it to a non-dot filename
 (`coverage-shard-K.db`) so `actions/upload-artifact` includes it, and write a
 completion marker JSON (`shard-K-marker.json`). The downstream
 `python_coverage_combine` job calls `coverage_shards.py combine`, which fails

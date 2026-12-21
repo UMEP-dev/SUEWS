@@ -258,6 +258,7 @@ def _reads_thermal_layers(view):
         *_SITE,
         _STORAGE,
         _NET,
+        "model.physics.ehc_surface_coupling",
         f"{_COVER}.*.thermal_layers",
         f"{_VERTICAL}.roofs",
         f"{_VERTICAL}.walls",
@@ -278,7 +279,11 @@ def validate_thermal_layers_positive(context):
     - DyOHM reads the outermost layer of every surface, DyOHM building the
       outermost layer of ``bldgs``, and STEBBS the outermost layer of every
       surface except ``bldgs``.
-    - The ``-999`` placeholder is refused like any other non-positive value.
+    - Under EHC, a column with ``dz`` of ``-999`` or ``rho_cp`` of 0 in every
+      layer counts as absent: that surface or facet stores no heat, and the
+      column is not judged. With explicit surface coupling, ``-999`` in the
+      first ``dz`` is enough.
+    - Anywhere else, ``-999`` is refused like any other non-positive value.
     - Explicit EHC surface coupling does not stop on such a layer, but it still
       reads it, so the layer is refused there too.
     """
@@ -288,6 +293,9 @@ def validate_thermal_layers_positive(context):
         _result(site, finding, "PHYSICS")
         for site in view.sites
         for finding in checks.layer_signs(
-            _inputs(site), code, spartacus_on=_spartacus(view)
+            _inputs(site),
+            code,
+            spartacus_on=_spartacus(view),
+            explicit_coupling=view.physics.code("ehc_surface_coupling", 1) == 0,
         )
     ]

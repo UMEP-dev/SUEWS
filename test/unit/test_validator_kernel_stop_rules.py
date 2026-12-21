@@ -107,6 +107,8 @@ _TRAFFIC_CASES = _params(
     Case("code-14-float", {"model.physics.emissions": 14, f"{_TRAFFIC}.value": 2.0}),
     Case("null-left-to-presence", {**_DETAILED, f"{_TRAFFIC}.value": None}),
     Case("quoted-number", {**_DETAILED, f"{_TRAFFIC}.value": "2"}),
+    # Beyond both: text that reads as a number no scheme accepts.
+    Case("quoted-infinity", {**_DETAILED, f"{_TRAFFIC}.value": "inf"}, (_TRAFFIC,)),
     Case(
         "second-site",
         {
@@ -353,6 +355,7 @@ def _storage(scheme: str) -> dict[str, Any]:
 
 _PAVED_GAP = {f"{_LAYERS.format('paved', 'dz')}.value": [0.2, 0.0, 0.01, 0.01, 0.01]}
 
+_FIRST_ABSENT = [-999.0, 0.1, 0.1, 0.5, 1.6]
 _LAYER_CASES = _params(
     "thermal_layers_positive",
     # Issue examples (#3001).
@@ -411,6 +414,45 @@ _LAYER_CASES = _params(
             f"{_LAYERS.format('bldgs', 'dz')}.value": [0.0, 0.1, 0.1, 0.5, 1.6],
         },
         mode="dev",
+    ),
+    # Beyond both: EHC treats a column without any usable layer as absent.
+    Case(
+        "ehc-column-without-heat-capacity",
+        {**_storage("ehc"), f"{_LAYERS.format('bldgs', 'rho_cp')}.value": [0.0] * 5},
+    ),
+    Case(
+        "ehc-column-of-placeholders",
+        {**_storage("ehc"), f"{_LAYERS.format('water', 'dz')}.value": [-999.0] * 5},
+    ),
+    Case(
+        "ehc-implicit-first-layer-placeholder",
+        {**_storage("ehc"), f"{_LAYERS.format('water', 'dz')}.value": _FIRST_ABSENT},
+        (_LAYERS.format("water", "dz"),),
+    ),
+    Case(
+        "ehc-explicit-first-layer-placeholder",
+        {
+            **_storage("ehc"),
+            "model.physics.ehc_surface_coupling": "explicit",
+            f"{_LAYERS.format('water', 'dz')}.value": _FIRST_ABSENT,
+        },
+    ),
+    Case(
+        "ehc-explicit-inner-layer",
+        {
+            **_storage("ehc"),
+            "model.physics.ehc_surface_coupling": "explicit",
+            **_PAVED_GAP,
+        },
+        (_LAYERS.format("paved", "dz"),),
+    ),
+    Case(
+        "dyohm-column-of-placeholders",
+        {
+            **_storage("dyohm"),
+            f"{_LAYERS.format('water', 'dz')}.value": [-999.0] * 5,
+        },
+        (_LAYERS.format("water", "dz"),),
     ),
     Case(
         "dyohm-skips-inner-layers",

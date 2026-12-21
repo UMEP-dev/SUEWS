@@ -541,7 +541,10 @@ def _when_modelled_lai(view: TypedConfigView) -> bool:
     ),
     switch_paths=("model.physics.laimethod",),
     when=_when_modelled_lai,
-    when_description="modelled LAI on active vegetated surfaces (sfr > 0)",
+    when_description=(
+        "modelled LAI on active vegetated surfaces (sfr > 0) with a negative LAI "
+        "growth or senescence exponent"
+    ),
     level="config_runnable",
     codes=("value.out_of_range",),
 )
@@ -551,7 +554,7 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
     When ``lai_power.growth_lai`` or ``lai_power.senescence_lai`` of an active
     evergreen-tree, deciduous-tree or grass surface is negative, ``lai_min``
     must be above zero. An initial ``lai_id`` below zero is reported too, and
-    one of zero when ``lai_min`` does not lift it.
+    one of zero when ``lai_min`` is not above zero either.
 
     Parameters
     ----------
@@ -567,7 +570,9 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
     Notes
     -----
     Missing or null exponents, ``lai_min`` and ``lai_id`` are left to the
-    missing-parameter checks.
+    missing-parameter checks. An initial ``lai_id`` of zero with a positive
+    ``lai_min`` can still stop the run when growth or senescence is already
+    under way on the first day (``gdd_id`` or ``sdd_id`` past its base).
     """
     from ...core.site import LAIParams  # ruff: ignore[import-outside-top-level]
     from ...core.state import InitialStateVeg  # ruff: ignore[import-outside-top-level]

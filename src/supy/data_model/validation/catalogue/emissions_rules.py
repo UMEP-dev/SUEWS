@@ -1,6 +1,7 @@
 """Document adapters for emissions and hourly profile checks."""
 
 from collections.abc import Mapping
+from contextlib import suppress
 
 from ...core.field_names import spellings_of
 from ...core.model import LAIMethod
@@ -297,16 +298,19 @@ def validate_traffic_rate_basis(context):
 
     The detailed emissions methods read
     ``anthropogenic_emissions.co2.type_traffic_rate`` and stop the run for any
-    other number. A missing or null value is left to ``active_scheme_nulls``,
-    and one that is not a number to its field check.
+    other number, infinity and NaN included, quoted or not. A missing or null
+    value is left to ``active_scheme_nulls``, and other text to its field check.
     """
     results = []
     for site in context.view.sites:
         co2 = _section(site.properties, "anthropogenic_emissions.co2")
         if co2 is None:
             continue
-        # NaN and infinity stay floats here, so they are refused as well.
         basis = model_number(unwrap_entry(co2.get("type_traffic_rate")), allow_bool=True)
+        if isinstance(basis, str):
+            # Only NaN and infinity are still text here; the model reads neither.
+            with suppress(ValueError):
+                basis = float(basis)
         message = traffic_basis_error(site.model_name, basis)
         if message is not None:
             results.append(

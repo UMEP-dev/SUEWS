@@ -216,8 +216,8 @@ Require a traffic-rate basis of 1 (per area) or 2 (per capita).
 
 The detailed emissions methods read
 ``anthropogenic_emissions.co2.type_traffic_rate`` and stop the run for any
-other number. A missing or null value is left to ``active_scheme_nulls``,
-and one that is not a number to its field check.
+other number, infinity and NaN included, quoted or not. A missing or null
+value is left to ``active_scheme_nulls``, and other text to its field check.
 
 .. container:: rulebook-refs
 

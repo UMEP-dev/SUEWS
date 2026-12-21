@@ -987,13 +987,36 @@ def thermal_issues(
     return issues
 
 
+def _ehc_column_absent(site: LayerSite, layers: Block, *, explicit: bool) -> bool:
+    """Whether EHC treats this column of thermal layers as not there.
+
+    Mirrors ``column_absent`` in ``suews_phys_ehc.f95``: ``dz`` of -999 or
+    ``rho_cp`` of 0 in every layer. Explicit coupling looks for -999 in the
+    first ``dz`` only.
+    """
+    dz, rho_cp = (
+        [site.number(raw, material=True) for raw in _items(_value(layers.get(field)))]
+        for field in ("dz", "rho_cp")
+    )
+    return (
+        (bool(dz) and all(number == -999.0 for number in dz))
+        or (bool(rho_cp) and all(number == 0.0 for number in rho_cp))
+        or (explicit and bool(dz) and dz[0] == -999.0)
+    )
+
+
 def layer_signs(
-    site: LayerSite, sh_code: int | None, *, spartacus_on: bool
+    site: LayerSite,
+    sh_code: int | None,
+    *,
+    spartacus_on: bool,
+    explicit_coupling: bool,
 ) -> list[Finding]:
     """Refuse a non-positive ``dz``, ``k`` or ``rho_cp`` in a layer that is read.
 
     EHC reads every layer of each land-cover surface whatever its fraction;
-    with SPARTACUS it reads the roof and wall facets instead of ``bldgs``. The
+    with SPARTACUS it reads the roof and wall facets instead of ``bldgs``. A
+    column that EHC treats as absent stores no heat and is not judged. The
     DyOHM schemes (6, 7 and 8) read only the outermost layer. Missing lists
     and entries that are not finite numbers are left to ``thermal_issues``
     and the DyOHM input checks.
@@ -1002,8 +1025,11 @@ def layer_signs(
     findings = []
 
     def check(owner: Any, label: str) -> None:
+        layers = _block(owner)
+        if ehc_on and _ehc_column_absent(site, layers, explicit=explicit_coupling):
+            return
         for field in THERMAL_LAYER_FIELDS:
-            values = _items(_value(_block(owner).get(field)))
+            values = _items(_value(layers.get(field)))
             numbers = [
                 site.number(raw, material=True)
                 for raw in (values if ehc_on else values[:1])
@@ -1018,8 +1044,8 @@ def layer_signs(
                 findings.append(
                     Finding(
                         f"properties.{name}",
-                        f"{site.name}: {name} must be positive in every layer that "
-                        f"storage heat method {sh_code} reads; refused: "
+                        f"{site.name}: {name} must be positive in every thermal "
+                        f"layer that storage heat method {sh_code} reads; refused: "
                         f"{', '.join(refused)}",
                         "value.out_of_range",
                     )

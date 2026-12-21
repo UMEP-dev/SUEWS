@@ -445,17 +445,19 @@ Positive minimum LAI
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``vegetation_lai_min_positive``
 
-*Applies when:* modelled LAI on active vegetated surfaces (sfr > 0).
+*Applies when:* modelled LAI on active vegetated surfaces (sfr > 0) with a negative LAI growth or senescence exponent.
 
 Require LAI above zero where an LAI growth or senescence exponent is negative.
 
 When ``lai_power.growth_lai`` or ``lai_power.senescence_lai`` of an active
 evergreen-tree, deciduous-tree or grass surface is negative, ``lai_min``
 must be above zero. An initial ``lai_id`` below zero is reported too, and
-one of zero when ``lai_min`` does not lift it.
+one of zero when ``lai_min`` is not above zero either.
 
 Missing or null exponents, ``lai_min`` and ``lai_id`` are left to the
-missing-parameter checks.
+missing-parameter checks. An initial ``lai_id`` of zero with a positive
+``lai_min`` can still stop the run when growth or senescence is already
+under way on the first day (``gdd_id`` or ``sdd_id`` past its base).
 
 .. container:: rulebook-refs
 
@@ -482,7 +484,11 @@ Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
 - DyOHM reads the outermost layer of every surface, DyOHM building the
   outermost layer of ``bldgs``, and STEBBS the outermost layer of every
   surface except ``bldgs``.
-- The ``-999`` placeholder is refused like any other non-positive value.
+- Under EHC, a column with ``dz`` of ``-999`` or ``rho_cp`` of 0 in every
+  layer counts as absent: that surface or facet stores no heat, and the
+  column is not judged. With explicit surface coupling, ``-999`` in the
+  first ``dz`` is enough.
+- Anywhere else, ``-999`` is refused like any other non-positive value.
 - Explicit EHC surface coupling does not stop on such a layer, but it still
   reads it, so the layer is refused there too.
 
@@ -490,7 +496,7 @@ Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, ``sites[*].properties.land_cover.*.thermal_layers`` (see :input:option:`land_cover <siteproperties.land_cover>`), :input:option:`sites[*].properties.vertical_layers.roofs <verticallayers.roofs>`, :input:option:`sites[*].properties.vertical_layers.walls <verticallayers.walls>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, ``sites[*].properties.land_cover.*.thermal_layers`` (see :input:option:`land_cover <siteproperties.land_cover>`), :input:option:`sites[*].properties.vertical_layers.roofs <verticallayers.roofs>`, :input:option:`sites[*].properties.vertical_layers.walls <verticallayers.walls>`
 
 .. _validation-rule-spartacus-inputs-present:
 

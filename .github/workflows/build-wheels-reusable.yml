@@ -632,9 +632,8 @@ jobs:
       # errors (which also exit 1) cannot pass staging.
       # With four shards, a dispatch finished one shard in 38.8 minutes and
       # stopped the other three at the 60-minute cap with 92 to 97 per cent
-      # done (roughly 62 to 65 minutes extrapolated). Six shards should
-      # average about 38 minutes; the slowest is not known until a six-shard
-      # run, because the hash places tests differently.
+      # done. With six, two dispatches on 21 December 2026 took 26 to 49
+      # minutes of pytest per shard.
       # The step timeout sits under the job timeout so a timed-out or crashed
       # shard exits without setting `shard_completed=true`; staging and upload
       # run only after pytest exits with 0 or 1, so ordinary test failures

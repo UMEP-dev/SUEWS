@@ -276,15 +276,20 @@ associated warning (code 29) covers air temperature at or above ``th``, and at
 or below ``tl`` when the ground is not fully snow-covered; depending on the
 selected surface-conductance scheme, the message prints either ``TL=0.1`` /
 ``TH=39.9`` or ``TL+0.1`` / ``TH-0.1``. Current SuPy builds suppress this
-message and have no configuration option to turn it on, so you will normally see
-it only in logs from older releases; the clamping still applies. Other non-fatal
-kernel warnings are written to the SuPy log and listed in
-:attr:`~supy.SUEWSSimulation.kernel_warnings`.
+warning, like most numbered non-fatal kernel warnings, and have no configuration
+option to turn it on, so you will normally see it only in logs from older
+releases; the clamping still applies.
+:attr:`~supy.SUEWSSimulation.kernel_warnings` lists only the warnings that
+individual schemes report themselves, such as a fallback to simpler physics, so
+an empty table does not rule out clamping.
 
 Check ``sites[i].properties.conductance.tl`` and
 ``sites[i].properties.conductance.th`` (in degrees Celsius; see
 :doc:`/inputs/yaml/config-reference/index`) to confirm they suit your climate,
-and inspect the forcing air temperature for outliers or unit errors.
+and inspect the forcing air temperature for outliers or unit errors. When
+``model.physics.roughness_sublayer_level`` is ``basic`` (as in the sample
+configuration) or ``detailed``, the clamp acts on a modelled local air
+temperature instead (``T2`` for ``basic``), so check that too.
 
 Iteration loop stopped for too stable conditions
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -382,18 +387,19 @@ To resolve it:
      ``wuh_<surface>`` columns from the forcing file (see
      :doc:`/data-structures/df_forcing`).
 
-     Setting the season alone (``ie_start`` and ``ie_end``) does not start
-     irrigation. The model also needs:
+     The season (``ie_start`` and ``ie_end``) alone leaves irrigation at zero.
+     Check these settings too, which switch irrigation off in the sample
+     configuration, and confirm the result in the ``Irr`` output:
 
-     - watering days: ``irrigation.daywat`` set to ``1`` for each one;
-     - an amount: the coefficients ``ie_a`` (automatic) or ``ie_m`` (manual)
-       under ``land_cover.<surface>``, scaled by ``irrigation.daywatper``, or a
-       water depth to maintain (``irrigation.h_maintain``);
-     - a non-zero ``irrigation_fraction`` for each irrigated surface under
-       ``land_cover.<surface>``.
+     - the watering days, ``irrigation.daywat`` (``1`` on each watering day);
+     - the amount, set by ``irrigation.faut`` (the automatic share),
+       ``irrigation.daywatper``, ``irrigation.h_maintain``, and ``ie_a``
+       (automatic) and ``ie_m`` (manual) under ``land_cover``;
+     - ``irrigation_fraction`` of the vegetated surfaces (``evetr``, ``dectr``
+       and ``grass``) under ``land_cover``.
 
-     The sample configuration leaves irrigation off. This partial excerpt shows
-     the season only:
+     See :doc:`/inputs/yaml/config-reference/irrigationparams` for each field.
+     This partial excerpt shows the season only:
 
      .. code-block:: yaml
 

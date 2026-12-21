@@ -4721,12 +4721,24 @@ _MOVED_SITE_AIR_TEMPERATURES = (
 )
 
 
+# What dev31 used for ``stebbs.temperature_air_annual_mean`` when omitted.
+_DEV31_ANNUAL_MEAN_DEFAULT = 10.0
+
+
+def _same_number(first, second) -> bool:
+    """Compare two raw scalars as the loader reads them (``"10"`` is ``10.0``)."""
+    try:
+        return float(first) == float(second)
+    except (TypeError, ValueError):
+        return first == second
+
+
 def _move_site_air_temperatures(cfg: dict) -> None:
     """Move the site air temperatures out of ``stebbs`` on a detached document.
 
     Each value moves as written, with any ``ref`` it carries. A file that also
     gives a different value at the new place is refused, because only its author
-    knows which one is meant.
+    knows which one is meant. Of two equal values, the one with a ``ref`` stays.
 
     ``stebbs.deep_soil_temperature`` was a read-only copy of the annual mean
     that saved files could carry. An equal copy is dropped and a different value
@@ -4743,21 +4755,29 @@ def _move_site_air_temperatures(cfg: dict) -> None:
             if name not in stebbs:
                 continue
             old, new = f"{where}.stebbs.{name}", f"{where}.{name}"
-            if name in props and _unwrap_scalar(props[name]) != _unwrap_scalar(
-                stebbs[name]
+            if name in props and not _same_number(
+                _unwrap_scalar(props[name]), _unwrap_scalar(stebbs[name])
             ):
                 raise YamlUpgradeError(
                     f"{old} and {new} give different values. The field moved to "
                     f"{new}: keep the value you mean there and delete {old}."
                 )
             value = stebbs.pop(name)
-            props.setdefault(name, value)
+            kept = props.get(name)
+            if name not in props or (
+                isinstance(value, dict)
+                and value.get("ref")
+                and not (isinstance(kept, dict) and kept.get("ref"))
+            ):
+                props[name] = value
             _log(f"[yaml-upgrade]   renamed {old!r} -> {new!r}")
         if "deep_soil_temperature" not in stebbs:
             continue
         copy = _unwrap_scalar(stebbs["deep_soil_temperature"])
-        annual_mean = _unwrap_scalar(props.get("temperature_air_annual_mean"))
-        if copy is not None and copy != annual_mean:
+        annual_mean = _unwrap_scalar(
+            props.get("temperature_air_annual_mean", _DEV31_ANNUAL_MEAN_DEFAULT)
+        )
+        if copy is not None and not _same_number(copy, annual_mean):
             raise YamlUpgradeError(
                 f"{where}.stebbs.deep_soil_temperature is not an input: the model "
                 f"uses {where}.temperature_air_annual_mean, which gives "

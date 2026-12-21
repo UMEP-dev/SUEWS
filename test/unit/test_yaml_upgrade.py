@@ -2762,6 +2762,11 @@ def test_dev32_refuses_two_different_site_air_temperatures(sample_yaml_path, nam
     assert migrated[name] == 9
     assert name not in migrated["stebbs"]
 
+    ref = {"desc": "CRU"}
+    properties["stebbs"][name] = {"value": 9.0, "ref": ref}
+    migrated = SchemaMigrator().migrate(document)["sites"][0]["properties"]
+    assert migrated[name] == {"value": 9.0, "ref": ref}
+
     properties[name] = 11.0
     with pytest.raises(YamlUpgradeError, match=rf"stebbs\.{name} .* different values"):
         SchemaMigrator().migrate(document)
@@ -2776,7 +2781,16 @@ def test_dev32_drops_only_an_equal_deep_soil_temperature(sample_yaml_path):
     assert properties["temperature_air_annual_mean"] == 16.3
     assert "deep_soil_temperature" not in properties["stebbs"]
 
-    document["sites"][0]["properties"]["stebbs"]["deep_soil_temperature"] = 5.0
+    # As the dev31 loader read them: a numeric string, and the default mean.
+    stebbs = document["sites"][0]["properties"]["stebbs"]
+    stebbs["temperature_air_annual_mean"] = "16.3"
+    SchemaMigrator().migrate(document)
+    del stebbs["temperature_air_annual_mean"]
+    stebbs["deep_soil_temperature"] = 10.0
+    properties = SchemaMigrator().migrate(document)["sites"][0]["properties"]
+    assert "temperature_air_annual_mean" not in properties
+
+    stebbs["deep_soil_temperature"] = 5.0
     with pytest.raises(YamlUpgradeError, match="deep_soil_temperature is not an input"):
         SchemaMigrator().migrate(document)
 

@@ -208,8 +208,12 @@ sites:
           desc: "Unreferenced: legacy SPARTACUS scheme default from SUEWS_SPARTACUS.nml; not in SUEWS-database"
     temperature_air_annual_mean:
       value: 10.0
+      ref:
+        desc: "Unreferenced: SUEWS default (10 deg C); not derived from observations for the KCL site"
     temperature_air_month_mean_diffmax:
       value: 10.0
+      ref:
+        desc: "Unreferenced: SUEWS default (10 deg C); not derived from observations for the KCL site"
     stebbs:
       convection_coefficient_wall_internal:
         value: 7.69

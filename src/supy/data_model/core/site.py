@@ -4973,8 +4973,9 @@ class SiteProperties(DataModelBase):
     _vertical_layers_validation_active: bool = PrivateAttr(default=True)
     _roughness_in_validation_active: bool = PrivateAttr(default=True)
     _lambda_c_validation_active: bool = PrivateAttr(default=True)
-    _air_temperatures_read: frozenset[str] = PrivateAttr(
-        default=frozenset(SITE_AIR_TEMPERATURE_FIELDS)
+    # A tuple, because the exit gate snapshots only plain containers.
+    _air_temperatures_read: tuple[str, ...] = PrivateAttr(
+        default=tuple(SITE_AIR_TEMPERATURE_FIELDS)
     )
     _rsl_method_code: int | None = PrivateAttr(default=None)
     _site_context_managed: bool = PrivateAttr(default=False)
@@ -5186,7 +5187,9 @@ class SiteProperties(DataModelBase):
         if lambda_c_active is not None:
             object.__setattr__(self, "_lambda_c_validation_active", lambda_c_active)
         if air_temperatures_read is not None:
-            object.__setattr__(self, "_air_temperatures_read", air_temperatures_read)
+            object.__setattr__(
+                self, "_air_temperatures_read", tuple(sorted(air_temperatures_read))
+            )
         if rsl_method_code is not None:
             object.__setattr__(self, "_rsl_method_code", rsl_method_code)
         for field_name in (

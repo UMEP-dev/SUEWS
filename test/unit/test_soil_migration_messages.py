@@ -15,6 +15,7 @@ from supy.data_model.validation.pipeline.structure_checks import (
     annotate_missing_parameters,
     is_declared_schema_field,
 )
+from supy.util.converter.yaml_upgrade import to_current_schema
 
 pytestmark = [
     pytest.mark.unit,
@@ -40,6 +41,12 @@ def _phase_a(user_file, tmp_path, mode):
     return report.read_text(encoding="utf-8"), updated.read_text(encoding="utf-8")
 
 
+def _canonical():
+    """Return ``canonical.yml`` at the current schema, as ``suews validate`` reads it."""
+    cfg = yaml.safe_load((FIXTURES / "canonical.yml").read_text(encoding="utf-8"))
+    return to_current_schema(cfg).document
+
+
 def test_declared_optional_fields_are_schema_fields():
     assert is_declared_schema_field("sites[0].properties.soil_observation")
     assert is_declared_schema_field(
@@ -51,7 +58,9 @@ def test_declared_optional_fields_are_schema_fields():
 
 @pytest.mark.parametrize("mode", ["public", "dev"])
 def test_current_observed_yaml_is_not_flagged(tmp_path, mode):
-    report, _ = _phase_a(FIXTURES / "canonical.yml", tmp_path, mode)
+    source = tmp_path / "canonical.yml"
+    source.write_text(yaml.safe_dump(_canonical(), sort_keys=False), encoding="utf-8")
+    report, _ = _phase_a(source, tmp_path, mode)
     assert "soil_observation at level" not in report
     assert "soil_field_capacity at level" not in report
     assert "forbidden locations" not in report
@@ -188,7 +197,7 @@ def test_misspelt_child_of_unsampled_optional_block_is_reported(tmp_path):
     from supy.data_model.validation.pipeline.structure_checks import find_extra_parameters
 
     standard = yaml.safe_load(SAMPLE.read_text(encoding="utf-8"))
-    cfg = yaml.safe_load((FIXTURES / "canonical.yml").read_text(encoding="utf-8"))
+    cfg = _canonical()
     assert find_extra_parameters(deepcopy(cfg), deepcopy(standard)) == []
     cfg["sites"][0]["properties"]["soil_observation"]["bogus"] = 1
     extras = find_extra_parameters(cfg, standard)

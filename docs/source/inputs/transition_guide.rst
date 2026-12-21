@@ -358,7 +358,9 @@ Upgrading to Schema 2026.6.dev30
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``2026.6.dev30`` retires AnOHM, storage-heat method 3. Results for every other
-storage-heat method are unchanged.
+storage-heat method are unchanged. In releases up to 2026.6.5, method 3 ran
+with zero storage heat, so expect different results once you choose another
+method.
 
 - **Choose another method first**: a configuration that sets
   ``model.physics.storage_heat`` to ``3``, ``anohm`` or ``s17`` is refused, and

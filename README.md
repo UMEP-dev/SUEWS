@@ -33,7 +33,7 @@ The model represents seven surface types -- paved, buildings, evergreen trees/sh
 * **Energy balance**: net all-wave radiation, sensible and latent heat fluxes, storage heat flux, anthropogenic heat
 * **Water balance**: soil moisture, infiltration, runoff, drainage, irrigation demand
 * **Radiation schemes**: NARP, SPARTACUS-Surface (3D), BEERS (mean radiant temperature)
-* **Storage heat schemes**: OHM, AnOHM, ESTM, EHC (explicit heat conduction)
+* **Storage heat schemes**: OHM, DyOHM (dynamic OHM), EHC (explicit heat conduction)
 * **Building energy**: STEBBS (Simple Thermal Energy Balance for Building Scheme)
 * **Python API**: YAML configuration, pandas DataFrames, programmatic simulations
 * **CLI tools**: `suews run`, `suews validate`, `suews convert`, `suews schema`

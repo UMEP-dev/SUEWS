@@ -105,8 +105,6 @@ represent the physical construction chosen for that surface.
      ``land_cover.bldgs``; non-building surfaces use ordinary OHM.
    - Ordinary OHM (``1``) does not use material-layer properties in the
      storage-heat calculation.
-   - AnOHM (``3``) uses separate bulk properties, such as ``ch_anohm``,
-     ``rho_cp_anohm``, and ``k_anohm``.
    - ESTM (``4``) is not available and is rejected at validation; its legacy
      implementation used separate five-layer element inputs, not the YAML
      ``thermal_layers`` described on this page.

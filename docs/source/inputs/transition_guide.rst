@@ -352,6 +352,34 @@ names, including ``HF08``. Its JSON Schema check expects numeric codes
 for these selectors. Use the validation command above to check the
 migrated file with the SUEWS configuration reader.
 
+.. _schema_dev30_anohm_retired:
+
+Upgrading to Schema 2026.6.dev30
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev30`` retires AnOHM, storage-heat method 3. Results for every other
+storage-heat method are unchanged.
+
+- **Choose another method first**: a configuration that sets
+  ``model.physics.storage_heat`` to ``3``, ``anohm`` or ``s17`` is refused, and
+  ``suews schema migrate`` and ``suews convert`` do not write an upgraded file
+  for it, because the replacement is a modelling choice. In your original file,
+  select OHM (``1``), EHC (``5``) or DyOHM (``6``); see :ref:`layer_conventions`
+  for the material inputs that EHC and DyOHM need.
+- **Removed parameters**: the land-cover fields ``ch_anohm``, ``rho_cp_anohm``
+  and ``k_anohm``, which only AnOHM read, are gone. Both commands drop them from
+  every land cover and log each removal.
+
+Then migrate and validate the file:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+   suews validate --dry-run site.migrated.yml
+
+Checkpoints saved before this change cannot be continued; see
+:ref:`suews_checkpoint`.
+
 .. _schema_dev28_stebbs_parameters_retired:
 
 Upgrading to Schema 2026.6.dev28
@@ -1575,10 +1603,10 @@ Three ``model.physics`` fields accept a family-tagged nested form
 alongside the existing flat ``{value: N}`` shape:
 
 - ``net_radiation`` -- families ``forcing``, ``narp``, ``spartacus``.
-- ``storage_heat`` -- families ``observed``, ``ohm``, ``anohm``,
-  ``estm``, ``ehc``, ``dyohm``, ``stebbs``, ``dyohm_building``. The
-  ``estm`` tag is kept so old files still parse; its option 4 is rejected
-  at validation.
+- ``storage_heat`` -- families ``observed``, ``ohm``, ``ehc``, ``dyohm``,
+  ``stebbs``, ``dyohm_building``. The ``anohm`` and ``estm`` tags are kept
+  only so that old files get a clear message; their options 3 and 4 are
+  rejected at validation.
 - ``emissions`` -- families ``observed``, ``simple``, ``stebbs``,
   ``biogenic_rectangular``, ``biogenic_bellucco_local``,
   ``biogenic_bellucco_general``, ``biogenic_conductance``.

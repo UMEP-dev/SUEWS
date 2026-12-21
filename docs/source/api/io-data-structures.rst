@@ -210,10 +210,12 @@ continue a run, load the same YAML configuration, attach the next forcing
 period, and run from ``SUEWSSimulation.from_checkpoint(...)``. State-only
 checkpoint schema version 1 lacks the elapsed timer metadata required for
 correct continuation, schema version 2 used the legacy ``[D 00:00, D 23:55]``
-``DailyState`` accumulation window, and schema version 3 carried timer fields
-that DyOHM no longer uses; all three must be regenerated with schema version 4. Chunked
-and restarted outputs are expected to match uninterrupted outputs within
-relative and absolute tolerances of ``1e-12``.
+``DailyState`` accumulation window, schema version 3 carried timer fields that
+DyOHM no longer uses, and schema version 4 carried state of the retired AnOHM
+storage-heat scheme. SUEWS refuses all four: rerun the preceding segment to save
+a checkpoint with the current schema version 5. Chunked and restarted outputs
+are expected to match uninterrupted outputs within relative and absolute
+tolerances of ``1e-12``.
 
 .. code-block:: python
 

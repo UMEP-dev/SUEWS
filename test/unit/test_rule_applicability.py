@@ -1020,7 +1020,7 @@ def test_experimental_features_decided_by_a_valid_switch_that_is_on(
     edit(cfg)
     both_spellings = {"snow", "snow_use"} <= cfg["model"]["physics"].keys()
 
-    report = validate_config(cfg, mode=mode, forcing="off")
+    report = validate_config(cfg, mode=mode, forcing="off", science_fixes="suggest")
 
     record = _records_by_id(report)["experimental_features"]
     assert record["status"] == status, record

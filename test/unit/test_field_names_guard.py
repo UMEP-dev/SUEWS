@@ -1810,6 +1810,7 @@ def test_pr2a_r5_merge_controls():
     assert data["g"] == {"<<": 5}
 
 
+@pytest.mark.medium
 def test_pr2a_r5_shared_anchor(tmp_path, monkeypatch):
     text = (_RELEASE_2026_4.parent / "2026.6.5.yml").read_text(encoding="utf-8")
     text = text.replace("file:\n        value: Kc_2012_data_60.txt",

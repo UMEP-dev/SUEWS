@@ -39,22 +39,26 @@ without the original session:
   version, site names and grid IDs. Directories and absolute paths are never
   written, so the file can be shared as it is. In-memory inputs are recorded
   as ``"source": "in-memory"``. Each block also carries ``effective_sha256``,
-  a hash of the configuration and of the model-ready forcing frame exactly as
-  the kernel received them; it differs from the source-file hash whenever the
-  loader resampled or converted the file, or the inputs were edited in
-  memory. All identities are captured at ``run()`` time, so replacing inputs
-  afterwards without rerunning does not relabel the saved output.
+  a hash of the loaded configuration and of the model-ready forcing. It is
+  computed from those values rather than from the file, so it is never equal to
+  ``sha256``, and it changes when the inputs are edited in memory. All
+  identities are captured at ``run()`` time, so replacing inputs afterwards
+  without rerunning does not relabel the saved output.
 - ``supy_version`` and ``git_commit``: the SuPy build that ran.
 - ``period``: the requested start and end (explicit ``run()`` arguments or the
   configuration's ``start_time`` / ``end_time``), the period actually
   simulated with its number of timesteps, and the model timestep in seconds.
-  Comparing ``requested`` with ``actual`` shows whether a request was clipped
-  to the available forcing, which happens only when ``run()`` is given
-  ``clip_to_forcing=True``; ``clipped`` and ``policy`` carry the verdict of
-  the period-coverage check when it ran, and are ``null`` otherwise.
+  The request is recorded as given (``start_raw``, ``end_raw``) and as the times
+  it stands for (``start``, ``end``): an end date without a time means the
+  midnight that closes that day. Comparing ``requested`` with ``actual`` shows
+  whether a request was clipped to the available forcing, which happens only
+  when ``run()`` is given ``clip_to_forcing=True``; ``clipped`` and ``policy``
+  carry the verdict of the period-coverage check when it ran, and are ``null``
+  otherwise.
 - ``timestamps``: the labelling convention (``interval_end``; timestamps mark
-  the end of each interval, see :ref:`timestamp_convention`) and the forcing
-  and output ``timestamp_reference`` settings.
+  the end of each interval, see :ref:`timestamp_convention`) and the
+  ``timestamp_reference`` settings of the forcing (``forcing_reference``) and
+  of the output (``output_reference``).
 - ``run``: interface (``cli`` or ``python``), the ``suews run`` command line
   when applicable, wall-clock start and end, ``n_jobs``, ``chunk_day``,
   whether the run continued from a checkpoint and, for a streamed run,

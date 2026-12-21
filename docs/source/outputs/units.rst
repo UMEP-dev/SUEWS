@@ -45,11 +45,13 @@ every water flux (71 variables across ``SUEWS``, ``snow`` and ``debug``:
 ``ROWater``, ``WUInt``, ``WUEveTr``, ``WUDecTr``, ``WUGrass``, ``MeltWater``,
 ``SnowCh``, ``SnowRPaved``, ``SnowRBldgs``, per-surface ``Mw_*``, ``RainSn_*``,
 ``frMelt_*``, ``wu_*``, ``ev0_*``, ``ev_*`` and ``drain_*``) as the
-interval-mean rate in kg |m^-2| |s^-1| rather than mm per output interval.
-Text output writes these columns in scientific notation so light rain does not
-round to zero. Water stores, deficits and snow water equivalent (such as
-``SMD`` and ``State``) keep their numeric values with CF unit ``kg m-2``
-(1 kg |m^-2| = 1 mm).
+interval-mean rate in kg |m^-2| |s^-1| rather than mm per output interval. Text
+files hold only the groups that are selected and have data (see
+:ref:`output-groups`); ``snow``, for example, needs the snow module. Text
+output writes these columns in scientific notation so light rain does not round
+to zero. Water stores, deficits and snow water equivalent (such as ``SMD`` and
+``State``) keep their numeric values with CF unit ``kg m-2`` (1 kg |m^-2| = 1
+mm).
 
 To recover the amount in mm per saved interval from a saved file, multiply by
 the interval length in seconds, or request a depth rate when saving. This
@@ -88,14 +90,17 @@ Coverage is informational: ``daily_coverage_s`` in text sidecars and
 Amount requests (``mm``, ``m``, ``kg m-2``) are accepted; rate units are
 rejected.
 
-**Calendar periods and partial intervals.** Output can be resampled to fixed
-or calendar frequencies (``"W"``, ``"MS"``, ``"ME"``, ``"YE"``) using the same
-``closed="right", label="right"`` rule across all groups (see
-:ref:`timestamp_convention`). Trailing partial bins are retained and rates are
-divided by actual covered seconds. Fixed-frequency resampled output can be
-saved directly (except ``DailyState`` resampled beyond one day).
-Calendar-resampled output cannot be saved to fixed-interval SUEWS files; write
-its DataFrame with pandas instead:
+**Calendar periods and partial intervals.** Output can be resampled to fixed or
+calendar frequencies (``"W"``, ``"MS"``, ``"ME"``, ``"YE"``), with the same
+rows for every group. A period includes the 00:00 row that closes it, so
+``2012-02-01 00:00`` counts in January (see :ref:`timestamp_convention`); a
+plain pandas ``resample("ME")`` counts that row in February, even with
+``closed="right"``. Calendar periods carry the pandas label: January is
+``2012-01-31`` for ``"ME"`` and ``2012-02-01`` for ``"MS"``. Trailing partial
+bins are retained and rates are divided by actual covered seconds.
+Fixed-frequency resampled output can be saved directly (except ``DailyState``
+resampled beyond one day). Calendar-resampled output cannot be saved to
+fixed-interval SUEWS files; write its DataFrame with pandas instead:
 
 .. code-block:: python
 

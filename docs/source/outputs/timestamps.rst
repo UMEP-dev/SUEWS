@@ -63,4 +63,6 @@ The supported output values are:
 does not change forcing interpretation, daily boundaries, model timesteps,
 fluxes, or state values. Explicit ``utc``, ``local_standard_time``, and
 ``daylight`` selections add ``_UTC``, ``_STANDARD``, or ``_DAYLIGHT`` to saved
-output filenames. ``follow`` retains the existing filenames.
+output filenames, and each row goes into the text file for the year of its
+label: a run ending at ``2013-01-01 00:00`` puts that last row in a 2013 file.
+``follow`` retains the existing filenames and keeps that row in the 2012 file.

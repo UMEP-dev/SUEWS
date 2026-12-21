@@ -684,6 +684,9 @@ jobs:
       - name: Stage shard coverage data
         id: stage_coverage
         if: ${{ !cancelled() && steps.run_coverage.outputs.shard_completed == 'true' }}
+        # Staging takes seconds; a hang should fail this step, not run into the
+        # job cap.
+        timeout-minutes: 5
         shell: bash
         env:
           SHARD_INDEX: ${{ matrix.shard }}

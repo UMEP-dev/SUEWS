@@ -1039,6 +1039,8 @@ def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
     run_step = next(s for s in job["steps"] if "--cov" in str(s.get("run", "")))
     # The step times out before the job does so timed-out shards never stage data.
     assert run_step["timeout-minutes"] == 60
+    stage_step = next(s for s in job["steps"] if s.get("id") == "stage_coverage")
+    assert stage_step["timeout-minutes"] == 5
     assert "matrix.buildplat[1] == 'manylinux'" in trigger
     assert "needs.build_mcp.result == 'success'" in trigger
     assert "github.event_name == 'schedule'" in trigger

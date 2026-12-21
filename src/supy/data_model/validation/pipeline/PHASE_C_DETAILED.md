@@ -760,7 +760,6 @@ suews validate --dry-run user_config.yml
 
 ### Three-Phase Validation System
 - [README](README.md) - Overview of the complete three-phase validation system
-- [Orchestrator](ORCHESTRATOR.md) - Implementation and workflow coordination
 
 ### Other Validation Phases
 - [Phase A Detailed](PHASE_A_DETAILED.md) - Phase A parameter detection and structure validation

@@ -24,9 +24,6 @@ from supy.data_model.core.profile import (
 )
 from supy.data_model.core.site import ArchetypeProperties
 from supy.data_model.validation import validate_config
-from supy.data_model.validation.pipeline.structure_checks import (
-    annotate_missing_parameters,
-)
 
 pytestmark = [
     pytest.mark.unit,
@@ -420,13 +417,11 @@ def test_suews_config_live_ten_minute_mutation_validated_across_export_boundarie
         config_to_engine_yaml(cfg, for_file_output=False)
 
 
-def test_validation_pipeline_phases_a_b_c_normalise_zero_padded_ten_minute_keys(
-    tmp_path: Path,
-) -> None:
-    """Phases A, B, and C accept complete zero-padded 10-minute profiles without null-padding collisions."""
+def test_published_yaml_carries_canonical_ten_minute_keys(tmp_path: Path) -> None:
+    """Validation accepts complete zero-padded 10-minute profiles without null-padding collisions."""
     raw = _load_sample_config_dict()
     props = raw["sites"][0]["properties"]
-    # Replace canonical "1" with "01" (exact scenario that previously triggered 1: null in Phase A)
+    # Replace canonical "1" with "01" (exact scenario that previously added a null slot "1")
     met_wd = dict(props["building_archetype"]["profile_metabolism"]["working_day"])
     val_1 = met_wd.pop("1")
     met_wd["01"] = val_1
@@ -440,38 +435,6 @@ def test_validation_pipeline_phases_a_b_c_normalise_zero_padded_ten_minute_keys(
 
     cfg_path = tmp_path / "zero_padded_10min.yml"
     cfg_path.write_text(_dump_yaml(raw), encoding="utf-8")
-    out_a_yaml = tmp_path / "out_a.yml"
-    out_a_report = tmp_path / "report_a.txt"
-
-    report_a = annotate_missing_parameters(
-        user_file=str(cfg_path),
-        uptodate_file=str(out_a_yaml),
-        report_file=str(out_a_report),
-        forcing="off",
-    )
-    assert not report_a.has_errors, report_a.issues
-    a_props = _load_yaml(out_a_yaml.read_text(encoding="utf-8"))["sites"][0][
-        "properties"
-    ]
-    assert (
-        tuple(a_props["building_archetype"]["profile_metabolism"]["working_day"])
-        == CANONICAL_TEN_MINUTE_KEYS
-    )
-    assert a_props["building_archetype"]["profile_metabolism"]["working_day"][
-        "1"
-    ] == pytest.approx(val_1)
-    assert (
-        tuple(
-            a_props["building_archetype"][
-                "profile_setpoint_temperature_heating_air"
-            ]["holiday"]
-        )
-        == CANONICAL_TEN_MINUTE_KEYS
-    )
-    assert (
-        tuple(a_props["stebbs"]["profile_appliance"]["working_day"])
-        == CANONICAL_TEN_MINUTE_KEYS
-    )
 
     report = validate_config(
         str(cfg_path),
@@ -481,21 +444,27 @@ def test_validation_pipeline_phases_a_b_c_normalise_zero_padded_ten_minute_keys(
         write_outputs=True,
     )
     assert not report.has_errors, report.issues
-    data_out = _load_yaml(Path(report.phases[-1].yaml_out).read_text(encoding="utf-8"))
+    published = _load_yaml(
+        Path(report.phases[-1].yaml_out).read_text(encoding="utf-8")
+    )["sites"][0]["properties"]
+    archetype = published["building_archetype"]
+    metabolism = archetype["profile_metabolism"]["working_day"]
+    assert tuple(metabolism) == CANONICAL_TEN_MINUTE_KEYS
+    assert metabolism["1"] == pytest.approx(val_1)
     assert (
-        tuple(
-            data_out["sites"][0]["properties"]["building_archetype"][
-                "profile_metabolism"
-            ]["working_day"]
-        )
+        tuple(archetype["profile_setpoint_temperature_heating_air"]["holiday"])
+        == CANONICAL_TEN_MINUTE_KEYS
+    )
+    assert (
+        tuple(published["stebbs"]["profile_appliance"]["working_day"])
         == CANONICAL_TEN_MINUTE_KEYS
     )
 
 
-def test_phase_a_to_c_preserves_malformed_ten_minute_key_for_rejection(
+def test_malformed_ten_minute_key_is_refused_and_kept_in_the_published_yaml(
     tmp_path: Path,
 ) -> None:
-    """Structure check preserves malformed 10-min keys so model validation rejects the invalid key."""
+    """A malformed 10-min key is reported, and the published YAML still shows what the user wrote."""
     raw = _load_sample_config_dict()
     wd = raw["sites"][0]["properties"]["building_archetype"]["profile_metabolism"][
         "working_day"
@@ -505,30 +474,27 @@ def test_phase_a_to_c_preserves_malformed_ten_minute_key_for_rejection(
     in_yaml = tmp_path / "malformed_10min.yml"
     in_yaml.write_text(_dump_yaml(raw), encoding="utf-8")
 
-    out_a_yaml = tmp_path / "updatedA_malformed_10min.yml"
-    annotate_missing_parameters(
-        user_file=str(in_yaml),
-        uptodate_file=str(out_a_yaml),
-        report_file=str(tmp_path / "reportA_malformed_10min.txt"),
-        forcing="off",
+    report = validate_config(
+        str(in_yaml), mode="public", forcing="off", write_outputs=True
     )
-    data_a = _load_yaml(out_a_yaml.read_text(encoding="utf-8"))
-    a_wd = data_a["sites"][0]["properties"]["building_archetype"]["profile_metabolism"][
-        "working_day"
-    ]
-    assert "+1" in a_wd
-
-    report = validate_config(str(out_a_yaml), mode="public", forcing="off")
     assert report.has_errors
     assert any(
         "Invalid 10-minute profile key" in issue.message for issue in report.issues
     )
+    published = _load_yaml(
+        (tmp_path / "updated_malformed_10min.yml").read_text(encoding="utf-8")
+    )
+    published_wd = published["sites"][0]["properties"]["building_archetype"][
+        "profile_metabolism"
+    ]["working_day"]
+    assert "+1" in published_wd
+    assert "1" not in published_wd
 
 
-def test_phase_a_missing_ten_minute_slot_preserves_supplied_values_across_df_state_roundtrip(
+def test_missing_ten_minute_slot_preserves_supplied_values_across_df_state_roundtrip(
     tmp_path: Path,
 ) -> None:
-    """Structure check -> from_yaml -> ArchetypeProperties to_df_state/from_df_state preserves supplied values when a slot is missing."""
+    """Published YAML -> from_yaml -> to_df_state/from_df_state preserves supplied values when a slot is missing."""
     raw = _load_sample_config_dict()
     wd = raw["sites"][0]["properties"]["building_archetype"]["profile_metabolism"][
         "working_day"
@@ -538,15 +504,9 @@ def test_phase_a_missing_ten_minute_slot_preserves_supplied_values_across_df_sta
     in_yaml = tmp_path / "missing_144.yml"
     in_yaml.write_text(_dump_yaml(raw), encoding="utf-8")
 
-    out_a_yaml = tmp_path / "updatedA_missing_144.yml"
-    annotate_missing_parameters(
-        user_file=str(in_yaml),
-        uptodate_file=str(out_a_yaml),
-        report_file=str(tmp_path / "reportA_missing_144.txt"),
-        forcing="off",
-    )
+    validate_config(str(in_yaml), mode="public", forcing="off", write_outputs=True)
 
-    loaded = SUEWSConfig.from_yaml(str(out_a_yaml))
+    loaded = SUEWSConfig.from_yaml(str(tmp_path / "updated_missing_144.yml"))
     archetype = loaded.sites[0].properties.building_archetype
     df_arch = archetype.to_df_state(1)
     reconstructed = ArchetypeProperties.from_df_state(df_arch, 1)

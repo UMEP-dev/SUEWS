@@ -35,7 +35,6 @@ Phase B implements a multi-layered scientific validation system that:
 
 ### Core Functions
 
-- `validate_phase_b_inputs()`: Input file validation and loading
 - `extract_simulation_parameters()`: Extract and validate simulation parameters with comprehensive error collection
 - `validate_physics_parameters()`: Required physics parameter validation
 - `validate_model_option_dependencies()`: Physics option consistency checking
@@ -49,7 +48,6 @@ Phase B implements a multi-layered scientific validation system that:
 - `get_mean_monthly_air_temperature()`: CRU TS4.06 monthly climatological temperature lookup
 - `get_mean_annual_air_temperature()`: CRU TS4.06 annual climatological temperature lookup (average of 12 months)
 - `run_scientific_adjustment_pipeline()`: Intelligent automatic parameter adjustments
-- `run_science_check()`: Main orchestration function for all validations
 
 ### Key Data Structures
 
@@ -633,29 +631,6 @@ Fix: Adjust surface fractions so total equals 1.0
 Note: Only tiny floating-point errors are automatically corrected
 ```
 
-### Advanced Usage
-
-```python
-# Direct Python usage for Phase B
-from supy.data_model.science_check import run_science_check
-
-# Function returns updated YAML data as dict
-updated_data = run_science_check(
-    uptodate_yaml_file="updatedA_my_config.yml",
-    user_yaml_file="my_config.yml",
-    standard_yaml_file="src/supy/sample_data/sample_config.yml",
-    science_yaml_file="updatedB_my_config.yml",
-    science_report_file="reportB_my_config.txt",
-    mode="public",  # Mode only affects report header
-    phase="B"
-)
-
-if updated_data:
-    print("✅ Phase B scientific validation completed successfully")
-else:
-    print("❌ Phase B encountered errors")
-```
-
 ### Command Line Usage
 
 ```bash
@@ -673,7 +648,6 @@ suews validate user_config.yml --science-fixes apply
 
 ### Three-Phase Validation System
 - [README](README.md) - Overview of the complete three-phase validation system
-- [Orchestrator](ORCHESTRATOR.md) - Implementation and workflow coordination
 
 ### Other Validation Phases
 - [Phase A Detailed](PHASE_A_DETAILED.md) - Phase A parameter detection and structure validation

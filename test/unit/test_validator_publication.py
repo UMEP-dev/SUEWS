@@ -174,7 +174,10 @@ def test_publication_serialises_rollback_but_other_inputs_progress(tmp_path, suf
             connection.close()
 
 
-def test_publication_rollback_handles_interrupt_and_partial_restore_failure(tmp_path):
+@pytest.mark.parametrize("failure", [KeyboardInterrupt, OSError])
+def test_publication_rollback_handles_interrupt_and_partial_restore_failure(
+    tmp_path, failure
+):
     """Best-effort rollback covers BaseException and never masks the original error."""
     from supy.data_model.validation.pipeline import orchestrator
 
@@ -188,16 +191,16 @@ def test_publication_rollback_handles_interrupt_and_partial_restore_failure(tmp_
 
     original_replace = os.replace
 
-    def interrupt_on_third(source, destination):
+    def fail_on_third(source, destination):
         if Path(source).name == "publish_2":
-            raise KeyboardInterrupt("simulated interrupt")
+            raise failure("simulated failure")
         if Path(source).name == "previous_1":
             raise OSError("simulated rollback failure on report")
         original_replace(source, destination)
 
     with (
-        patch.object(os, "replace", interrupt_on_third),
-        pytest.raises(KeyboardInterrupt, match="simulated interrupt") as exc_info,
+        patch.object(os, "replace", fail_on_third),
+        pytest.raises(failure, match="simulated failure") as exc_info,
     ):
         orchestrator._publish_abc_outputs(outputs, workspace, report_path)
 
@@ -336,3 +339,136 @@ def test_output_error_message_carries_rollback_notes():
         "Rollback failed for /outputs/updated_sample.yml: denied"
     )
     assert str(ABCOutputError(OSError("plain"), Path("/evidence"))) == "plain"
+
+
+@pytest.mark.parametrize("previous_run", [False, True])
+@pytest.mark.parametrize("failing", ["publish_0", "publish_1", "publish_2"])
+def test_failed_publication_leaves_the_outputs_as_they_were(
+    tmp_path, failing, previous_run
+):
+    """Whichever file fails, no output of the failed run stays beside the input."""
+    from supy.data_model.validation.pipeline import orchestrator
+
+    workspace = tmp_path / "workspace"
+    outputs = _staged_outputs(tmp_path, workspace, "sample", "candidate")
+    if previous_run:
+        for destination in outputs:
+            destination.write_bytes(f"previous: {destination.name}\n".encode())
+    before = {path: path.read_bytes() for path in outputs if path.exists()}
+    original_replace = os.replace
+
+    def fail_one(source, destination):
+        if Path(source).name == failing:
+            raise OSError("injected publication failure")
+        original_replace(source, destination)
+
+    with (
+        patch.object(os, "replace", fail_one),
+        pytest.raises(OSError, match="injected publication failure"),
+    ):
+        orchestrator._publish_abc_outputs(
+            outputs, workspace, tmp_path / "report_sample.txt"
+        )
+
+    assert {path: path.read_bytes() for path in outputs if path.exists()} == before
+    assert all(source.is_file() for source in outputs.values())
+
+
+def _publish(directory, document="model: {}\n"):
+    """Publish a run of ``sample.yml`` in *directory* and return the result."""
+    from supy.data_model.validation.pipeline.orchestrator import (
+        publish_validation_outputs,
+    )
+    from supy.data_model.validation.pipeline.report_schema import PhaseReport
+
+    user_yaml = directory / "sample.yml"
+    user_yaml.write_text("model: {}\n", encoding="utf-8")
+    return publish_validation_outputs(
+        user_yaml, [PhaseReport(phase="A")], document, ("A",)
+    )
+
+
+def test_directory_in_place_of_an_output_keeps_the_staged_files(tmp_path):
+    """A directory where an output belongs fails the write before any file is replaced."""
+    from supy.data_model.validation.pipeline.orchestrator import ABCOutputError
+
+    blocked = tmp_path / "report_sample.json"
+    blocked.mkdir()
+
+    with pytest.raises(ABCOutputError, match=r"report_sample\.json") as exc_info:
+        _publish(tmp_path)
+
+    names = {"updated_sample.yml", "report_sample.txt", "report_sample.json"}
+    assert blocked.is_dir()
+    assert not any((tmp_path / name).is_file() for name in names)
+    assert names <= {path.name for path in exc_info.value.evidence_dir.iterdir()}
+
+
+def test_failed_cleanup_still_reports_the_published_outputs(tmp_path):
+    """A leftover working directory is a warning: the outputs are already in place."""
+    from supy.data_model.validation.pipeline import orchestrator
+
+    with patch.object(orchestrator.shutil, "rmtree", side_effect=OSError("in use")):
+        result = _publish(tmp_path)
+
+    assert result.cleanup_warning == "in use"
+    assert result.evidence_dir.is_dir()
+    assert result.yaml_path.read_text(encoding="utf-8") == "model: {}\n"
+    assert result.report_path.is_file()
+
+
+def test_linked_outputs_are_replaced_without_touching_their_targets(tmp_path):
+    """An output name that links elsewhere must not turn a run into a write there."""
+    target = tmp_path / "notes.txt"
+    target.write_text("user notes\n", encoding="utf-8")
+    links = [tmp_path / "updated_sample.yml", tmp_path / "report_sample.txt"]
+    try:
+        for link in links:
+            link.symlink_to(target)
+    except OSError as exc:
+        pytest.skip(f"Symlinks unavailable on this platform: {exc}")
+
+    _publish(tmp_path)
+
+    assert target.read_text(encoding="utf-8") == "user notes\n"
+    assert not any(link.is_symlink() for link in links)
+
+
+def test_run_without_a_document_removes_the_previous_updated_yaml(tmp_path):
+    """A rejected input must not leave the last good YAML looking like its result."""
+    published = _publish(tmp_path).yaml_path
+    assert published.is_file()
+
+    result = _publish(tmp_path, document=None)
+
+    assert result.yaml_path is None
+    assert not published.exists()
+    assert result.report_path.is_file()
+
+
+def test_report_paths_name_only_files_that_outlive_the_run(tmp_path):
+    """The phases point at published files, never at staged copies (gh#1467)."""
+    from supy.data_model.validation.pipeline.orchestrator import (
+        publish_validation_outputs,
+    )
+    from supy.data_model.validation.pipeline.report_schema import PhaseReport
+
+    user_yaml = tmp_path / "sample.yml"
+    user_yaml.write_text("model: {}\n", encoding="utf-8")
+    first = PhaseReport(phase="A", yaml_in=str(user_yaml))
+    later = PhaseReport(phase="B", yaml_in=str(tmp_path / "staged.yml"))
+
+    result = publish_validation_outputs(
+        user_yaml, [first, later], "model: {}\n", ("A",)
+    )
+
+    # Only the first check reads the user's file, and only a check that
+    # produced a document names the updated YAML.
+    assert [phase.yaml_in for phase in result.phases] == [str(user_yaml), None]
+    assert [phase.yaml_out for phase in result.phases] == [
+        str(tmp_path / "updated_sample.yml"),
+        None,
+    ]
+    for phase in result.phases:
+        assert phase.text_report_path == str(tmp_path / "report_sample.txt")
+        assert phase.json_report_path == str(tmp_path / "report_sample.json")

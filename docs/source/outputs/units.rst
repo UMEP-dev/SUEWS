@@ -52,18 +52,18 @@ round to zero. Water stores, deficits and snow water equivalent (such as
 (1 kg |m^-2| = 1 mm).
 
 To recover the amount in mm per saved interval from a saved file, multiply by
-the interval length in seconds, or request a depth rate when saving:
+the interval length in seconds, or request a depth rate when saving. This
+example continues from the run and the ``output`` folder above:
 
 .. code-block:: python
 
    import pandas as pd
 
-   df = pd.read_csv("KCL1_2012_SUEWS_60.txt", sep=r"\s+")
+   df = pd.read_csv("output/KCL1_2012_SUEWS_60.txt", sep=r"\s+")
    rain_mm = df["Rain"] * 3600  # kg m-2 s-1 times 3600 s gives mm per hour
 
    # Or save directly as a depth rate (amount units such as "mm" are refused):
-   output = sim.run()
-   output.save("output", units={"Rain": "mm h-1"})
+   output.save("output_depth_rate", units={"Rain": "mm h-1"})
 
 **In-memory output and resampling.** The DataFrame returned by
 :meth:`~supy.SUEWSSimulation.run` (``output.df``) keeps native per-timestep
@@ -74,7 +74,6 @@ fluxes to rate units (``mm h-1``, ``mm d-1``, ``kg m-2 s-1``):
 
 .. code-block:: python
 
-   output = sim.run()
    output.units[("SUEWS", "Rain")]             # "mm" (per model timestep)
    hourly = output.resample("h")               # mm per hour, summed
    rates = hourly.to_units({"Rain": "mm h-1"}) # mm h-1, interval mean
@@ -83,10 +82,9 @@ fluxes to rate units (``mm h-1``, ``mm d-1``, ``kg m-2 s-1``):
 (``WU_<veg>_total``, ``WU_<veg>_auto`` and ``WU_<veg>_manual`` for ``EveTr``,
 ``DecTr`` and ``Grass``) remain daily totals in ``mm`` with ``time: sum``.
 They keep the model's raw sums, including a partial first day, and sum when
-resampled (for example ``output.resample("ME")``); a run ending part-way
-through a day writes no row for that day. Coverage is informational:
-``daily_coverage_s`` in text sidecars and ``supy_output_daily_coverage_s`` in
-Parquet attrs never divide the totals. Amount requests (``mm``, ``m``,
+resampled; a run ending part-way through a day writes no row for that day.
+Coverage is informational: ``daily_coverage_s`` in text sidecars and
+``supy_output_daily_coverage_s`` in Parquet attrs never divide the totals. Amount requests (``mm``, ``m``,
 ``kg m-2``) are accepted; rate units are rejected.
 
 **Calendar periods and partial intervals.** Output can be resampled to fixed
@@ -94,9 +92,14 @@ or calendar frequencies (``"W"``, ``"MS"``, ``"ME"``, ``"YE"``) using the same
 ``closed="right", label="right"`` rule across all groups (see
 :ref:`timestamp_convention`). Trailing partial bins are retained and rates are
 divided by actual covered seconds. Fixed-frequency resampled output can be
-saved directly (except ``DailyState`` resampled beyond one day); calendar-resampled
-output cannot be saved to fixed-interval SUEWS files; write ``monthly.df`` with
-pandas instead.
+saved directly (except ``DailyState`` resampled beyond one day).
+Calendar-resampled output cannot be saved to fixed-interval SUEWS files; write
+its DataFrame with pandas instead:
+
+.. code-block:: python
+
+   monthly = output.resample("ME")    # calendar months; Rain_daily is summed
+   monthly.df.to_csv("monthly.csv")
 
 Units in saved output
 ---------------------
@@ -146,18 +149,27 @@ interval for fixed frequencies, while calendar frequencies such as ``"ME"``
 and outputs without run context (or a stored interval attribute) omit
 ``interval`` for columns outside ``DailyState``.
 
+To read the sidecar of the text output saved at the top of this page:
+
 .. code-block:: python
 
    import json
-   import pyarrow.parquet as pq
 
-   schema = pq.read_schema(
-       "Output/KCL_SUEWS_output.parquet/part-2012-001.parquet"
-   )  # or a single-file Parquet path
-   field_metadata = schema.field(0).metadata
-
-   with open("KCL1_2012_SUEWS_60.txt.units.json", encoding="utf-8") as f:
+   with open("output/KCL1_2012_SUEWS_60.txt.units.json", encoding="utf-8") as f:
        meta = json.load(f)
    meta["output_contract_version"]           # current output contract version
    meta["columns"]["Rain"]["units"]          # "kg m-2 s-1"
    meta["columns"]["Rain"]["cell_methods"]   # "time: mean (interval: 1 hour)"
+
+To read the metadata of a Parquet file, open a single-file output or, for a
+streamed run (see :ref:`output_stream_chunk`), one of its parts. Data fields are
+named by output group and variable:
+
+.. code-block:: python
+
+   import pyarrow.parquet as pq
+
+   # "Output" is the folder set by model.control.output.dir
+   schema = pq.read_schema("Output/KCL_SUEWS_output.parquet/part-2012-001.parquet")
+   schema.metadata[b"output_contract_version"]
+   schema.field("('SUEWS', 'Rain')").metadata  # units, cell_methods, interval, ...

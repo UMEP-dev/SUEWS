@@ -3,9 +3,8 @@
 Output timestamps
 =================
 
-Saved SUEWS (Surface Urban Energy and Water Balance Scheme) output follows the
-interval-end timestamp convention and can be relabelled on another clock
-without changing simulated values.
+Saved SUEWS output follows the interval-end timestamp convention and can be
+relabelled on another clock without changing simulated values.
 
 .. _output_temporal_information:
 
@@ -14,10 +13,11 @@ Temporal Information
 
 .. note::
 
-   Temporal information in output files (``iy``, ``id``, ``it``, ``imin``)
-   follows the configured forcing timestamp reference (see :ref:`met_forcing`):
-   local standard time by default, or UTC when ``timestamp_reference: utc``.
-   It indicates the **ending timestamp** of each period.
+   In text output files, the ``Year``, ``DOY`` (day of year), ``Hour`` and
+   ``Min`` columns give the **ending timestamp** of each period. By default,
+   saved timestamps follow the forcing clock (see :ref:`met_forcing`): local
+   standard time, or UTC when ``model.control.forcing.timestamp_reference`` is
+   ``utc``.
    ``model.control.output.timestamp_reference`` can relabel saved output on
    another clock (see :ref:`output_saved_timestamp_reference`).
 

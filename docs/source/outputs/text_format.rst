@@ -109,9 +109,9 @@ may change between releases, and naming one in ``groups`` stops the save with
 an error unless ``include_provisional: true`` is also set in the output block,
 in which case the save proceeds with a warning.
 
-A group whose rows hold no data at all over the saved period is not written:
-for example, ``snow`` with the snow module disabled, or ``ESTM``, writes no
-file even when it is listed in ``groups``.
+In text output, a group whose rows hold no data at all over the saved period is
+not written: for example, ``snow`` with the snow module disabled, or ``ESTM``,
+writes no file even when it is listed in ``groups``.
 
 
 Group Details
@@ -215,16 +215,16 @@ lists, units, and descriptions.
    The group defines, for reference:
 
    *Temperature Layers (5 layers each):*
-      - **Twall1-5**: Wall temperatures (outer to inner layer)
-      - **Troof1-5**: Roof temperatures (outer to inner layer)
-      - **Tground1-5**: Ground temperatures (uppermost to deepest layer)
-      - **Tibld1-5**: Internal building element temperatures
+      - **TWALL1-5**: Wall temperatures (outer to inner layer)
+      - **TROOF1-5**: Roof temperatures (outer to inner layer)
+      - **TGROUND1-5**: Ground temperatures (uppermost to deepest layer)
+      - **TiBLD1-5**: Internal building element temperatures
 
    *Key Variables:*
-      - **Tabld**: Indoor air temperature
-      - **QSnet**: Storage heat flux, the sum of the wall, roof, ground and
-        internal-element fluxes (excludes the outdoor-air term QSair)
-      - **QSwall/QSroof/QSground**: Component-specific storage fluxes
+      - **TaBLD**: Indoor air temperature
+      - **QS**: Storage heat flux, the sum of the wall, roof, ground and
+        internal-element fluxes (excludes the outdoor-air term **QSAir**)
+      - **QSWall/QSRoof/QSGround/QSIBld**: Component-specific storage fluxes
 
 .. _output-spartacus:
 

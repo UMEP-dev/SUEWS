@@ -875,15 +875,23 @@ def _refused_file_name(source: Any, first_phase: str) -> PhaseReport | None:
     """
     if not isinstance(source, (str, Path)):
         return None
-    # Judge the path the loader will open: ``Path`` drops a trailing slash,
-    # so ``config.txt/`` is judged as ``config.txt`` and not let through.
+    # Judge the name as given, but ask whether something exists at the path
+    # the loader will open: ``Path`` drops a trailing slash and ``resolve()``
+    # folds ``..`` from the text, so ``config.txt/`` and
+    # ``nosuchdir/../config.txt`` are judged, not let through.
     path = Path(source)
     message = input_name_error(path)
-    # ``os.path.exists`` is False, not an error, where the directory cannot be
-    # searched; reading the file then reports why.
-    if message is None or not os.path.exists(path):
+    if message is None:
         return None
-    return _unreadable_file(first_phase, path.resolve(), message, "FILE_READ_ERROR")
+    try:
+        resolved = path.resolve()
+    except (OSError, RuntimeError):  # A link loop: the loader reports it.
+        return None
+    # ``exists`` is False, not an error, where the directory cannot be
+    # searched; reading the file then reports why.
+    if not resolved.exists():
+        return None
+    return _unreadable_file(first_phase, resolved, message, "FILE_READ_ERROR")
 
 
 def _load_source_in_memory(

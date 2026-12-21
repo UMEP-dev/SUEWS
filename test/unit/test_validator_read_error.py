@@ -87,6 +87,15 @@ def test_a_trailing_slash_does_not_hide_the_name(tmp_path: Path) -> None:
     assert _findings(f"{tmp_path / 'config.yml'}/") == []
 
 
+def test_a_dot_dot_segment_does_not_hide_the_name(tmp_path: Path) -> None:
+    """``nosuchdir/../config.txt`` opens ``config.txt``, so its name is judged."""
+    _write(tmp_path / "config.txt")
+
+    _assert_name_refused(
+        _findings(tmp_path / "nosuchdir" / ".." / "config.txt"), "config.txt"
+    )
+
+
 def test_other_names_are_refused_in_dev_mode(tmp_path: Path) -> None:
     path = _write(tmp_path / "config.json")
 

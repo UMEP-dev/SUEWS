@@ -985,9 +985,15 @@ def combine_shards(
         if report_err is not None or tmp_json is None or tmp_xml is None:
             return _fail_combine(markdown_error, [report_err or "report failed"])
 
-        _publish_report_pair(
-            tmp_json, json_out.resolve(), tmp_xml, xml_out.resolve()
-        )
+        try:
+            _publish_report_pair(
+                tmp_json, json_out.resolve(), tmp_xml, xml_out.resolve()
+            )
+        except OSError as exc:
+            # _publish_report_pair has already rolled back coverage.json.
+            return _fail_combine(
+                markdown_error, [f"could not publish the coverage reports: {exc}"]
+            )
 
     combined_files, combined_arcs = counts
     failing_shards = [

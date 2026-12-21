@@ -207,7 +207,7 @@ def test_lowest_direct_deps_uses_wave3_directories_and_fails_closed(
 def test_python_coverage_deselects_wave3_mutation_test_and_fails_closed(
     tmp_path: Path,
 ) -> None:
-    """python_coverage deselects the mutation sweep, shards by K/4, and records completion only on exit 0/1."""
+    """python_coverage deselects the mutation sweep, shards by K/6, and records completion only on exit 0/1."""
     wf = yaml.safe_load(WHEELS_WORKFLOW_PATH.read_text(encoding="utf-8"))
     step = next(
         s
@@ -236,7 +236,7 @@ def test_python_coverage_deselects_wave3_mutation_test_and_fails_closed(
             **os.environ,
             "PATH": f"{stub_bin}{os.pathsep}{os.environ.get('PATH', '')}",
             "SHARD_INDEX": "2",
-            "SHARD_TOTAL": "4",
+            "SHARD_TOTAL": "6",
             "SHARD_METRICS": "coverage-shard-metrics/shard-2-metrics.json",
             "SHARD_GUARD": "coverage-shard-metrics/shard-2-guard.json",
             "GITHUB_OUTPUT": str(gh_output),
@@ -276,7 +276,7 @@ def test_python_coverage_deselects_wave3_mutation_test_and_fails_closed(
     )
     assert "-p scripts.suews.pytest_ci_metrics" in calls[0]
     assert "-p scripts.suews.pytest_coverage_guard" in calls[0]
-    assert "-p scripts.suews.pytest_shard --suews-shard 2/4" in calls[0]
+    assert "-p scripts.suews.pytest_shard --suews-shard 2/6" in calls[0]
     assert outputs == {"pytest_exit_code": "0", "shard_completed": "true"}
 
     # Test assertion failure (exit 1) still marks the shard completed so coverage combines.

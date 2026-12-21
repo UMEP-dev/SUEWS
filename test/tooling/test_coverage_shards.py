@@ -588,6 +588,52 @@ def test_combine_preserves_existing_workdir_files_and_rolls_back_report_pair(
     assert xml_out.read_text(encoding="utf-8") == "<previous/>\n"
 
 
+def test_combine_reports_publish_failure_as_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An OSError while publishing the report pair refuses with a Markdown error."""
+    tmp_json = tmp_path / "gen" / "coverage.json"
+    tmp_xml = tmp_path / "gen" / "coverage.xml"
+    tmp_json.parent.mkdir()
+    tmp_json.write_text('{"new": true}\n', encoding="utf-8")
+    tmp_xml.write_text("<new/>\n", encoding="utf-8")
+    marker = {"pytest_exit_code": 0}
+    validated = [(k, tmp_path / f"s{k}", marker) for k in range(1, 3)]
+    monkeypatch.setattr(
+        shards, "validate_staged_shards", lambda **_: (validated, [])
+    )
+    monkeypatch.setattr(shards, "_run_and_verify_combine", lambda **_: ((1, 1), None))
+    monkeypatch.setattr(
+        shards, "_emit_coverage_reports", lambda **_: (tmp_json, tmp_xml, None)
+    )
+
+    def _refuse_publish(*_args: object) -> None:
+        raise OSError("simulated full disk")
+
+    monkeypatch.setattr(shards, "_publish_report_pair", _refuse_publish)
+    json_out = tmp_path / "coverage" / "coverage.json"
+    xml_out = tmp_path / "coverage" / "coverage.xml"
+    summary_md = tmp_path / "summary.md"
+
+    rc = shards.combine_shards(
+        shards_dir=tmp_path / "unused",
+        expected_shards=2,
+        work_dir=tmp_path,
+        json_out=json_out,
+        xml_out=xml_out,
+        markdown_error=summary_md,
+        run_report=False,
+        require_coverage_reader=False,
+    )
+
+    assert rc == 1
+    assert not json_out.exists()
+    assert not xml_out.exists()
+    md = summary_md.read_text(encoding="utf-8")
+    assert "Refused to publish `python-coverage`" in md
+    assert "could not publish the coverage reports: simulated full disk" in md
+
+
 @pytest.mark.parametrize(
     ("leave_fragment", "warning", "refusal"),
     [

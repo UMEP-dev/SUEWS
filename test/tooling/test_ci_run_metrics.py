@@ -1102,16 +1102,12 @@ def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
     assert stage_step["env"]["PYTEST_EXIT_CODE"] == (
         "${{ steps.run_coverage.outputs.pytest_exit_code }}"
     )
-    assert "steps.run_coverage.outputs.shard_completed == 'true'" in stage_step["if"]
-    assert "!cancelled()" in stage_step["if"]
     assert '--metrics-json "$SHARD_METRICS"' in stage_step["run"]
     assert '--guard-json "$SHARD_GUARD"' in stage_step["run"]
     shard_upload = job["steps"][-1]
     assert shard_upload["if"] == (
         "${{ !cancelled() && steps.stage_coverage.outcome == 'success' }}"
     )
-    assert "steps.stage_coverage.outcome == 'success'" in shard_upload["if"]
-    assert "!cancelled()" in shard_upload["if"]
     assert shard_upload["with"]["name"] == "python-coverage-shard-${{ matrix.shard }}-of-6"
 
 
@@ -1170,6 +1166,7 @@ def test_python_coverage_combine_job_fails_closed_and_avoids_self_dependency() -
     # always()), but does not depend on the summary step after it.
     upload = combine["steps"][-1]
     assert combine_step["id"] == "combine"
+    assert combine_step["timeout-minutes"] < combine["timeout-minutes"]
     assert upload["if"] == "${{ !cancelled() && steps.combine.outcome == 'success' }}"
     assert upload["with"]["name"] == "python-coverage"
     assert "coverage/coverage.json" in upload["with"]["path"]

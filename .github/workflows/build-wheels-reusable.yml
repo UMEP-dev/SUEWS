@@ -630,8 +630,11 @@ jobs:
       # six SHA-256 node-id shards (`scripts.suews.pytest_shard`), certified by
       # `scripts.suews.pytest_ci_metrics` so xdist worker crashes and collection
       # errors (which also exit 1) cannot pass staging.
-      # A dispatch measured 39 to 66 minutes per shard with four shards.
-      # With six shards we expect about 26 to 44 minutes per shard.
+      # With four shards, a dispatch finished one shard in 38.8 minutes and
+      # stopped the other three at the 60-minute cap with 92 to 97 per cent
+      # done (roughly 62 to 65 minutes extrapolated). Six shards should
+      # average about 38 minutes; the slowest is not known until a six-shard
+      # run, because the hash places tests differently.
       # The step timeout sits under the job timeout so a timed-out or crashed
       # shard exits without setting `shard_completed=true`; staging and upload
       # run only after pytest exits with 0 or 1 (so ordinary test assertion
@@ -742,6 +745,10 @@ jobs:
 
       - name: Validate and combine shard coverage databases
         id: combine
+        # Under the 15-minute job cap: a hung combine fails this step and
+        # publishes nothing, instead of the job timing out and turning the
+        # scheduled run red.
+        timeout-minutes: 10
         shell: bash
         run: |
           python scripts/suews/coverage_shards.py combine \

@@ -999,9 +999,9 @@ def _ehc_column_absent(site: LayerSite, layers: Block, *, explicit: bool) -> boo
         for field in ("dz", "rho_cp")
     )
     return (
-        (bool(dz) and all(number == -999.0 for number in dz))
-        or (bool(rho_cp) and all(number == 0.0 for number in rho_cp))
-        or (explicit and bool(dz) and dz[0] == -999.0)
+        (bool(dz) and set(dz) == {-999.0})
+        or (bool(rho_cp) and set(rho_cp) == {0.0})
+        or (explicit and dz[:1] == [-999.0])
     )
 
 

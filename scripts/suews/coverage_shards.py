@@ -436,15 +436,26 @@ def _validate_session_metrics(
 
 
 def _fragments_beside(source_db: Path) -> list[Path]:
-    """Return the parallel data files left beside ``source_db``, sorted by name."""
-    return sorted(
-        (
-            p
-            for p in source_db.parent.glob(f"{glob.escape(source_db.name)}.*")
-            if p.is_file() or p.is_symlink()
-        ),
-        key=lambda p: p.name,
-    )
+    """Return the parallel data files left beside ``source_db``, sorted by name.
+
+    The directory is listed with ``os.scandir`` rather than ``Path.glob``,
+    which swallows errors and would report an unreadable directory as empty.
+    """
+    prefix = f"{source_db.name}."
+    directory = source_db.parent
+    try:
+        with os.scandir(directory) as entries:
+            names = [
+                entry.name
+                for entry in entries
+                if entry.name.startswith(prefix)
+                and (entry.is_symlink() or entry.is_file())
+            ]
+    except OSError as exc:
+        raise ValueError(
+            f"could not list {directory} for coverage fragments: {exc}"
+        ) from exc
+    return [directory / name for name in sorted(names)]
 
 
 _FOLD_PASSES = 3
@@ -485,8 +496,9 @@ def _fold_late_fragments(source_db: Path) -> list[str]:
     first (`_check_fragment`); a fragment that fails that check, that combine
     cannot use or warns about, or that combine leaves behind refuses the shard.
     Fragments that appear while folding are folded in a further pass, up to
-    `_FOLD_PASSES` passes. A process still running once staging has finished
-    is outside what this can see.
+    `_FOLD_PASSES` passes, and `stage_shard` looks once more just before it
+    writes the marker. A fragment written after that last look, by a process
+    still running once staging has finished, is outside what this can see.
     """
     folded: list[str] = []
     work_dir = source_db.parent.resolve()
@@ -603,6 +615,9 @@ def stage_shard(
     staged_marker = out_dir / marker_name
 
     shutil.copy2(source_db, staged_db)
+    digest = sha256_file(staged_db)
+    # Last look before the marker certifies the shard. A fragment written
+    # after this point is not seen; see `_fold_late_fragments`.
     late = [p.name for p in _fragments_beside(source_db)]
     if late:
         staged_db.unlink()
@@ -610,7 +625,6 @@ def stage_shard(
             f"uncombined coverage fragments appeared beside {source_db} "
             f"while staging: {', '.join(late[:10])}"
         )
-    digest = sha256_file(staged_db)
 
     marker: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,

@@ -524,6 +524,41 @@ def test_stage_refuses_a_fragment_that_appears_while_copying(
     with pytest.raises(ValueError, match=r"appeared beside .* while staging"):
         _stage_one(tmp_path, source_db)
     assert not list((tmp_path / "out").glob("*"))
+    monkeypatch.undo()
+
+    # The last look comes after hashing, just before the marker.
+    for leftover in tmp_path.glob(".coverage.*"):
+        leftover.unlink()
+    real_hash = shards.sha256_file
+
+    def hash_then_spawn(path):
+        digest = real_hash(path)
+        extra = coverage.CoverageData(str(source_db), suffix=True)
+        extra.add_arcs({"src/supy/_extra.py": {(-1, 5)}})
+        extra.write()
+        return digest
+
+    monkeypatch.setattr(shards, "sha256_file", hash_then_spawn)
+    with pytest.raises(ValueError, match=r"appeared beside .* while staging"):
+        _stage_one(tmp_path, source_db)
+    assert not list((tmp_path / "out").glob("*"))
+
+
+def test_stage_refuses_when_the_directory_cannot_be_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unreadable directory is a refusal, not an empty listing."""
+    coverage = pytest.importorskip("coverage", reason=_COV_SKIP_REASON)
+    source_db = _session_db_with_late_fragment_dir(coverage, tmp_path)
+
+    def denied(path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(shards.os, "scandir", denied)
+    with pytest.raises(ValueError, match="could not list .*Permission denied"):
+        _stage_one(tmp_path, source_db)
+    monkeypatch.undo()
+    assert not (tmp_path / "out").exists()
 
 
 def test_stage_rejects_bad_exit_codes_membership_leftovers_and_db_corruption(
@@ -1173,13 +1208,19 @@ def test_signal_timeout_counts_as_an_ordinary_failure(tmp_path: Path) -> None:
     staged_dir = tmp_path / "call_signal_timeout/staged"
     marker = json.loads((staged_dir / "shard-1-marker.json").read_text(encoding="utf-8"))
     assert marker["node_count"] == 2
-    # What the timed-out test ran before the timeout is in the staged data.
+    # What the timed-out test ran before the timeout is in the staged data:
+    # an arc into the function body (line 2), not merely a listed file.
     con = sqlite3.connect(staged_dir / marker["db_filename"])
     try:
-        paths = [row[0] for row in con.execute("SELECT path FROM file")]
+        arcs = con.execute(
+            "SELECT arc.fromno, arc.tono, file.path FROM arc "
+            "JOIN file ON file.id = arc.file_id"
+        ).fetchall()
     finally:
         con.close()
-    assert any(Path(path).name == "slow.py" for path in paths), paths
+    assert any(
+        Path(path).name == "slow.py" and tono == 2 for _, tono, path in arcs
+    ), arcs
 
     pytest_rc, stage_rc = _run_xdist_guard_case(
         tmp_path,

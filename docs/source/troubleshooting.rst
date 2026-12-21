@@ -36,7 +36,8 @@ Before digging into a specific error, gather the basic diagnostic evidence:
   :meth:`~supy.SUEWSSimulation.check_readiness` checks configuration together
   with forcing, run-period, restart, and backend readiness (returning a report
   whose verdict is ``run_ready``, ``config_runnable``, ``cannot_run``, or
-  ``incomplete``).
+  ``incomplete``). It defaults to ``mode="dev"``; pass ``mode="public"`` to
+  match the CLI on experimental features.
 - **Run provenance and post-run checks**: inspect the ``provenance.json``
   sidecar that :meth:`~supy.SUEWSSimulation.save` and ``suews run`` write
   beside the output files. It records the configuration, forcing files, and run
@@ -163,11 +164,12 @@ the annotation comments show the annotator's literal wording, including
              # bldgh: 20.0  # building height in meters
 
 Open ``<config>_annotated.yml``, search for ``[ERROR] MISSING:``, uncomment and
-adapt the required values in your configuration, and re-run ``suews validate``. Common
-causes include omitted building height (``bldgh``) when buildings are present,
-surface fractions that do not sum to ``1.0``, missing thermal properties for
-advanced storage-heat methods, and missing vegetation parameters when vegetated
-surfaces are active.
+adapt the required values in your configuration, and re-run ``suews validate``.
+Common causes include omitted building height (``bldgh``) when buildings are
+present, missing thermal properties for advanced storage-heat methods, and
+missing vegetation parameters when vegetated surfaces are active. Errors that
+are not about a missing value, such as surface fractions that do not sum to
+``1.0``, appear in the ``suews validate`` report.
 
 ``KeyError`` and schema migration
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -269,13 +271,15 @@ Warnings and physical results
 
 When air temperature falls at or below ``tl`` or at or above ``th``, the
 surface-resistance calculation always clamps the temperature used in the
-conductance temperature-response factor to ``tl + 0.1`` or ``th - 0.1``. It
-also raises a warning (code 29) when air temperature reaches or exceeds ``th``,
-or when it is at or below ``tl`` and the ground is not fully snow-covered;
-depending on the selected surface-conductance scheme, the message prints either
-``TL=0.1`` / ``TH=39.9`` or ``TL+0.1`` / ``TH-0.1``. Note that Fortran
-warning output is suppressed by default (``SuppressWarnings = 1``), so these
-warnings only appear when warning reporting is enabled.
+conductance temperature-response factor to ``tl + 0.1`` or ``th - 0.1``. The
+associated warning (code 29) covers air temperature at or above ``th``, and at
+or below ``tl`` when the ground is not fully snow-covered; depending on the
+selected surface-conductance scheme, the message prints either ``TL=0.1`` /
+``TH=39.9`` or ``TL+0.1`` / ``TH-0.1``. Current SuPy builds suppress this
+message and have no configuration option to turn it on, so you will normally see
+it only in logs from older releases; the clamping still applies. Other non-fatal
+kernel warnings are written to the SuPy log and listed in
+:attr:`~supy.SUEWSSimulation.kernel_warnings`.
 
 Check ``sites[i].properties.conductance.tl`` and
 ``sites[i].properties.conductance.th`` (in degrees Celsius; see
@@ -296,10 +300,11 @@ stable conditions where Monin-Obukhov similarity theory is no longer reliable,
 preventing unbounded stability when computing the Obukhov length and friction
 velocity. It does not indicate invalid input data.
 
-Note that in current SUEWS, error code 73 retains that same message text and is
-still triggered if an unsupported ``EmissionsMethod`` reaches the kernel. If
-you see code 73 in a current run alongside an ``EmissionsMethod`` detail
-message, check your emissions configuration rather than atmospheric stability.
+In current SUEWS, error code 73 keeps that same message text but only reports an
+unsupported ``EmissionsMethod`` that reaches the kernel. SuPy normally rejects
+such a value earlier, with a message naming ``model.physics.emissions``. In
+either case, check your emissions configuration rather than atmospheric
+stability.
 
 ``FcPhoto`` near zero in summer
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -375,7 +380,20 @@ To resolve it:
      ``sites[i].properties.irrigation`` (including ``ie_start`` and
      ``ie_end``), whereas ``observed`` reads the ``Wuh`` column or per-surface
      ``wuh_<surface>`` columns from the forcing file (see
-     :doc:`/data-structures/df_forcing`):
+     :doc:`/data-structures/df_forcing`).
+
+     Setting the season alone (``ie_start`` and ``ie_end``) does not start
+     irrigation. The model also needs:
+
+     - watering days: ``irrigation.daywat`` set to ``1`` for each one;
+     - an amount: the coefficients ``ie_a`` (automatic) or ``ie_m`` (manual)
+       under ``land_cover.<surface>``, scaled by ``irrigation.daywatper``, or a
+       water depth to maintain (``irrigation.h_maintain``);
+     - a non-zero ``irrigation_fraction`` for each irrigated surface under
+       ``land_cover.<surface>``.
+
+     The sample configuration leaves irrigation off. This partial excerpt shows
+     the season only:
 
      .. code-block:: yaml
 
@@ -387,6 +405,7 @@ To resolve it:
               irrigation:
                 ie_start: {value: 90}  # first day of year with irrigation
                 ie_end: {value: 270}  # last day of year with irrigation
+                # ... other irrigation settings listed above
 
 To diagnose water stress under modelled soil moisture, inspect the
 vegetated-surface soil moisture deficit (``vsmd``) and ``g_smd`` from the

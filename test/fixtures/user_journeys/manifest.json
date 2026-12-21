@@ -16,7 +16,7 @@
       "path": "docs/source/inputs/transition_guide.rst",
       "start": ".. _yaml_schema_migrations:",
       "end": ".. _schema_dev28_stebbs_parameters_retired:",
-      "sha256": "49b675f1d563d4d432b30e55d2b3d2a3ae8244c0764e2433a8020512f0b0b253"
+      "sha256": "61f796d10fc8c600563c536520547a082ecbc8a56ec198f96022e10049456904"
     },
     {
       "path": "docs/source/inputs/transition_guide.rst",

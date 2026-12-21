@@ -850,8 +850,12 @@ def _emit_coverage_reports(
     coverage_file: Path,
     run_report: bool,
     include_patterns: str | None = REPORT_INCLUDE_PATTERNS,
-) -> tuple[Path | None, Path | None, str | None]:
-    """Generate JSON/XML into ``temp_dir`` and optional terminal report."""
+) -> tuple[Path | None, Path | None, str | None, str]:
+    """Generate JSON/XML into ``temp_dir`` and capture the optional terminal report.
+
+    The report text is returned, not printed, so that no figures reach the log
+    unless the report pair is then published.
+    """
     tmp_json = temp_dir / "coverage.json"
     tmp_xml = temp_dir / "coverage.xml"
     rc_args = _rcfile_args(work_dir)
@@ -863,14 +867,15 @@ def _emit_coverage_reports(
     if run_report:
         commands.append(("coverage report", ["report", *rc_args, *include_args], True))
 
-    for label, cmd, echo_stdout in commands:
+    report_text = ""
+    for label, cmd, keep_stdout in commands:
         proc = _run_coverage_cmd(work_dir, cmd, coverage_file=coverage_file)
-        if echo_stdout and proc.stdout:
-            print(proc.stdout, end="")
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout).strip()
-            return None, None, f"{label} failed (exit {proc.returncode}): {detail}"
-    return tmp_json, tmp_xml, None
+            return None, None, f"{label} failed (exit {proc.returncode}): {detail}", ""
+        if keep_stdout:
+            report_text = proc.stdout or ""
+    return tmp_json, tmp_xml, None, report_text
 
 
 def _run_and_verify_combine(
@@ -976,7 +981,7 @@ def combine_shards(
         if combine_err is not None or counts is None:
             return _fail_combine(markdown_error, [combine_err or "combine failed"])
 
-        tmp_json, tmp_xml, report_err = _emit_coverage_reports(
+        tmp_json, tmp_xml, report_err, report_text = _emit_coverage_reports(
             work_dir=work_dir,
             temp_dir=temp_dir,
             coverage_file=coverage_file,
@@ -995,6 +1000,8 @@ def combine_shards(
                 markdown_error, [f"could not publish the coverage reports: {exc}"]
             )
 
+    if report_text:
+        print(report_text, end="")
     combined_files, combined_arcs = counts
     failing_shards = [
         k for k, _, marker in validated if marker["pytest_exit_code"] == 1

@@ -1034,10 +1034,11 @@ def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
     assert job["if"] == "inputs.run_python_coverage"
     assert job["continue-on-error"] is True
     assert job["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2, 3, 4, 5, 6]}}
-    assert 0 < job["timeout-minutes"] <= 120
+    # Budgets agreed with the maintainer on 21 December 2026 (six shards).
+    assert job["timeout-minutes"] == 70
     run_step = next(s for s in job["steps"] if "--cov" in str(s.get("run", "")))
     # The step times out before the job does so timed-out shards never stage data.
-    assert 0 < run_step["timeout-minutes"] < job["timeout-minutes"]
+    assert run_step["timeout-minutes"] == 60
     assert "matrix.buildplat[1] == 'manylinux'" in trigger
     assert "needs.build_mcp.result == 'success'" in trigger
     assert "github.event_name == 'schedule'" in trigger
@@ -1105,6 +1106,8 @@ def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
     assert '--metrics-json "$SHARD_METRICS"' in stage_step["run"]
     assert '--pytest-exit-code "$PYTEST_EXIT_CODE"' in stage_step["run"]
     assert '--total "$SHARD_TOTAL"' in stage_step["run"]
+    assert '--shard "$SHARD_INDEX"' in stage_step["run"]
+    assert re.search(r"--source-db \.coverage(\s|$)", stage_step["run"])
     assert '--guard-json "$SHARD_GUARD"' in stage_step["run"]
     shard_upload = job["steps"][-1]
     assert shard_upload["if"] == (
@@ -1129,7 +1132,7 @@ def test_python_coverage_combine_job_fails_closed_and_avoids_self_dependency() -
     assert combine["name"] == "Python coverage combine (Linux cp312)"
     assert combine["needs"] == ["build", "python_coverage"]
     assert combine["continue-on-error"] is True
-    assert 0 < combine["timeout-minutes"] <= 30
+    assert combine["timeout-minutes"] == 15
     assert combine["if"] == (
         "${{ !cancelled() && inputs.run_python_coverage"
         " && needs.build.result == 'success'"
@@ -1177,7 +1180,7 @@ def test_python_coverage_combine_job_fails_closed_and_avoids_self_dependency() -
     # always()), but does not depend on the summary step after it.
     upload = combine["steps"][-1]
     assert combine_step["id"] == "combine"
-    assert combine_step["timeout-minutes"] < combine["timeout-minutes"]
+    assert combine_step["timeout-minutes"] == 10
     assert upload["if"] == "${{ !cancelled() && steps.combine.outcome == 'success' }}"
     assert upload["with"]["name"] == "python-coverage"
     assert "coverage/coverage.json" in upload["with"]["path"]

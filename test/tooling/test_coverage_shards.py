@@ -589,9 +589,9 @@ def test_combine_preserves_existing_workdir_files_and_rolls_back_report_pair(
 
 
 def test_combine_reports_publish_failure_as_refusal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """An OSError while publishing the report pair refuses with a Markdown error."""
+    """An OSError while publishing the report pair refuses, printing no figures."""
     tmp_json = tmp_path / "gen" / "coverage.json"
     tmp_xml = tmp_path / "gen" / "coverage.xml"
     tmp_json.parent.mkdir()
@@ -604,7 +604,9 @@ def test_combine_reports_publish_failure_as_refusal(
     )
     monkeypatch.setattr(shards, "_run_and_verify_combine", lambda **_: ((1, 1), None))
     monkeypatch.setattr(
-        shards, "_emit_coverage_reports", lambda **_: (tmp_json, tmp_xml, None)
+        shards,
+        "_emit_coverage_reports",
+        lambda **_: (tmp_json, tmp_xml, None, "TOTAL   100   0   100%\n"),
     )
 
     def _refuse_publish(*_args: object) -> None:
@@ -632,6 +634,7 @@ def test_combine_reports_publish_failure_as_refusal(
     md = summary_md.read_text(encoding="utf-8")
     assert "Refused to publish `python-coverage`" in md
     assert "could not publish the coverage reports: simulated full disk" in md
+    assert "TOTAL" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

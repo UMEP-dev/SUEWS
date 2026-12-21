@@ -188,7 +188,7 @@ def test_a_rendering_failure_is_a_failed_publication(tmp_path, monkeypatch):
     assert result.failure.rule_id == "pipeline_exception"
     assert result.failure.verdict == "incomplete"
     assert result.failure._envelope_error is None
-    assert result.failure.message == "boom"
+    assert result.failure.message == "Publishing the validation outputs failed: RuntimeError: boom"
     assert _outputs(tmp_path) == []
 
 
@@ -284,7 +284,35 @@ def test_a_failure_that_is_not_a_write_is_an_internal_error(tmp_path, monkeypatc
     assert not result.written
     assert isinstance(result.exception, RuntimeError)
     assert result.failure._envelope_error is None
+    assert result.evidence_dir is None
     assert _outputs(tmp_path) == []
+    assert not [n for n in os.listdir(tmp_path) if n.startswith(".suews-validate-")]
+
+
+def test_a_failed_publication_names_no_unwritten_file(tmp_path, monkeypatch):
+    report = validate(_write(tmp_path / "cfg.yml"), _RENDER)
+    fields = ("text_report_path", "json_report_path", "yaml_in", "yaml_out")
+    before = [[getattr(p, f) for f in fields] for p in report.phases]
+
+    def refuse(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(orchestrator, "_publish_abc_outputs", refuse)
+    assert not publish(report).written
+    assert [[getattr(p, f) for f in fields] for p in report.phases] == before
+
+
+def test_the_older_staged_runner_reports_an_exception_as_incomplete(tmp_path, monkeypatch):
+    user_file = _write(tmp_path / "user.yml", "model: {}\n")
+    monkeypatch.setattr(orchestrator, "annotate_missing_parameters", _boom)
+
+    phase = orchestrator._run_phase_a(
+        str(user_file), None, str(tmp_path / "updated.yml"), str(tmp_path / "report.txt"),
+        silent=True,
+    )
+
+    (finding,) = [i for i in phase.issues if i.rule_id == "pipeline_exception"]
+    assert finding.verdict == "incomplete"
 
 
 def test_a_workspace_left_behind_is_a_warning_after_publishing(tmp_path, monkeypatch):

@@ -1971,6 +1971,21 @@ def _diag_temporary_cleanup_failed(with_warning: bool) -> DiagnosticRunner:
     return _run
 
 
+def _diag_internal_error(fault: bool) -> DiagnosticRunner:
+    """The unchanged sample, with a fault injected into the science checks."""
+
+    def _run(_tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        engine_mod = import_module("supy.data_model.validation.engine")
+        if fault:
+            def _fail(*_args: Any, **_kwargs: Any) -> Any:
+                raise RuntimeError("injected")
+
+            monkeypatch.setattr(engine_mod, "_run_phase_b_in_memory", _fail)
+        return _observe_report(supy.validate_config(_load_sample_dict()))
+
+    return _run
+
+
 def _diag_staged_phase_a(mode: str) -> DiagnosticRunner:
     def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
         from supy.data_model.validation.pipeline import orchestrator as orch_mod  # noqa: PLC0415
@@ -2269,11 +2284,11 @@ DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
     ),
     # --- Staged orchestrator diagnostics ------------------------------------
     "pipeline_exception": DiagnosticCaseSpec(
-        reports=_diag_staged_phase_a("exception"),
-        clean=_diag_staged_phase_a("clean"),
+        reports=_diag_internal_error(fault=True),
+        clean=_diag_internal_error(fault=False),
         severity="ERROR",
         code="validator.internal_error",
-        verdict="cannot_run",
+        verdict="incomplete",
         allow_pathless=True,
     ),
     "missing_yaml": DiagnosticCaseSpec(

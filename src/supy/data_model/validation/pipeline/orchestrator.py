@@ -1474,6 +1474,12 @@ def _write_outputs(
     workspace = Path(
         tempfile.mkdtemp(prefix=".suews-validate-", dir=user_path.parent)
     )
+    # The phases name the published files; a failed publication puts back
+    # what they named before, so that no report names a file never written.
+    path_fields = ("text_report_path", "json_report_path", "yaml_in", "yaml_out")
+    named_before = [
+        {name: getattr(report, name) for name in path_fields} for report in phases
+    ]
     try:
         staged_yaml = workspace / final_yaml.name
         staged_report = workspace / final_report.name
@@ -1508,8 +1514,17 @@ def _write_outputs(
             report_json_sidecar(final_report): report_json_sidecar(staged_report),
         }
         _publish_abc_outputs(publish_map, workspace, final_report)
-    except OSError as exc:
-        raise ABCOutputError(exc, workspace) from exc
+    except BaseException as exc:
+        for report, before in zip(phases, named_before):
+            for name, value in before.items():
+                setattr(report, name, value)
+        if isinstance(exc, OSError):
+            raise ABCOutputError(exc, workspace) from exc
+        if isinstance(exc, Exception):
+            # Not a write failure, so nothing in the workspace is evidence.
+            # An interruption leaves it, as the rollback may need it.
+            shutil.rmtree(workspace, ignore_errors=True)
+        raise
     cleanup_warning = None
     try:
         shutil.rmtree(workspace)
@@ -1561,11 +1576,14 @@ def publication_issue(exc: BaseException, *, write: bool) -> Issue:
     *write* says that writing the files failed, rather than rendering them.
     """
     notes = [str(note) for note in getattr(exc, "__notes__", ())]
+    message = "; ".join([str(exc) or type(exc).__name__, *notes])
+    if not write:
+        message = f"Publishing the validation outputs failed: {type(exc).__name__}: {message}"
     return Issue(
         phase="C",
         severity=SEVERITY_ERROR,
         code=INTERNAL_ERROR,
-        message="; ".join([str(exc) or type(exc).__name__, *notes]),
+        message=message,
         category="PIPELINE",
         verdict="incomplete",
         rule_id="pipeline_exception",
@@ -1627,7 +1645,7 @@ def publish(report: ValidationReport) -> PublicationResult:
             mode=report._render_mode,
             science_fixes=report._render_science_fixes,
         )
-    except Exception as exc:  # ruff: ignore[blind-except]
+    except Exception as exc:
         return PublicationResult(
             evidence_dir=getattr(exc, "evidence_dir", None),
             failure=publication_issue(exc, write=isinstance(exc, OSError)),
@@ -1770,6 +1788,7 @@ def _run_phase_a(
                 code=INTERNAL_ERROR,
                 message=str(exc),
                 category="PIPELINE",
+                verdict="incomplete",
                 rule_id="pipeline_exception",
             )],
             yaml_in=user_yaml_file,
@@ -1896,6 +1915,8 @@ def _run_phase_b(
                 severity=SEVERITY_ERROR,
                 code=INTERNAL_ERROR,
                 message=str(exc),
+                category="PIPELINE",
+                verdict="incomplete",
                 rule_id="pipeline_exception",
             )],
             yaml_in=uptodate_file,

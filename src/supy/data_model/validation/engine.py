@@ -2690,7 +2690,7 @@ class ValidationEngine:
                 return None
             try:
                 return renderer(*args, **kwargs)
-            except Exception as exc:  # ruff: ignore[blind-except]
+            except Exception as exc:
                 document_error = exc
                 return None
 
@@ -3068,6 +3068,7 @@ class ValidationEngine:
             else None,
         )
 
+
 @dataclass(frozen=True)
 class PublishedDocument:
     """The updated YAML a published validation run writes.
@@ -3320,7 +3321,10 @@ def validate_config(
         model) has reported a blocking error; the rest of that group still
         runs.
     write_outputs : bool, default False
-        When ``True``, run the staged disk publisher (requires a file path).
+        When ``True`` (with a file path), also write ``updated_<name>.yml``,
+        ``report_<stem>.txt`` and ``report_<stem>.json`` beside the
+        configuration, replacing earlier ones as one set. A run that stopped
+        before producing a document writes nothing.
     checkpoint : str, pathlib.Path, or SUEWSCheckpoint, optional
         Optional checkpoint to validate for restart readiness.
 
@@ -3331,7 +3335,20 @@ def validate_config(
         ``incomplete``, ``partial``, ``config_runnable``, or ``run_ready``),
         ``is_valid``, ``is_config_runnable``, ``is_run_ready``, ``readiness``,
         ``errors``, ``warnings``, ``suggestions``, ``applied_fixes``,
-        ``to_dict()``, and ``to_text()``.
+        ``to_dict()``, and ``to_text()``. An unexpected error inside the
+        validator is reported as one ``pipeline_exception`` finding, with the
+        verdict ``incomplete``, instead of being raised.
+
+    Raises
+    ------
+    ValueError
+        If an option is not one of its accepted values, or *write_outputs*
+        is set for a source that is not a file path.
+    TypeError
+        If *source* is of an unsupported type.
+    Exception
+        With *write_outputs*, the error that stopped the updated YAML from
+        being rendered or the output files from being written.
     """
     return ValidationEngine().validate(
         source,

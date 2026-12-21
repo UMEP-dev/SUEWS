@@ -909,3 +909,47 @@ def test_legacy_v2_checkpoint_rejected_at_python_and_rust_boundaries(tmp_path):
             1,
             next(iter(v3_states.values())),
         )
+
+
+@pytest.fixture(params=[None, 1], ids=["in-memory", "streamed"])
+def rerun_coverage(request, tmp_path):
+    """Save the coverage of a half-day run started two days after its checkpoint."""
+    stream_chunk = request.param
+    sim, forcing = _make_sim_and_forcing("2012-01-01 00:05", 4 * TIMESTEPS_PER_DAY)
+    sim = _set_degree_day_bases(sim)
+    forcing["Tair"] = 14.0
+    first = forcing.iloc[:TIMESTEPS_PER_DAY]
+    sim.update_forcing(first)
+    before = sim.run(start_date=first.index[0], end_date=first.index[-1])
+
+    rerun = SUEWSSimulation.from_checkpoint(
+        sim.config, before.checkpoint, check_continuity=False
+    )
+    rerun.update_config(
+        {
+            "model": {
+                "control": {
+                    "output": {
+                        "format": "txt",
+                        "dir": str(tmp_path),
+                        "freq": 300,
+                        "groups": ["DailyState"],
+                        "stream_chunk": stream_chunk,
+                    }
+                }
+            }
+        },
+        auto_load_forcing=False,
+    )
+    later = forcing.loc["2012-01-03 12:05":"2012-01-04 00:00"]
+    rerun.update_forcing(later)
+    output = rerun.run(start_date=later.index[0], end_date=later.index[-1])
+    if stream_chunk is None:
+        output.save(tmp_path)
+    (path,) = tmp_path.glob("*_DailyState.txt.units.json")
+    return json.loads(path.read_text(encoding="utf-8"))["daily_coverage_s"]
+
+
+def test_rerun_from_checkpoint_does_not_count_steps_of_another_day(rerun_coverage):
+    """Coverage of a deliberate later start is its own half-day only (gh#2814)."""
+    assert rerun_coverage == {"1|2012-01-04T00:00:00": 43200.0}

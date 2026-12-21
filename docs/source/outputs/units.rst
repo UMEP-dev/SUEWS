@@ -95,12 +95,13 @@ calendar frequencies (``"W"``, ``"MS"``, ``"ME"``, ``"YE"``), with the same
 rows for every group. A period includes the 00:00 row that closes it, so
 ``2012-02-01 00:00`` counts in January (see :ref:`timestamp_convention`); a
 plain pandas ``resample("ME")`` counts that row in February, even with
-``closed="right"``. Calendar periods carry the pandas label: January is
-``2012-01-31`` for ``"ME"`` and ``2012-02-01`` for ``"MS"``. Trailing partial
-bins are retained and rates are divided by actual covered seconds.
-Fixed-frequency resampled output can be saved directly (except ``DailyState``
-resampled beyond one day). Calendar-resampled output cannot be saved to
-fixed-interval SUEWS files; write its DataFrame with pandas instead:
+``closed="right"``. Calendar periods carry the right-hand pandas label
+(``label="right"``): January is ``2012-01-31`` for ``"ME"`` and ``2012-02-01``
+for ``"MS"``. Trailing partial bins are retained and rates are divided by
+actual covered seconds. Fixed-frequency resampled output can be saved directly
+(except ``DailyState`` resampled beyond one day). Calendar-resampled output
+cannot be saved to fixed-interval SUEWS files; write its DataFrame with pandas
+instead:
 
 .. code-block:: python
 

@@ -50,11 +50,12 @@ without the original session:
   simulated with its number of timesteps, and the model timestep in seconds.
   The request is recorded as given (``start_raw``, ``end_raw``) and as the times
   it stands for (``start``, ``end``): an end date without a time means the
-  midnight that closes that day. Comparing ``requested`` with ``actual`` shows
-  whether a request was clipped to the available forcing, which happens only
-  when ``run()`` is given ``clip_to_forcing=True``; ``clipped`` and ``policy``
-  carry the verdict of the period-coverage check when it ran, and are ``null``
-  otherwise.
+  midnight that closes that day, and a start date without a time means that
+  day's own midnight, one timestep before the first simulated timestamp.
+  Comparing ``requested`` with ``actual`` shows whether a request was clipped
+  to the available forcing, which happens only when ``run()`` is given
+  ``clip_to_forcing=True``; ``clipped`` and ``policy`` carry the verdict of the
+  period-coverage check when it ran, and are ``null`` otherwise.
 - ``timestamps``: the labelling convention (``interval_end``; timestamps mark
   the end of each interval, see :ref:`timestamp_convention`) and the
   ``timestamp_reference`` settings of the forcing (``forcing_reference``) and

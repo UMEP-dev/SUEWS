@@ -253,9 +253,9 @@ def test_temperature_and_stebbs_updates_bare_and_ref(monkeypatch):
                             "value": 5.0,
                             "ref": {"desc": "indoor"},
                         },
-                        "temperature_air_month_mean_diffmax": 2.0,
-                        "temperature_air_annual_mean": 4.0,
                     },
+                    "temperature_air_month_mean_diffmax": 2.0,
+                    "temperature_air_annual_mean": 4.0,
                 },
                 "initial_states": {
                     "paved": {"temperature": [5.0] * 5, "tsfc": 5.0, "tin": 5.0},
@@ -270,8 +270,9 @@ def test_temperature_and_stebbs_updates_bare_and_ref(monkeypatch):
         "value": 14.0,
         "ref": {"desc": "indoor"},
     }
-    assert stebbs_out["temperature_air_month_mean_diffmax"] == 8.5
-    assert stebbs_out["temperature_air_annual_mean"] == 11.2
+    props_out = updated["sites"][0]["properties"]
+    assert props_out["temperature_air_month_mean_diffmax"] == 8.5
+    assert props_out["temperature_air_annual_mean"] == 11.2
     assert updated["sites"][0]["initial_states"]["paved"] == {
         "temperature": [14.0] * 5,
         "tsfc": 14.0,
@@ -833,8 +834,8 @@ def _stebbs_off_yaml():
                             "value": 5.0,
                             "ref": {"desc": "indoor"},
                         },
-                        "temperature_air_annual_mean": 4.0,
                     },
+                    "temperature_air_annual_mean": 4.0,
                     "building_archetype": {
                         "fraction_heat_capacity_roof_external": 0.3,
                         "fraction_heat_capacity_wall_external": {

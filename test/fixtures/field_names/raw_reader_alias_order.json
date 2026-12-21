@@ -476,10 +476,6 @@
     "initial_indoor_temperature",
     "InitialIndoorTemperature"
   ],
-  "temperature_air_annual_mean": [
-    "annual_mean_air_temperature",
-    "AnnualMeanAirTemperature"
-  ],
   "temperature_mains_water": [
     "mains_water_temperature",
     "temperature_water_mains",
@@ -543,10 +539,6 @@
   "power_density_lighting": [
     "lighting_power_density",
     "LightingPowerDensity"
-  ],
-  "temperature_air_month_mean_diffmax": [
-    "month_mean_air_temperature_diffmax",
-    "MonthMeanAirTemperature_diffmax"
   ],
   "daylight_control": [
     "control_daylight",

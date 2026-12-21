@@ -896,7 +896,9 @@ class TestPreSetpointSplitMigration:
         assert payload["model"]["physics"]["stebbs"]["setpoint"]["value"] == 2
         # #1240 rename lives under the stebbs sub-tree, not building_archetype.
         assert "DeepSoilTemperature" not in stebbs
-        assert "temperature_air_annual_mean" in stebbs
+        # #2932 then moved the field to properties.
+        assert "temperature_air_annual_mean" not in stebbs
+        assert "temperature_air_annual_mean" in payload["sites"][0]["properties"]
         # #1242 drop: DHW volume bounds removed from the schema entirely.
         assert "MinimumVolumeOfDHWinUse" not in stebbs
         assert "MaximumVolumeOfDHWinUse" not in stebbs
@@ -2677,3 +2679,143 @@ def test_current_upgrade_refuses_retired_roughness_sublayer_names(
     assert not target.exists()
     with pytest.raises(ValueError, match="roughness_sublayer"):
         SchemaMigrator().migrate(document)
+
+
+_SITE_AIR_TEMPERATURES = (
+    "temperature_air_annual_mean",
+    "temperature_air_month_mean_diffmax",
+)
+
+
+def _dev31_document(sample_yaml_path, **stebbs):
+    """Return the sample as dev31 wrote it, with *stebbs* set in that block."""
+    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    document["schema_version"] = "2026.6.dev31"
+    properties = document["sites"][0]["properties"]
+    for name in _SITE_AIR_TEMPERATURES:
+        properties["stebbs"][name] = properties.pop(name)
+    properties["stebbs"].update(stebbs)
+    return document
+
+
+@pytest.mark.parametrize(
+    "storage_heat,entry",
+    [
+        *((method, 16.3) for method in ("ohm", "ehc", "dyohm")),
+        ("dyohm", {"value": 16.3, "ref": {"desc": "CRU"}}),
+        # OHM reads neither value, so a null one is still valid once moved.
+        ("ohm", None),
+        ("ohm", {"value": None}),
+    ],
+)
+def test_dev32_moves_site_air_temperatures_as_written(
+    sample_yaml_path, storage_heat, entry, capsys
+):
+    """Only the location changes, whatever the value and the selected scheme."""
+    document = _dev31_document(
+        sample_yaml_path, **{name: deepcopy(entry) for name in _SITE_AIR_TEMPERATURES}
+    )
+    document["model"]["physics"]["storage_heat"] = storage_heat
+    expected = deepcopy(document)
+    expected["schema_version"] = CURRENT_SCHEMA_VERSION
+    properties = expected["sites"][0]["properties"]
+    for name in _SITE_AIR_TEMPERATURES:
+        properties[name] = properties["stebbs"].pop(name)
+
+    assert SchemaMigrator().migrate(document) == expected
+    log = capsys.readouterr().err
+    for name in _SITE_AIR_TEMPERATURES:
+        assert (
+            f"'sites[0].properties.stebbs.{name}' -> 'sites[0].properties.{name}'"
+            in log
+        )
+
+
+def test_dev32_moves_site_air_temperatures_at_every_site():
+    """Sites without the block, or with a null one, are left alone."""
+    moved = {"temperature_air_annual_mean": 5.0}
+    document = {
+        "schema_version": "2026.6.dev31",
+        "sites": [
+            {"properties": {"stebbs": None}},
+            {"properties": {}},
+            {"properties": {"stebbs": {**moved, "temperature_air_indoor_initial": 20}}},
+        ],
+    }
+    assert SchemaMigrator().migrate(document) == {
+        "schema_version": CURRENT_SCHEMA_VERSION,
+        "sites": [
+            {"properties": {"stebbs": None}},
+            {"properties": {}},
+            {"properties": {"stebbs": {"temperature_air_indoor_initial": 20}, **moved}},
+        ],
+    }
+
+
+@pytest.mark.parametrize("name", _SITE_AIR_TEMPERATURES)
+def test_dev32_refuses_two_different_site_air_temperatures(sample_yaml_path, name):
+    """An equal value at both places is one value; two values need the author."""
+    document = _dev31_document(sample_yaml_path, **{name: {"value": 9.0}})
+    properties = document["sites"][0]["properties"]
+    properties[name] = 9
+    migrated = SchemaMigrator().migrate(document)["sites"][0]["properties"]
+    assert migrated[name] == 9
+    assert name not in migrated["stebbs"]
+
+    properties[name] = 11.0
+    with pytest.raises(YamlUpgradeError, match=rf"stebbs\.{name} .* different values"):
+        SchemaMigrator().migrate(document)
+
+
+def test_dev32_drops_only_an_equal_deep_soil_temperature(sample_yaml_path):
+    """The saved copy of the annual mean goes; a different one is not guessed at."""
+    document = _dev31_document(
+        sample_yaml_path, temperature_air_annual_mean=16.3, deep_soil_temperature=16.3
+    )
+    properties = SchemaMigrator().migrate(document)["sites"][0]["properties"]
+    assert properties["temperature_air_annual_mean"] == 16.3
+    assert "deep_soil_temperature" not in properties["stebbs"]
+
+    document["sites"][0]["properties"]["stebbs"]["deep_soil_temperature"] = 5.0
+    with pytest.raises(YamlUpgradeError, match="deep_soil_temperature is not an input"):
+        SchemaMigrator().migrate(document)
+
+
+def test_dev32_upgrade_from_released_yaml_preserves_dev31_target():
+    """A released file crosses the move; the dev31 target keeps the old place."""
+    release = RELEASE_FIXTURE.with_name("2026.6.5.yml")
+    document = yaml.safe_load(release.read_text(encoding="utf-8"))
+    stebbs = document["sites"][0]["properties"]["stebbs"]
+    for name, value in zip(_SITE_AIR_TEMPERATURES, (16.3, 7.4), strict=True):
+        assert name in stebbs
+        stebbs[name] = {"value": value}
+
+    with pytest.warns(UserWarning, match="2026.6.dev31"):
+        historical = SchemaMigrator().migrate(document, to_version="2026.6.dev31")
+    old = historical["sites"][0]["properties"]
+    assert old["stebbs"]["temperature_air_annual_mean"] == {"value": 16.3}
+    assert "temperature_air_annual_mean" not in old
+
+    upgraded = SchemaMigrator().migrate(document)
+    new = upgraded["sites"][0]["properties"]
+    assert [new[name] for name in _SITE_AIR_TEMPERATURES] == [
+        {"value": 16.3},
+        {"value": 7.4},
+    ]
+    assert not set(_SITE_AIR_TEMPERATURES) & set(new["stebbs"])
+    assert upgraded == SchemaMigrator().migrate(historical)
+
+
+@pytest.mark.parametrize("name", _SITE_AIR_TEMPERATURES)
+def test_current_label_refuses_a_site_air_temperature_under_stebbs(
+    sample_yaml_path, tmp_path, name
+):
+    """A current label must never opt into the move."""
+    document = _dev31_document(sample_yaml_path)
+    document["schema_version"] = CURRENT_SCHEMA_VERSION
+    source, target = tmp_path / "current.yml", tmp_path / "copy.yml"
+    source.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=rf"stebbs\.{name}"):
+        upgrade_yaml(source, target)
+    assert not target.exists()

@@ -124,6 +124,10 @@ sites:
         value: 0.06
       veg_ssa_sw:
         value: 0.46
+    temperature_air_annual_mean:
+      value: null
+    temperature_air_month_mean_diffmax:
+      value: null   
     stebbs:
       convection_coefficient_wall_internal:
         value: null
@@ -215,10 +219,6 @@ sites:
         value: null
       temperature_air_indoor_initial:
         value: null
-      temperature_air_annual_mean:
-        value: null
-      temperature_air_month_mean_diffmax:
-        value: null   
     building_archetype:
       archetype_name: test
       archetype_building_count:

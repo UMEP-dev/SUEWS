@@ -231,13 +231,11 @@ class TestOldNamesRefused:
             (ArchetypeProperties, "WallOuterCapFrac", "fraction_heat_capacity_wall_external", 0.6),
             (StebbsProperties, "DHWWaterVolume", "hot_water_volume", 0.25),
             (StebbsProperties, "CoolingSystemCOP", "cooling_system_cop", 3.5),
-            (StebbsProperties, "MonthMeanAirTemperature_diffmax", "month_mean_air_temperature_diffmax", 14.0),
             # dev11 -> dev12 STEBBS straggler reorder (gh#1392 follow-up): the
             # dev9-era snake names are accepted and remapped quantity-first.
             (StebbsProperties, "ground_depth", "depth_ground", 3.0),
             (StebbsProperties, "ventilation_rate", "rate_ventilation", 0.5),
             (StebbsProperties, "lighting_power_density", "power_density_lighting", 2.0),
-            (StebbsProperties, "month_mean_air_temperature_diffmax", "temperature_air_month_mean_diffmax", 14.0),
             # dev11 -> dev12 Column D alignment (gh#1392 follow-up): the
             # dev9-era snake names are accepted and remapped. Scalar fields
             # only here; the three profile-typed renames are covered by
@@ -588,7 +586,6 @@ class TestRawDictCompatibility:
             "ground_depth": "depth_ground",
             "ventilation_rate": "rate_ventilation",
             "lighting_power_density": "power_density_lighting",
-            "month_mean_air_temperature_diffmax": "temperature_air_month_mean_diffmax",
         }
         for old, new in expected.items():
             assert RAW_YAML_FIELD_RENAMES[old] == new

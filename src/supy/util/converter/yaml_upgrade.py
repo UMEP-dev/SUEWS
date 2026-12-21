@@ -1857,6 +1857,9 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         _clear_narp_trans_site_for_candidate(candidate)
         _clear_stebbs_parameters_for_candidate(candidate)
         _clear_anohm_parameters_for_candidate(candidate)
+        # Moved in dev32, after the dev30 drops.
+        with capture_upgrade_log():
+            _move_site_air_temperatures(candidate)
         candidate["schema_version"] = CURRENT_SCHEMA_VERSION
         from pydantic import ValidationError
 
@@ -3941,7 +3944,8 @@ def _loader_class_renames(cls_name: str) -> dict[str, str]:
             leaving.setdefault(event.old, event)
     return {
         old: new
-        for old, new in ledger.old_spellings(cls_name).items()
+        # At dev31: the air temperatures were still STEBBS fields (#2932).
+        for old, new in ledger.old_spellings(cls_name, "2026.6.dev31").items()
         if old in leaving
         and old != "outer_cap_fraction"
         and (
@@ -4708,6 +4712,88 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
 _prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
 _HANDLERS["2026.6.dev30", "2026.6.dev30"] = _prev_same_version
 _HANDLERS["2026.6.dev30", CURRENT_SCHEMA_VERSION] = _with_hf08_delta(_prev_same_version)
+
+
+# The two outdoor air temperatures that left ``properties.stebbs`` at dev32.
+_MOVED_SITE_AIR_TEMPERATURES = (
+    "temperature_air_annual_mean",
+    "temperature_air_month_mean_diffmax",
+)
+
+
+def _move_site_air_temperatures(cfg: dict) -> None:
+    """Move the site air temperatures out of ``stebbs`` on a detached document.
+
+    Each value moves as written, with any ``ref`` it carries. A file that also
+    gives a different value at the new place is refused, because only its author
+    knows which one is meant.
+
+    ``stebbs.deep_soil_temperature`` was a read-only copy of the annual mean
+    that saved files could carry. An equal copy is dropped and a different value
+    is refused, as the loader refused it.
+    """
+    sites = cfg.get("sites")
+    for idx, site in enumerate(sites if isinstance(sites, list) else ()):
+        props = site.get("properties") if isinstance(site, dict) else None
+        stebbs = props.get("stebbs") if isinstance(props, dict) else None
+        if not isinstance(stebbs, dict):
+            continue
+        where = f"sites[{idx}].properties"
+        for name in _MOVED_SITE_AIR_TEMPERATURES:
+            if name not in stebbs:
+                continue
+            old, new = f"{where}.stebbs.{name}", f"{where}.{name}"
+            if name in props and _unwrap_scalar(props[name]) != _unwrap_scalar(
+                stebbs[name]
+            ):
+                raise YamlUpgradeError(
+                    f"{old} and {new} give different values. The field moved to "
+                    f"{new}: keep the value you mean there and delete {old}."
+                )
+            value = stebbs.pop(name)
+            props.setdefault(name, value)
+            _log(f"[yaml-upgrade]   renamed {old!r} -> {new!r}")
+        if "deep_soil_temperature" not in stebbs:
+            continue
+        copy = _unwrap_scalar(stebbs["deep_soil_temperature"])
+        annual_mean = _unwrap_scalar(props.get("temperature_air_annual_mean"))
+        if copy is not None and copy != annual_mean:
+            raise YamlUpgradeError(
+                f"{where}.stebbs.deep_soil_temperature is not an input: the model "
+                f"uses {where}.temperature_air_annual_mean, which gives "
+                f"{annual_mean!r}, not {copy!r}. Set the annual mean and delete "
+                "deep_soil_temperature."
+            )
+        del stebbs["deep_soil_temperature"]
+        _log(
+            f"[yaml-upgrade]   dropped '{where}.stebbs.deep_soil_temperature' "
+            "(a copy of temperature_air_annual_mean)"
+        )
+
+
+def _with_site_air_temperature_move_delta(handler):
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, _detached(cfg), migration_context=migration_context
+        )
+        _move_site_air_temperatures(cfg)
+        return cfg
+
+    return migrate
+
+
+# As for dev31: historical targets keep their shape, and a current-labelled file
+# with a field at the old place is refused, not rewritten.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev31"] = _handler
+        _HANDLERS[_source, _target] = _with_site_air_temperature_move_delta(_handler)
+_prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+_HANDLERS["2026.6.dev31", "2026.6.dev31"] = _prev_same_version
+_HANDLERS["2026.6.dev31", CURRENT_SCHEMA_VERSION] = (
+    _with_site_air_temperature_move_delta(_prev_same_version)
+)
 
 
 def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:

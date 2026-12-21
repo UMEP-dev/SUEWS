@@ -10,7 +10,7 @@ from pydantic import (
     Field,
     PrivateAttr,
     SerializationInfo,
-    computed_field,
+    ValidationInfo,
     field_serializer,
     field_validator,
     model_serializer,
@@ -21,11 +21,13 @@ from .type import (
     RefValue,
     Reference,
     FlexibleRefValue,
+    SITE_AIR_TEMPERATURE_FIELDS,
     _EHC_ACTIVE_CONTEXT,
     _EMISSIONS_ACTIVE_CONTEXT,
     _LAMBDA_C_ACTIVE_CONTEXT,
     _ROUGHNESS_IN_ACTIVE_CONTEXT,
     _RSL_METHOD_CONTEXT,
+    _SITE_AIR_TEMPERATURES_CONTEXT,
     _SNOW_ACTIVE_CONTEXT,
     _SNOW_PROFILE_ACTIVE_CONTEXT,
     _SOIL_OBSERVED_CONTEXT,
@@ -56,6 +58,7 @@ from .type import (
     resolve_net_radiation_code,
     resolve_roughness_mom_code,
     resolve_rsl_code,
+    resolve_site_air_temperature_fields,
     resolve_snow_use_code,
     resolve_soil_moisture_code,
     resolve_stebbs_method_code,
@@ -94,7 +97,6 @@ from .read_when import (
     SPARTACUS_NET_RADIATION,
     STEBBS_ENABLED,
     STORAGE_HEAT,
-    always,
     emissions_family,
     f32,
     gt,
@@ -3160,7 +3162,7 @@ class ArchetypeProperties(DataModelBase):
 
 
 def _stebbs_or_implicit_ehc_read_when() -> dict:
-    """Read condition shared by STEBBS and implicit EHC: either is on."""
+    """Read condition of the inputs STEBBS and implicit EHC share: either is on."""
     return read_when(
         is_in(STEBBS_ENABLED, True),
         [is_in(STORAGE_HEAT, "ehc"), not_in(EHC_SURFACE_COUPLING, "explicit")],
@@ -3174,8 +3176,8 @@ class StebbsProperties(DataModelBase):
     building materials properties, and thermal behaviour.
     """
 
-    # Read only when STEBBS is enabled, except the three air temperatures
-    # that EHC implicit coupling and DyOHM also use (they declare their own).
+    # Read only when STEBBS is enabled, except the initial indoor air
+    # temperature, which EHC implicit coupling also uses (it declares its own).
     model_config = ConfigDict(
         title="STEBBS",
         json_schema_extra={"read_when": read_when(is_in(STEBBS_ENABLED, True))},
@@ -3447,38 +3449,6 @@ class StebbsProperties(DataModelBase):
             "display_name": "Initial Indoor Temperature",
             "read_when": _stebbs_or_implicit_ehc_read_when(),
         },
-    )
-    temperature_air_annual_mean: Optional[FlexibleRefValue(float)] = Field(
-        default=10.0,
-        description="Annual mean air temperature [degC]",
-        json_schema_extra={
-            "unit": "degC",
-            "display_name": "Annual Mean Air Temperature",
-            # Read whenever the block is (STEBBS, implicit EHC or DyOHM).
-            "read_when": always(),
-        },
-    )
-    # Computed, not a user input: the deep soil boundary temperature is the
-    # annual mean air temperature (gh#1240 replaced the separate input). It is
-    # emitted so the Rust bridge, which reads it as the initial STEBBS deep
-    # soil state, need not fall back to the annual mean itself (gh#2001).
-    @computed_field(json_schema_extra={"unit": "degC", "internal_only": True})
-    @property
-    def deep_soil_temperature(self) -> Optional[float]:
-        """Return the annual mean as the initial deep soil temperature."""
-        annual = self.temperature_air_annual_mean
-        val = annual.value if isinstance(annual, RefValue) else annual
-        return float(val) if is_finite_real_number(val) else None
-
-    temperature_air_month_mean_diffmax: Optional[FlexibleRefValue(float)] = Field(
-        default=10.0,
-        description="Maximum difference in monthly outdoor air temperature [degC]",
-        json_schema_extra={
-            "unit": "degC",
-            "display_name": "Maximum difference in monthly outdoor air temperature",
-            "read_when": _stebbs_or_implicit_ehc_read_when(),
-        },
-        gt=0.0,
     )
     thickness_hot_water_tank_wall: Optional[FlexibleRefValue(float)] = Field(
         default=0.01,
@@ -3770,25 +3740,10 @@ class StebbsProperties(DataModelBase):
 
     @model_validator(mode="wrap")
     @classmethod
-    def _check_deep_soil_temperature(cls, data, handler):
-        """Enforce computed ``deep_soil_temperature`` and relax inactive STEBBS fields."""
+    def _relax_inactive_stebbs_fields(cls, data, handler):
+        """Relax the fields of a ``stebbs`` block that nothing reads."""
         if isinstance(data, StebbsProperties):
             return handler(data)
-        given = None
-        if isinstance(data, Mapping):
-            data = dict(data)
-            given = data.pop("deep_soil_temperature", None)
-            if isinstance(given, Mapping):
-                unknown = sorted(str(key) for key in set(given) - {"value", "ref"})
-                if unknown:
-                    raise ValueError(
-                        "stebbs.deep_soil_temperature: unknown key(s) "
-                        f"{', '.join(unknown)}; only 'value' and 'ref' are allowed"
-                    )
-                given = given.get("value")
-            elif isinstance(given, RefValue):
-                given = given.value
-
         stebbs_active = _STEBBS_ACTIVE_CONTEXT.get()
         if stebbs_active is False and isinstance(data, Mapping):
             renamed = dict(data)
@@ -3847,12 +3802,6 @@ class StebbsProperties(DataModelBase):
             result = handler(data)
             if stebbs_active is True:
                 result._sync_stebbs_validation_state(active=True)
-
-        if given is not None and given != result.deep_soil_temperature:
-            raise ValueError(
-                "deep_soil_temperature is not an input: it is set to "
-                "temperature_air_annual_mean"
-            )
         return result
 
     @model_validator(mode="after")
@@ -3912,10 +3861,7 @@ class StebbsProperties(DataModelBase):
         self, value: Any, handler: Any, info: SerializationInfo
     ) -> Any:
         field_name = info.field_name
-        if (
-            field_name in type(self)._STEBBS_NON_SCALAR_FIELDS
-            or field_name == "deep_soil_temperature"
-        ):
+        if field_name in type(self)._STEBBS_NON_SCALAR_FIELDS:
             return handler(value)
         if field_name in type(self)._STEBBS_LITERAL_FIELDS:
             return serialise_relaxed_ref_value(
@@ -3984,7 +3930,7 @@ class StebbsProperties(DataModelBase):
 
     def _to_df_state_cols(self, grid_id: int) -> dict:
         tenmin_profile_fields = {"profile_appliance", "profile_flow_hot_water"}
-        excluded_fields = tenmin_profile_fields | {"ref", "deep_soil_temperature"}
+        excluded_fields = tenmin_profile_fields | {"ref"}
 
         cols = {("gridiv", "0"): grid_id}
         for field_name in type(self).model_fields:
@@ -4023,7 +3969,7 @@ class StebbsProperties(DataModelBase):
         params: Dict[str, object] = {}
 
         for field_name, field_info in cls.model_fields.items():
-            if field_name in ("ref", "deep_soil_temperature"):
+            if field_name == "ref":
                 continue
 
             if field_name in tenmin_profile_fields:
@@ -4786,6 +4732,14 @@ def _rsl_may_run_read_when() -> dict:
     )
 
 
+# The site air temperatures left ``stebbs`` at 2026.6.dev32 (#2932); their
+# df_state columns keep the names they had there.
+_SITE_BRIDGE_COLUMNS: dict[str, str] = {
+    name: bridge_columns("StebbsProperties", version="2026.6.dev31")[name].lower()
+    for name in SITE_AIR_TEMPERATURE_FIELDS
+}
+
+
 class SiteProperties(DataModelBase):
     """Physical and geographical characteristics of the simulation site.
 
@@ -4905,14 +4859,9 @@ class SiteProperties(DataModelBase):
     stebbs: StebbsProperties = Field(
         default_factory=StebbsProperties,
         description="Parameters for the STEBBS building energy model",
-        # STEBBS on, or any storage heat method that reads shared STEBBS
-        # temperatures (every method except ordinary OHM 1 and dyohm_building 8).
-        json_schema_extra={
-            "read_when": read_when(
-                is_in(STEBBS_ENABLED, True),
-                not_in(STORAGE_HEAT, "ohm", "dyohm_building"),
-            )
-        },
+        # STEBBS on, or implicit EHC, which reads the initial indoor air
+        # temperature from the block.
+        json_schema_extra={"read_when": _stebbs_or_implicit_ehc_read_when()},
     )
     building_archetype: ArchetypeProperties = Field(
         default_factory=ArchetypeProperties,
@@ -4977,6 +4926,31 @@ class SiteProperties(DataModelBase):
         },
     )
 
+    temperature_air_annual_mean: Optional[FlexibleRefValue(float)] = Field(
+        default=10.0,
+        description="Annual mean air temperature [degC]",
+        json_schema_extra={
+            "unit": "degC",
+            "display_name": "Annual Mean Air Temperature",
+            # STEBBS, or any storage heat method that reads it as the deep
+            # soil temperature (all but ohm and dyohm_building).
+            "read_when": read_when(
+                is_in(STEBBS_ENABLED, True),
+                not_in(STORAGE_HEAT, "ohm", "dyohm_building"),
+            ),
+        },
+    )
+    temperature_air_month_mean_diffmax: Optional[FlexibleRefValue(float)] = Field(
+        default=10.0,
+        description="Maximum difference in monthly outdoor air temperature [degC]",
+        json_schema_extra={
+            "unit": "degC",
+            "display_name": "Maximum difference in monthly outdoor air temperature",
+            "read_when": _stebbs_or_implicit_ehc_read_when(),
+        },
+        gt=0.0,
+    )
+
     lambda_c: FlexibleRefValue(float) = Field(
         default=0,
         description="External building surface area to plan area ratio",
@@ -4999,6 +4973,9 @@ class SiteProperties(DataModelBase):
     _vertical_layers_validation_active: bool = PrivateAttr(default=True)
     _roughness_in_validation_active: bool = PrivateAttr(default=True)
     _lambda_c_validation_active: bool = PrivateAttr(default=True)
+    _air_temperatures_read: frozenset[str] = PrivateAttr(
+        default=frozenset(SITE_AIR_TEMPERATURE_FIELDS)
+    )
     _rsl_method_code: int | None = PrivateAttr(default=None)
     _site_context_managed: bool = PrivateAttr(default=False)
     _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
@@ -5010,6 +4987,7 @@ class SiteProperties(DataModelBase):
         "pipecapacity",
         "runofftowater",
         "h_std",
+        *SITE_AIR_TEMPERATURE_FIELDS,
     )
     _GATED_SITE_INT_SCALARS: ClassVar[tuple[str, ...]] = ("n_buildings",)
 
@@ -5088,6 +5066,16 @@ class SiteProperties(DataModelBase):
             return is_lambda_c_active(resolve_storage_heat_code(physics))
         return bool(getattr(self, "_lambda_c_validation_active", True))
 
+    def _is_air_temperature_active(self, field_name: str) -> bool:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+            return field_name in resolve_site_air_temperature_fields(physics)
+        return field_name in getattr(
+            self, "_air_temperatures_read", SITE_AIR_TEMPERATURE_FIELDS
+        )
+
     def _is_pipe_capacity_active(self) -> bool:
         if not getattr(self, "_site_context_managed", False):
             return True
@@ -5121,7 +5109,26 @@ class SiteProperties(DataModelBase):
             return self._is_runoff_to_water_active()
         if field_name in ("n_buildings", "h_std"):
             return self._is_rsl_may_run_active()
+        if field_name in SITE_AIR_TEMPERATURE_FIELDS:
+            return self._is_air_temperature_active(field_name)
         return True
+
+    @classmethod
+    def _normalise_inactive_site_scalar(
+        cls, field_name: str, value: Any
+    ) -> tuple[bool, Any]:
+        """Normalise a scheme-gated site scalar that nothing reads.
+
+        The air temperatures keep the placeholder strings they could hold in
+        an unread ``stebbs`` block (#2932).
+        """
+        if field_name in cls._GATED_SITE_INT_SCALARS:
+            return normalise_inactive_int_value(value, allow_null=True)
+        if field_name in SITE_AIR_TEMPERATURE_FIELDS:
+            return normalise_inactive_stebbs_scalar(value)
+        return normalise_inactive_float_value(
+            value, allow_null=True, allow_non_finite=False
+        )
 
     def _make_site_scalar_guard(self, field_name: str) -> _SchemeActiveGuard:
         parent_ref = getattr(self, "_parent_config_ref", None)
@@ -5134,6 +5141,7 @@ class SiteProperties(DataModelBase):
             "runofftowater": "runoff_to_water",
             "n_buildings": "rsl_may_run",
             "h_std": "rsl_may_run",
+            **{name: name for name in SITE_AIR_TEMPERATURE_FIELDS},
         }
         return _SchemeActiveGuard(
             scheme_map[field_name],
@@ -5152,6 +5160,7 @@ class SiteProperties(DataModelBase):
         vertical_layers_active: bool | None = None,
         roughness_in_active: bool | None = None,
         lambda_c_active: bool | None = None,
+        air_temperatures_read: frozenset[str] | None = None,
         rsl_method_code: int | None = None,
         config: Any | None = None,
     ) -> None:
@@ -5176,6 +5185,8 @@ class SiteProperties(DataModelBase):
             )
         if lambda_c_active is not None:
             object.__setattr__(self, "_lambda_c_validation_active", lambda_c_active)
+        if air_temperatures_read is not None:
+            object.__setattr__(self, "_air_temperatures_read", air_temperatures_read)
         if rsl_method_code is not None:
             object.__setattr__(self, "_rsl_method_code", rsl_method_code)
         for field_name in (
@@ -5205,6 +5216,7 @@ class SiteProperties(DataModelBase):
         vl_active = _VERTICAL_LAYERS_ACTIVE_CONTEXT.get()
         roughness_in_active = _ROUGHNESS_IN_ACTIVE_CONTEXT.get()
         lambda_c_active = _LAMBDA_C_ACTIVE_CONTEXT.get()
+        air_temperatures_read = _SITE_AIR_TEMPERATURES_CONTEXT.get()
         rsl_code = _RSL_METHOD_CONTEXT.get()
         in_config_ctx = any(
             v is not None
@@ -5216,6 +5228,7 @@ class SiteProperties(DataModelBase):
                 vl_active,
                 roughness_in_active,
                 lambda_c_active,
+                air_temperatures_read,
             )
         )
         if not isinstance(data, Mapping):
@@ -5230,6 +5243,7 @@ class SiteProperties(DataModelBase):
                     vertical_layers_active=vl_active,
                     roughness_in_active=roughness_in_active,
                     lambda_c_active=lambda_c_active,
+                    air_temperatures_read=air_temperatures_read,
                     rsl_method_code=rsl_code,
                 )
             return inst
@@ -5268,6 +5282,10 @@ class SiteProperties(DataModelBase):
             "runofftowater": runoff_on,
             "n_buildings": rsl_on,
             "h_std": rsl_on,
+            **{
+                name: air_temperatures_read is None or name in air_temperatures_read
+                for name in SITE_AIR_TEMPERATURE_FIELDS
+            },
         }
         stashed_scalars: dict[str, Any] = {}
         payload: dict[str, Any] = {}
@@ -5275,12 +5293,7 @@ class SiteProperties(DataModelBase):
             if key in null_blocks:
                 continue
             if key in scalar_active_map and not scalar_active_map[key]:
-                if key in cls._GATED_SITE_INT_SCALARS:
-                    ok, normalised = normalise_inactive_int_value(val, allow_null=True)
-                else:
-                    ok, normalised = normalise_inactive_float_value(
-                        val, allow_null=True, allow_non_finite=False
-                    )
+                ok, normalised = cls._normalise_inactive_site_scalar(key, val)
                 if ok:
                     stashed_scalars[key] = normalised
                     continue
@@ -5310,6 +5323,7 @@ class SiteProperties(DataModelBase):
                 vertical_layers_active=vl_active,
                 roughness_in_active=roughness_in_active,
                 lambda_c_active=lambda_c_active,
+                air_temperatures_read=air_temperatures_read,
                 rsl_method_code=rsl_code,
             )
         snow_inst = getattr(inst, "snow", None)
@@ -5345,6 +5359,12 @@ class SiteProperties(DataModelBase):
     )
     def _serialise_gated_site_float(self, value: Any, handler: Any) -> Any:
         return serialise_relaxed_ref_float(value, handler)
+
+    @field_serializer(*SITE_AIR_TEMPERATURE_FIELDS, mode="wrap")
+    def _serialise_site_air_temperature(
+        self, value: Any, handler: Any, info: SerializationInfo
+    ) -> Any:
+        return serialise_relaxed_ref_value(value, handler, info)
 
     @field_serializer("n_buildings", mode="wrap")
     def _serialise_gated_site_int(
@@ -5405,14 +5425,9 @@ class SiteProperties(DataModelBase):
             or name in type(self)._GATED_SITE_INT_SCALARS
         ):
             if not self._is_site_scalar_active(name):
-                if name in type(self)._GATED_SITE_INT_SCALARS:
-                    ok, normalised = normalise_inactive_int_value(
-                        value, allow_null=True
-                    )
-                else:
-                    ok, normalised = normalise_inactive_float_value(
-                        value, allow_null=True, allow_non_finite=False
-                    )
+                ok, normalised = type(self)._normalise_inactive_site_scalar(
+                    name, value
+                )
                 if ok:
                     if isinstance(normalised, RefValue):
                         normalised._bind_non_optional(
@@ -5616,11 +5631,11 @@ class SiteProperties(DataModelBase):
             if isinstance(val, DataModelBase):
                 val.validate_non_null_ref_values(field_path)
 
-    @field_validator("lambda_c", mode="before")
+    @field_validator("lambda_c", *SITE_AIR_TEMPERATURE_FIELDS, mode="before")
     @classmethod
-    def _reject_boolean_lambda_c(cls, value):
-        """Refuse a boolean, which Pydantic would coerce to a surface-area ratio."""
-        return reject_bool_input(value, "lambda_c")
+    def _reject_boolean_site_scalar(cls, value, info: ValidationInfo):
+        """Refuse a boolean, which Pydantic would coerce to a number."""
+        return reject_bool_input(value, info.field_name)
 
     @model_validator(mode="before")
     @classmethod
@@ -5669,12 +5684,13 @@ class SiteProperties(DataModelBase):
             "n_buildings",
             "h_std",
             "lambda_c",
+            *SITE_AIR_TEMPERATURE_FIELDS,
         ):
             field_val = getattr(self, var)
             val = field_val.value if isinstance(field_val, RefValue) else field_val
             if var == "timezone" and isinstance(val, TimezoneOffset):
                 val = val.value
-            items.append(((var, "0"), val))
+            items.append(((_SITE_BRIDGE_COLUMNS.get(var, var), "0"), val))
 
         if self.snow is not None:
             snow_obj = self.snow
@@ -5791,10 +5807,13 @@ class SiteProperties(DataModelBase):
                 _VERTICAL_LAYERS_ACTIVE_CONTEXT.get(),
                 _ROUGHNESS_IN_ACTIVE_CONTEXT.get(),
                 _LAMBDA_C_ACTIVE_CONTEXT.get(),
+                _SITE_AIR_TEMPERATURES_CONTEXT.get(),
             )
         )
         rsl_code_df = _RSL_METHOD_CONTEXT.get()
-        inactive_scalar_set: set[str] = set()
+        # An air temperature may be null in df_state whether or not it is read;
+        # the configuration refuses a null it does read.
+        inactive_scalar_set: set[str] = set(SITE_AIR_TEMPERATURE_FIELDS)
         if in_config_ctx:
             if _ROUGHNESS_IN_ACTIVE_CONTEXT.get() is False:
                 inactive_scalar_set.update(("z0m_in", "zdm_in"))
@@ -5823,10 +5842,12 @@ class SiteProperties(DataModelBase):
             "n_buildings",
             "h_std",
             "lambda_c",
+            *SITE_AIR_TEMPERATURE_FIELDS,
         ]:
             # Check if column exists in dataframe
-            if (var, "0") in df.columns:
-                raw_val = df.loc[grid_id, (var, "0")]
+            col = (_SITE_BRIDGE_COLUMNS.get(var, var), "0")
+            if col in df.columns:
+                raw_val = df.loc[grid_id, col]
                 if var in inactive_scalar_set and (raw_val is None or pd.isna(raw_val)):
                     params[var] = None
                 else:

@@ -714,7 +714,7 @@
         "sites[0].properties.stebbs.reduction_factor_shading",
         "sites[0].properties.stebbs.temperature_threshold_shading",
         "sites[0].properties.stebbs.radiation_threshold_shading",
-        "sites[0].properties.stebbs.temperature_air_annual_mean"
+        "sites[0].properties.temperature_air_annual_mean"
       ],
       "mutations": {
         "bare_null": "dropped",

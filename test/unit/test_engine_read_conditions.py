@@ -60,7 +60,8 @@ _FORBIDDEN_DEFS = frozenset({
     "_surface_thermal_layer_contract",
 })
 _FORBIDDEN_IMPORT_RE = re.compile(
-    r"^(?:is_.+_active(?:_for_.+)?|resolve_.+_code|resolve_stebbs_shared_temp_fields)$"
+    r"^(?:is_.+_active(?:_for_.+)?|resolve_.+_code|resolve_stebbs_shared_temp_fields"
+    r"|resolve_site_air_temperature_fields)$"
 )
 _FORBIDDEN_ATTR_RE = re.compile(
     r"^(?:_is_.+_active|_SCHEME_GATED_.+|_GATED_SITE_.+|_active_shared_temp_fields)$"

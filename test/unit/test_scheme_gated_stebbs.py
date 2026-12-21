@@ -364,7 +364,6 @@ def test_inactive_stebbs_legacy_and_omitted_enabled_forms(
                 internal_shading=3,
                 destination_waste_heat=-1,
                 volume_hot_water={"value": "TBD"},
-                temperature_air_annual_mean="TBD",
                 profile_appliance=None,
                 profile_flow_hot_water={"value": None},
             ),
@@ -527,18 +526,12 @@ def test_inactive_stebbs_preserves_explicit_null_blocks_across_yaml_roundtrip(
             ),
             r"thickness_wall",
         ),
-        (
-            lambda d: d["sites"][0]["properties"]["stebbs"].__setitem__(
-                "deep_soil_temperature", {"value": 99.0}
-            ),
-            r"deep_soil_temperature is not an input",
-        ),
     ],
 )
 def test_inactive_stebbs_still_rejects_master_nulls_nonfinite_and_structural_errors(
     sample_dict: dict, mutator, pattern: str
 ) -> None:
-    """Master-switch nulls, NaN/Inf, container shapes, and deep_soil_temperature mismatches always fail."""
+    """Master-switch nulls, NaN/Inf and container shapes always fail."""
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
     mutator(data)
@@ -826,15 +819,15 @@ def test_inactive_numeric_strings_preserve_numeric_values_before_and_after_activ
     """Quoted numeric strings remain numeric when inactive and in engine YAML after activation."""
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
-    data["sites"][0]["properties"]["stebbs"]["temperature_air_annual_mean"] = "12.5"
+    data["sites"][0]["properties"]["temperature_air_annual_mean"] = "12.5"
     data["sites"][0]["properties"]["stebbs"]["depth_ground"] = "4.5"
     data["sites"][0]["properties"]["stebbs"]["internal_shading"] = "1"
 
     cfg = SUEWSConfig.from_dict(data)
     stebbs = cfg.sites[0].properties.stebbs
-    assert stebbs.temperature_air_annual_mean == 12.5
-    assert isinstance(stebbs.temperature_air_annual_mean, float)
-    assert stebbs.deep_soil_temperature == 12.5
+    props = cfg.sites[0].properties
+    assert props.temperature_air_annual_mean == 12.5
+    assert isinstance(props.temperature_air_annual_mean, float)
     assert stebbs.depth_ground == 4.5
     assert isinstance(stebbs.depth_ground, float)
     assert stebbs.internal_shading == 1
@@ -844,7 +837,7 @@ def test_inactive_numeric_strings_preserve_numeric_values_before_and_after_activ
         config_to_engine_yaml(cfg, for_file_output=False)
     )
     assert (
-        engine_yaml_inactive["sites"][0]["properties"]["stebbs"][
+        engine_yaml_inactive["sites"][0]["properties"][
             "temperature_air_annual_mean"
         ]
         == 12.5
@@ -1055,20 +1048,27 @@ def test_to_yaml_preserves_ref_metadata_on_inactive_null_refvalues(
     [
         "temperature_air_annual_mean",
         "temperature_air_month_mean_diffmax",
-        "temperature_air_indoor_initial",
+        "stebbs.temperature_air_indoor_initial",
     ],
 )
 @pytest.mark.parametrize("bad_value", ["TBD", None])
 def test_ehc_implicit_and_dyohm_protect_shared_stebbs_temperatures_when_stebbs_off(
     sample_dict: dict, field_name: str, bad_value
 ) -> None:
-    """EHC implicit (5, coupling=1) and DyOHM (6) keep shared STEBBS temperatures strict."""
+    """EHC implicit (5, coupling=1) and DyOHM (6) keep the temperatures they read strict."""
+    in_stebbs = field_name.startswith("stebbs.")
+    field_name = field_name.removeprefix("stebbs.")
+
+    def _block(data: dict) -> dict:
+        props = data["sites"][0]["properties"]
+        return props["stebbs"] if in_stebbs else props
+
     # EHC implicit consumes all three boundary temperatures even with STEBBS off.
     data_ehc = copy.deepcopy(sample_dict)
     _disable_stebbs(data_ehc)
     data_ehc["model"]["physics"]["storage_heat"] = 5
     data_ehc["model"]["physics"]["ehc_surface_coupling"] = 1
-    data_ehc["sites"][0]["properties"]["stebbs"][field_name] = bad_value
+    _block(data_ehc)[field_name] = bad_value
     with pytest.raises((ValidationError, ValueError), match=field_name):
         SUEWSConfig.from_dict(data_ehc)
 
@@ -1092,20 +1092,21 @@ def test_ehc_implicit_and_dyohm_protect_shared_stebbs_temperatures_when_stebbs_o
     _disable_stebbs(data_ehc_exp)
     data_ehc_exp["model"]["physics"]["storage_heat"] = 5
     data_ehc_exp["model"]["physics"]["ehc_surface_coupling"] = 0
-    data_ehc_exp["sites"][0]["properties"]["stebbs"][field_name] = bad_value
+    _block(data_ehc_exp)[field_name] = bad_value
     if field_name == "temperature_air_annual_mean":
         with pytest.raises((ValidationError, ValueError), match=field_name):
             SUEWSConfig.from_dict(data_ehc_exp)
     else:
         cfg_exp = SUEWSConfig.from_dict(data_ehc_exp)
-        assert getattr(cfg_exp.sites[0].properties.stebbs, field_name) == bad_value
+        props = cfg_exp.sites[0].properties
+        assert getattr(props.stebbs if in_stebbs else props, field_name) == bad_value
 
     # DyOHM (6) consumes temperature_air_annual_mean even with STEBBS off.
     if field_name == "temperature_air_annual_mean":
         data_dyohm = copy.deepcopy(sample_dict)
         _disable_stebbs(data_dyohm)
         data_dyohm["model"]["physics"]["storage_heat"] = 6
-        data_dyohm["sites"][0]["properties"]["stebbs"][field_name] = bad_value
+        _block(data_dyohm)[field_name] = bad_value
         with pytest.raises((ValidationError, ValueError), match=field_name):
             SUEWSConfig.from_dict(data_dyohm)
 
@@ -1342,7 +1343,7 @@ def test_live_ehc_implicit_activation_enforces_shared_temperature_bounds(
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
     data["model"]["physics"]["storage_heat"] = 1
-    data["sites"][0]["properties"]["stebbs"][
+    data["sites"][0]["properties"][
         "temperature_air_month_mean_diffmax"
     ] = -999.0
 
@@ -1366,9 +1367,9 @@ def test_dyohm_building_method_8_allows_inactive_null_stebbs_and_annual_mean(
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
     data["model"]["physics"]["storage_heat"] = 8
-    data["sites"][0]["properties"]["stebbs"]["temperature_air_annual_mean"] = None
+    data["sites"][0]["properties"]["temperature_air_annual_mean"] = None
     cfg = SUEWSConfig.from_dict(data)
-    assert cfg.sites[0].properties.stebbs.temperature_air_annual_mean is None
+    assert cfg.sites[0].properties.temperature_air_annual_mean is None
     cfg.validate_for_engine()
 
     data_null_block = copy.deepcopy(sample_dict)
@@ -1476,22 +1477,22 @@ def test_live_numeric_string_mutation_coerced_on_ehc_and_dyohm_activation(
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
     data["model"]["physics"]["storage_heat"] = 1
-    data["sites"][0]["properties"]["stebbs"]["temperature_air_annual_mean"] = {
+    data["sites"][0]["properties"]["temperature_air_annual_mean"] = {
         "value": "TBD"
     }
 
     cfg = SUEWSConfig.from_dict(data)
-    cfg.sites[0].properties.stebbs.temperature_air_annual_mean.value = "12.5"
+    cfg.sites[0].properties.temperature_air_annual_mean.value = "12.5"
     cfg.model.physics.storage_heat = storage_heat
     cfg.model.physics.ehc_surface_coupling = ehc_coupling
 
     cfg.validate_for_engine()
-    assert cfg.sites[0].properties.stebbs.temperature_air_annual_mean.value == 12.5
+    assert cfg.sites[0].properties.temperature_air_annual_mean.value == 12.5
     assert isinstance(
-        cfg.sites[0].properties.stebbs.temperature_air_annual_mean.value, float
+        cfg.sites[0].properties.temperature_air_annual_mean.value, float
     )
     engine_doc = yaml.safe_load(config_to_engine_yaml(cfg, for_file_output=False))
-    emitted = engine_doc["sites"][0]["properties"]["stebbs"][
+    emitted = engine_doc["sites"][0]["properties"][
         "temperature_air_annual_mean"
     ]
     emitted_val = emitted["value"] if isinstance(emitted, dict) else emitted

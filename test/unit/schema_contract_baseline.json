@@ -35,7 +35,10 @@
       "reason": "STEBBS building-archetype parameter consumed only when STEBBS is enabled (capacitance-dependent outer-layer and heat-capacity-fraction fields only under capacitance 1 or 2, which gen_building alone reads). The active-STEBBS strict revalidation in SUEWSConfig rejects an explicit null where consumed, and null is accepted while STEBBS is off (gh#2363, gh#2309; witness: test_scheme_gated_stebbs.py and test_schema_contract_nullable_witnesses.py)."
     },
     "nullable_stebbs_props_gated": {
-      "reason": "StebbsProperties parameter consumed only when STEBBS is enabled, except temperature_air_indoor_initial and temperature_air_month_mean_diffmax (read by EHC implicit boundaries with STEBBS off) and temperature_air_annual_mean (read by EHC implicit boundaries and by suews_update_tsurf_dyohm under every storage-heat method except ordinary OHM 1 and dyohm_building 8). SUEWSConfig rejects an explicit null where consumed, and null is accepted otherwise (gh#2363, gh#2309; witness: test_scheme_gated_stebbs.py and test_schema_contract_nullable_witnesses.py)."
+      "reason": "StebbsProperties parameter consumed only when STEBBS is enabled, except temperature_air_indoor_initial (read by EHC implicit boundaries with STEBBS off). SUEWSConfig rejects an explicit null where consumed, and null is accepted otherwise (gh#2363, gh#2309; witness: test_scheme_gated_stebbs.py and test_schema_contract_nullable_witnesses.py)."
+    },
+    "nullable_site_air_temperature_gated": {
+      "reason": "Outdoor air-temperature climate of the site. temperature_air_annual_mean is read by STEBBS, EHC implicit boundaries and suews_update_tsurf_dyohm under every storage-heat method except ordinary OHM 1 and dyohm_building 8; temperature_air_month_mean_diffmax by STEBBS and EHC implicit boundaries. SUEWSConfig rejects an explicit null where consumed, and null is accepted otherwise (#2932; witness: test_scheme_gated_stebbs.py and test_schema_contract_nullable_witnesses.py)."
     },
     "nullable_unread_at_position": {
       "reason": "Field the kernel never reads at this position, so null is accepted under every scheme: snow ohm_threshold_* (the engine bridge's apply_snow_ohm_overrides never requires them; snow storage heat reads only the winter_wet coefficients), ohm_threshold_wet_dry on paved, buildings and water (OHM_coef_surface reads it only on soil-wetness surfaces), and the water surface's snowpack_limit (neither the snow scheme nor the bridge reads it) (gh#2309; witness: test_schema_contract_nullable_witnesses.py)."
@@ -228,6 +231,8 @@
       "PavedProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
       "PavedProperties.ohm_threshold_wet_dry": "nullable_unread_at_position",
       "PavedProperties.snowpack_limit": "nullable_snowpack_limit_gated",
+      "SiteProperties.temperature_air_annual_mean": "nullable_site_air_temperature_gated",
+      "SiteProperties.temperature_air_month_mean_diffmax": "nullable_site_air_temperature_gated",
       "SnowParams.ohm_threshold_summer_winter": "nullable_unread_at_position",
       "SnowParams.ohm_threshold_wet_dry": "nullable_unread_at_position",
       "StebbsPhysics.same_albedo_roof": "nullable_deprecated_stebbs_same_switches",
@@ -272,9 +277,7 @@
       "StebbsProperties.specific_heat_capacity_hot_water_vessel_wall": "nullable_stebbs_props_gated",
       "StebbsProperties.surface_area_hot_water": "nullable_stebbs_props_gated",
       "StebbsProperties.surface_area_hot_water_tank": "nullable_stebbs_props_gated",
-      "StebbsProperties.temperature_air_annual_mean": "nullable_stebbs_props_gated",
       "StebbsProperties.temperature_air_indoor_initial": "nullable_stebbs_props_gated",
-      "StebbsProperties.temperature_air_month_mean_diffmax": "nullable_stebbs_props_gated",
       "StebbsProperties.temperature_air_outdoor_initial": "nullable_stebbs_props_gated",
       "StebbsProperties.temperature_mains_water": "nullable_stebbs_props_gated",
       "StebbsProperties.thermal_conductivity_ground": "nullable_stebbs_props_gated",

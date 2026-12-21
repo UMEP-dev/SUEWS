@@ -334,6 +334,7 @@ def test_output_resample_conserves_accumulated_and_bounds_averaged(hours, data):
 
 TSTEP_IN_S = 3600
 TSTEP_MOD_S = 300
+RESAMPLE_RATIO = TSTEP_MOD_S / TSTEP_IN_S
 
 forcing_series = arrays(
     dtype=np.float64,
@@ -404,8 +405,8 @@ def test_sum_resampling_redistributes_without_creating_depth(values):
     """Spreading accumulated depth over finer steps neither creates nor loses it.
 
     Each hourly depth is spread evenly over its twelve five-minute steps, the
-    closing hour included, so every hour of the output must add up to the
-    depth it came from and no step may be negative.
+    closing hour included, so every step holds its own hour's share, none is
+    negative and the total equals the input total.
     """
     # ARRANGE
     df_in = _hourly_frame(values, name="rain")
@@ -417,5 +418,7 @@ def test_sum_resampling_redistributes_without_creating_depth(values):
     out = df_out.rain.to_numpy()
     assert np.isfinite(out).all()
     assert (out >= -1e-12).all()
-    hourly = out.reshape(values.size, -1).sum(axis=1)
-    np.testing.assert_allclose(hourly, values, rtol=1e-12, atol=1e-12)
+    assert out.max() <= values.max() * RESAMPLE_RATIO + 1e-9
+    steps = TSTEP_IN_S // TSTEP_MOD_S
+    np.testing.assert_allclose(out, np.repeat(values * RESAMPLE_RATIO, steps))
+    np.testing.assert_allclose(out.sum(), values.sum())

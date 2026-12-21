@@ -220,10 +220,12 @@ class TestForcingInterpolation:
         np.testing.assert_allclose(whole.to_numpy(), np.repeat(rain / 12, 12))
         pd.testing.assert_series_equal(split, whole, check_freq=False)
 
-    def test_rain_missing_at_the_end_is_not_carried_forward(self):
-        """Rain missing after the last valid record adds no depth (gh#3005)."""
+    def test_rain_missing_at_either_end_adds_no_depth(self):
+        """Rain missing before or after the valid records is zero (gh#3005)."""
         time_index = pd.date_range("2023-01-01 01:00:00", periods=4, freq="3600s")
-        df_rain = pd.DataFrame({"rain": [0.0, 1.2, np.nan, np.nan]}, index=time_index)
+        df_rain = pd.DataFrame(
+            {"rain": [np.nan, 1.2, np.nan, np.nan]}, index=time_index
+        )
 
         resampled = resample_sum(df_rain, 3600, 300)["rain"]
 

@@ -1505,8 +1505,8 @@ def assess_simulation_readiness(
 
     # Capture original provenance before applying runtime-derived run bounds
     # so omitted or explicit-null start_time/end_time are never misclassified
-    # as user-authored dates (gh#2930). Only pass this override for live models
-    # or proxies; raw mapping inputs rely on prepared document provenance.
+    # as user-authored dates (gh#2930). Only pass this override for live
+    # models; raw mapping inputs rely on prepared document provenance.
     from ..core.resolution import capture_provenance_from_model  # ruff: ignore[import-outside-top-level]
 
     orig_provenance = (

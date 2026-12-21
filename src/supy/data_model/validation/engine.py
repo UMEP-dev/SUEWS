@@ -809,8 +809,8 @@ def _capture_mapping(source):
 def _capture_leaf(value):
     """Copy one written value, refusing one that no rule could read safely.
 
-    A model becomes the mapping it stands for: rules read mappings, so a block
-    written as a model would look absent.
+    A model becomes the mapping it stands for, captured like any other: rules
+    read mappings, so a block written as a model would look absent.
     """
     name = type(value).__name__
     try:
@@ -824,7 +824,7 @@ def _capture_leaf(value):
         return captured
     try:
         _mark_nested_edits(captured)
-        return _dump_written(captured)
+        return _capture_mapping(_dump_written(captured))
     except (ValueError, TypeError, AttributeError) as exc:
         raise GraphError(f"Cannot read the {name} model in this mapping: {exc}") from exc
 

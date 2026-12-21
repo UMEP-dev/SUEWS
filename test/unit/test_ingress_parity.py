@@ -841,6 +841,36 @@ def test_uncopyable_live_model_is_reported():
     assert "Could not snapshot configuration safely" in issue.message
 
 
+@pytest.mark.parametrize("value", [pd.Timestamp("2012-01-01"), pd.Series([1.0]), object(), len])
+def test_unreadable_value_inside_a_model_block_is_reported(value):
+    """A model in a dict gets the same check as the dict around it."""
+    data = _sample()
+    control = SUEWSConfig.from_dict(_sample()).model.control
+    data["model"]["control"] = control.model_copy(update={"start_time": value})
+    (issue,) = validate_config(data).issues
+    assert issue.rule_id == "invalid_document"
+    assert f"type {type(value).__name__!r}" in issue.message
+
+
+def test_incomplete_model_block_is_reported():
+    """A model with a deleted field gives a finding, not a traceback."""
+    data = _sample()
+    control = SUEWSConfig.from_dict(_sample()).model.control
+    del control.tstep
+    data["model"]["control"] = control
+    (issue,) = validate_config(data).issues
+    assert issue.rule_id == "invalid_document"
+    assert "Cannot read the ModelControl model" in issue.message
+
+
+def test_uncopyable_value_is_refused_by_the_loader():
+    """The loader names a value that cannot be copied."""
+    data = _sample()
+    data["_metadata"] = {"lock": Lock()}
+    with pytest.raises(_yaml_io.GraphError, match="Cannot safely detach object of type 'lock'"):
+        SUEWSConfig.from_dict(data)
+
+
 def _check_shared_mapping(route):
     source = _ChangingMapping()
     data = {"a": source, "b": source}

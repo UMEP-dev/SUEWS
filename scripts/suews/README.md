@@ -395,7 +395,7 @@ when pytest exits `1`; a test that times out under the `signal` method counts
 as an ordinary failure), fold in any coverage data file written after
 pytest-cov's combine (the multiprocessing resource tracker writes an empty one
 when it exits after its worker), validate its combined `.coverage` SQLite
-database, rename it to a non-dot filename
+database, copy it under a non-dot filename
 (`coverage-shard-K.db`) so `actions/upload-artifact` includes it, and write a
 completion marker JSON (`shard-K-marker.json`). The downstream
 `python_coverage_combine` job calls `coverage_shards.py combine`, which fails

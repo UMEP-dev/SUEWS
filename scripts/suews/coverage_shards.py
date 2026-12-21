@@ -447,6 +447,32 @@ def _fragments_beside(source_db: Path) -> list[Path]:
     )
 
 
+_FOLD_PASSES = 3
+
+
+def _check_fragment(fragment: Path) -> None:
+    """Refuse a fragment that is a symlink or not an intact coverage database.
+
+    Run before ``coverage combine`` touches it: combine deletes what it
+    consumes, so a symlink would cost its target, and coverage's merge drops
+    rows with dangling references without a warning. An empty database is
+    allowed: the resource tracker's fragment has the full schema and no rows.
+    """
+    if fragment.is_symlink():
+        raise ValueError(f"{fragment.name} is a symlink")
+    uri = f"{fragment.absolute().as_uri()}?mode=ro"
+    try:
+        con = sqlite3.connect(uri, uri=True)
+    except sqlite3.Error as exc:
+        raise ValueError(f"{fragment.name} could not be opened: {exc}") from exc
+    try:
+        _query_coverage_db(con, fragment)
+    except sqlite3.Error as exc:
+        raise ValueError(f"{fragment.name} is not a coverage database: {exc}") from exc
+    finally:
+        con.close()
+
+
 def _fold_late_fragments(source_db: Path) -> list[str]:
     """Combine data files written after pytest-cov's combine into ``source_db``.
 
@@ -455,50 +481,72 @@ def _fold_late_fragments(source_db: Path) -> list[str]:
     resource tracker that every ``spawn`` start creates is one: it measures
     nothing, but with ``patch = ["subprocess"]`` it still leaves an empty data
     file. Such files are folded in with ``coverage combine --append`` rather
-    than refused, so that their data (if any) is kept. A fragment that cannot
-    be combined, or that combining leaves behind, still refuses the shard.
+    than refused, so that their data (if any) is kept. Each fragment is checked
+    first (`_check_fragment`); a fragment that fails that check, that combine
+    cannot use or warns about, or that combine leaves behind refuses the shard.
+    Fragments that appear while folding are folded in a further pass, up to
+    `_FOLD_PASSES` passes. A process still running once staging has finished
+    is outside what this can see.
     """
-    fragments = _fragments_beside(source_db)
-    if not fragments:
-        return []
-    names = [p.name for p in fragments]
+    folded: list[str] = []
     work_dir = source_db.parent.resolve()
-    proc = _run_coverage_cmd(
-        work_dir,
-        [
-            "combine",
-            "--append",
-            *_rcfile_args(work_dir),
-            *(str(p.resolve()) for p in fragments),
-        ],
-        coverage_file=source_db.resolve(),
-    )
-    output = "\n".join(
-        part.strip() for part in (proc.stdout, proc.stderr) if part and part.strip()
-    )
-    problem = None
-    if proc.returncode != 0:
-        problem = f"coverage combine failed (exit {proc.returncode})"
-    else:
-        problem = next(
-            (
-                f"coverage combine emitted warning ({marker_text})"
-                for marker_text in _COMBINE_WARNING_MARKERS
-                if marker_text in output
-            ),
-            None,
+    for _ in range(_FOLD_PASSES):
+        fragments = _fragments_beside(source_db)
+        if not fragments:
+            return folded
+        names = [p.name for p in fragments]
+        try:
+            for fragment in fragments:
+                _check_fragment(fragment)
+        except ValueError as exc:
+            raise ValueError(
+                f"uncombined coverage fragments remain beside {source_db} "
+                f"({', '.join(names[:10])}) and could not be folded in: {exc}"
+            ) from exc
+        proc = _run_coverage_cmd(
+            work_dir,
+            [
+                "combine",
+                "--append",
+                *_rcfile_args(work_dir),
+                *(str(p.absolute()) for p in fragments),
+            ],
+            coverage_file=source_db.absolute(),
         )
+        output = "\n".join(
+            part.strip() for part in (proc.stdout, proc.stderr) if part and part.strip()
+        )
+        problem = None
+        if proc.returncode != 0:
+            problem = f"coverage combine failed (exit {proc.returncode})"
+        else:
+            problem = next(
+                (
+                    f"coverage combine emitted warning ({marker_text})"
+                    for marker_text in _COMBINE_WARNING_MARKERS
+                    if marker_text in output
+                ),
+                None,
+            )
+        unconsumed = [p.name for p in fragments if p.exists() or p.is_symlink()]
+        if problem is None and unconsumed:
+            problem = f"combining left {', '.join(unconsumed[:10])}"
+        if problem is not None:
+            detail = f"; output: {output}" if output else ""
+            raise ValueError(
+                f"uncombined coverage fragments remain beside {source_db} "
+                f"({', '.join(names[:10])}) and could not be folded in: "
+                f"{problem}{detail}"
+            )
+        folded.extend(names)
     remaining = [p.name for p in _fragments_beside(source_db)]
-    if problem is None and remaining:
-        problem = f"combining left {', '.join(remaining[:10])}"
-    if problem is not None:
-        detail = f"; output: {output}" if output else ""
+    if remaining:
         raise ValueError(
-            f"uncombined coverage fragments remain beside {source_db} "
-            f"({', '.join(names[:10])}) and could not be folded in: "
-            f"{problem}{detail}"
+            f"uncombined coverage fragments remain beside {source_db}: "
+            f"{', '.join(remaining[:10])} kept appearing after "
+            f"{_FOLD_PASSES} folding passes"
         )
-    return names
+    return folded
 
 
 def stage_shard(
@@ -536,6 +584,9 @@ def stage_shard(
         shard_total=shard_total,
     )
 
+    # Check the session's own database first, so that a late fragment cannot
+    # stand in for a missing or empty one once folded in.
+    validate_coverage_db(source_db)
     folded = _fold_late_fragments(source_db)
     if folded:
         print(
@@ -552,6 +603,13 @@ def stage_shard(
     staged_marker = out_dir / marker_name
 
     shutil.copy2(source_db, staged_db)
+    late = [p.name for p in _fragments_beside(source_db)]
+    if late:
+        staged_db.unlink()
+        raise ValueError(
+            f"uncombined coverage fragments appeared beside {source_db} "
+            f"while staging: {', '.join(late[:10])}"
+        )
     digest = sha256_file(staged_db)
 
     marker: dict[str, Any] = {

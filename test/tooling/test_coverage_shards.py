@@ -22,6 +22,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+from typing import Any
 
 import pytest
 
@@ -312,51 +313,217 @@ def test_stage_folds_late_fragments_into_the_shard_database(tmp_path: Path) -> N
     assert {Path(f).name for f in staged.measured_files()} == {"_run.py", "_late.py"}
 
 
-@pytest.mark.parametrize(
-    ("kind", "reason"),
-    [
-        ("statement-data", r"coverage combine failed \(exit 1\)"),
-        ("symlink", "combining left"),
-        ("garbage-beside-good", r"emitted warning \(CoverageWarning\)"),
-    ],
-)
-def test_stage_refuses_a_late_fragment_it_cannot_fold(
-    tmp_path: Path, kind: str, reason: str
-) -> None:
-    """A fragment that coverage cannot combine, or leaves behind, refuses the shard."""
-    coverage = pytest.importorskip("coverage", reason=_COV_SKIP_REASON)
+def _session_db_with_late_fragment_dir(coverage, tmp_path: Path) -> Path:
+    """Write a valid branch-coverage session database and return its path."""
     source_db = tmp_path / ".coverage"
     session = coverage.CoverageData(str(source_db))
     session.add_arcs({"src/supy/_run.py": {(-1, 1), (1, 2)}})
     session.write()
+    return source_db
+
+
+def _stage_one(tmp_path: Path, source_db: Path) -> dict[str, Any]:
+    """Stage ``source_db`` as shard 1 of 4 with certified metrics and a clean guard."""
+    return shards.stage_shard(
+        shard_index=1,
+        shard_total=4,
+        pytest_exit_code=0,
+        metrics_json=_make_certified_metrics(
+            tmp_path / "metrics.json", node_id=_node_id_for_shard(1, 4), exit_code=0
+        ),
+        guard_json=_make_guard_json(tmp_path / "guard.json"),
+        source_db=source_db,
+        out_dir=tmp_path / "out",
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "reason"),
+    [
+        ("statement-data", "does not record branch coverage"),
+        ("garbage", "is not a coverage database"),
+        ("dangling-arc", "failed SQLite foreign_key_check"),
+        ("symlink", "is a symlink"),
+    ],
+)
+def test_stage_refuses_a_late_fragment_before_combining_it(
+    tmp_path: Path, kind: str, reason: str
+) -> None:
+    """A fragment that is not an intact branch database refuses the shard untouched.
+
+    The check runs before `coverage combine`, which deletes what it consumes
+    and drops rows with dangling references without a warning.
+    """
+    coverage = pytest.importorskip("coverage", reason=_COV_SKIP_REASON)
+    source_db = _session_db_with_late_fragment_dir(coverage, tmp_path)
+    fragment = tmp_path / ".coverage.runner.pid1.Xabcdefx"
     if kind == "statement-data":
         late = coverage.CoverageData(str(source_db), suffix=True)
         late.add_lines({"src/supy/_late.py": {1, 2}})
         late.write()
-    elif kind == "garbage-beside-good":
-        good = coverage.CoverageData(str(source_db), suffix=True)
-        good.add_arcs({"src/supy/_late.py": {(-1, 3)}})
-        good.write()
-        (tmp_path / ".coverage.runner.pid2.Xgarbagex").write_bytes(b"fragment")
+        (fragment,) = tmp_path.glob(".coverage.*")
+    elif kind == "garbage":
+        fragment.write_bytes(b"fragment")
+    elif kind == "dangling-arc":
+        late = coverage.CoverageData(str(fragment))
+        late.add_arcs({"src/supy/_late.py": {(-1, 3)}})
+        late.write()
+        con = sqlite3.connect(fragment)
+        con.execute("UPDATE arc SET file_id = 99")
+        con.commit()
+        con.close()
     else:
-        target = coverage.CoverageData(str(tmp_path / "elsewhere"))
-        target.add_arcs({"src/supy/_late.py": {(-1, 3)}})
-        target.write()
-        (tmp_path / ".coverage.runner.pid1.Xabcdefx").symlink_to(tmp_path / "elsewhere")
+        target = tmp_path / "elsewhere"
+        late = coverage.CoverageData(str(target))
+        late.add_arcs({"src/supy/_late.py": {(-1, 3)}})
+        late.write()
+        try:
+            fragment.symlink_to(target)
+        except OSError as exc:
+            pytest.skip(f"cannot create a symlink here: {exc}")
+    before = fragment.read_bytes()
 
     with pytest.raises(ValueError, match=f"uncombined coverage fragments.*{reason}"):
-        shards.stage_shard(
-            shard_index=1,
-            shard_total=4,
-            pytest_exit_code=0,
-            metrics_json=_make_certified_metrics(
-                tmp_path / "metrics.json", node_id=_node_id_for_shard(1, 4), exit_code=0
-            ),
-            guard_json=_make_guard_json(tmp_path / "guard.json"),
-            source_db=source_db,
-            out_dir=tmp_path / "out",
-        )
+        _stage_one(tmp_path, source_db)
+    assert fragment.read_bytes() == before
     assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize(
+    ("fault", "reason"),
+    [
+        ("exit", r"coverage combine failed \(exit 1\)"),
+        ("warning", r"emitted warning \(CoverageWarning\)"),
+        ("left", "combining left"),
+    ],
+)
+def test_stage_refuses_when_combine_misbehaves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str, reason: str
+) -> None:
+    """A failed, warning, or incomplete combine refuses the shard."""
+    coverage = pytest.importorskip("coverage", reason=_COV_SKIP_REASON)
+    source_db = _session_db_with_late_fragment_dir(coverage, tmp_path)
+    late = coverage.CoverageData(str(source_db), suffix=True)
+    late.add_arcs({"src/supy/_late.py": {(-1, 3)}})
+    late.write()
+
+    def fake_run(work_dir, args, *, coverage_file):
+        del work_dir, coverage_file
+        if fault == "exit":
+            return subprocess.CompletedProcess(args, 1, "", "No usable data files")
+        if fault == "warning":
+            return subprocess.CompletedProcess(args, 0, "", "CoverageWarning: odd")
+        return subprocess.CompletedProcess(args, 0, "Combined 1 file", "")
+
+    monkeypatch.setattr(shards, "_run_coverage_cmd", fake_run)
+    with pytest.raises(ValueError, match=f"uncombined coverage fragments.*{reason}"):
+        _stage_one(tmp_path, source_db)
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("base", ["missing", "empty"])
+def test_stage_checks_the_session_database_before_folding(
+    tmp_path: Path, base: str
+) -> None:
+    """A late fragment cannot stand in for a missing or empty session database."""
+    coverage = pytest.importorskip("coverage", reason=_COV_SKIP_REASON)
+    source_db = tmp_path / ".coverage"
+    if base == "empty":
+        empty = coverage.CoverageData(str(source_db))
+        empty.add_arcs({})
+        empty.write()
+    late = coverage.CoverageData(str(source_db), suffix=True)
+    late.add_arcs({"src/supy/_late.py": {(-1, 3), (3, -1)}})
+    late.write()
+
+    with pytest.raises(ValueError, match=r"does not exist|no measured files"):
+        _stage_one(tmp_path, source_db)
+    assert len(list(tmp_path.glob(".coverage.*"))) == 1
+    assert not (tmp_path / "out").exists()
+
+
+def test_stage_maps_installed_paths_in_late_fragments(tmp_path: Path) -> None:
+    """Folding uses the repository's `[tool.coverage.paths]`, as pytest-cov did."""
+    coverage = pytest.importorskip("coverage", reason=_COV_SKIP_REASON)
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.coverage.run]\nbranch = true\nparallel = true\n"
+        "[tool.coverage.paths]\n"
+        'supy = ["src/supy/", "*/site-packages/supy/"]\n',
+        encoding="utf-8",
+    )
+    # coverage.py remaps a path only to a file that exists.
+    (tmp_path / "src/supy").mkdir(parents=True)
+    (tmp_path / "src/supy/_late.py").write_text("x = 1\n", encoding="utf-8")
+    source_db = _session_db_with_late_fragment_dir(coverage, tmp_path)
+    late = coverage.CoverageData(str(source_db), suffix=True)
+    late.add_arcs({"/opt/py/lib/site-packages/supy/_late.py": {(-1, 3), (3, -1)}})
+    late.write()
+
+    marker = _stage_one(tmp_path, source_db)
+
+    staged = coverage.CoverageData(str(tmp_path / "out" / marker["db_filename"]))
+    staged.read()
+    late_paths = [f for f in staged.measured_files() if f.endswith("_late.py")]
+    assert len(late_paths) == 1
+    assert "site-packages" not in late_paths[0]
+    assert Path(late_paths[0]).as_posix().endswith("src/supy/_late.py")
+
+
+def test_stage_folds_fragments_that_appear_while_folding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fragment written during a fold is folded in a further pass; an endless stream refuses."""
+    coverage = pytest.importorskip("coverage", reason=_COV_SKIP_REASON)
+    source_db = _session_db_with_late_fragment_dir(coverage, tmp_path)
+    late = coverage.CoverageData(str(source_db), suffix=True)
+    late.add_arcs({"src/supy/_late.py": {(-1, 3)}})
+    late.write()
+    real_run = shards._run_coverage_cmd
+    calls = {"n": 0, "limit": 1}
+
+    def run_and_spawn(work_dir, args, *, coverage_file):
+        result = real_run(work_dir, args, coverage_file=coverage_file)
+        calls["n"] += 1
+        if calls["n"] <= calls["limit"]:
+            extra = coverage.CoverageData(str(source_db), suffix=True)
+            extra.add_arcs({f"src/supy/_extra{calls['n']}.py": {(-1, 4)}})
+            extra.write()
+        return result
+
+    monkeypatch.setattr(shards, "_run_coverage_cmd", run_and_spawn)
+    marker = _stage_one(tmp_path, source_db)
+    assert calls["n"] == 2
+    assert marker["measured_files"] == 3
+
+    (tmp_path / "again").mkdir()
+    source_db = _session_db_with_late_fragment_dir(coverage, tmp_path / "again")
+    late = coverage.CoverageData(str(source_db), suffix=True)
+    late.add_arcs({"src/supy/_late.py": {(-1, 3)}})
+    late.write()
+    calls.update(n=0, limit=99)
+    with pytest.raises(ValueError, match="kept appearing"):
+        _stage_one(tmp_path / "again", source_db)
+
+
+def test_stage_refuses_a_fragment_that_appears_while_copying(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fragment written after folding but before the marker refuses the shard."""
+    coverage = pytest.importorskip("coverage", reason=_COV_SKIP_REASON)
+    source_db = _session_db_with_late_fragment_dir(coverage, tmp_path)
+    real_copy = shutil.copy2
+
+    def copy_then_spawn(src, dst, *args, **kwargs):
+        result = real_copy(src, dst, *args, **kwargs)
+        extra = coverage.CoverageData(str(source_db), suffix=True)
+        extra.add_arcs({"src/supy/_extra.py": {(-1, 4)}})
+        extra.write()
+        return result
+
+    monkeypatch.setattr(shards.shutil, "copy2", copy_then_spawn)
+    with pytest.raises(ValueError, match=r"appeared beside .* while staging"):
+        _stage_one(tmp_path, source_db)
+    assert not list((tmp_path / "out").glob("*"))
 
 
 def test_stage_rejects_bad_exit_codes_membership_leftovers_and_db_corruption(
@@ -767,7 +934,12 @@ def test_combine_rejects_unconsumed_shard_file_left_by_coverage_combine(
 
 
 def _run_xdist_guard_case(
-    tmp_path: Path, case_name: str, test_source: str, *, refusal: str | None = None
+    tmp_path: Path,
+    case_name: str,
+    test_source: str,
+    *,
+    refusal: str | None = None,
+    extra_modules: dict[str, str] | None = None,
 ) -> tuple[int, int]:
     """Run one xdist + pytest-cov + guard case and return ``(pytest_rc, stage_rc)``.
 
@@ -789,6 +961,8 @@ def _run_xdist_guard_case(
         "def f(x: int) -> int:\n    return x + 1 if x > 0 else -x\n",
         encoding="utf-8",
     )
+    for name, source in (extra_modules or {}).items():
+        (case_dir / f"src/demo_pkg/{name}.py").write_text(source, encoding="utf-8")
     (case_dir / "tests/test_sample.py").write_text(test_source, encoding="utf-8")
 
     metrics_path = case_dir / "metrics.json"
@@ -988,16 +1162,24 @@ def test_signal_timeout_counts_as_an_ordinary_failure(tmp_path: Path) -> None:
         "from demo_pkg.mod import f\n"
         "def test_ok():\n    assert f(1) == 2\n"
         "@pytest.mark.timeout(1, method='signal')\n"
-        "def test_sig_timeout():\n    f(-1)\n    time.sleep(5)\n",
+        "def test_sig_timeout():\n"
+        "    from demo_pkg.slow import reached_before_timeout\n"
+        "    reached_before_timeout()\n"
+        "    time.sleep(5)\n",
+        extra_modules={"slow": "def reached_before_timeout():\n    return 7\n"},
     )
     assert pytest_rc == 1
     assert stage_rc == 0
-    staged = json.loads(
-        (tmp_path / "call_signal_timeout/staged/shard-1-marker.json").read_text(
-            encoding="utf-8"
-        )
-    )
-    assert staged["node_count"] == 2
+    staged_dir = tmp_path / "call_signal_timeout/staged"
+    marker = json.loads((staged_dir / "shard-1-marker.json").read_text(encoding="utf-8"))
+    assert marker["node_count"] == 2
+    # What the timed-out test ran before the timeout is in the staged data.
+    con = sqlite3.connect(staged_dir / marker["db_filename"])
+    try:
+        paths = [row[0] for row in con.execute("SELECT path FROM file")]
+    finally:
+        con.close()
+    assert any(Path(path).name == "slow.py" for path in paths), paths
 
     pytest_rc, stage_rc = _run_xdist_guard_case(
         tmp_path,

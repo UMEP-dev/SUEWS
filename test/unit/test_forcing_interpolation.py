@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
-from supy._load import resample_forcing_met
+from supy._load import resample_forcing_met, resample_sum
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-FORCING")]
 
@@ -197,6 +197,42 @@ class TestForcingInterpolation:
         ])
         np.testing.assert_array_equal(resampled["Wuh"].to_numpy(), expected)
         np.testing.assert_array_equal(resampled["wuh_paved"].to_numpy(), expected)
+
+    @pytest.mark.parametrize("start", ["2023-01-01 01:00", "2023-01-01 01:02"])
+    def test_rain_total_fills_the_closing_interval(self, start):
+        """The last interval's rain is spread over the whole interval (gh#3005).
+
+        Loading consecutive files separately must give the same rain as loading
+        one file, so a wet record that closes a file cannot lose any depth. The
+        split follows the record's own timestamps, on the timestep grid or off.
+        """
+        rain = np.array([0.6, 1.2, 2.4, 0.0, 0.0, 0.0])
+        time_index = pd.date_range(start, periods=6, freq="3600s")
+        df_forcing = pd.DataFrame(
+            {"Tair": 20.0, "RH": 70.0, "U": 5.0, "pres": 1013.0, "kdown": 0.0},
+            index=time_index,
+        ).assign(rain=rain)
+
+        whole = resample_forcing_met(df_forcing, 3600, 300)["rain"]
+        split = pd.concat([
+            resample_forcing_met(part, 3600, 300)["rain"]
+            for part in (df_forcing.iloc[:3], df_forcing.iloc[3:])
+        ])
+
+        np.testing.assert_allclose(whole.to_numpy(), np.repeat(rain / 12, 12))
+        pd.testing.assert_series_equal(split, whole, check_freq=False)
+
+    def test_rain_missing_at_either_end_adds_no_depth(self):
+        """Rain missing before or after the valid records is zero (gh#3005)."""
+        time_index = pd.date_range("2023-01-01 01:00:00", periods=4, freq="3600s")
+        df_rain = pd.DataFrame(
+            {"rain": [np.nan, 1.2, np.nan, np.nan]}, index=time_index
+        )
+
+        resampled = resample_sum(df_rain, 3600, 300)["rain"]
+
+        expected = np.repeat([0.0, 0.1, 0.0, 0.0], 12)
+        np.testing.assert_allclose(resampled.to_numpy(), expected)
 
     def test_average_variable_interpolation_shift(self):
         """Test that average variables are correctly shifted during interpolation.

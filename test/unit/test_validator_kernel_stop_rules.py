@@ -446,6 +446,28 @@ _LAYER_CASES = _params(
         },
         (_LAYERS.format("paved", "dz"),),
     ),
+    # Explicit coupling with SPARTACUS solves water apart, and never ends here.
+    Case(
+        "ehc-explicit-spartacus-water-without-heat-capacity",
+        {
+            **_storage("ehc"),
+            "model.physics.net_radiation": "ldown_ss_air",
+            "model.physics.ehc_surface_coupling": "explicit",
+            f"{_LAYERS.format('water', 'rho_cp')}.value": [0.0] * 5,
+        },
+        (_LAYERS.format("water", "rho_cp"),),
+        "dev",
+    ),
+    Case(
+        "ehc-explicit-spartacus-paved-without-heat-capacity",
+        {
+            **_storage("ehc"),
+            "model.physics.net_radiation": "ldown_ss_air",
+            "model.physics.ehc_surface_coupling": "explicit",
+            f"{_LAYERS.format('paved', 'rho_cp')}.value": [0.0] * 5,
+        },
+        mode="dev",
+    ),
     Case(
         "dyohm-column-of-placeholders",
         {

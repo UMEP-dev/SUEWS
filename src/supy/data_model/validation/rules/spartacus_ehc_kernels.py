@@ -987,12 +987,17 @@ def thermal_issues(
     return issues
 
 
-def _ehc_column_absent(site: LayerSite, layers: Block, *, explicit: bool) -> bool:
+def _ehc_column_absent(
+    site: LayerSite, layers: Block, *, explicit: bool, own_solver: bool
+) -> bool:
     """Whether EHC treats this column of thermal layers as not there.
 
     Mirrors ``column_absent`` in ``suews_phys_ehc.f95``: ``dz`` of -999 or
     ``rho_cp`` of 0 in every layer. Explicit coupling looks for -999 in the
-    first ``dz`` only.
+    first ``dz`` only, and skips a column without heat capacity later, inside
+    its solvers. ``own_solver`` marks the one that does not: water with
+    SPARTACUS goes to ``heatcond1d_CN``, whose time step is then zero, so the
+    run never ends.
     """
     dz, rho_cp = (
         [site.number(raw, material=True) for raw in _items(_value(layers.get(field)))]
@@ -1000,7 +1005,7 @@ def _ehc_column_absent(site: LayerSite, layers: Block, *, explicit: bool) -> boo
     )
     return (
         (bool(dz) and set(dz) == {-999.0})
-        or (bool(rho_cp) and set(rho_cp) == {0.0})
+        or (bool(rho_cp) and set(rho_cp) == {0.0} and not own_solver)
         or (explicit and dz[:1] == [-999.0])
     )
 
@@ -1024,9 +1029,11 @@ def layer_signs(
     ehc_on = sh_code == EHC_STORAGE_HEAT_METHOD
     findings = []
 
-    def check(owner: Any, label: str) -> None:
+    def check(owner: Any, label: str, *, own_solver: bool = False) -> None:
         layers = _block(owner)
-        if ehc_on and _ehc_column_absent(site, layers, explicit=explicit_coupling):
+        if ehc_on and _ehc_column_absent(
+            site, layers, explicit=explicit_coupling, own_solver=own_solver
+        ):
             return
         for field in THERMAL_LAYER_FIELDS:
             values = _items(_value(layers.get(field)))
@@ -1060,6 +1067,7 @@ def layer_signs(
         check(
             _block(site.cover.get(surface)).get("thermal_layers"),
             f"land_cover.{surface}",
+            own_solver=surface == "water" and spartacus_on and explicit_coupling,
         )
     if ehc_on and spartacus_on:
         for kind in FACETS:

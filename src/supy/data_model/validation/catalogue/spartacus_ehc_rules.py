@@ -282,10 +282,14 @@ def validate_thermal_layers_positive(context):
     - Under EHC, a column with ``dz`` of ``-999`` or ``rho_cp`` of 0 in every
       layer counts as absent: that surface or facet stores no heat, and the
       column is not judged. With explicit surface coupling, ``-999`` in the
-      first ``dz`` is enough.
+      first ``dz`` is enough. One exception: with explicit coupling and
+      SPARTACUS radiation, ``rho_cp`` of 0 in every layer of ``water`` is
+      refused, because the run would never end.
     - Anywhere else, ``-999`` is refused like any other non-positive value.
-    - Explicit EHC surface coupling does not stop on such a layer, but it still
-      reads it, so the layer is refused there too.
+    - With explicit EHC surface coupling the model gives no error for such a
+      layer, but it still reads it, so the layer is refused there too. With
+      SPARTACUS radiation, a bad layer in ``water`` can keep the run from ever
+      ending.
     """
     view = context.view
     code = view.physics.code("storage_heat", 1)

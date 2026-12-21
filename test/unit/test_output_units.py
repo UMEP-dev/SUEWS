@@ -252,6 +252,8 @@ def test_genuine_old_degree_day_data_remain_means_without_inferred_coverage():
     assert "interval" not in historical
     monthly = output.resample("ME").DailyState
     assert monthly[["HDD1_h", "HDD2_c"]].iloc[0].tolist() == [0.0, 4.0]
+    # Text files written from this table are often read by column position.
+    assert monthly.columns.tolist() == ["HDD1_h", "HDD2_c", "Tmean"]
     converted = output.to_units({"HDD1_h": "K"})
     pd.testing.assert_frame_equal(converted.get_variable("HDD1_h"), old_values)
     with pytest.raises(UnitError, match="dimension"):

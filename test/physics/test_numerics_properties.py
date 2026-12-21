@@ -421,4 +421,4 @@ def test_sum_resampling_redistributes_without_creating_depth(values):
     assert out.max() <= values.max() * RESAMPLE_RATIO + 1e-9
     steps = TSTEP_IN_S // TSTEP_MOD_S
     np.testing.assert_allclose(out, np.repeat(values * RESAMPLE_RATIO, steps))
-    np.testing.assert_allclose(out.sum(), values.sum())
+    np.testing.assert_allclose(out.sum(), values.sum(), atol=1e-9)

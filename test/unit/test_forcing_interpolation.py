@@ -198,14 +198,16 @@ class TestForcingInterpolation:
         np.testing.assert_array_equal(resampled["Wuh"].to_numpy(), expected)
         np.testing.assert_array_equal(resampled["wuh_paved"].to_numpy(), expected)
 
-    def test_rain_total_fills_the_closing_interval(self):
+    @pytest.mark.parametrize("start", ["2023-01-01 01:00", "2023-01-01 01:02"])
+    def test_rain_total_fills_the_closing_interval(self, start):
         """The last interval's rain is spread over the whole interval (gh#3005).
 
         Loading consecutive files separately must give the same rain as loading
-        one file, so a wet record that closes a file cannot lose any depth.
+        one file, so a wet record that closes a file cannot lose any depth. The
+        split follows the record's own timestamps, on the timestep grid or off.
         """
         rain = np.array([0.6, 1.2, 2.4, 0.0, 0.0, 0.0])
-        time_index = pd.date_range("2023-01-01 01:00:00", periods=6, freq="3600s")
+        time_index = pd.date_range(start, periods=6, freq="3600s")
         df_forcing = pd.DataFrame(
             {"Tair": 20.0, "RH": 70.0, "U": 5.0, "pres": 1013.0, "kdown": 0.0},
             index=time_index,

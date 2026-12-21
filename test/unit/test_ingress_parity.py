@@ -1303,7 +1303,7 @@ def release_matchers(request):
 
 
 @pytest.mark.usefixtures("release_matchers")
-@pytest.mark.parametrize("label", ["2026.5", CURRENT_SCHEMA_VERSION, None])
+@pytest.mark.parametrize("label", ["2026.5", pytest.param(CURRENT_SCHEMA_VERSION, id="current"), None])
 @pytest.mark.parametrize("output", [None, "x", [], {"dir": "new"}])
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("route", [
@@ -1793,7 +1793,7 @@ def test_r16_valid_tag(value, expected, tmp_path):
 
 @pytest.mark.parametrize("route", ["api", "cli"])
 @pytest.mark.parametrize("clash", [False, True])
-@pytest.mark.parametrize("label", ["2026.5", CURRENT_SCHEMA_VERSION, None])
+@pytest.mark.parametrize("label", ["2026.5", pytest.param(CURRENT_SCHEMA_VERSION, id="current"), None])
 def test_r16_rejected_comments(route, clash, label, tmp_path):
     path = tmp_path / "in.yml"
     text = "# Survey notes\n# Retain this heading\n\n"
@@ -1997,7 +1997,7 @@ def test_r19_object_array_children(route):
     assert first[0] == [1, 2] and first[0] is not array[0]
 
 
-@pytest.mark.parametrize("label", ["2026.6.5", "2026.6.dev24", CURRENT_SCHEMA_VERSION, None])
+@pytest.mark.parametrize("label", ["2026.6.5", "2026.6.dev24", pytest.param(CURRENT_SCHEMA_VERSION, id="current"), None])
 @pytest.mark.parametrize("route", ["mapping", "json"])
 @pytest.mark.parametrize("reverse", [False, True])
 def test_r19_output_competitor(route, label, reverse, tmp_path):
@@ -2042,7 +2042,7 @@ def _field_errors(errors, prefix):
     return [(i.code, i.yaml_path, i.message) for i in errors if (i.yaml_path or "").startswith(prefix)]
 
 
-@pytest.mark.parametrize("label", [None, CURRENT_SCHEMA_VERSION, "2026.6.5"])
+@pytest.mark.parametrize("label", [None, pytest.param(CURRENT_SCHEMA_VERSION, id="current"), "2026.6.5"])
 @pytest.mark.parametrize("survivor", [1, {"value": 1}, {"scheme": 1}, {"ohm": {}}])
 @pytest.mark.parametrize("key", ["include_qf", "ohm_inc_qf", "ohmincqf"])
 @pytest.mark.parametrize("value", ["bogus", {"value": True}, [1], 2, None, {1: 2}])

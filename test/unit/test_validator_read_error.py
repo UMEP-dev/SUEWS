@@ -78,6 +78,15 @@ def test_other_names_are_refused(tmp_path: Path, name: str, as_type: type) -> No
     _assert_name_refused(_findings(as_type(path)), Path(name).name)
 
 
+def test_a_trailing_slash_does_not_hide_the_name(tmp_path: Path) -> None:
+    """``config.txt/`` opens ``config.txt``, so its name is judged."""
+    _write(tmp_path / "config.txt")
+    _write(tmp_path / "config.yml")
+
+    _assert_name_refused(_findings(f"{tmp_path / 'config.txt'}/"), "config.txt")
+    assert _findings(f"{tmp_path / 'config.yml'}/") == []
+
+
 def test_other_names_are_refused_in_dev_mode(tmp_path: Path) -> None:
     path = _write(tmp_path / "config.json")
 
@@ -194,10 +203,15 @@ def test_command_json_holds_a_value_json_cannot(
     assert "<unserialisable bytes>" in result.stdout
 
 
-def test_a_very_long_numeric_site_key_is_reported(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "key",
+    ["1" * 5000, "-" + "1" * 5000, "+" + "1" * 5000, "1" * 5000 + ".5"],
+    ids=["digits", "minus", "plus", "decimal"],
+)
+def test_a_very_long_numeric_site_key_is_reported(tmp_path: Path, key: str) -> None:
     """``sites`` written as a mapping gives a finding however long its key."""
     data = safe_load_yaml(_SAMPLE.decode("utf-8"))
-    data["sites"] = {"1" * 5000: data["sites"][0]}
+    data["sites"] = {key: data["sites"][0]}
 
     report = supy.validate_config(data, forcing="off")
 

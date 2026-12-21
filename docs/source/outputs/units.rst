@@ -84,8 +84,9 @@ fluxes to rate units (``mm h-1``, ``mm d-1``, ``kg m-2 s-1``):
 They keep the model's raw sums, including a partial first day, and sum when
 resampled; a run ending part-way through a day writes no row for that day.
 Coverage is informational: ``daily_coverage_s`` in text sidecars and
-``supy_output_daily_coverage_s`` in Parquet attrs never divide the totals. Amount requests (``mm``, ``m``,
-``kg m-2``) are accepted; rate units are rejected.
+``supy_output_daily_coverage_s`` in Parquet attrs never divide the totals.
+Amount requests (``mm``, ``m``, ``kg m-2``) are accepted; rate units are
+rejected.
 
 **Calendar periods and partial intervals.** Output can be resampled to fixed
 or calendar frequencies (``"W"``, ``"MS"``, ``"ME"``, ``"YE"``) using the same
@@ -161,7 +162,8 @@ To read the sidecar of the text output saved at the top of this page:
    meta["columns"]["Rain"]["units"]          # "kg m-2 s-1"
    meta["columns"]["Rain"]["cell_methods"]   # "time: mean (interval: 1 hour)"
 
-To read the metadata of a Parquet file, open a single-file output or, for a
+Parquet output needs a run of its own, saved with ``format: parquet``: the text
+run above writes none. To read its metadata, open the single file or, for a
 streamed run (see :ref:`output_stream_chunk`), one of its parts. Data fields are
 named by output group and variable:
 

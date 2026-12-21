@@ -110,8 +110,9 @@ an error unless ``include_provisional: true`` is also set in the output block,
 in which case the save proceeds with a warning.
 
 In text output, a group whose rows hold no data at all over the saved period is
-not written: for example, ``snow`` with the snow module disabled, or ``ESTM``,
-writes no file even when it is listed in ``groups``.
+not written: for example, ``snow`` with the snow module disabled, or ``BL`` and
+``ESTM``, which the current version does not calculate, write no file even when
+listed in ``groups``.
 
 
 Group Details

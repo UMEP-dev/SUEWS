@@ -4,8 +4,9 @@ Run records
 ===========
 
 Alongside simulation output files, SUEWS can write two JSON records for
-continuation runs and provenance auditing (``suews run`` and :meth:`supy.SUEWSSimulation.save` write
-``provenance.json``; ``SUEWSOutput.save`` alone does not).
+continuation runs and provenance auditing (``suews run`` and
+:meth:`supy.SUEWSSimulation.save` write ``provenance.json``;
+``SUEWSOutput.save`` alone does not).
 
 Restart Checkpoint
 ------------------
@@ -16,7 +17,7 @@ Restart Checkpoint
 Object-oriented SUEWS runs save ``{site}_SUEWS_checkpoint.json`` as the
 preferred typed restart artefact for continuation runs via
 :meth:`~supy.SUEWSSimulation.from_checkpoint`. For the checkpoint structure,
-schema version compatibility (v5), continuity tolerance (``1e-12``), and legacy
+schema version compatibility, continuity tolerance (``1e-12``), and legacy
 ``df_state`` compatibility notes, see :ref:`suews_checkpoint` in
 :doc:`/api/io-data-structures`.
 
@@ -65,7 +66,7 @@ resource ``suews://runs/{run_id}/provenance`` returns its content. A
 top-level ``format_version`` (currently ``1``) identifies the layout.
 
 
-Output Contracts
+Output contracts
 ----------------
 
 For automated tooling, machine-readable output contract artefacts can be

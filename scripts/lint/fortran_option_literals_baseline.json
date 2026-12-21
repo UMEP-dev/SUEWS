@@ -3,13 +3,13 @@
   "totals": {
     "diagnose": 45,
     "kdownsplitmethod": 4,
-    "netradiationmethod": 24
+    "netradiationmethod": 23
   },
   "files": {
     "src/suews/src/suews_ctrl_driver.f95": {
       "diagnose": 45,
       "kdownsplitmethod": 4,
-      "netradiationmethod": 13
+      "netradiationmethod": 12
     },
     "src/suews/src/suews_ctrl_type.f95": {
       "netradiationmethod": 1

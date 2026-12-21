@@ -18,6 +18,9 @@ results/_*/
 # Model run scratch / SUEWS logs
 results/**/run/
 SuPy.log
+SuPy.log.*
+supy.log
+supy.log.*
 
 # Python cache
 __pycache__/

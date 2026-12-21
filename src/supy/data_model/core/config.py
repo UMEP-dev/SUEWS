@@ -3223,7 +3223,20 @@ class SUEWSConfig(DataModelBase):
                 # model_validator(mode='after') receives the fully-constructed
                 # object, so attribute assignment is safe here. This runs before
                 # validate_albedo_ranges (validators execute in definition order).
-                surface_state.alb_id = alb_calc
+                existing_alb = surface_state.alb_id
+                existing_ref = (
+                    existing_alb.ref if isinstance(existing_alb, RefValue) else None
+                )
+                was_set = "alb_id" in surface_state.__pydantic_fields_set__
+                surface_state.alb_id = (
+                    RefValue(value=alb_calc, ref=existing_ref)
+                    if existing_ref is not None
+                    else alb_calc
+                )
+                if not was_set:
+                    surface_state.__pydantic_fields_set__.discard("alb_id")
+                if hasattr(surface_state, "_derived_alb_id"):
+                    surface_state._derived_alb_id = (float(alb_calc), was_set)
 
         return self
 
@@ -5757,6 +5770,46 @@ class SUEWSConfig(DataModelBase):
         profiles.
         """
         self.validate_for_engine(require_land_cover=False, require_drainage=False)
+
+    def resolve_parameters(
+        self,
+        *,
+        provenance: Any = None,
+        relations: Any = None,
+        applied_fix_paths: frozenset[str] = frozenset(),
+    ) -> tuple["SUEWSConfig", Any]:
+        """Resolve duplicated parameters onto an independent copy of ``self``.
+
+        Leaves ``self`` and ``self.model_fields_set`` unchanged. Configurations
+        reconstructed via ``from_df_state`` are reported as already resolved;
+        unchecked configurations (``use_conditional_validation=False`` /
+        ``model_construct``) are reported as skipped.
+
+        Parameters
+        ----------
+        provenance : UserProvenance, optional
+            Pre-captured leaf-level authorship. Captured from ``self`` when
+            omitted.
+        relations : RelationRegistry or sequence of ParameterRelation, optional
+            Custom relation registry or sequence (used for isolated testing
+            without mutating global state). Defaults to the production
+            registry.
+        applied_fix_paths : frozenset of str, optional
+            Canonical paths written by Phase B applied scientific fixes.
+
+        Returns
+        -------
+        tuple of (SUEWSConfig, ResolutionReport)
+            Independent resolved copy and its structured resolution report.
+        """
+        from .resolution import resolve_config_parameters  # ruff: ignore[import-outside-top-level]
+
+        return resolve_config_parameters(
+            self,
+            provenance=provenance,
+            relations=relations,
+            applied_fix_paths=applied_fix_paths,
+        )
 
     def _validate_engine_contracts(
         self,
@@ -8743,10 +8796,12 @@ class SUEWSConfig(DataModelBase):
         Returns:
             pd.DataFrame: DataFrame containing SUEWS configuration state
         """
-        self.validate_for_serialisation()
+        from .resolution import resolve_for_export  # ruff: ignore[import-outside-top-level]
+
+        resolved, _ = resolve_for_export(self, contract="serialisation")
         if use_conditional_validation and _validation_available:
             # Pre-validate configuration before conversion
-            config_data = self.model_dump()
+            config_data = resolved.model_dump()
             try:
                 enhanced_to_df_state_validation(config_data, strict=strict)
             except ValueError:
@@ -8762,7 +8817,7 @@ class SUEWSConfig(DataModelBase):
             )
 
         # Proceed with DataFrame conversion under full scheme-activation context
-        phys = getattr(self.model, "physics", None)
+        phys = getattr(resolved.model, "physics", None)
         stebbs_code = resolve_stebbs_method_code(phys)
         stebbs_phys = getattr(phys, "stebbs", None) if phys is not None else None
         setpoint_raw = (
@@ -8776,22 +8831,23 @@ class SUEWSConfig(DataModelBase):
         try:
             with (
                 storage_heat_code_context(resolve_storage_heat_code(phys)),
-                type(self)._scheme_validation_context(
-                    **type(self)._resolve_scheme_context_kwargs(
-                        self, stebbs_setpoint_profile_active=setpoint_profile_active
+                type(resolved)._scheme_validation_context(
+                    **type(resolved)._resolve_scheme_context_kwargs(
+                        resolved,
+                        stebbs_setpoint_profile_active=setpoint_profile_active,
                     )
                 ),
             ):
                 grid_ids = []
                 site_col_dicts = []
-                for site in self.sites:
+                for site in resolved.sites:
                     grid_id = site.gridiv
                     grid_ids.append(grid_id)
                     site_cols = site._to_df_state_cols(grid_id)
-                    model_cols = self.model._to_df_state_cols(grid_id)
+                    model_cols = resolved.model._to_df_state_cols(grid_id)
                     merge_df_state_cols(site_cols, model_cols)
-                    site_cols[("config", "0")] = self.name
-                    site_cols[("description", "0")] = self.description
+                    site_cols[("config", "0")] = resolved.name
+                    site_cols[("description", "0")] = resolved.description
                     site_col_dicts.append(site_cols)
 
                 if not site_col_dicts:

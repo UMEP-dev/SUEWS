@@ -303,6 +303,9 @@ exclude_patterns = [
     "_build",
     "**.ipynb_checkpoints",
     "build",
+    # Sphinx-Gallery header input copied into auto_examples/index.rst during
+    # builder-inited (read directly from disk, unaffected by exclude_patterns).
+    "tutorials/README.rst",
 ]
 
 # tags.add('html')
@@ -466,6 +469,10 @@ elif docs_pdf_filename:
 stable_docs_url = (
     f"{docs_base_url}/stable/" if docs_base_url else "https://docs.suews.io/stable/"
 )
+docs_page_version = os.environ.get("SUEWS_DOCS_VERSION_MATCH", "").strip().strip(
+    "/"
+) or ("latest" if is_dev_version else "stable")
+docs_page_base_url = f"{docs_base_url or 'https://docs.suews.io'}/{docs_page_version}"
 
 # Add announcement banner for development versions only when PyData's native
 # multi-version warning banner is not active (avoids stacking two banners).
@@ -695,7 +702,7 @@ def source_read_handler(app, docname, source):
 
 ## Links
 [source doc](https://github.com/UMEP-dev/{str_repo}/blob/master/{str_base}/{docname}.rst)
-[RTD page](https://suews.readthedocs.org/en/latest/{docname}.html)
+[Docs page]({docs_page_base_url}/{docname}.html)
 """
     str_query_body = urllib.parse.urlencode({"body": str_body})
     str_url = f"https://github.com/UMEP-dev/SUEWS/issues/new?assignees=&labels=docs&template=docs-issue-report.md&{str_query_body}&title=[Docs]{docname}"

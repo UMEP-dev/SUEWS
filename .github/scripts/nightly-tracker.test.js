@@ -80,11 +80,64 @@ test('verdict: success is green; failed, cancelled and timed out are red', () =>
 test('recording jobs match by prefix, ignoring punctuation and case', () => {
   assert.ok(isRecordingJob('Cost-marker drift (Linux cp312 CPU seconds)'));
   assert.ok(isRecordingJob('python coverage · linux'));
+  assert.ok(isRecordingJob('Python coverage'));
+  assert.ok(isRecordingJob('RSS growth (Linux cp312)'));
+  assert.ok(isRecordingJob('Tolerance spread / cp312-macosx arm64'));
   assert.ok(!isRecordingJob('wheel · cp312 · manylinux x86_64'));
+});
+
+test('recording jobs match nested reusable-workflow and sharded names without false positives', () => {
+  for (const name of [
+    'Build and test (manylinux x86_64) / Python coverage (Linux cp312)',
+    'Build and test (manylinux x86_64) / Python coverage (Linux cp312, shard 1/2)',
+    'Build and test (manylinux x86_64) / Python coverage | cp312 | manylinux x86_64 shard 2',
+    'Build and test (manylinux x86_64) / Python coverage / shard 1',
+    'Nightly / Linux / Python coverage (shard 1/2)',
+    'Build and test (manylinux x86_64) / Python coverage summary',
+    'Build and test (manylinux x86_64) / RSS growth (Linux cp312)',
+    'Nightly / Cost-marker drift (Linux cp312 CPU seconds)',
+    'Nightly / Tolerance spread / cp312-manylinux x86_64',
+  ]) {
+    assert.ok(isRecordingJob(name), `expected recording job: ${name}`);
+  }
+
+  for (const name of [
+    'Build and test (manylinux x86_64) / wheel | cp312 | manylinux x86_64',
+    'Build and test (manylinux x86_64) / physics | cp312 | manylinux x86_64 shard 1',
+    'Build and test (manylinux x86_64) / Check python coverage config',
+    'Verify python coverage / Linux cp312',
+    'Build/Python coverage',
+    'Build /path/Python coverage',
+    'Build and test (manylinux x86_64) / Python coveragecheck',
+    'Cost markers of changed tests',
+    '',
+    null,
+    undefined,
+  ]) {
+    assert.ok(!isRecordingJob(name), `expected non-recording job: ${String(name)}`);
+  }
 });
 
 test('failedLeaves matches on conclusion and labels recording jobs', () => {
   assert.deepEqual(failedLeaves(JOBS).map(j => [j.url, j.recording]), [['u1', false], ['u2', false], ['u5', true]]);
+});
+
+test('failedLeaves and buildReport label nested reusable-workflow recording jobs', () => {
+  const nestedJobs = [
+    { name: 'Build and test (manylinux x86_64) / Python coverage (Linux cp312)', conclusion: 'timed_out', html_url: 'u-cov' },
+    { name: 'Build and test (manylinux x86_64) / Python coverage (Linux cp312, shard 2/2)', conclusion: 'cancelled', html_url: 'u-cov2' },
+    { name: 'Build and test (manylinux x86_64) / physics | cp312 | manylinux x86_64 shard 1', conclusion: 'failure', html_url: 'u-phys' },
+  ];
+  const leaves = failedLeaves(nestedJobs);
+  assert.deepEqual(leaves.map(j => [j.url, j.recording]), [['u-cov', true], ['u-cov2', true], ['u-phys', false]]);
+
+  const body = buildReport({
+    date: '2026-12-19', runId: 42, attempt: 1, runUrl: 'RUN', conclusion: 'failure', leaves,
+    cmp: { lastGreen: { url: 'GREEN' }, changes: [] },
+  });
+  assert.match(body, /\[Build and test \(manylinux x86_64\) \/ Python coverage \(Linux cp312\)\]\(u-cov\) \(timed_out, recording job\)/);
+  assert.match(body, /\[Build and test \(manylinux x86_64\) \/ Python coverage \(Linux cp312, shard 2\/2\)\]\(u-cov2\) \(cancelled, recording job\)/);
+  assert.match(body, /\[Build and test \(manylinux x86_64\) \/ physics \| cp312 \| manylinux x86_64 shard 1\]\(u-phys\) \(failure\)/);
 });
 
 test('changesFromCommits extracts PR numbers once and keeps unnumbered commits', () => {

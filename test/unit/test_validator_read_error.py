@@ -164,6 +164,7 @@ def test_only_utf8_text_is_accepted(tmp_path: Path) -> None:
     assert _findings(utf8) == []
     (finding,) = _findings(latin1)
     assert finding.severity == "ERROR"
+    assert "latin1.yml" in finding.message
     assert _envelope_code(finding)["code_name"] == "INVALID_YAML"
 
 

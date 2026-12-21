@@ -1035,7 +1035,10 @@ def _load_source_in_memory(
             )
         except UnicodeDecodeError as exc:
             return None, path, _unreadable_file(
-                first_phase, path, str(exc), "INVALID_YAML"
+                first_phase,
+                path,
+                f"File is not valid UTF-8 text: {path} ({exc})",
+                "INVALID_YAML",
             )
         except OSError as exc:
             return None, path, _unreadable_file(

@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+import os
 from pathlib import Path
 import types
 from typing import (
@@ -79,6 +80,7 @@ from .pipeline import (
 )
 from .pipeline.document import thaw_copy, unwrap_entry
 from .pipeline.orchestrator import (
+    input_name_error,
     publish_validation_outputs,
     render_yaml_with_standard_header,
     restamp_yaml_header,
@@ -843,6 +845,46 @@ def _capture_mapping(source):
     return detached_copy(source, limit=_ALIAS_EXPANSION_LIMIT, copy_leaf=thaw_copy)
 
 
+def _unreadable_file(
+    first_phase: str, path: Path, message: str, envelope_error: str
+) -> PhaseReport:
+    """Report that the file at *path* cannot be used as configuration text."""
+    return PhaseReport(
+        phase=first_phase,
+        issues=[
+            Issue(
+                phase=first_phase,
+                severity=SEVERITY_ERROR,
+                code="document.unreadable",
+                message=message,
+                category="PIPELINE",
+                rule_id="read_error",
+                _envelope_error=envelope_error,
+            )
+        ],
+        yaml_in=str(path),
+    )
+
+
+def _refused_file_name(source: Any, first_phase: str) -> PhaseReport | None:
+    """Refuse an existing file that is not named ``.yml`` or ``.yaml``.
+
+    The name is judged as given, so a ``config.yml`` link to a file with
+    another name is accepted. A file that does not exist is left for the
+    loader to report as not found.
+    """
+    if not isinstance(source, (str, Path)):
+        return None
+    message = input_name_error(source)
+    # ``os.path.exists`` is False, not an error, where the directory cannot be
+    # searched; reading the file then reports why.
+    if message is None or not os.path.exists(source):
+        return None
+    return _unreadable_file(
+        first_phase, Path(source).resolve(), message, "FILE_READ_ERROR"
+    )
+
+
 def _load_source_in_memory(
     source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
     *,
@@ -982,24 +1024,13 @@ def _load_source_in_memory(
                     yaml_in=str(path),
                 ),
             )
-        except (OSError, UnicodeDecodeError) as exc:
-            return (
-                None,
-                path,
-                PhaseReport(
-                    phase=first_phase,
-                    issues=[
-                        Issue(
-                            phase=first_phase,
-                            severity=SEVERITY_ERROR,
-                            code="document.unreadable",
-                            message=str(exc),
-                            category="PIPELINE",
-                            rule_id="read_error",
-                        )
-                    ],
-                    yaml_in=str(path),
-                ),
+        except UnicodeDecodeError as exc:
+            return None, path, _unreadable_file(
+                first_phase, path, str(exc), "INVALID_YAML"
+            )
+        except OSError as exc:
+            return None, path, _unreadable_file(
+                first_phase, path, str(exc), "FILE_READ_ERROR"
             )
         if text_out is not None:
             text_out.append(text)
@@ -2563,7 +2594,7 @@ class ValidationEngine:
         # validate once in memory, then publish outputs once (gh#2690).
         early_stop: list[bool] = []
         report, document = self._validate_in_memory(
-            path_str,
+            source,
             mode_norm=mode_norm,
             forcing_norm=forcing_norm,
             fixes_norm=fixes_norm,
@@ -2722,14 +2753,22 @@ class ValidationEngine:
             if source_text is not None:
                 entry_text.append(source_text)
         else:
-            captured, source_path, error = _load_source_in_memory(
-                source,
-                first_phase=first_phase,
-                preserve_resolved_defaults=preserve_resolved_defaults,
-                recover_live=continue_on_error,
-                text_out=entry_text,
-                source_text=source_text,
-                model_out=models,
+            # A caller that has read the file has already judged its name.
+            refused_name = (
+                _refused_file_name(source, first_phase) if source_text is None else None
+            )
+            captured, source_path, error = (
+                (None, Path(source).resolve(), refused_name)
+                if refused_name is not None
+                else _load_source_in_memory(
+                    source,
+                    first_phase=first_phase,
+                    preserve_resolved_defaults=preserve_resolved_defaults,
+                    recover_live=continue_on_error,
+                    text_out=entry_text,
+                    source_text=source_text,
+                    model_out=models,
+                )
             )
             entry = (
                 PreparedEntry(refusal=error)

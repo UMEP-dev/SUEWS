@@ -1,0 +1,205 @@
+"""The configuration must be a readable UTF-8 file named ``.yml`` or ``.yaml``.
+
+The cases are the examples of the ``read_error`` rule on gh#2874, and further
+ones written from that text alone by a reviewer who had not seen the code.
+Each looks only at this rule's own findings.
+"""
+
+from __future__ import annotations
+
+from importlib.resources import files
+import json
+import os
+from pathlib import Path
+
+from click.testing import CliRunner
+import pytest
+
+import supy
+from supy.cmd.validate_config import _envelope_code, cli
+from supy.data_model.core._yaml_io import safe_dump_yaml, safe_load_yaml
+from supy.data_model.core.config import SUEWSConfig
+
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.cfg,
+    pytest.mark.contract("C-VALID", "C-ERROR"),
+]
+
+_SAMPLE = (files("supy") / "sample_data" / "sample_config.yml").read_bytes()
+
+
+def _write(path: Path, content: bytes = _SAMPLE) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return path
+
+
+def _link(path: Path, target: Path) -> Path:
+    try:
+        path.symlink_to(target)
+    except OSError:
+        pytest.skip("this account cannot create symbolic links")
+    return path
+
+
+def _findings(source, rule_id: str = "read_error", **settings) -> list:
+    settings = {
+        "mode": "public",
+        "forcing": "off",
+        "science_fixes": "suggest",
+        **settings,
+    }
+    report = supy.validate_config(source, **settings)
+    return [issue for issue in report.issues if issue.rule_id == rule_id]
+
+
+def _assert_name_refused(findings: list, name: str) -> None:
+    (finding,) = findings
+    assert finding.severity == "ERROR"
+    assert finding.suggested_value is None
+    for fact in (name, ".yml", ".yaml"):
+        assert fact in finding.message
+    assert _envelope_code(finding)["code_name"] == "FILE_READ_ERROR"
+
+
+@pytest.mark.parametrize("name", ["config.yml", "config.YAML", "config.txt.yaml"])
+def test_yaml_names_are_accepted(tmp_path: Path, name: str) -> None:
+    assert _findings(_write(tmp_path / name)) == []
+
+
+@pytest.mark.parametrize(
+    "name", ["config.txt", "config", "config.yml.txt", "run.yml/config"]
+)
+@pytest.mark.parametrize("as_type", [str, Path])
+def test_other_names_are_refused(tmp_path: Path, name: str, as_type: type) -> None:
+    path = _write(tmp_path / name)
+
+    _assert_name_refused(_findings(as_type(path)), Path(name).name)
+
+
+def test_other_names_are_refused_in_dev_mode(tmp_path: Path) -> None:
+    path = _write(tmp_path / "config.json")
+
+    _assert_name_refused(_findings(path, mode="dev"), "config.json")
+
+
+@pytest.mark.parametrize("write_outputs", [False, True])
+def test_a_link_is_judged_by_the_name_given(
+    tmp_path: Path, write_outputs: bool
+) -> None:
+    """Writing the outputs resolves the link, but does not change the answer."""
+    accepted = _link(tmp_path / "config.yml", _write(tmp_path / "a" / "stored.txt"))
+    refused = _link(tmp_path / "config.txt", _write(tmp_path / "b" / "stored.yml"))
+
+    assert _findings(accepted, write_outputs=write_outputs) == []
+    _assert_name_refused(_findings(refused, write_outputs=write_outputs), "config.txt")
+
+
+@pytest.mark.parametrize("options", [[], ["--dry-run"]])
+def test_the_command_gives_the_same_answers(tmp_path: Path, options: list[str]) -> None:
+    """``suews validate`` refuses the same names, and accepts the same link."""
+
+    def rules(path: Path) -> list[str | None]:
+        result = CliRunner().invoke(cli, [*options, "--format", "json", str(path)])
+        return [error.get("rule_id") for error in json.loads(result.stdout)["errors"]]
+
+    stored = _write(tmp_path / "a" / "stored.txt")
+
+    assert "read_error" not in rules(_link(tmp_path / "config.yml", stored))
+    assert rules(stored) == ["read_error"]
+
+
+def test_a_refused_file_leaves_no_outputs(tmp_path: Path) -> None:
+    path = _write(tmp_path / "config.txt")
+
+    _assert_name_refused(_findings(path, write_outputs=True), "config.txt")
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("name", ["missing.yml", "missing.txt"])
+def test_a_missing_file_is_not_found_whatever_its_name(
+    tmp_path: Path, name: str
+) -> None:
+    path = tmp_path / name
+
+    assert _findings(path) == []
+    (finding,) = _findings(path, "file_not_found")
+    assert finding.severity == "ERROR"
+
+
+def test_rule_does_not_apply_without_a_path(tmp_path: Path) -> None:
+    """A configuration read from ``config.txt`` earlier is not a path."""
+    mapping = safe_load_yaml(
+        _write(tmp_path / "config.txt").read_text(encoding="utf-8")
+    )
+
+    assert _findings(mapping) == []
+    assert _findings(SUEWSConfig.from_dict(mapping)) == []
+
+
+def test_only_utf8_text_is_accepted(tmp_path: Path) -> None:
+    text = "# caf\u00e9 \u00b0 \u5317\u4eac\n"
+    utf8 = _write(tmp_path / "utf8.yml", text.encode("utf-8") + _SAMPLE)
+    latin1 = _write(tmp_path / "latin1.yml", b"# caf\xe9\n" + _SAMPLE)
+
+    assert _findings(utf8) == []
+    (finding,) = _findings(latin1)
+    assert finding.severity == "ERROR"
+    assert _envelope_code(finding)["code_name"] == "INVALID_YAML"
+
+
+def test_a_directory_is_not_a_readable_file(tmp_path: Path) -> None:
+    path = tmp_path / "config.yml"
+    path.mkdir()
+
+    (finding,) = _findings(path)
+    assert "config.yml" in finding.message
+    assert _envelope_code(finding)["code_name"] == "FILE_READ_ERROR"
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0,
+    reason="read permission cannot be removed for this account",
+)
+def test_a_file_without_read_permission_is_reported(tmp_path: Path) -> None:
+    path = _write(tmp_path / "config.yml")
+    path.chmod(0)
+
+    (finding,) = _findings(path)
+    assert "config.yml" in finding.message
+    assert _envelope_code(finding)["code_name"] == "FILE_READ_ERROR"
+
+
+def test_missing_settings_are_left_to_other_rules(tmp_path: Path) -> None:
+    assert _findings(_write(tmp_path / "config.yml", b"name: test\n")) == []
+
+
+@pytest.mark.parametrize("options", [[], ["--dry-run"]])
+def test_command_json_holds_a_value_json_cannot(
+    tmp_path: Path, options: list[str]
+) -> None:
+    """A binary ``gridiv`` is a finding, not a crash of the JSON output."""
+    data = safe_load_yaml(_SAMPLE.decode("utf-8"))
+    data["sites"][0]["gridiv"] = b"raw"
+    path = _write(
+        tmp_path / "config.yml", safe_dump_yaml(data, sort_keys=False).encode("utf-8")
+    )
+
+    result = CliRunner().invoke(cli, [*options, "--format", "json", str(path)])
+
+    payload = json.loads(result.stdout)
+    assert payload["status"] == "error"
+    assert "sites[0].gridiv" in result.stdout
+    assert "<unserialisable bytes>" in result.stdout
+
+
+def test_a_very_long_numeric_site_key_is_reported(tmp_path: Path) -> None:
+    """``sites`` written as a mapping gives a finding however long its key."""
+    data = safe_load_yaml(_SAMPLE.decode("utf-8"))
+    data["sites"] = {"1" * 5000: data["sites"][0]}
+
+    report = supy.validate_config(data, forcing="off")
+
+    assert report.has_errors
+    assert "incomplete" not in {issue.verdict for issue in report.issues}

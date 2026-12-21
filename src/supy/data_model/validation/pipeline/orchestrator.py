@@ -259,6 +259,13 @@ def detect_pydantic_defaults(
     return critical_nulls, normal_defaults
 
 
+def input_name_error(user_yaml_file: str | Path) -> str | None:
+    """Return why *user_yaml_file* is not named as a YAML file, or ``None``."""
+    if str(user_yaml_file).lower().endswith((".yml", ".yaml")):
+        return None
+    return f"Input file must be a YAML file (.yml or .yaml): {user_yaml_file}"
+
+
 def validate_input_file(user_yaml_file: str, text_out: list[str] | None = None) -> str:
     """Validate input YAML file exists and is readable.
 
@@ -272,10 +279,9 @@ def validate_input_file(user_yaml_file: str, text_out: list[str] | None = None) 
     if not yaml_path.exists():
         raise FileNotFoundError(f"Input file not found: {user_yaml_file}")
 
-    if not user_yaml_file.lower().endswith((".yml", ".yaml")):
-        raise ValueError(
-            f"Input file must be a YAML file (.yml or .yaml): {user_yaml_file}"
-        )
+    name_error = input_name_error(user_yaml_file)
+    if name_error is not None:
+        raise ValueError(name_error)
 
     try:
         with open(user_yaml_file, "r", encoding="utf-8") as f:

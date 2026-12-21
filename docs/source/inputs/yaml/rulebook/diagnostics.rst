@@ -615,7 +615,7 @@ Validator internals
      - What it reports
      - Level
    * - :ref:`Unexpected validator error <validation-rule-pipeline-exception>`
-     - Reports an unexpected internal exception raised inside a staged pipeline runner.
+     - When a check fails unexpectedly inside the validator, the report says validation could not finish and gives the error.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Updated configuration header missing <validation-rule-malformed-yaml-header>`
      - Reports when the updated YAML file produced by the staged structure runner is missing its expected header marker.
@@ -645,10 +645,10 @@ Unexpected validator error
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``pipeline_exception``
 
-*Applies when:* a staged pipeline runner raises an unhandled exception.
+*Applies when:* an exception that no check handles escapes a validation run.
 
-Reports an unexpected internal exception raised inside a staged pipeline
-runner.
+When a check fails unexpectedly inside the validator, the report says
+validation could not finish and gives the error.
 
 .. container:: rulebook-refs
 

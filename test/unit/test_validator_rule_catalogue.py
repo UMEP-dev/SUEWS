@@ -25,7 +25,6 @@ import io
 import json
 from pathlib import Path
 import pkgutil
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1917,14 +1916,23 @@ def _diag_validation_summary_clean(
 
 
 def _diag_cleanup_warning(with_warning: bool) -> DiagnosticRunner:
-    def _run(_tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
-        engine_mod = import_module("supy.data_model.validation.engine")
-        staged = SimpleNamespace(
-            phases=[],
-            cleanup_warning="could not remove temp dir" if with_warning else None,
-            evidence_dir=None,
+    def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        orch_mod = import_module("supy.data_model.validation.pipeline.orchestrator")
+        real_rmtree = orch_mod.shutil.rmtree
+
+        def rmtree(path, *args, **kwargs):
+            if with_warning and Path(path).name.startswith(".suews-validate-"):
+                raise OSError("could not remove temp dir")
+            return real_rmtree(path, *args, **kwargs)
+
+        monkeypatch.setattr(orch_mod.shutil, "rmtree", rmtree)
+        tmp_path.mkdir(parents=True, exist_ok=True)
+        cfg = tmp_path / "cfg.yml"
+        cfg.write_bytes(_sample_data_files()["sample_config.yml"])
+        report = supy.validate_config(
+            cfg, mode="dev", science_fixes="off", write_outputs=True
         )
-        report = engine_mod.ValidationEngine._staged_report(staged, "cfg.yml", "dev", "off")
+        assert (tmp_path / "report_cfg.txt").is_file()
         return _observe_report(report)
 
     return _run
@@ -2248,7 +2256,7 @@ DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
         clean=_diag_cleanup_warning(with_warning=False),
         severity="WARNING",
         code="validator.cleanup_warning",
-        verdict="partial",
+        verdict="config_runnable",
         allow_pathless=True,
     ),
     "temporary_cleanup_failed": DiagnosticCaseSpec(

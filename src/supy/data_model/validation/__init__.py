@@ -26,8 +26,10 @@ from .applicability import (
 # Public validation engine & report schema
 from .engine import (
     ValidationEngine,
+    ValidationOptions,
     build_experimental_feature_issues,
     check_public_mode_restrictions,
+    validate,
     validate_config,
 )
 
@@ -80,6 +82,7 @@ __all__ = [
     "RuleMetadata",
     "STATIC_RULE_CATALOGUE",
     "ValidationEngine",
+    "ValidationOptions",
     "ValidationProfile",
     "ValidationReport",
     "assess_simulation_readiness",
@@ -100,6 +103,7 @@ __all__ = [
     "logger_supy",
     "resolve_rule_execution_order",
     "summarise_readiness",
+    "validate",
     "validate_config",
     "validate_input_file",
     "validate_only_when_complete",

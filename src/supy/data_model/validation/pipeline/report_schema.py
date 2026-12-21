@@ -41,6 +41,7 @@ from ..problem_codes import (
 
 if TYPE_CHECKING:  # pragma: no cover - import only for annotations (cycle at runtime)
     from ...core.resolution import ResolutionReport
+    from ..engine import PublishedDocument
     from ..readiness import ReadinessSummary
 
 PathLike = Union[str, Path]
@@ -507,6 +508,18 @@ class ValidationReport:
     resolution_report: ResolutionReport | None = field(
         default=None, repr=False, compare=False
     )
+    #: What ``orchestrator.publish`` needs to write the outputs, set by
+    #: ``engine.validate``. None of it is serialised.
+    _source_path: Path | None = field(default=None, repr=False, compare=False)
+    _render_requested: bool = field(default=False, repr=False, compare=False)
+    _document: PublishedDocument | None = field(
+        default=None, repr=False, compare=False
+    )
+    #: The exception that stopped the updated YAML from being rendered.
+    _document_error: Exception | None = field(default=None, repr=False, compare=False)
+    #: Set when the run ended before its checks (a refused input, a policy
+    #: stop or an internal error).
+    _stopped_early: bool = field(default=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if (

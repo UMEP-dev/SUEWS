@@ -878,8 +878,9 @@ _RULE_TITLES: dict[str, str] = {
     "backend_readiness": "Simulation engine available",
     "critical_physics_nulls": "Physics options not left empty",
     "disabled_scheme_nullification": "Unused STEBBS and CO2 inputs",
-    # --- site.rst (22)
+    # --- site.rst (23)
     "anthropogenic_emission_inputs_present": "Anthropogenic emission inputs",
+    "traffic_rate_basis": "Traffic rate basis",
     "co2_parameters_present": "CO2 fuel factors",
     "geographic": "Site location",
     "snow_parameter_order": "Snow parameter limits",
@@ -901,16 +902,19 @@ _RULE_TITLES: dict[str, str] = {
     "initial_state_temperatures": "Initial temperatures from climate",
     "seasonal_lai_albedo": "Seasonal initial LAI and albedo",
     "soilstore_initialisation": "Initial soil water store",
-    # --- land-cover.rst (20)
+    # --- land-cover.rst (23)
     "rsl_building_frontal_area": "Building frontal area for RSL",
     "dyohm_storage_inputs": "DyOHM building inputs",
     "spartacus_inputs_present": "SPARTACUS inputs",
+    "spartacus_direct_albedo": "Direct-beam albedo multipliers",
     "ehc_facet_inputs_present": "EHC facet and layer inputs",
+    "thermal_layers_positive": "Positive thermal layer values",
     "land_cover": "Land cover fractions and parameters",
     "deciduous_porosity_range": "Deciduous tree porosity limits",
     "water_distribution_routing": "Water routing between surfaces",
     "soil_depth_capacity": "Non-zero soil depth",
     "vegetation_lai_max_positive": "Positive maximum LAI",
+    "vegetation_lai_min_positive": "Positive minimum LAI",
     "drainage_coefficients": "Drainage coefficients",
     "drainage_blocks_present": "Drainage settings present",
     "land_cover_parameters_present": "Consistent LAI parameters",

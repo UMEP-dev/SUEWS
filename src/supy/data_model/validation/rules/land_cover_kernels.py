@@ -110,6 +110,30 @@ def format_site_label(name: Any, gridiv: Any, site_index: int) -> str:
 # ---------------------------------------------------------------------------
 
 
+def initial_vegetation_albedo(
+    *,
+    surface: str,
+    lai_id: float,
+    lai_min: float,
+    lai_max: float,
+    alb_min: float,
+    alb_max: float,
+) -> float:
+    """Return the starting albedo the model derives from the initial LAI.
+
+    Tree albedo rises from ``alb_min`` to ``alb_max`` as LAI goes from
+    ``lai_min`` to ``lai_max``; grass albedo falls instead.
+    """
+    lai_range = lai_max - lai_min
+    ratio = 0.0
+    if lai_range > 0:
+        ratio = min(max((lai_id - lai_min) / lai_range, 0.0), 1.0)
+    alb_range = alb_max - alb_min
+    if surface == "grass":
+        return alb_max - alb_range * ratio
+    return alb_min + alb_range * ratio
+
+
 def check_vegetation_albedo_range(
     *,
     site_name: str,
@@ -490,6 +514,53 @@ def check_active_veg_lai_max(
             f"{surface}.sfr to 0 if this vegetation type is absent"
         ),
     }
+
+
+def check_veg_lai_exponents(
+    *,
+    site_label: str,
+    surface: str,
+    growth_lai: float | None,
+    senescence_lai: float | None,
+    lai_min: float | None,
+    lai_id: float | None,
+) -> list[tuple[str, str]]:
+    """Return ``(field, message)`` pairs where LAI can reach zero under a negative exponent.
+
+    ``calculate_lai`` raises the previous LAI to these exponents, which has no
+    finite value at zero. ``limit_lai`` keeps LAI at or above ``lai_min``, so a
+    positive ``lai_min`` also lifts an initial ``lai_id`` of zero, but not a
+    negative one, which the kernel refuses first. A None value is left to the
+    missing-parameter checks.
+    """
+    negative = [
+        f"{name}={value:g}"
+        for name, value in (
+            ("growth_lai", growth_lai),
+            ("senescence_lai", senescence_lai),
+        )
+        if value is not None and value < 0.0
+    ]
+    if not negative:
+        return []
+    reason = (
+        f"must be above zero when an LAI exponent of an active {surface} surface "
+        f"is negative ({', '.join(negative)})"
+    )
+    found = []
+    zero_lai_min = lai_min is not None and lai_min <= 0.0
+    if zero_lai_min:
+        found.append((
+            "lai_min",
+            f"{site_label}, properties.land_cover.{surface}.lai.lai_min "
+            f"({lai_min:g}) {reason}",
+        ))
+    if lai_id is not None and (lai_id < 0.0 or (lai_id == 0.0 and zero_lai_min)):
+        found.append((
+            "lai_id",
+            f"{site_label}, initial_states.{surface}.lai_id ({lai_id:g}) {reason}",
+        ))
+    return found
 
 
 def _drainage_issue(path: str, field: str, message: str, code: str) -> dict[str, str]:

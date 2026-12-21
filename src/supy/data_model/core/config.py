@@ -231,6 +231,7 @@ from ..validation.rules.land_cover_kernels import (
     check_soil_observation,
     check_vegetation_albedo_range,
     check_zero_soil_depth,
+    initial_vegetation_albedo,
 )
 from ..validation.rules.site_kernels import (
     CONDUCTANCE_CRITICAL_PARAMS,
@@ -3170,12 +3171,11 @@ class SUEWSConfig(DataModelBase):
             initial_states = site.initial_states
 
             vegetated_surfaces = [
-                (land_cover.evetr, initial_states.evetr, False),
-                (land_cover.dectr, initial_states.dectr, False),
-                (land_cover.grass, initial_states.grass, True),
+                (name, getattr(land_cover, name), getattr(initial_states, name))
+                for name in ("evetr", "dectr", "grass")
             ]
 
-            for surface_props, surface_state, is_grass in vegetated_surfaces:
+            for surface, surface_props, surface_state in vegetated_surfaces:
                 if surface_props is None or surface_state is None:
                     continue
 
@@ -3201,23 +3201,19 @@ class SUEWSConfig(DataModelBase):
                 if lai_min_val is None:
                     lai_min_val = LAIParams.model_fields["lai_min"].default
 
-                lai_range = lai_max_val - lai_min_val
-                if lai_range <= 0:
-                    lai_ratio = 0.0
-                else:
-                    lai_ratio = (lai_val - lai_min_val) / lai_range
-                    lai_ratio = min(max(lai_ratio, 0.0), 1.0)
-
                 alb_min_val = _unwrap_value(surface_props.alb_min)
                 alb_max_val = _unwrap_value(surface_props.alb_max)
                 if alb_min_val is None or alb_max_val is None:
                     continue
 
-                alb_range = alb_max_val - alb_min_val
-                if is_grass:
-                    alb_calc = alb_max_val - alb_range * lai_ratio
-                else:
-                    alb_calc = alb_min_val + alb_range * lai_ratio
+                alb_calc = initial_vegetation_albedo(
+                    surface=surface,
+                    lai_id=lai_val,
+                    lai_min=lai_min_val,
+                    lai_max=lai_max_val,
+                    alb_min=alb_min_val,
+                    alb_max=alb_max_val,
+                )
 
                 # Intentional in-place mutation of the Pydantic model instance.
                 # model_validator(mode='after') receives the fully-constructed

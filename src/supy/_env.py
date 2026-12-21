@@ -28,14 +28,14 @@ trv_supy_module = files("supy")
 FORMATTER = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 
 # default log file name; only written when file logging is opted into
-LOG_FILE = "SuPy.log"
+LOG_FILE = "supy.log"
 
 # Environment variables to opt in to file logging. By default supy logs only to
-# the console -- no SuPy.log is created -- unless one of these is set or
+# the console -- no supy.log is created -- unless one of these is set or
 # `enable_file_logging()` is called explicitly. This avoids dropping a stray
-# (often empty) SuPy.log into whatever directory a script happens to run from.
+# (often empty) supy.log into whatever directory a script happens to run from.
 ENV_LOGFILE = "SUPY_LOGFILE"  # explicit path to the log file
-ENV_LOG_DIR = "SUPY_LOG_DIR"  # directory; the file is <dir>/SuPy.log
+ENV_LOG_DIR = "SUPY_LOG_DIR"  # directory; the file is <dir>/supy.log
 
 # issue reporting URL
 ISSUES_URL = "https://github.com/UMEP-dev/SUEWS/issues/new"
@@ -56,14 +56,14 @@ def _coerce_logfile_path(path):
     """Resolve a user-supplied location to a concrete log-file path.
 
     A leading ``~`` is expanded to the user's home directory. The path is
-    treated as a directory (the default ``SuPy.log`` name is appended) only
+    treated as a directory (the default ``supy.log`` name is appended) only
     when it already exists as a directory or is written with a trailing
     separator; otherwise it is taken as the log-file path itself.
 
     Parameters
     ----------
     path : str or pathlib.Path
-        A log-file path, or a directory in which the default ``SuPy.log`` name
+        A log-file path, or a directory in which the default ``supy.log`` name
         is used.
 
     Returns
@@ -101,12 +101,12 @@ def get_file_handler(path=None):
 
     ``delay=True`` means the underlying file is opened only when the first
     record is emitted, so merely constructing the handler -- or importing
-    supy -- never leaves a stray empty ``SuPy.log`` behind.
+    supy -- never leaves a stray empty ``supy.log`` behind.
 
     Parameters
     ----------
     path : str or pathlib.Path, optional
-        Target log file or directory. Defaults to ``SuPy.log`` in the current
+        Target log file or directory. Defaults to ``supy.log`` in the current
         working directory.
 
     Returns
@@ -172,7 +172,7 @@ def enable_file_logging(path=None):
     path : str or pathlib.Path, optional
         Target log file (a leading ``~`` is expanded to the home directory),
         or an existing directory / a path with a trailing separator, in which
-        a ``SuPy.log`` file is written. Defaults to ``SuPy.log`` in the current
+        a ``supy.log`` file is written. Defaults to ``supy.log`` in the current
         working directory. For a directory that may not exist yet, prefer the
         ``SUPY_LOG_DIR`` environment variable.
 

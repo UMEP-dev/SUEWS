@@ -1,21 +1,17 @@
 {
   "schema_version": 1,
   "page": "docs/source/outputs/index.rst",
-  "commit": "d39e44089c2dbdc7bcac80e30a2ea4da268d1328",
-  "page_hash": "c6bc5be06ea8b83c625ba2304ef35a256701fb7ab57da9deabadf75ed384220d",
-  "cache_key": [
-    "c6bc5be06ea8b83c625ba2304ef35a256701fb7ab57da9deabadf75ed384220d",
-    "v14.0",
-    "antigravity"
-  ],
-  "status": "exercised",
-  "blocking_reason": null,
+  "commit": "0fe4c9e2fff064b53b4cbdf1faf4ebf5ebefa51b",
+  "page_hash": "fcfdcb193601af2ac844f3218cd296b5baae76f2d49e6d844b873cde00e9c4cd",
+  "cache_key": null,
+  "status": "blocked",
+  "blocking_reason": "Inline commands (suews contracts info output, suews contracts export output, make contracts-site) and the inline HTML fragment forwarder have not been executed in a standalone dual-blind exercise-docs run for this mechanical-extraction Draft PR; temporary Draft placeholder pending maintainer acceptance or full exercise-docs run.",
   "findings": [
     {
       "id": "published-contracts-url-404",
-      "summary": "Line 31 links https://suews.io/contracts/output/ which returns HTTP 404 Not Found.",
+      "summary": "Historically observed (currently untested): links https://suews.io/contracts/output/ which returned HTTP 404 Not Found at d39e44089c.",
       "evidence": [
-        "UMEP-dev/SUEWS#2188 Issue Artifact 7 ('Stage 2 Batch 3 Exercise Report 2026-12-03')",
+        "UMEP-dev/SUEWS#2188 Issue Artifact 7 ('Stage 2 Batch 3 Exercise Report 2026-12-03', commit d39e44089c2dbdc7bcac80e30a2ea4da268d1328; not re-tested in #2969).",
         "Compiler B J3 S3 urllib.request.urlopen('https://suews.io/contracts/output/') exited 1 with HTTPError: HTTP Error 404: Not Found."
       ],
       "disposition": {
@@ -24,18 +20,18 @@
     }
   ],
   "untested_scope": [
-    "make contracts-site packaged release build (line 32; Compiler B J4 blocked without repo build checkout).",
-    "Mid-year checkpoint continuation and legacy checkpoint schema v1-3 regeneration errors (lines 101-108, 180-199).",
-    "output.timestamp_reference: daylight with startdls/enddls boundaries (lines 316-319).",
-    "Ten-year eight-grid streaming memory/timing benchmarks (lines 207-216) and suews://runs/{run_id}/provenance MCP resource (line 264)."
+    "suews contracts info output and suews contracts export output inline CLI commands (not executed in #2969).",
+    "make contracts-site packaged release build (carried forward from d39e44089c2dbdc7bcac80e30a2ea4da268d1328; requires repo build checkout).",
+    "Re-checking published-contracts-url-404 (https://suews.io/contracts/output/, #2559) against current live hosting.",
+    "Client-side execution of the inline HTML fragment forwarder script in a live browser."
   ],
   "evidence": [
-    "UMEP-dev/SUEWS#2188 Issue Artifact 7 ('Stage 2 Batch 3 Exercise Report 2026-12-03')",
-    "Dual blind compiles: antigravity (2/2 steps passed, 2/2 assertions passed) and gpt-6-astra medium (12/14 non-blocked steps passed, 2 blocked, 7/7 executable assertions passed); line 263 prose reference verified via `suews diagnose Output --format json` (exit 0, `provenance_present: true`).",
-    "Static verification on supy==2026.12.3.dev20: OUTPUT_REGISTRY (13 groups, 1324 vars) and CURRENT_CHECKPOINT_SCHEMA_VERSION == 4."
+    "Blocker: no standalone dual-blind exercise-docs compile/execution has been run in this mechanical-extraction Draft PR (https://github.com/UMEP-dev/SUEWS/pull/2969, commit 0fe4c9e2fff064b53b4cbdf1faf4ebf5ebefa51b); temporary Draft baseline placeholder requiring maintainer acceptance or replacement by a full exercise-docs run before merge (the PR report remains incomplete while blocked).",
+    "Converted to a navigation landing page in #2969; prior overview/contracts evidence was recorded at d39e44089c2dbdc7bcac80e30a2ea4da268d1328 (UMEP-dev/SUEWS#2188 Issue Artifact 7).",
+    "Claimed static/build checks on this Draft PR (check_doc_sources, validate_baseline, Sphinx HTML build): not independently re-run as an exercise-docs compile."
   ],
   "sign_off": {
     "maintainer": "@sunt05",
-    "evidence": "Maintainer @sunt05 approved Stage 2 baseline entries after reviewing consolidated Issue Artifacts #4-#7 summary and recording finding dispositions (#2552-#2565): https://github.com/UMEP-dev/SUEWS/pull/2551#issuecomment-7395697837"
+    "evidence": "Pending @sunt05 0-docs:exercised sign-off on https://github.com/UMEP-dev/SUEWS/pull/2969 (prior parent baseline at d39e44089c signed off at https://github.com/UMEP-dev/SUEWS/pull/2551#issuecomment-7395697837)."
   }
 }

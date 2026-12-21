@@ -28,8 +28,9 @@ def test_native_warning_dates_and_grid_identity(sample_yaml_path, grid_order):
         site = config.sites[0].model_copy(deep=True)
         site.gridiv = grid_id
         if grid_id == 37:
-            # Only this grid violates the explicit thermal-step stability bound.
-            site.properties.land_cover.paved.thermal_layers.rho_cp.value[0] = 2.0e5
+            # Only this grid violates the explicit thermal-step stability bound
+            # (about 220 s for paved at this rho_cp; the step is 300 s).
+            site.properties.land_cover.paved.thermal_layers.rho_cp.value[0] = 7.0e4
         sites[grid_id] = site
     config.sites = list(sites.values())
 

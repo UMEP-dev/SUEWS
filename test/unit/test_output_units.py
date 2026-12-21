@@ -8,6 +8,7 @@ import pytest
 
 import supy
 from supy._save import StreamedParquetParts, save_df_output, save_df_output_parquet
+from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.output.registry import get_output_contract_catalogue
 from supy.data_model.output.version import CURRENT_OUTPUT_VERSION
 from supy.suews_output import SUEWSOutput
@@ -813,3 +814,100 @@ def test_daily_water_resampling_sums_days(frames, unit, factor):
     monthly = output.resample("ME")
     assert monthly.df.to_numpy().ravel() == pytest.approx([12 * factor] * 10)
     assert list(monthly.df.attrs["supy_output_daily_coverage_s"].values()) == [3 * 86400]
+
+
+def test_streamed_units_defaults_to_hourly_when_output_freq_unset(frames, tmp_path):
+    """Streamed output with ``control.output.freq = None`` reports the default 1 h interval."""
+    df_output, df_state = frames
+    df_empty = df_output.iloc[:0].copy()
+    assert "supy_output_interval_s" not in df_empty.attrs
+
+    config = SUEWSConfig(
+        model={"control": {"tstep": 300, "output": {"stream_chunk": 1}}},
+    )
+    assert config.model.control.output.freq is None
+
+    output = SUEWSOutput(
+        df_empty,
+        df_state,
+        config=config,
+        metadata={"tstep_s": 300, "stream_chunk": 1},
+        streamed_paths=[tmp_path / "site_2012_SUEWS_60.txt"],
+    )
+    units = output.units
+    assert units["SUEWS", "Rain"] == "kg m-2 s-1"
+    check_metadata(units.metadata["SUEWS", "Rain"], "Rain", "1 hour")
+    check_metadata(units.metadata["SUEWS", "T2"], "T2", "1 hour")
+
+    # Later edits to the shared config must not alter the snapshotted interval.
+    config.model.control.output.freq = 1800
+    check_metadata(output.units.metadata["SUEWS", "Rain"], "Rain", "1 hour")
+
+
+def test_streamed_units_respects_configured_freq_attr_and_missing_context(
+    frames, tmp_path
+):
+    """Streamed output resolves explicit attrs, configured freq, or unknown interval."""
+    df_output, df_state = frames
+    df_empty = df_output.iloc[:0].copy()
+    streamed_paths = [tmp_path / "site_2012_SUEWS_30.txt"]
+
+    config_30m = SUEWSConfig(
+        model={"control": {"tstep": 300, "output": {"freq": 1800, "stream_chunk": 1}}},
+    )
+    output_configured = SUEWSOutput(
+        df_empty,
+        df_state,
+        config=config_30m,
+        metadata={"tstep_s": 300, "stream_chunk": 1},
+        streamed_paths=streamed_paths,
+    )
+    check_metadata(
+        output_configured.units.metadata["SUEWS", "Rain"], "Rain", "30 minutes"
+    )
+
+    df_with_attr = df_empty.copy()
+    df_with_attr.attrs["supy_output_interval_s"] = 900
+    config_default = SUEWSConfig(
+        model={"control": {"tstep": 300, "output": {"stream_chunk": 1}}},
+    )
+    output_attr = SUEWSOutput(
+        df_with_attr,
+        df_state,
+        config=config_default,
+        metadata={"tstep_s": 300, "stream_chunk": 1},
+        streamed_paths=streamed_paths,
+    )
+    check_metadata(output_attr.units.metadata["SUEWS", "Rain"], "Rain", "15 minutes")
+
+    output_no_config = SUEWSOutput(
+        df_empty,
+        df_state,
+        config=None,
+        metadata={"tstep_s": 300, "stream_chunk": 1},
+        streamed_paths=streamed_paths,
+    )
+    assert output_no_config.units["SUEWS", "Rain"] == "kg m-2 s-1"
+    assert "interval" not in output_no_config.units.metadata["SUEWS", "Rain"]
+    assert output_no_config.units.metadata["SUEWS", "Rain"]["cell_methods"] == "time: mean"
+
+    with pytest.raises(ValueError, match="Streamed output cannot be converted"):
+        SUEWSOutput(
+            df_empty,
+            df_state,
+            config=config_default,
+            metadata={"tstep_s": 300, "stream_chunk": 1},
+            streamed_paths=streamed_paths,
+            units={"Rain": "mm h-1"},
+        )
+
+    for bad_units in ([], ""):
+        with pytest.raises(TypeError, match="units must be a mapping"):
+            SUEWSOutput(
+                df_empty,
+                df_state,
+                config=config_default,
+                metadata={"tstep_s": 300, "stream_chunk": 1},
+                streamed_paths=streamed_paths,
+                units=bad_units,
+            )

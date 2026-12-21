@@ -67,6 +67,10 @@ _skip_no_docs = pytest.mark.skipif(
         ("tutorial-setup-own-site", "US-AR1"),
         ("output-variables", "T2"),
         ("parameterisations", "water"),
+        ("outputs", "to_units"),
+        ("outputs", "stream_chunk"),
+        ("outputs", "timestamp_reference"),
+        ("outputs", "provenance.json"),
     ],
 )
 def test_doc_resolves_to_real_content(slug: str, needle: str) -> None:

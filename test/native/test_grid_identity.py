@@ -266,7 +266,8 @@ def test_kernel_warnings_keep_public_identity(caplog):
     sim = _simulation([grid])
     config = sim.config.model_copy(deep=True)
     config.model.physics.storage_heat = 6
-    config.sites[0].properties.land_cover.paved.thermal_layers.rho_cp.value[0] = 2.0e5
+    # About 220 s stability limit for paved at this rho_cp; the step is 300 s.
+    config.sites[0].properties.land_cover.paved.thermal_layers.rho_cp.value[0] = 7.0e4
     sim.update_config(config, auto_load_forcing=False)
     with caplog.at_level(logging.WARNING, logger="SuPy"):
         sim.run(end_date=sim.forcing.index[-1])

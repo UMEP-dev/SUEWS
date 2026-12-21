@@ -677,7 +677,7 @@ def direct_albedo(site: LayerSite) -> list[Finding]:
             albedo = surface.get("alb", 0.1)
         value = product(albedo, ground)
         if value is not None:
-            refused.append(f"{value:.4g} for {name} ({path})")
+            refused.append(f"{value:.10g} for {name} ({path})")
     if refused:
         path = "properties.spartacus.ground_albedo_dir_mult_fact"
         findings.append(
@@ -708,7 +708,7 @@ def direct_albedo(site: LayerSite) -> list[Finding]:
                     f"properties.{label}.roof_albedo_dir_mult_fact",
                     f"{site.name}: {label}.roof_albedo_dir_mult_fact times "
                     f"{label}.alb must stay in [0,1] when use_sw_direct_albedo "
-                    f"is on, got {value:.4g}",
+                    f"is on, got {value:.10g}",
                     "value.out_of_range",
                 )
             )

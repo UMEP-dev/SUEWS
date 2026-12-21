@@ -287,9 +287,8 @@ def validate_thermal_layers_positive(context):
       refused, because the run would never end.
     - Anywhere else, ``-999`` is refused like any other non-positive value.
     - With explicit EHC surface coupling the model gives no error for such a
-      layer, but it still reads it, so the layer is refused there too. With
-      SPARTACUS radiation, a bad layer in ``water`` can keep the run from ever
-      ending.
+      layer, but the layer is refused there too. With SPARTACUS radiation, a bad
+      layer in ``water`` can keep the run from ever ending.
     """
     view = context.view
     code = view.physics.code("storage_heat", 1)

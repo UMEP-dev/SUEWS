@@ -530,7 +530,7 @@ def check_veg_lai_exponents(
     ``calculate_lai`` raises the previous LAI to these exponents, which has no
     finite value at zero. ``limit_lai`` ends each day with LAI at or above
     ``lai_min``, so a positive ``lai_min`` also lifts an initial ``lai_id`` of
-    zero, unless growth or senescence is already under way on the first day.
+    zero, unless growth or senescence is under way on the first day.
     That case is not judged. The kernel refuses a negative ``lai_id`` first. A
     None value is left to the missing-parameter checks.
     """

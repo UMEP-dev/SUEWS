@@ -571,8 +571,8 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
     -----
     Missing or null exponents, ``lai_min`` and ``lai_id`` are left to the
     missing-parameter checks. An initial ``lai_id`` of zero with a positive
-    ``lai_min`` can still stop the run when growth or senescence is already
-    under way on the first day (``gdd_id`` or ``sdd_id`` past its base).
+    ``lai_min`` can still stop the run when growth or senescence is under way
+    on the first day (``gdd_id`` or ``sdd_id`` reaches its base that day).
     """
     from ...core.site import LAIParams  # ruff: ignore[import-outside-top-level]
     from ...core.state import InitialStateVeg  # ruff: ignore[import-outside-top-level]

@@ -456,8 +456,8 @@ one of zero when ``lai_min`` is not above zero either.
 
 Missing or null exponents, ``lai_min`` and ``lai_id`` are left to the
 missing-parameter checks. An initial ``lai_id`` of zero with a positive
-``lai_min`` can still stop the run when growth or senescence is already
-under way on the first day (``gdd_id`` or ``sdd_id`` past its base).
+``lai_min`` can still stop the run when growth or senescence is under way
+on the first day (``gdd_id`` or ``sdd_id`` reaches its base that day).
 
 .. container:: rulebook-refs
 
@@ -492,9 +492,8 @@ Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
   refused, because the run would never end.
 - Anywhere else, ``-999`` is refused like any other non-positive value.
 - With explicit EHC surface coupling the model gives no error for such a
-  layer, but it still reads it, so the layer is refused there too. With
-  SPARTACUS radiation, a bad layer in ``water`` can keep the run from ever
-  ending.
+  layer, but the layer is refused there too. With SPARTACUS radiation, a bad
+  layer in ``water`` can keep the run from ever ending.
 
 .. container:: rulebook-refs
 

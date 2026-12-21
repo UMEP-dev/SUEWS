@@ -1552,13 +1552,15 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     "read_error": RuleMetadata(
         rule_id="read_error",
         description=(
-            "Reports when an existing configuration file cannot be read from "
-            "disk or decoded as UTF-8 text."
+            "The configuration must be a readable UTF-8 file whose name ends "
+            "in ``.yml`` or ``.yaml``."
         ),
         category="PIPELINE",
         blocking_class="invariant",
         fix="none",
-        when_description="configuration file cannot be read or decoded",
+        when_description=(
+            "the configuration is given as a path and something exists there"
+        ),
         level="config_runnable",
         kind="diagnostic",
         codes=("document.unreadable",),

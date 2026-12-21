@@ -531,6 +531,20 @@ def _lookup_schema_field_info(path: str) -> tuple[type[BaseModel], str, Any] | N
     return last_info
 
 
+def _int_key(key: str) -> int | None:
+    """Return *key* as an integer mapping key, or ``None``.
+
+    ``None`` also for a key of digits too long for ``int()`` (Python's
+    4300-digit limit), which no mapping holds as an integer.
+    """
+    if not key.isdigit():
+        return None
+    try:
+        return int(key)
+    except ValueError:
+        return None
+
+
 def _lookup_raw_doc_value(doc: Any, path: str) -> tuple[bool, Any]:
     """Return ``(found, value)`` for *path* inside a plain mapping/list document."""
     cur = doc
@@ -542,8 +556,12 @@ def _lookup_raw_doc_value(doc: Any, path: str) -> tuple[bool, Any]:
             cur = cur[i]
         elif isinstance(cur, Mapping) and key in cur:
             cur = cur[key]
-        elif isinstance(cur, Mapping) and key.isdigit() and int(key) in cur:
-            cur = cur[int(key)]
+        elif (
+            isinstance(cur, Mapping)
+            and (int_key := _int_key(key)) is not None
+            and int_key in cur
+        ):
+            cur = cur[int_key]
         else:
             return False, None
     return True, cur

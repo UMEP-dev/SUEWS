@@ -1079,7 +1079,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number: ``>= 0`` and ``<= 1``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
-     - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
+     - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Tree frontal area for the MacDonald method <validation-rule-macdonald-tree-frontal-area>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
    * - ``dectr.beta_bio_co2``
      - number
      - emissions.co2.biogenic is rectangular or bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and land_cover.evetr.sfr + own sfr + land_cover.grass.sfr > 0; or emissions.co2.biogenic is conductance
@@ -1124,7 +1124,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`
-     - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`
+     - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Tree frontal area for the MacDonald method <validation-rule-macdonald-tree-frontal-area>`
    * - ``dectr.height_deciduous_tree``
      - number
      - always
@@ -1209,7 +1209,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`
-     - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`
+     - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Tree frontal area for the MacDonald method <validation-rule-macdonald-tree-frontal-area>`
    * - ``evetr.height_evergreen_tree``
      - number
      - always

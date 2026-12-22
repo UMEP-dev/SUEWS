@@ -513,8 +513,9 @@ Roughness length of the MacDonald method
 
 Refuse the MacDonald method where it gives a roughness length of zero.
 
-The method lowers the roughness length towards zero as the building
-fraction nears 1 or the frontal area index nears zero. Paved, grass, bare
+The method lowers the roughness length towards zero as the plan area of
+buildings and trees, less the porosity of the trees, nears the whole site,
+or as the frontal area index nears zero. Paved, grass, bare
 soil and water surfaces add their own roughness; without them nothing is
 left, and the wind profile has no value.
 

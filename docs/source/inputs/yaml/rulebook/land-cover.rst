@@ -8,7 +8,7 @@ Land cover checks
 
 Scheduled checks covering ``sites[*].properties.land_cover`` and related surface-level inputs.
 
-.. list-table:: Land cover checks (23 rules)
+.. list-table:: Land cover checks (24 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -85,6 +85,9 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
    * - :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>` :bdg-success-line:`auto-fix; Can apply a unique non-physics fix automatically. Check applied_fix.`
      - When a site's surface fractions sum to within 1e-4 of 1.0 but not within 1e-6, proposes adding the remainder to the ``sfr`` of the largest surface whose adjustment does not cross a building- or canopy-fraction threshold, so that the fractions sum to exactly 1.0.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
+   * - :ref:`Tree frontal area for the MacDonald method <validation-rule-macdonald-tree-frontal-area>`
+     - Warn where the frontal area index of trees is too large for their cover.
+     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
 
 .. _validation-rule-biogenic-co2-inputs-present:
 
@@ -134,8 +137,9 @@ value.
 - Surfaces with ``sfr`` of zero are not checked: the model ignores
   their height and frontal area index, and the ``land_cover`` rule
   already notes that their parameters are unused.
-- Tree frontal area indices get no geometry warning, since tree crowns
-  have no plan-geometry estimate comparable to the building one.
+- Tree frontal area indices get no geometry warning here. The
+  ``macdonald_tree_frontal_area`` rule compares them with the crowns that
+  their cover allows, for the one roughness method that reads them.
 
 .. container:: rulebook-refs
 
@@ -699,3 +703,32 @@ fractions sum to exactly 1.0.
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (7 settings)
 
    :bdg-secondary-line:`May update; YAML paths this rule can change when a fix is applied.` :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`
+
+.. _validation-rule-macdonald-tree-frontal-area:
+
+Tree frontal area for the MacDonald method
+------------------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``macdonald_tree_frontal_area``
+
+*Applies when:* roughness_length_momentum is macdonald and frontal_area_index is observed.
+
+Warn where the frontal area index of trees is too large for their cover.
+
+The MacDonald method takes its roughness length from the frontal area
+index. A value that stays the same while the trees become few makes a site
+with hardly any trees as rough as a wood. The warning fires above three
+times the index that ``frontal_area_index: modelled`` gives solid crowns,
+1.655 times the fraction of the trees.
+
+- Trees with a fraction of zero are not checked: the model does not read
+  their frontal area index.
+- A missing, null or non-numeric input is left to its own checks.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`land_cover.frontal_area`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.frontal_area_index <modelphysics.frontal_area_index>`, :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.evetr.fai_evergreen_tree <evetrproperties.fai_evergreen_tree>`, :input:option:`sites[*].properties.land_cover.dectr.fai_deciduous_tree <dectrproperties.fai_deciduous_tree>`

@@ -4428,11 +4428,10 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
     if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
         _HANDLERS[_source, "2026.6.dev24"] = _handler
         _HANDLERS[_source, _target] = _with_dev25_delta(_handler)
-_HANDLERS["2026.6.dev24", "2026.6.dev24"] = _HANDLERS[
-    CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
-]
+_prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+_HANDLERS["2026.6.dev24", "2026.6.dev24"] = _prev_same_version
 _HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _with_dev25_delta(
-    _HANDLERS["2026.6.dev24", "2026.6.dev24"]
+    _prev_same_version
 )
 
 _NARP_TRANS_SITE_DROP_REASON = (

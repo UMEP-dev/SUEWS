@@ -2846,18 +2846,24 @@ def _fractional_irrigation_day(properties):
     properties["irrigation"]["ie_start"] = {"value": 20.5}
 
 
+def _off_scale_population_profile(properties):
+    heat = properties["anthropogenic_emissions"]["heat"]
+    heat["popprof_24hr"]["working_day"]["1"] = 0.2
+
+
 @pytest.mark.parametrize(
     ("fault", "expected", "refused"),
     [
         (_null_wall_specular, "wall_specular_frac: explicit null is disallowed", True),
         (_roof_key_on_wall, "walls[0]: dropped 'roof_albedo_dir_mult_fact'", False),
         (_fractional_irrigation_day, "irrigation.ie_start must be an integer day", True),
+        (_off_scale_population_profile, "outside the kernel's [1.0, 2.0]", True),
     ],
 )
 def test_every_older_label_gets_the_earlier_checks(
     sample_yaml_path, fault, expected, refused
 ):
-    """No route to the current schema skips a check of an earlier version (gh#3055).
+    """Each label's route to the current schema reports four known faults (gh#3055).
 
     The route of each label is run directly, because a release label such as
     ``2026.5`` is first matched by content, which the current sample does not fit.

@@ -175,7 +175,7 @@ Per-test CPU is the `os.times()` delta (process plus reaped children) taken
 around each phase in the executing process; under xdist the worker carries it
 to the controller as `TestReport` attributes. `cpu_seconds` and `wall_seconds`
 are keyed by phase. The nightly run reads these records to show how the suite's
-CPU time changed and which `medium` or `slow` marker no longer fits
+CPU time changed and which `medium` or `slow` markers are missing or do not fit
 (`.github/scripts/nightly_test_time.py`).
 
 For xdist, each `execution.workers` record contains the assigned node IDs,

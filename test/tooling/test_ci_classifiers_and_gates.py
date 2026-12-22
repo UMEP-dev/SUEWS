@@ -411,6 +411,29 @@ def test_detect_changes_decide_step_wires_pyproject_outputs(tmp_path: Path) -> N
         assert _parse_github_output(gh_out) == expected
 
 
+def test_each_path_filter_is_passed_on_under_its_own_name() -> None:
+    """A filter's result reaches the build decision, and its file list the output."""
+    wf = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    detect = wf["jobs"]["detect-changes"]
+    decide = next(s for s in detect["steps"] if s.get("id") == "decide")
+    results = {k: v for k, v in decide["env"].items() if k.startswith("FILTER_")}
+    files = {k: v for k, v in detect["outputs"].items() if k.endswith("-files")}
+
+    assert results["FILTER_TESTS"] and files["tests-files"]
+    assert results == {
+        name: f"${{{{ steps.filter.outputs.{name.removeprefix('FILTER_').lower()} }}}}"
+        for name in results
+    }
+    assert files == {
+        name: f"${{{{ steps.filter.outputs.{name.replace('-', '_')} }}}}"
+        for name in files
+    }
+
+
 # ---- path-filters.yml tests ----
 
 

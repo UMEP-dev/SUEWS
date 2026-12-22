@@ -815,20 +815,18 @@ jobs:
   # compares the per-test records of this run with those of a nightly run from
   # about a week ago and writes three tables to its summary: CPU time per lane,
   # the test files that grew most, and the tests whose `medium` or `slow` marker
-  # no longer fits. It is there to be read, about once a week; a lane that grew
-  # by more than 10% deserves a look. No pull request runs it or waits for it
-  # (software maintainer, 21 December 2026), it is not in pr-gate, and
+  # is missing or does not fit. It is there to be read, about once a week; a lane
+  # that grew by more than 10% deserves a look. No pull request runs it or waits
+  # for it (software maintainer, 21 December 2026), it is not in pr-gate, and
   # `continue-on-error` keeps a failed download from turning the night red.
-  # It needs the records of all four Linux cp312 lanes, which only a full-tier
-  # run with Linux and py312 in its matrix produces.
+  # It reads the records of the four Linux cp312 lanes. It also runs after a
+  # failed lane or wheel build: a lane without complete records (a lost runner,
+  # or a run without Linux and py312 in its matrix) is named in the table.
   cost_markers:
     name: Cost-marker drift and test time (Linux cp312 CPU seconds)
     needs: [tooling, unit, build_wheels]
     if: |
-      always() &&
-      needs.tooling.result == 'success' &&
-      needs.unit.result == 'success' &&
-      needs.build_wheels.result == 'success' &&
+      !cancelled() &&
       (
         github.event_name == 'schedule' ||
         (github.event_name == 'workflow_dispatch' && inputs.cost_markers == true)
@@ -860,6 +858,7 @@ jobs:
       # days. Without one the report still lists tonight's times and markers.
       - name: Download the test records of about a week ago
         continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -869,6 +868,11 @@ jobs:
             --status success --limit 20 --json databaseId,createdAt --jq '
               def days: (now - (.createdAt | fromdateiso8601)) / 86400;
               map(select(days > 3 and days < 13)) | min_by(days - 7 | fabs) | .databaseId')"
+          # Given an empty id, gh would search every artefact of the repository.
+          if [ -z "$run_id" ]; then
+            echo "No green nightly run between 3 and 13 days old."
+            exit 0
+          fi
           gh run download "$run_id" --pattern 'ci-metrics-*-cp312-manylinux-x86_64*' --dir earlier
 
       - name: Compare the CPU times and check the cost markers

@@ -156,10 +156,11 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   week ago (`cost_markers` job, `.github/scripts/nightly_test_time.py`). The job
   summary lists the growth of the Linux `tooling`, `unit`, `native` and
   `physics` lanes, the ten test files that grew most, and the tests whose
-  `medium` or `slow` marker no longer fits. The earlier times are converted to
-  the speed of tonight's runners first, because hosted runners differ by up to a
-  factor of two. No pull request waits for it: read it about once a week, and
-  look into a lane that grew by more than 10%. A dispatch with the
+  `medium` or `slow` marker is missing or does not fit. The earlier times are
+  first converted to what tonight's runners would take, because hosted runners
+  differ by up to a factor of two. A lane that lost a runner's records is named
+  and not compared. No pull request waits for the report: read it about once a
+  week, and look into a lane that grew by more than 10%. A dispatch with the
   `cost_markers` input produces the same tables on a branch.
 - UMEP/QGIS tests are `qgis`-marked integration tests: they run only when `all`
   reaches the Windows + Python 3.12 compatibility cell or when selected

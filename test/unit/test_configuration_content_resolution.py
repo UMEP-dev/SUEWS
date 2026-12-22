@@ -3135,20 +3135,28 @@ def test_r27_detach_mutable_values(route):
     assert detached["buf"] == b"b"
     assert detached["queue"] == [b"b"]
 
-    # Arbitrary unvetted objects and identity-based keys are refused by detached_copy.
-    rejected = {"schema_version": "1.0", "_metadata": {"bad": _IdentityLeaf()}}
+    # An ordinary object is copied like any other value; identity-based keys are refused.
+    opaque = _IdentityLeaf()
     if route in {"migrate", "document"}:
-        with pytest.raises(_yaml_io.GraphError, match="Cannot safely detach"):
-            migrator.migrate(rejected, "1.0", "1.1") if route == "migrate" else (
-                yaml_upgrade.migrate_document(rejected, "1.0", "1.1", _migrator=migrator)
-            )
+        migrator.migration_handlers["1.0", "1.1"] = lambda cfg: cfg
+        rejected = {"schema_version": "1.0", "_metadata": {"opaque": opaque}}
+
+        def convert(doc):
+            if route == "migrate":
+                return migrator.migrate(doc, "1.0", "1.1")
+            return yaml_upgrade.migrate_document(doc, "1.0", "1.1", _migrator=migrator)
+
+        copied = convert(rejected)["_metadata"]["opaque"]
+        assert type(copied) is _IdentityLeaf
+        assert copied is not opaque and copied.data is not opaque.data
     else:
-        rejected_doc = to_current_schema(release_document("2026.6.5")).document
-        rejected_doc["_metadata"] = {"tags": frozenset({_IdentityLeaf()})}
+        rejected = to_current_schema(release_document("2026.6.5")).document
         if route == "unlabelled":
-            rejected_doc.pop("schema_version")
-        with pytest.raises(_yaml_io.GraphError, match="Unsupported identity-based|Cannot safely detach"):
-            SUEWSConfig.from_dict(rejected_doc) if route == "dict" else to_current_schema(rejected_doc)
+            rejected.pop("schema_version")
+        convert = SUEWSConfig.from_dict if route == "dict" else to_current_schema
+    rejected["_metadata"] = {"tags": frozenset({opaque})}
+    with pytest.raises(_yaml_io.GraphError, match="Unsupported identity-based|Cannot safely detach"):
+        convert(rejected)
 
 
 @pytest.mark.parametrize("kind", ["queue", "array"])

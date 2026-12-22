@@ -858,7 +858,7 @@ def _lookup(config: Any, segments: list[str]) -> Any:
     for seg in segments:
         if value is None:
             return None
-        if isinstance(value, RefValue) or (type(value).__name__ == "ReadOnlyModelProxy" and hasattr(value, "ref")):
+        if isinstance(value, RefValue):
             return None
         if isinstance(value, (list, tuple)):
             try:
@@ -871,7 +871,7 @@ def _lookup(config: Any, segments: list[str]) -> Any:
             value = value.get(seg)
         else:
             value = getattr(value, seg, None)
-    if isinstance(value, RefValue) or type(value).__name__ == "ReadOnlyModelProxy" or (isinstance(value, Mapping) and "value" in value):
+    if isinstance(value, RefValue) or (isinstance(value, Mapping) and "value" in value):
         from .rules.typed_view import classify_entry  # ruff: ignore[import-outside-top-level]
 
         value = classify_entry(value).or_none()

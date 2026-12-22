@@ -118,10 +118,8 @@ class SpellingClashError(ValueError):
 
 
 def _unwrap_enum_scalar(value: Any) -> Any:
-    """Unwrap an ``Enum`` or ``ReadOnlyEnumProxy`` to its underlying scalar value."""
-    if isinstance(value, Enum) or (
-        type(value).__name__ == "ReadOnlyEnumProxy" and hasattr(value, "value")
-    ):
+    """Unwrap an ``Enum`` to its underlying scalar value."""
+    if isinstance(value, Enum):
         return value.value
     return value
 

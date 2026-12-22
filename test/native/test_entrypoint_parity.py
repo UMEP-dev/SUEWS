@@ -1430,7 +1430,7 @@ class TestFiveWayEntryPointNegativeParity:
     ):
         """``from_dict(sample minus land_cover)`` cannot slip into the Rust bridge.
 
-        With ``roughness_sublayer=2`` (sample default), ``_validate_rsl``
+        With ``roughness_sublayer=2`` (sample default), ``_rsl_findings``
         rejects the missing ``land_cover`` at parse time. With
         ``roughness_sublayer=0``, omitting ``land_cover`` bypasses
         ``_yaml_raw``-gated checks at parse time (so sparse metadata fixtures

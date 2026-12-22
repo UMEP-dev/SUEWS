@@ -199,8 +199,6 @@ def test_file_and_accessor_aliases_are_separate_namespaces() -> None:
     """Do not silently treat human-readable accessor aliases as file headers."""
     assert FORCING_REGISTRY.by_file_name("%TAIR").name == "Tair"
     assert FORCING_REGISTRY.by_file_name("qn1_obs").name == "qn"
-    assert FORCING_REGISTRY.by_accessor_name("qn1_obs") is None
-    assert FORCING_REGISTRY.by_accessor_name("qstar").name == "qn"
     assert FORCING_REGISTRY.by_file_name("qstar") is None
 
     dict_accessor_aliases = {

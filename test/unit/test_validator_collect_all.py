@@ -1232,13 +1232,16 @@ def test_r20_ranking_is_total(keep, remove, value):
         assert not any(i.rule_id == "invalid_document" for i in report.errors)
 
 
-@pytest.mark.parametrize("shape", [1, {"value": 1}, {"scheme": 1, "ref": {}}, {"ohm": {}}])
+@pytest.mark.parametrize(
+    "shape", ["ohm", {"value": "ohm"}, {"scheme": "ohm", "ref": {}}, {"ohm": {}}]
+)
 def test_r20_valid_displaced_value_unchanged(shape):
     cfg = _config()
     physics = cfg["model"]["physics"]
     physics["storage_heat"] = shape
     physics["storage_heat_method"] = {"ohm": {"include_qf": True}}
-    ranked, issues = engine.read_without_spelling_clashes(cfg, first_phase="A")
+    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
+    ranked, issues = entry.ranked, entry.entry_issues("A")
     assert len(issues) == 1 and issues[0].rule_id == "spelling_clash"
     expected = copy.deepcopy(physics)
     del expected["storage_heat_method"]
@@ -1247,8 +1250,7 @@ def test_r20_valid_displaced_value_unchanged(shape):
     else:
         expected["ohm_inc_qf"] = "include"
         if isinstance(shape, dict) and "scheme" in shape:
-            expected["storage_heat"] = {"value": 1, "ref": {}}
-    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
+            expected["storage_heat"] = {"value": "ohm", "ref": {}}
     assert entry.written_switch_paths["model.physics.ohm_inc_qf"] == (
         "model.physics.storage_heat_method.ohm.include_qf"
     )

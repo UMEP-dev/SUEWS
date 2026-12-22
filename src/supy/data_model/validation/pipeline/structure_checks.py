@@ -5,7 +5,6 @@ from ...core.field_names import (
 from supy.data_model.core.field_names import fold_targets
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-import hashlib
 import io
 from pathlib import Path
 import re
@@ -15,7 +14,7 @@ from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticUndefined
 import yaml
 
-from ...core._yaml_io import load_user_yaml, safe_dump_yaml, safe_load_yaml
+from ...core._yaml_io import load_user_yaml, safe_dump_yaml
 from ...core.model import (
     DEPRECATED_STEBBS_SWITCHES,
     REQUIRED_PHYSICS_OPTIONS,
@@ -52,49 +51,6 @@ PHYSICS_OPTIONS = {
 ALLOWED_REF_KEYS = {"desc", "DOI", "ID"}
 
 _MISSING = object()
-
-
-def _is_generated_null_placeholder(value: object) -> bool:
-    """Return True for non-empty containers that only contain null placeholders."""
-    if value is None:
-        return True
-    if isinstance(value, dict):
-        return bool(value) and all(
-            _is_generated_null_placeholder(item) for item in value.values()
-        )
-    if isinstance(value, list):
-        return bool(value) and all(
-            _is_generated_null_placeholder(item) for item in value
-        )
-    return False
-
-
-# Exact paths whose omission Phase A must not flag, because Pydantic backs
-# them with a safe default. gh#1456 adds the relocated STEBBS master toggle
-# (``enabled`` default false) so that omitting it is not treated as a missing
-# critical physics parameter -- consistent with Phase B (physics_rules.py),
-# which deliberately requires only the relocated leaves
-# (capacitance / setpoint / same_*), not the toggle.
-_DEFAULT_BACKED_CONTROL_PATHS = frozenset(
-    {
-        "model.control.forcing",
-        "model.control.forcing.file",
-        "model.control.output",
-        "model.physics.stebbs.enabled",
-    }
-)
-
-
-def _is_default_backed_control_path(param_path: str) -> bool:
-    """Phase A should not materialise nulls for Pydantic-defaulted controls.
-
-    The STEBBS master toggle (``model.physics.stebbs.enabled``) stays
-    recognised by ``is_physics_option()`` but is treated as default-backed
-    here, so its absence is not flagged critical (gh#1456).
-    """
-    return param_path in _DEFAULT_BACKED_CONTROL_PATHS or param_path.startswith(
-        "model.control.output."
-    )
 
 
 def _pad_sparse_ten_minute_profiles_in_raw_config(config_data: object) -> object:
@@ -299,39 +255,6 @@ def _extract_nested_model_type(annotation):
     return None
 
 
-_UNDECLARED = object()
-
-
-def _declared_schema_model(param_path: str):
-    """Resolve ``param_path`` against the data model.
-
-    Returns the nested model class of the declared field (``None`` for a leaf
-    or non-model field), or ``_UNDECLARED`` if any part is not a declared
-    field.
-    """
-    from ...core.config import SUEWSConfig
-
-    model = SUEWSConfig
-    for part in param_path.split("."):
-        name = re.sub(r"\[\d+\]$", "", part)
-        fields = getattr(model, "model_fields", None)
-        if not name or fields is None or name not in fields:
-            return _UNDECLARED
-        model = _extract_nested_model_type(fields[name].annotation)
-    return model
-
-
-def is_declared_schema_field(param_path: str) -> bool:
-    """Whether ``param_path`` names a field declared by the current data model.
-
-    The standard YAML is the sample configuration, which omits optional
-    fields (for example ``soil_observation`` or ``soil_field_capacity``). A
-    declared field is part of the schema and must not be reported as an extra
-    parameter merely because the sample does not set it.
-    """
-    return _declared_schema_model(param_path) is not _UNDECLARED
-
-
 def _undeclared_schema_paths(value, model, path: str) -> list:
     """Paths inside a user mapping/list that the Pydantic data model does not declare.
 
@@ -467,7 +390,9 @@ def _spartacus_active_in_phase_a(user_data: object) -> bool:
     view = _phase_a_physics_read_view(user_data)
     if view is None:
         return True
-    return not _phase_a_field_unread(view, "sites[0].properties.spartacus")
+    # Only a definite "not read" skips the arrays.
+    graph = compile_activation_graph()
+    return graph.is_read(view, "sites[0].properties.spartacus") is not False
 
 
 # Lists of models indexed by layer: the model reads positions below the
@@ -490,19 +415,6 @@ def _phase_a_read_view(user_data: object) -> object:
     from ..source_values import source_view  # ruff: ignore[import-outside-top-level]
 
     return source_view(user_data)
-
-
-def _phase_a_field_unread(view: object, full_path: str) -> bool:
-    """Return True when the schema says the model does not read *full_path*.
-
-    *view* is the document from :func:`_phase_a_read_view`. Only a definite
-    "not read" skips a field: when a switch it depends on is malformed, the
-    answer is unknown and the field is treated as read.
-    """
-    graph = compile_activation_graph()
-    if pattern_of(full_path) not in graph.nodes:
-        return False  # not a field position (a ``value`` leaf, an unknown key)
-    return graph.is_read(view, full_path) is False
 
 
 def _read_positions(full_path: str, view: object, length: int) -> int:
@@ -638,258 +550,6 @@ def is_legacy_soil_path(param_path: str) -> bool:
         and parts[-2] == "soil_observation"
         and parts[-1] in LEGACY_SOIL_OBSERVATION_KEYS
     )
-
-
-def find_extra_parameters(
-    user_data, standard_data, current_path="", *, _normalised: bool = False
-):
-    """Find parameters that exist in user data but not in standard data."""
-    extra_params = []
-    if current_path == "" and not _normalised:
-        user_data = _normalise_phase_a_compatibility(user_data)
-        standard_data = _normalise_phase_a_compatibility(standard_data)
-        flatten_valid_selectors(user_data)
-        flatten_valid_selectors(standard_data)
-
-    if isinstance(user_data, dict) and isinstance(standard_data, dict):
-        for key, user_value in user_data.items():
-            full_path = f"{current_path}.{key}" if current_path else key
-            if key not in standard_data:
-                # The sample omits optional fields: a declared one is not extra,
-                # but its contents are still checked against the data model.
-                model = _declared_schema_model(full_path)
-                if model is _UNDECLARED:
-                    extra_params.append(full_path)
-                else:
-                    extra_params.extend(
-                        _undeclared_schema_paths(user_value, model, full_path)
-                    )
-            elif isinstance(user_value, dict) and isinstance(
-                standard_data.get(key), dict
-            ):
-                nested_extra = find_extra_parameters(
-                    user_value, standard_data[key], full_path
-                )
-                extra_params.extend(nested_extra)
-            elif isinstance(user_value, list) and isinstance(
-                standard_data.get(key), list
-            ):
-                nested_extra = find_extra_parameters_in_lists(
-                    user_value, standard_data[key], full_path
-                )
-                extra_params.extend(nested_extra)
-    elif isinstance(user_data, list) and isinstance(standard_data, list):
-        nested_extra = find_extra_parameters_in_lists(
-            user_data, standard_data, current_path
-        )
-        extra_params.extend(nested_extra)
-    return extra_params
-
-
-_NO_STANDARD_ITEM = object()
-
-# The sample config carries a single site, which is the template for every
-# user site.
-_SITES_LIST_PATH = "sites"
-
-# Arrays whose length follows each site's nlayer, for any site index (bare or RefValue).
-_NLAYER_DEPENDENT_ARRAY_RE = re.compile(
-    r"^sites\[\d+\]\.(?:"
-    r"properties\.vertical_layers\."
-    r"(?:height|veg_frac|veg_scale|veg_ext|building_frac|building_scale)(?:\.value)?$"
-    r"|properties\.vertical_layers\.(?:roofs|walls)(?:$|\.|\[)"
-    r"|initial_states\.(?:roofs|walls)(?:$|\.|\[)"
-    r")"
-)
-
-
-def _standard_list_item(standard_list, index, current_path):
-    """Return the sample item a user list item is compared against.
-
-    Items pair up by index, except that every user site is compared against
-    the sample's single site template.
-    """
-    if index < len(standard_list):
-        return standard_list[index]
-    if current_path == _SITES_LIST_PATH and standard_list:
-        return standard_list[0]
-    return _NO_STANDARD_ITEM
-
-
-def find_extra_parameters_in_lists(user_list, standard_list, current_path=""):
-    """Find extra parameters in list structures."""
-    extra_params = []
-    for i, user_item in enumerate(user_list):
-        item_path = f"{current_path}[{i}]" if current_path else f"[{i}]"
-        standard_item = _standard_list_item(standard_list, i, current_path)
-        if standard_item is not _NO_STANDARD_ITEM:
-            # Compare with corresponding standard item
-            nested_extra = find_extra_parameters(user_item, standard_item, item_path)
-            extra_params.extend(nested_extra)
-        # Note: We don't flag entire array items as "extra" if they exceed standard length
-        # as this might be valid (user has more array items than standard)
-    return extra_params
-
-
-def _has_placeholder_leaves(value: object) -> bool:
-    """Return True if a missing block has at least one non-null-rejected leaf."""
-    if not isinstance(value, dict):
-        return True
-    for key, subval in value.items():
-        if key in NULL_REJECTED_FIELDS:
-            continue
-        if isinstance(subval, dict):
-            if _has_placeholder_leaves(subval):
-                return True
-        else:
-            return True
-    return False
-
-
-def find_missing_parameters(
-    user_data,
-    standard_data,
-    current_path="",
-    *,
-    _normalised: bool = False,
-    _read_view: object = None,
-):
-    missing_params = []
-    if current_path == "" and not _normalised:
-        user_data = _normalise_phase_a_compatibility(user_data)
-        standard_data = _normalise_phase_a_compatibility(standard_data)
-        flatten_valid_selectors(user_data)
-        flatten_valid_selectors(standard_data)
-    if current_path == "" and _read_view is None and isinstance(user_data, dict):
-        _read_view = _phase_a_read_view(user_data)
-
-    if isinstance(standard_data, dict):
-        user_dict = user_data if isinstance(user_data, dict) else {}
-        for key, standard_value in standard_data.items():
-            full_path = f"{current_path}.{key}" if current_path else key
-            if _is_default_backed_control_path(full_path):
-                continue
-            if _read_view is not None and _phase_a_field_unread(_read_view, full_path):
-                continue
-            is_physics = is_physics_option(full_path)
-            # Omitting a defaulted null-rejecting field gives its model default,
-            # so it is not missing and a null placeholder would fail Phase C
-            # (gh#2001, gh#2087). Critical physics options remain reported.
-            if not is_physics and key in NULL_REJECTED_FIELDS:
-                continue
-            if key not in user_dict:
-                if (
-                    not is_physics
-                    and isinstance(standard_value, dict)
-                    and not _has_placeholder_leaves(standard_value)
-                ):
-                    continue
-                missing_params.append((full_path, standard_value, is_physics))
-            elif isinstance(standard_value, dict) and isinstance(
-                user_dict.get(key), dict
-            ):
-                if (
-                    key in {"ie_start", "ie_end", "startdls", "enddls"}
-                    and "value" not in user_dict[key]
-                    and all(k == "ref" for k in user_dict[key])
-                ):
-                    continue
-                nested_missing = find_missing_parameters(
-                    user_dict[key],
-                    standard_value,
-                    full_path,
-                    _read_view=_read_view,
-                )
-                missing_params.extend(nested_missing)
-            elif isinstance(standard_value, list) and isinstance(
-                user_dict.get(key), list
-            ):
-                nested_missing = find_missing_parameters_in_lists(
-                    user_dict[key],
-                    standard_value,
-                    full_path,
-                    _read_view=_read_view,
-                )
-                missing_params.extend(nested_missing)
-    elif isinstance(standard_data, list):
-        user_list = user_data if isinstance(user_data, list) else []
-        nested_missing = find_missing_parameters_in_lists(
-            user_list, standard_data, current_path, _read_view=_read_view
-        )
-        missing_params.extend(nested_missing)
-    return missing_params
-
-
-def find_missing_parameters_in_lists(
-    user_list, standard_list, current_path="", *, _read_view: object = None
-):
-    missing_params = []
-
-    # Arrays whose length follows the user's nlayer: compare only elements
-    # present in both, never the lengths (any site index).
-    if _NLAYER_DEPENDENT_ARRAY_RE.match(current_path):
-        read = _read_positions(current_path, _read_view, len(user_list))
-        for i, standard_item in enumerate(standard_list):
-            if i < read:
-                item_path = f"{current_path}[{i}]" if current_path else f"[{i}]"
-                user_item = user_list[i]
-                nested_missing = find_missing_parameters(
-                    user_item,
-                    standard_item,
-                    item_path,
-                    _read_view=_read_view,
-                )
-                missing_params.extend(nested_missing)
-        return missing_params
-
-    # For non-nlayer-dependent arrays, do normal comparison
-    for i, standard_item in enumerate(standard_list):
-        item_path = f"{current_path}[{i}]" if current_path else f"[{i}]"
-        if i < len(user_list):
-            user_item = user_list[i]
-            nested_missing = find_missing_parameters(
-                user_item, standard_item, item_path, _read_view=_read_view
-            )
-            missing_params.extend(nested_missing)
-        else:
-            if isinstance(standard_item, dict):
-                flattened_missing = flatten_missing_dict(standard_item, item_path)
-                missing_params.extend(flattened_missing)
-            else:
-                is_physics = is_physics_option(item_path)
-                missing_params.append((item_path, standard_item, is_physics))
-
-    # Sites beyond the sample's single site are checked against that template.
-    for i in range(len(standard_list), len(user_list)):
-        standard_item = _standard_list_item(standard_list, i, current_path)
-        if standard_item is _NO_STANDARD_ITEM:
-            break
-        item_path = f"{current_path}[{i}]" if current_path else f"[{i}]"
-        missing_params.extend(
-            find_missing_parameters(
-                user_list[i], standard_item, item_path, _read_view=_read_view
-            )
-        )
-    return missing_params
-
-
-def flatten_missing_dict(data, current_path=""):
-    missing_params = []
-    if isinstance(data, dict):
-        for key, value in data.items():
-            full_path = f"{current_path}.{key}" if current_path else key
-            is_physics = is_physics_option(full_path)
-            if not is_physics and key in NULL_REJECTED_FIELDS:
-                continue
-            if isinstance(value, dict):
-                nested_missing = flatten_missing_dict(value, full_path)
-                missing_params.extend(nested_missing)
-            else:
-                missing_params.append((full_path, value, is_physics))
-    else:
-        is_physics = is_physics_option(current_path)
-        missing_params.append((current_path, data, is_physics))
-    return missing_params
 
 
 def find_section_position(lines, section_name, start_pos=0):
@@ -2067,30 +1727,6 @@ def validate_forcing_data(
         return forcing_errors, forcing_file_paths
 
 
-def remove_extra_parameters_from_yaml(yaml_content, extra_params):
-    """Remove extra parameters from YAML content for public mode."""
-    if not extra_params:
-        return yaml_content
-
-    lines = yaml_content.split("\n")
-    lines_to_remove = set()
-
-    # Convert extra_params paths to line numbers to remove
-    for param_path in extra_params:
-        param_name = param_path.split(".")[-1]
-
-        for i, line in enumerate(lines):
-            stripped = line.strip()
-            if stripped.startswith(f"{param_name}:"):
-                lines_to_remove.add(i)
-                break
-
-    for line_num in sorted(lines_to_remove, reverse=True):
-        lines.pop(line_num)
-
-    return "\n".join(lines)
-
-
 def _is_hourly_profile_member_path(param_path: str) -> bool:
     """Return True for missing hour slots or day types inside an existing 24-hour profile."""
     parts = param_path.split(".")
@@ -2182,37 +1818,6 @@ def create_uptodate_yaml_with_missing_params(
 
     clean_content = header + content_with_lines
     return clean_content
-
-
-_STANDARD_DATA_CACHE: dict[tuple[bytes, int], object] = {}
-
-
-def _load_normalised_standard_data(standard_file: str):
-    """Load and normalise *standard_file*, reusing digest-validated parsed trees.
-
-    Keyed on ``(sha256(file_bytes), id(safe_load_yaml))`` so any content change
-    (including same-length edits with preserved timestamps or malformed YAML)
-    or monkeypatched loader never returns stale data. Returns a deep copy so
-    callers never share mutable state.
-    """
-    raw_bytes = Path(standard_file).read_bytes()
-    cache_key = (hashlib.sha256(raw_bytes).digest(), id(safe_load_yaml))
-    cached = _STANDARD_DATA_CACHE.get(cache_key)
-    if cached is not None:
-        return deepcopy(cached)
-
-    stream = io.StringIO(raw_bytes.decode("utf-8"))
-    stream.name = str(standard_file)
-    standard_data = safe_load_yaml(stream)
-    flatten_valid_selectors(standard_data)
-    standard_data_no_ref = _strip_ref_blocks(standard_data)
-    standard_data_no_ref = _normalise_phase_a_compatibility(standard_data_no_ref)
-    flatten_valid_selectors(standard_data_no_ref)
-
-    if len(_STANDARD_DATA_CACHE) >= 4:
-        _STANDARD_DATA_CACHE.clear()
-    _STANDARD_DATA_CACHE[cache_key] = standard_data_no_ref
-    return deepcopy(standard_data_no_ref)
 
 
 def prepare_structure_document(

@@ -96,7 +96,6 @@ _MAPPING = (
     "mapping",
     "direct",
     "from_dict",
-    "convert",
     "current",
     "migrate",
     "migrator",
@@ -229,7 +228,6 @@ def _call(route, data, path, target, text):
         "bounded": lambda: yu.load_yaml_bounded(text),
         "from_dict": lambda: SUEWSConfig.from_dict(data),
         "from_yaml": lambda: SUEWSConfig.from_yaml(path),
-        "convert": lambda: cfg_mod.convert_to_current_schema(data)[0],
         "current": lambda: yu.to_current_schema(data).document,
         "migrate": lambda: yu.migrate_document(data, "2026.6.5"),
         "migrator": lambda: SchemaMigrator().migrate(data),
@@ -291,7 +289,7 @@ def test_terminal_graph(route, case, tmp_path, monkeypatch):
     else:
         with pytest.raises(yu.GraphError, match=reason) as caught:
             _call(route, data, path, target, text)
-        if route in {"bounded", "upgrade", "convert", "current", "migrate", "migrator"}:
+        if route in {"bounded", "upgrade", "current", "migrate", "migrator"}:
             assert isinstance(caught.value, yu.YamlUpgradeError)
             assert isinstance(caught.value.__cause__, yu.GraphError)
     assert before == _fingerprint(data)
@@ -368,9 +366,7 @@ def test_selector_terminates():
     assert before == _fingerprint(data)
 
 
-@pytest.mark.parametrize(
-    "route", ["convert", "current", "migrate", "migrator", "from_dict"]
-)
+@pytest.mark.parametrize("route", ["current", "migrate", "migrator", "from_dict"])
 @pytest.mark.parametrize(
     "case,reason", [("clash", "output_file"), ("tuple", r"sites\[0\]")]
 )
@@ -521,7 +517,6 @@ def _check_admitted_input(route, case, tmp_path, monkeypatch, *, site_count):
     if route in {"load", "bounded"}:
         assert call() == yaml.safe_load(text)
     elif route in {
-        "convert",
         "current",
         "migrate",
         "migrator",
@@ -649,7 +644,7 @@ class _Once(dict):
         return super().items()
 
 
-@pytest.mark.parametrize("route", ["convert", "from_dict", "mapping"])
+@pytest.mark.parametrize("route", ["from_dict", "mapping"])
 def test_single_capture(route, monkeypatch):
     data = _Once(_admitted_input("clash"))
     refusal = cfg_mod._conversion_refusal
@@ -668,8 +663,7 @@ def test_single_capture(route, monkeypatch):
     else:
         with pytest.raises(ValueError, match="output_file"):
             _call(route, data, None, None, "")
-        if route == "convert":
-            assert seen == [data]
+        assert seen == [data]
     assert data.reads == 1
 
 
@@ -997,24 +991,6 @@ def test_staged_malformed_sites(route, clash, tmp_path):
     assert path.read_text(encoding="utf-8") == text
     [published] = tmp_path.glob("updated*.yml")
     assert published.read_text(encoding="utf-8").endswith(text)
-
-
-def test_generic_cycle():
-    class Generic(BaseModel):
-        link: object = None
-
-    model = Generic()
-    model.link = model
-    assert cfg_mod.convert_to_current_schema(model)[0] is model
-
-
-@pytest.mark.parametrize("factory", [list, UserList, deque])
-def test_conversion_root(factory):
-    root = factory()
-    assert cfg_mod.convert_to_current_schema(root)[0] is root
-    root.append(root)
-    with pytest.raises(yu.YamlGraphError, match="recursive alias"):
-        cfg_mod.convert_to_current_schema(root)
 
 
 @pytest.mark.timeout(10)
@@ -1923,10 +1899,10 @@ def test_r20_non_mapping_spine(model):
 
 
 def test_r20_entry_issue_parity_across_routes(tmp_path):
-    data = _displaced_config(1, "include_qf", "bogus")
+    data = _displaced_config("ohm", "include_qf", "bogus")
     path = tmp_path / "input.yml"
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
-    _, issues = engine.read_without_spelling_clashes(data, first_phase="A")
+    issues = _prepare_entry(data).entry_issues("A")
     expected = {(i.code, i.yaml_path) for i in issues}
     assert len(expected) == 2
     assert ("scheme.unknown_name", "model.physics.storage_heat_method.ohm.include_qf") in expected
@@ -2003,9 +1979,9 @@ def test_r20_embedded_mapping_budget_parity(factory, payload):
 def test_r20_materialise_creates_no_admission():
     mapping = OrderedDict(x=[(1, 2)], y={1, 2}, z=slice([0], None))
     with patch.object(_yaml_io, "Admission", wraps=_yaml_io.Admission) as create:
-        first, second = detached_copy([mapping, mapping], preserve_tuples=True)
+        first, second = detached_copy([mapping, mapping])
     create.assert_called_once()
-    assert first == second == mapping and type(first["x"][0]) is tuple
+    assert first == second == {**mapping, "x": [[1, 2]]}
     assert first["z"].start is not second["z"].start
 
 
@@ -2169,10 +2145,11 @@ def test_r20_graph_refusal_is_not_invalid_yaml(case, tmp_path):
 
 @pytest.mark.parametrize("key", ["ohm_inc_qf", "ohmincqf"])
 def test_r20_legacy_wrapped_boolean_is_valid(key):
-    data = _displaced_config(1, key, {"value": True})
-    ranked, issues = engine.read_without_spelling_clashes(data, first_phase="C")
-    assert [issue.rule_id for issue in issues] == ["spelling_clash"]
-    assert ranked["model"]["physics"] == {"storage_heat": 1, "ohm_inc_qf": {"value": True}}
+    # 2026.6.dev32 is the last label whose files hold codes.
+    data = _displaced_config(1, key, {"value": True}, "2026.6.dev32")
+    entry = _prepare_entry(data)
+    assert [i.rule_id for i in entry.entry_issues("A")] == ["spelling_clash"]
+    assert entry.ranked["model"]["physics"] == {"storage_heat": 1, "ohm_inc_qf": {"value": True}}
 
 
 def test_r20_policy_stop_retains_displaced_error(tmp_path):
@@ -2847,9 +2824,9 @@ def test_r25_integer_value(target):
         _assert_integer_export_refused(huge, [])
 
 
-@pytest.mark.parametrize("load", [
-    SUEWSConfig.from_dict, cfg_mod.convert_to_current_schema, yu.to_current_schema,
-], ids=["model", "convert", "upgrade"])
+@pytest.mark.parametrize(
+    "load", [SUEWSConfig.from_dict, yu.to_current_schema], ids=["model", "upgrade"]
+)
 @pytest.mark.parametrize("case", ["historic", "snow", "extra", "nested", "label_container"])
 def test_r25_integer_readers(load, case):
     huge = 10**5000
@@ -2915,9 +2892,8 @@ def _malformed_mappings():
 
 
 @pytest.mark.parametrize("load", [
-    validate_config, _prepare_entry, SUEWSConfig.from_dict, cfg_mod.convert_to_current_schema,
-    yu.to_current_schema,
-], ids=["validate", "entry", "model", "convert", "upgrade"])
+    validate_config, _prepare_entry, SUEWSConfig.from_dict, yu.to_current_schema,
+], ids=["validate", "entry", "model", "upgrade"])
 @pytest.mark.parametrize("data", tuple(_malformed_mappings()))
 def test_r25_totality(load, data):
     try:

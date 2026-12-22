@@ -255,7 +255,7 @@ def _needs_rsl_validation(self) -> bool:
     # Implementation checks both method value and explicit configuration
     # Returns False by default to avoid triggering on default physics values
 
-def _validate_rsl(self, site: Site, site_index: int) -> List[str]:
+def _rsl_findings(self, site: Site, site_index: int) -> list[RuleFinding]:
     """If rslmethod==2, then for any site where bldgs.sfr > 0,
     bldgs.faibldg must be set and non-null."""
 ```
@@ -305,10 +305,10 @@ def _needs_spartacus_validation(self) -> bool:
     # Checks if SPARTACUS is selected as the radiation method (public or dev mode)
     # Triggers additional building height validation when activated
 
-def _validate_spartacus_building_height(self, site: Site, site_index: int) -> List[str]:
+def _spartacus_building_height_findings(self, site: Site, site_index: int) -> list[RuleFinding]:
     """
     If SPARTACUS is enabled, enforce that bldgh and (if stebbsmethod==1) building_height do not exceed the domain top (height[nlayer]).
-    Returns a list of issue messages.
+    Returns one finding per problem.
     """
 ```
 
@@ -321,12 +321,12 @@ def _validate_spartacus_building_height(self, site: Site, site_index: int) -> Li
 ### 5. SPARTACUS Surface Fraction Validation
 
 ```python
-def _validate_spartacus_sfr(self, site: Site, site_index: int) -> List[str]:
+def _spartacus_sfr_findings(self, site: Site, site_index: int) -> list[RuleFinding]:
     """
     If SPARTACUS is enabled, check that:
     - bldgs.sfr == building_frac[0]
     - (evetr.sfr + dectr.sfr) == veg_frac[0]
-    Returns a list of issue messages.
+    Returns one finding per problem.
     """
 ```
 
@@ -343,7 +343,7 @@ For each site, Phase C:
 ### 6. SPARTACUS vegetation structure validation
 
 ```python
-def _validate_spartacus_veg_dimensions(self, site: Site, site_index: int) -> list:
+def _spartacus_veg_dimensions_findings(self, site: Site, site_index: int) -> list[RuleFinding]:
     """
     Check that veg_scale and veg_frac are zero above the layer where max_tree falls.
     max_tree = max(dectreeh, evetreeh)
@@ -365,28 +365,7 @@ This ensures that vegetation is not present above the physical height of the tal
 
 ### Orchestration Pattern
 
-```python
-def _validate_conditional_parameters(self) -> List[str]:
-    """Run physics-method validations in one site loop."""
-    all_issues: List[str] = []
-
-    needs_stebbs = self._needs_stebbs_validation()
-    needs_rsl = self._needs_rsl_validation()
-    needs_storage = self._needs_storage_validation()
-
-    for idx, site in enumerate(self.sites):
-        if needs_stebbs:
-            stebbs_issues = self._validate_stebbs(site, idx)
-            all_issues.extend(stebbs_issues)
-        if needs_rsl:
-            rsl_issues = self._validate_rsl(site, idx)
-            all_issues.extend(rsl_issues)
-        if needs_storage:
-            storage_issues = self._validate_storage(site, idx)
-            all_issues.extend(storage_issues)
-
-    return all_issues
-```
+`_collect_conditional_findings()` asks each `_needs_...` method once, then runs the checks that are needed on every site and returns all their findings together. `_validate_conditional_parameters()` returns the messages of those findings.
 
 ## SUEWS-Specific Field Validators
 
@@ -473,19 +452,7 @@ def validate_timezone(cls, values):
 
 ### Pydantic Error Processing
 
-Phase C uses `phase_c_reports.py` to generate detailed Pydantic validation reports with SUEWS-specific formatting.
-
-### Error Extraction Process
-
-```python
-def generate_phase_c_report(validation_error: Exception, ...):
-    # Try multiple ways to detect and extract Pydantic errors
-    if hasattr(validation_error, "errors"):
-        if callable(validation_error.errors):
-            pydantic_errors = validation_error.errors()  # pydantic_core
-        else:
-            pydantic_errors = validation_error.errors    # older pydantic
-```
+`validate_phase_c()` in `consistency_checks.py` turns each Pydantic error into one issue with a problem code and the path the user wrote.
 
 ### Report Structure
 

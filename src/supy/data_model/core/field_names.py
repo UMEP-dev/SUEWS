@@ -473,7 +473,7 @@ def _replay(
 
 
 # Owners whose 2026.4 bridge column spellings map 1-to-1 to current YAML names
-# (consumed by ``df_column_renames.py``, ``site.py``, and ``field_renames.rs``).
+# (consumed by ``site.py`` and ``field_renames.rs``).
 BRIDGE_OWNERS: tuple[str, ...] = (
     "ModelPhysics",
     "SurfaceProperties",
@@ -1751,15 +1751,3 @@ def drop_key(node: dict, owner: str, spelling: str, where: str = "") -> bool:
     _guard(node, owner, spelling, spelling, where)
     node.pop(spelling)
     return True
-
-
-def refuse_spelling_clashes(document: object) -> None:
-    """Raise :class:`SpellingClashError` if *document* spells a field twice.
-
-    A route that reads a document calls this (or raises its own subclass of
-    :class:`SpellingClashError` from :func:`find_spelling_clashes`, as the
-    converter does) on the document as written, before any rename.
-    """
-    clashes = find_spelling_clashes(document)
-    if clashes:
-        raise SpellingClashError(clashes[0].location, clashes)

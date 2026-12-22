@@ -38,10 +38,12 @@ from supy.data_model.core.state import (
     InitialStates,
 )
 from supy.data_model.core.type import RefValue
-from supy.data_model.validation.catalogue.rules_core import RulesRegistry
+from supy.data_model.validation.catalogue.rules_core import (
+    RulesRegistry,
+    ValidationContext,
+)
 from supy.data_model.validation.core.utils import check_missing_params
 from supy.data_model.validation.pipeline.science_checks import (
-    ValidationContext,
     adjust_model_option_rcmethod,
     adjust_model_option_setpointmethod,
     adjust_model_option_stebbsmethod,
@@ -113,10 +115,10 @@ def make_cfg(**physics_kwargs):
 def test_validate_rsl_no_land_cover_or_sfr():
     cfg = make_cfg(roughness_sublayer=2)
     site = DummySite(properties=None)
-    assert SUEWSConfig._validate_rsl(cfg, site, 0) == []
+    assert cfg._rsl_findings(site, 0) == []
     # land_cover without bldgs
     site2 = DummySite(properties=SimpleNamespace(land_cover=None))
-    assert SUEWSConfig._validate_rsl(cfg, site2, 0) == []
+    assert cfg._rsl_findings(site2, 0) == []
 
 
 def test_validate_storage_requires_numeric_and_lambda():
@@ -1990,196 +1992,80 @@ def test_adjust_model_option_stebbsmethod_not_one_no_action():
         assert props["building_archetype"][param]["value"] == yaml_data["sites"][0]["properties"]["building_archetype"][param]["value"]
     assert adjustments == []
 
-def test_validate_spartacus_sfr_allows_building_frac_below_land_cover():
-    """SPARTACUS allows lower first-layer building geometry smaller than building land cover."""
+def _spartacus_site(land_cover, **vertical_layers):
+    """A configuration with SPARTACUS on, and a site with these layers."""
     cfg = SUEWSConfig.model_construct()
     _force_set(cfg, "model", SimpleNamespace(physics=SimpleNamespace(net_radiation=1001)))
-    bldgs = SimpleNamespace(sfr=0.259018017683188)
-    lc = SimpleNamespace(bldgs=bldgs, evetr=None, dectr=None)
-    vertical_layers = SimpleNamespace(
-        building_frac=[0.2533775454108994],
-        veg_frac=[0.0],
+    properties = SimpleNamespace(
+        land_cover=SimpleNamespace(**{"bldgs": None, "evetr": None, "dectr": None, **land_cover}),
+        vertical_layers=SimpleNamespace(**vertical_layers),
     )
-    props = SimpleNamespace(land_cover=lc, vertical_layers=vertical_layers)
-    site = DummySite(properties=props, name="TestSite")
-    msgs = cfg._validate_spartacus_sfr(site, 0)
-    assert msgs == []
+    return cfg, DummySite(properties=properties, name="TestSite")
 
-def test_validate_spartacus_sfr_allows_building_frac_above_land_cover():
-    """SPARTACUS building geometry may exceed building land cover from another source."""
-    cfg = SUEWSConfig.model_construct()
-    _force_set(cfg, "model", SimpleNamespace(physics=SimpleNamespace(net_radiation=1001)))
-    bldgs = SimpleNamespace(sfr=0.3)
-    lc = SimpleNamespace(bldgs=bldgs, evetr=None, dectr=None)
-    vertical_layers = SimpleNamespace(
-        building_frac=[0.3, 0.31],
-        veg_frac=[0.0, 0.0],
-    )
-    props = SimpleNamespace(land_cover=lc, vertical_layers=vertical_layers)
-    site = DummySite(properties=props, name="TestSite")
-    msgs = cfg._validate_spartacus_sfr(site, 0)
-    assert msgs == []
 
-def test_validate_spartacus_sfr_allows_layer_geometry_sum_equal_one():
-    """SPARTACUS building and vegetation layer fractions may fill a layer."""
-    cfg = SUEWSConfig.model_construct()
-    _force_set(cfg, "model", SimpleNamespace(physics=SimpleNamespace(net_radiation=1001)))
-    bldgs = SimpleNamespace(sfr=0.7)
-    lc = SimpleNamespace(bldgs=bldgs, evetr=None, dectr=None)
-    vertical_layers = SimpleNamespace(
-        building_frac=[0.7],
-        veg_frac=[0.3],
-    )
-    props = SimpleNamespace(land_cover=lc, vertical_layers=vertical_layers)
-    site = DummySite(properties=props, name="TestSite")
+@pytest.mark.parametrize(
+    "building_frac,veg_frac,refused",
+    [
+        # The layers may cover less or more than the land cover: the two come from
+        # different sources.
+        ([0.25], [0.0], None),
+        ([0.3, 0.31], [0.0, 0.0], None),
+        ([0.2], [0.06, 0.20, 0.20], None),
+        # Buildings and vegetation may fill a layer, but no more than that.
+        ([0.7], [0.3], None),
+        (
+            [0.5],
+            [0.4, 1.05],
+            "vertical_layers.building_frac[1] + vertical_layers.veg_frac[1] (1.05) exceeds 1.0",
+        ),
+        # Vegetation in an upper layer needs a trunk fraction in the first one.
+        ([0.2, 0.1, 0.0], [0.05, 0.2, 0.2], None),
+        ([0.2, 0.1, 0.0], [0.0, 0.0, 0.0], None),
+        (
+            [0.2, 0.1, 0.0],
+            [0.0, 0.2, 0.2],
+            "vertical_layers.veg_frac[0] must be greater than 0 when vegetation is present"
+            " in upper layers",
+        ),
+    ],
+)
+def test_spartacus_layer_fractions(building_frac, veg_frac, refused):
+    land_cover = {
+        "bldgs": SimpleNamespace(sfr=0.3),
+        "evetr": SimpleNamespace(sfr=0.05),
+        "dectr": SimpleNamespace(sfr=0.15),
+    }
+    cfg, site = _spartacus_site(land_cover, building_frac=building_frac, veg_frac=veg_frac)
 
-    msgs = cfg._validate_spartacus_sfr(site, 0)
+    messages = [finding.message for finding in cfg._spartacus_sfr_findings(site, 0)]
 
-    assert msgs == []
+    if refused is None:
+        assert messages == []
+    else:
+        assert any(refused in message for message in messages)
 
-def test_validate_spartacus_sfr_rejects_unpaired_layer_geometry_above_one():
-    """SPARTACUS occupancy checks extra layers in the longer fraction array."""
-    cfg = SUEWSConfig.model_construct()
-    _force_set(cfg, "model", SimpleNamespace(physics=SimpleNamespace(net_radiation=1001)))
-    bldgs = SimpleNamespace(sfr=0.5)
-    lc = SimpleNamespace(bldgs=bldgs, evetr=None, dectr=None)
-    vertical_layers = SimpleNamespace(
-        building_frac=[0.5],
-        veg_frac=[0.4, 1.05],
-    )
-    props = SimpleNamespace(land_cover=lc, vertical_layers=vertical_layers)
-    site = DummySite(properties=props, name="TestSite")
 
-    msgs = cfg._validate_spartacus_sfr(site, 0)
+@pytest.mark.parametrize(
+    "tree_height,veg_frac,refused",
+    [
+        # Tops in the 10-15 m layer, and exactly on its upper edge.
+        (12.0, [0.3, 0.3, 0.2, 0, 0], None),
+        (15.0, [0.3, 0.3, 0.2, 0, 0], None),
+        # Neither tree leaves vegetation in the 15-20 m layer above it.
+        (12.0, [0.3, 0.3, 0.2, 0.1, 0], "veg_frac[3]"),
+        (15.0, [0.3, 0.3, 0.2, 0.1, 0], "veg_frac[3]"),
+    ],
+)
+def test_spartacus_layers_above_the_trees_have_no_vegetation(tree_height, veg_frac, refused):
+    trees = {"dectr": SimpleNamespace(height_deciduous_tree=tree_height)}
+    cfg, site = _spartacus_site(trees, height=[0, 5, 10, 15, 20], veg_frac=veg_frac)
 
-    assert any(
-        "vertical_layers.building_frac[1] + vertical_layers.veg_frac[1] (1.05) exceeds 1.0"
-        in m
-        for m in msgs
-    )
+    messages = [f.message for f in cfg._spartacus_veg_dimensions_findings(site, 0)]
 
-def test_validate_spartacus_sfr_allows_upper_vegetation_with_trunk_fraction():
-    """Upper vegetation layers are valid when the first layer has trunk fraction."""
-    cfg = SUEWSConfig.model_construct()
-    _force_set(cfg, "model", SimpleNamespace(physics=SimpleNamespace(net_radiation=1001)))
-    bldgs = SimpleNamespace(sfr=0.2)
-    lc = SimpleNamespace(bldgs=bldgs, evetr=None, dectr=None)
-    vertical_layers = SimpleNamespace(
-        building_frac=[0.2, 0.1, 0.0],
-        veg_frac=[0.05, 0.2, 0.2],
-    )
-    props = SimpleNamespace(land_cover=lc, vertical_layers=vertical_layers)
-    site = DummySite(properties=props, name="TestSite")
-
-    msgs = cfg._validate_spartacus_sfr(site, 0)
-
-    assert msgs == []
-
-def test_validate_spartacus_sfr_allows_zero_trunk_when_no_upper_vegetation():
-    """Zero first-layer vegetation is valid when all upper layers are also zero."""
-    cfg = SUEWSConfig.model_construct()
-    _force_set(cfg, "model", SimpleNamespace(physics=SimpleNamespace(net_radiation=1001)))
-    bldgs = SimpleNamespace(sfr=0.2)
-    lc = SimpleNamespace(bldgs=bldgs, evetr=None, dectr=None)
-    vertical_layers = SimpleNamespace(
-        building_frac=[0.2, 0.1, 0.0],
-        veg_frac=[0.0, 0.0, 0.0],
-    )
-    props = SimpleNamespace(land_cover=lc, vertical_layers=vertical_layers)
-    site = DummySite(properties=props, name="TestSite")
-
-    msgs = cfg._validate_spartacus_sfr(site, 0)
-
-    assert msgs == []
-
-def test_validate_spartacus_sfr_rejects_upper_vegetation_without_trunk_fraction():
-    """Upper vegetation layers require a nonzero first-layer trunk fraction."""
-    cfg = SUEWSConfig.model_construct()
-    _force_set(cfg, "model", SimpleNamespace(physics=SimpleNamespace(net_radiation=1001)))
-    bldgs = SimpleNamespace(sfr=0.2)
-    lc = SimpleNamespace(bldgs=bldgs, evetr=None, dectr=None)
-    vertical_layers = SimpleNamespace(
-        building_frac=[0.2, 0.1, 0.0],
-        veg_frac=[0.0, 0.2, 0.2],
-    )
-    props = SimpleNamespace(land_cover=lc, vertical_layers=vertical_layers)
-    site = DummySite(properties=props, name="TestSite")
-
-    msgs = cfg._validate_spartacus_sfr(site, 0)
-
-    assert any(
-        "vertical_layers.veg_frac[0] must be greater than 0 when vegetation is present in upper layers"
-        in m
-        for m in msgs
-    )
-
-def test_validate_spartacus_sfr_allows_trunk_crown_veg_frac():
-    """SPARTACUS allows lower first-layer vegetation geometry smaller than tree land cover."""
-    cfg = SUEWSConfig.model_construct()
-    _force_set(cfg, "model", SimpleNamespace(physics=SimpleNamespace(net_radiation=1001)))
-
-    # land_cover vegetation: evetr + dectr = 0.20
-    evetr = SimpleNamespace(sfr=0.05)
-    dectr = SimpleNamespace(sfr=0.15)
-    bldgs = SimpleNamespace(sfr=0.2)
-    lc = SimpleNamespace(bldgs=bldgs, evetr=evetr, dectr=dectr)
-
-    # The first layer can represent trunk/near-ground obstruction, with
-    # upper layers representing the crown projected fraction.
-    vertical_layers = SimpleNamespace(
-        building_frac=[0.2],
-        veg_frac=[0.06, 0.20, 0.20],
-    )
-    props = SimpleNamespace(land_cover=lc, vertical_layers=vertical_layers)
-    site = DummySite(properties=props, name="TestSite")
-
-    msgs = cfg._validate_spartacus_sfr(site, 0)
-    assert msgs == []
-
-def test_validate_spartacus_veg_dimensions_passing_case():
-    """Passing case: dectreeh=12, height=[0, 5, 10, 15, 20], veg_frac=[0.3, 0.3, 0.2, 0, 0]"""
-    cfg = SUEWSConfig.model_construct()
-    _force_set(cfg, "model", SimpleNamespace(physics=SimpleNamespace(net_radiation=1001)))
-    lc = SimpleNamespace(dectr=SimpleNamespace(height_deciduous_tree=12.0), evetr=None)
-    vertical_layers = SimpleNamespace(
-        height=[0, 5, 10, 15, 20],
-        veg_frac=[0.3, 0.3, 0.2, 0, 0],
-    )
-    props = SimpleNamespace(land_cover=lc, vertical_layers=vertical_layers)
-    site = DummySite(properties=props, name="TestSite")
-    msgs = cfg._validate_spartacus_veg_dimensions(site, 0)
-    assert msgs == []
-
-def test_validate_spartacus_veg_dimensions_failing_case():
-    """Failing case: dectreeh=12, height=[0, 5, 10, 15, 20], veg_frac=[0.3, 0.3, 0.2, 0.1, 0].
-    Tree at 12 m falls in layer 10-15 m (layer_index=3), so veg_frac[3]=0.1 in the
-    15-20 m layer should be flagged."""
-    cfg = SUEWSConfig.model_construct()
-    _force_set(cfg, "model", SimpleNamespace(physics=SimpleNamespace(net_radiation=1001)))
-    lc = SimpleNamespace(dectr=SimpleNamespace(height_deciduous_tree=12.0), evetr=None)
-    vertical_layers = SimpleNamespace(
-        height=[0, 5, 10, 15, 20],
-        veg_frac=[0.3, 0.3, 0.2, 0.1, 0],
-    )
-    props = SimpleNamespace(land_cover=lc, vertical_layers=vertical_layers)
-    site = DummySite(properties=props, name="TestSite")
-    msgs = cfg._validate_spartacus_veg_dimensions(site, 0)
-    assert len(msgs) >= 1
-    assert any("veg_frac[3]" in m for m in msgs)
-
-def test_validate_spartacus_veg_dimensions_boundary_case():
-    """Boundary case: max_tree exactly on a layer boundary."""
-    cfg = SUEWSConfig.model_construct()
-    _force_set(cfg, "model", SimpleNamespace(physics=SimpleNamespace(net_radiation=1001)))
-    lc = SimpleNamespace(dectr=SimpleNamespace(height_deciduous_tree=15.0), evetr=None)
-    vertical_layers = SimpleNamespace(
-        height=[0, 5, 10, 15, 20],
-        veg_frac=[0.3, 0.3, 0.2, 0, 0],
-    )
-    props = SimpleNamespace(land_cover=lc, vertical_layers=vertical_layers)
-    site = DummySite(properties=props, name="TestSite")
-    msgs = cfg._validate_spartacus_veg_dimensions(site, 0)
-    assert msgs == []
+    if refused is None:
+        assert messages == []
+    else:
+        assert any(refused in message for message in messages)
 
 
 def _load_sample_config_dict() -> dict:
@@ -2584,14 +2470,6 @@ sites:
 
 def test_phase_b_storageheatmethod_ohmincqf_validation(registry):
     """Test StorageHeatMethod-OhmIncQf validation in Phase B."""
-    from supy.data_model.validation.catalogue.physics_rules import (
-        validate_storageheatmethod_dependency,
-    )
-
-    legacy_result = validate_storageheatmethod_dependency(1, 0)
-    assert legacy_result.parameter == "storageheatmethod-ohmincqf"
-    assert legacy_result.status == "PASS"
-
     # Test incompatible combination: StorageHeatMethod=1 requires OhmIncQf=0
     yaml_data_incompatible = {
         "model": {

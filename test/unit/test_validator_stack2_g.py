@@ -35,10 +35,8 @@ from supy.data_model.validation.pipeline.document import (
 )
 from supy.data_model.validation.rules import (
     ControlView,
-    LandCoverView,
     PhysicsView,
     SiteView,
-    SurfaceView,
     TypedConfigView,
     VerticalLayersView,
 )
@@ -102,23 +100,13 @@ def test_typed_config_view_is_deeply_immutable_and_provides_typed_subviews() -> 
     assert isinstance(view.physics, PhysicsView)
     assert isinstance(view.sites[0], SiteView)
     assert view.control.start_time == "2012-01-01"
-    assert view.control.end_time == "2012-01-02"
     assert view.control.tstep == pytest.approx(300.0)
     assert view.control.forcing_file == "forcing.txt"
 
     site = view.sites[0]
     assert site.lat == pytest.approx(51.5)
     assert site.lng == pytest.approx(-0.1)
-    assert site.alt == pytest.approx(40.0)
     assert site.timezone == pytest.approx(0.0)
-    assert site.z == pytest.approx(35.0)
-
-    lc_view = site.land_cover_view
-    assert isinstance(lc_view, LandCoverView)
-    assert isinstance(lc_view.surface("bldgs"), SurfaceView)
-    assert lc_view.sfr("bldgs") == pytest.approx(0.6)
-    assert lc_view.active_surfaces() == ("paved", "bldgs")
-    assert dict(lc_view.fraction_map()) == {"paved": 0.4, "bldgs": 0.6}
 
     vl_view = site.vertical_layers_view
     assert isinstance(vl_view, VerticalLayersView)
@@ -144,8 +132,6 @@ def test_typed_config_view_is_deeply_immutable_and_provides_typed_subviews() -> 
         site.properties["lat"] = 0.0  # type: ignore[index]
     with pytest.raises(TypeError):
         site.land_cover["paved"]["sfr"] = 0.9  # type: ignore[index]
-    with pytest.raises(TypeError):
-        lc_view.surfaces["paved"] = SurfaceView("paved")  # type: ignore[index]
     assert isinstance(deep_freeze({"k": [1, {2}]}), MappingProxyType)
 
 

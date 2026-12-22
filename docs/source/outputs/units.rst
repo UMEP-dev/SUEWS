@@ -98,10 +98,11 @@ plain pandas ``resample("ME")`` counts that row in February, even with
 ``closed="right"``. Calendar periods carry the right-hand pandas label
 (``label="right"``): January is ``2012-01-31`` for ``"ME"`` and ``2012-02-01``
 for ``"MS"``. Trailing partial bins are retained and rates are divided by
-actual covered seconds. Fixed-frequency resampled output can be saved directly
-(except ``DailyState`` resampled beyond one day). Calendar-resampled output
-cannot be saved to fixed-interval SUEWS files; write its DataFrame with pandas
-instead:
+actual covered seconds. Fixed-frequency resampled output can be saved directly,
+unless ``DailyState`` resampled beyond one day is among the groups to save:
+``save`` then stops with an error and writes no output. For text output, leave
+it out with ``groups=["SUEWS"]``. Calendar-resampled output cannot be saved to
+fixed-interval SUEWS files; write its DataFrame with pandas instead:
 
 .. code-block:: python
 
@@ -133,7 +134,8 @@ working-day value (Monday to Friday) and a holiday value (Saturday and Sunday).
 selects the air temperature. At ``none`` it is the forcing air temperature. At
 ``basic`` it is the modelled ``T2`` and at ``detailed`` the profile temperature
 ``T_10``, both from the previous step, so the result differs from degree days
-worked out from the forcing file.
+worked out from the forcing file. The first step of a new run has no previous
+step and uses the forcing air temperature.
 
 Because the sum is taken step by step, a day can have both heating and cooling
 degree days. With both bases at 18 degC, 12 hours at 14 degC followed by 12
@@ -166,7 +168,9 @@ difference over the day in K, and resampling them keeps the last daily value:
 - For a complete day, the mean in K equals the degree days in K d, so daily
   values can be added up. The releases divided by one step too few: multiply
   their values by 287/288 for a 5-minute model timestep (``tstep``, not the
-  output frequency), or by 23/24 for an hourly one.
+  output frequency), or by 23/24 for an hourly one. A small difference from new
+  output remains, because the releases counted the step labelled 00:00 in the day
+  that begins then, not in the day that ends.
 - For a partial day, or the first day of a run made with a release, run the model
   again. That value cannot be converted without knowing how it was calculated.
 - The releases calculated both terms whatever the ``emissions`` setting, so the
@@ -241,9 +245,10 @@ To read the sidecar of the text output saved at the top of this page:
 
 Parquet output needs a run of its own, saved with ``format: parquet``: the text
 run above writes none. The path below is one part of a run streamed with
-``stream_chunk`` set (see :ref:`output_stream_chunk`). Without ``stream_chunk``
-the run writes one file, ``Output/KCL_SUEWS_output.parquet``, which is read in
-the same way. Data fields are named by output group and variable:
+``stream_chunk`` set to a number of days, 1 to 366 (see
+:ref:`output_stream_chunk`). Without ``stream_chunk``, which is deprecated for
+Parquet, the run writes one file, ``Output/KCL_SUEWS_output.parquet``, which is
+read in the same way. Data fields are named by output group and variable:
 
 .. code-block:: python
 

@@ -148,24 +148,25 @@ def test_the_gap_list_on_the_page_is_complete() -> None:
     assert sorted(listed) == sorted(expected)
 
 
-def _with_null(config: dict, field: str) -> dict:
-    """Return *config* with *field* of the first site set to null."""
+def _with_value(config: dict, field: str, value: object) -> dict:
+    """Return *config* with *field* of the first site set to *value*."""
     config = deepcopy(config)
     *blocks, name = field.split(".")
     held = config
     for block in blocks:
         held = held[0] if block == "*" else held[block]
-    held[name] = None
+    held[name] = value
     return config
 
 
-# Both build as they are; the second also has snow switched on.
-@pytest.mark.parametrize("scheme", ["ehc", "spartacus"])
-def test_no_rule_asks_for_a_listed_field(scheme: str, monkeypatch) -> None:
-    """A field that some rule refuses when null is not one that no rule judges.
+@pytest.mark.parametrize(
+    ("scheme", "snow"), [("ehc", "disabled"), ("dyohm", "enabled")]
+)
+def test_no_rule_refuses_a_listed_field(scheme: str, snow: str, monkeypatch) -> None:
+    """No rule reports a listed field that is null or far out of any range.
 
-    Each field is tried alone: the data model reports a field against its rule
-    only when nothing earlier has refused the file.
+    Each field is tried alone in a file that loads: the data model reports a
+    field against its rule only when nothing earlier has refused the file.
     """
     found: list[RuleFinding] = []
     build = StructuredRuleError.__init__
@@ -175,12 +176,13 @@ def test_no_rule_asks_for_a_listed_field(scheme: str, monkeypatch) -> None:
         build(self, findings, *args, **kwargs)
 
     monkeypatch.setattr(StructuredRuleError, "__init__", recording)
-    config = configurations()[scheme]
+    config = _with_value(configurations()[scheme], "model.physics.snow", snow)
+    SUEWSConfig.from_dict(deepcopy(config))
 
-    def rules_asking_for(field: str) -> set[str]:
+    def rules_refusing(field: str, value: float | None) -> set[str]:
         found.clear()
         with suppress(ValueError):
-            SUEWSConfig.from_dict(_with_null(config, field))
+            SUEWSConfig.from_dict(_with_value(config, field, value))
         return {
             finding.rule_id
             for finding in found
@@ -188,12 +190,13 @@ def test_no_rule_asks_for_a_listed_field(scheme: str, monkeypatch) -> None:
         }
 
     # Judged by the data model alone, so the probe is seen to work.
-    assert rules_asking_for("sites.*.properties.conductance.g_t") == {
+    assert rules_refusing("sites.*.properties.conductance.g_t", None) == {
         "conductance_parameters_present"
     }
     for field in coverage.field_coverage(RulesRegistry.catalogue()):
         if field.unguarded and not field.internal:
-            assert not rules_asking_for(field.path), field.path
+            for value in (None, -1e7):
+                assert not rules_refusing(field.path, value), (field.path, value)
 
 
 @pytest.mark.parametrize("kind", ["judges_alone", "judges_together", "judges_on_load"])

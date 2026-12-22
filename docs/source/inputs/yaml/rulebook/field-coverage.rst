@@ -34,7 +34,7 @@ field: whether it is known, given where it must be, and of the right type.
 Fields with neither a limit nor a rule
 --------------------------------------
 
-The model may read these 47 fields, and no limit or rule of
+The model may read these 46 fields, and no limit or rule of
 their own applies: only their type is checked and, for some, that the
 number is finite.
 
@@ -84,7 +84,7 @@ number is finite.
      - always
      - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
 
-Another 5 hold free text, which has no range to check: ``name``, ``schema_version``, ``description``, ``sites[*].name``, ``model.control.output.dir``.
+Another 4 hold free text, which has no range to check: ``name``, ``description``, ``sites[*].name``, ``model.control.output.dir``.
 
 Another 21 are kept by the model for itself: ``sites[*].initial_states.dqndt``, ``sites[*].initial_states.dqnsdt``, ``sites[*].initial_states.lenday_id``, ``sites[*].initial_states.qn_av``, ``sites[*].initial_states.qn_s_av``, ``sites[*].initial_states.tmax_id``, ``sites[*].initial_states.tmin_id``, ``sites[*].initial_states.snowfallcum``, ``sites[*].initial_states.hdd_id.hdd_accum``, ``sites[*].initial_states.hdd_id.cdd_accum``, ``sites[*].initial_states.hdd_id.temp_accum``, ``sites[*].initial_states.hdd_id.temp_5day_accum``, ``sites[*].initial_states.hdd_id.precip_accum``, ``sites[*].initial_states.hdd_id.days_since_rain_accum``, ``sites[*].initial_states.hdd_id.hdd_daily``, ``sites[*].initial_states.hdd_id.cdd_daily``, ``sites[*].initial_states.hdd_id.temp_daily_mean``, ``sites[*].initial_states.hdd_id.temp_5day_mean``, ``sites[*].initial_states.hdd_id.precip_daily_total``, ``sites[*].initial_states.hdd_id.days_since_rain``, ``model.control.diagnose``.
 
@@ -109,7 +109,7 @@ Top-level fields
    * - ``schema_version``
      - text
      - always
-     - -
+     - :ref:`Unsupported schema version <validation-rule-schema-version>`
      - -
    * - ``description``
      - text
@@ -2663,12 +2663,12 @@ Fields of ``model.control``
    * - ``start_time``
      - text
      - always
-     - -
+     - :ref:`Invalid start or end time <validation-rule-simulation-bounds>`
      - :ref:`Daylight saving dates <validation-rule-dls-schedule-mismatch>`, :ref:`Forcing files readable and valid <validation-rule-forcing-data>`, :ref:`Site location <validation-rule-geographic>`, :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`, :ref:`Irrigation season window <validation-rule-irrigation>`, :ref:`Forcing covers the run period <validation-rule-run-period>`, :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`
    * - ``end_time``
      - text
      - always
-     - -
+     - :ref:`Invalid start or end time <validation-rule-simulation-bounds>`
      - :ref:`Forcing files readable and valid <validation-rule-forcing-data>`, :ref:`Forcing covers the run period <validation-rule-run-period>`
    * - ``output.format``
      - option: one of ``txt``, ``parquet``

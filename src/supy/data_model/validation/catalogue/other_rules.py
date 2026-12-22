@@ -417,6 +417,8 @@ def _specialist_errors(context, view):
             "land_cover.<surface>.waterdist.{to_<surface>,to_runoff,to_soilstore}",
             "land_cover.<land>.snowpack_limit",
             "land_cover.<surface>.{soil_density,soil_field_capacity}",
+            # Not judged for water: null passes, and only an empty text, which
+            # the type check refuses as well, is reported as missing.
             "land_cover.water.{saturated_hydraulic_conductivity,soil_depth,"
             "soil_store_capacity}",
             "soil_observation",

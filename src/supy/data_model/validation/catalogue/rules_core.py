@@ -223,9 +223,10 @@ class RuleMetadata:
     switches and fractions that decide whether the check applies. A judged
     block whose fields are read one by one is not added to ``reads`` itself.
 
-    ``judges_on_load`` names further fields that the data model judges on their
-    own while it loads the file, and reports under this rule's ID. The check
-    itself does not read them, so they are not added to ``reads``.
+    ``judges_on_load`` names further fields that are judged under this rule's ID
+    outside its own check, while the file is loaded. A diagnostic, which has no
+    check, names its fields here too. They are not added to ``reads``: a wrong
+    value in one of them does not stop the check.
 
     The field coverage page of the rulebook lists the judged fields.
 
@@ -1846,6 +1847,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="PIPELINE",
         blocking_class="invariant",
         fix="none",
+        judges_on_load=("schema_version",),
         when_description=(
             "the declared schema version is unsupported or invalid, or is the "
             "label of an earlier release"
@@ -2038,6 +2040,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="INITIALIZATION",
         blocking_class="invariant",
         fix="none",
+        judges_on_load=field_paths("model.control.{end_time,start_time}"),
         when_description="simulation start or end time is malformed or unordered",
         level="config_runnable",
         kind="diagnostic",

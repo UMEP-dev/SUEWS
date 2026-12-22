@@ -96,7 +96,7 @@ def _wheel_lane_run_script() -> str:
     run_step = next(
         s
         for s in wf["jobs"]["wheel_lane"]["steps"]
-        if s.get("name") == "Install wheel and run Schema 2 lane tests"
+        if s.get("name") == "Install the wheel and run the lane's tests"
     )
     return run_step["run"]
 

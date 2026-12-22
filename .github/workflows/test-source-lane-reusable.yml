@@ -1,7 +1,7 @@
-# Reusable workflow: run a Schema 2 wheel-free source-checkout test lane
+# Reusable workflow: run a wheel-free source-checkout test lane
 # (`tooling` or `unit`) on Linux starting at t=0 without waiting for a wheel.
 #
-# Called by build-publish_to_pypi.yml under GATE_AXIS_SCHEMA=2 (#2349 W1-6).
+# Called by build-publish_to_pypi.yml (#2349).
 # Activates `SUEWS_SOURCE_LANE_ONLY=1` (`scripts/suews/source_lane_bootstrap.py`),
 # which loads `supy` and `suews_mcp` directly from the checkout and blocks any
 # accidental import of compiled Rust/Fortran extensions or execution of `native`
@@ -13,7 +13,7 @@ on:
   workflow_call:
     inputs:
       lane:
-        description: 'Schema 2 source lane: tooling or unit'
+        description: 'Source lane: tooling or unit'
         required: true
         type: string
       python_json:
@@ -132,14 +132,14 @@ jobs:
             mcp/pyproject.toml
           cache-suffix: source-${{ inputs.lane }}-${{ matrix.cell.python_version }}-manylinux-x86_64
 
-      - name: Resolve Schema 2 pytest marker expression
+      - name: Resolve the pytest marker expression
         id: marker
         shell: bash
         env:
           LANE: ${{ inputs.lane }}
           TIER: ${{ matrix.cell.tier }}
         run: |
-          EXPR="$(python scripts/suews/ci_tiers.py --schema 2 "$LANE" "$TIER")"
+          EXPR="$(python scripts/suews/ci_tiers.py "$LANE" "$TIER")"
           echo "expr=${EXPR}" >> "$GITHUB_OUTPUT"
           echo "Source lane ${LANE} (${TIER}): -m '${EXPR}'"
 

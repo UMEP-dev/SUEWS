@@ -48,7 +48,7 @@ jobs:
     runs-on: ${{ matrix.buildplat[0] }}
     continue-on-error: true
     # The full-year engine run is under a minute on a laptop; the cap only
-    # bounds a hung install or runner, matching the api lane's guardrail.
+    # bounds a hung install or runner, matching the test lanes' guardrail.
     timeout-minutes: 45
     strategy:
       fail-fast: false

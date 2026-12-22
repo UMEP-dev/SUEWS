@@ -73,10 +73,10 @@ on:
         type: boolean
         default: true
 
-      # Python toggles drive the non-floor cross-CPython abi3_smoke matrix under
-      # Schema 2. The build is always cp312-abi3 (one wheel covers all supported
-      # CPythons), so non-floor toggles select which interpreters install the
-      # wheel and run `abi3_smoke` in test-wheel-lane-reusable.yml.
+      # Python toggles drive the non-floor cross-CPython abi3_smoke matrix. The
+      # build is always cp312-abi3 (one wheel covers all supported CPythons), so
+      # non-floor toggles select which interpreters install the wheel and run
+      # `abi3_smoke` in test-wheel-lane-reusable.yml.
       py312:
         description: '[custom] Test on Python 3.12 (build is always cp312-abi3)'
         type: boolean
@@ -137,7 +137,7 @@ on:
         type: string
         default: ''
       pr_api_lane:
-        description: 'Enable Schema 2 pull-request sharding and Core-test guard on a manual dispatch (Linux native lane in 2 shards, split Linux standard/physics-full shards, and Linux core_guard); pair with test_tier physics-core or physics-full and matrix_config minimal (or pr/custom) to measure the PR layout on a branch'
+        description: 'Enable the pull-request sharding and the core-test guard on a manual dispatch (Linux native lane in 2 shards, split Linux standard/physics-full shards, and Linux core_guard); pair with test_tier physics-core or physics-full and matrix_config minimal (or pr/custom) to measure the PR layout on a branch'
         type: boolean
         default: false
       cost_markers:
@@ -157,6 +157,9 @@ permissions:
   contents: read
 
 env:
+  # Nothing here reads this any more. A pull request takes the scripts in
+  # .github/scripts from its base commit, and those of an older base pick the
+  # retired test layout unless this says 2.
   GATE_AXIS_SCHEMA: '2'
 
 concurrency:
@@ -339,16 +342,13 @@ jobs:
       bookend_python: ${{ steps.set-matrix.outputs.bookend_python }}
       test_tier: ${{ steps.set-matrix.outputs.test_tier }}
       physics_change: ${{ steps.physics-label.outputs.found || 'false' }}
-      gate_axis_schema: ${{ steps.set-matrix.outputs.gate_axis_schema }}
       source_lanes: ${{ steps.set-matrix.outputs.source_lanes }}
-      source_buildplat: ${{ steps.set-matrix.outputs.source_buildplat }}
       source_python: ${{ steps.set-matrix.outputs.source_python }}
       native_python: ${{ steps.set-matrix.outputs.native_python }}
       native_buildplat: ${{ steps.set-matrix.outputs.native_buildplat }}
       abi3_smoke_python: ${{ steps.set-matrix.outputs.abi3_smoke_python }}
       abi3_smoke_buildplat: ${{ steps.set-matrix.outputs.abi3_smoke_buildplat }}
       os_compat_buildplat: ${{ steps.set-matrix.outputs.os_compat_buildplat }}
-      full_physics: ${{ steps.set-matrix.outputs.full_physics }}
       physics_full_trigger: ${{ steps.set-matrix.outputs.physics_full_trigger }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -451,7 +451,6 @@ jobs:
       - name: Set matrix based on trigger type
         id: set-matrix
         env:
-          GATE_AXIS_SCHEMA: '2'
           EVENT_NAME: ${{ github.event_name }}
           PHYSICS_CHANGE: ${{ steps.physics-label.outputs.found || 'false' }}
           FULL_MATRIX: ${{ steps.full-matrix-label.outputs.found || 'false' }}
@@ -462,7 +461,6 @@ jobs:
           UTIL_CHANGED: ${{ needs.detect-changes.outputs.util-changed || 'false' }}
           BUILD_CHANGED: ${{ needs.detect-changes.outputs.build-changed || 'false' }}
           CI_CHANGED: ${{ needs.detect-changes.outputs.ci-changed || 'false' }}
-          TESTS_CHANGED: ${{ needs.detect-changes.outputs.tests-changed || 'false' }}
           INPUT_MATRIX_CONFIG: ${{ inputs.matrix_config }}
           INPUT_PLAT_LINUX: ${{ inputs.plat_linux }}
           INPUT_PLAT_MACOS_INTEL: ${{ inputs.plat_macos_intel }}
@@ -474,7 +472,6 @@ jobs:
           INPUT_PY315: ${{ inputs.py315 }}
           INPUT_TEST_TIER: ${{ inputs.test_tier }}
           INPUT_LOWEST_DIRECT_DEPS: ${{ inputs.lowest_direct_deps }}
-          GITHUB_REF: ${{ github.ref }}
           PR_PYPROJECT: _pr_meta/pyproject.toml
         run: bash .github/scripts/determine-matrix.sh
 
@@ -520,7 +517,6 @@ jobs:
           SITE_FILES: ${{ needs.detect-changes.outputs.site-files || '[]' }}
           PYPROJECT_FILES: ${{ needs.detect-changes.outputs.pyproject-files || '[]' }}
           NEEDS_BUILD: ${{ (needs.detect-changes.outputs.needs-build == 'true' || needs.determine_matrix.outputs.physics_change == 'true') && 'true' || 'false' }}
-          GATE_AXIS_SCHEMA: '2'
           PHYSICS_CHANGE: ${{ needs.determine_matrix.outputs.physics_change || 'false' }}
           TEST_TIER: ${{ needs.determine_matrix.outputs.test_tier }}
           BUILDPLAT_JSON: ${{ needs.determine_matrix.outputs.buildplat }}
@@ -539,7 +535,7 @@ jobs:
             const script = require('./.github/scripts/post-ci-summary.js');
             await script({ github, context });
 
-  # Schema 2 source-checkout lanes (#2349 W1-6): start at t=0 once
+  # Source-checkout lanes (#2349): start at t=0 once
   # determine_matrix completes, without waiting for wheel or MCP builds.
   # SUEWS_SOURCE_LANE_ONLY=1 loads supy and suews_mcp directly from source and
   # blocks compiled extensions.
@@ -618,7 +614,7 @@ jobs:
       lane_test_tier: ${{ needs.determine_matrix.outputs.test_tier }}
       is_testpypi_build: ${{ (github.event_name == 'schedule' || (startsWith(github.ref, 'refs/tags/') && contains(github.ref, 'dev'))) && 'true' || 'false' }}
       build_profile: ${{ inputs.build_profile || 'release' }}
-      # Schema 2 wheel-backed lanes (#2349 W1-6):
+      # Wheel-backed lanes (#2349):
       # - native runs once per built OS on cp312 (the abi3 build floor).
       # - os_compat runs the cross-OS slice on cp312 on every built non-Linux OS
       #   (on Linux each os_compat test already runs in its primary lane).
@@ -633,7 +629,7 @@ jobs:
       abi3_smoke_python_json: ${{ needs.determine_matrix.outputs.abi3_smoke_python || '[]' }}
       # Full-physics runs on Linux PRs and the merge queue split physics tests
       # into parallel shards in the wheel's manylinux image; physics-core stays
-      # inside the wheel job (~50 s) via SCHEMA_V2_UNSHARDED_TIERS.
+      # inside the wheel job (~50 s) via WHEEL_JOB_PHYSICS_TIERS.
       split_tests: >-
         ${{ matrix.buildplat[1] == 'manylinux' &&
         (needs.determine_matrix.outputs.test_tier == 'standard' || needs.determine_matrix.outputs.test_tier == 'physics-full') &&
@@ -886,10 +882,10 @@ jobs:
   # that never import supy, so CI can run them without building — that is
   # what keeps the check cheap for test-only PRs.
   #
-  #  1. Every test file must declare `physics` or `api` (gh#1300). The
-  #     runtime counterpart is a pytest_collection_finish hook in
-  #     test/conftest.py, which catches the same thing during normal
-  #     full-tree pytest runs.
+  #  1. Every test file names one axis: `tooling`, `unit`, `native` or
+  #     `physics` (gh#1300). The runtime counterpart is a
+  #     pytest_collection_finish hook in test/conftest.py, which catches the
+  #     same thing during normal full-tree pytest runs.
   #  2. No test may inspect an imported module through `<module>.__file__`;
   #     use `importlib.resources` for packaged data instead. See
   #     `.claude/rules/tests/patterns.md` ("Locating packaged data").
@@ -928,7 +924,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Lint physics/api marker coverage
+      - name: Check test markers
         shell: bash
         run: python scripts/lint/check_test_markers.py
 
@@ -1255,7 +1251,6 @@ jobs:
       - name: Check every core test passed on Linux
         shell: bash
         env:
-          GATE_AXIS_SCHEMA: '2'
           TEST_TIER: ${{ needs.determine_matrix.outputs.test_tier }}
           PHYSICS_PYTHON: ${{ fromJson(needs.determine_matrix.outputs.python)[0] }}
           SOURCE_PYTHON: ${{ fromJson(needs.determine_matrix.outputs.source_python || needs.determine_matrix.outputs.python)[0] }}
@@ -1263,7 +1258,7 @@ jobs:
           REQUIRE_OS_COMPAT: ${{ contains(needs.determine_matrix.outputs.os_compat_buildplat || needs.determine_matrix.outputs.buildplat, '"ubuntu-latest"') }}
         run: |
           python -m pip install --quiet pytest==9.1.1
-          args=(--schema 2 --tier "$TEST_TIER"
+          args=(--tier "$TEST_TIER"
                 --physics-python "$PHYSICS_PYTHON"
                 --source-python "$SOURCE_PYTHON"
                 --abi3-smoke-python "$ABI3_SMOKE_PYTHON"
@@ -1335,11 +1330,10 @@ jobs:
           echo "result=${result}" >> "$GITHUB_OUTPUT"
 
       # build_wheels aggregates every platform's wheel build and its chained
-      # Schema 2 wheel-backed lanes (physics, native, os_compat, abi3_smoke),
-      # while tooling and unit run independently from source at t=0.
+      # wheel-backed lanes (physics, native, os_compat, abi3_smoke), while
+      # tooling and unit run independently from source at t=0.
       - name: Check build results
         env:
-          GATE_AXIS_SCHEMA: '2'
           EVENT_NAME: ${{ github.event_name }}
           DETECT_CHANGES_RESULT: ${{ needs.detect-changes.result }}
           BUILD_WHEELS_RESULT: ${{ needs.build_wheels.result }}
@@ -1349,19 +1343,11 @@ jobs:
           NATIVE_RESULT: ${{ needs.build_wheels.result }}
           PHYSICS_RESULT: ${{ needs.build_wheels.result }}
           OS_COMPAT_RESULT: ${{ needs.build_wheels.result }}
-          # os_compat cells run inside build_wheels, so its result is build_wheels';
-          # required whenever wheels are, including when determine_matrix schedules
-          # no os_compat cell (it never schedules Linux, and the default PR matrix
-          # is Linux only).
-          OS_COMPAT_REQUIRED: ${{ (needs.detect-changes.outputs.needs-build == 'true' || needs.determine_matrix.outputs.physics_change == 'true') && 'true' || 'false' }}
-          # The scheduled cells, so the gate reports an empty list as "none
-          # scheduled" instead of a success no os_compat cell earned.
+          # Every platform built, apart from Linux, must be in the os_compat list.
           OS_COMPAT_BUILDPLAT: ${{ needs.determine_matrix.outputs.os_compat_buildplat }}
-          # Every non-Linux platform built must have one of those cells.
           BUILT_PLATFORMS: ${{ needs.determine_matrix.outputs.buildplat }}
           ABI3_SMOKE_RESULT: ${{ needs.determine_matrix.outputs.abi3_smoke_buildplat != '[]' && needs.build_wheels.result || 'skipped' }}
           ABI3_SMOKE_PYTHON: ${{ needs.determine_matrix.outputs.abi3_smoke_python || '[]' }}
-          ABI3_SMOKE_REQUIRED: ${{ (needs.detect-changes.outputs.needs-build == 'true' || needs.determine_matrix.outputs.physics_change == 'true') && needs.determine_matrix.outputs.abi3_smoke_python != '[]' && 'true' || 'false' }}
           CORE_GUARD_RESULT: ${{ needs.core_guard.result }}
           TEST_TIER: ${{ needs.determine_matrix.outputs.test_tier }}
           CHECK_MARKERS_RESULT: ${{ needs.check_test_markers.result }}
@@ -1488,7 +1474,7 @@ jobs:
       - build_mcp
       - create_nightly_tag
       - verify-release-tag
-    # Publish only when every Schema 2 axis succeeded (source tooling/unit,
+    # Publish only when every test lane succeeded (source tooling/unit,
     # per-OS wheels + physics + native + os_compat, cross-CPython abi3_smoke,
     # and MCP build).
     if: |
@@ -1538,7 +1524,7 @@ jobs:
       - build_mcp
       - create_nightly_tag
       - verify-release-tag
-    # Production tags only: every Schema 2 axis must pass (source tooling/unit,
+    # Production tags only: every test lane must pass (source tooling/unit,
     # every platform wheel + physics + native + os_compat, cross-CPython
     # abi3_smoke across cp313..cp315, and MCP build).
     if: |

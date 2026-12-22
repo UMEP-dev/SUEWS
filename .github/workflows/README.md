@@ -30,13 +30,14 @@ When triggering via Actions tab → "Run workflow", you can configure:
   - `minimal` - Linux only, Python 3.12 + 3.15
   - `custom` - Use individual platform/Python toggles
 - **deploy_target**: `none` (validation) or `testpypi` (PyPI restricted to tags)
-- **test_tier**: `smoke`, `core`, `cfg`, `standard`, or `all`
+- **test_tier**: `all`, `physics-full`, `standard`, `physics-core`, `core`,
+  `cfg`, or `smoke`
 
 Every cp312-abi3 wheel also covers the current Windows QGIS 3 LTR and QGIS 4
 Python line. Both use Python 3.12 on Windows; the runtime pin is
 `numpy>=1.22` and the Rust bridge has no NumPy C-ABI dependency.
 
-**Test tier routing (Schema 2, `GATE_AXIS_SCHEMA=2`):**
+**Test tier routing:**
 - **Source-checkout lanes (`tooling`, `unit`)** start at `t=0` via
   `test-source-lane-reusable.yml` on Linux with `SUEWS_SOURCE_LANE_ONLY=1`
   without waiting for a wheel or MCP build (`unit` runs in 4 shards on every
@@ -90,14 +91,14 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   - `native | cp312 | manylinux x86_64 shard K-of-2` runs Linux native tests in
     two shards.
 
-  `test layout` (`scripts/suews/ci_test_layout.py --schema 2`) turns the call's
+  `test layout` (`scripts/suews/ci_test_layout.py`) turns the call's
   inputs into those jobs; small tiers (`smoke`, `core`, `cfg`) and
   `physics-core` stay inside the wheel job and are never sharded. The source,
   wheel-backed, and physics shard lanes install with uv and a cache. The
   lowest-direct dependency smoke tests run inside the Linux call as soon as its
   wheel exists.
 - **Core tests always pass on Linux before a merge.** The `Core-test guard
-  (Linux)` job (`scripts/suews/check_core_guard.py --schema 2`) runs on every
+  (Linux)` job (`scripts/suews/check_core_guard.py`) runs on every
   ready-tier run (`physics-core`, `standard`, or `physics-full`) and `PR build
   validation` requires it. It reads the Linux lanes' per-test metrics and the
   suite inventory recorded by the Linux `cp312` `native` cell with no `-m`
@@ -122,7 +123,7 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   (Linux, macOS arm64, Windows); use it for build-system, Fortran I/O and
   path-handling changes. It is read live when the run starts, so add it and
   then re-run the workflow (or push). The `pr_api_lane` dispatch input
-  (backward-compatible input key) enables the Schema 2 pull-request sharding
+  (backward-compatible input key) enables the pull-request sharding
   layout (Linux `native` 2-way sharded, split Linux
   full-physics shards) and `Core-test guard (Linux)` on a manual dispatch so
   the PR layout can be measured on a branch.

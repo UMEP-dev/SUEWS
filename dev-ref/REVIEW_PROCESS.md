@@ -70,7 +70,7 @@ Per [`.claude/rules/physics-change-evidence.md`](../.claude/rules/physics-change
   1. **A `## Scientific evidence` section in the PR body** following the tiered presentation, figure-hosting, data-licensing, and commit-provenance protocol in [`.claude/rules/physics-change-evidence.md`](../.claude/rules/physics-change-evidence.md) (narrow fixes complete in the body; formulation or multi-site changes use an executive summary plus linked PR comments for figures and full tables).
   2. **Domain-owner sign-off** from the owner specified in [`MAINTAINERS.md`](../MAINTAINERS.md) or, by default, the software maintainer.
   3. **Reference-fixture refresh in the same PR**, generated from the CI `reference-regenerated-cp312-manylinux-x86_64` artefact (`scripts/suews/gen_sample_output.py`, updating both the shards and `test/fixtures/data_test/provenance.json`).
-  4. **Green `physics-full` CI tier** before merge (`determine-matrix.sh` automatically selects `test_tier=physics-full` on ready PRs and merge-queue runs carrying `0-physics:change` or `0-numerics:change`).
+  4. **Green `physics-full` CI tier** before merge (`determine-matrix.sh` automatically selects `test_tier=physics-full` on PRs carrying `0-physics:change` or `0-numerics:change`, and on every merge-queue run).
 - **Every `0-numerics:change` PR** (no process-formulation change; constant precision, unit conversions, or floating-point representation strictly within the threshold in [`.claude/rules/physics-change-evidence.md`](../.claude/rules/physics-change-evidence.md)) MUST include same-PR fixture refresh, a per-variable numerical change table in the PR body, and green `physics-full` CI, without requiring `## Scientific evidence` or domain-owner sign-off.
 
 ### 4. Scientific Review Request

@@ -1,0 +1,315 @@
+"""What each run builds and tests (``.github/scripts/determine-matrix.sh``)."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import subprocess
+from typing import Any
+
+import pytest
+import yaml
+
+from scripts.suews import ci_tiers
+
+pytestmark = [
+    pytest.mark.tooling,
+    pytest.mark.skipif(
+        os.name == "nt", reason="determine-matrix.sh runs on Linux only"
+    ),
+    pytest.mark.contract("C-TOOLING"),
+]
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+LINUX = ["ubuntu-latest", "manylinux", "x86_64"]
+MACOS_INTEL = ["macos-15-intel", "macosx", "x86_64"]
+MACOS_ARM = ["macos-15", "macosx", "arm64"]
+WINDOWS = ["windows-2025", "win", "AMD64"]
+EVERY_PLATFORM = [LINUX, MACOS_INTEL, MACOS_ARM, WINDOWS]
+# macOS Intel runners are too scarce for the lane that tries other Pythons.
+NOT_INTEL = [LINUX, MACOS_ARM, WINDOWS]
+
+NEWEST = ["cp315"]
+EVERY_LATER = ["cp313", "cp314", "cp315"]
+
+MERGE_QUEUE = {"EVENT_NAME": "merge_group"}
+DISPATCH = {"EVENT_NAME": "workflow_dispatch", "INPUT_TEST_TIER": "standard"}
+CUSTOM = {**DISPATCH, "INPUT_MATRIX_CONFIG": "custom"}
+
+
+@pytest.fixture(scope="module")
+def job() -> dict[str, Any]:
+    """Return the workflow job that runs the script."""
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    return workflow["jobs"]["determine_matrix"]
+
+
+@pytest.fixture
+def run(job: dict[str, Any], tmp_path: Path) -> Any:
+    """Run the script as the job does, for a pull request that changed only tests.
+
+    The returned function takes what is different in this run, and gives back the
+    exit code, the outputs and the log.
+    """
+    (step,) = (s for s in job["steps"] if "determine-matrix.sh" in s.get("run", ""))
+    pyproject = tmp_path / "pyproject.toml"
+    output = tmp_path / "output"
+
+    def run_script(
+        changes: dict[str, str], requires_python: str = ">=3.12"
+    ) -> tuple[int, dict[str, Any], str]:
+        # GitHub passes "" for an input that this kind of run does not have.
+        env = {**dict.fromkeys(step["env"], ""), "EVENT_NAME": "pull_request"}
+        assert changes.keys() <= env.keys(), "the workflow does not pass this value"
+        pyproject.write_text(
+            f'[project]\nrequires-python = "{requires_python}"\n', encoding="utf-8"
+        )
+        output.write_text("", encoding="utf-8")
+        proc = subprocess.run(
+            ["bash", str(REPO_ROOT / ".github/scripts/determine-matrix.sh")],
+            env={
+                "PATH": os.environ["PATH"],
+                **env,
+                "PR_PYPROJECT": str(pyproject),
+                "GITHUB_OUTPUT": str(output),
+                **changes,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        lines = output.read_text(encoding="utf-8").splitlines()
+        outputs = {
+            name: json.loads(value) if value.startswith("[") else value
+            for name, value in (line.split("=", 1) for line in lines)
+        }
+        return proc.returncode, outputs, proc.stdout + proc.stderr
+
+    return run_script
+
+
+def plan(
+    built: list[list[str]],
+    tier: str,
+    full_physics_because: str,
+    later: list[str],
+    *,
+    later_on: list[list[str]] | None = None,
+    floor: str = "cp312",
+) -> dict[str, Any]:
+    """Return every output of a run.
+
+    ``later`` are the Pythons other than the wheel's own on which the installed
+    wheel is tried, on the platforms ``later_on`` (default: all that were built).
+    """
+    return {
+        "buildplat": built,
+        "native_buildplat": built,
+        "os_compat_buildplat": [platform for platform in built if platform != LINUX],
+        "abi3_smoke_buildplat": (later_on or built) if later else [],
+        "abi3_smoke_python": later,
+        "source_lanes": ["tooling", "unit"],
+        "python": [floor],
+        "source_python": [floor],
+        "native_python": [floor],
+        "bookend_python": [floor, "cp315"] if floor != "cp315" else ["cp315"],
+        "test_tier": tier,
+        "physics_full_trigger": full_physics_because,
+    }
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        # Pull requests: Linux only, and the full physics suite when the compiled
+        # code may have changed or a label says that results do.
+        pytest.param(
+            {}, plan([LINUX], "physics-core", "none", NEWEST), id="pr-other-paths"
+        ),
+        pytest.param(
+            {"PYTHON_CHANGED": "true", "UTIL_CHANGED": "true", "CI_CHANGED": "true"},
+            plan([LINUX], "physics-core", "none", NEWEST),
+            id="pr-python",
+        ),
+        *(
+            pytest.param(
+                {flag: "true"},
+                plan([LINUX], "physics-full", "compiled_or_build_change", NEWEST),
+                id=f"pr-{flag.removesuffix('_CHANGED').lower()}",
+            )
+            for flag in ("FORTRAN_CHANGED", "RUST_CHANGED", "BUILD_CHANGED")
+        ),
+        pytest.param(
+            {"FORTRAN_CHANGED": "true", "IS_DRAFT": "true"},
+            plan([LINUX], "physics-full", "compiled_or_build_change", NEWEST),
+            id="pr-draft-runs-no-less",
+        ),
+        pytest.param(
+            {"PHYSICS_CHANGE": "true"},
+            plan([LINUX], "physics-full", "classification_label", NEWEST),
+            id="pr-label",
+        ),
+        pytest.param(
+            {"FULL_MATRIX": "true"},
+            plan(NOT_INTEL, "physics-core", "none", NEWEST),
+            id="pr-every-platform",
+        ),
+        # The merge queue: full physics always, Windows when the wheel may differ,
+        # and no other Python, because the pull request has tried it.
+        pytest.param(
+            MERGE_QUEUE,
+            plan([LINUX], "physics-full", "merge_group", []),
+            id="queue-other-paths",
+        ),
+        *(
+            pytest.param(
+                {**MERGE_QUEUE, flag: "true"},
+                plan([LINUX, WINDOWS], "physics-full", "merge_group", []),
+                id=f"queue-{flag.removesuffix('_CHANGED').lower()}",
+            )
+            for flag in (
+                "FORTRAN_CHANGED",
+                "RUST_CHANGED",
+                "BUILD_CHANGED",
+                "PYTHON_CHANGED",
+                "UTIL_CHANGED",
+                "CI_CHANGED",
+            )
+        ),
+        pytest.param(
+            {**MERGE_QUEUE, "PHYSICS_CHANGE": "true"},
+            plan([LINUX, WINDOWS], "physics-full", "classification_label", []),
+            id="queue-label",
+        ),
+        # The nightly and a release: everything.
+        pytest.param(
+            {"EVENT_NAME": "schedule"},
+            plan(EVERY_PLATFORM, "all", "schedule", EVERY_LATER, later_on=NOT_INTEL),
+            id="nightly",
+        ),
+        pytest.param(
+            {"EVENT_NAME": "push"},
+            plan(EVERY_PLATFORM, "all", "tag_release", EVERY_LATER, later_on=NOT_INTEL),
+            id="release-tag",
+        ),
+        # A manual run: what was asked for.
+        pytest.param(
+            {**DISPATCH, "INPUT_MATRIX_CONFIG": "full"},
+            plan(EVERY_PLATFORM, "standard", "none", EVERY_LATER, later_on=NOT_INTEL),
+            id="manual-full",
+        ),
+        pytest.param(
+            {**DISPATCH, "INPUT_MATRIX_CONFIG": "pr"},
+            plan(NOT_INTEL, "standard", "none", NEWEST),
+            id="manual-pr",
+        ),
+        pytest.param(
+            {**DISPATCH, "INPUT_MATRIX_CONFIG": "minimal"},
+            plan([LINUX], "standard", "none", NEWEST),
+            id="manual-minimal",
+        ),
+        *(
+            pytest.param(
+                {**CUSTOM, f"INPUT_PLAT_{name}": "true", "INPUT_PY312": "true"},
+                plan([platform], "standard", "none", []),
+                id=f"manual-custom-{name.lower()}",
+            )
+            for name, platform in (
+                ("LINUX", LINUX),
+                ("MACOS_INTEL", MACOS_INTEL),
+                ("MACOS_ARM", MACOS_ARM),
+                ("WINDOWS", WINDOWS),
+            )
+        ),
+        pytest.param(
+            {
+                **CUSTOM,
+                "INPUT_PLAT_LINUX": "true",
+                "INPUT_PLAT_WINDOWS": "true",
+                "INPUT_PY313": "true",
+                "INPUT_PY314": "true",
+                "INPUT_PY315": "true",
+                "INPUT_LOWEST_DIRECT_DEPS": "true",
+            },
+            plan([LINUX, WINDOWS], "standard", "none", EVERY_LATER),
+            id="manual-custom-pythons",
+        ),
+    ],
+)
+def test_what_a_run_builds_and_tests(
+    run: Any, changes: dict[str, str], expected: dict[str, Any]
+) -> None:
+    status, outputs, log = run(changes)
+
+    assert status == 0, log
+    assert outputs == expected
+
+
+@pytest.mark.parametrize("tier", ci_tiers.PHYSICS_TIERS)
+def test_a_manual_run_keeps_the_tier_it_was_given(run: Any, tier: str) -> None:
+    changes = {**DISPATCH, "INPUT_MATRIX_CONFIG": "minimal", "INPUT_TEST_TIER": tier}
+    _, outputs, _ = run(changes)
+
+    assert outputs["test_tier"] == tier
+    # The label has to agree with the marker expression the tier stands for.
+    runs_slow = ci_tiers.matches(
+        ci_tiers.tier_expression("physics", tier), ("physics", "slow")
+    )
+    assert outputs["physics_full_trigger"] == (
+        "workflow_dispatch" if runs_slow else "none"
+    )
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({**DISPATCH, "INPUT_TEST_TIER": "physics_core"}, "invalid INPUT_TEST_TIER"),
+        ({**DISPATCH, "INPUT_MATRIX_CONFIG": "all"}, "invalid INPUT_MATRIX_CONFIG"),
+        ({**CUSTOM, "INPUT_PY312": "true"}, "at least one platform"),
+        ({**CUSTOM, "INPUT_PLAT_LINUX": "true"}, "at least one Python version"),
+        (
+            {
+                **CUSTOM,
+                "INPUT_PLAT_WINDOWS": "true",
+                "INPUT_PY312": "true",
+                "INPUT_LOWEST_DIRECT_DEPS": "true",
+            },
+            "requires plat_linux=true",
+        ),
+    ],
+)
+def test_a_manual_run_that_makes_no_sense_is_refused(
+    run: Any, changes: dict[str, str], message: str
+) -> None:
+    status, _, log = run(changes)
+
+    assert status == 1
+    assert message in log
+
+
+def test_the_wheel_is_built_on_the_oldest_supported_python(run: Any) -> None:
+    """``requires-python`` moves the floor, and at the newest Python no other is left."""
+    _, outputs, _ = run({}, requires_python=">=3.14")
+    assert outputs == plan([LINUX], "physics-core", "none", NEWEST, floor="cp314")
+
+    _, outputs, _ = run({}, requires_python=">=3.15")
+    assert outputs == plan([LINUX], "physics-core", "none", [], floor="cp315")
+
+
+def test_the_job_passes_on_everything_the_script_says(
+    job: dict[str, Any], run: Any
+) -> None:
+    """An output that is not passed on reads as empty in every job that needs it."""
+    _, outputs, _ = run({})
+    passed_on = {
+        name for name, value in job["outputs"].items() if "steps.set-matrix." in value
+    }
+    assert passed_on == outputs.keys()
+    for name in passed_on:
+        assert job["outputs"][name] == f"${{{{ steps.set-matrix.outputs.{name} }}}}"

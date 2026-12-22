@@ -104,10 +104,6 @@ porosity can change, that is, where ``lai_max`` is greater than ``lai_min``.
 - Where ``lai_max`` is not greater than ``lai_min``, the run still keeps the
   initial porosity within its two limits, so an initial porosity outside
   them is judged both as given and as kept.
-- With ``lambdap_dependent`` the computed displacement height is negative,
-  and the run stops whatever ``z`` is, where buildings and trees cover very
-  little of the site: a plan area index of about 0.011 or less, with trees
-  counted by one minus their porosity. This is not checked.
 
 .. container:: rulebook-refs
 

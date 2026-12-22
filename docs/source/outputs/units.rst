@@ -156,11 +156,10 @@ part-way through a day writes no row for that day.
 
 **Missing values and zeros.** Heating degree days are calculated when
 :input:option:`emissions <modelphysics.emissions>` uses the ``l11``, ``j11`` or
-``l11_updated`` heat method (codes whose last digit is 1 to 6), and cooling
-degree days when it uses ``j11`` or ``l11_updated`` (last digit 2, 3, 5 or 6). A
-term that is not calculated is missing: ``NaN`` in memory, ``-999`` in text
-files and null in Parquet. Zero means that the term was calculated and no step
-was below the heating base (or above the cooling base).
+``l11_updated`` heat method, and cooling degree days when it uses ``j11`` or
+``l11_updated``. A term that is not calculated is missing: ``NaN`` in memory,
+``-999`` in text files and null in Parquet. Zero means that the term was
+calculated and no step was below the heating base (or above the cooling base).
 
 **Older output.** Releases up to 2026.6.5, and development versions up to output
 contract ``7.0.0``, wrote ``HDD1_h`` and ``HDD2_c`` instead. These hold the mean

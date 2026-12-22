@@ -59,7 +59,7 @@ from .type import (
     df_from_col_items,
     df_from_cols,
     is_bool_scalar_or_wrapped,
-    is_ohm_active_for_storage_heat,
+    is_ohm_inc_qf_read,
     merge_df_state_col_items,
     normalise_inactive_stebbs_scalar,
     reject_bool_input,
@@ -382,8 +382,8 @@ class OhmIncQf(Enum):
     """
     Controls inclusion of anthropogenic heat flux in OHM storage heat calculations.
 
-    0: EXCLUDE - Use Q* only (required when storage_heat is ohm)
-    1: INCLUDE - Use Q*+QF (for other OHM-based storage heat methods)
+    0: EXCLUDE - Use Q* only (required when storage_heat is ohm or dyohm_building)
+    1: INCLUDE - Use Q*+QF (not accepted with ohm or dyohm_building; no effect with other storage heat methods)
     """
 
     EXCLUDE = 0
@@ -834,6 +834,11 @@ for enum_class in [
     SameEmissivityRoof,
 ]:
     yaml.add_representer(enum_class, yaml_equivalent_of_default)
+
+
+# Storage heat methods that read ``ohm_inc_qf``. DyOHM and STEBBS use the net
+# radiation of each surface, which never includes the anthropogenic heat flux.
+OHM_INC_QF_STORAGE_HEAT = ("ohm", "dyohm_building")
 
 
 def _implicit_ehc_read_when() -> dict:
@@ -1305,7 +1310,7 @@ class ModelPhysics(DataModelBase):
 
     def _is_ohm_validation_active(self) -> bool:
         """Return True when ``ohm_inc_qf`` is strictly validated."""
-        return is_ohm_active_for_storage_heat(resolve_storage_heat_code(self))
+        return is_ohm_inc_qf_read(resolve_storage_heat_code(self))
 
     def _is_ehc_validation_active(self) -> bool:
         """Return True when ``ehc_surface_coupling`` is strictly validated."""
@@ -1678,9 +1683,10 @@ class ModelPhysics(DataModelBase):
     ohm_inc_qf: FlexibleRefValue(OhmIncQf) = Field(
         default=OhmIncQf.EXCLUDE,
         description=_enum_description(OhmIncQf),
-        json_schema_extra={"authored_when": always(),
+        json_schema_extra={
+            "authored_when": read_when(is_in(STORAGE_HEAT, *OHM_INC_QF_STORAGE_HEAT)),
             "unit": None,
-            "read_when": read_when(not_in(STORAGE_HEAT, "observed", "ehc")),
+            "read_when": read_when(is_in(STORAGE_HEAT, *OHM_INC_QF_STORAGE_HEAT)),
             "depends_on": ["emissions"],
             "provides_to": ["storage_heat"],
             "note": "Controls whether QF from emissions is added to Q* in OHM-based storage heat calculations.",
@@ -1818,7 +1824,7 @@ class ModelPhysics(DataModelBase):
         sh_code = resolve_storage_heat_code(self)
         coupling = resolve_ehc_coupling_code(self)
         self._sync_physics_validation_state(
-            ohm_active=is_ohm_active_for_storage_heat(sh_code),
+            ohm_active=is_ohm_inc_qf_read(sh_code),
             ehc_active=(sh_code is None or sh_code == 5),
             ehc_implicit_active=(
                 (sh_code is None or sh_code == 5)
@@ -2237,7 +2243,7 @@ class ModelPhysics(DataModelBase):
             sh_val = int(df.loc[grid_id, (sh_col, "0")])
         except KeyError:
             raise ValueError(f"Missing attribute '{sh_col}' in the DataFrame")
-        ohm_active_df = is_ohm_active_for_storage_heat(sh_val)
+        ohm_active_df = is_ohm_inc_qf_read(sh_val)
         ehc_active_df = sh_val == 5
 
         ehc_coupling_raw = (

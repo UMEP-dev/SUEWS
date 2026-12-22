@@ -39,7 +39,8 @@ proof that there are no others.
 
 ``authored_when`` requires explicit authored input independently of read activation
 (for structural roots and core physics choices); it uses the same condition
-vocabulary and is not inherited by descendants.
+vocabulary and is not inherited by descendants. ``ohm_inc_qf`` is the one core
+choice asked for only where it is read (gh#3054).
 
 Other presence is evaluated after model defaults (gh#2686): the structure pre-check reports a
 missing/null value only when it is read AND required by the schema. A field's

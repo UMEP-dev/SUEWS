@@ -1260,7 +1260,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         description=(
             "Checks the required physics options in ``model.physics`` and, when "
             "STEBBS is active, the STEBBS switches under ``model.physics.stebbs`` "
-            "(``ohm_inc_qf`` is skipped when OHM is not used). An option set "
+            "(``ohm_inc_qf`` is skipped unless storage heat is ``ohm`` or "
+            "``dyohm_building``, which read it). An option set "
             "explicitly to null is a blocking error. Options missing altogether are "
             "reported here only when ``schema_completeness`` did not run, as it "
             "reports them otherwise."
@@ -2169,6 +2170,8 @@ class ValidationContext:
     effective_fixes: str = "suggest"
     profile: str = "public"
     written_switch_paths: Mapping[str, str] | None = None
+    # Paths the user set, as the resolution step records them; None if unknown.
+    user_set_paths: frozenset[str] | None = None
     blocked_instances: tuple[tuple[int, str], ...] = ()
     _cached_view: TypedConfigView = field(init=False, repr=False, compare=False)
 

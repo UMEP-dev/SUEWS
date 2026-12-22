@@ -323,7 +323,7 @@ Warn when provisional output groups are requested without opt-in.
      - Validate the consistency of interdependent physics options.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`
-     - Checks the required physics options in ``model.physics`` and, when STEBBS is active, the STEBBS switches under ``model.physics.stebbs`` (``ohm_inc_qf`` is skipped when OHM is not used).
+     - Checks the required physics options in ``model.physics`` and, when STEBBS is active, the STEBBS switches under ``model.physics.stebbs`` (``ohm_inc_qf`` is skipped unless storage heat is ``ohm`` or ``dyohm_building``, which read it).
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`
      - Refuse null or non-finite scheme-gated physics fields.
@@ -384,9 +384,10 @@ Physics options not left empty
 
 Checks the required physics options in ``model.physics`` and, when STEBBS is
 active, the STEBBS switches under ``model.physics.stebbs`` (``ohm_inc_qf`` is
-skipped when OHM is not used). An option set explicitly to null is a blocking
-error. Options missing altogether are reported here only when
-``schema_completeness`` did not run, as it reports them otherwise.
+skipped unless storage heat is ``ohm`` or ``dyohm_building``, which read it).
+An option set explicitly to null is a blocking error. Options missing
+altogether are reported here only when ``schema_completeness`` did not run, as
+it reports them otherwise.
 
 .. container:: rulebook-refs
 
@@ -407,7 +408,7 @@ Physics scheme fields set
 
 Refuse null or non-finite scheme-gated physics fields.
 
-``ohm_inc_qf`` (read by OHM storage heat), ``ehc_surface_coupling`` and
+``ohm_inc_qf`` (read by ``ohm`` and ``dyohm_building`` storage heat), ``ehc_surface_coupling`` and
 the implicit EHC controls and indoor resistances (read by EHC storage
 heat) cannot be null while their scheme reads them; when their scheme
 does not read them they must still not be NaN or infinite.

@@ -925,15 +925,22 @@ class SUEWSSimulation:
         return str((self._config_path.parent / Path(path_str)).resolve())
 
     def _resolve_output_path(self, path: Union[str, Path]) -> Path:
-        """Resolve an output path relative to the loaded config file."""
+        """Resolve an output path relative to the loaded config file.
+
+        The packaged sample is the exception: its folder belongs to the
+        installation, so its output goes to the working folder (gh#3057).
+        """
         path_str = str(path)
         path_output = Path(path_str).expanduser()
 
         if path_output.is_absolute() or PurePosixPath(path_str).is_absolute():
             return path_output
-        if self._config_path is not None:
-            return (self._config_path.parent / path_output).resolve()
-        return path_output
+        if self._config_path is None:
+            return path_output
+        folder = self._config_path.parent
+        if folder.is_relative_to(Path(__file__).resolve().parent):
+            folder = Path.cwd()
+        return (folder / path_output).resolve()
 
     @staticmethod
     def _load_forcing_from_list(
@@ -1458,7 +1465,9 @@ class SUEWSSimulation:
         Parameters
         ----------
         output_path : str or Path, optional
-            Output directory path. If None, uses current directory.
+            Output directory path. If None, ``output.dir`` of the configuration
+            is used, relative to the configuration file, or to the working
+            folder for the packaged sample; without it, the working folder.
         save_kwargs : dict
             Additional keyword arguments for customising output.
 

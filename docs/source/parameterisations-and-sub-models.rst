@@ -46,7 +46,7 @@ The decaying factor can still end the iteration on these tests without reaching 
 Passing these tests does not establish a vanishing unrelaxed stability residual or bound differences from the unrelaxed model.
 After the loop, any required flux-sign reconciliation uses the unrelaxed solve and recomputes its dependent scales.
 
-With resistance method 2, the stability-corrected resistance before any velocity scale is added is
+The stability-corrected resistance before any velocity scale is added is
 
 .. math::
 
@@ -145,20 +145,19 @@ with buildings also needs a facet-resolved storage heat method, here EHC; see
 
    model:
      physics:
-       net_radiation: ldown_ss_air
+       net_radiation: {spartacus: {ldown: air}}
        kdown_split_method: reindl
        storage_heat: ehc
        ohm_inc_qf: exclude
 
-EHC does not use ``ohm_inc_qf``, but ``suews validate`` asks for it.
+EHC does not use ``ohm_inc_qf``; give ``exclude`` if ``suews validate`` asks for it.
 
-The ``perez`` option retains method number 3 and the default calculation.
+The ``perez`` option keeps the default calculation.
 It uses the no-time-series-correction DIRINT coefficients, without the
 neighbouring-timestep variability correction. Here Perez refers to the
 global-to-direct irradiance conversion method, not the separate Perez
-sky-diffuse transposition model. Configurations using the previous text
-selector for method 3 must now use ``perez`` or numeric ``3``.
-Schema ``2026.6.dev5`` provides a migration for older YAMLs; see
+sky-diffuse transposition model.
+Schema ``2026.6.dev5`` renamed the option and provides a migration for older YAMLs; see
 :ref:`schema_dev5_shortwave_migration` for the conversion command.
 
 Reindl uses the extraterrestrial clearness index, solar altitude, air
@@ -252,8 +251,8 @@ Anthropogenic heat flux, :math:`Q_F`
    -  **GreaterQF** :cite:`I11`. A new version has been now included in UMEP. To distinguish it is referred to as `GQF`_
 
 #. |EXP| Anthropogenic heat flux calculated by the building energy model
-   STEBBS can supply |QF| directly to the grid energy balance with emissions
-   method ``7``. See :ref:`STEBBS anthropogenic heat <stebbs_anthropogenic_heat>`
+   STEBBS can supply |QF| directly to the grid energy balance with
+   ``emissions: stebbs``. See :ref:`STEBBS anthropogenic heat <stebbs_anthropogenic_heat>`
    for building-fraction scaling, required physics options and source accounting.
 
 Storage heat flux, :math:`\Delta Q_S`
@@ -262,9 +261,9 @@ Storage heat flux, :math:`\Delta Q_S`
 #. Several sub-models are available to estimate the storage heat flux, selected with ``model.physics.storage_heat`` (see the generated :ref:`storage_heat <storage_heat>` reference):
 
    -  **OHM** (Objective Hysteresis Model) :cite:`G91,GO99,GO02`. Storage heat flux is calculated using empirically-fitted relations with net all-wave radiation and the rate of change in net all-wave radiation.
-   -  **ESTM** (Element Surface Temperature Method) :cite:`O05`. Heat transfer through urban facets (roof, wall, road, interior) is calculated from surface temperature measurements and knowledge of material properties. **Not available in this version:** the YAML interface carries no surface-temperature input for it, so selecting ``storage_heat: estm`` (method 4) is rejected at validation; use EHC or DyOHM.
-   -  **EHC** (Explicit Heat Conduction; ``storage_heat: ehc``, method 5). With SPARTACUS-Surface radiation (``net_radiation`` set to ``ldown_ss_observed``, ``ldown_ss_cloud`` or ``ldown_ss_air``, methods 1001--1003), calculates storage heat flux through roof, wall, and solid non-building land-cover facets using all five material layers and their ``dz``, ``k``, and ``rho_cp`` values; EHC resolves every configured roof and wall vertical layer, the ``land_cover.bldgs`` thermal arrays are not used, and water keeps its own thermal layers with Crank--Nicolson conduction. With any other ``net_radiation`` (for example NARP), EHC instead lumps all land covers with a positive fraction and valid thermal layers, buildings and water included, into one plan-area slab weighted by surface fraction using each land cover's ``thermal_layers``; roof and wall layers are not used. See :ref:`EHC coupling and heat diagnostics <outputs_ehc>` for the surface coupling options and the EHC heat diagnostics.
-   -  **DyOHM** (Dynamic Objective Hysteresis Model) :cite:`L26`. Calculates OHM coefficients dynamically from meteorological conditions and the outermost material layer. ``storage_heat: dyohm`` (method 6) applies DyOHM to all SUEWS land-cover surfaces: buildings use material layer 0 of ``land_cover.bldgs``, and each non-building land cover uses its own material layer 0. ``storage_heat: stebbs`` (method 7) uses STEBBS storage heat and temperatures for buildings, does not use ``land_cover.bldgs`` material layers, and applies DyOHM to non-building surfaces. ``storage_heat: dyohm_building`` (method 8) uses material layer 0 of ``land_cover.bldgs`` for building DyOHM and ordinary OHM for non-building surfaces. Roof and wall material properties are not used by DyOHM. At a cold start DyOHM has no daily means yet, so every surface it covers uses the ordinary OHM coefficients (``ohm_coef``, blended across the summer/winter and wet/dry transitions as in :ref:`ohm_smooth_transitions`) until the running means of wind speed and net all-wave radiation cover a full day. The first dynamic coefficients are computed at the first midnight at or after that point: the next midnight for a run that starts at midnight, the second for a run that starts part-way through a day. Where the run has no air temperature from an earlier midnight, as in a run that starts at midnight, that first update takes the day-to-day change in midnight air temperature as zero. All three DyOHM methods therefore read the same land-cover OHM inputs as ordinary OHM (``storage_heat: ohm``): validation rejects a configuration that leaves out any land cover's ``ohm_coef``, and an omitted ``ohm_threshold_summer_winter`` or ``ohm_threshold_wet_dry`` takes its default. The exception is ``land_cover.bldgs`` under ``storage_heat: stebbs``, where STEBBS supplies the building storage heat throughout and these inputs are not read.
+   -  **ESTM** (Element Surface Temperature Method) :cite:`O05`. Heat transfer through urban facets (roof, wall, road, interior) is calculated from surface temperature measurements and knowledge of material properties. **Not available in this version:** the YAML interface carries no surface-temperature input for it, so selecting ``storage_heat: estm`` is rejected at validation; use EHC or DyOHM.
+   -  **EHC** (Explicit Heat Conduction; ``storage_heat: ehc``). With SPARTACUS-Surface radiation (``net_radiation: {spartacus: ...}``), calculates storage heat flux through roof, wall, and solid non-building land-cover facets using all five material layers and their ``dz``, ``k``, and ``rho_cp`` values; EHC resolves every configured roof and wall vertical layer, the ``land_cover.bldgs`` thermal arrays are not used, and water keeps its own thermal layers with Crank--Nicolson conduction. With any other ``net_radiation`` (for example NARP), EHC instead lumps all land covers with a positive fraction and valid thermal layers, buildings and water included, into one plan-area slab weighted by surface fraction using each land cover's ``thermal_layers``; roof and wall layers are not used. See :ref:`EHC coupling and heat diagnostics <outputs_ehc>` for the surface coupling options and the EHC heat diagnostics.
+   -  **DyOHM** (Dynamic Objective Hysteresis Model) :cite:`L26`. Calculates OHM coefficients dynamically from meteorological conditions and the outermost material layer. ``storage_heat: dyohm`` applies DyOHM to all SUEWS land-cover surfaces: buildings use material layer 0 of ``land_cover.bldgs``, and each non-building land cover uses its own material layer 0. ``storage_heat: stebbs`` uses STEBBS storage heat and temperatures for buildings, does not use ``land_cover.bldgs`` material layers, and applies DyOHM to non-building surfaces. ``storage_heat: dyohm_building`` uses material layer 0 of ``land_cover.bldgs`` for building DyOHM and ordinary OHM for non-building surfaces. Roof and wall material properties are not used by DyOHM. At a cold start DyOHM has no daily means yet, so every surface it covers uses the ordinary OHM coefficients (``ohm_coef``, blended across the summer/winter and wet/dry transitions as in :ref:`ohm_smooth_transitions`) until the running means of wind speed and net all-wave radiation cover a full day. The first dynamic coefficients are computed at the first midnight at or after that point: the next midnight for a run that starts at midnight, the second for a run that starts part-way through a day. Where the run has no air temperature from an earlier midnight, as in a run that starts at midnight, that first update takes the day-to-day change in midnight air temperature as zero. All three DyOHM methods therefore read the same land-cover OHM inputs as ordinary OHM (``storage_heat: ohm``): validation rejects a configuration that leaves out any land cover's ``ohm_coef``, and an omitted ``ohm_threshold_summer_winter`` or ``ohm_threshold_wet_dry`` takes its default. The exception is ``land_cover.bldgs`` under ``storage_heat: stebbs``, where STEBBS supplies the building storage heat throughout and these inputs are not read.
 
       Where DyOHM is active, the daily update of ``a3`` runs at the first timestep of each calendar day (midnight on a midnight-aligned grid) using the change in air temperature between successive daily updates, with each update reading the diagnostic temperatures from the preceding timestep. Buildings (under ``storage_heat: dyohm`` and ``storage_heat: dyohm_building``) use the air temperature at profile level 10 (``T_half_bldg_C``): with HF08, this sits at half the effective canopy height (:math:`z_H/2`); with MOST, it is an intermediate level of the MOST profile above :math:`z_d + z_0`. Non-building surfaces (under ``storage_heat: dyohm`` and ``storage_heat: stebbs``) use the near-surface air temperature ``T2``. With HF08 active, ``T2`` is diagnosed at 2 m above ground; with MOST, ``T2`` is diagnosed at 2 m above :math:`z_d + z_0`, subject to the forcing-height limit. With ``roughness_sublayer: variable`` (the default), HF08 is selected only when :math:`0.1 < \text{PAI} < 0.68` and :math:`z_H > 2\ \text{m}`; otherwise MOST is used, so the MOST reference height applies to ``T2``. Over tall urban canopies, ``T2`` under MOST can therefore lie well above 2 m above ground and even above half the building height. For DyOHM this is acceptable as a first-order approximation, because a persistent temperature offset between the two reference heights largely cancels when taking the day-to-day temperature difference; however, changes in nocturnal stability and vertical temperature gradients from one night to the next can introduce uncertainty into the temperature difference used to update ``a3``. See :ref:`reference heights of the near-surface diagnostics <rsl_diag_heights>` and :ref:`the roughness-sublayer profile section <rsl_mod>` for the reference-height definitions and scheme-selection criteria.
 
@@ -329,7 +328,7 @@ exactly outside the narrow transition zones.
 EHC coupling and heat diagnostics
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-SUEWS uses implicit surface coupling by default when ``model.physics.storage_heat`` selects EHC (``ehc``, method 5).
+SUEWS uses implicit surface coupling by default when ``model.physics.storage_heat`` selects EHC (``ehc``).
 Surface temperatures and material-layer temperatures are solved together with backward Euler time stepping, except for water on the SPARTACUS facet route, which retains Crank--Nicolson conduction and a relaxed surface-temperature update.
 Other storage heat methods ignore the EHC coupling selectors.
 
@@ -657,9 +656,9 @@ How to use SUEWS-SS
 
 To run SUEWS-SS, set in the YAML configuration:
 
-- ``model.physics.net_radiation`` to one of the SPARTACUS options (``ldown_ss_observed``, ``ldown_ss_cloud`` or ``ldown_ss_air``; see the generated :ref:`net_radiation <net_radiation>` reference);
+- ``model.physics.net_radiation`` to ``{spartacus: {ldown: SOURCE}}``, with ``observed``, ``cloud`` or ``air`` for ``SOURCE`` (see :ref:`physics_option_forms`);
 
-- with buildings present, ``model.physics.storage_heat`` to a facet-resolved method: ``ehc`` (method 5), or ``stebbs`` (method 7) with STEBBS enabled, which passes only ``suews validate --mode dev``; validation rejects other methods. ``suews validate`` also asks for ``model.physics.ohm_inc_qf`` (for example ``exclude``), which these methods do not use;
+- with buildings present, ``model.physics.storage_heat`` to a facet-resolved method: ``ehc``, or ``stebbs`` with STEBBS enabled, which passes only ``suews validate --mode dev``; validation rejects other methods. These methods do not use ``model.physics.ohm_inc_qf``; give ``exclude`` if ``suews validate`` asks for it;
 
 - the SS parameters under ``sites[].properties.spartacus`` and the vertical structure under ``sites[].properties.vertical_layers``.
 

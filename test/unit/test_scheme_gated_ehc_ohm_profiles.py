@@ -616,7 +616,7 @@ def test_thermal_layer_warning_helper_gated_on_storage_heat(sample_dict: dict) -
 # =============================================================================
 
 
-@pytest.mark.parametrize("inactive_sh", ["observed", "ehc"])
+@pytest.mark.parametrize("inactive_sh", ["observed", "ehc", "dyohm"])
 @pytest.mark.parametrize("relaxed_val", [None, {"value": None}, "TBD", -1])
 def test_inactive_ohm_relaxes_ohm_inc_qf(
     compact_inactive_ehc_dict: dict,
@@ -625,7 +625,7 @@ def test_inactive_ohm_relaxes_ohm_inc_qf(
     inactive_sh: object,
     relaxed_val: object,
 ) -> None:
-    """``storage_heat`` in ``{0 (Observed), 5 (EHC)}`` does not enforce ``ohm_inc_qf``."""
+    """Storage heat methods that do not read ``ohm_inc_qf`` do not enforce it (#3054)."""
     data = copy.deepcopy(
         compact_spartacus_ehc_dict if inactive_sh == "ehc" else compact_inactive_ehc_dict
     )
@@ -641,11 +641,11 @@ def test_inactive_ohm_relaxes_ohm_inc_qf(
         cfg.validate_for_engine()
 
 
-@pytest.mark.parametrize("active_sh", ["ohm", "dyohm", "dyohm_building"])
+@pytest.mark.parametrize("active_sh", ["ohm", "dyohm_building"])
 def test_active_ohm_and_standalone_enforce_ohm_inc_qf(
     sample_dict: dict, active_sh: int
 ) -> None:
-    """OHM-consuming storage-heat schemes and standalone ``ModelPhysics`` reject null/invalid ``ohm_inc_qf``."""
+    """Storage heat methods that read ``ohm_inc_qf`` and standalone ``ModelPhysics`` reject null/invalid ``ohm_inc_qf``."""
     with pytest.raises((ValidationError, ValueError)):
         ModelPhysics(ohm_inc_qf=None)
 

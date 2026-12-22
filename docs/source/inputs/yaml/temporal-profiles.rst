@@ -78,8 +78,8 @@ These are backward-compatibility placeholders rather than calibrated site
 parameters: omitting an active ``AnthropogenicHeat`` field (or omitting
 ``working_day`` or ``holiday`` inside such a ``DayProfile``) applies those
 placeholder values and emits a ``UserWarning`` when loaded via
-``SUEWSConfig.from_yaml`` or ``SUEWSConfig.from_dict`` under a non-zero
-``model.physics.emissions`` method.
+``SUEWSConfig.from_yaml`` or ``SUEWSConfig.from_dict`` when
+``model.physics.emissions`` is neither ``observed`` nor ``stebbs``.
 Specify site-specific working-day, holiday, and night-time population density
 values explicitly for active emissions runs.
 

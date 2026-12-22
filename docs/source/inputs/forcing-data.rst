@@ -439,9 +439,7 @@ observed LAI cycle is driven by rainfall (monsoon grasslands, semi-arid sites) o
 remote-sensing product is available, users can bypass the internal scheme by:
 
 1. Setting ``model.physics.leaf_area_index: observed`` in the YAML configuration
-   (the default is ``modelled``; the implementation name ``laimethod`` with
-   ``0`` for observed and ``1`` for modelled is still accepted). See
-   :ref:`modelphysics` for the selector.
+   (the default is ``modelled``). See :ref:`modelphysics` for the selector.
 2. Populating the ``lai`` column of the meteorological forcing file with a **non-negative**
    observation at every timestep, in |m^2| |m^-2|. A genuine zero observation (e.g.
    complete winter dieback) is valid. Choosing the observed path commits the user to

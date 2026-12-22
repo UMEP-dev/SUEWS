@@ -300,7 +300,8 @@ the schema that shipped with it in the model-version registry,
    per-class older spellings, flat or scalar STEBBS switches, the nested
    OHMIncQF, the ``model.control`` ``forcing_file``/``output_file`` forms and
    the site SPARTACUS direct fraction), so a dev24 file that relied on them
-   still loads; a file already in current spellings is unchanged.
+   still loads; a file already in current spellings is unchanged. The checks
+   of schema 2026.6.dev24 run before it, as for every earlier label (gh#3055).
    ``sites[*].properties.spartacus.sw_dn_direct_frac`` is retired: the
    direct fraction is written once, under ``model.physics``. The dev24
    loader overwrote the site value with the ``model.physics`` one, so the

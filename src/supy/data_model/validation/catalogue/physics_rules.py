@@ -16,7 +16,7 @@ from ...core.type import (
     RSL_PAI_LOWER,
     RSL_PAI_UPPER,
     is_non_finite_value,
-    is_ohm_active_for_storage_heat,
+    is_ohm_inc_qf_read,
 )
 from ..applicability import (
     canonical_switch_path,
@@ -334,8 +334,8 @@ def validate_storageheatmethod_dependencies(
 
     Notes
     -----
-    - If StorageHeatMethod == 1, OhmIncQf must be 0.
-    - If OhmIncQf == 1, an OHM-like storage heat branch must be active.
+    - If StorageHeatMethod is 1 or 8, OhmIncQf must be 0. The other methods
+      do not read it.
     - StorageHeatMethod == 5 (EHC) runs with any NetRadiationMethod; only
       SPARTACUS codes resolve roof and wall facets.
     - If StorageHeatMethod == 7, NetRadiationMethod must be a SPARTACUS code
@@ -348,9 +348,9 @@ def validate_storageheatmethod_dependencies(
 
     results: List[ValidationResult] = []
 
-    if not is_ohm_active_for_storage_heat(storageheatmethod):
-        # #2363: StorageHeatMethod in {0 (Observed), 5 (EHC)} does not consume
-        # ohm_inc_qf; skip OHM compatibility checks when OHM is inactive.
+    if not is_ohm_inc_qf_read(storageheatmethod):
+        # #2363, #3054: only OHM (1) and DyOHM for buildings (8) read
+        # ohm_inc_qf; the others skip its compatibility checks.
         results.append(
             ValidationResult(
                 status="PASS",
@@ -358,7 +358,7 @@ def validate_storageheatmethod_dependencies(
                 code=CHECK_PASSED,
                 parameter="storageheatmethod-ohmincqf",
                 message=(
-                    f"StorageHeatMethod={storageheatmethod} does not use OHM; "
+                    f"StorageHeatMethod={storageheatmethod} does not read it; "
                     "OhmIncQf check skipped"
                 ),
             )
@@ -393,25 +393,6 @@ def validate_storageheatmethod_dependencies(
                     "ohm_inc_qf: exclude."
                 ),
                 suggested_value="Use ohm_inc_qf: exclude.",
-            )
-        )
-    elif ohmincqf == 1 and storageheatmethod not in {6, 7}:
-        results.append(
-            ValidationResult(
-                status="ERROR",
-                category="MODEL_OPTIONS",
-                code="scheme.incompatible",
-                parameter="storageheatmethod-ohmincqf",
-                path="model.physics.ohm_inc_qf",
-                message=(
-                    "ohm_inc_qf: include is only meaningful for OHM-like storage "
-                    "heat branches that include QF. storage_heat: ohm is "
-                    "documented as OHM without QF and must leave it out."
-                ),
-                suggested_value=(
-                    "Use storage_heat: dyohm or stebbs with ohm_inc_qf: include, "
-                    "or use ohm_inc_qf: exclude."
-                ),
             )
         )
     else:
@@ -1066,7 +1047,7 @@ def _when_scheme_fields(view):
 def validate_physics_scheme_fields_present(context) -> list[ValidationResult]:
     """Refuse null or non-finite scheme-gated physics fields.
 
-    ``ohm_inc_qf`` (read by OHM storage heat), ``ehc_surface_coupling`` and
+    ``ohm_inc_qf`` (read by ``ohm`` and ``dyohm_building`` storage heat), ``ehc_surface_coupling`` and
     the implicit EHC controls and indoor resistances (read by EHC storage
     heat) cannot be null while their scheme reads them; when their scheme
     does not read them they must still not be NaN or infinite.

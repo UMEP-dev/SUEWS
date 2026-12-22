@@ -114,7 +114,7 @@ from .type import (
     is_finite_real_number,
     is_lambda_c_active,
     is_non_finite_value,
-    is_ohm_active_for_storage_heat,
+    is_ohm_inc_qf_read,
     is_roughness_in_active,
     is_spartacus_active_for_net_radiation,
     is_vertical_layers_active,
@@ -1363,7 +1363,7 @@ class SUEWSConfig(DataModelBase):
             "stebbs_setpoint_profile_active": stebbs_setpoint_profile_active,
             "ehc_active": ehc_active,
             "ehc_implicit_active": ehc_implicit_active,
-            "ohm_active": is_ohm_active_for_storage_heat(sh_code),
+            "ohm_active": is_ohm_inc_qf_read(sh_code),
             "spartacus_active": is_spartacus_active_for_net_radiation(nrad_code),
             "vertical_layers_active": is_vertical_layers_active(sh_code, nrad_code),
             "emissions_active": is_anthropogenic_emissions_active(em_code),
@@ -2844,7 +2844,7 @@ class SUEWSConfig(DataModelBase):
         ehc_implicit_active = ehc_active and (
             ehc_coupling is None or ehc_coupling != 0
         )
-        ohm_active = is_ohm_active_for_storage_heat(sh_code)
+        ohm_active = is_ohm_inc_qf_read(sh_code)
         spartacus_active = is_spartacus_active_for_net_radiation(nrad_code)
         vl_active = is_vertical_layers_active(sh_code, nrad_code)
         emissions_active = is_anthropogenic_emissions_active(em_code)
@@ -4892,7 +4892,7 @@ class SUEWSConfig(DataModelBase):
                 entries,
                 physics_params=REQUIRED_PHYSICS_OPTIONS,
                 stebbs_params=REQUIRED_STEBBS_SWITCHES,
-                ohm_active=is_ohm_active_for_storage_heat(
+                ohm_active=is_ohm_inc_qf_read(
                     resolve_storage_heat_code(physics)
                 ),
                 stebbs_active=self._composed_stebbsmethod() != 0,
@@ -7052,7 +7052,7 @@ class SUEWSConfig(DataModelBase):
         ehc_implicit_active = ehc_active and (
             ehc_coupling is None or ehc_coupling != 0
         )
-        ohm_active = is_ohm_active_for_storage_heat(sh_code)
+        ohm_active = is_ohm_inc_qf_read(sh_code)
         spartacus_active = is_spartacus_active_for_net_radiation(nrad_code)
         vl_active = is_vertical_layers_active(sh_code, nrad_code)
         emissions_active = is_anthropogenic_emissions_active(em_code)

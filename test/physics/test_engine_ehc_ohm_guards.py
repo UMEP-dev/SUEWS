@@ -117,7 +117,7 @@ def test_native_inactive_ehc_spartacus_vl_lambda_c_snow_bit_identical(
 def test_native_inactive_ohm_inc_qf_under_observed_and_ehc_bit_identical(
     _base_sample_dict: dict, _base_ehc_dict: dict, _short_forcing_df
 ) -> None:
-    """Omitting/nulling ``ohm_inc_qf`` under ``storage_heat=0`` (Observed) and ``5`` (EHC) is bit-identical."""
+    """Nulling ``ohm_inc_qf`` where storage heat does not read it is bit-identical (#2363, #3054)."""
     # storage_heat = 0 (Observed) requires valid qs column in forcing
     forcing_with_qs = _short_forcing_df.copy()
     forcing_with_qs["qs"] = 10.0
@@ -140,6 +140,17 @@ def test_native_inactive_ohm_inc_qf_under_observed_and_ehc_bit_identical(
         _run_df(ehc_base, _short_forcing_df),
         check_exact=True,
     )
+
+    # storage_heat = 6 (DyOHM): neither a null nor the other option matters.
+    dyohm_base = deepcopy(_base_sample_dict)
+    dyohm_base["model"]["physics"]["storage_heat"] = "dyohm"
+    expected = _run_df(dyohm_base, _short_forcing_df)
+    for unread in (None, "include"):
+        dyohm_other = deepcopy(dyohm_base)
+        dyohm_other["model"]["physics"]["ohm_inc_qf"] = unread
+        pdt.assert_frame_equal(
+            _run_df(dyohm_other, _short_forcing_df), expected, check_exact=True
+        )
 
 
 def test_native_inactive_emissions_irrigation_roughness_bit_identical(

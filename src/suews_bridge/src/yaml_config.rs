@@ -3705,11 +3705,15 @@ fn apply_config_overrides(
     config.storage_heat_method = require_i32(root, &["model", "physics", "storageheatmethod"], "")?;
     config.diagnose = require_i32(root, &["model", "control", "diagnose"], "")?;
     config.snow_use = require_i32(root, &["model", "physics", "snowuse"], "")?;
-    // `OHMIncQF` is consumed by OHM/DyOHM (`StorageHeatMethod` 1, 6, 7, 8),
-    // and never read when `StorageHeatMethod` is Observed (0) or EHC (5) (#2363).
+    // `OHMIncQF` changes only the grid net radiation, which OHM (1) and DyOHM
+    // for buildings (8) use. DyOHM (6) and STEBBS (7) use the net radiation of
+    // each surface, and Observed (0) and EHC (5) run no OHM (#2363, #3054).
     let ohm_inc_qf_active = !matches!(
         StorageHeatMethod::try_from(config.storage_heat_method),
-        Ok(StorageHeatMethod::Observed | StorageHeatMethod::Ehc)
+        Ok(StorageHeatMethod::Observed
+            | StorageHeatMethod::Ehc
+            | StorageHeatMethod::Dyohm
+            | StorageHeatMethod::Stebbs)
     );
     if let Some(v) = require_if_active_i32(
         root,
@@ -10498,9 +10502,10 @@ mod tests {
             assert!(err.contains(expected), "missing {expected}: {err}");
         }
 
-        // Inactive ohm_inc_qf (storage_heat 0=Observed or 5=EHC) may be omitted/null;
-        // active OHM/DyOHM (1, 6) strictly requires it (#2363).
-        for inactive_sh in [0_i32, 5_i32] {
+        // Unread ohm_inc_qf (storage_heat 0=Observed, 5=EHC or 6=DyOHM) may be
+        // omitted/null; OHM (1) and DyOHM for buildings (8) strictly require it
+        // (#2363, #3054).
+        for inactive_sh in [0_i32, 5_i32, 6_i32] {
             let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
             root["model"]["physics"]["storage_heat"] = Value::from(inactive_sh);
             let phys = root["model"]["physics"].as_mapping_mut().unwrap();
@@ -10510,14 +10515,14 @@ mod tests {
                 .expect("inactive storage_heat should permit omitting ohm_inc_qf");
             assert_eq!(loaded.config.storage_heat_method, inactive_sh);
         }
-        for active_sh in [1_i32, 6_i32] {
+        for active_sh in [1_i32, 8_i32] {
             let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
             root["model"]["physics"]["storage_heat"] = Value::from(active_sh);
             let phys = root["model"]["physics"].as_mapping_mut().unwrap();
             phys.remove(Value::String("ohm_inc_qf".into()));
             phys.remove(Value::String("ohmincqf".into()));
             let err = load_run_config_from_value(&mut root)
-                .expect_err("active OHM/DyOHM must require ohm_inc_qf");
+                .expect_err("storage heat that reads ohm_inc_qf must require it");
             assert!(err.contains("model.physics.ohm_inc_qf"), "{err}");
         }
 

@@ -786,6 +786,23 @@ def test_presence_authored_unread_switch_is_checked_before_model_stashing(sample
     assert "model.physics.ohm_inc_qf" not in _missing(_report(mapping))
 
 
+@pytest.mark.parametrize("storage_heat, asked", [
+    ("ohm", True), ("dyohm_building", True),
+    ("dyohm", False), ("stebbs", False), ("ehc", False), ("observed", False),
+])
+def test_presence_ohm_inc_qf_is_asked_for_only_where_it_is_read(sample, storage_heat, asked):
+    """DyOHM and STEBBS use the net radiation of each surface, without QF (#3054)."""
+    mapping = copy.deepcopy(sample)
+    physics = mapping["model"]["physics"]
+    physics["storage_heat"] = storage_heat
+    physics.pop("ohm_inc_qf", None)
+    path = "model.physics.ohm_inc_qf"
+    report = _report(mapping)
+    assert (path in _missing(report)) is asked
+    asking = [i for i in report.issues if i.yaml_path == path and i.severity != "INFO"]
+    assert bool(asking) is asked
+
+
 @pytest.mark.parametrize("empty", [None, [], ""])
 def test_presence_non_mapping_documents_still_lack_authored_roots(empty):
     assert find_missing_parameters_from_schema(empty) == [

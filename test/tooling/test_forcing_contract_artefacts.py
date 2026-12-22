@@ -5,10 +5,13 @@ from __future__ import annotations
 import importlib.resources
 import importlib.util
 from pathlib import Path
+import re
 import shutil
 import sys
 
 import pytest
+
+from supy.data_model.core.physics_written import WRITTEN_FORMS
 
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-SCHEMA", "C-TOOLING")]
 
@@ -44,6 +47,28 @@ def test_committed_forcing_contract_is_current() -> None:
         "2.0.0",
         "2.1.0",
     ]
+
+
+def test_reference_names_the_options_behind_each_condition() -> None:
+    """Each selector text stands for exactly the codes the registry lists."""
+    conditions = {
+        (name, tuple(codes))
+        for rule in docs.FORCING_REGISTRY.requirement_rules
+        for name, codes in rule.conditions.items()
+    }
+    assert conditions == docs.OPTION_NAMES.keys()
+    for (name, codes), text in docs.OPTION_NAMES.items():
+        key, ldown, value = re.fullmatch(
+            r"``(\w+)(`` with ``ldown)?: (\w+)``", text
+        ).groups()
+        assert key == name
+        named = []
+        for code, form in WRITTEN_FORMS[name].items():
+            if ldown:
+                form = next(iter(form.values()))["ldown"] if form != "observed" else None
+            if form == value:
+                named.append(code)
+        assert sorted(named) == sorted(codes)
 
 
 def test_current_artefact_generation_is_deterministic() -> None:

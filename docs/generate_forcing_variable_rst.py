@@ -102,9 +102,25 @@ def _interval_basis(variable) -> str:
     return "state at the interval-end timestamp"
 
 
+# The options behind each selector condition, as a configuration names them. The
+# registry holds their codes, and this script runs without importing SuPy.
+OPTION_NAMES = {
+    ("net_radiation", (0,)): "``net_radiation: observed``",
+    ("net_radiation", (1, 11, 100, 1001)): "``net_radiation`` with ``ldown: observed``",
+    ("net_radiation", (2, 12, 200, 1002)): "``net_radiation`` with ``ldown: cloud``",
+    ("net_radiation", (3, 13, 300, 1003)): "``net_radiation`` with ``ldown: air``",
+    ("storage_heat", (0,)): "``storage_heat: observed``",
+    ("emissions", (0,)): "``emissions: observed``",
+    ("soil_moisture", (1,)): "``soil_moisture: observed``",
+    ("laimethod", (0,)): "``laimethod: observed``",
+    ("water_use", (1,)): "``water_use: observed``",
+    ("snow_use", (1,)): "``snow_use: enabled``",
+}
+
+
 def _condition(rule) -> str:
     return " and ".join(
-        f"``{name}`` in {list(values)}" for name, values in rule.conditions.items()
+        OPTION_NAMES[name, tuple(values)] for name, values in rule.conditions.items()
     )
 
 

@@ -1,5 +1,5 @@
 # Reusable workflow: build SUEWS abi3 wheels with a matrix strategy, and
-# optionally run the Schema 2 wheel-backed lanes (native, os_compat, abi3_smoke)
+# optionally run the wheel-backed lanes (native, os_compat, abi3_smoke)
 # on each wheel as soon as it exists.
 #
 # Called by build-publish_to_pypi.yml (and ci-metrics-overhead.yml). One
@@ -28,7 +28,7 @@ on:
         required: true
         type: string
       lane_test_tier:
-        description: 'Schema 2 wheel-backed lane tier for native, os_compat, and abi3_smoke (defaults to test_tier when empty; separates Windows merge_group smoke physics from full native/os_compat)'
+        description: 'Test tier of the wheel-backed lanes native, os_compat, and abi3_smoke (defaults to test_tier when empty; separates Windows merge_group smoke physics from full native/os_compat)'
         required: false
         type: string
         default: ''
@@ -73,27 +73,27 @@ on:
         type: boolean
         default: false
       run_native_tests:
-        description: 'Schema 2: run the per-OS cp312 native lane once this call''s wheel exists'
+        description: 'Run the per-OS cp312 native lane once this call''s wheel exists'
         required: false
         type: boolean
         default: false
       native_shards:
-        description: 'Schema 2: number of shards for the native lane on this call''s platform (draft tiers never shard)'
+        description: 'Number of shards for the native lane on this call''s platform (smoke, core and cfg never shard)'
         required: false
         type: number
         default: 1
       run_os_compat:
-        description: 'Schema 2: run the per-OS cp312 os_compat slice once this call''s wheel exists'
+        description: 'Run the per-OS cp312 os_compat slice once this call''s wheel exists'
         required: false
         type: boolean
         default: false
       run_abi3_smoke:
-        description: 'Schema 2: run the cross-CPython installed-wheel abi3_smoke lane once this call''s wheel exists'
+        description: 'Run the cross-CPython installed-wheel abi3_smoke lane once this call''s wheel exists'
         required: false
         type: boolean
         default: false
       abi3_smoke_python_json:
-        description: 'Schema 2: JSON array of non-floor CPython tags for the abi3_smoke lane (e.g. ["cp315"] or ["cp313","cp314","cp315"])'
+        description: 'JSON array of non-floor CPython tags for the abi3_smoke lane (e.g. ["cp315"] or ["cp313","cp314","cp315"])'
         required: false
         type: string
         default: '[]'
@@ -109,7 +109,7 @@ env:
   MANYLINUX_IMAGE: quay.io/pypa/manylinux2014_x86_64:2025.10.10-1
 
 jobs:
-  # Lays out this platform's Schema 2 test jobs (scripts/suews/ci_test_layout.py):
+  # Lays out this platform's test jobs (scripts/suews/ci_test_layout.py):
   # native cells (optionally sharded), os_compat cell, abi3_smoke cells, and
   # physics shards, and fails if a planned os_compat cell is missing. It needs
   # nothing, so it finishes long before the wheel.
@@ -142,7 +142,7 @@ jobs:
           RUN_OS_COMPAT: ${{ inputs.run_os_compat }}
         run: |
           EFFECTIVE_LANE_TIER="${LANE_TIER:-$TIER}"
-          lane_args=(--schema 2 --tier "$EFFECTIVE_LANE_TIER" --full-python "$FULL_PYTHON"
+          lane_args=(--tier "$EFFECTIVE_LANE_TIER" --full-python "$FULL_PYTHON"
                      --physics-shards "$PHYSICS_SHARDS"
                      --native-shards "$NATIVE_SHARDS"
                      --abi3-smoke-python "$ABI3_SMOKE_PYTHON")
@@ -157,7 +157,7 @@ jobs:
             # split/shards from TIER and wheel-lane cells from EFFECTIVE_LANE_TIER.
             PHYS_OUT="$(mktemp)"
             LANE_OUT="$(mktemp)"
-            phys_args=(--schema 2 --tier "$TIER" --full-python "$FULL_PYTHON"
+            phys_args=(--tier "$TIER" --full-python "$FULL_PYTHON"
                        --physics-shards "$PHYSICS_SHARDS" --native-shards 1
                        --abi3-smoke-python '[]')
             [[ "$SPLIT_TESTS" == "true" ]] && phys_args+=(--split-tests)
@@ -324,7 +324,6 @@ jobs:
       - name: Run the physics shard in the wheel's manylinux image
         shell: bash
         env:
-          GATE_AXIS_SCHEMA: '2'
           TIER: ${{ inputs.test_tier }}
           SHARD: ${{ matrix.shard }}
           PYTAG: ${{ matrix.python }}
@@ -336,7 +335,7 @@ jobs:
           mkdir -p .uv-cache ci-metrics
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -e UV_CACHE_DIR=/project/.uv-cache -e UV_LINK_MODE=copy \
-            -e GATE_AXIS_SCHEMA -e TIER -e SHARD -e PYTAG -e METRICS_NAME \
+            -e TIER -e SHARD -e PYTAG -e METRICS_NAME \
             -e SUEWS_BUILD_PROFILE -e SUEWS_REFERENCE_LANE -e SUEWS_FORTRAN_PROBES_PREBUILT=1 \
             -e SUEWS_CI_METRICS_DIR=/project/ci-metrics -e SUEWS_CI_METRICS_NAME="$METRICS_NAME" \
             -e F90=gfortran -e FCFLAGS="-fno-optimize-sibling-calls -ffree-line-length-none" \
@@ -347,7 +346,7 @@ jobs:
               "$UV" venv --quiet --python "$PY" /tmp/venv
               "$UV" pip install --quiet --python /tmp/venv/bin/python --only-binary :all:                 pytest==9.1.1 pytest-xdist==3.8.0 pytest-timeout==2.4.0 hypothesis==6.168.0                 wheelhouse/*.whl
               git config --global --add safe.directory /project
-              EXPR="$(/tmp/venv/bin/python scripts/suews/ci_tiers.py --schema "$GATE_AXIS_SCHEMA" physics "$TIER")"
+              EXPR="$(/tmp/venv/bin/python scripts/suews/ci_tiers.py physics "$TIER")"
               SHARD_ARGS=()
               if [[ -n "$SHARD" ]]; then
                 SHARD_ARGS=(-p scripts.suews.pytest_shard --suews-shard "${SHARD/-of-//}")
@@ -384,7 +383,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Schema 2 wheel-backed lanes: native (cp312 per built OS), os_compat (cp312
+  # Wheel-backed lanes: native (cp312 per built OS), os_compat (cp312
   # per built non-Linux OS), and abi3_smoke (non-floor CPythons on built OSes). Each
   # starts as soon as this call's platform wheel is uploaded.
   native_tests:
@@ -433,7 +432,7 @@ jobs:
   # of after every test lane. The caller decides when it runs (dependency-
   # audit paths changed on a PR or in the queue, the schedule, or a dispatch
   # with lowest_direct_deps); its result rolls into build_wheels, which
-  # pr-gate and report_scheduled_run read.
+  # pr-gate reads.
   lowest_direct_deps:
     name: Lowest-direct dependency smoke tests (Linux cp312)
     needs: build
@@ -569,25 +568,34 @@ jobs:
   # suews_mcp over the whole suite except the qgis tests and the exhaustive
   # validator mutation sweep (see the step below), on the Linux cp312 wheel
   # this call built, installed as the wheel lanes install it, with the
-  # configuration in pyproject.toml ([tool.coverage.*]) so `pytest --cov`
-  # with the same test selection gives the same numbers locally. The test requirements are the wheel lanes'
-  # exact pins plus pytest-cov and coverage, pinned the same way. It records
-  # and never gates: continue-on-error keeps a failing test, an install
-  # failure or the timeout from turning the calling run red, and it feeds
-  # neither report_scheduled_run nor pr-gate; a failing test is the test
-  # lanes' to report, here it only lowers the figures. It uploads
-  # coverage.json and coverage.xml as the python-coverage artefact and writes
-  # totals and a per-package table to the job summary; no external service.
-  # It lives here, chained behind `build`, so it starts when the Linux wheel
-  # exists rather than after every platform's wheel lanes; the check renders as
-  # "Build and test (manylinux x86_64) / Python coverage (Linux cp312)".
+  # configuration in pyproject.toml ([tool.coverage.*]) so local runs can
+  # reuse the same coverage settings alongside the explicit test selection and
+  # `--include=src/supy/*,mcp/src/suews_mcp/*` report filter. The suite is
+  # split into six parallel SHA-256 node-id shards (`scripts.suews.pytest_shard`),
+  # each certifying its own session (`scripts.suews.pytest_ci_metrics` and
+  # `scripts.suews.pytest_coverage_guard`) and staging its combined `.coverage`
+  # SQLite database under a non-dot filename beside a completion marker;
+  # `python_coverage_combine` below fails closed unless all six shards
+  # completed cleanly with distinct inventories before combining and uploading
+  # `coverage.json` and `coverage.xml` as the `python-coverage` artefact.
+  # Nothing here checks that the six shards together ran the whole
+  # selection: each shard proves only its own session and membership, and
+  # the hash split is deterministic. Both jobs carry `continue-on-error: true` and do not
+  # feed `pr-gate`; a failing test is the test lanes' to
+  # report, here it only lowers the figures. They live here, chained behind
+  # `build`, so coverage starts when the Linux wheel exists rather than after
+  # every platform's wheel lanes.
   python_coverage:
-    name: Python coverage (Linux cp312)
+    name: Python coverage (Linux cp312 shard ${{ matrix.shard }}-of-6)
     needs: build
     if: inputs.run_python_coverage
     runs-on: ubuntu-latest
     continue-on-error: true
-    timeout-minutes: 95
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -617,20 +625,32 @@ jobs:
             pytest-cov==7.1.0 coverage==7.17.3
           python -m pip install wheelhouse/*.whl mcp-dist/*.whl
 
-      # Four workers, as measured for Linux wheel lanes (#1786). pytest-cov writes
-      # the reports whatever the test outcome.
-      # The step timeout sits under the job timeout so a slow night fails
-      # this step (which continue-on-error absorbs) rather than cancelling
-      # the job, and the summary and upload steps below still run.
+      # Four workers per shard, as measured for Linux wheel lanes (#1786), across
+      # six SHA-256 node-id shards (`scripts.suews.pytest_shard`), certified by
+      # `scripts.suews.pytest_ci_metrics` so xdist worker crashes and collection
+      # errors (which also exit 1) cannot pass staging.
+      # With four shards, a dispatch finished one shard in 38.8 minutes and
+      # stopped the other three at the 60-minute cap with 92 to 97 per cent
+      # done. With six, two dispatches on 21 December 2026 took 26 to 49
+      # minutes of pytest per shard.
+      # The step timeout sits under the job timeout so a timed-out or crashed
+      # shard exits without setting `shard_completed=true`; staging and upload
+      # run only after pytest exits with 0 or 1, so ordinary test failures
+      # (including a test that times out under the `signal` method) still
+      # contribute coverage. Step timeouts and interruptions fail closed here;
+      # staging refuses worker crashes (tests stopped by the default `thread`
+      # timeout method among them), collection errors, and fixture errors.
       # The exhaustive validator mutation sweep is left out: it reads 37 to
       # 64 CPU-s per case on the nightly unit lane, which already runs it.
-      # In the nightly of 30 November 2026 this step timed out at 80 minutes
-      # with sweep cells still running at the 300-second faulthandler dump
-      # and three workers ended; leaving the sweep out is a mitigation whose
-      # effect on the step's duration is not yet measured.
       - name: Run the suite under coverage
-        timeout-minutes: 80
+        id: run_coverage
+        timeout-minutes: 60
         shell: bash
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: '6'
+          SHARD_METRICS: coverage-shard-metrics/shard-${{ matrix.shard }}-metrics.json
+          SHARD_GUARD: coverage-shard-metrics/shard-${{ matrix.shard }}-guard.json
         run: |
           set -euo pipefail
           mutation_test="test/unit/test_adversarial_mutations.py"
@@ -638,21 +658,117 @@ jobs:
             echo "::error::Adversarial mutation test not found at ${mutation_test}" >&2
             exit 1
           fi
-          python -m pytest test -m "not qgis" \
+          rm -rf coverage-shard coverage-shard-metrics .coverage .coverage.*
+          mkdir -p "$(dirname "$SHARD_METRICS")"
+          pytest_rc=0
+          GITHUB_STEP_SUMMARY='' SUEWS_CI_METRICS="$SHARD_METRICS" \
+            SUEWS_COVERAGE_GUARD_JSON="$SHARD_GUARD" \
+            python -m pytest test -m "not qgis" \
             --deselect test/unit/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix \
+            -p scripts.suews.pytest_ci_metrics \
+            -p scripts.suews.pytest_coverage_guard \
+            -p scripts.suews.pytest_shard --suews-shard "${SHARD_INDEX}/${SHARD_TOTAL}" \
             -n 4 --dist worksteal -q --tb=short -p no:cacheprovider \
             --cov \
-            --cov-report=json:coverage/coverage.json \
-            --cov-report=xml:coverage/coverage.xml \
-            --cov-report=term
+            --cov-report= || pytest_rc=$?
+          if [[ "$pytest_rc" -eq 0 || "$pytest_rc" -eq 1 ]]; then
+            if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+              echo "pytest_exit_code=${pytest_rc}" >> "$GITHUB_OUTPUT"
+              echo "shard_completed=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          exit "$pytest_rc"
+
+      - name: Stage shard coverage data
+        id: stage_coverage
+        if: ${{ !cancelled() && steps.run_coverage.outputs.shard_completed == 'true' }}
+        # Staging takes seconds; a hang should fail this step, not run into the
+        # job cap.
+        timeout-minutes: 5
+        shell: bash
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: '6'
+          PYTEST_EXIT_CODE: ${{ steps.run_coverage.outputs.pytest_exit_code }}
+          SHARD_METRICS: coverage-shard-metrics/shard-${{ matrix.shard }}-metrics.json
+          SHARD_GUARD: coverage-shard-metrics/shard-${{ matrix.shard }}-guard.json
+        run: |
+          python scripts/suews/coverage_shards.py stage \
+            --shard "$SHARD_INDEX" \
+            --total "$SHARD_TOTAL" \
+            --pytest-exit-code "$PYTEST_EXIT_CODE" \
+            --metrics-json "$SHARD_METRICS" \
+            --guard-json "$SHARD_GUARD" \
+            --source-db .coverage \
+            --out-dir coverage-shard
+
+      - name: Upload shard coverage data
+        if: ${{ !cancelled() && steps.stage_coverage.outcome == 'success' }}
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
+        with:
+          name: python-coverage-shard-${{ matrix.shard }}-of-6
+          path: coverage-shard/
+          if-no-files-found: error
+          retention-days: 3
+
+  # Combine the six shard coverage databases and publish the canonical
+  # `python-coverage` artefact (`coverage.json`, `coverage.xml`) plus the
+  # per-package summary. Fails closed unless all six shards uploaded intact
+  # databases and completion markers; `continue-on-error: true` keeps an
+  # incomplete night from reddening the scheduled run without publishing
+  # misleading partial coverage figures.
+  python_coverage_combine:
+    name: Python coverage combine (Linux cp312)
+    needs: [build, python_coverage]
+    if: ${{ !cancelled() && inputs.run_python_coverage && needs.build.result == 'success' && needs.python_coverage.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: '3.12'
+
+      - name: Install pinned coverage
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install coverage==7.17.3
+
+      - name: Download shard coverage data
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: python-coverage-shard-*-of-6
+          path: downloaded-shards/
+          merge-multiple: false
+
+      - name: Validate and combine shard coverage databases
+        id: combine
+        # Under the 15-minute job cap: a hung combine fails this step and
+        # publishes nothing, instead of the job timing out and turning the
+        # scheduled run red.
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          python scripts/suews/coverage_shards.py combine \
+            --shards-dir downloaded-shards \
+            --expected-shards 6 \
+            --json-out coverage/coverage.json \
+            --xml-out coverage/coverage.xml \
+            --markdown-error "$GITHUB_STEP_SUMMARY"
 
       - name: Summarise coverage
-        if: always()
         shell: bash
         run: python scripts/suews/coverage_summary.py coverage/coverage.json --markdown "$GITHUB_STEP_SUMMARY"
 
+      # Upload whenever the combine published the validated pair, even if
+      # the summary step fails after it.
       - name: Upload the coverage reports
-        if: always()
+        if: ${{ !cancelled() && steps.combine.outcome == 'success' }}
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
         with:
           name: python-coverage

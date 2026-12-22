@@ -16,6 +16,7 @@ import yaml
 
 from supy import SUEWSSimulation
 from supy.data_model import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -39,6 +40,7 @@ def _load_yaml(text: str) -> dict:
 def _engine_guards_base(sample_config_loaded):
     """Cache resolved YAML template and sample forcing lines for this module."""
     resolved_base = _load_yaml(_run_rust.config_to_engine_yaml(sample_config_loaded))
+    respell_options(resolved_base)
     # Establish positive baseline that the unmutated resolved dict passes SUEWSConfig.
     SUEWSConfig.from_dict(deepcopy(resolved_base))
     forcing_entry = resolved_base["model"]["control"]["forcing"]["file"]
@@ -91,6 +93,7 @@ def _prepare_engine_inputs(
         if override_emissions_raw is not None
         else emissions
     }
+    respell_options(resolved_doc)
     if config_mutator is not None:
         config_mutator(resolved_doc)
 
@@ -114,8 +117,10 @@ def _read_arrow_columns(arrow_path: Path, columns: list[str]) -> dict[str, np.nd
 
 def _assert_public_config_error(doc: dict, needles: tuple[str, ...]) -> None:
     """Assert public ``SUEWSConfig.from_dict`` rejects ``doc`` with expected diagnostics."""
+    named = deepcopy(doc)
+    respell_options(named)
     with pytest.raises((ValueError, TypeError)) as cfg_exc:
-        SUEWSConfig.from_dict(doc)
+        SUEWSConfig.from_dict(named)
     msg = str(cfg_exc.value)
     for needle in needles:
         assert needle in msg, f"expected {needle!r} in {msg!r}"

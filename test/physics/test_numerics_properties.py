@@ -404,12 +404,9 @@ def test_linear_avg_interpolation_stays_within_input_range(values):
 def test_sum_resampling_redistributes_without_creating_depth(values):
     """Spreading accumulated depth over finer steps neither creates nor loses it.
 
-    Each hourly depth is spread evenly over its twelve five-minute steps, so
-    no output step may exceed the largest input depth times the step ratio,
-    none may be negative, and the total may differ from the input total by at
-    most one input interval's worth -- the closing interval, which the
-    function terminates rather than spreads. Anything beyond that is depth
-    the resampler made up or dropped.
+    Each hourly depth is spread evenly over its twelve five-minute steps, the
+    closing hour included, so every step holds its own hour's share, none is
+    negative and the total equals the input total.
     """
     # ARRANGE
     df_in = _hourly_frame(values, name="rain")
@@ -422,4 +419,6 @@ def test_sum_resampling_redistributes_without_creating_depth(values):
     assert np.isfinite(out).all()
     assert (out >= -1e-12).all()
     assert out.max() <= values.max() * RESAMPLE_RATIO + 1e-9
-    assert abs(out.sum() - values.sum()) <= values.max() + 1e-9
+    steps = TSTEP_IN_S // TSTEP_MOD_S
+    np.testing.assert_allclose(out, np.repeat(values * RESAMPLE_RATIO, steps))
+    np.testing.assert_allclose(out.sum(), values.sum(), atol=1e-9)

@@ -1,5 +1,5 @@
 name: test
-schema_version: 2026.6.dev31
+schema_version: 2026.6.dev33
 description: grid 21_25_00_00
 strict_initial_state_bounds: true
 model:
@@ -23,58 +23,41 @@ model:
     end_time: '2017-08-27'
   physics:
     net_radiation:
-      value: 1003
+      spartacus:
+        ldown: air
     kdown_split_method:
-      value: 2
-    sw_dn_direct_frac: 0.45
+      constant:
+        sw_dn_direct_frac: 0.45
     emissions:
-      value: 2
-    storage_heat:
-      value: 7
-    ohm_inc_qf:
-      value: 0
-    ehc_surface_coupling: 1
-    control_ehc_stability: 0
+      heat: J11
+    storage_heat: stebbs
+    ohm_inc_qf: exclude
+    ehc_surface_coupling: implicit
+    control_ehc_stability: 'off'
     control_ehc_initial_profile: true
     resistance_ehc_indoor_roof: 0.1
     resistance_ehc_indoor_wall: 0.13
-    roughness_length_momentum:
-      value: 1
-    roughness_length_heat:
-      value: 2
-    stability:
-      value: 3
-    soil_moisture:
-      value: 0
-    water_use:
-      value: 0
-    laimethod: 1
+    roughness_length_momentum: fixed
+    roughness_length_heat: K09
+    stability: CN98
+    soil_moisture: modelled
+    water_use: modelled
+    laimethod: modelled
     evapmethod: 2
-    roughness_sublayer:
-      value: 2
-    frontal_area_index:
-      value: 0
-    roughness_sublayer_level:
-      value: 1
-    surface_conductance:
-      value: 2
-    snow_use:
-      value: 0
+    roughness_sublayer: variable
+    frontal_area_index: observed
+    roughness_sublayer_level: basic
+    surface_conductance: W16
+    snow_use: disabled
     stebbs:
       enabled:
         value: true
-      capacitance:
-        value: 2
-      setpoint:
-        value: 0
-      same_albedo_wall:
-        value: 0
-      same_albedo_roof:
-        value: 0
-      same_emissivity_wall:
-        value: 0
-      same_emissivity_roof:
-        value: 0
+      capacitance: parameterise
+      setpoint: constant
+      same_albedo_wall: disabled
+      same_albedo_roof: disabled
+      same_emissivity_wall: disabled
+      same_emissivity_roof: disabled
 sites:
 - name: selected grid
   gridiv: 1
@@ -191,10 +174,6 @@ sites:
         value: 17.540002822875977
       temperature_air_indoor_initial:
         value: 17.540002822875977
-      temperature_air_annual_mean:
-        value: 10.738
-      temperature_air_month_mean_diffmax:
-        value: 12.947
       thickness_hot_water_tank_wall:
         value: 0.055
       temperature_mains_water:
@@ -825,7 +804,6 @@ sites:
           '144': 88.0
       power_density_lighting:
         value: 2.0
-      deep_soil_temperature: 10.738
     building_archetype:
       archetype_name: test
       archetype_building_count:
@@ -3477,6 +3455,10 @@ sites:
       value: 429
     h_std:
       value: 7.21
+    temperature_air_annual_mean:
+      value: 10.738
+    temperature_air_month_mean_diffmax:
+      value: 12.947
     lambda_c:
       value: 3.05
   initial_states:
@@ -3823,51 +3805,52 @@ _yaml_raw:
         - STEBBS
     physics:
       net_radiation:
-        value: 1003
+        spartacus:
+          ldown: air
       kdown_split_method:
         constant:
           sw_dn_direct_frac: 0.45
       emissions:
-        value: 2
+        heat: J11
       storage_heat:
-        value: 7
+        value: stebbs
       ohm_inc_qf:
-        value: 0
+        value: exclude
       roughness_length_momentum:
-        value: 1
+        value: fixed
       roughness_length_heat:
-        value: 2
+        value: K09
       stability:
-        value: 3
+        value: CN98
       soil_moisture:
-        value: 0
+        value: modelled
       water_use:
-        value: 0
+        value: modelled
       roughness_sublayer:
-        value: 2
+        value: variable
       frontal_area_index:
-        value: 0
+        value: observed
       roughness_sublayer_level:
-        value: 1
+        value: basic
       snow_use:
-        value: 0
+        value: disabled
       surface_conductance:
-        value: 2
+        value: W16
       stebbs:
         enabled:
           value: true
         capacitance:
-          value: 2
+          value: parameterise
         setpoint:
-          value: 0
+          value: constant
         same_albedo_wall:
-          value: 0
+          value: disabled
         same_albedo_roof:
-          value: 0
+          value: disabled
         same_emissivity_wall:
-          value: 0
+          value: disabled
         same_emissivity_roof:
-          value: 0
+          value: disabled
   sites:
   - name: selected grid
     gridiv: 1
@@ -3928,6 +3911,10 @@ _yaml_raw:
           value: 0.06
         veg_ssa_sw:
           value: 0.46
+      temperature_air_annual_mean:
+        value: 10.738
+      temperature_air_month_mean_diffmax:
+        value: 12.947
       stebbs:
         convection_coefficient_wall_internal:
           value: 7.69
@@ -4274,10 +4261,6 @@ _yaml_raw:
           value: 17.540002822875977
         temperature_air_indoor_initial:
           value: 17.540002822875977
-        temperature_air_annual_mean:
-          value: 10.738
-        temperature_air_month_mean_diffmax:
-          value: 12.947
         thickness_hot_water_tank_wall:
           value: 0.055
         temperature_mains_water:

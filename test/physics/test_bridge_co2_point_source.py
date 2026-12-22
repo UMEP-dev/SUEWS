@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from supy import SUEWSSimulation
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 pytestmark = [
@@ -40,6 +41,7 @@ def run_point_source(inputs, method, point_source):
     dict_config, forcing, forcing_obs_qf, count = inputs
     dict_config = deepcopy(dict_config)
     dict_config["model"]["physics"]["emissions"] = {"value": method}
+    respell_options(dict_config)
     dict_co2 = dict_config["sites"][0]["properties"]["anthropogenic_emissions"]["co2"]
     if point_source is None:
         dict_co2.pop("emission_co2_point_source", None)

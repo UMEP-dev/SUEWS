@@ -1,4 +1,3 @@
-from ...core.field_names import public_aliases
 from ...core.field_names import (
     legacy_soil_observation_keys as _legacy_soil_observation_keys,
     legacy_soil_selectors as _legacy_soil_selectors,
@@ -6,11 +5,8 @@ from ...core.field_names import (
 from supy.data_model.core.field_names import fold_targets
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from dataclasses import replace
-from functools import lru_cache
 import hashlib
 import io
-import os
 from pathlib import Path
 import re
 from typing import Any
@@ -19,8 +15,6 @@ from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticUndefined
 import yaml
 
-from .report_writer import REPORT_WRITER
-from .style_ledger import _extract_leading_comments
 from ...core._yaml_io import load_user_yaml, safe_dump_yaml, safe_load_yaml
 from ...core.model import (
     DEPRECATED_STEBBS_SWITCHES,
@@ -54,20 +48,6 @@ PHYSICS_OPTIONS = {
     *DEPRECATED_STEBBS_SWITCHES,
 }
 
-_PUBLIC_PHYSICS_DISPLAY_NAMES = {
-    **{
-        internal: public
-        for public, internal in public_aliases(
-            "ModelPhysics", own_only=True
-        ).items()
-    },
-    "ohm_inc_qf": "storage_heat.ohm.include_qf",
-}
-
-
-def _display_physics_param_name(param_name: str) -> str:
-    """Map internal flattened physics keys to their public YAML names for diagnostics."""
-    return _PUBLIC_PHYSICS_DISPLAY_NAMES.get(param_name, param_name)
 
 ALLOWED_REF_KEYS = {"desc", "DOI", "ID"}
 
@@ -289,42 +269,6 @@ def is_physics_option(param_path):
     return "model.physics" in param_path and param_name in PHYSICS_OPTIONS
 
 
-@lru_cache(maxsize=1)
-def _cached_allowed_nested_sections() -> tuple[str, ...]:
-    """Walk the ``SUEWSConfig`` model graph once to find extra-allowing child sections."""
-    from ...core.config import SUEWSConfig
-
-    visited: set[type] = set()
-    allowed: set[str] = set()
-
-    def _walk(model_cls) -> None:
-        if model_cls is None or model_cls in visited:
-            return
-        visited.add(model_cls)
-        config = getattr(model_cls, "model_config", None)
-        extra_setting = (
-            config.get("extra")
-            if isinstance(config, dict)
-            else getattr(config, "extra", None)
-        )
-        for field_name, field_info in getattr(model_cls, "model_fields", {}).items():
-            nested_model = _extract_nested_model_type(field_info.annotation)
-            if nested_model is not None:
-                if extra_setting == "forbid" and _allows_extra_parameters(nested_model):
-                    allowed.add(field_name)
-                _walk(nested_model)
-
-    _walk(SUEWSConfig)
-    return tuple(sorted(allowed))
-
-
-def get_allowed_nested_sections_in_properties():
-    """Return sorted nested BaseModel field names inside extra-forbidding models
-    that themselves permit extra parameters.
-    """
-    return list(_cached_allowed_nested_sections())
-
-
 def _extract_nested_model_type(annotation):
     """Extract the nested BaseModel type from a field annotation."""
     from pydantic import BaseModel
@@ -353,41 +297,6 @@ def _extract_nested_model_type(annotation):
         return None
 
     return None
-
-
-def _allows_extra_parameters(model_class):
-    """Check if a model class allows extra parameters."""
-    if not hasattr(model_class, "model_config"):
-        return True  # Default Pydantic behavior allows extra parameters
-
-    config = model_class.model_config
-    # Handle both ConfigDict and dict cases
-    if isinstance(config, dict):
-        extra_setting = config.get("extra", None)
-    else:
-        extra_setting = getattr(config, "extra", None)
-    return extra_setting != "forbid"
-
-
-def is_path_in_forbidden_location(field_path: str) -> bool:
-    """Check if field path is in a location that forbids extra parameters."""
-    # Check if path contains properties under sites
-    if "properties" in field_path and "sites" in field_path:
-        # Make sure it's directly under properties, not in a nested allowed section
-        path_parts = field_path.split(".")
-
-        try:
-            properties_index = path_parts.index("properties")
-            if properties_index + 1 < len(path_parts):
-                next_part = path_parts[properties_index + 1]
-                allowed_nested_sections = get_allowed_nested_sections_in_properties()
-                if next_part in allowed_nested_sections:
-                    return False
-            return True
-        except ValueError:
-            pass
-
-    return False
 
 
 _UNDECLARED = object()
@@ -729,19 +638,6 @@ def is_legacy_soil_path(param_path: str) -> bool:
         and parts[-2] == "soil_observation"
         and parts[-1] in LEGACY_SOIL_OBSERVATION_KEYS
     )
-
-
-def categorise_extra_parameters(extra_params: list) -> dict:
-    """Categorise extra parameters into ACTION_NEEDED vs NO_ACTION_NEEDED based on locations."""
-    categorised = {"ACTION_NEEDED": [], "NO_ACTION_NEEDED": []}
-
-    for param_path in extra_params:
-        if is_path_in_forbidden_location(param_path):
-            categorised["ACTION_NEEDED"].append(param_path)
-        else:
-            categorised["NO_ACTION_NEEDED"].append(param_path)
-
-    return categorised
 
 
 def find_extra_parameters(
@@ -2288,313 +2184,6 @@ def create_uptodate_yaml_with_missing_params(
     return clean_content
 
 
-def create_analysis_report(
-    missing_params,
-    extra_params=None,
-    uptodate_filename=None,
-    mode="public",
-    phase="A",
-    dimension_errors=None,
-    forcing_errors=None,
-    nlayer_limit_errors=None,
-    forcing_warnings=None,
-    migration_errors=None,
-    gridiv_issues=None,
-):
-    """Create analysis report with summary of changes."""
-    report_lines = []
-
-    # Generate phase-specific title
-    # Use unified report title for all validation phases
-    title = "SUEWS Validation Report"
-
-    report_lines.append(f"# {title}")
-    report_lines.append("# " + "=" * 50)
-    report_lines.append(
-        f"# Mode: {'Public' if mode.lower() == 'public' else mode.title()}"
-    )
-    report_lines.append("# " + "=" * 50)
-    report_lines.append("")
-
-    # Count parameters by type
-    urgent_count = sum(1 for _, _, is_physics in missing_params if is_physics)
-    optional_count = len(missing_params) - urgent_count
-    extra_count = len(extra_params) if extra_params else 0
-    dimension_errors_count = len(dimension_errors) if dimension_errors else 0
-    forcing_errors_count = len(forcing_errors) if forcing_errors else 0
-    nlayer_limit_errors_count = len(nlayer_limit_errors) if nlayer_limit_errors else 0
-    forcing_warnings_count = len(forcing_warnings) if forcing_warnings else 0
-
-    # ACTION NEEDED section - critical/urgent parameters, dimension errors, forcing errors, AND forbidden extra parameters
-    # Categorise extra parameters to find forbidden ones
-    forbidden_extras = []
-    if extra_count > 0 and mode != "public":  # Only show forbidden extras in dev mode
-        categorised = categorise_extra_parameters(extra_params)
-        forbidden_extras = categorised["ACTION_NEEDED"]
-
-    migration_errors = migration_errors or []
-    gridiv_issues = list(gridiv_issues or ())
-    total_action_needed = (
-        urgent_count
-        + len(forbidden_extras)
-        + dimension_errors_count
-        + nlayer_limit_errors_count
-        + forcing_errors_count
-        + len(migration_errors)
-        + len(gridiv_issues)
-    )
-    has_action_items = total_action_needed > 0
-
-    if has_action_items:
-        report_lines.append("## ACTION NEEDED")
-
-        if gridiv_issues:
-            report_lines.append(
-                f"- Found ({len(gridiv_issues)}) duplicate site gridiv error(s):"
-            )
-            for issue in gridiv_issues:
-                report_lines.append(f"-- {issue.message}")
-            report_lines.append("")
-
-        for error_msg in migration_errors:
-            report_lines.append(f"- {error_msg}")
-            report_lines.append("")
-
-        if nlayer_limit_errors_count > 0:
-            report_lines.append(
-                f"- Found ({nlayer_limit_errors_count}) nlayer range error(s):"
-            )
-            for path, nlayer_value, message in nlayer_limit_errors:
-                value_display = f" (value={nlayer_value})" if nlayer_value is not None else ""
-                report_lines.append(f"-- {path}{value_display}: {message}")
-            report_lines.append("")
-
-        # Dimension mismatch errors - MOST CRITICAL
-        if dimension_errors_count > 0:
-            report_lines.append(
-                f"- Found ({dimension_errors_count}) vertical layer array dimension mismatch error(s):"
-            )
-            for path, expected_len, actual_len, nulls_added in dimension_errors:
-                array_name = path.split(".")[-1]
-
-                # Determine the level (vertical_layers or initial_states) for roofs/walls
-                level_name = None
-                if array_name in ["roofs", "walls"]:
-                    if "vertical_layers" in path:
-                        level_name = "vertical_layers"
-                    elif "initial_states" in path:
-                        level_name = "initial_states"
-
-                # Build display name
-                if level_name:
-                    display_name = f"{array_name} at level {level_name}"
-                else:
-                    display_name = array_name
-
-                if nulls_added > 0:
-                    report_lines.append(
-                        f"-- {display_name}: has {actual_len} element(s), expected {expected_len}. Added nulls."
-                    )
-                    # For complex nested structures (roofs/walls), simplify the message
-                    if array_name in ["roofs", "walls"]:
-                        report_lines.append(f"   Suggested fix: Replace null values.")
-                    elif "height" in array_name.lower():
-                        report_lines.append(
-                            f"   Suggested fix: Replace {nulls_added} null value(s) to match nlayer+1={expected_len}"
-                        )
-                    else:
-                        report_lines.append(
-                            f"   Suggested fix: Replace {nulls_added} null value(s) to match nlayer={expected_len}"
-                        )
-                else:
-                    # Array was too long
-                    report_lines.append(
-                        f"-- {display_name}: has {actual_len} element(s), expected {expected_len}"
-                    )
-                    # For complex nested structures (roofs/walls), specify the substructure type
-                    if array_name in ["roofs", "walls"]:
-                        # Determine substructure type based on level
-                        if level_name == "vertical_layers":
-                            substructure = "alb substructure"
-                        elif level_name == "initial_states":
-                            substructure = "state substructure"
-                        else:
-                            substructure = "substructure"
-
-                        count = actual_len - expected_len
-                        plural_suffix = "" if count == 1 else "s"
-                        report_lines.append(
-                            f"   Suggested fix: Remove {count} {substructure}{plural_suffix} to match nlayer={expected_len}"
-                        )
-                    elif "height" in array_name.lower():
-                        report_lines.append(
-                            f"   Suggested fix: Remove {actual_len - expected_len} value(s) to match nlayer+1={expected_len}"
-                        )
-                    else:
-                        report_lines.append(
-                            f"   Suggested fix: Remove {actual_len - expected_len} value(s) to match nlayer={expected_len}"
-                        )
-            report_lines.append("")
-
-        # Forcing data errors - CRITICAL
-        if forcing_errors_count > 0:
-            report_lines.append(
-                f"- Found ({forcing_errors_count}) forcing data validation error(s):"
-            )
-            for error_msg in forcing_errors:
-                report_lines.append(f"-- {error_msg}")
-            report_lines.append(
-                "   Required fix: Review and correct forcing data file."
-            )
-            report_lines.append(
-                "   Suggestion: You may want to plot the time series of your input data."
-            )
-            report_lines.append("")
-
-
-        # Critical missing parameters
-        if urgent_count > 0:
-            report_lines.append(
-                f"- Found ({urgent_count}) critical missing parameter(s):"
-            )
-            for param_path, standard_value, is_physics in missing_params:
-                if is_physics:
-                    param_name = _display_physics_param_name(param_path.split(".")[-1])
-                    report_lines.append(
-                        f"-- {param_name} has been added to the updated YAML and set to null"
-                    )
-                    report_lines.append(
-                        f"   Suggested fix: Set appropriate value based on SUEWS documentation -- https://docs.suews.io/latest/"
-                    )
-            if forbidden_extras:
-                report_lines.append("")  # Add spacing if both sections present
-
-        # Forbidden extra parameters
-        if forbidden_extras:
-            report_lines.append(
-                f"- Found ({len(forbidden_extras)}) parameter(s) in forbidden locations:"
-            )
-            allowed_sections = ", ".join(get_allowed_nested_sections_in_properties())
-            for param_path in forbidden_extras:
-                param_name = param_path.split(".")[-1]
-                report_lines.append(f"-- {param_name} at level {param_path}")
-                report_lines.append(
-                    f"   Reason: Extra parameters not allowed in SiteProperties"
-                )
-
-                # Add mode-specific messaging
-                if mode.lower() == "public":
-                    report_lines.append(
-                        f"   Suggested fix: This parameter name is not accepted by the configuration model and will raise a validation error."
-                    )
-                    report_lines.append(
-                        f"   You selected --mode public. Consider to either remove these names or switch to --mode dev"
-                    )
-                elif allowed_sections:
-                    report_lines.append(
-                        f"   Suggested fix: Remove parameter, change code in data_model to allow extra parameters in this location, \n or move to an allowed nested section ({allowed_sections})"
-                    )
-                else:
-                    # Every configuration block refuses undeclared keys.
-                    report_lines.append(
-                        "   Suggested fix: Remove parameter, or change code in data_model to allow extra parameters in this location"
-                    )
-
-        report_lines.append("")
-
-    # Handle extra parameters in ACTION NEEDED section for public mode
-    if mode == "public" and extra_count > 0:
-        # In public mode, show ALL extra parameters as ACTION NEEDED items
-        if not has_action_items:
-            report_lines.append("## ACTION NEEDED")
-            has_action_items = True
-
-        report_lines.append(
-            f"- Found ({extra_count}) not allowed extra parameter name(s):"
-        )
-        for param_path in extra_params:
-            param_name = param_path.split(".")[-1]
-            report_lines.append(f"-- {param_name} at level {param_path}")
-            report_lines.append(
-                f"   Suggested fix: You are in Public mode. Consider switching to Dev mode, or remove this extra parameter as it is not in the standard yaml."
-            )
-        report_lines.append("")
-
-    # NO ACTION NEEDED section - optional and informational items
-    # Calculate allowed extra parameters (those not in forbidden locations)
-    # In public mode, extra parameters are now handled as ACTION NEEDED items
-    # In dev mode, only allowed extra parameters are counted
-    if mode == "public":  # Public mode
-        allowed_extras_count = (
-            0  # No extra parameters in NO ACTION NEEDED for public mode
-        )
-    else:  # Dev mode
-        allowed_extras_count = (
-            extra_count - len(forbidden_extras) if extra_count > 0 else 0
-        )
-
-    has_no_action_items = (
-        optional_count > 0
-        or allowed_extras_count > 0
-        or forcing_warnings_count > 0
-    )
-
-    if has_no_action_items:
-        report_lines.append("## NO ACTION NEEDED")
-
-        # Forcing supplied at runtime (explicit null forcing.file, gh#1722)
-        if forcing_warnings_count > 0:
-            report_lines.append(
-                f"- Found ({forcing_warnings_count}) forcing data warning(s):"
-            )
-            for warning_msg in forcing_warnings:
-                report_lines.append(f"-- {warning_msg}")
-            report_lines.append("")
-
-        # Optional omitted parameters (left omitted so model defaults apply)
-        if optional_count > 0:
-            report_lines.append(
-                f"- Found ({optional_count}) optional missing parameter(s) (left omitted in updated YAML):"
-            )
-            for param_path, standard_value, is_physics in missing_params:
-                if not is_physics:
-                    # Show full path instead of just the last component
-                    report_lines.append(
-                        f"-- {param_path} omitted (left omitted in updated YAML)"
-                    )
-            report_lines.append("")
-
-        # NOT IN STANDARD parameters - Dev mode handling only
-        if extra_count > 0 and mode != "public":
-            # In public mode, extra parameters are handled in ACTION NEEDED section above
-            # In dev mode, show found parameters (current behavior)
-            categorised = categorise_extra_parameters(extra_params)
-            no_action_extras = categorised["NO_ACTION_NEEDED"]
-
-            # Show allowed location extra parameters first (NO ACTION NEEDED)
-            if no_action_extras:
-                report_lines.append(
-                    f"- Found ({len(no_action_extras)}) parameter(s) not in standard:"
-                )
-                for param_path in no_action_extras:
-                    param_name = param_path.split(".")[-1]
-                    report_lines.append(f"-- {param_name} at level {param_path}")
-
-    # If neither ACTION NEEDED nor NO ACTION NEEDED sections were added,
-    # indicate that Phase A passed without issues
-    if not has_action_items and not has_no_action_items:
-        if phase == "A":
-            report_lines.append("Configuration structure check passed")
-        elif "A" in phase:  # Multi-phase like "AB", "AC", "ABC"
-            report_lines.append("Configuration structure check passed")
-        report_lines.append("")
-
-    # Footer separator
-    report_lines.append("# " + "=" * 50)
-
-    return "\n".join(report_lines)
-
-
 _STANDARD_DATA_CACHE: dict[tuple[bytes, int], object] = {}
 
 
@@ -2824,6 +2413,20 @@ def _scalar_lines(text: str) -> dict[tuple[tuple[str | int, ...], str], tuple[in
     return {key: item for key, item in unique.items() if key not in repeated}
 
 
+def _extract_leading_comments(raw_text: str) -> tuple[str, ...]:
+    """Extract contiguous leading comment and blank lines before the first YAML key."""
+    lines: list[str] = []
+    for line in raw_text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            lines.append(line)
+        else:
+            break
+    if not any(line.strip().startswith("#") for line in lines):
+        return ()
+    return tuple(lines)
+
+
 def _retain_migration_comments(source: str, rendered: str) -> str:
     """Keep the preamble and notes on unambiguous, unchanged scalar paths."""
     leading = _extract_leading_comments(source)
@@ -2861,362 +2464,6 @@ def _dump_yaml_text(data: Any, *, source_text: str | None = None) -> str:
     if source_text and "#" in source_text:
         return _retain_migration_comments(source_text, rendered)
     return rendered
-
-
-def annotate_missing_parameters(
-    user_file,
-    standard_file=None,
-    uptodate_file=None,
-    report_file=None,
-    mode="public",
-    phase="A",
-    nlayer=None,
-    forcing="on",
-    *,
-    detect_nlayer: bool = False,
-    _preloaded_user_data=_MISSING,
-    _preloaded_user_text=_MISSING,
-    _publication_data=_MISSING,
-    _publication_text=_MISSING,
-    _invalid_fields_out: dict[str, Any] | None = None,
-    _written_switch_paths: Mapping[str, str] | None = None,
-):
-    del standard_file  # Retained for signature compatibility; schema introspection is canonical.
-    nlayer_per_site = False
-    try:
-        if _preloaded_user_text is _MISSING:
-            with open(user_file, "r", encoding="utf-8") as f:
-                original_yaml_content = f.read()
-        else:
-            # The staged pipeline converted an older label at its entry; the
-            # converted text stands in for the file (gh#2671).
-            original_yaml_content = _preloaded_user_text
-        from ...core.config import (
-            _soil_contract_conflict_message,
-            _soil_contract_conflicts,
-            _uses_legacy_observed_soil,
-        )
-
-        # Legacy observed soil moisture is migrated by the coordinated converter,
-        # not renamed here: keep its selector and sensor metadata untouched.
-        # A mix of legacy and canonical inputs is kept as given and reported.
-        if _preloaded_user_data is _MISSING:
-            try:
-                raw_user_data = load_user_yaml(original_yaml_content)
-            except ValueError as e:
-                raise yaml.YAMLError(str(e)) from e
-        else:
-            raw_user_data = _preloaded_user_data
-        if nlayer is None and detect_nlayer:
-            nlayer = detect_nlayer_from_yaml_data(raw_user_data)
-            # A detected nlayer is per site; an explicit one applies to all.
-            nlayer_per_site = True
-        forcing_user_data = (
-            _snapshot_forcing_user_data(raw_user_data)
-            if forcing == "on"
-            else _MISSING
-        )
-        # Check duplicate site gridiv values before normalisation and forcing checks (gh#2885).
-        gridiv_applies, gridiv_issues = _evaluate_site_gridiv_unique(raw_user_data)
-        legacy_soil = _uses_legacy_observed_soil(raw_user_data)
-        soil_conflicts = _soil_contract_conflicts(raw_user_data)
-        from ..applicability import capture_written_switch_paths
-
-        written_switch_paths = (
-            dict(_written_switch_paths)
-            if _written_switch_paths is not None
-            else capture_written_switch_paths(raw_user_data)
-        )
-        if _publication_data is _MISSING and _publication_text is _MISSING:
-            publication_text, user_data = prepare_structure_document(
-                original_yaml_content, raw_user_data
-            )
-            publication_data = deepcopy(user_data)
-        else:
-            pub_text_in = (
-                original_yaml_content
-                if _publication_text is _MISSING
-                else _publication_text
-            )
-            pub_raw_in = (
-                raw_user_data
-                if _publication_data is _MISSING
-                else deepcopy(_publication_data)
-            )
-            publication_text, publication_data = prepare_structure_document(
-                pub_text_in, pub_raw_in
-            )
-            _, user_data = prepare_structure_document(
-                original_yaml_content, raw_user_data
-            )
-        # Collapse readable physics names before schema checks.
-        flatten_valid_selectors(user_data)
-    except FileNotFoundError as e:
-        print(f"Error: File not found - {e}")
-        return _phase_a_failure_report(
-            user_file=user_file,
-            uptodate_file=uptodate_file,
-            report_file=report_file,
-            code="document.not_found",
-            message=f"File not found: {e}",
-            rule_id="file_not_found",
-        )
-    except yaml.YAMLError as e:
-        print(f"Error: Invalid YAML - {e}")
-        return _phase_a_failure_report(
-            user_file=user_file,
-            uptodate_file=uptodate_file,
-            report_file=report_file,
-            code="document.yaml_syntax",
-            message=f"Invalid YAML: {e}",
-            rule_id="yaml_parse_error",
-        )
-
-    # Decide vertical_layer_dimensions applicability before running nlayer checks.
-    vl_decision, vl_invalid = _vertical_layers_applicability_in_phase_a(
-        user_data, written_paths=written_switch_paths
-    )
-    if _invalid_fields_out is not None:
-        for path, exc in vl_invalid.items():
-            _invalid_fields_out.setdefault(path, exc)
-    vl_active = vl_decision.value == "applies"
-    vl_blocked_by = vl_decision.blocked_by
-
-    # Validate nlayer limit first so oversized nlayer values are reported cleanly
-    # instead of triggering unbounded array padding.
-    nlayer_limit_errors = validate_nlayer_limit(user_data) if vl_active else []
-
-    # Validate nlayer dimensions if nlayer is provided
-    dimension_errors = []
-    if vl_active and nlayer is not None:
-        user_data, dimension_errors = validate_nlayer_dimensions(
-            user_data, nlayer, per_site=nlayer_per_site
-        )
-        # user_data now contains padded arrays with nulls - we'll write this back
-
-    # Validate forcing data if enabled
-    forcing_errors = []
-    forcing_paths = None
-    if forcing == "on":
-        # Extract physics configuration if available
-        physics_config = None
-        if user_data and "model" in user_data and "physics" in user_data["model"]:
-            physics_config = user_data["model"]["physics"]
-        forcing_errors, forcing_paths = validate_forcing_data(
-            user_file,
-            physics=physics_config,
-            _preloaded_user_data=forcing_user_data,
-        )
-    forcing_warnings = []
-    if forcing == "on" and forcing_file_is_runtime(user_data):
-        forcing_warnings.append(RUNTIME_FORCING_WARNING)
-
-    user_data_no_ref = _strip_ref_blocks(user_data)
-
-    missing_params = find_missing_parameters_from_schema(
-        user_data_no_ref, _normalised=True
-    )
-    extra_params = find_extra_parameters_from_schema(
-        user_data_no_ref, _normalised=True
-    )
-    migration_errors = []
-    if legacy_soil:
-        from ....util._forcing import SOIL_CONVERT_HINT
-
-        missing_params = [
-            entry for entry in missing_params if not is_legacy_soil_path(entry[0])
-        ]
-        extra_params = [path for path in extra_params if not is_legacy_soil_path(path)]
-        if soil_conflicts:
-            # The convert command alone would refuse a mix of contracts.
-            migration_errors.append(_soil_contract_conflict_message(soil_conflicts))
-        else:
-            migration_errors.append(f"{LEGACY_OBSERVED_SOIL_MESSAGE} {SOIL_CONVERT_HINT}")
-    forcing_errors = _drop_repeated_convert_hint(migration_errors, forcing_errors)
-
-    has_findings = bool(
-        missing_params
-        or extra_params
-        or dimension_errors
-        or forcing_errors
-        or nlayer_limit_errors
-        or forcing_warnings
-        or migration_errors
-        or gridiv_issues
-    )
-    uptodate_content = render_structure_document(
-        publication_text,
-        user_data,
-        has_findings=has_findings,
-        dimension_errors=dimension_errors,
-        missing_params=missing_params,
-        extra_params=extra_params,
-        mode=mode,
-        publication_data=publication_data,
-    )
-    # Generate the report content
-    if has_findings:
-        uptodate_filename = os.path.basename(uptodate_file) if uptodate_file else None
-        report_content = create_analysis_report(
-            missing_params,
-            extra_params,
-            uptodate_filename,
-            mode,
-            phase,
-            dimension_errors,
-            forcing_errors,
-            nlayer_limit_errors,
-            forcing_warnings,
-            migration_errors,
-            gridiv_issues=gridiv_issues,
-        )
-    else:
-        print("No missing in standard parameters found!")
-        uptodate_filename = os.path.basename(uptodate_file) if uptodate_file else None
-        report_content = create_analysis_report(
-            [], [], uptodate_filename, mode, phase, [], forcing_errors, [], []
-        )
-
-    # Print clean terminal output based on critical parameters, dimension errors, and forcing errors
-    critical_params = [
-        (path, val, is_phys) for path, val, is_phys in missing_params if is_phys
-    ]
-
-    has_action_needed = bool(
-        critical_params
-        or dimension_errors
-        or nlayer_limit_errors
-        or forcing_errors
-        or migration_errors
-        or gridiv_issues
-    )
-    if has_action_needed:
-        if gridiv_issues:
-            print("Action needed: DUPLICATE SITE GRIDIV errors:")
-            for issue in gridiv_issues:
-                print(f"  - {issue.message}")
-        if migration_errors:
-            print("Action needed: LEGACY SOIL-MOISTURE migration:")
-            for error_msg in migration_errors:
-                print(f"  - {error_msg}")
-        if nlayer_limit_errors:
-            print("Action needed: NLAYER range errors:")
-            for path, nlayer_value, message in nlayer_limit_errors:
-                value_display = f" (value={nlayer_value})" if nlayer_value is not None else ""
-                print(f"  - {path}{value_display}: {message}")
-        if critical_params:
-            print("Action needed: CRITICAL parameters missing:")
-            for param_path, standard_value, _ in critical_params:
-                param_name = _display_physics_param_name(param_path.split(".")[-1])
-                print(f"  - {param_name}")
-        if dimension_errors:
-            print("Action needed: DIMENSION MISMATCH errors:")
-            for path, expected, actual, nulls_added in dimension_errors:
-                array_name = path.split(".")[-1]
-                if nulls_added > 0:
-                    print(
-                        f"  - {array_name}: has {actual} elements, expected {expected}. Added {nulls_added} null(s)."
-                    )
-                else:
-                    print(
-                        f"  - {array_name}: has {actual} elements, expected {expected}"
-                    )
-        if forcing_errors:
-            print("Action needed: FORCING DATA validation errors:")
-            for error_msg in forcing_errors[:3]:  # Show first 3 errors
-                print(f"  - {error_msg}")
-            if len(forcing_errors) > 3:
-                print(f"  ... and {len(forcing_errors) - 3} more error(s)")
-        print("")
-        report_filename = (
-            os.path.basename(report_file) if report_file else "report file"
-        )
-        report_location = (
-            os.path.dirname(report_file) if report_file else "current directory"
-        )
-        print(
-            f"Next step: Check {report_filename} report file located {report_location} on what to do to resolve this"
-        )
-    else:
-        print("PHASE A -- PASSED")
-
-    if forcing_warnings:
-        print("Warning: forcing data supplied at runtime:")
-        for warning_msg in forcing_warnings:
-            print(f"  - {warning_msg}")
-        print("")
-
-    # Write output files
-    if uptodate_file:
-        with open(uptodate_file, "w", encoding="utf-8", newline="\n") as f:
-            f.write(uptodate_content)
-        # print(f"\n Clean YAML written to: {uptodate_file}")
-
-    if report_file:
-        import sys
-        debug = os.environ.get("SUEWS_DEBUG", "").lower() in ("1", "true", "yes")
-        if debug:
-            print(f"[DEBUG] Phase A: Writing report ({len(report_content)} chars) to {report_file}", file=sys.stderr)
-        REPORT_WRITER.write(report_file, report_content)
-        if debug:
-            actual_size = os.path.getsize(report_file) if os.path.exists(report_file) else -1
-            print(f"[DEBUG] Phase A: After write, file size: {actual_size} bytes", file=sys.stderr)
-        # print(f" Analysis report written to: {report_file}")
-
-    from .report_schema import PhaseReport
-
-    issues = _issues_from_phase_a_state(
-        missing_params=missing_params,
-        extra_params=extra_params,
-        dimension_errors=dimension_errors,
-        forcing_errors=forcing_errors,
-        nlayer_limit_errors=nlayer_limit_errors,
-        forcing_warnings=forcing_warnings,
-        migration_errors=migration_errors,
-        gridiv_issues=gridiv_issues,
-    )
-    if vl_blocked_by and _invalid_fields_out is None:
-        from ..catalogue.rules_core import invalid_field_result
-
-        for exc in vl_invalid.values():
-            issues.append(
-                replace(invalid_field_result(exc).to_issue(), phase="A")
-            )
-    forcing_deferred = forcing == "on" and forcing_file_is_runtime(user_data)
-    forcing_blocked = (
-        forcing == "on"
-        and not forcing_deferred
-        and not forcing_errors
-        and forcing_paths is None
-    )
-    rule_evals = _build_phase_a_rule_evaluations(
-        vl_checked=True,
-        vl_active=vl_active,
-        vl_blocked_by=vl_blocked_by,
-        nlayer_limit_errors=nlayer_limit_errors,
-        dimension_errors=dimension_errors,
-        forcing_ran=(forcing == "on"),
-        forcing_enabled=(forcing == "on"),
-        forcing_deferred=forcing_deferred,
-        forcing_blocked=forcing_blocked,
-        forcing_errors=forcing_errors,
-        forcing_warnings=forcing_warnings,
-        schema_ran=True,
-        missing_params=missing_params,
-        extra_params=extra_params,
-        migration_errors=migration_errors,
-        gridiv_checked=True,
-        gridiv_applies=gridiv_applies,
-        gridiv_issues=gridiv_issues,
-    )
-    return PhaseReport(
-        phase="A",
-        issues=issues,
-        yaml_in=user_file,
-        yaml_out=uptodate_file,
-        text_report_path=report_file,
-        extra={"rule_evaluations": rule_evals},
-    )
 
 
 def _evaluate_site_gridiv_unique(raw_data) -> tuple[bool, list]:
@@ -3486,40 +2733,6 @@ def _build_phase_a_rule_evaluations(
     return [rec.to_dict() for rec in records]
 
 
-def _phase_a_failure_report(
-    *,
-    user_file,
-    uptodate_file,
-    report_file,
-    code: str,
-    message: str,
-    rule_id: str,
-):
-    """Build a single-error ``PhaseReport`` for Phase A I/O failures."""
-    from .report_schema import Issue, PhaseReport, SEVERITY_ERROR
-
-    return PhaseReport(
-        phase="A",
-        issues=[Issue(
-            phase="A",
-            severity=SEVERITY_ERROR,
-            code=code,
-            message=message,
-            category="PIPELINE",
-            verdict="needs_input",
-            rule_id=rule_id,
-        )],
-        yaml_in=user_file,
-        yaml_out=uptodate_file,
-        text_report_path=report_file,
-        extra={
-            "rule_evaluations": _build_phase_a_rule_evaluations(
-                stop_reason="parse_failed"
-            )
-        },
-    )
-
-
 def _issues_from_phase_a_state(
     *,
     missing_params,
@@ -3650,29 +2863,3 @@ def _issues_from_phase_a_state(
         ))
 
     return issues
-
-
-def main():
-    print(" SUEWS YAML Configuration Analysis")
-    print("=" * 50)
-
-    user_file = "src/supy/data_model/user.yml"
-    print(f"User YAML file: {user_file}")
-    print()
-
-    basename = os.path.basename(user_file)
-    dirname = os.path.dirname(user_file)
-    name_without_ext = os.path.splitext(basename)[0]
-    uptodate_file = os.path.join(dirname, f"uptodate_{basename}")
-    report_file = os.path.join(dirname, f"report_{name_without_ext}.txt")
-
-    annotate_missing_parameters(
-        user_file=user_file,
-        uptodate_file=uptodate_file,
-        report_file=report_file,
-        detect_nlayer=True,
-    )
-
-
-if __name__ == "__main__":
-    main()

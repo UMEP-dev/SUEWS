@@ -26,6 +26,7 @@ from supy._run_rust import (
 )
 from supy.cmd.suews_cli import cli
 from supy.data_model import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 from supy.data_model.core.type import RefValue
 
 # ruff: enable[import-private-name]
@@ -63,7 +64,17 @@ def _sample_simulation() -> SUEWSSimulation:
 
 
 def _config_dict(simulation: SUEWSSimulation) -> dict:
-    return simulation.config.model_dump(exclude_none=True, mode="json")
+    config = simulation.config.model_dump(exclude_none=True, mode="json")
+    respell_options(config)
+    return config
+
+
+def _set_storage_heat(config: dict, value, key: str = "storage_heat") -> None:
+    """Select a method, with the include-QF choice kept outside ``storage_heat``."""
+    physics = config["model"]["physics"]
+    physics.pop("storage_heat")
+    physics[key] = value
+    physics["ohm_inc_qf"] = "exclude"
 
 
 def _unwrap_value(entry):
@@ -144,7 +155,9 @@ def test_source_default_is_bit_identical_to_explicit_ohm():
 
     assert _unwrap_value(default_dump["model"]["physics"]["storage_heat"]) == 1
     emitted_yaml = yaml.safe_load(config_to_engine_yaml(resolved_default))
-    assert _unwrap_value(emitted_yaml["model"]["physics"]["storage_heat"]) == 1
+    assert "ohm" in emitted_yaml["model"]["physics"]["storage_heat"]
+    respell_options(default_dump)
+    respell_options(explicit_dump)
 
     forcing = _sample_simulation().forcing.df.iloc[:12]
     rust = _load_rust_module()
@@ -294,10 +307,10 @@ def test_pyo3_all_entry_points_reject_invalid_resolved_storage_heat(kind: str):
     with pytest.raises(RuntimeError, match=match):
         rust.run_suews_into(invalid_payload, forcing_arr, n_rows, ar_data, ar_dt, None)
 
-    with pytest.raises(RuntimeError, match=r"grid 1:.*" + match):
+    with pytest.raises(RuntimeError, match=r"grid 1:[\s\S]*" + match):
         rust.run_suews_multi([valid_json, invalid_payload], forcing_list, n_rows, 2)
 
-    with pytest.raises(RuntimeError, match=r"grid 1:.*" + match):
+    with pytest.raises(RuntimeError, match=r"grid 1:[\s\S]*" + match):
         rust.run_suews_multi_with_state(
             [valid_json, invalid_payload],
             forcing_list,
@@ -307,7 +320,7 @@ def test_pyo3_all_entry_points_reject_invalid_resolved_storage_heat(kind: str):
         )
 
     bufs = [_alloc_output_buffers(n_rows) for _ in range(2)]
-    with pytest.raises(RuntimeError, match=r"grid 1:.*" + match):
+    with pytest.raises(RuntimeError, match=r"grid 1:[\s\S]*" + match):
         rust.run_suews_multi_into(
             [valid_json, invalid_payload],
             forcing_arr,
@@ -332,18 +345,15 @@ def test_pyo3_valid_storage_heat_options_produce_distinct_scientific_fluxes():
 
     ohm = run_for(lambda c: None)
     ohm_alias = run_for(
-        lambda c: (
-            c["model"]["physics"].pop("storage_heat"),
-            c["model"]["physics"].__setitem__("storageheatmethod", {"value": 1}),
-        )
+        lambda c: _set_storage_heat(c, {"value": "ohm"}, key="storageheatmethod")
     )
     np.testing.assert_array_equal(
         ohm.loc[:, ("SUEWS", "QS")].to_numpy(),
         ohm_alias.loc[:, ("SUEWS", "QS")].to_numpy(),
     )
 
-    dyohm = run_for(lambda c: c["model"]["physics"].__setitem__("storage_heat", 6))
-    ehc = run_for(lambda c: c["model"]["physics"].__setitem__("storage_heat", 5))
+    dyohm = run_for(lambda c: _set_storage_heat(c, "dyohm"))
+    ehc = run_for(lambda c: _set_storage_heat(c, "ehc"))
     for frame in (ohm, dyohm, ehc):
         assert np.all(np.isfinite(frame.loc[:, ("SUEWS", "QS")].to_numpy()))
         assert np.all(np.isfinite(frame.loc[:, ("SUEWS", "QH")].to_numpy()))
@@ -360,9 +370,7 @@ def test_pyo3_valid_storage_heat_options_produce_distinct_scientific_fluxes():
     # Observed storage heat (0) with valid observed qs=10.0 reproduces QS == 10.0.
     met_qs = forcing.copy()
     met_qs["qs"] = 10.0
-    obs = run_for(
-        lambda c: c["model"]["physics"].__setitem__("storage_heat", 0), met_qs
-    )
+    obs = run_for(lambda c: _set_storage_heat(c, "observed"), met_qs)
     np.testing.assert_allclose(obs.loc[:, ("SUEWS", "QS")].to_numpy(), 10.0)
 
 
@@ -420,11 +428,21 @@ def test_standalone_engine_rejects_invalid_resolved_storage_heat(
 
 
 @pytest.mark.e2e
-@pytest.mark.parametrize("bad_code", [2, 4])
-def test_standalone_engine_preserves_kernel_error_106_for_unsupported_int_codes(
-    tmp_path: Path, bad_code: int
+@pytest.mark.parametrize(
+    ("bad_code", "reason"),
+    [
+        (2, "'storage_heat' got 2, which is not one of its options"),
+        (4, "storage_heat=4 (ESTM) is not available"),
+    ],
+)
+def test_standalone_engine_refuses_codes_without_a_method(
+    tmp_path: Path, bad_code: int, reason: str
 ):
-    """Unsupported i32 codes still pass YAML decode and hit Fortran error 106."""
+    """The reader gives the loader's reason (gh#2914); the kernel never sees them.
+
+    ``sim.rs::the_kernel_stops_at_a_method_it_has_no_scheme_for`` covers the
+    kernel's own stop, error 106.
+    """
     engine_bin = _locate_suews_engine()
     sample_dir = files("supy").joinpath("sample_data")
     src = yaml.safe_load(
@@ -444,7 +462,7 @@ def test_standalone_engine_preserves_kernel_error_106_for_unsupported_int_codes(
     cfg["model"]["control"]["output"]["dir"] = str(tmp_path)
     cfg["model"]["control"].pop("start_time", None)
     cfg["model"]["control"].pop("end_time", None)
-    cfg["model"]["physics"]["storage_heat"] = {"value": bad_code}
+    _set_storage_heat(cfg, {"value": bad_code})
     yml_path = tmp_path / "resolved.yml"
     yml_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
 
@@ -456,5 +474,4 @@ def test_standalone_engine_preserves_kernel_error_106_for_unsupported_int_codes(
         check=False,
     )
     assert proc.returncode != 0
-    assert "is not available" in proc.stderr
-    assert f"StorageHeatMethod {bad_code}" in proc.stderr
+    assert f"model.physics.storage_heat: {reason}" in proc.stderr

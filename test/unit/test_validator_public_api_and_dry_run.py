@@ -35,7 +35,6 @@ from supy.data_model.validation import (
     ValidationReport,
     validate_config,
 )
-from supy.data_model.validation.pipeline.document import ConfigDocument, ConfigPatch
 
 pytestmark = [
     pytest.mark.unit,
@@ -126,7 +125,7 @@ def test_validate_config_catches_phase_b_scientific_error_and_public_mode(
 
     # 3. continue_on_error runs downstream read-only stages after structural failure.
     bad_nlayer = _load_sample_dict()
-    bad_nlayer["model"]["physics"]["storage_heat"] = {"value": 5}
+    bad_nlayer["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     bad_nlayer["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 4}
     stop_report = validate_config(
         bad_nlayer, forcing="off", continue_on_error=False
@@ -162,7 +161,7 @@ def test_dry_run_abc_catches_phase_b_scientific_error_without_writing_files(
     # schema-only checks missed unless Pydantic or Phase B caught it; also test
     # vertical_layers nlayer mismatch (Phase A dimension error when EHC is active).
     data = _load_sample_dict()
-    data["model"]["physics"]["storage_heat"] = {"value": 5}
+    data["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     data["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 4}
     cfg_path = _write_yaml(tmp_path / "bad_nlayer.yml", data)
     before_entries = set(tmp_path.rglob("*"))
@@ -376,11 +375,7 @@ def test_round2_parity_staged_policy_legacy_phase_b_frozen_tuples_and_norm_error
     )
     assert rep_legacy_b.has_errors
 
-    # 3. Recursively frozen mappings AND tuples thaw cleanly for patches and full apply.
-    frozen_doc = ConfigDocument.from_dict({"sites": ({"gridiv": 1},)}, normalise=False)
-    patched_frozen = frozen_doc.apply_patches([ConfigPatch("sites[0].gridiv", "set", 2)])
-    assert patched_frozen.read("sites[0].gridiv") == 2
-
+    # 3. Recursively frozen mappings and tuples thaw cleanly for a full apply.
     frozen_sample = _freeze(_load_sample_dict())
     rep_frozen = supy.validate_config(
         frozen_sample,
@@ -397,7 +392,7 @@ def test_round3_parity_norm_errors_missing_physics_nlayer_and_cli_continue(
     """Verify conflicting selectors, ASCII report, missing physics, oversized nlayer, and CLI continue."""
     # 1. Conflicting physics selectors (snow_use + snow) return structured errors, not raw ValueError.
     dup_snow = _load_sample_dict()
-    dup_snow["model"]["physics"]["snow_use"] = 0
+    dup_snow["model"]["physics"]["snow_use"] = "disabled"
     rep_dup = supy.validate_config(
         dup_snow,
         mode="dev",
@@ -429,7 +424,7 @@ def test_round3_parity_norm_errors_missing_physics_nlayer_and_cli_continue(
 
     # 4. Oversized nlayer (e.g. 10**30) under active vertical_layers (EHC) returns structured limit error, never OverflowError.
     huge_nlayer = _load_sample_dict()
-    huge_nlayer["model"]["physics"]["storage_heat"] = {"value": 5}
+    huge_nlayer["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     huge_nlayer["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 10**30}
     rep_huge = supy.validate_config(
         huge_nlayer, mode="public", forcing="off", science_fixes="off"
@@ -588,7 +583,7 @@ def test_dry_run_respects_science_fixes_continue_on_error_and_two_site_identity(
     # Enable EHC (storage_heat=5) so vertical_layers.nlayer=4 is active in Phase C too,
     # keeping Phase B's surface-fraction error distinct from Phase C's nlayer error.
     bad_ab = _load_sample_dict()
-    bad_ab["model"]["physics"]["storage_heat"] = {"value": 5}
+    bad_ab["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     bad_ab["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 4}
     bad_ab["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.99}
     bad_ab_path = _write_yaml(tmp_path / "bad_ab.yml", bad_ab)
@@ -836,7 +831,7 @@ def test_phase_c_and_suews_config_reject_omitted_required_physics(
     assert cli_res.exit_code == 1, cli_res.output
     cli_env = json.loads(cli_res.stdout)
     assert any(
-        expected_path in str(err.get("schema_path", "")) for err in cli_env["errors"]
+        expected_path in str(err.get("yaml_path", "")) for err in cli_env["errors"]
     ), cli_env["errors"]
 
 
@@ -1099,9 +1094,9 @@ def test_dry_run_preserves_spartacus_land_cover_morphology_warnings(
 ) -> None:
     """Dry-run surfaces SPARTACUS land-cover/morphology mismatch warnings without suppressing them."""
     data = _load_sample_dict()
-    data["model"]["physics"]["net_radiation"] = {"value": 1001}
-    data["model"]["physics"]["storage_heat"] = {"value": 5}
-    data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+    data["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "observed"}}
+    data["model"]["physics"]["storage_heat"] = {"value": "ehc"}
+    data["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
     vl = data["sites"][0]["properties"]["vertical_layers"]
     vl["building_frac"] = {"value": [0.2, 0.15, 0.1]}
     vl["veg_frac"] = {"value": [0.3, 0.0, 0.0]}
@@ -1202,8 +1197,8 @@ def test_validate_config_rejects_explicit_null_tstep_and_malformed_roofs_list() 
     # 2. Malformed vertical_layers.roofs: [None] with nlayer=3 under active SPARTACUS never raises
     #    AttributeError and allows continue_on_error=True to reach downstream checks cleanly.
     bad_roofs = _load_sample_dict()
-    bad_roofs["model"]["physics"]["storage_heat"] = {"value": 5}
-    bad_roofs["model"]["physics"]["net_radiation"] = {"value": 1001}
+    bad_roofs["model"]["physics"]["storage_heat"] = {"value": "ehc"}
+    bad_roofs["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "observed"}}
     bad_roofs["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 3}
     bad_roofs["sites"][0]["properties"]["vertical_layers"]["roofs"] = [None]
     rep_stop = supy.validate_config(
@@ -1270,7 +1265,7 @@ def test_dry_run_matches_conditional_inactive_irrigation_contract(
     # 1. Inactive irrigation (water_use=1, ie_start=20.5, ie_end=null) passes
     #    Python API and --dry-run (suggest/off/apply).
     inactive_irr = _load_sample_dict()
-    inactive_irr["model"]["physics"]["water_use"] = {"value": 1}
+    inactive_irr["model"]["physics"]["water_use"] = {"value": "observed"}
     inactive_irr["sites"][0]["properties"]["irrigation"]["ie_start"] = {"value": 20.5}
     inactive_irr["sites"][0]["properties"]["irrigation"]["ie_end"] = None
     irr_path = _write_yaml(tmp_path / "inactive_irrigation.yml", inactive_irr)
@@ -1298,7 +1293,7 @@ def test_dry_run_matches_conditional_inactive_irrigation_contract(
     # 2. Negative control: active modelled irrigation (water_use=0, daywat.monday=1.0)
     #    still rejects fractional ie_start=20.5 under --dry-run.
     active_irr = _load_sample_dict()
-    active_irr["model"]["physics"]["water_use"] = {"value": 0}
+    active_irr["model"]["physics"]["water_use"] = {"value": "modelled"}
     active_irr["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = {
         "value": 1.0
     }

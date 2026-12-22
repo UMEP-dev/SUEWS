@@ -20,9 +20,9 @@ import pytest
 import yaml
 
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.validation import validate_config
 from supy.data_model.validation.pipeline.structure_checks import (
     RUNTIME_FORCING_WARNING,
-    annotate_missing_parameters,
     validate_forcing_data,
 )
 from supy.suews_sim import SUEWSSimulation
@@ -55,30 +55,21 @@ def _set_missing_path(control: dict) -> None:
     control["forcing"]["file"] = {"value": "does_not_exist.txt"}
 
 
-def _run_phase_a(path_config: Path, tmp_path: Path):
-    return annotate_missing_parameters(
-        user_file=str(path_config),
-        standard_file=str(path_config),
-        uptodate_file=str(tmp_path / "updated.yml"),
-        report_file=str(tmp_path / "report.txt"),
-    )
-
-
 @pytest.fixture
 def null_config_path(tmp_path, short_sample_yaml_path):
     return _write_config(tmp_path, short_sample_yaml_path, _set_null)
 
 
 # ---------------------------------------------------------------------------
-# Validator (Phase A)
+# Validator
 # ---------------------------------------------------------------------------
 
 
-class TestPhaseA:
+class TestValidator:
     @pytest.mark.core
     def test_explicit_null_warns_without_error(self, null_config_path, tmp_path):
         """Explicit null skips the file checks and reports a warning only."""
-        report = _run_phase_a(null_config_path, tmp_path)
+        report = validate_config(null_config_path, forcing="on", write_outputs=True)
 
         forcing_issues = [i for i in report.issues if i.category == "FORCING"]
         assert len(forcing_issues) == 1
@@ -87,11 +78,13 @@ class TestPhaseA:
         assert warning.severity == "WARNING"
         assert warning.yaml_path == "model.control.forcing.file"
         assert not report.has_errors
-        text = (tmp_path / "report.txt").read_text(encoding="utf-8")
+        text = (tmp_path / "report_config.txt").read_text(encoding="utf-8")
         assert RUNTIME_FORCING_WARNING in text
         assert "ACTION NEEDED" not in text.replace("NO ACTION NEEDED", "")
-        # The null survives into the updated YAML Phase A writes.
-        updated = yaml.safe_load((tmp_path / "updated.yml").read_text(encoding="utf-8"))
+        # The null survives into the updated YAML.
+        updated = yaml.safe_load(
+            (tmp_path / "updated_config.yml").read_text(encoding="utf-8")
+        )
         assert updated["model"]["control"]["forcing"]["file"] is None
 
     @pytest.mark.parametrize(
@@ -107,20 +100,16 @@ class TestPhaseA:
     ):
         path_config = _write_config(tmp_path, short_sample_yaml_path, mutate)
 
-        report = _run_phase_a(path_config, tmp_path)
+        report = validate_config(path_config, forcing="on")
 
         forcing_issues = [i for i in report.issues if i.category == "FORCING"]
         assert [i.rule_id for i in forcing_issues] == ["forcing_data"]
         assert forcing_issues[0].severity == "ERROR"
         assert message in forcing_issues[0].message
 
-    def test_forcing_off_suppresses_the_warning(self, null_config_path, tmp_path):
+    def test_forcing_off_suppresses_the_warning(self, null_config_path):
         """``--forcing off`` disables forcing checks, the null warning included."""
-        report = annotate_missing_parameters(
-            user_file=str(null_config_path),
-            standard_file=str(null_config_path),
-            forcing="off",
-        )
+        report = validate_config(null_config_path, forcing="off")
         assert not [i for i in report.issues if i.category == "FORCING"]
 
     @pytest.mark.parametrize(

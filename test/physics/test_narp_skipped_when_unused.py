@@ -19,6 +19,7 @@ import json
 
 import numpy as np
 import pytest
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.physics,
@@ -61,19 +62,18 @@ def _run_case(make_sim, net_radiation: int, snow_use: int):
             )
         sites[0]["initial_states"]["snowalb"] = 0.8
 
-    sim.update_config(
-        {
-            "sites": sites,
-            "model": {
-                "physics": {
-                    "net_radiation": net_radiation,
-                    "snow_use": snow_use,
-                    "storage_heat": STORAGE_HEAT[net_radiation],
-                }
-            },
+    patch = {
+        "sites": sites,
+        "model": {
+            "physics": {
+                "net_radiation": net_radiation,
+                "snow_use": snow_use,
+                "storage_heat": STORAGE_HEAT[net_radiation],
+            }
         },
-        auto_load_forcing=False,
-    )
+    }
+    respell_options(patch)
+    sim.update_config(patch, auto_load_forcing=False)
     sim.update_forcing(forcing)
     df = sim.run(start_date=forcing.index[0], end_date=forcing.index[-1], n_jobs=1).df
 

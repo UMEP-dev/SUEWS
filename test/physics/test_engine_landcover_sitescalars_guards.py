@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 from supy.data_model import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 _YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
@@ -94,6 +95,7 @@ def sample_bridge_inputs(sample_config_loaded, sample_forcing_parsed):
     df_forcing_obs_qn = df_forcing.copy()
     df_forcing_obs_qn["qn"] = 50.0
     raw_dict = sample_config_loaded.model_dump(exclude_none=True, mode="json")
+    respell_options(raw_dict)
     # Establish positive baseline that the unmutated dict passes SUEWSConfig.
     SUEWSConfig.from_dict(deepcopy(raw_dict))
     forcing_flat = (
@@ -179,6 +181,7 @@ def test_default_emission_parity_via_suews_config_and_engine(
 
     rebuilt = SUEWSConfig.from_dict(raw)
     dumped = rebuilt.model_dump(exclude_none=True, mode="json")
+    respell_options(dumped)
     cfg_path, out_dir = _stage_engine_case(tmp_path, dumped, _short_forcing_text)
     proc = _run_engine(suews_engine_bin, cfg_path)
     assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
@@ -298,12 +301,12 @@ def test_inactive_paved_only_omission_is_bit_identical(sample_bridge_inputs):
     base_cfg, _, forcing_obs_qn_flat, count = sample_bridge_inputs
     cfg_kept = deepcopy(base_cfg)
     phys = cfg_kept["model"]["physics"]
-    phys["net_radiation"] = {"value": 0}
-    phys["snow_use"] = {"value": 0}
-    phys["storage_heat"] = {"value": 1}
-    phys["water_use"] = {"value": 1}
-    phys["frontal_area_index"] = {"value": 1}
-    phys["roughness_sublayer"] = {"value": 2}
+    phys["net_radiation"] = {"value": "observed"}
+    phys["snow_use"] = {"value": "disabled"}
+    phys["storage_heat"] = {"ohm": {"include_qf": False}}
+    phys["water_use"] = {"value": "observed"}
+    phys["frontal_area_index"] = {"value": "modelled"}
+    phys["roughness_sublayer"] = {"value": "variable"}
     _set_sfrs(
         cfg_kept,
         {
@@ -362,9 +365,9 @@ def test_inactive_roughness_in_and_tree_fields_are_bit_identical(sample_bridge_i
     base_cfg, forcing_flat, _, count = sample_bridge_inputs
     cfg_kept = deepcopy(base_cfg)
     phys = cfg_kept["model"]["physics"]
-    phys["roughness_length_momentum"] = {"value": 2}
-    phys["roughness_sublayer"] = {"value": 1}
-    phys["frontal_area_index"] = {"value": 0}
+    phys["roughness_length_momentum"] = {"value": "variable"}
+    phys["roughness_sublayer"] = {"value": "HF08"}
+    phys["frontal_area_index"] = {"value": "observed"}
     _set_sfrs(
         cfg_kept,
         {
@@ -410,8 +413,8 @@ def test_inactive_water_only_snow_omission_is_bit_identical(sample_bridge_inputs
     base_cfg, forcing_flat, _, count = sample_bridge_inputs
     cfg_kept = deepcopy(base_cfg)
     phys = cfg_kept["model"]["physics"]
-    phys["snow_use"] = {"value": 1}
-    phys["roughness_sublayer"] = {"value": 0}
+    phys["snow_use"] = {"value": "enabled"}
+    phys["roughness_sublayer"] = {"value": "most"}
     _set_sfrs(
         cfg_kept,
         {
@@ -458,7 +461,7 @@ def test_explicit_null_irrigation_fraction_rejected_when_modelled_and_allowed_wh
     # engine YAML is still caught by the strict Rust bridge instead of silently
     # substituting 0.0.
     raw_modelled = deepcopy(base_cfg)
-    raw_modelled["model"]["physics"]["water_use"] = {"value": 0}
+    raw_modelled["model"]["physics"]["water_use"] = {"value": "modelled"}
     grass = raw_modelled["sites"][0]["properties"]["land_cover"]["grass"]
     grass["irrigation_fraction"] = null_value
     with pytest.raises(ValueError, match=r"land_cover\.grass\.irrigation_fraction"):
@@ -472,7 +475,7 @@ def test_explicit_null_irrigation_fraction_rejected_when_modelled_and_allowed_wh
 
     # Inactive observed irrigation (water_use=1): explicit null passes with bit-identical output.
     raw_observed = deepcopy(base_cfg)
-    raw_observed["model"]["physics"]["water_use"] = {"value": 1}
+    raw_observed["model"]["physics"]["water_use"] = {"value": "observed"}
     df_kept = _run_native(raw_observed, forcing_flat, count)
     raw_observed["sites"][0]["properties"]["land_cover"]["grass"][
         "irrigation_fraction"
@@ -480,5 +483,6 @@ def test_explicit_null_irrigation_fraction_rejected_when_modelled_and_allowed_wh
     dumped_observed = SUEWSConfig.from_dict(raw_observed).model_dump(
         exclude_none=True, mode="json"
     )
+    respell_options(dumped_observed)
     df_null = _run_native(dumped_observed, forcing_flat, count)
     pd.testing.assert_frame_equal(df_null, df_kept, check_exact=True)

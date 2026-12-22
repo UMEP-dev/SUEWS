@@ -18,6 +18,7 @@ import pytest
 import yaml
 
 import supy
+from supy._run_rust import run_suews_rust  # ruff: ignore[import-private-name]
 from supy.data_model import SUEWSConfig
 
 pytestmark = [
@@ -39,22 +40,21 @@ def spartacus_summer_day():
 
     base_dict["model"]["control"]["start_time"] = "2012-06-13"
     base_dict["model"]["control"]["end_time"] = "2012-06-13"
-    base_dict["model"]["physics"]["net_radiation"] = {"value": 1003}
-    base_dict["model"]["physics"]["storage_heat"] = {"value": 5}
+    base_dict["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "air"}}
+    base_dict["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     site_props = base_dict["sites"][0]["properties"]
     site_props["spartacus"]["use_sw_direct_albedo"] = {"value": 1.0}
     return base_dict, day_forcing
 
 
-def _run_with_facet_params(
+def _config_with_facet_params(
     base_dict: dict,
-    day_forcing,
     *,
     roof_mults: tuple[float, float, float] = (0.1, 0.1, 0.1),
     wall_mults: tuple[float, float, float] = (0.1, 0.1, 0.1),
     roof_spec: tuple[float, float, float] = (0.1, 0.1, 0.1),
     wall_spec: tuple[float | None, float | None, float | None] = (0.0, 0.0, 0.0),
-):
+) -> SUEWSConfig:
     cfg_dict = copy.deepcopy(base_dict)
     vlayers = cfg_dict["sites"][0]["properties"]["vertical_layers"]
     for idx, (roof, wall) in enumerate(zip(vlayers["roofs"], vlayers["walls"])):
@@ -66,7 +66,11 @@ def _run_with_facet_params(
         else:
             wall["wall_specular_frac"] = {"value": wall_spec[idx]}
 
-    config = SUEWSConfig.from_dict(cfg_dict)
+    return SUEWSConfig.from_dict(cfg_dict)
+
+
+def _run_with_facet_params(base_dict: dict, day_forcing, **facet_params):
+    config = _config_with_facet_params(base_dict, **facet_params)
     sim = supy.SUEWSSimulation()
     sim.update_config(config, auto_load_forcing=False)
     sim.update_forcing(day_forcing)
@@ -180,13 +184,17 @@ def test_wall_specular_frac_reaches_spartacus_and_ignores_roof_copy(
 def test_invalid_roof_direct_albedo_multiplier_is_caught_not_clobbered(
     spartacus_summer_day,
 ):
-    """roofs[0].roof_albedo_dir_mult_fact=2.5 (alb*mult=1.25>1) must fail rather than be clobbered."""
-    base_dict, day_forcing = spartacus_summer_day
+    """roofs[0].roof_albedo_dir_mult_fact=2.5 (alb*mult=1.25>1) must fail rather than be clobbered.
 
+    ``run()`` refuses it before the kernel starts (#3000); the kernel's own
+    guard is reached by calling the kernel directly.
+    """
+    base_dict, day_forcing = spartacus_summer_day
+    facet_params = {"roof_mults": (2.5, 0.1, 0.1), "wall_mults": (0.1, 0.1, 0.1)}
+
+    with pytest.raises(ValueError, match="spartacus_direct_albedo"):
+        _run_with_facet_params(base_dict, day_forcing, **facet_params)
     with pytest.raises(RuntimeError, match="effective direct roof albedo"):
-        _run_with_facet_params(
-            base_dict,
-            day_forcing,
-            roof_mults=(2.5, 0.1, 0.1),
-            wall_mults=(0.1, 0.1, 0.1),
+        run_suews_rust(
+            _config_with_facet_params(base_dict, **facet_params), day_forcing
         )

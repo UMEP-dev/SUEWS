@@ -43,9 +43,7 @@ from supy.data_model.core.config import (
 )
 from supy.data_model.validation import engine
 from supy.data_model.validation.engine import validate_config
-from supy.data_model.validation.pipeline import orchestrator
 from supy.data_model.validation.pipeline.document import deep_freeze
-from supy.data_model.validation.pipeline.style_ledger import StyleLedger
 from supy.util.converter import convert_to_yaml, yaml_upgrade
 from supy.util.converter.soil_forcing import (
     CONFLICT as SOIL_CONTRACT_CONFLICT,
@@ -1282,7 +1280,7 @@ def test_r7_mapping_proxies(route, top_level):
     assert document["model"]["physics"] is physics
 
 
-@pytest.mark.parametrize("label", [None, CURRENT_SCHEMA_VERSION])
+@pytest.mark.parametrize("label", [None, pytest.param(CURRENT_SCHEMA_VERSION, id="current")])
 def test_r7_proxy_fast_path(label):
     original = {"schema_version": label, "model": {"physics": {}}}
     result = to_current_schema(_frozen(original)).document
@@ -1488,9 +1486,8 @@ def _r9_anchor_chain(kind):
         pytest.param(_yaml_io.load_user_yaml, id="load_user_yaml"),
         yaml_upgrade.load_yaml_bounded, upgrade_yaml, SUEWSConfig.from_yaml,
         read_yaml_file, migrate_config_file, check_migration_needed,
-        "validate", "staged", "orchestrator", validate_config_against_schema, StyleLedger.from_yaml_text,
-        update_yaml_schema_version, orchestrator._run_phase_a,
-        orchestrator._run_phase_b, orchestrator._run_phase_c,
+        "dry run", "full run", validate_config_against_schema,
+        update_yaml_schema_version,
     ],
 )
 def test_r9_before_yaml_construction(tmp_path, monkeypatch, capsys, kind, route):
@@ -1505,32 +1502,13 @@ def test_r9_before_yaml_construction(tmp_path, monkeypatch, capsys, kind, route)
     if hasattr(yaml, "CSafeLoader"):
         monkeypatch.setattr(yaml.CSafeLoader, "construct_document", unexpected_construction)
     message = "aliases expand" if kind == "wide merge" else "nesting depth"
-    output = str(tmp_path / "output.yml")
-    report = str(tmp_path / "report.txt")
-    phases = {
-        orchestrator._run_phase_a: (str(path), None, output, report),
-        orchestrator._run_phase_b: (str(path), str(path), None, output, report, None),
-        orchestrator._run_phase_c: (str(path), output, report),
-    }
-    if route in phases:
-        result = route(*phases[route], silent=True)
-        assert result.has_errors
-        assert any(message in issue.message for issue in result.issues)
-        return
-    if route == "orchestrator":
-        conversion = orchestrator._convert_staged_input(
-            str(path), orchestrator._PHASE_A_MISSING, first_phase="A"
-        )
-        assert conversion.error is not None
-        assert any(message in issue.message for issue in conversion.error.issues)
-        return
     if route is update_yaml_schema_version:
         assert not route(path, auto_current=True)
         assert message in capsys.readouterr().out
         assert path.read_text(encoding="utf-8") == text
         return
-    if route in {"validate", "staged"}:
-        args = ["--dry-run"] if route == "validate" else []
+    if route in {"dry run", "full run"}:
+        args = ["--dry-run"] if route == "dry run" else []
         result = CliRunner().invoke(cli, ["validate", *args, "--format", "json", str(path)])
         assert result.exit_code != 0
         assert message in result.output
@@ -1538,10 +1516,7 @@ def test_r9_before_yaml_construction(tmp_path, monkeypatch, capsys, kind, route)
     with pytest.raises((ValueError, YamlUpgradeError, ClickException), match=message):
         if route is upgrade_yaml:
             route(path, tmp_path / "output.yml")
-        elif route in {
-            yaml_upgrade.load_yaml_bounded, StyleLedger.from_yaml_text,
-            _yaml_io.load_user_yaml,
-        }:
+        elif route in {yaml_upgrade.load_yaml_bounded, _yaml_io.load_user_yaml}:
             route(text)
         else:
             route(path)
@@ -3156,20 +3131,28 @@ def test_r27_detach_mutable_values(route):
     assert detached["buf"] == b"b"
     assert detached["queue"] == [b"b"]
 
-    # Arbitrary unvetted objects and identity-based keys are refused by detached_copy.
-    rejected = {"schema_version": "1.0", "_metadata": {"bad": _IdentityLeaf()}}
+    # An ordinary object is copied like any other value; identity-based keys are refused.
+    opaque = _IdentityLeaf()
     if route in {"migrate", "document"}:
-        with pytest.raises(_yaml_io.GraphError, match="Cannot safely detach"):
-            migrator.migrate(rejected, "1.0", "1.1") if route == "migrate" else (
-                yaml_upgrade.migrate_document(rejected, "1.0", "1.1", _migrator=migrator)
-            )
+        migrator.migration_handlers["1.0", "1.1"] = lambda cfg: cfg
+        rejected = {"schema_version": "1.0", "_metadata": {"opaque": opaque}}
+
+        def convert(doc):
+            if route == "migrate":
+                return migrator.migrate(doc, "1.0", "1.1")
+            return yaml_upgrade.migrate_document(doc, "1.0", "1.1", _migrator=migrator)
+
+        copied = convert(rejected)["_metadata"]["opaque"]
+        assert type(copied) is _IdentityLeaf
+        assert copied is not opaque and copied.data is not opaque.data
     else:
-        rejected_doc = to_current_schema(release_document("2026.6.5")).document
-        rejected_doc["_metadata"] = {"tags": frozenset({_IdentityLeaf()})}
+        rejected = to_current_schema(release_document("2026.6.5")).document
         if route == "unlabelled":
-            rejected_doc.pop("schema_version")
-        with pytest.raises(_yaml_io.GraphError, match="Unsupported identity-based|Cannot safely detach"):
-            SUEWSConfig.from_dict(rejected_doc) if route == "dict" else to_current_schema(rejected_doc)
+            rejected.pop("schema_version")
+        convert = SUEWSConfig.from_dict if route == "dict" else to_current_schema
+    rejected["_metadata"] = {"tags": frozenset({opaque})}
+    with pytest.raises(_yaml_io.GraphError, match="Unsupported identity-based|Cannot safely detach"):
+        convert(rejected)
 
 
 @pytest.mark.parametrize("kind", ["queue", "array"])

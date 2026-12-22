@@ -1,0 +1,247 @@
+# Kernel stop ledger (#3002): what refuses a configuration before each stop.
+#
+# test_kernel_stop_ledger.py fails when the source holds a stop that this file
+# does not count, so that a new guard has to answer the question here.
+#
+# `kernel` is keyed by fatal error code. `bridge` is keyed by the Rust function
+# in sim.rs that refuses a run with code -1. `stops` counts the places in the
+# source, including calls to the routines that only raise one code (REPORTERS
+# in the test). Each entry then gives at least one of:
+#   refused_by     validator rule ids; `data_model` for a field constraint or
+#                  an option enum; `forcing_check` for the check of the
+#                  forcing file; `restart_readiness` for the check of a saved
+#                  state, when one is given.
+#   not_reachable  why no configuration reaches the stop. Beside `refused_by`,
+#                  it is about the stops that the named checks do not cover.
+#   known_gap      configurations that still pass the check and then stop.
+#
+# An answer is what reading the source and trial runs have shown. Correct it
+# when a run shows otherwise.
+#
+# Not counted: size mismatches inside the bridge (BadBuffer and BadState), a
+# bridge refusal with another code than -1, a saved state that cannot be read
+# or written (the checkpoint errors in error.rs), the single refusals of the YAML
+# reader (yaml_config.rs), which sim.rs passes on as one stop, and Fortran STOP
+# statements, which SUEWS code may not use.
+
+kernel:
+  14:  # negative roughness length, displacement height or z - zd
+    stops: 3
+    refused_by: [data_model, forcing_height_above_roughness, forcing_height_above_computed_roughness, forcing_height]
+    known_gap: >-
+      A run continued from a saved state starts from the porosity of that
+      state, which no check compares with z.
+  17:  # z - zd not above the roughness length
+    stops: 1
+    refused_by: [forcing_height_above_roughness, forcing_height_above_computed_roughness, forcing_height]
+  21:  # missing or NaN net radiation passed to OHM
+    stops: 2
+    refused_by: [forcing_check]
+    not_reachable: >-
+      Observed net radiation is checked with the forcing. Modelled net
+      radiation is never the missing-data code, and is NaN only after a
+      numerical failure in the run.
+    known_gap: >-
+      Modelled net radiation has become NaN on smooth sites (mostly water,
+      paved or bare soil) with net radiation 13, momentum roughness 2 and heat
+      roughness 3.
+  32:  # negative z - zd in the stability solve
+    stops: 1
+    not_reachable: Code 14 stops the same configurations earlier in the step.
+  62:  # soil store below zero or above capacity
+    stops: 3
+    refused_by: [data_model, land_cover]
+    not_reachable: >-
+      The initial soil store cannot be negative, and the water balance moves
+      any excess over the capacity to runoff before the total is checked. With
+      snow on it does not on paved and building surfaces, where the check
+      refuses the excess.
+    known_gap: >-
+      With snow on, a vegetated or bare soil surface that starts fully snow
+      covered (snowfrac 1) also keeps an initial soil store above the capacity.
+      A run continued from a saved state starts from the soil stores of that
+      state, which no check compares with the capacities, so with snow on it
+      can stop where the configuration has a smaller capacity than the run
+      that saved the state.
+  71:  # unknown conductance model
+    stops: 1
+    refused_by: [data_model]
+  73:  # unknown emissions method
+    stops: 2
+    refused_by: [data_model]
+  75:  # unknown traffic rate basis
+    stops: 1
+    refused_by: [traffic_rate_basis]
+  100:  # unknown net radiation method
+    stops: 5
+    refused_by: [data_model]
+  101:  # non-positive DyOHM material property, lambda_c or wind speed
+    stops: 4
+    refused_by: [dyohm_storage_inputs, thermal_layers_positive]
+    not_reachable: The caller raises a wind speed of zero or below to 0.1 m s-1.
+  102:  # STEBBS outer heat-capacity fraction outside 0 to 1
+    stops: 2
+    known_gap: "#2999, which waits for a decision on the STEBBS parameterisation."
+  103:  # NaN height in the RSL profile interpolation
+    stops: 3
+    not_reachable: >-
+      Heights come from finite inputs, and codes 114 and 119 stop a
+      non-finite RSL result before the profile is interpolated.
+  104:  # output array sizes disagree
+    stops: 5
+    not_reachable: Array sizes are fixed when the model is built.
+  105:  # missing or negative observed LAI
+    stops: 1
+    refused_by: [forcing_check]
+  106:  # storage heat method without a scheme, or STEBBS storage heat without STEBBS
+    stops: 4
+    refused_by: [data_model, option_dependencies]
+  107:  # unknown stability method
+    stops: 4
+    refused_by: [data_model]
+  108:  # stability method 2 with the roughness sublayer
+    stops: 2
+    refused_by: [option_dependencies]
+  109:  # effective direct albedo outside 0 to 1
+    stops: 3
+    refused_by: [spartacus_direct_albedo]
+    known_gap: >-
+      The rule judges the albedos a run starts with. A multiplier can still
+      take the product above 1 when the grass albedo rises with leaf area, or
+      under snow.
+  110:  # non-finite input to the stability solve
+    stops: 1
+    not_reachable: >-
+      Inputs are finite, so this needs a numerical failure in the run.
+    known_gap: >-
+      Such failures have been seen with EHC storage heat, on a site that
+      buildings cover completely with momentum roughness 3, and with a very
+      small roughness length and heat roughness 3.
+  111:  # SPARTACUS geometry, stream or region counts, or a failure in its solver
+    stops: 19
+    refused_by: [spartacus_geometry, vertical_layer_dimensions, spartacus_inputs_present]
+    not_reachable: >-
+      The other stops in the SPARTACUS library concern its namelist file,
+      which SUEWS does not use, and array sizes and switches that SUEWS sets
+      itself.
+    known_gap: >-
+      With two urban vegetation regions, layers of equal building fraction and
+      different vegetation fraction can stop on a rounding error, as if the
+      building fraction increased with height.
+  112:  # stability parameter outside the domain of a correction function
+    stops: 45
+    not_reachable: >-
+      The stability solve returns a finite value, and the functions that hold on
+      one side of neutral only are called on that side.
+    known_gap: >-
+      A frontal area index far above any real one (1e6) with roughness_sublayer
+      1 makes z/L non-finite.
+  113:  # unknown momentum roughness method
+    stops: 2
+    refused_by: [data_model]
+  114:  # non-finite canopy length scale in the RSL scheme
+    stops: 7
+    refused_by: [forced_rsl_canopy]
+    not_reachable: >-
+      With roughness elements present, this needs a numerical failure in the
+      run.
+  115:  # buffer sizes disagree at the C interface
+    stops: 17
+    refused_by: [restart_readiness]
+    not_reachable: >-
+      The bridge sizes both sides from the same configuration, or from a saved
+      state with the same number of vertical layers.
+  116:  # EHC layers, initial temperatures, indoor resistance or stability control
+    stops: 11
+    refused_by: [data_model, thermal_layers_positive, ehc_facet_inputs_present]
+    not_reachable: >-
+      The array-size stops need a mismatch inside the kernel, and a temperature
+      that turns non-finite later needs a numerical failure in the run.
+  117:  # LAI growth that is singular or non-finite
+    stops: 7
+    refused_by: [data_model, vegetation_lai_min_positive]
+    known_gap: >-
+      An initial lai_id of 0 with a positive lai_min, when growth or senescence
+      is under way on the first day; growth or senescence exponents so large
+      that the result overflows; and a site that buildings cover completely,
+      with OHM storage heat, momentum roughness 3 and no RSL profile.
+  118:  # timestep changed inside a day
+    stops: 1
+    not_reachable: >-
+      A run has one timestep, and the bridge refuses a restart with another
+      one.
+  119:  # forcing height inside the canopy of the RSL scheme
+    stops: 2
+    refused_by: [forcing_height]
+  120:  # STEBBS anthropogenic heat without its required schemes
+    stops: 2
+    refused_by: [option_dependencies]
+    not_reachable: >-
+      The stop on the heat flux itself needs a numerical failure in STEBBS.
+  121:  # building facet totals passed in part
+    stops: 1
+    not_reachable: The kernel's own calls pass all of them or none.
+  122:  # no source of incoming longwave radiation
+    stops: 2
+    refused_by: [data_model]
+  123:  # no source of outgoing radiation
+    stops: 1
+    refused_by: [data_model]
+
+bridge:
+  from_slice:
+    stops: 1
+    not_reachable: The caller allocates the output buffer from the same sizes.
+  reach_i64:
+    stops: 1
+    not_reachable: Needs an output table larger than memory.
+  i32_len:
+    stops: 1
+    not_reachable: Needs an array larger than memory.
+  parse_time_cell:
+    stops: 2
+    not_reachable: The time columns are written from the forcing time index.
+  day_of_year_to_month:
+    stops: 2
+    not_reachable: The day of year is written from the forcing time index.
+  validate_checkpoint_for_config:
+    stops: 1
+    refused_by: [restart_readiness]
+  validate_checkpoint_ehc_temperatures:
+    stops: 2
+    refused_by: [restart_readiness]
+  validate_checkpoint_stebbs_state:
+    stops: 2
+    refused_by: [restart_readiness]
+  validate_checkpoint_layer_count:
+    stops: 1
+    refused_by: [restart_readiness]
+  validate_dyohm_material_inputs:
+    stops: 5
+    refused_by: [option_dependencies, dyohm_storage_inputs, thermal_layers_positive]
+    not_reachable: >-
+      The layer count is fixed, so it is positive and its offsets do not
+      overflow.
+  prepare_fresh_input:
+    stops: 4
+    refused_by: [data_model, forcing_check]
+    not_reachable: Python passes a forcing block of the agreed width.
+  prepare_checkpoint_input:
+    stops: 4
+    refused_by: [data_model, forcing_check]
+    not_reachable: Python passes a forcing block of the agreed width.
+  apply_and_validate_checkpoint:
+    stops: 1
+    refused_by: [restart_readiness]
+  output_len:
+    stops: 1
+    not_reachable: Needs an output table larger than memory.
+  run_simulation_into:
+    stops: 6
+    refused_by: [data_model, forcing_check]
+    not_reachable: >-
+      Apart from missing observed heat emissions, which the forcing check
+      refuses, and nlayer 0 where a scheme reads the layers, these repeat the
+      checks of the two prepare functions or compare buffers that the bridge
+      itself allocates. Where no scheme reads the layers, an nlayer that cannot
+      be used is not passed on and the run has one layer.

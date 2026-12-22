@@ -1,9 +1,9 @@
 {
   "source_commit": "fdf182f39a017a9e8293584d24bf3aefbf41b6ae",
-  "schema": "2026.6.dev31",
+  "schema": "2026.6.dev33",
   "package_files": {
     "sample_data/Kc_2012_data_60.txt": "19e2d62d979574e5321ab086e54d3eecfff8001422f61b07ba8d6775760306f8",
-    "sample_data/sample_config.yml": "958793fbe02e710e2187d5d2281ccc56d8188dc3479a18bb48d67bd6ea948b01"
+    "sample_data/sample_config.yml": "f6cf359f26fc7959319fca746901b561dd522da531c5e9600f6bd511cd232b4c"
   },
   "documents": [
     {
@@ -16,13 +16,13 @@
       "path": "docs/source/inputs/transition_guide.rst",
       "start": ".. _yaml_schema_migrations:",
       "end": ".. _schema_dev28_stebbs_parameters_retired:",
-      "sha256": "49b675f1d563d4d432b30e55d2b3d2a3ae8244c0764e2433a8020512f0b0b253"
+      "sha256": "3f15298f7774a26c80cd26f977aee28d27229fb8fffe72ca530ed8a2647b1d20"
     },
     {
       "path": "docs/source/inputs/transition_guide.rst",
       "start": ".. _schema_dev12_water_routing:",
       "end": ".. _schema_dev11_soil_parameters:",
-      "sha256": "e059d72508f0e7ff66d286890c2acdb654ca4aa323b43a3af3604c893743293d"
+      "sha256": "859a2699b7649aa072380a24f4cb7d47930b919eb5280d24984e6cd1aa15e125"
     }
   ],
   "historical_guides": {
@@ -82,11 +82,6 @@
       "expect": "init -> validate -> run including real output files."
     },
     {
-      "id": "old-unsigned-success-prose",
-      "status": "stale",
-      "reason": "The dev12 subsection still says some unknown untagged files can successfully skip; current inference refuses unrecognised origins."
-    },
-    {
       "id": "historical-phase-C-option",
       "status": "excluded",
       "reason": "-p C is absent from current validate; exact historical replay needs a matching old wheel."
@@ -100,11 +95,6 @@
       "id": "other-transition-options",
       "status": "excluded",
       "reason": "Legacy table, df_state, soil-forcing conversion and all model-option combinations are beyond these two pilots."
-    },
-    {
-      "id": "old-dev12-validation-mismatch-prose",
-      "status": "stale",
-      "reason": "The dev12 subsection says current validation rejects dev12 labels; the current validator converts in memory and accepts the valid archived fixture."
     }
   ],
   "implementation_files": [

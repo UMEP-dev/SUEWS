@@ -34,7 +34,6 @@ OPTIONAL_EXTRAS_WORKFLOW_PATH = (
     REPO_ROOT / ".github/workflows/optional-extras-tests.yml"
 )
 PATH_FILTERS_PATH = REPO_ROOT / ".github/path-filters.yml"
-MAIN_WORKFLOW_PATH = REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml"
 
 _BASH_SKIP = pytest.mark.skipif(
     sys.platform == "win32" or shutil.which("bash") is None,
@@ -97,7 +96,7 @@ def _wheel_lane_run_script() -> str:
     run_step = next(
         s
         for s in wf["jobs"]["wheel_lane"]["steps"]
-        if s.get("name") == "Install wheel and run Schema 2 lane tests"
+        if s.get("name") == "Install the wheel and run the lane's tests"
     )
     return run_step["run"]
 
@@ -207,7 +206,7 @@ def test_lowest_direct_deps_uses_wave3_directories_and_fails_closed(
 def test_python_coverage_deselects_wave3_mutation_test_and_fails_closed(
     tmp_path: Path,
 ) -> None:
-    """python_coverage deselects test/unit/test_adversarial_mutations.py and fails closed if missing."""
+    """python_coverage deselects the mutation sweep, shards by K/6, and records completion only on exit 0/1."""
     wf = yaml.safe_load(WHEELS_WORKFLOW_PATH.read_text(encoding="utf-8"))
     step = next(
         s
@@ -216,13 +215,30 @@ def test_python_coverage_deselects_wave3_mutation_test_and_fails_closed(
     )
     script = step["run"]
 
-    def _run_case(workdir: Path) -> tuple[int, list[str], str]:
+    def _run_case(
+        workdir: Path, *, fake_exit_code: int = 0
+    ) -> tuple[int, list[str], str, dict[str, str]]:
         stub_bin = workdir / "bin"
         log_path = workdir / "invocations.log"
-        _make_recording_python(stub_bin / "python", log_path)
+        gh_output = workdir / "github_output.txt"
+        gh_output.write_text("", encoding="utf-8")
+        stub_bin.mkdir(parents=True, exist_ok=True)
+        stub = stub_bin / "python"
+        stub.write_text(
+            "#!/usr/bin/env bash\n"
+            f'printf "%s|%s|%s\\n" "${{SUEWS_CI_METRICS:-}}" "${{SUEWS_COVERAGE_GUARD_JSON:-}}" "$*" >> "{log_path}"\n'
+            f"exit {fake_exit_code}\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
         env = {
             **os.environ,
             "PATH": f"{stub_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+            "SHARD_INDEX": "2",
+            "SHARD_TOTAL": "6",
+            "SHARD_METRICS": "coverage-shard-metrics/shard-2-metrics.json",
+            "SHARD_GUARD": "coverage-shard-metrics/shard-2-guard.json",
+            "GITHUB_OUTPUT": str(gh_output),
         }
         proc = subprocess.run(
             ["bash", "-c", script],
@@ -237,24 +253,54 @@ def test_python_coverage_deselects_wave3_mutation_test_and_fails_closed(
             if log_path.is_file()
             else []
         )
-        return proc.returncode, lines, proc.stderr
+        outputs = dict(
+            line.split("=", 1)
+            for line in gh_output.read_text(encoding="utf-8").splitlines()
+            if "=" in line
+        )
+        return proc.returncode, lines, proc.stderr, outputs
 
-    wave3_dir = tmp_path / "wave3"
+    wave3_dir = tmp_path / "wave3_pass"
     _touch(wave3_dir / "test/unit/test_adversarial_mutations.py")
-    rc, calls, err = _run_case(wave3_dir)
+    rc, calls, err, outputs = _run_case(wave3_dir, fake_exit_code=0)
     assert rc == 0, err
     assert len(calls) == 1
+    assert calls[0].startswith(
+        "coverage-shard-metrics/shard-2-metrics.json|"
+        "coverage-shard-metrics/shard-2-guard.json|"
+    )
     assert (
         "--deselect test/unit/test_adversarial_mutations.py"
         "::test_exhaustive_all_leaf_mutation_matrix" in calls[0]
     )
+    assert "-p scripts.suews.pytest_ci_metrics" in calls[0]
+    assert "-p scripts.suews.pytest_coverage_guard" in calls[0]
+    assert "-p scripts.suews.pytest_shard --suews-shard 2/6" in calls[0]
+    assert outputs == {"pytest_exit_code": "0", "shard_completed": "true"}
+
+    # Test assertion failure (exit 1) still marks the shard completed so coverage combines.
+    fail_dir = tmp_path / "wave3_test_failure"
+    _touch(fail_dir / "test/unit/test_adversarial_mutations.py")
+    rc, calls, _, outputs = _run_case(fail_dir, fake_exit_code=1)
+    assert rc == 1
+    assert len(calls) == 1
+    assert outputs == {"pytest_exit_code": "1", "shard_completed": "true"}
+
+    # Interrupted/timed-out pytest (exit 2) must NOT mark shard_completed.
+    interrupted_dir = tmp_path / "wave3_interrupted"
+    _touch(interrupted_dir / "test/unit/test_adversarial_mutations.py")
+    rc, calls, _, outputs = _run_case(interrupted_dir, fake_exit_code=2)
+    assert rc == 2
+    assert len(calls) == 1
+    assert outputs == {}
 
     missing_dir = tmp_path / "missing"
     missing_dir.mkdir()
-    rc, calls, err = _run_case(missing_dir)
+    rc, calls, err, outputs = _run_case(missing_dir)
     assert rc != 0
     assert calls == []
     assert "not found" in err
+    assert outputs == {}
 
 
 @_BASH_SKIP
@@ -404,9 +450,6 @@ def test_path_filters_and_optional_extras_match_wave3_paths() -> None:
         "test/io_tests/test_gen_epw_resample.py",
     ):
         assert not any(_match_path_filter(legacy, p) for p in pr_paths), legacy
-
-    main_text = MAIN_WORKFLOW_PATH.read_text(encoding="utf-8")
-    assert main_text.count('select(test("^test/.+\\\\.py$"))') >= 2
 
 
 @pytest.mark.core

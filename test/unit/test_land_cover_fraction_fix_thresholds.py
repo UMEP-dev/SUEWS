@@ -40,10 +40,6 @@ from supy.data_model.validation.pipeline.document import (
     apply_patches_in_place,
     deep_freeze,
 )
-from supy.data_model.validation.pipeline.patch_normaliser import (
-    invert_patches,
-    normalise_patches,
-)
 from supy.data_model.validation.pipeline.patches import (
     PatchPlan,
     plan_land_cover_fraction_patches,
@@ -102,7 +98,7 @@ def test_land_cover_fix_preserves_verdict_across_rsl_0p68_threshold(
     expected_verdict: str,
 ) -> None:
     cfg = _load_sample_raw()
-    cfg["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    cfg["model"]["physics"]["roughness_sublayer"] = {"value": "variable"}
     _set_sfrs(cfg, {"bldgs": bldgs_sfr, "paved": paved_sfr})
     cfg["sites"][0]["properties"]["h_std"] = {"value": -1.0}
 
@@ -124,9 +120,7 @@ def test_land_cover_fix_preserves_verdict_across_rsl_0p68_threshold(
         assert any(
             i.yaml_path == "sites[0].properties.land_cover.paved.sfr"
             and i.code == "land_cover.fraction_drift"
-            and isinstance(i.suggested_value, float)
-            and i.suggested_value == pytest.approx(0.31996)
-            and i.action_kind == "tool_apply"
+            and i.suggested_value == "0.319960"
             and "land_cover_fraction_fix" in (i.rule_id, *i.also_reported_by)
             for i in suggest_report.issues
         ), suggest_report.issues
@@ -198,13 +192,11 @@ def test_land_cover_fix_preserves_verdict_across_forcing_height_0p35_threshold(
     assert _has_forcing_warning(suggest_report) is expect_forcing_warning
     assert _has_forcing_warning(apply_report) is expect_forcing_warning
 
-    expected_paved = 1.0 - bldgs_sfr - grass_sfr
+    expected_paved = f"{1.0 - bldgs_sfr - grass_sfr:.6f}"
     assert any(
         i.yaml_path == "sites[0].properties.land_cover.paved.sfr"
         and i.code == "land_cover.fraction_drift"
-        and isinstance(i.suggested_value, float)
-        and i.suggested_value == pytest.approx(expected_paved)
-        and i.action_kind == "tool_apply"
+        and i.suggested_value == expected_paved
         and "land_cover_fraction_fix" in (i.rule_id, *i.also_reported_by)
         for i in suggest_report.issues
     ), suggest_report.issues
@@ -400,19 +392,17 @@ def test_r6_malformed_store_is_not_null():
 
 
 @pytest.mark.parametrize("frozen", [True, False])
-def test_r6_native_fraction_round_trip(frozen):
+def test_r6_native_fraction_keeps_its_reference(frozen):
 
     cfg = _load_sample_raw()
     _set_sfrs(cfg, dict.fromkeys(_SURFACES, 0.79995 / 6))
     paved = cfg["sites"][0]["properties"]["land_cover"]["paved"]
     entry = RefValue(0.2, ref={"desc": "survey"})
     paved["sfr"] = deep_freeze(entry) if frozen else entry
-    patches = normalise_patches(plan_land_cover_fraction_patches(cfg).patches, cfg)
+    patches = plan_land_cover_fraction_patches(cfg).patches
     assert len(patches) == 1
     apply_patches_in_place(cfg, patches)
     assert paved["sfr"] == {"value": pytest.approx(0.20005), "ref": {"desc": "survey"}}
-    apply_patches_in_place(cfg, invert_patches(patches))
-    assert paved["sfr"] == {"value": 0.2, "ref": {"desc": "survey"}}
 
 
 @pytest.mark.parametrize("container", ["land_cover", "paved", "grass"])

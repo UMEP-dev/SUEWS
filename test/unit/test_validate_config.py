@@ -2,7 +2,8 @@
 
 Acceptance for gh#1360:
 - ``--format json`` output validates against the canonical SUEWS Envelope.
-- Validation errors surface a ``schema_path`` and a ``hint``.
+- Validation errors surface a path and a message (the dry run's entries are
+  the findings themselves, named by ``yaml_path``, since gh#2874).
 - Per ``.claude/rules/tests/patterns.md`` (Validation Edge Cases): every
   tightened input contract carries explicit regressions for negative
   values, the ``-999`` sentinel, and ``NaN`` — and at least one
@@ -208,7 +209,6 @@ def _set_first_paved_sfr(payload: Dict[str, Any], value: float) -> None:
 # ---------------------------------------------------------------------------
 
 
-
 @pytest.mark.parametrize("mode", ["public", "dev"])
 @pytest.mark.parametrize("dry_run", [False, True])
 @pytest.mark.parametrize("field", ["model", "physics"])
@@ -259,7 +259,7 @@ def test_validate_c_valid_mapping_executes_phase(tmp_path, mode):
 
 @lru_cache(maxsize=1)
 def _resolved_sample_dict_template():
-    """Use the supported model dump, not human-facing physics shorthand."""
+    """Use the supported model dump, which gives physics options as codes."""
     from supy.data_model.core.config import SUEWSConfig
 
     return SUEWSConfig.from_dict(_load_sample_dict()).model_dump(
@@ -268,8 +268,12 @@ def _resolved_sample_dict_template():
 
 
 def _resolved_sample_dict():
-    """Return a fresh copy of the supported model dump."""
-    return copy.deepcopy(_resolved_sample_dict_template())
+    """Return a fresh copy of the supported model dump, its options named (gh#2913)."""
+    from supy.data_model.core.physics_written import respell_options
+
+    data = copy.deepcopy(_resolved_sample_dict_template())
+    respell_options(data)
+    return data
 
 
 @pytest.mark.parametrize("spelling", ["canonical", "alias", "duplicate"])
@@ -303,7 +307,7 @@ def test_site_longitude_source_compatibility(tmp_path, spelling):
         assert errors
         assert all(error["file"] == str(path) for error in errors)
         assert any(
-            "lon" in f"{error.get('schema_path')} {error['message']}"
+            "lon" in f"{error.get('yaml_path')} {error['message']}"
             for error in errors
         ), errors
     else:
@@ -311,17 +315,13 @@ def test_site_longitude_source_compatibility(tmp_path, spelling):
         assert envelope["errors"] == []
 
 
-_LONGITUDE_ENTRIES = (
-    "cli", "standalone", "orchestrator",
-)
+_LONGITUDE_ENTRIES = ("cli", "standalone")
 _LONGITUDE_SPELLINGS = (
     "canonical", "alias", "alias-null", "alias-wrapped-null", "duplicate",
     "duplicate-null", "duplicate-invalid-both", "canonical-invalid",
 )
 _VALIDATION_MODES = ("public", "dev")
-_LONGITUDE_MODE_OFFSET = {
-    "cli": 1, "standalone": 0, "orchestrator": 0,
-}
+_LONGITUDE_MODE_OFFSET = {"cli": 1, "standalone": 0}
 _LONGITUDE_CASES = [
     (entry, _VALIDATION_MODES[(_LONGITUDE_MODE_OFFSET[entry] + j) % 2], spelling)
     for entry in _LONGITUDE_ENTRIES
@@ -336,19 +336,15 @@ _LONGITUDE_CASES = [
     # mode, entry), so recorded durations still match the surviving cases.
     ids=[f"{spelling}-{mode}-{entry}" for entry, mode, spelling in _LONGITUDE_CASES],
 )
-def test_site_longitude_normal_pipeline(
-    tmp_path, monkeypatch, capsys, entry, mode, spelling
-):
-    """Only lng is public; real phases must reject every lon spelling.
+def test_site_longitude_normal_pipeline(tmp_path, entry, mode, spelling):
+    """Only lng is public; every lon spelling must be rejected.
 
-    Exercises the public Click commands and module orchestrator in-process
-    against the working tree. ABC stops at B for missing/invalid lng,
-    otherwise C rejects unknown lon. Rejection publishes the last successful
-    phase's YAML and the diagnosis.
+    Exercises the public Click commands in-process against the working tree.
+    Rejection publishes the updated YAML, which keeps what the user wrote, and
+    the diagnosis.
     """
     from supy._run_rust import config_to_engine_yaml
     from supy.data_model.core.config import SUEWSConfig
-    from supy.data_model.validation.pipeline import orchestrator
 
     path = _copy_sample_data(tmp_path)
     data = _compact_site_sample()
@@ -382,29 +378,18 @@ def test_site_longitude_normal_pipeline(
         or spelling in {"duplicate-invalid-both", "canonical-invalid"}
     )
 
-    if entry == "orchestrator":
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(
-            "sys.argv",
-            ["suews_yaml_processor", str(path), "--mode", mode],
-        )
-        exit_code = orchestrator.main()
-        diagnostics = capsys.readouterr().out
-    else:
-        route = "suews-validate" if entry == "standalone" else "suews"
-        result = _invoke_validate_inprocess(
-            route,
-            # Stop mode: this test pins where each spelling is rejected.
-            [str(path), "--mode", mode, "--format", "json", "--stop-on-error"],
-            cwd=tmp_path,
-        )
-        exit_code = result.returncode
-        diagnostics = result.stdout + result.stderr
-        envelope = json.loads(result.stdout)
-        assert "phases_run" not in envelope["data"]
-        assert bool(envelope["errors"]) == rejected
+    result = _invoke_validate_inprocess(
+        "suews-validate" if entry == "standalone" else "suews",
+        # Stop mode: this test pins where each spelling is rejected.
+        [str(path), "--mode", mode, "--format", "json", "--stop-on-error"],
+        cwd=tmp_path,
+    )
+    diagnostics = result.stdout + result.stderr
+    envelope = json.loads(result.stdout)
+    assert "phases_run" not in envelope["data"]
+    assert bool(envelope["errors"]) == rejected
 
-    assert exit_code == int(rejected), diagnostics
+    assert result.returncode == int(rejected), diagnostics
     assert "Traceback" not in diagnostics
     assert report_path.is_file(), diagnostics
     report = report_path.read_text(encoding="utf-8")
@@ -415,8 +400,7 @@ def test_site_longitude_normal_pipeline(
     assert "A.INPUT.AMBIGUOUS_LONGITUDE" not in report
     assert "A.PIPELINE.EXCEPTION" not in report
     assert "validator.internal_error" not in {f["code"] for f in findings}
-    if entry != "orchestrator":
-        assert envelope["data"]["validation_report"] == sidecar
+    assert envelope["data"]["validation_report"] == sidecar
 
     updated = _load_yaml(updated_path.read_text(encoding="utf-8"))
     annotated = updated["sites"][0]["properties"]
@@ -456,16 +440,6 @@ def test_site_longitude_normal_pipeline(
         # A fallback is evidence, not an accepted alternative configuration.
         with pytest.raises(ValueError):
             SUEWSConfig.from_yaml(str(updated_path))
-        if entry == "orchestrator":
-            # The orchestrator keeps its per-phase evidence on rejection.
-            evidence, = tmp_path.glob(".suews-validate-*")
-            last_success = "A" if stops_at_b else "B"
-            assert updated_path.read_bytes() == (
-                evidence / f"updated{last_success}_{path.name}"
-            ).read_bytes()
-        else:
-            # The command publishes once from the in-memory engine: no workspace is left behind.
-            assert not list(tmp_path.glob(".suews-validate-*"))
     else:
         assert "lon" not in annotated
         config = SUEWSConfig.from_yaml(str(updated_path))
@@ -475,8 +449,8 @@ def test_site_longitude_normal_pipeline(
         assert "lon" not in resolved
         longitude = resolved["lng"]
         assert (longitude["value"] if isinstance(longitude, dict) else longitude) == 0.0
-        if entry != "orchestrator":
-            assert not list(tmp_path.glob(".suews-validate-*"))
+    # The command publishes once from the in-memory engine: no workspace is left behind.
+    assert not list(tmp_path.glob(".suews-validate-*"))
     assert {
         item: (item.read_bytes(), item.stat().st_mtime_ns, item.stat().st_ctime_ns)
         for item in original
@@ -519,13 +493,7 @@ def test_reduced_pipeline_case_lists_keep_pairwise_coverage():
         _LONGITUDE_CASES,
         (_LONGITUDE_ENTRIES, _VALIDATION_MODES, _LONGITUDE_SPELLINGS),
     )
-    assert {(e, s) for e, _, s in _LONGITUDE_CASES} == {
-        (e, s) for e in _LONGITUDE_ENTRIES for s in _LONGITUDE_SPELLINGS
-    }
-    twins = {"cli", "standalone"}
-    assert {(m, s) for e, m, s in _LONGITUDE_CASES if e in twins} == {
-        (m, s) for m in _VALIDATION_MODES for s in _LONGITUDE_SPELLINGS
-    }
+
     soil = [(m, s, f, c) for m, s, f, c, _ in _SOIL_ALIAS_CASES]
     assert _covers_all_pairs(
         soil,
@@ -657,7 +625,7 @@ def test_historical_file_stamp_does_not_enable_current_longitude_fold(
     from supy.cmd import schema_cli
     from supy.data_model.core.config import SUEWSConfig
 
-    data = _resolved_sample_dict()
+    data = copy.deepcopy(_resolved_sample_dict_template())  # an older file gives codes
     data["schema_version"] = "2026.5.dev5"
     path = tmp_path / "historical.yml"
     generate = schema_cli.generate_json_schema
@@ -707,7 +675,7 @@ def test_explicit_historical_target_skips_longitude_fold(
     from supy.data_model.configuration.publisher import generate_json_schema
     from supy.data_model.core.config import SUEWSConfig
 
-    data = _resolved_sample_dict()
+    data = copy.deepcopy(_resolved_sample_dict_template())  # an older file gives codes
     target = "2026.5.dev5"
     props = data["sites"][0]["properties"]
     if spelling == "alias":
@@ -1037,7 +1005,7 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
             # Independent expected field and reason, not just a non-empty error
             # or parity with another output produced by the same implementation.
             assert any(
-                issue["schema_path"] == expected_path
+                issue["yaml_path"] == expected_path
                 and (
                     issue["message"].startswith(expected_reason)
                     if case == "unknown-property"
@@ -1226,9 +1194,11 @@ def test_validate_invalid_sfr_returns_error_envelope(
     envelope = json.loads(result.stdout)
     assert envelope["status"] == "error"
     assert envelope["errors"], "expected non-empty errors array"
-    # At least one error must surface a schema path and a hint.
+    # At least one error must surface a path and a message; the dry run's
+    # entries carry the finding's own yaml_path and message, without the
+    # duplicated schema_path and hint (gh#2874).
     assert any(
-        err.get("schema_path") and err.get("hint") for err in envelope["errors"]
+        err.get("yaml_path") and err.get("message") for err in envelope["errors"]
     ), envelope["errors"]
 
 
@@ -1279,7 +1249,7 @@ def test_dry_run_rejects_storage_value_plus_nested_qf(
 
     assert not is_valid
     assert any(
-        "storage_heat" in f"{error.get('schema_path')} {error['message']}"
+        "storage_heat" in f"{error.get('yaml_path')} {error['message']}"
         for error in errors
     ), errors
 
@@ -1350,13 +1320,14 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
     JSON path with ``status="success"``. The MCP wrapper consumed the
     false-success envelope and stopped iterating. The dry run reports the
     full run's findings (gh#2680), which name every missing
-    ``CRITICAL_PHYSICS_PARAMS`` entry.
+    required physics option.
     """
     from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
-    from supy.data_model.validation.pipeline.orchestrator import (
-        CRITICAL_PHYSICS_PARAMS,
-    )
     from supy.data_model.core.field_names import folded_leaves
+    from supy.data_model.core.model import (
+        REQUIRED_PHYSICS_OPTIONS,
+        REQUIRED_STEBBS_SWITCHES,
+    )
 
     payload = _minimal_paved_only_config(CURRENT_SCHEMA_VERSION)
     config_path = tmp_path / "missing_physics.yml"
@@ -1367,9 +1338,9 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
     assert not is_valid
 
     flagged = {
-        err["schema_path"]
+        err["yaml_path"]
         for err in errors
-        if (err.get("schema_path") or "").startswith("model.physics.")
+        if (err.get("yaml_path") or "").startswith("model.physics.")
     }
     # gh#1456 + gh#2363: when STEBBS is off/omitted, only the non-STEBBS
     # critical physics options are required; enabling STEBBS also requires the
@@ -1377,7 +1348,7 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
     stebbs_leaf_names = set(folded_leaves("ModelPhysics", "stebbs").values())
     expected_stebbs_off = {
         f"model.physics.{name}"
-        for name in CRITICAL_PHYSICS_PARAMS
+        for name in REQUIRED_PHYSICS_OPTIONS
         if name not in stebbs_leaf_names
     }
     assert flagged == expected_stebbs_off, (
@@ -1392,9 +1363,9 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
     is_valid_on, errors_on = _dry_run_errors(config_stebbs_on)
     assert not is_valid_on
     flagged_on = {
-        err["schema_path"]
+        err["yaml_path"]
         for err in errors_on
-        if (err.get("schema_path") or "").startswith("model.physics.")
+        if (err.get("yaml_path") or "").startswith("model.physics.")
     }
     expected_stebbs_on = {
         (
@@ -1402,7 +1373,7 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
             if name in stebbs_leaf_names
             else f"model.physics.{name}"
         )
-        for name in CRITICAL_PHYSICS_PARAMS
+        for name in REQUIRED_PHYSICS_OPTIONS + REQUIRED_STEBBS_SWITCHES
     }
     assert flagged_on == expected_stebbs_on, (
         f"missing fields not flagged: {expected_stebbs_on - flagged_on}; "
@@ -1423,7 +1394,7 @@ def test_validate_flat_stebbs_form_refused_as_loader_refuses(tmp_path: Path) -> 
     payload = _load_sample_dict()
     physics = payload["model"]["physics"]
     physics["stebbs"] = {"value": 1}
-    physics["capacitance"] = {"value": 1}
+    physics["capacitance"] = {"value": "provided"}
     config_path = tmp_path / "flat_stebbs.yml"
     _write_yaml(config_path, payload)
 
@@ -1434,7 +1405,7 @@ def test_validate_flat_stebbs_form_refused_as_loader_refuses(tmp_path: Path) -> 
     # The model check names the key by its path (gh#2680).
     assert any(
         e.get("rule_id") == "pydantic_model"
-        and "capacitance" in (e.get("schema_path") or "")
+        and "capacitance" in (e.get("yaml_path") or "")
         for e in errors
     ), errors
 
@@ -1454,7 +1425,7 @@ def test_validate_pipeline_refuses_legacy_flat_stebbs_in_current_file(
     physics = payload["model"]["physics"]
     physics["stebbs"] = {"value": 0}
     physics["outer_cap_fraction"] = {"value": 0}
-    physics["setpoint"] = {"value": 1}
+    physics["setpoint"] = {"value": "dependent"}
 
     config_path = tmp_path / "legacy_stebbs.yml"
     _write_yaml(config_path, payload)
@@ -1563,21 +1534,18 @@ def test_validate_abc_malformed_input_envelope(tmp_path, content, mode):
     assert result.exit_code == 1, result.output
     envelope = json.loads(result.stdout)
     assert envelope["status"] == "error"
-    if mode == "public" and "unterminated" in content:
-        # The public feature gate already has a documented YAML-read envelope.
-        assert envelope["errors"][0]["code"] == "yaml_read_failed"
-        assert "Error reading YAML" in envelope["errors"][0]["message"]
-        assert not (tmp_path / "updated_malformed.yml").exists()
-        return
     data = envelope["data"]
     report = data["validation_report"]
     if "unterminated" in content:
+        # In both modes the file is not YAML: the run stops at the read,
+        # before any document exists, so nothing is written.
+        assert [(e["code_name"], e["issue_code"]) for e in envelope["errors"]] == [
+            ("INVALID_YAML", "document.yaml_syntax")
+        ]
         assert "phases_run" not in data
         assert report["overall_status"] == "FAILED"
-        text = Path(data["report_file"]).read_text(encoding="utf-8")
-        assert "# Validation stopped after a check reported an error;" in text
-        assert "Completeness Check" not in text
-        assert all(issue["message"] in text for issue in report["findings"])
+        assert data["report_file"] is None and data["updated_yaml"] is None
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["malformed.yml"]
         return
     # A null model is well-formed YAML: the command runs the library's
     # in-memory checks and rejects it at the model check with a typed error,
@@ -1631,38 +1599,38 @@ def test_validate_full_pipeline_experimental_restriction_emits_json_envelope(
     assert result.exit_code == 1, result.output
     envelope = json.loads(result.stdout)
     assert envelope["status"] == "error"
-    assert envelope["errors"][0]["code"] == "experimental_features_restricted"
+    restriction = next(
+        e for e in envelope["errors"] if e["rule_id"] == "experimental_features"
+    )
+    assert restriction["issue_code"] == "scheme.experimental"
     # gh#1456: master toggle is now model.physics.stebbs.enabled; the
     # restriction message reflects the new nested surface.
-    assert "STEBBS is enabled" in envelope["data"]["restrictions"][0]
+    assert "STEBBS is enabled" in restriction["message"]
+
+
+def _public_mode_restrictions(path: Path) -> list[str]:
+    """The public-mode restrictions of the configuration written at *path*."""
+    from supy.data_model.validation import check_public_mode_restrictions
+
+    return check_public_mode_restrictions(
+        yaml.safe_load(path.read_text(encoding="utf-8"))
+    )
 
 
 def test_public_mode_restriction_honours_nested_stebbs_bool_strings(
     tmp_path: Path,
 ) -> None:
-    from supy.cmd.validate_config import _experimental_features_restriction
-
     payload = {"model": {"physics": {"stebbs": {"enabled": {"value": "off"}}}}}
     config_path = tmp_path / "public-ok.yml"
     _write_yaml(config_path, payload)
 
-    ok, restrictions, read_error = _experimental_features_restriction(
-        str(config_path), "public"
-    )
-
-    assert ok is True
-    assert restrictions == []
-    assert read_error is None
+    assert _public_mode_restrictions(config_path) == []
 
     payload["model"]["physics"]["stebbs"]["enabled"]["value"] = "yes"
     _write_yaml(config_path, payload)
-    ok, restrictions, read_error = _experimental_features_restriction(
-        str(config_path), "public"
-    )
+    restrictions = _public_mode_restrictions(config_path)
 
-    assert ok is False
     assert "STEBBS is enabled" in restrictions[0]
-    assert read_error is None
 
 
 @pytest.mark.parametrize(
@@ -1680,19 +1648,11 @@ def test_public_mode_restriction_does_not_read_older_stebbs_master_spellings(
     physics: dict,
 ) -> None:
     """gh#2671: older spellings of the master toggle are keys the model check
-    refuses; the public gate neither reads them nor fails on them."""
-    from supy.cmd.validate_config import _experimental_features_restriction
-
+    refuses; the public-mode check neither reads them nor fails on them."""
     config_path = tmp_path / "public-legacy.yml"
     _write_yaml(config_path, {"model": {"physics": physics}})
 
-    ok, restrictions, read_error = _experimental_features_restriction(
-        str(config_path), "public"
-    )
-
-    assert ok is True
-    assert restrictions == []
-    assert read_error is None
+    assert _public_mode_restrictions(config_path) == []
 
 
 def test_public_mode_restriction_leaves_older_nested_stebbs_spelling_to_model_check(
@@ -1701,14 +1661,12 @@ def test_public_mode_restriction_leaves_older_nested_stebbs_spelling_to_model_ch
     """gh#2671: the public gate reads the block as written and does not fold
     ``outer_cap_fraction`` onto ``capacitance``; with STEBBS disabled nothing is
     restricted, and the model check refuses the older spelling instead."""
-    from supy.cmd.validate_config import _experimental_features_restriction
-
     payload = {
         "model": {
             "physics": {
                 "stebbs": {
                     "enabled": {"value": False},
-                    "capacitance": {"value": 1},
+                    "capacitance": {"value": "provided"},
                     "outer_cap_fraction": {"value": 2},
                 }
             }
@@ -1717,207 +1675,17 @@ def test_public_mode_restriction_leaves_older_nested_stebbs_spelling_to_model_ch
     config_path = tmp_path / "public-duplicate-nested.yml"
     _write_yaml(config_path, payload)
 
-    ok, restrictions, read_error = _experimental_features_restriction(
-        str(config_path), "public"
-    )
-
-    assert ok is True
-    assert restrictions == []
-    assert read_error is None
-
-
-def test_emit_pipeline_result_warning_status_matches_inner_report(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Warning-only phase reports should surface as a warning envelope."""
-    from supy.cmd.validate_config import _emit_pipeline_result
-    from supy.data_model.validation.pipeline.report_schema import (
-        Issue,
-        PhaseReport,
-        SEVERITY_WARNING,
-    )
-
-    phase = PhaseReport(
-        phase="A",
-        issues=[
-            Issue(
-                phase="A",
-                severity=SEVERITY_WARNING,
-                code="forcing.runtime_warning",
-                message="warning message",
-                yaml_path="model.physics",
-            )
-        ],
-    )
-
-    exit_code = _emit_pipeline_result(
-        phases=[phase],
-        report_path=tmp_path / "report.txt",
-        yaml_path=tmp_path / "updated.yml",
-        out_format="json",
-        command="suews validate --format json",
-        started_at="2026-05-15T00:00:00Z",
-    )
-
-    assert exit_code == 0
-    envelope = json.loads(capsys.readouterr().out)
-    assert envelope["status"] == "warning"
-    assert envelope["errors"] == []
-    assert envelope["warnings"][0]["code"] == "forcing.runtime_warning"
-    assert envelope["data"]["validation_report"]["overall_status"] == "WARNING"
-
-
-@pytest.mark.parametrize("mode", ["public", "dev"])
-@pytest.mark.parametrize(
-    "pipeline, failed_phase",
-    [
-        ("A", "A"),
-        ("B", "B"),
-        ("C", "C"),
-        ("AB", "A"),
-        ("AB", "B"),
-        ("AC", "A"),
-        ("AC", "C"),
-        ("BC", "B"),
-        ("BC", "C"),
-        ("ABC", "A"),
-        ("ABC", "B"),
-        ("ABC", "C"),
-    ],
-)
-def test_final_text_report_matches_failed_structured_phase(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    mode: str,
-    pipeline: str,
-    failed_phase: str,
-) -> None:
-    """Every pipeline selection strips a stage-named header line (gh#2872)."""
-    from supy.cmd.validate_config import _emit_pipeline_result
-    from supy.data_model.validation.pipeline.report_schema import (
-        Issue,
-        PhaseReport,
-        SEVERITY_ERROR,
-    )
-    phases = []
-    for phase in pipeline:
-        issues = []
-        if phase == failed_phase:
-            issues.append(
-                Issue(
-                    phase=phase,
-                    severity=SEVERITY_ERROR,
-                    code="value.invalid",
-                    message="blocking error",
-                )
-            )
-        phases.append(PhaseReport(phase=phase, issues=issues))
-        if issues:
-            break
-
-    report_path = tmp_path / f"report_{pipeline}_{failed_phase}_{mode}.txt"
-    report_path.write_text(
-        "# SUEWS Validation Report\n"
-        "# ==================================================\n"
-        f"# Mode: {'Public' if mode == 'public' else 'Developer'}\n"
-        "# Validation stopped at: Scientific Validation\n"
-        "# ==================================================\n\n"
-        "## ACTION NEEDED\n"
-        "- Fix the blocking error.\n",
-        encoding="utf-8",
-    )
-
-    exit_code = _emit_pipeline_result(
-        phases=phases,
-        report_path=report_path,
-        yaml_path=tmp_path / "updated.yml",
-        out_format="table",
-        command=f"suews validate --pipeline {pipeline}",
-        started_at="2026-08-19T00:00:00Z",
-    )
-    capsys.readouterr()
-
-    assert exit_code == 1
-    text = report_path.read_text(encoding="utf-8")
-    # The header names no validation stage (gh#2872).
-    assert "# Validation stopped at:" not in text
-    assert f"# Mode: {'Public' if mode == 'public' else 'Developer'}" in text
-
-    payload = json.loads(
-        report_path.with_suffix(".json").read_text(encoding="utf-8")
-    )
-    assert payload["overall_status"] == "FAILED"
-    assert payload["verdict"] == "cannot_run"
-    assert "phases" not in payload
-
-
-@pytest.mark.parametrize("pipeline", ["A", "B", "C", "AB", "AC", "BC", "ABC"])
-@pytest.mark.parametrize("outcome", ["success", "warning"])
-def test_completed_pipeline_reports_omit_stopping_phase(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    pipeline: str,
-    outcome: str,
-) -> None:
-    """Successful and warning-only single/combined reports do not say stopped."""
-    from supy.cmd.validate_config import _emit_pipeline_result
-    from supy.data_model.validation.pipeline.report_schema import (
-        Issue,
-        PhaseReport,
-        SEVERITY_WARNING,
-    )
-
-    phases = [PhaseReport(phase=phase, issues=[]) for phase in pipeline]
-    if outcome == "warning":
-        phase = phases[-1].phase
-        phases[-1].issues.append(
-            Issue(
-                phase=phase,
-                severity=SEVERITY_WARNING,
-                code="forcing.runtime_warning",
-                message="review this",
-            )
-        )
-
-    report_path = tmp_path / f"report_{pipeline}_{outcome}.txt"
-    report_path.write_text(
-        "# SUEWS Validation Report\n"
-        "# ==================================================\n"
-        "# Mode: Public\n"
-        "# ==================================================\n\n"
-        "## INFO\n"
-        "- Validation completed.\n",
-        encoding="utf-8",
-    )
-
-    exit_code = _emit_pipeline_result(
-        phases=phases,
-        report_path=report_path,
-        yaml_path=tmp_path / "updated.yml",
-        out_format="table",
-        command=f"suews validate --pipeline {pipeline}",
-        started_at="2026-08-19T00:00:00Z",
-    )
-    capsys.readouterr()
-
-    assert exit_code == 0
-    assert "Validation stopped at:" not in report_path.read_text(encoding="utf-8")
-    payload = json.loads(
-        report_path.with_suffix(".json").read_text(encoding="utf-8")
-    )
-    assert payload["overall_status"] == (
-        "WARNING" if outcome == "warning" else "PASSED"
-    )
+    assert _public_mode_restrictions(config_path) == []
 
 
 def test_pre_pipeline_input_error_does_not_claim_stopping_phase(tmp_path: Path) -> None:
-    """A Click input-path failure occurs before any A/B/C result exists."""
+    """A missing file is reported before any check runs, and names no stopping phase."""
     from supy.cmd.validate_config import cli as validate_cli
 
     result = CliRunner().invoke(validate_cli, [str(tmp_path / "missing.yml")])
 
-    assert result.exit_code == 2
+    assert result.exit_code == 1, result.output
+    assert "document.not_found" in result.output
     assert "Validation stopped at:" not in result.output
 
 
@@ -1935,7 +1703,7 @@ def test_validate_passes_when_critical_physics_present(tmp_path: Path) -> None:
     physics_findings = [
         err
         for err in errors
-        if (err.get("schema_path") or "").startswith("model.physics.")
+        if (err.get("yaml_path") or "").startswith("model.physics.")
     ]
     assert is_valid, f"sample config should be valid; got errors: {errors}"
     assert physics_findings == [], (
@@ -2035,108 +1803,6 @@ def test_validate_sidecar_keeps_info_alongside_errors(tmp_path: Path) -> None:
         and "emission_factor_co2_fuel" in (i.get("yaml_path") or "")
         for i in all_issues
     ), all_issues
-
-
-def test_emit_pipeline_result_writes_consolidated_sidecar(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """gh#1467: `_emit_pipeline_result` writes the consolidated
-    ValidationReport sidecar beside the report, in both output modes."""
-    from supy.cmd.validate_config import _emit_pipeline_result
-    from supy.data_model.validation.pipeline.report_schema import (
-        Issue,
-        PhaseReport,
-        SEVERITY_INFO,
-        SEVERITY_ERROR,
-    )
-
-    phases = [
-        PhaseReport(
-            phase="A",
-            issues=[Issue(phase="A", severity=SEVERITY_INFO, code="field.omitted",
-                          message="informational note", yaml_path="model.physics")],
-        ),
-        PhaseReport(
-            phase="C",
-            issues=[Issue(phase="C", severity=SEVERITY_ERROR, code="value.wrong_type",
-                          message="bad value", yaml_path="sites.1.properties.lat")],
-        ),
-    ]
-    report_path = tmp_path / "report_x.txt"
-
-    exit_code = _emit_pipeline_result(
-        phases=phases,
-        report_path=report_path,
-        yaml_path=tmp_path / "updated_x.yml",
-        out_format="table",
-        command="suews validate",
-        started_at="2026-05-30T00:00:00Z",
-    )
-    assert exit_code == 1  # has an ERROR
-
-    sidecar = tmp_path / "report_x.json"
-    assert sidecar.exists()
-    payload = json.loads(sidecar.read_text(encoding="utf-8"))
-    assert payload["overall_status"] == "FAILED"
-    assert "phases" not in payload
-    info_codes = [i["code"] for i in payload["findings"]]
-    assert "field.omitted" in info_codes  # non-error info survived
-    assert "value.wrong_type" in info_codes
-    capsys.readouterr()  # drain captured table output
-
-
-def test_emit_pipeline_result_clears_missing_phase_yaml_paths(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """gh#1467: a failed phase's missing yaml_out is cleared, not repointed to
-    another phase's surviving file (and intermediate paths never dangle)."""
-    from supy.cmd.validate_config import _emit_pipeline_result
-    from supy.data_model.validation.pipeline.report_schema import (
-        Issue,
-        PhaseReport,
-        SEVERITY_ERROR,
-    )
-
-    existing_yaml = tmp_path / "updated_x.yml"
-    existing_yaml.write_text("name: x\n", encoding="utf-8")
-    report_path = tmp_path / "report_x.txt"
-
-    phases = [
-        # Successful Phase A whose intermediate output was deleted on consolidation.
-        PhaseReport(
-            phase="A",
-            issues=[],
-            yaml_in=str(tmp_path / "missing_in.yml"),
-            yaml_out=str(tmp_path / "updatedA_x.yml"),
-        ),
-        # Failed Phase B that never produced an output YAML.
-        PhaseReport(
-            phase="B",
-            issues=[Issue(phase="B", severity=SEVERITY_ERROR, code="value.out_of_range", message="boom")],
-            yaml_out=str(tmp_path / "updatedB_x.yml"),
-        ),
-    ]
-
-    _emit_pipeline_result(
-        phases=phases,
-        report_path=report_path,
-        yaml_path=existing_yaml,
-        out_format="table",
-        command="suews validate",
-        started_at="2026-05-31T00:00:00Z",
-    )
-    capsys.readouterr()
-
-    # Vanished intermediate/failed YAML paths are cleared on PhaseReport objects.
-    assert phases[0].yaml_in is None
-    assert phases[0].yaml_out is None
-    assert phases[1].yaml_out is None
-    assert all(p.yaml_out != str(existing_yaml) for p in phases)
-    payload = json.loads((tmp_path / "report_x.json").read_text(encoding="utf-8"))
-    assert "phases" not in payload
-    assert payload["overall_status"] == "FAILED"
 
 
 # ---------------------------------------------------------------------------
@@ -2376,19 +2042,14 @@ def test_missing_block_gets_no_null_for_null_rejecting_field() -> None:
 
 @pytest.mark.medium
 def test_default_export_survives_annual_mean_science_fix(tmp_path, monkeypatch):
-    """A default export carries no stale ``deep_soil_temperature`` (gh#2001).
-
-    With STEBBS enabled, ``--science-fixes apply`` rewrites
-    ``temperature_air_annual_mean``; the computed deep soil temperature must
-    follow it instead of surviving in the exported YAML as an input.
-    """
+    """With STEBBS enabled, a fixed export of the defaults loads again (gh#2001)."""
     from supy.cmd.validate_config import cli as validate_cli
     from supy.data_model.core import SUEWSConfig
     from supy.data_model.validation.pipeline import science_checks as phase_b
 
     data = _load_sample_dict()
     data["model"]["physics"]["stebbs"]["enabled"] = True
-    data["sites"][0]["properties"]["stebbs"]["temperature_air_annual_mean"] = {
+    data["sites"][0]["properties"]["temperature_air_annual_mean"] = {
         "value": 5.0
     }
     monkeypatch.setattr(
@@ -2404,8 +2065,8 @@ def test_default_export_survives_annual_mean_science_fix(tmp_path, monkeypatch):
 
     assert result.exit_code == 0, result.output
     reloaded = SUEWSConfig.from_yaml(str(tmp_path / "updated_export.yml"))
-    stebbs = reloaded.sites[0].properties.stebbs
-    assert stebbs.deep_soil_temperature == 13.0
+    annual_mean = reloaded.sites[0].properties.temperature_air_annual_mean
+    assert annual_mean.value == 13.0
 
 
 def test_snowalb_drop_survives_revalidation(tmp_path: Path) -> None:
@@ -2758,7 +2419,9 @@ def test_self_referencing_merge_does_not_break_the_command(tmp_path: Path) -> No
     assert result.exit_code == 1, result.output
     envelope = json.loads(result.stdout)
     assert envelope["status"] == "error"
-    assert "pipeline_execution_failed" not in result.stdout
+    assert not any(
+        e.get("rule_id") == "pipeline_exception" for e in envelope["errors"]
+    ), envelope["errors"]
     assert (tmp_path / "updated_selfmerge.yml").is_file()
 
 
@@ -2973,14 +2636,17 @@ def test_dry_run_reports_an_engine_that_could_not_finish(
     bad.write_text(_RECURSIVE_ALIAS, encoding="utf-8")
     expected = "document.invalid"
     if engine_failure:
-        validate = engine.validate_for_publication
+        # The fault is injected in the producer's run, which every route
+        # shares since gh#2874 (the dry run no longer calls
+        # validate_for_publication).
+        run = engine.ValidationEngine._validate_in_memory
 
-        def fail_one(path, **kwargs):
-            if Path(path) == bad:
+        def fail_one(self, source, **kwargs):
+            if Path(source) == bad:
                 raise RuntimeError("injected engine failure")
-            return validate(path, **kwargs)
+            return run(self, source, **kwargs)
 
-        monkeypatch.setattr(engine, "validate_for_publication", fail_one)
+        monkeypatch.setattr(engine.ValidationEngine, "_validate_in_memory", fail_one)
         expected = "validator.internal_error"
 
     good = tmp_path / "sample.yml"
@@ -3066,12 +2732,13 @@ def test_legacy_version_metadata_beside_schema_version_reports_blocking_finding(
     assert full_env["status"] == "error"
     assert full_env["data"]["verdict"] == "cannot_run"
     assert [f["yaml_path"] for f in full_env["data"]["findings"]] == expected_keys
-    assert [e["field"] for e in full_env["errors"]] == expected_keys
-    assert [e["schema_path"] for e in full_env["errors"]] == expected_keys
     assert [e["yaml_path"] for e in full_env["errors"]] == expected_keys
     assert all(
-        e.get("code") == "document.schema_unsupported"
+        e.get("issue_code") == "document.schema_unsupported"
+        and e.get("code_name") == "SCHEMA_VERSION_MISMATCH"
         and e.get("rule_id") == "schema_version"
+        and "field" not in e
+        and "schema_path" not in e
         for e in full_env["errors"]
     )
 
@@ -3096,8 +2763,9 @@ def test_legacy_version_metadata_beside_schema_version_reports_blocking_finding(
     assert [
         f["yaml_path"] for f in dry_env["data"]["files"][0]["findings"]
     ] == expected_keys
-    assert [e["field"] for e in dry_env["errors"]] == expected_keys
-    assert [e["schema_path"] for e in dry_env["errors"]] == expected_keys
+    # A dry-run entry is the finding itself (gh#2874): its path is yaml_path.
+    assert [e["yaml_path"] for e in dry_env["errors"]] == expected_keys
+    assert not any("field" in e or "schema_path" in e for e in dry_env["errors"])
     assert all(
         e.get("code_name") == ErrorCode.SCHEMA_VERSION_MISMATCH.name
         and e.get("issue_code") == "document.schema_unsupported"

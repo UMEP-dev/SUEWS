@@ -139,8 +139,14 @@ Two orthogonal markers compose with any primary axis: [decision: software mainta
   selection picks them (`.claude/rules/ci/conventions.md`, "Multi-Axis CI
   Topology").
 - `e2e` -- marks a test that starts a subprocess (the CLI entry points or the
-  `suews-engine` binary); a static gate capping subprocess `e2e` counts is
-  planned in #2349 (`W1-8`).
+  `suews-engine` binary). No check looks for a test that starts one without the
+  marker, or limits the number of such tests. #2349 asked for the limit, #2450
+  added both checks, and #3051 removed them: no CI job selects by the marker,
+  neither check failed a run between 1 and 21 December 2026, and the nightly
+  report shows the time that tests take. [decision: software maintainer, 2026-12-22] [fact: ! git grep -nE "(^|[^/[:alnum:]_])e2e([^[:alnum:]_]|$)" -- scripts/suews/ci_tiers.py .github]
+  What would bring a check back: for the marker, a CI job that starts to select
+  by it; for the limit, the condition set for the nightly report
+  (`.claude/rules/ci/conventions.md`, "Test Tier Definitions"). [procedure: Principle 2]
 
 When two primary axes fit a file, pick the more expensive one (`native` over
 `unit`, `physics` over `native`); do not declare two primary axes on one file. [decision: software maintainer, 2026-11-26]
@@ -158,7 +164,9 @@ plugin-facing API contracts rather than model physics.
   enforce exactly one primary axis from
   `AXIS_MARKERS = frozenset({"tooling", "unit", "native", "physics"})` at
   module level, reject conflicting nested axis decorators, and reject any
-  re-introduced marker in `RETIRED_AXIS_MARKERS` (`api`). [fact: git grep -n 'AXIS_MARKERS.*frozenset({"tooling", "unit", "native", "physics"})' scripts/lint/check_test_markers.py && git grep -n 'RETIRED_AXIS_MARKERS.*frozenset({"api"})' scripts/lint/check_test_markers.py]
+  re-introduced marker in `RETIRED_AXIS_MARKERS` (`api`). It also rejects a
+  parametrised test that starts a simulation itself, unless
+  `scripts/lint/parametrised_simulation_baseline.json` lists it. [fact: git grep -n 'BASELINE = "scripts/lint/parametrised_simulation_baseline.json"' scripts/lint/check_test_markers.py] [fact: git grep -n 'AXIS_MARKERS.*frozenset({"tooling", "unit", "native", "physics"})' scripts/lint/check_test_markers.py && git grep -n 'RETIRED_AXIS_MARKERS.*frozenset({"api"})' scripts/lint/check_test_markers.py]
 - **Runtime collection hook (`test/conftest.py::pytest_collection_finish`):**
   on full-tree pytest runs, enforces primary-axis cardinality per collected
   item (every collected test carries exactly one marker in `AXIS_MARKERS` and
@@ -185,11 +193,11 @@ Where each axis runs in CI is stated once, in `.claude/rules/ci/conventions.md`
 
 Importance and cost compose independently with the dependency axis. Absence of
 a cost marker means fast. CI lane expressions are defined in
-`scripts/suews/ci_tiers.py` (`--schema 2`), such as
+`scripts/suews/ci_tiers.py`, such as
 `-m "unit and (core or not slow) and not qgis"`,
 `-m "native and (core or not slow) and not qgis"`,
 `-m "physics and smoke and not (medium or slow)"`, and
-`-m "smoke_bridge and not (medium or slow) and not qgis"` (`abi3_smoke`). [fact: git grep -n 'SCHEMA_V2_AXES = ("tooling", "unit", "native", "physics")' scripts/suews/ci_tiers.py && git grep -n 'ABI3_SMOKE_EXPRESSION' scripts/suews/ci_tiers.py]
+`-m "smoke_bridge and not (medium or slow) and not qgis"` (`abi3_smoke`). [fact: git grep -n '^AXES = ("tooling", "unit", "native", "physics")' scripts/suews/ci_tiers.py && git grep -n 'ABI3_SMOKE_EXPRESSION' scripts/suews/ci_tiers.py]
 
 ### PR/CR placement
 
@@ -248,7 +256,7 @@ and phase in the four Linux `cp312` lane artefacts of every nightly run
 (`ci-metrics-tooling-cp312-manylinux-x86_64*`,
 `ci-metrics-unit-cp312-manylinux-x86_64*`,
 `ci-metrics-native-cp312-manylinux-x86_64*`, and
-`ci-metrics-physics-cp312-manylinux-x86_64*`). [fact: git grep -n "ci-metrics-tooling-cp312-manylinux-x86_64" .github/workflows/build-publish_to_pypi.yml && git grep -n -- "--require-axis native" .github/workflows/build-publish_to_pypi.yml]
+`ci-metrics-physics-cp312-manylinux-x86_64*`). [fact: git grep -n "ci-metrics-\*-cp312-manylinux-x86_64" .github/workflows/build-publish_to_pypi.yml && git grep -n 'LANES = ("tooling", "unit", "native", "physics")' .github/scripts/nightly_test_time.py]
 The historical reference measurement used to calibrate these thresholds is
 dispatch run 34434996759 on PR #1779 (10 September 2026, release wheel, the
 branch merged with master up to #1782, under the former `physics` and `api`
@@ -305,7 +313,7 @@ fixture, not the test, and would make the flagged set differ between two runs
 of the same tree. Setup and teardown are recorded beside `call` in the artefact
 for anyone who needs them.
 
-How it is checked. `scripts/lint/check_cost_markers.py` reads those artefacts
+How it is checked. `.github/scripts/nightly_test_time.py` reads those artefacts
 and names every test whose marker clearly disagrees with its measurement.
 "Clearly" is a hysteresis band of 2: per-test CPU seconds vary by up to about
 2x between dispatches, so the band is the observed spread, not a margin on it.
@@ -328,34 +336,30 @@ A `slow` mark under 30 CPU-s must carry its reason
 (`pytest.mark.slow(reason="...")`: network or credentials, a run-count policy
 such as the non-anchor legacy-table versions, a spawned server with wall-clock
 assertions, a full-year run that is 148 s of wall on Windows); the plugin
-records the reason and the check accepts it. Skipped and xfailed nodes are
-excluded by outcome and not judged. An artefact whose per-test records carry a
-schema version this lint does not read stops the check with an error rather
-than being skipped, so a schema bump cannot read as no drift.
+records the reason and the check accepts it. Skipped, xfailed and failed nodes
+are excluded by outcome and not judged. A lane without complete records of all its
+shards is left out, and each table says so, so missing records cannot read as no
+growth or no drift. [fact: git grep -n "def test_a_lane_without_all_its_records_is_named_and_not_compared" test/tooling/test_nightly_test_time.py]
 
-How CI runs these checks (`cost_markers` on `schedule` / `workflow_dispatch`,
-plus `cost_markers_pr` and `test_duration_guard` on `pull_request` events),
-which tests a PR tier covers, and their current workflow wiring are specified in
-`.claude/rules/ci/conventions.md` ("Test Tier Definitions" and "The Nightly as
-the Scientific Tier"). Under the 2026-12-03 Gate G6 decision (#2366, #2349),
-nightly `cost_markers` remains an advisory recording job (`continue-on-error:
-true`) so cost-marker drift or lint failure never gates merges or reddens the
-nightly, whereas `cost_markers_pr` and `test_duration_guard` on `pull_request`
-events are promoted from warn-only to blocking PR gates wired into `pr-gate`
-(calibrated from post-`03bdde1fe2` hosted runs; if runner noise or false
-positives recur later, handle in a dedicated follow-up issue or PR). [decision: software maintainer, 2026-12-03]
-Run `check_cost_markers.py` locally on downloaded artefacts:
+The nightly `cost_markers` job runs the script and publishes the result
+together with the growth of the suite; no pull request waits for it
+(`.claude/rules/ci/conventions.md`, "Test Tier Definitions"). To compare two
+other nights, run it on their records, which are kept for 14 days. [fact: git grep -n "retention-days: 14" .github/workflows/test-source-lane-reusable.yml && git grep -n "retention-days: 14" .github/workflows/test-wheel-lane-reusable.yml && git grep -A 8 "name: Upload wheel CI metrics" .github/actions/build-suews/action.yml | grep "retention-days: 14"]
+Take nightly runs only: a pull request leaves out most `slow` tests, so its lanes
+would read as shrunk or grown. [procedure: Principle 1]
 
 ```bash
-for axis in tooling unit native physics; do
-  gh run download <run-id> -p "ci-metrics-${axis}-cp312-manylinux-x86_64*" -D "ci-metrics/${axis}"
-done
-python scripts/lint/check_cost_markers.py ci-metrics --histogram
+gh run list --workflow build-publish_to_pypi.yml --event schedule --status success
+gh run download <run-id> -p 'ci-metrics-*-cp312-manylinux-x86_64*' -D tonight
+gh run download <earlier-run-id> -p 'ci-metrics-*-cp312-manylinux-x86_64*' -D earlier
+python .github/scripts/nightly_test_time.py tonight --earlier earlier
 ```
 
 Fix the marker, not the threshold. A threshold moves only with a new
-distribution table in this section and a matching change to the constants at
-the top of the lint.
+distribution table in this section and a matching change to the constants at the
+top of the script. Make the table from the records of one nightly run and name
+that run: count the tests of each lane that ran their body by the `call` value of
+`cpu_seconds`, in the bands above. [procedure: Principle 1]
 
 ---
 
@@ -403,7 +407,7 @@ simulation windows to what the assertion actually requires:
    via `(core or not slow)`, while on the `physics` axis full `-m physics`
    (including `core` and `slow`) runs on the four automatic full-physics
    coverage triggers in `.claude/rules/ci/conventions.md` ("Multi-Axis CI
-   Topology") rather than on Python-only `physics-core` PRs. [decision: software maintainer, 2026-11-22; aligned with GATE_AXIS_SCHEMA=2 decision, 2026-11-26]
+   Topology") rather than on Python-only `physics-core` PRs. [decision: software maintainer, 2026-11-22; aligned with the four axes, 2026-11-26]
 
 **How to recognise violations.**
 - *From a diff (reviewers)*: a new `SUEWSSimulation.from_sample_data().run(...)`

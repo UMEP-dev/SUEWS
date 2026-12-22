@@ -14,6 +14,7 @@ import pytest
 from supy.cmd.validate_config import cli as validate_cli
 from supy.data_model import SUEWSConfig
 from supy.data_model.core._yaml_io import safe_dump_yaml, safe_load_yaml  # ruff: ignore[import-private-name]
+from supy.data_model.core.physics_written import WRITTEN_FORMS
 from supy.data_model.validation import (
     CANONICAL_BLOCKING_TABLE,
     STATIC_RULE_CATALOGUE,
@@ -69,7 +70,6 @@ from supy.data_model.validation.pipeline.report_schema import (
     SEVERITY_WARNING,
     Issue,
 )
-from supy.data_model.validation.rules import readonly_model
 from supy.data_model.validation.rules.advisory import (
     check_irrigation_season_advisory,
     check_spartacus_lowest_layer_advisories,
@@ -439,7 +439,8 @@ def test_staged_cli_public_blocks_and_dev_warns_for_experimental_features(
     )
     assert res_staged_pub.exit_code == 1, res_staged_pub.output
     env_staged_pub = json.loads(res_staged_pub.stdout)
-    assert env_staged_pub["errors"][0]["code"] == "experimental_features_restricted"
+    assert [e["rule_id"] for e in env_staged_pub["errors"]] == ["experimental_features"]
+    assert env_staged_pub["data"]["report_file"] is None
 
     dev_dir = tmp_path / "staged_dev"
     dev_dir.mkdir()
@@ -557,8 +558,7 @@ def test_issue_1973_stebbs_indoor_temp_remains_excluded() -> None:
     ]
     assert indoor_adjs
     # Existing CRU behaviour sets temperature_air_indoor_initial to monthly CRU (10.0 C), NOT setpoint (21.0).
-    assert indoor_adjs[0].new_value == pytest.approx(10.0)
-    assert indoor_adjs[0].unit == "C"
+    assert indoor_adjs[0].new_value == "10.0 C"
     assert indoor_adjs[0].physics is True
 
 
@@ -649,7 +649,7 @@ def test_fix_recheck_loop_oscillation_cap_and_wwr_contradiction() -> None:
     # 3. WWR == 1.0 + same_albedo_wall == 1 contradiction terminates deterministically.
     wwr_cfg = _load_sample_dict()
     wwr_cfg["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
-    wwr_cfg["model"]["physics"]["stebbs"]["same_albedo_wall"] = {"value": 1}
+    wwr_cfg["model"]["physics"]["stebbs"]["same_albedo_wall"] = {"value": "enabled"}
     wwr_cfg["sites"][0]["properties"]["building_archetype"]["ratio_window_to_wall"] = {
         "value": 1.0
     }
@@ -701,31 +701,12 @@ def test_seasonal_planner_preserves_fully_specified_dst_and_fills_half_pair() ->
     }
     plan_half = plan_seasonal_patches(data_half, "2023-07-01", 2023, dls_cls=_StubDLS)
     dls_adjs = {a.parameter: a.new_value for a in plan_half.adjustments}
-    assert dls_adjs.get("anthropogenic_emissions.enddls") == 300
+    assert dls_adjs.get("anthropogenic_emissions.enddls") == "300"
     assert "anthropogenic_emissions.startdls" not in dls_adjs
 
 
 # ---------------------------------------------------------------------------
-# 7. Read-only model accidental-mutation isolation
-# ---------------------------------------------------------------------------
-
-
-def test_readonly_model_proxy_blocks_accidental_mutations() -> None:
-    """ReadOnlyModelProxy blocks accidental top-level and nested mutations on SUEWSConfig."""
-    cfg = SUEWSConfig.from_dict(_load_sample_dict())
-    orig_name = cfg.name
-    orig_site_name = cfg.sites[0].name
-    proxy = readonly_model.freeze_model(cfg)
-    with pytest.raises(TypeError):
-        proxy.name = "mutated"
-    with pytest.raises(TypeError):
-        proxy.sites[0].name = "mutated"
-    assert cfg.name == orig_name
-    assert cfg.sites[0].name == orig_site_name
-
-
-# ---------------------------------------------------------------------------
-# 8. Residual #2363 validation/ scheme-gating items
+# 7. Residual #2363 validation/ scheme-gating items
 # ---------------------------------------------------------------------------
 
 
@@ -738,7 +719,7 @@ def test_skip_when_stebbs_off_defaults_true_across_validation_entrypoints() -> N
 
     data = _load_sample_dict()
     data["model"]["physics"]["stebbs"]["enabled"] = {"value": False}
-    data["model"]["physics"]["stebbs"]["setpoint"] = {"value": 0}
+    data["model"]["physics"]["stebbs"]["setpoint"] = {"value": "constant"}
     assert plan_setpointmethod_patches(data).adjustments == []
     _, adj = adjust_model_option_setpointmethod(deepcopy(data))
     assert adj == []
@@ -753,7 +734,7 @@ def test_live_model_shape_check_skips_inactive_schemes_and_rejects_active_nulls(
 
     # Inactive scheme null (ohm_inc_qf=None under EHC=5) is skipped by live-model shape checks.
     data = _load_sample_dict()
-    data["model"]["physics"]["storage_heat"] = {"value": 5}
+    data["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     data["model"]["physics"]["ohm_inc_qf"] = None
     cfg_ehc = SUEWSConfig.from_dict(data)
     assert _validate_live_model_shapes(cfg_ehc, ref_value_cls=RefValue) == []
@@ -776,16 +757,16 @@ def test_live_model_shape_check_skips_inactive_schemes_and_rejects_active_nulls(
 
 
 @pytest.mark.parametrize("storage_heat_code", [0, 5])
-def test_precheck_requires_authored_ohm_inc_qf_while_later_checks_skip_unread_value(
+def test_every_check_skips_an_unread_ohm_inc_qf(
     storage_heat_code: int,
 ) -> None:
-    """The structure pre-check requires authored core choices. Later checks ignore unread values (gh#2686)."""
+    """No check asks for ``ohm_inc_qf`` where storage heat does not read it (#3054)."""
     data = _load_sample_dict()
     data["model"]["physics"]["storage_heat"] = {"value": storage_heat_code}
     data["model"]["physics"].pop("ohm_inc_qf", None)
 
     missing_schema = find_missing_parameters_from_schema(data)
-    assert any(path == "model.physics.ohm_inc_qf" and critical for path, _, critical in missing_schema)
+    assert not any(path == "model.physics.ohm_inc_qf" for path, _, _ in missing_schema)
 
     missing_legacy = find_missing_parameters(deepcopy(data), _load_sample_dict())
     assert not any(path == "model.physics.ohm_inc_qf" for path, _, _ in missing_legacy)
@@ -812,11 +793,11 @@ def test_phase_a_and_b_skip_inactive_stebbs_and_surface_leaves() -> None:
     """Phase A/B/C skip inactive STEBBS switches and inactive surface parameters."""
     data = _load_sample_dict()
     data["model"]["physics"]["stebbs"] = {"enabled": {"value": False}}
-    data["model"]["physics"]["storage_heat"] = {"value": 0}
+    data["model"]["physics"]["storage_heat"] = {"value": "observed"}
     data["model"]["physics"].pop("snow", None)
-    data["model"]["physics"]["snow_use"] = {"value": 0}
-    data["model"]["physics"]["soil_moisture"] = {"value": 0}
-    data["model"]["physics"]["emissions"] = {"value": 2}
+    data["model"]["physics"]["snow_use"] = {"value": "disabled"}
+    data["model"]["physics"]["soil_moisture"] = {"value": "modelled"}
+    data["model"]["physics"]["emissions"] = {"heat": "J11"}
 
     missing = find_missing_parameters_from_schema(data)
     assert not any(p.startswith("model.physics.stebbs.") for p, _, _ in missing)
@@ -878,19 +859,21 @@ def test_disabled_stebbs_nullification_preserves_ehc_shared_temp_fields() -> Non
     """When STEBBS is off under EHC implicit (storage_heat=5), shared temp fields stay intact."""
     data = _load_sample_dict()
     data["model"]["physics"]["stebbs"]["enabled"] = {"value": False}
-    data["model"]["physics"]["storage_heat"] = {"value": 5}
-    data["model"]["physics"]["ehc_surface_coupling"] = {"value": 1}
+    data["model"]["physics"]["storage_heat"] = {"value": "ehc"}
+    data["model"]["physics"]["ehc_surface_coupling"] = {"value": "implicit"}
     stebbs_props = data["sites"][0]["properties"]["stebbs"]
-    stebbs_props["temperature_air_annual_mean"] = {"value": 12.5}
-    stebbs_props["temperature_air_month_mean_diffmax"] = {"value": 14.0}
+    props = data["sites"][0]["properties"]
+    props["temperature_air_annual_mean"] = {"value": 12.5}
+    props["temperature_air_month_mean_diffmax"] = {"value": 14.0}
     stebbs_props["temperature_air_indoor_initial"] = {"value": 20.0}
     stebbs_props["ratio_internal_wall_to_floor"] = {"value": 1.5}
 
     plan = plan_model_dependent_nullification_patches(data)
     applied = plan.apply_to_dict(data, in_place=False)
     res_stebbs = applied["sites"][0]["properties"]["stebbs"]
-    assert res_stebbs["temperature_air_annual_mean"] == {"value": 12.5}
-    assert res_stebbs["temperature_air_month_mean_diffmax"] == {"value": 14.0}
+    res_props = applied["sites"][0]["properties"]
+    assert res_props["temperature_air_annual_mean"] == {"value": 12.5}
+    assert res_props["temperature_air_month_mean_diffmax"] == {"value": 14.0}
     assert res_stebbs["temperature_air_indoor_initial"] == {"value": 20.0}
     assert res_stebbs["ratio_internal_wall_to_floor"] == {"value": None}
 
@@ -917,33 +900,13 @@ def test_advisory_rules_respect_scheme_active_flags() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_patch_conflict_detects_write_metadata_mismatch_with_equal_values() -> None:
-    """Same-path set patches with equal values but conflicting write_ref/wrapper conflict."""
-    p_ref_a = ConfigPatch(
-        "sites[0].properties.lat", "set", 51.5, write_ref={"ID": "ref-a"}
-    )
-    p_ref_b = ConfigPatch(
-        "sites[0].properties.lat", "set", 51.5, write_ref={"ID": "ref-b"}
-    )
-    ref_conflicts = detect_patch_conflicts([p_ref_a, p_ref_b])
-    assert len(ref_conflicts) == 1
-    assert "write metadata" in ref_conflicts[0].reason
-
-    p_wrapped = ConfigPatch(
-        "sites[0].properties.lat", "set", 51.5, default_wrapped=True
-    )
-    p_bare = ConfigPatch("sites[0].properties.lat", "set", 51.5, default_wrapped=False)
-    wrap_conflicts = detect_patch_conflicts([p_wrapped, p_bare])
-    assert len(wrap_conflicts) == 1
-
-
 def test_apply_science_suggestions_enforces_wwr_contradiction_on_attached_and_fallback() -> (
     None
 ):
     """Selected suggestion application enforces WWR=1 vs same_*_wall=1 on both paths."""
     wwr_cfg = _load_sample_dict()
     wwr_cfg["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
-    wwr_cfg["model"]["physics"]["stebbs"]["same_albedo_wall"] = {"value": 1}
+    wwr_cfg["model"]["physics"]["stebbs"]["same_albedo_wall"] = {"value": "enabled"}
     wwr_cfg["sites"][0]["properties"]["building_archetype"]["ratio_window_to_wall"] = {
         "value": 1.0
     }
@@ -1024,8 +987,8 @@ def test_canonical_ohm_thresholds_and_live_surface_temperature_null_skipped_when
 
     # Live SUEWSConfig accepts inactive SurfaceInitialState.temperature = None under storage_heat=0.
     data_obs = _load_sample_dict()
-    data_obs["model"]["physics"]["storage_heat"] = {"value": 0}
-    data_obs["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+    data_obs["model"]["physics"]["storage_heat"] = {"value": "observed"}
+    data_obs["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
     cfg_obs = SUEWSConfig.from_dict(data_obs)
     cfg_obs.sites[0].initial_states.paved.temperature = None
     rep_live = validate_config(cfg_obs, mode="public", forcing="off")
@@ -1035,7 +998,7 @@ def test_canonical_ohm_thresholds_and_live_surface_temperature_null_skipped_when
 def test_phase_a_checks_active_snow_profile_and_skips_when_snow_off() -> None:
     """Phase A flags missing snow_profile_24hr keys when snow=1 and skips when snow=0."""
     data_on = _load_sample_dict()
-    data_on["model"]["physics"]["snow"] = {"value": 1}
+    data_on["model"]["physics"]["snow"] = {"value": "enabled"}
     data_on["sites"][0]["properties"]["snow"]["snow_profile_24hr"] = {
         "working_day": {str(h): 0.0 for h in range(1, 25)}
     }
@@ -1045,7 +1008,7 @@ def test_phase_a_checks_active_snow_profile_and_skips_when_snow_off() -> None:
     )
 
     data_off = deepcopy(data_on)
-    data_off["model"]["physics"]["snow"] = {"value": 0}
+    data_off["model"]["physics"]["snow"] = {"value": "disabled"}
     missing_off = find_missing_parameters_from_schema(data_off)
     assert not any("snow_profile_24hr" in path for path, _, _ in missing_off)
 
@@ -1053,7 +1016,7 @@ def test_phase_a_checks_active_snow_profile_and_skips_when_snow_off() -> None:
 def test_legacy_co2_qf_metabolism_aliases_preserved_in_raw_planner() -> None:
     """Legacy minqfmetab/maxqfmetab keys in CO2 block survive disabled-CO2 nullification."""
     data = _load_sample_dict()
-    data["model"]["physics"]["emissions"] = {"value": 2}
+    data["model"]["physics"]["emissions"] = {"heat": "J11"}
     co2 = data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"]
     co2["minqfmetab"] = {"value": 175.0}
     co2["maxqfmetab"] = {"value": 250.0}
@@ -1212,16 +1175,16 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
     for sh_code in (5, 6, 7):
         data = _load_sample_dict()
         data["model"]["physics"]["stebbs"]["enabled"] = {"value": False}
-        data["model"]["physics"]["storage_heat"] = {"value": sh_code}
+        data["model"]["physics"]["storage_heat"] = WRITTEN_FORMS["storage_heat"][sh_code]
         if sh_code == 5:
-            data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
-            data["model"]["physics"]["ehc_surface_coupling"] = {"value": 1}
+            data["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
+            data["model"]["physics"]["ehc_surface_coupling"] = {"value": "implicit"}
         elif sh_code == 6:
-            data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+            data["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
             data["sites"][0]["properties"]["lambda_c"] = {"value": 0.5}
         elif sh_code == 7:
-            data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
-            data["model"]["physics"]["net_radiation"] = {"value": 1001}
+            data["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
+            data["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "observed"}}
             lc = data["sites"][0]["properties"]["land_cover"]
             bldgs_sfr = lc["bldgs"]["sfr"]["value"]
             lc["paved"]["sfr"]["value"] = round(
@@ -1231,7 +1194,8 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
             vl = data["sites"][0]["properties"]["vertical_layers"]
             vl["building_frac"]["value"] = [0.0, 0.0, 0.0]
 
-        # 1. Nulling the whole stebbs block via unchecked live mutation is rejected.
+        # 1. Nulling the whole stebbs block via unchecked live mutation is rejected
+        #    only where implicit EHC reads the initial indoor temperature from it.
         cfg_null_block = SUEWSConfig.from_dict(data)
         object.__setattr__(  # ruff: ignore[unnecessary-dunder-call]
             cfg_null_block.sites[0].properties, "stebbs", None
@@ -1242,8 +1206,12 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
             forcing="off",
             science_fixes="off",
         )
-        assert not rep_block.is_valid, f"storage_heat={sh_code} must reject stebbs=None"
-        assert any("stebbs" in i.message for i in rep_block.errors), rep_block.errors
+        blames_block = any(
+            i.rule_id == "stebbs_blocks_present" for i in rep_block.errors
+        )
+        assert blames_block is (sh_code == 5), (sh_code, rep_block.errors)
+        if sh_code == 5:
+            assert not rep_block.is_valid
 
         # 2. Child-level gating follows the compiled read_when graph: non-shared
         #    STEBBS fields (profile_appliance) are unread while STEBBS is off,
@@ -1290,11 +1258,16 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
             ])
         for field_name in shared_fields:
             cfg_shared = SUEWSConfig.from_dict(data)
-            stebbs_obj = cfg_shared.sites[0].properties.stebbs
-            object.__setattr__(  # ruff: ignore[unnecessary-dunder-call]
-                stebbs_obj, field_name, None
+            props_obj = cfg_shared.sites[0].properties
+            owner = (
+                props_obj.stebbs
+                if field_name == "temperature_air_indoor_initial"
+                else props_obj
             )
-            stebbs_obj.__pydantic_fields_set__.add(field_name)
+            object.__setattr__(  # ruff: ignore[unnecessary-dunder-call]
+                owner, field_name, None
+            )
+            owner.__pydantic_fields_set__.add(field_name)
             rep_shared = validate_config(
                 cfg_shared,
                 mode="dev",
@@ -1308,8 +1281,8 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
     # Contrast: when storage_heat=1 and STEBBS is off, stebbs has no shared temps so stebbs=None is skipped.
     data_ohm = _load_sample_dict()
     data_ohm["model"]["physics"]["stebbs"]["enabled"] = {"value": False}
-    data_ohm["model"]["physics"]["storage_heat"] = {"value": 1}
-    data_ohm["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+    data_ohm["model"]["physics"]["storage_heat"] = {"value": "ohm"}
+    data_ohm["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
     cfg_ohm = SUEWSConfig.from_dict(data_ohm)
     object.__setattr__(  # ruff: ignore[unnecessary-dunder-call]
         cfg_ohm.sites[0].properties, "stebbs", None
@@ -1325,9 +1298,9 @@ def test_phase_a_skips_inactive_vertical_layers_nlayer_and_dimensions(
 ) -> None:
     """Phase A skips nlayer limit and dimension checks when vertical_layers is inactive."""
     data = _load_sample_dict()
-    data["model"]["physics"]["storage_heat"] = {"value": 1}
-    data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
-    data["model"]["physics"]["net_radiation"] = {"value": 3}
+    data["model"]["physics"]["storage_heat"] = {"value": "ohm"}
+    data["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
+    data["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     vl = data["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"] = {"value": -1}
     vl["height"] = {"value": [0.0]}
@@ -1372,7 +1345,7 @@ def test_phase_a_skips_inactive_vertical_layers_nlayer_and_dimensions(
 
     # Active EHC (storage_heat=5) enforces both nlayer limits and dimension mismatches.
     data_active = deepcopy(data)
-    data_active["model"]["physics"]["storage_heat"] = {"value": 5}
+    data_active["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     rep_active = validate_config(
         data_active, mode="public", forcing="off", science_fixes="off"
     )
@@ -1611,10 +1584,10 @@ def test_ehc_only_skips_spartacus_veg_and_facet_arrays_in_phase_a() -> None:
     """EHC alone checks geometry arrays and skips SPARTACUS-only veg/roofs/walls arrays."""
     # 1. EHC-only (storage_heat=5, net_radiation=3): empty veg_frac and short roofs/walls are ignored.
     ehc_only = _load_sample_dict()
-    ehc_only["model"]["physics"]["storage_heat"] = {"value": 5}
+    ehc_only["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     # Replacing the OHM family removes its include_qf child; author the core choice.
-    ehc_only["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
-    ehc_only["model"]["physics"]["net_radiation"] = {"value": 3}
+    ehc_only["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
+    ehc_only["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     vl = ehc_only["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"] = {"value": 3}
     vl["veg_frac"] = {"value": []}
@@ -1646,7 +1619,7 @@ def test_ehc_only_skips_spartacus_veg_and_facet_arrays_in_phase_a() -> None:
 
     # 3. SPARTACUS active (net_radiation=1001) flags veg_frac and roofs/walls mismatches.
     spartacus_cfg = deepcopy(ehc_only)
-    spartacus_cfg["model"]["physics"]["net_radiation"] = {"value": 1001}
+    spartacus_cfg["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "observed"}}
     rep_sp = validate_config(
         spartacus_cfg, mode="public", forcing="off", science_fixes="off"
     )
@@ -1662,7 +1635,7 @@ def test_surface_specific_thermal_layers_gating_for_storage_heat_7_and_8() -> No
     """Method 7 excludes bldgs thermal_layers; method 8 excludes non-bldgs thermal_layers."""
     # Method 7: bldgs thermal_layers inactive (skipped), paved thermal_layers active (enforced).
     m7_bldgs_null = _load_sample_dict()
-    m7_bldgs_null["model"]["physics"]["storage_heat"] = {"value": 7}
+    m7_bldgs_null["model"]["physics"]["storage_heat"] = {"value": "stebbs"}
     m7_bldgs_null["sites"][0]["properties"]["land_cover"]["bldgs"]["thermal_layers"] = {
         "dz": {"value": None},
         "k": {"value": None},
@@ -1678,7 +1651,7 @@ def test_surface_specific_thermal_layers_gating_for_storage_heat_7_and_8() -> No
     ), rep_m7_b.errors
 
     m7_paved_null = _load_sample_dict()
-    m7_paved_null["model"]["physics"]["storage_heat"] = {"value": 7}
+    m7_paved_null["model"]["physics"]["storage_heat"] = {"value": "stebbs"}
     m7_paved_null["sites"][0]["properties"]["land_cover"]["paved"]["thermal_layers"] = {
         "dz": {"value": None},
         "k": {"value": None},
@@ -1694,7 +1667,7 @@ def test_surface_specific_thermal_layers_gating_for_storage_heat_7_and_8() -> No
 
     # Method 8: paved thermal_layers inactive (skipped), bldgs thermal_layers active (enforced).
     m8_paved_null = _load_sample_dict()
-    m8_paved_null["model"]["physics"]["storage_heat"] = {"value": 8}
+    m8_paved_null["model"]["physics"]["storage_heat"] = {"value": "dyohm_building"}
     m8_paved_null["sites"][0]["properties"]["lambda_c"] = {"value": 0.5}
     m8_paved_null["sites"][0]["properties"]["land_cover"]["paved"]["thermal_layers"] = {
         "dz": {"value": None},
@@ -1711,7 +1684,7 @@ def test_surface_specific_thermal_layers_gating_for_storage_heat_7_and_8() -> No
     ), rep_m8_p.errors
 
     m8_bldgs_null = _load_sample_dict()
-    m8_bldgs_null["model"]["physics"]["storage_heat"] = {"value": 8}
+    m8_bldgs_null["model"]["physics"]["storage_heat"] = {"value": "dyohm_building"}
     m8_bldgs_null["sites"][0]["properties"]["lambda_c"] = {"value": 0.5}
     m8_bldgs_null["sites"][0]["properties"]["land_cover"]["bldgs"]["thermal_layers"] = {
         "dz": {"value": None},
@@ -1727,15 +1700,15 @@ def test_surface_specific_thermal_layers_gating_for_storage_heat_7_and_8() -> No
     ), rep_m8_b.errors
 
 
-def test_dry_run_preserves_authored_choice_and_inactive_value_boundaries(
+def test_dry_run_refuses_a_null_ohm_inc_qf_only_where_it_is_read(
     tmp_path: Path,
 ) -> None:
-    """The structure pre-check requires authored core values. `-p C` alone skips unread values."""
+    """EHC does not read the option, OHM does (#3054)."""
     runner = CliRunner()
 
-    # Unified dry-run enforces authored input.
+    # Unread: a null value does not stop the dry run.
     inactive_data = _load_sample_dict()
-    inactive_data["model"]["physics"]["storage_heat"] = {"value": 5}
+    inactive_data["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     inactive_data["model"]["physics"]["ohm_inc_qf"] = None
     inactive_cfg = _write_yaml(tmp_path / "inactive_ohm_null.yml", inactive_data)
 
@@ -1743,13 +1716,13 @@ def test_dry_run_preserves_authored_choice_and_inactive_value_boundaries(
         validate_cli,
         ["--dry-run", "--format", "json", str(inactive_cfg)],
     )
-    assert res.exit_code == 1, res.output
+    assert res.exit_code == 0, res.output
     env = json.loads(res.stdout)
-    assert env["data"]["is_valid"] is False
+    assert env["data"]["is_valid"] is True
 
     # Active ohm_inc_qf: null under storage_heat=1 (OHM) is still rejected in dry-run.
     active_data = _load_sample_dict()
-    active_data["model"]["physics"]["storage_heat"] = {"value": 1}
+    active_data["model"]["physics"]["storage_heat"] = {"value": "ohm"}
     active_data["model"]["physics"]["ohm_inc_qf"] = None
     active_cfg = _write_yaml(tmp_path / "active_ohm_null.yml", active_data)
 
@@ -1843,7 +1816,7 @@ def test_dry_run_api_staged_parity_for_inactive_irrigation(tmp_path: Path) -> No
     """Dry-run, API, and staged paths accept inactive irrigation faut/profile nulls."""
     runner = CliRunner()
     irr_data = _load_sample_dict()
-    irr_data["model"]["physics"]["water_use"] = {"value": 1}
+    irr_data["model"]["physics"]["water_use"] = {"value": "observed"}
     irr = irr_data["sites"][0]["properties"]["irrigation"]
     irr["faut"] = None
     irr["wuprofa_24hr"] = None
@@ -1876,9 +1849,9 @@ def test_dry_run_api_staged_parity_for_spartacus_facet_thermal(
     """Dry-run, API, and staged paths accept SPARTACUS facet thermal_layers=None when EHC is off."""
     runner = CliRunner()
     sp_data = _load_sample_dict()
-    sp_data["model"]["physics"]["storage_heat"] = {"value": 1}
-    sp_data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
-    sp_data["model"]["physics"]["net_radiation"] = {"value": 1001}
+    sp_data["model"]["physics"]["storage_heat"] = {"value": "ohm"}
+    sp_data["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
+    sp_data["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "observed"}}
     sp_lc = sp_data["sites"][0]["properties"]["land_cover"]
     bldgs_sfr = sp_lc["bldgs"]["sfr"]["value"]
     sp_lc["paved"]["sfr"]["value"] = round(
@@ -2082,8 +2055,8 @@ def test_ohm_thermal_layers_validates_explicitly_supplied_k_and_rho_cp_and_skips
 
     # 1. Supplied malformed k array [None, ...] under OHM must be caught by Phase B and dry-run.
     bad_k = _load_sample_dict()
-    bad_k["model"]["physics"]["storage_heat"] = {"value": 1}
-    bad_k["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+    bad_k["model"]["physics"]["storage_heat"] = {"value": "ohm"}
+    bad_k["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
     bad_k["sites"][0]["properties"]["land_cover"]["paved"]["thermal_layers"]["k"] = {
         "value": [None, None, None, None, None]
     }
@@ -2114,8 +2087,8 @@ def test_ohm_thermal_layers_validates_explicitly_supplied_k_and_rho_cp_and_skips
 
     # 2. Under OHM, dz=None alone with valid k/rho_cp passes Phase B and dry-run.
     dz_null = _load_sample_dict()
-    dz_null["model"]["physics"]["storage_heat"] = {"value": 1}
-    dz_null["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+    dz_null["model"]["physics"]["storage_heat"] = {"value": "ohm"}
+    dz_null["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
     dz_null["sites"][0]["properties"]["land_cover"]["paved"]["thermal_layers"]["dz"] = (
         None
     )
@@ -2123,46 +2096,6 @@ def test_ohm_thermal_layers_validates_explicitly_supplied_k_and_rho_cp_and_skips
         dz_null, mode="public", forcing="off", science_fixes="off"
     )
     assert rep_dz.is_valid, rep_dz.errors
-
-
-def test_patch_conflict_detects_conflicting_unnormalised_original_ref_and_style() -> (
-    None
-):
-    """Unnormalised patches (had_original=None) with conflicting original_ref/original_style conflict."""
-    p_ref_a = ConfigPatch(
-        "sites[0].properties.lat",
-        "set",
-        51.5,
-        had_original=None,
-        original_ref={"ID": "ref-a"},
-    )
-    p_ref_b = ConfigPatch(
-        "sites[0].properties.lat",
-        "set",
-        51.5,
-        had_original=None,
-        original_ref={"ID": "ref-b"},
-    )
-    conflicts = detect_patch_conflicts([p_ref_a, p_ref_b])
-    assert len(conflicts) == 1
-    assert "write metadata" in conflicts[0].reason
-
-    p_style_a = ConfigPatch(
-        "sites[0].properties.lat",
-        "set",
-        51.5,
-        had_original=None,
-        original_style="bare",
-    )
-    p_style_b = ConfigPatch(
-        "sites[0].properties.lat",
-        "set",
-        51.5,
-        had_original=None,
-        original_style="ref_wrapped",
-    )
-    style_conflicts = detect_patch_conflicts([p_style_a, p_style_b])
-    assert len(style_conflicts) == 1
 
 
 def test_phase_c_prepare_raw_input_value_error_is_completed_needs_input_not_incomplete() -> (
@@ -2192,7 +2125,7 @@ def test_setpoint_cleanup_scalar_and_profile_branches_match_catalogue_flags() ->
     # setpoint == 2 (scalar cleanup)
     data_s2 = _load_sample_dict()
     data_s2["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
-    data_s2["model"]["physics"]["stebbs"]["setpoint"] = {"value": 2}
+    data_s2["model"]["physics"]["stebbs"]["setpoint"] = {"value": "scheduled"}
     ba = data_s2["sites"][0]["properties"]["building_archetype"]
     ba["setpoint_temperature_heating_air"] = {"value": 20.0}
     ba["setpoint_temperature_cooling_air"] = {"value": 26.0}
@@ -2207,7 +2140,7 @@ def test_setpoint_cleanup_scalar_and_profile_branches_match_catalogue_flags() ->
     # setpoint == 0 (profile cleanup)
     data_s0 = _load_sample_dict()
     data_s0["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
-    data_s0["model"]["physics"]["stebbs"]["setpoint"] = {"value": 0}
+    data_s0["model"]["physics"]["stebbs"]["setpoint"] = {"value": "constant"}
     plan_s0 = plan_setpointmethod_patches(data_s0)
     assert plan_s0.adjustments
     for adj in plan_s0.adjustments:
@@ -2223,9 +2156,9 @@ def test_dry_run_api_staged_parity_for_spartacus_inactive_facet_temperatures(
     """Dry-run (-p C and -p ABC), API, and staged paths accept null facet temperatures when SPARTACUS is active and EHC is off."""
     runner = CliRunner()
     sp_data = _load_sample_dict()
-    sp_data["model"]["physics"]["storage_heat"] = {"value": 1}
-    sp_data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
-    sp_data["model"]["physics"]["net_radiation"] = {"value": 1001}
+    sp_data["model"]["physics"]["storage_heat"] = {"value": "ohm"}
+    sp_data["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
+    sp_data["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "observed"}}
     sp_lc = sp_data["sites"][0]["properties"]["land_cover"]
     bldgs_sfr = sp_lc["bldgs"]["sfr"]["value"]
     sp_lc["paved"]["sfr"]["value"] = round(
@@ -2258,24 +2191,6 @@ def test_dry_run_api_staged_parity_for_spartacus_inactive_facet_temperatures(
     )
     assert res_sp.exit_code == 0, res_sp.output
     assert json.loads(res_sp.stdout)["data"]["is_valid"] is True
-
-
-def test_patch_conflict_preserves_key_types_for_nullify_skip_keys() -> None:
-    """nullify_tree skip_keys=('1',) does not exclude integer MappingKey(1), while matching string '1'."""
-    from supy.data_model.validation.pipeline.document import (  # ruff: ignore[import-outside-top-level]
-        MappingKey,
-    )
-
-    p_null = ConfigPatch("x", "nullify_tree", skip_keys=("1",))
-    p_set_int = ConfigPatch("x.1", "set", 9, path_tokens=("x", MappingKey(1)))
-    target_int = {"x": {1: 5}}
-    conflicts = detect_patch_conflicts([p_null, p_set_int], target=target_int)
-    assert len(conflicts) == 1
-
-    # String key "1" IS genuinely skipped by skip_keys=("1",), so no conflict.
-    p_set_str = ConfigPatch("x.1", "set", 9, path_tokens=("x", MappingKey("1")))
-    target_str = {"x": {"1": 5}}
-    assert detect_patch_conflicts([p_null, p_set_str], target=target_str) == []
 
 
 def test_self_dependency_is_detected_as_cycle_and_blocks_as_incomplete(
@@ -2503,11 +2418,6 @@ def test_omitted_soilstore_over_capacity_proposes_repair_with_omission_provenanc
     tmp_path: Path,
 ) -> None:
     """Omitted soilstore with 10 <= capacity < 150 mm proposes consented repair with had_original=False across mapping, model, and CLI."""
-    from supy.data_model.validation.pipeline.patch_normaliser import (  # ruff: ignore[import-outside-top-level]
-        invert_patches,
-        normalise_patches,
-    )
-
     cap100 = _load_sample_dict()
     cap100["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = {
         "value": 100.0
@@ -2523,22 +2433,13 @@ def test_omitted_soilstore_over_capacity_proposes_repair_with_omission_provenanc
     assert paved_patches[0].new_value == pytest.approx(100.0)
     paved_adjs = [a for a in plan_100.adjustments if "paved.soilstore" in a.parameter]
     assert len(paved_adjs) == 1
-    assert paved_adjs[0].old_value is None
-    assert paved_adjs[0].unit == "mm"
-    assert "omitted" in paved_adjs[0].reason
+    assert "omitted" in paved_adjs[0].old_value
     assert paved_adjs[0].requires_consent is True
 
-    # Normalise + invert restores omission cleanly.
-    applied_100 = deepcopy(cap100)
-    norm_100 = normalise_patches(paved_patches, applied_100)
-    plan_100.apply_to_dict(applied_100, in_place=True)
+    applied_100 = plan_100.apply_to_dict(cap100)
     assert applied_100["sites"][0]["initial_states"]["paved"]["soilstore"][
         "value"
     ] == pytest.approx(100.0)
-    PatchPlan(patches=invert_patches(norm_100)).apply_to_dict(
-        applied_100, in_place=True
-    )
-    assert "soilstore" not in applied_100["sites"][0]["initial_states"]["paved"]
 
     # Mapping vs materialised model parity for suggestions and CLI apply.
     rep_map = validate_config(
@@ -2759,7 +2660,7 @@ def test_apply_science_suggestions_scopes_wwr_contradiction_guard_to_selected_si
 
     two_site = _load_sample_dict()
     two_site["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
-    two_site["model"]["physics"]["stebbs"]["same_albedo_wall"] = {"value": 1}
+    two_site["model"]["physics"]["stebbs"]["same_albedo_wall"] = {"value": "enabled"}
     site0 = deepcopy(two_site["sites"][0])
     site1 = deepcopy(two_site["sites"][0])
     site0["gridiv"] = 1
@@ -2783,7 +2684,7 @@ def test_apply_science_suggestions_scopes_wwr_contradiction_guard_to_selected_si
     assert site0_window
     assert site1_wall_refl == []
     stale = deepcopy(two_site)
-    stale["model"]["physics"]["stebbs"]["same_albedo_wall"] = 0
+    stale["model"]["physics"]["stebbs"]["same_albedo_wall"] = "disabled"
     site1_wall_refl = [s for s in collect_science_suggestions(stale, None, None)
                        if s.site_index == 1 and s.parameter == "building_archetype.reflectivity_wall_external"]
     assert len(site1_wall_refl) == 1
@@ -3005,70 +2906,6 @@ def test_dependency_and_recheck_graphs_match_wildcard_and_concrete_field_paths()
     }
 
 
-def test_patch_conflict_detects_refvalue_wrapper_with_skip_keys_value() -> None:
-    """nullify_tree skip_keys=('value',) conflicts with set('x.value', ...) on RefValue wrappers."""
-    from supy.data_model.validation.pipeline.document import (  # ruff: ignore[import-outside-top-level]
-        ConfigDocument,
-    )
-
-    p_null = ConfigPatch("x", "nullify_tree", skip_keys=("value",))
-    p_set = ConfigPatch("x.value", "set", 9, default_wrapped=False)
-
-    # 1. RefValue wrapper {"value": 1}: nullify_tree_in_place unwraps before skip_keys -> conflict.
-    ref_target = {"x": {"value": 1}}
-    assert len(detect_patch_conflicts([p_null, p_set], target=ref_target)) == 1
-    out_ref_ab = (
-        ConfigDocument.from_dict(ref_target).apply_patches([p_null, p_set]).data
-    )
-    out_ref_ba = (
-        ConfigDocument.from_dict(ref_target).apply_patches([p_set, p_null]).data
-    )
-    assert out_ref_ab["x"]["value"] == 9
-    assert out_ref_ba["x"]["value"] is None
-
-    # 2. RefValue wrapper with ref metadata: value conflicts, while ref metadata does not.
-    target_with_ref = {"x": {"value": 1, "ref": {"desc": "orig"}}}
-    assert len(detect_patch_conflicts([p_null, p_set], target=target_with_ref)) == 1
-    p_null_skip_ref = ConfigPatch("x", "nullify_tree", skip_keys=("ref",))
-    p_set_ref = ConfigPatch("x.ref.desc", "set", "updated", default_wrapped=False)
-    assert (
-        detect_patch_conflicts([p_null_skip_ref, p_set_ref], target=target_with_ref)
-        == []
-    )
-
-    # 3. Nested mapping inside RefValue wrapper: nullify_tree unwraps before skip_keys -> conflict.
-    p_set_nested = ConfigPatch("x.value.a", "set", 9, default_wrapped=False)
-    assert (
-        len(
-            detect_patch_conflicts(
-                [p_null, p_set_nested], target={"x": {"value": {"a": 1}}}
-            )
-        )
-        == 1
-    )
-
-    # 4. Empty or ref-only mapping becomes a RefValue wrapper if 'value' is written -> conflict.
-    assert len(detect_patch_conflicts([p_null, p_set], target={"x": {}})) == 1
-    assert (
-        len(
-            detect_patch_conflicts(
-                [p_null, p_set], target={"x": {"ref": {"desc": "orig"}}}
-            )
-        )
-        == 1
-    )
-
-    # 5. Without target, conservatively flag skip_keys=('value',) vs set('x.value', ...).
-    assert len(detect_patch_conflicts([p_null, p_set])) == 1
-
-    # 6. Plain non-RefValue mapping (extra key 'other'): skip_keys=('value',) genuinely skips 'value'.
-    plain_target = {"x": {"value": 1, "other": 2}}
-    assert detect_patch_conflicts([p_null, p_set], target=plain_target) == []
-    out_ab = ConfigDocument.from_dict(plain_target).apply_patches([p_null, p_set]).data
-    out_ba = ConfigDocument.from_dict(plain_target).apply_patches([p_set, p_null]).data
-    assert out_ab == out_ba == {"x": {"value": 9, "other": None}}
-
-
 def test_dependency_graph_rejects_unknown_prerequisites_and_allows_valid_subset_parents(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3180,7 +3017,10 @@ def test_builtin_catalogue_footprints_overlap_indexed_wildcard_and_compact_site_
         rule_id="custom_init_writer",
         blocking_class="advisory",
         fix="unique",
-        writes=("sites[0].initial_states.paved.state",),
+        writes=(
+            "sites[0].initial_states.grass.alb_id",
+            "sites[0].initial_states.roofs",
+        ),
     )
     base_cat["custom_site1_reader"] = RuleMetadata(
         rule_id="custom_site1_reader",
@@ -3288,79 +3128,6 @@ def test_completed_report_verdict_is_stable_across_subsequent_registry_changes(
 
     assert rep.verdict == "config_runnable"
     assert rep.to_dict()["verdict"] == "config_runnable"
-
-
-def test_patch_conflict_allows_preserved_ref_metadata_edits_without_skip_keys() -> None:
-    """nullify_tree preserves 'ref' metadata at every depth, so ref edits without skip_keys are compatible."""
-    from supy.data_model.validation.pipeline.document import (  # ruff: ignore[import-outside-top-level]
-        ConfigDocument,
-    )
-
-    p_null = ConfigPatch("x", "nullify_tree")
-
-    # 1. RefValue wrapper with ref metadata: nullify_tree("x") + set("x.ref.desc", "new") commutes.
-    target_ref = {"x": {"value": 1, "ref": {"desc": "old"}}}
-    p_set_ref = ConfigPatch("x.ref.desc", "set", "new", default_wrapped=False)
-    assert detect_patch_conflicts([p_null, p_set_ref], target=target_ref) == []
-    assert detect_patch_conflicts([p_null, p_set_ref]) == []
-    out_ab = (
-        ConfigDocument.from_dict(target_ref).apply_patches([p_null, p_set_ref]).data
-    )
-    out_ba = (
-        ConfigDocument.from_dict(target_ref).apply_patches([p_set_ref, p_null]).data
-    )
-    assert out_ab == out_ba == {"x": {"value": None, "ref": {"desc": "new"}}}
-
-    # 2. Nested RefValue with ref metadata: nullify_tree("x") + set("x.a.ref.desc", "new") commutes.
-    target_nested = {"x": {"a": {"value": 1, "ref": {"desc": "old"}}}}
-    p_set_nested_ref = ConfigPatch("x.a.ref.desc", "set", "new", default_wrapped=False)
-    assert (
-        detect_patch_conflicts([p_null, p_set_nested_ref], target=target_nested) == []
-    )
-    out_nab = (
-        ConfigDocument
-        .from_dict(target_nested)
-        .apply_patches([p_null, p_set_nested_ref])
-        .data
-    )
-    out_nba = (
-        ConfigDocument
-        .from_dict(target_nested)
-        .apply_patches([p_set_nested_ref, p_null])
-        .data
-    )
-    assert out_nab == out_nba == {"x": {"a": {"value": None, "ref": {"desc": "new"}}}}
-
-    # 3. Ref-only mapping: editing ref commutes, while writing 'value' still conflicts.
-    target_ref_only = {"x": {"ref": {"desc": "old"}}}
-    assert detect_patch_conflicts([p_null, p_set_ref], target=target_ref_only) == []
-    out_ro_ab = (
-        ConfigDocument
-        .from_dict(target_ref_only)
-        .apply_patches([p_null, p_set_ref])
-        .data
-    )
-    out_ro_ba = (
-        ConfigDocument
-        .from_dict(target_ref_only)
-        .apply_patches([p_set_ref, p_null])
-        .data
-    )
-    assert out_ro_ab == out_ro_ba == {"x": {"ref": {"desc": "new"}}}
-
-    # 4. Deleting 'ref' commutes with nullify_tree("x").
-    p_del_ref = ConfigPatch("x.ref", "delete")
-    assert detect_patch_conflicts([p_null, p_del_ref], target=target_ref) == []
-    out_dab = (
-        ConfigDocument.from_dict(target_ref).apply_patches([p_null, p_del_ref]).data
-    )
-    out_dba = (
-        ConfigDocument.from_dict(target_ref).apply_patches([p_del_ref, p_null]).data
-    )
-    assert out_dab == out_dba == {"x": {"value": None}}
-
-    # 5. Non-null scalar at 'x' still conflicts with set("x.ref.desc", "new").
-    assert len(detect_patch_conflicts([p_null, p_set_ref], target={"x": 5})) == 1
 
 
 def test_soilstore_numeric_string_parity_across_mapping_model_planner_and_cli(

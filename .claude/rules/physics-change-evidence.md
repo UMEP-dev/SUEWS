@@ -245,7 +245,7 @@ Two mutually exclusive classification labels in the `0-` automation namespace: [
 - A maintainer creates each label once; the autonomous tier applies labels that already exist and never creates labels (`autonomous-workflow.md`).
 - Removing, replacing, or downgrading an existing classification label (`0-physics:change` -> `0-numerics:change` or none) is always a maintainer action and must state the verified reason (for example "refactor proven bit-identical" or "constant precision only; max flux delta 0.08 W m-2, max scale-rel 0.09%"). [procedure: Principle 2]
 
-There is **no cosmetic bypass label** for reference-moving changes (unlike `0-ci:schema-audit-ok`): both labels require refreshing moved fixtures in the same PR and passing `physics-full`.
+There is **no bypass label** for reference-moving changes (unlike `0-ci:schema-audit-ok`): both labels require refreshing moved fixtures in the same PR and passing `physics-full`.
 Only a verified formulation-preserving refactor with bit-for-bit identical output (see "Neither class" above; `test_sample_output_exact.py` and the `slow` physics regressions passing unchanged) carries neither label; a formulation change in an unexercised scheme still requires `0-physics:change`. [decision: software maintainer, 2026-11-18]
 
 ---
@@ -269,7 +269,7 @@ When reviewing a PR that touches physics source, physics-affecting defaults, or 
 
 ## CI gate (gh#1576)
 
-General event, lane, and merge-queue selection under `GATE_AXIS_SCHEMA=2`
+General event, lane, and merge-queue selection
 (including which triggers select `physics-core`, `physics-full`, or `all`, and
 the Windows merge-queue `smoke` physics split) is defined once in
 `.claude/rules/ci/conventions.md` ("Multi-Axis CI Topology", "Test Tier
@@ -340,7 +340,7 @@ selection.) The `physics and slow and not core` set holds two entries:
   not `core` on purpose: #2100 asks for this restart verification to stay out of
   `standard` and `physics-core`, so it runs whenever CI selects full `-m physics`
   and not on Python-only PRs that remain at `physics-core` (see
-  `.claude/rules/ci/conventions.md`, "Multi-Axis CI Topology"). [decision: software maintainer, 2026-11-22; aligned with GATE_AXIS_SCHEMA=2 decision, 2026-11-26]
+  `.claude/rules/ci/conventions.md`, "Multi-Axis CI Topology"). [decision: software maintainer, 2026-11-22; aligned with the four axes, 2026-11-26]
 - `test/physics/test_ehc_reference.py::test_default_ehc_matches_committed_reference[ehc_facets]`:
   the full-year SPARTACUS-facet implicit EHC exact reference (~280-310 CPU-s).
   It is `slow` and not `core` on purpose under #2349 (`W1-5a`): the fast

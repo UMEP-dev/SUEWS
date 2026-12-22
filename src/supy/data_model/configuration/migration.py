@@ -155,7 +155,7 @@ class SchemaMigrator:
             _migrate_resolved_document,
         )
 
-        # Preserve the converter's graph errors before copying any proxy.
+        # Preserve the converter's graph errors before copying anything.
         config = _detached(config_dict)
         if not isinstance(config, dict):
             raise YamlUpgradeError("root must be a mapping")
@@ -241,6 +241,7 @@ class SchemaMigrator:
             _drop_narp_trans_site,
             _drop_stebbs_parameters,
             _migrate_day_night_hourly_profiles,
+            _name_option_codes,
             _strip_non_owning_vertical_layer_optical_keys,
             validate_active_soil_depth_raw,
             validate_vegetation_sdd_raw,
@@ -267,6 +268,8 @@ class SchemaMigrator:
                 cfg = _drop_narp_trans_site(cfg)
             if target_ver >= Version("2026.6.dev28"):
                 cfg = _drop_stebbs_parameters(cfg)
+            if target_ver >= Version("2026.6.dev33"):
+                _name_option_codes(cfg)
             return cfg
 
         return raw_checks

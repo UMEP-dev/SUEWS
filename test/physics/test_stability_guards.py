@@ -110,7 +110,7 @@ def bridge_inputs(sample_config_loaded, sample_data_loaded):
     forcing = forcing.iloc[:2]
     return (
         run_rust._check_rust_available(),
-        sample_config_loaded.model_dump(exclude_none=True, mode="json"),
+        run_rust._engine_document(sample_config_loaded),
         run_rust._prepare_forcing_block(forcing).ravel(order="C").tolist(),
         len(forcing),
     )
@@ -118,14 +118,23 @@ def bridge_inputs(sample_config_loaded, sample_data_loaded):
 
 @pytest.mark.core
 @pytest.mark.parametrize("method", [0, 1, -1, -999, 99])
-def test_unchecked_mapping_reports_kernel_error(method, bridge_inputs):
-    """Direct bridge callers also receive GH#1783's fatal kernel error."""
+def test_unchecked_mapping_is_refused_by_the_reader(method, bridge_inputs):
+    """Direct bridge callers get the loader's reason (gh#2914), not a kernel run.
+
+    ``sim.rs::the_kernel_stops_at_a_method_it_has_no_scheme_for`` covers the
+    kernel's own stop, GH#1783's error 107.
+    """
     rust, config, forcing, n_steps = bridge_inputs
     config = copy.deepcopy(config)
     config["model"]["physics"]["stability"] = {"value": method}
-    with pytest.raises(RuntimeError, match=f"stability={method} is reserved or unsupported") as error:
+    reason = (
+        f"stability={method} is a reserved code with no stability-function implementation"
+        if method in {0, 1}
+        else f"'stability' got {method}, which is not one of its options"
+    )
+    with pytest.raises(RuntimeError) as error:
         rust.run_suews_multi([json.dumps(config)], forcing, n_steps, 1)
-    assert "(code 107)" in str(error.value)
+    assert f"model.physics.stability: {reason}" in str(error.value)
 
 
 @pytest.mark.core
@@ -137,7 +146,7 @@ def test_non_finite_wind_reaches_driver_error_boundary(wind, sample_config_loade
     forcing = forcing.iloc[:2].copy()
     forcing["U"] = wind
     block = run_rust._prepare_forcing_block(forcing).ravel(order="C").tolist()
-    config = sample_config_loaded.model_dump(exclude_none=True, mode="json")
+    config = run_rust._engine_document(sample_config_loaded)
     with pytest.raises(RuntimeError, match=r"code 110.*cal_Stab: non-finite"):
         run_rust._check_rust_available().run_suews_multi([json.dumps(config)], block, len(forcing), 1)
 
@@ -171,18 +180,9 @@ def test_stability_profile_combinations(method, rsl, sample_config_loaded, sampl
     simulation.update_forcing(forcing)
     run_options = dict(start_date=forcing.index[0], end_date=forcing.index[-1], n_jobs=1)
 
-    if (rsl == 2 and method != 3) or (method == 2 and rsl != 0):
-        catalogue_refusal = rsl == 2 and method != 3
-        expected_exc = ValueError if catalogue_refusal else RuntimeError
-        expected_match = (
-            "If rslmethod == 2, stabilitymethod must be 3"
-            if catalogue_refusal
-            else "has no phi implementation for RSL"
-        )
-        with pytest.raises(expected_exc, match=expected_match) as error:
+    if method == 2 and rsl != 0:
+        with pytest.raises(ValueError, match="profile needs stability CN98 or BH71"):
             simulation.run(**run_options)
-        if not catalogue_refusal:
-            assert "(code 108)" in str(error.value)
     else:
         output = simulation.run(**run_options).df
         diagnostics = output.loc[:, ("SUEWS", ["T2", "RH2", "Q2", "U10"])]

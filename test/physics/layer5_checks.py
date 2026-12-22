@@ -1439,6 +1439,7 @@ def assert_active_output_finiteness(
     net_radiation: int = 3,
     snow_use: int = 0,
     soil_moisture: int = 0,
+    emissions: int = 2,
     stebbs_enabled: bool = False,
     nlayer: int = 3,
     has_buildings: bool = True,
@@ -1512,6 +1513,15 @@ def assert_active_output_finiteness(
             f"DailyState: unexpected values on non-EOD rows: {non_eod_populated}"
         )
     ds_absent = DAILYSTATE_ABSENT_UNDER_EHC if int(storage_heat) in {0, 5} else ()
+    # Inactive terms must be missing, including at close. All active terms
+    # must remain finite, even on days without heating or cooling demand.
+    code = int(emissions)
+    biogenic, heat = divmod(code, 10)
+    is_packed = code > 0 and 0 <= biogenic <= 4 and 1 <= heat <= 6
+    if not is_packed:
+        ds_absent += ("HDD_daily", "CDD_daily")
+    elif heat in {1, 4}:
+        ds_absent += ("CDD_daily",)
     _assert_group_finiteness(
         ds.loc[eod_mask],
         group="DailyState[EOD]",
@@ -1561,6 +1571,7 @@ def assert_simulation_output_finiteness(
     net_radiation: int = 3,
     snow_use: int = 0,
     soil_moisture: int = 0,
+    emissions: int = 2,
     stebbs_enabled: bool = False,
     nlayer: int = 3,
     has_buildings: bool = True,
@@ -1603,6 +1614,7 @@ def assert_simulation_output_finiteness(
             net_radiation=net_radiation,
             snow_use=snow_use,
             soil_moisture=soil_moisture,
+            emissions=emissions,
             stebbs_enabled=stebbs_enabled,
             nlayer=nlayer,
             has_buildings=has_buildings,

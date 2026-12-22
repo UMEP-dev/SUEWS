@@ -22,10 +22,12 @@ from conftest import TIMESTEPS_PER_DAY
 from layer5_checks import expected_dailystate_mask
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 import pytest
 
 from supy import SUEWSSimulation
 from supy.suews_checkpoint import SUEWSCheckpoint
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.physics,
@@ -65,6 +67,259 @@ def _make_sim_and_forcing(
     return sim, df_slice
 
 
+def _set_degree_day_bases(sim, emissions=2):
+    """Use an 18 degC base on both day types and exercise both J11 slopes."""
+    cfg = copy.deepcopy(sim.config)
+    heat = cfg.sites[0].properties.anthropogenic_emissions.heat
+    for profile, value in (
+        (heat.baset_heating, 18.0),
+        (heat.baset_cooling, 18.0),
+        (heat.qf_b, 0.01),
+        (heat.qf_c, 0.02),
+    ):
+        profile.working_day = value
+        profile.holiday = value
+    result = SUEWSSimulation(cfg)
+    patch = {"model": {"physics": {"emissions": emissions}}}
+    respell_options(patch)
+    result.update_config(patch, auto_load_forcing=False)
+    return result
+
+
+@pytest.fixture(params=[14.0, 22.0], ids=["heating", "cooling"])
+def degree_day_temperature(request):
+    """Place all steps 4 K to one side of the common base."""
+    return request.param
+
+
+@pytest.fixture(
+    params=[
+        ("2012-01-01 00:05", TIMESTEPS_PER_DAY, 300, 4.0),
+        ("2012-01-01 12:05", TIMESTEPS_PER_DAY // 2, 300, 2.0),
+        ("2012-01-02 00:00", 1, 300, 1.0 / 72.0),
+        ("2012-01-01 00:02", TIMESTEPS_PER_DAY, 300, 4.0),
+        ("2012-01-01 01:00", 24, 3600, 4.0),
+    ],
+    ids=["day", "half-day", "one-step", "offset", "hourly"],
+)
+def degree_day_run(request, degree_day_temperature):
+    """Run a single regular interval ending at the daily close."""
+    start, steps, tstep, expected = request.param
+    # Supply two timestamps to infer the cadence even for a one-step run.
+    sim, forcing = _make_sim_and_forcing(start, max(steps, 2), tstep=tstep)
+    sim = _set_degree_day_bases(sim)
+    forcing["Tair"] = degree_day_temperature
+    sim.update_forcing(forcing)
+    forcing = forcing.iloc[:steps]
+    output = sim.run(start_date=forcing.index[0], end_date=forcing.index[-1])
+    return output, forcing.index[-1:], steps * tstep, expected
+
+
+def test_degree_day_amount_uses_represented_duration(
+    degree_day_run, degree_day_temperature
+):
+    """A 4 K departure is 4 K d/day, 2 per half-day, or 1/72 per five minutes."""
+    output, close, seconds, expected = degree_day_run
+    column, other = (
+        ("HDD_daily", "CDD_daily")
+        if degree_day_temperature < 18
+        else ("CDD_daily", "HDD_daily")
+    )
+    daily = output.DailyState.xs(1, level="grid")
+    rows = daily.dropna(how="all")
+    assert rows.index.equals(close)
+    assert daily.iloc[:-1].isna().all().all()
+    # Compare the value in the existing output position independently of the name.
+    position = 0 if column == "HDD_daily" else 1
+    assert rows.iloc[0, position] == pytest.approx(expected, rel=1e-12)
+    assert rows[column].iloc[0] == pytest.approx(expected, rel=1e-12)
+    np.testing.assert_equal(rows[other].iloc[0], 0.0)
+    coverage = output.df.attrs["supy_output_daily_coverage_s"]
+    assert coverage[f"1|{close[0].isoformat()}"] == seconds
+    assert output.units["DailyState", column] == "K d"
+    assert output.units.metadata["DailyState", column]["interval"] == "covered day"
+    # The QF state is still a mean in K even on partial days (all 12 slots).
+    payload = json.loads(output.checkpoint.grid_states[1])
+    state = payload["state"]["members"]["anthroemis_state"]["values"][:12]
+    assert len(state) == 12
+    mean = [4.0, 0.0] if column == "HDD_daily" else [0.0, 4.0]
+    np.testing.assert_array_equal(state[:2], mean)
+    np.testing.assert_array_equal(state[6:8], mean)
+
+
+def test_mixed_day_clips_each_step_before_summing_and_sums_across_days():
+    """14/22 degC around base 18 yields 2/2 K d, despite a daily mean of 18."""
+    sim, forcing = _make_sim_and_forcing("2012-01-01 00:05", 2 * TIMESTEPS_PER_DAY)
+    sim = _set_degree_day_bases(sim)
+    forcing["Tair"] = 18.0
+    forcing.iloc[: TIMESTEPS_PER_DAY // 2, forcing.columns.get_loc("Tair")] = 14.0
+    forcing.iloc[
+        TIMESTEPS_PER_DAY // 2 : TIMESTEPS_PER_DAY, forcing.columns.get_loc("Tair")
+    ] = 22.0
+    sim.update_forcing(forcing)
+    output = sim.run(start_date=forcing.index[0], end_date=forcing.index[-1])
+    cols = ["HDD_daily", "CDD_daily"]
+    np.testing.assert_array_equal(
+        output.DailyState.dropna(how="all")[cols], [[2.0, 2.0], [0.0, 0.0]]
+    )
+    for frequency in ("2D", "ME"):
+        total = output.resample(frequency).DailyState[cols].dropna(how="all")
+        np.testing.assert_array_equal(total, [[2.0, 2.0]])
+
+
+@pytest.fixture(
+    params=[
+        (0, (False, False)),
+        (1, (True, False)),
+        (4, (True, False)),
+        (2, (True, True)),
+        (3, (True, True)),
+        (5, (True, True)),
+        (6, (True, True)),
+        (
+            {
+                "heat": "l11",
+                "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"},
+            },
+            (True, False),
+        ),
+        (
+            {
+                "heat": "j11",
+                "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"},
+            },
+            (True, True),
+        ),
+    ]
+)
+def degree_day_activation(request):
+    """Run two closing steps exactly at the common heating and cooling base."""
+    emissions, active = request.param
+    sim, forcing = _make_sim_and_forcing("2012-01-01 23:55", 2)
+    sim = _set_degree_day_bases(sim, emissions)
+    forcing["Tair"] = 18.0
+    forcing["qf"] = 0.0
+    sim.update_forcing(forcing)
+    output = sim.run(start_date=forcing.index[0], end_date=forcing.index[-1])
+    return output.DailyState.iloc[-1], active
+
+
+def test_degree_day_missing_masks_follow_configured_emissions(degree_day_activation):
+    """Inactive is missing. An active base-temperature step is a genuine zero."""
+    row, active = degree_day_activation
+    for column, enabled in zip(("HDD_daily", "CDD_daily"), active):
+        if enabled:
+            np.testing.assert_equal(row[column], 0.0)
+        else:
+            assert pd.isna(row[column])
+    np.testing.assert_equal(row["Tmean"], 18.0)
+
+
+@pytest.fixture(params=["txt", "parquet"])
+def degree_day_files(request, tmp_path):
+    """Write the same partial and complete day through both public writers."""
+    file_format = request.param
+    sim, forcing = _make_sim_and_forcing(
+        "2012-01-01 12:05",
+        TIMESTEPS_PER_DAY // 2 + TIMESTEPS_PER_DAY,
+    )
+    forcing["Tair"] = 22.0
+    forcing.iloc[: TIMESTEPS_PER_DAY // 2, forcing.columns.get_loc("Tair")] = 14.0
+    directories = []
+    for mode in ("saved", "streamed", "resumed"):
+        streamed = mode != "saved"
+        configured = _set_degree_day_bases(sim)
+        directory = tmp_path / mode
+        directories.append(directory)
+        configured.update_config(
+            {
+                "model": {
+                    "control": {
+                        "output": {
+                            "format": file_format,
+                            "dir": str(directory),
+                            "freq": 300,
+                            "groups": ["DailyState"],
+                            "stream_chunk": 1 if streamed else None,
+                        }
+                    }
+                }
+            },
+            auto_load_forcing=False,
+        )
+        subset = forcing
+        if mode == "resumed":
+            preceding = _set_degree_day_bases(sim)
+            first = forcing.iloc[: TIMESTEPS_PER_DAY // 4]
+            preceding.update_forcing(first)
+            before = preceding.run(start_date=first.index[0], end_date=first.index[-1])
+            configured = SUEWSSimulation.from_checkpoint(
+                configured.config, before.checkpoint
+            )
+            subset = forcing.iloc[len(first) :]
+        configured.update_forcing(subset)
+        output = configured.run(start_date=subset.index[0], end_date=subset.index[-1])
+        if not streamed:
+            if file_format == "parquet":
+                with pytest.warns(FutureWarning):
+                    output.save(directory, format=file_format)
+            else:
+                output.save(directory, format=file_format)
+    return file_format, directories
+
+
+def test_saved_and_streamed_degree_days_preserve_amounts_and_coverage(
+    degree_day_files,
+):
+    """The public writers retain amounts, names, units and close times across restarts."""
+    file_format, directories = degree_day_files
+    reference = None
+    for directory in directories:
+        if file_format == "txt":
+            (path,) = directory.glob("*_DailyState.txt")
+            saved = pd.read_csv(path, sep=r"\s+")
+            metadata = json.loads(
+                path.with_name(path.name + ".units.json").read_text(encoding="utf-8")
+            )
+            assert saved.columns[5:7].tolist() == ["HDD_daily", "CDD_daily"]
+            assert saved[["DOY", "Hour", "Min"]].values.tolist() == [
+                [2, 0, 0],
+                [3, 0, 0],
+            ]
+            values = saved[["HDD_daily", "CDD_daily"]]
+            coverage = metadata["daily_coverage_s"]
+            field = metadata["columns"]["HDD_daily"]
+        else:
+            (path,) = directory.glob("*_output*.parquet")
+            saved = pd.read_parquet(path)
+            values = saved["DailyState"][["HDD_daily", "CDD_daily"]].dropna(how="all")
+            assert values.index.get_level_values("datetime").tolist() == [
+                pd.Timestamp("2012-01-02"),
+                pd.Timestamp("2012-01-03"),
+            ]
+            coverage = saved.attrs["supy_output_daily_coverage_s"]
+            part = next(path.glob("part-*.parquet")) if path.is_dir() else path
+            field = {
+                key.decode(): value.decode()
+                for key, value in pq.read_schema(part)
+                .field(str(("DailyState", "HDD_daily")))
+                .metadata.items()
+            }
+        np.testing.assert_array_equal(values, [[2.0, 0.0], [0.0, 4.0]])
+        assert coverage == {
+            "1|2012-01-02T00:00:00": 43200.0,
+            "1|2012-01-03T00:00:00": 86400.0,
+        }
+        assert field["units"] == "K d"
+        assert field["interval"] == "covered day"
+        assert field["cell_methods"] == "time: sum"
+        assert field["units_metadata"] == "temperature: difference"
+        if reference is None:
+            reference = values.to_numpy()
+        else:
+            np.testing.assert_array_equal(values, reference)
+
+
 @pytest.fixture(params=[("basic", ("SUEWS", "T2")), ("detailed", ("RSL", "T_10"))], ids=["basic", "detailed"])
 def cold_start_temperatures(request):
     """Run a two-step opening day for each diagnostic temperature source."""
@@ -83,6 +338,15 @@ def test_cold_start_uses_forcing_then_previous_rsl_temperature(cold_start_temper
     np.testing.assert_allclose(
         daily[["Tmin", "Tmax", "Tmean"]],
         [min(samples), max(samples), np.mean(samples)],
+        rtol=0,
+        atol=1e-12,
+    )
+    # The sample has the same 18.2 degC base for both terms and day types.
+    delta = np.asarray(samples) - 18.2
+    expected = [np.maximum(-delta, 0).sum(), np.maximum(delta, 0).sum()]
+    np.testing.assert_allclose(
+        daily[["HDD_daily", "CDD_daily"]],
+        np.asarray(expected) / TIMESTEPS_PER_DAY,
         rtol=0,
         atol=1e-12,
     )
@@ -203,7 +467,7 @@ def test_closing_midnight_uses_accumulated_day_weekday_for_hdd_and_water_use():
     df_forcing["Tair"] = 15.0
     df_forcing["rain"] = 0.0
     # Make Friday's closing midnight cold (5 degC) so working (20-5=15) vs holiday (10-5=5)
-    # produces a clear signature in HDD1_h.
+    # produces a clear signature in HDD_daily.
     df_forcing.loc["2012-01-07 00:00", "Tair"] = 5.0
 
     sim.update_forcing(df_forcing)
@@ -217,11 +481,11 @@ def test_closing_midnight_uses_accumulated_day_weekday_for_hdd_and_water_use():
     # Friday (closing at Saturday 00:00): 287 steps at (20 - 15) + 1 step at (20 - 5).
     expected_friday_hdd = (287 * 5.0 + 15.0) / 288.0
     np.testing.assert_allclose(
-        df_ds.loc["2012-01-07 00:00", "HDD1_h"], expected_friday_hdd, rtol=1e-12
+        df_ds.loc["2012-01-07 00:00", "HDD_daily"], expected_friday_hdd, rtol=1e-12
     )
     # Saturday (closing at Sunday 00:00): all 288 steps at T=15 > holiday base_t=10 -> 0.
     np.testing.assert_allclose(
-        df_ds.loc["2012-01-08 00:00", "HDD1_h"], 0.0, rtol=0, atol=1e-12
+        df_ds.loc["2012-01-08 00:00", "HDD_daily"], 0.0, rtol=0, atol=1e-12
     )
 
     # Irrigation on Friday (closing Saturday 00:00) is active; Saturday is zero.
@@ -309,7 +573,7 @@ def test_partial_day_start_at_midnight_and_midday():
     )
     # 1-step partial closing day at 2012-01-01 00:00: finite, tstepcount == 1.
     row0 = ds_a.loc["2012-01-01 00:00"]
-    assert np.isfinite(row0[["HDD1_h", "HDD2_c", "Tmean", "Tmin", "Tmax", "Rain_daily"]]).all()
+    assert np.isfinite(row0[["HDD_daily", "CDD_daily", "Tmean", "Tmin", "Tmax", "Rain_daily"]]).all()
     np.testing.assert_allclose(row0["Tmean"], -4.0, rtol=1e-12)
     np.testing.assert_allclose(row0["Tmin"], -4.0, rtol=1e-12)
     np.testing.assert_allclose(row0["Tmax"], -4.0, rtol=1e-12)
@@ -375,12 +639,18 @@ def test_hourly_timestep_right_closed_dailystate():
         np.testing.assert_allclose(ds.loc[ts_end, "Tmax"], w["Tair"].max(), rtol=1e-12)
 
 
-@pytest.fixture(scope="module")
-def _checkpoint_reference_run():
+@pytest.fixture(scope="module", params=["sample", "partial-first-day"])
+def _checkpoint_reference_run(request):
     """Shared uninterrupted 3-day run reused across checkpoint split parametrisation."""
     sim_full, df_forcing = _make_sim_and_forcing(
         "2012-01-01 00:05", TIMESTEPS_PER_DAY * 3, rsl_level="basic"
     )
+    if request.param == "partial-first-day":
+        sim_full = _set_degree_day_bases(sim_full)
+        df_forcing["Tair"] = np.tile(
+            np.repeat([14.0, 22.0], TIMESTEPS_PER_DAY // 2), 3
+        )
+        df_forcing = df_forcing.iloc[TIMESTEPS_PER_DAY // 2 :].copy()
     sim_full.update_forcing(df_forcing)
     out_full = sim_full.run(
         start_date=df_forcing.index[0], end_date=df_forcing.index[-1]
@@ -390,8 +660,8 @@ def _checkpoint_reference_run():
 
 @pytest.mark.parametrize(
     "split_ts",
-    ["2012-01-02 00:00", "2012-01-02 12:00"],
-    ids=["split-at-closing-midnight", "split-midday"],
+    ["2012-01-01 18:00", "2012-01-02 00:00", "2012-01-02 12:00"],
+    ids=["split-first-day", "split-at-closing-midnight", "split-midday"],
 )
 def test_checkpoint_restart_across_midnight_and_midday_is_bit_identical(
     tmp_path, _checkpoint_reference_run, split_ts
@@ -415,6 +685,14 @@ def test_checkpoint_restart_across_midnight_and_midday_is_bit_identical(
     out_p2 = sim_p2.run(start_date=df_part2.index[0], end_date=df_part2.index[-1])
 
     combined = pd.concat([out_p1.df, out_p2.df]).sort_index()
+    key = "supy_output_daily_coverage_s"
+    assert {**out_p1.df.attrs[key], **out_p2.df.attrs[key]} == out_full.df.attrs[key]
+    assert out_p2.checkpoint.last_timestamp == out_full.checkpoint.last_timestamp
+    assert out_p2.checkpoint.grid_states.keys() == out_full.checkpoint.grid_states.keys()
+    for grid in out_full.checkpoint.grid_states:
+        assert json.loads(out_p2.checkpoint.grid_states[grid]) == json.loads(
+            out_full.checkpoint.grid_states[grid]
+        )
     for group in ("SUEWS", "DailyState"):
         np.testing.assert_allclose(
             combined[group].to_numpy(dtype=float),
@@ -631,3 +909,47 @@ def test_legacy_v2_checkpoint_rejected_at_python_and_rust_boundaries(tmp_path):
             1,
             next(iter(v3_states.values())),
         )
+
+
+@pytest.fixture(params=[None, 1], ids=["in-memory", "streamed"])
+def rerun_coverage(request, tmp_path):
+    """Save the coverage of a half-day run started two days after its checkpoint."""
+    stream_chunk = request.param
+    sim, forcing = _make_sim_and_forcing("2012-01-01 00:05", 4 * TIMESTEPS_PER_DAY)
+    sim = _set_degree_day_bases(sim)
+    forcing["Tair"] = 14.0
+    first = forcing.iloc[:TIMESTEPS_PER_DAY]
+    sim.update_forcing(first)
+    before = sim.run(start_date=first.index[0], end_date=first.index[-1])
+
+    rerun = SUEWSSimulation.from_checkpoint(
+        sim.config, before.checkpoint, check_continuity=False
+    )
+    rerun.update_config(
+        {
+            "model": {
+                "control": {
+                    "output": {
+                        "format": "txt",
+                        "dir": str(tmp_path),
+                        "freq": 300,
+                        "groups": ["DailyState"],
+                        "stream_chunk": stream_chunk,
+                    }
+                }
+            }
+        },
+        auto_load_forcing=False,
+    )
+    later = forcing.loc["2012-01-03 12:05":"2012-01-04 00:00"]
+    rerun.update_forcing(later)
+    output = rerun.run(start_date=later.index[0], end_date=later.index[-1])
+    if stream_chunk is None:
+        output.save(tmp_path)
+    (path,) = tmp_path.glob("*_DailyState.txt.units.json")
+    return json.loads(path.read_text(encoding="utf-8"))["daily_coverage_s"]
+
+
+def test_rerun_from_checkpoint_does_not_count_steps_of_another_day(rerun_coverage):
+    """Coverage of a deliberate later start is its own half-day only (gh#2814)."""
+    assert rerun_coverage == {"1|2012-01-04T00:00:00": 43200.0}

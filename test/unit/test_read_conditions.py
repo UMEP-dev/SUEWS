@@ -25,7 +25,10 @@ from supy._env import trv_supy_module
 from supy.data_model.core._yaml_io import safe_load_yaml
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.model import StorageHeatMethod
-from supy.data_model.core.physics_families import flatten_physics_in_config
+from supy.data_model.core.physics_families import (
+    canonical_physics_name,
+    flatten_physics_in_config,
+)
 from supy.data_model.core.read_when import (
     NON_WATER_SURFACES,
     always,
@@ -43,6 +46,7 @@ from supy.data_model.validation.read_conditions import (
     ReadConditionError,
     compile_activation_graph,
 )
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.unit,
@@ -413,7 +417,9 @@ def _admissible(edits: dict) -> SUEWSConfig:
     mapping = _baseline()
     for at, value in edits.items():
         _set(mapping, at, value)
-    report = validate_config(deepcopy(mapping), mode="dev", science_fixes="off")
+    written = deepcopy(mapping)
+    respell_options(written)  # the edits give codes; a file gives names (gh#2913)
+    report = validate_config(written, mode="dev", science_fixes="off")
     if not report.is_config_runnable:
         reasons = [getattr(e, "message", str(e)) for e in report.errors]
         pytest.fail(f"the model refuses this setting ({report.verdict}): {reasons}")
@@ -782,6 +788,25 @@ def test_documented_bounds_are_the_numbers_compared():
     assert describe_read_when(read_when(gt("a", f32(0.005)))) == (
         f"a > {float(f32(0.005))!r}"
     )
+
+
+def test_documented_options_have_the_names_a_file_gives():
+    """An option is named by its written form, a group by what they share."""
+    biogenic = is_in(
+        "model.physics.emissions",
+        *(canonical_physics_name("emissions", code) for code in range(11, 17)),
+    )
+    spartacus = is_in(
+        "model.physics.net_radiation",
+        *(canonical_physics_name("net_radiation", code) for code in (1001, 1002, 1003)),
+    )
+    ehc = not_in("model.physics.storage_heat", "ehc", "dyohm")
+    texts = [describe_read_when(read_when(atom)) for atom in (biogenic, spartacus, ehc)]
+    assert texts == [
+        "emissions.co2.biogenic is rectangular",
+        "net_radiation is spartacus",
+        "storage_heat is not ehc or dyohm",
+    ]
 
 
 def test_a_malformed_number_gives_no_answer():

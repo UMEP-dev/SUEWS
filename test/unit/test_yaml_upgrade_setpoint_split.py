@@ -95,7 +95,7 @@ def test_non_scheduled_setpoint_method_stops_conversion(method: int, tmp_path: P
 
 
 def test_existing_scheduled_method_is_kept_with_reference(tmp_path: Path):
-    """An explicit scheduled method keeps its value and reference."""
+    """An explicit scheduled method keeps its option and reference."""
     # ARRANGE
     cfg = _pre_split_config()
     reference = {"ID": "setpoint method reference", "DOI": "test doi"}
@@ -106,10 +106,10 @@ def test_existing_scheduled_method_is_kept_with_reference(tmp_path: Path):
     # ACT
     upgrade_yaml(input_path=source, output_path=upgraded, from_ver=PRE_SPLIT_RELEASE)
 
-    # ASSERT: the entry reaches its current home unchanged
+    # ASSERT: the entry reaches its current home, by name
     payload = yaml.safe_load(upgraded.read_text(encoding="utf-8"))
     setpoint = payload["model"]["physics"]["stebbs"]["setpoint"]
-    assert setpoint == {"value": 2, "ref": reference}
+    assert setpoint == {"value": "scheduled", "ref": reference}
     arch = _archetype(payload)
     assert "profile_setpoint_temperature_heating_air" in arch
     assert "profile_setpoint_temperature_cooling_air" in arch

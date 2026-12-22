@@ -434,8 +434,8 @@ def test_combine_vertical_checks_recomputes_blocks_and_verdict() -> None:
     assert merged["verdict"] == "needs_input"
 
 
-def test_invalid_start_time_and_staged_apply_suppression(tmp_path: Path) -> None:
-    """Invalid start_time blocks seasonal planners with invalid_input; staged apply suppression uses upstream_failed."""
+def test_invalid_start_time_and_blocked_fix_planners() -> None:
+    """Invalid start_time blocks seasonal planners with invalid_input; a structural error blocks fixes with upstream_failed."""
     bad_start = _sample_dict()
     bad_start["model"]["control"]["start_time"] = "not-a-date"
     rep = validate_config(bad_start, mode="public", forcing="off", science_fixes="suggest")
@@ -445,39 +445,18 @@ def test_invalid_start_time_and_staged_apply_suppression(tmp_path: Path) -> None
         assert recs[rid]["reason"] == "invalid_input", rid
         assert "model.control.start_time" in (recs[rid].get("blocked_by") or ()), rid
 
-    # Staged run_pipeline with a Phase A error (duplicate gridiv, no Phase B
-    # critical_errors) and science_fixes="apply" suppresses apply to "off" and
-    # must mark applicable planners blocked/upstream_failed, matching in-memory.
-    from supy.data_model.validation.pipeline.orchestrator import run_pipeline
-
+    # A structural error (duplicate gridiv, with no scientific error) suppresses
+    # science_fixes="apply", so an applicable planner is blocked, not completed.
     dup_gridiv = _sample_dict()
     second_site = copy.deepcopy(dup_gridiv["sites"][0])
     second_site["name"] = "Second"
     dup_gridiv["sites"].append(second_site)
-    cfg_path = tmp_path / "dup_gridiv.yml"
-    cfg_path.write_text(yaml.safe_dump(dup_gridiv, sort_keys=False), encoding="utf-8")
-    staged_res = run_pipeline(
-        str(cfg_path),
-        mode="public",
-        forcing="off",
-        science_fixes="apply",
-        continue_on_error=True,
-    )
-    phase_a = next(p for p in staged_res.phases if p.phase == "A")
-    phase_b = next(p for p in staged_res.phases if p.phase == "B")
-    assert phase_a.has_errors
-    assert not phase_b.has_errors
-    staged_rec = next(
-        r
-        for r in phase_b.rule_evaluations
-        if r.get("rule_id") == "land_cover_fraction_fix"
-    )
-    mem = validate_config(
-        dup_gridiv, mode="public", forcing="off", science_fixes="apply"
-    )
-    assert staged_rec["status"] == "blocked"
-    assert staged_rec["reason"] == "upstream_failed"
-    assert staged_rec == _records_by_id(mem)["land_cover_fraction_fix"]
+    rec = _records_by_id(
+        validate_config(
+            dup_gridiv, mode="public", forcing="off", science_fixes="apply"
+        )
+    )["land_cover_fraction_fix"]
+    assert (rec["status"], rec["reason"]) == ("blocked", "upstream_failed")
 
 
 def _unique_run_ready(report_or_phases: Any) -> dict[str, dict[str, Any]]:
@@ -502,20 +481,19 @@ def _unique_run_ready(report_or_phases: Any) -> dict[str, dict[str, Any]]:
     return by_id
 
 
-def test_run_ready_records_emitted_on_parse_and_load_failures(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_run_ready_records_emitted_on_parse_and_load_failures(tmp_path: Path) -> None:
     """Load, YAML-syntax, and non-mapping failures emit all four run_ready records as parse_failed."""
     from supy.data_model.validation.engine import PreparedEntry, ValidationEngine
-    from supy.data_model.validation.pipeline.orchestrator import run_pipeline
 
     missing = tmp_path / "does_not_exist.yml"
     bad_yaml = tmp_path / "bad.yml"
     bad_yaml.write_text("model: [unterminated\n", encoding="utf-8")
     not_mapping = tmp_path / "list.yml"
     not_mapping.write_text("- 1\n- 2\n", encoding="utf-8")
+    empty_yaml = tmp_path / "empty.yml"
+    empty_yaml.write_text("# comment only\n", encoding="utf-8")
 
-    for target in (missing, bad_yaml, not_mapping):
+    for target in (missing, bad_yaml, not_mapping, empty_yaml):
         for forcing in ("off", "on"):
             rep = validate_config(target, mode="public", forcing=forcing)
             assert rep.verdict == "cannot_run"
@@ -553,42 +531,6 @@ def test_run_ready_records_emitted_on_parse_and_load_failures(
     assert refusal.rule_evaluations == []
     assert len(_unique_run_ready(rep1)) == 4
 
-    # Staged ABC pipeline emits all four parse_failed records on conversion failure,
-    # non-mapping/empty YAML roots, and when Phase A returns _phase_a_failure_report.
-    empty_yaml = tmp_path / "empty.yml"
-    empty_yaml.write_text("# comment only\n", encoding="utf-8")
-    for target in (bad_yaml, empty_yaml, not_mapping):
-        for forcing in ("off", "on"):
-            staged = run_pipeline(str(target), mode="public", forcing=forcing)
-            for rid, rec in _unique_run_ready(staged.phases).items():
-                assert (rec["status"], rec["reason"]) == ("blocked", "parse_failed"), (
-                    target.name,
-                    forcing,
-                    rid,
-                    rec,
-                )
-
-    from supy.data_model.validation.pipeline.structure_checks import (
-        _phase_a_failure_report,
-    )
-
-    sample_path = tmp_path / "sample_for_phase_a_fail.yml"
-    sample_path.write_text(yaml.safe_dump(_sample_dict(), sort_keys=False), encoding="utf-8")
-    monkeypatch.setattr(
-        "supy.data_model.validation.pipeline.orchestrator._run_phase_a",
-        lambda user_file, _std, uptodate_file, report_file, **_kw: _phase_a_failure_report(
-            user_file=user_file,
-            uptodate_file=uptodate_file,
-            report_file=report_file,
-            code="document.yaml_syntax",
-            message="simulated parse failure",
-            rule_id="yaml_parse_error",
-        ),
-    )
-    staged_pa_fail = run_pipeline(str(sample_path), mode="public", forcing="off")
-    for rid, rec in _unique_run_ready(staged_pa_fail.phases).items():
-        assert (rec["status"], rec["reason"]) == ("blocked", "parse_failed"), (rid, rec)
-
     # Unsupported schema_version is a schema refusal, not a YAML parse failure.
     bad_schema = _sample_dict()
     bad_schema["schema_version"] = "9999.9"
@@ -600,20 +542,15 @@ def test_run_ready_records_emitted_on_parse_and_load_failures(
         ("off", ("not_applicable", "disabled")),
         ("on", ("blocked", "upstream_failed")),
     ):
-        for runner in (
-            lambda f: validate_config(bad_schema_path, mode="public", forcing=f),
-            lambda f: run_pipeline(str(bad_schema_path), mode="public", forcing=f).phases,
-        ):
-            for rid, rec in _unique_run_ready(runner(forcing)).items():
-                assert (rec["status"], rec["reason"]) == expected, (forcing, rid, rec)
+        rep = validate_config(bad_schema_path, mode="public", forcing=forcing)
+        for rid, rec in _unique_run_ready(rep).items():
+            assert (rec["status"], rec["reason"]) == expected, (forcing, rid, rec)
 
 
 def test_run_ready_records_emitted_on_early_policy_stop_and_error_gate(
     tmp_path: Path,
 ) -> None:
     """Early policy stop and checks_failed without checkpoint emit accurate run_ready states."""
-    from supy.data_model.validation.pipeline.orchestrator import run_pipeline
-
     # Early policy stop (experimental feature under mode="public", continue_on_error=False).
     exp = _sample_dict()
     exp["model"]["physics"]["stebbs"]["enabled"] = True
@@ -641,21 +578,17 @@ def test_run_ready_records_emitted_on_early_policy_stop_and_error_gate(
     bad_path = tmp_path / "bad_netrad.yml"
     bad_path.write_text(yaml.safe_dump(bad, sort_keys=False), encoding="utf-8")
 
-    for runner in (
-        lambda f: validate_config(bad_path, mode="public", forcing=f),
-        lambda f: run_pipeline(str(bad_path), mode="public", forcing=f).phases,
-    ):
-        rr_off = _unique_run_ready(runner("off"))
-        for rid, rec in rr_off.items():
-            assert (rec["status"], rec["reason"]) == ("not_applicable", "disabled"), rid
+    rr_off = _unique_run_ready(validate_config(bad_path, mode="public", forcing="off"))
+    for rid, rec in rr_off.items():
+        assert (rec["status"], rec["reason"]) == ("not_applicable", "disabled"), rid
 
-        rr_on = _unique_run_ready(runner("on"))
-        assert rr_on["forcing_data"]["status"] in {"completed", "blocked"}
-        for rid in ("run_period", "restart_readiness", "backend_readiness"):
-            assert (rr_on[rid]["status"], rr_on[rid]["reason"]) == (
-                "blocked",
-                "upstream_failed",
-            ), rid
+    rr_on = _unique_run_ready(validate_config(bad_path, mode="public", forcing="on"))
+    assert rr_on["forcing_data"]["status"] in {"completed", "blocked"}
+    for rid in ("run_period", "restart_readiness", "backend_readiness"):
+        assert (rr_on[rid]["status"], rr_on[rid]["reason"]) == (
+            "blocked",
+            "upstream_failed",
+        ), rid
 
     # Deferred forcing preserves deferred_input on error-gated paths (both
     # in-memory mapping and file-backed config with forcing.file: null).
@@ -683,7 +616,6 @@ def test_assess_simulation_readiness_deduplicates_inner_runtime_records(
 
     from supy import SUEWSSimulation
     from supy.data_model.core.config import SUEWSConfig
-    from supy.data_model.validation.pipeline.orchestrator import run_pipeline
     from supy.data_model.validation.readiness import (
         assess_simulation_readiness,
         evaluate_runtime_readiness_for_config,
@@ -756,57 +688,37 @@ def test_assess_simulation_readiness_deduplicates_inner_runtime_records(
         assert (rt_map[rid].status, rt_map[rid].reason) == ("blocked", "parse_failed")
 
     # Malformed model (model: null) with forcing="on" reports forcing_data as
-    # blocked/upstream_failed (not clean completed) on both in-memory and staged
-    # routes, with and without a real missing checkpoint.
+    # blocked/upstream_failed (not clean completed), with and without a real
+    # missing checkpoint.
     null_model = tmp_path / "null_model.yml"
     null_model.write_text("model: null\n", encoding="utf-8")
     missing_ckpt = tmp_path / "missing_ckpt.json"
     for ckpt in (None, missing_ckpt):
-        mem_rep = validate_config(
-            null_model, mode="public", forcing="on", checkpoint=ckpt
+        rep = validate_config(null_model, mode="public", forcing="on", checkpoint=ckpt)
+        rr = _unique_run_ready(rep)
+        assert (rr["forcing_data"]["status"], rr["forcing_data"]["reason"]) == (
+            "blocked",
+            "upstream_failed",
         )
-        staged_res = run_pipeline(
-            str(null_model), mode="public", forcing="on", checkpoint=ckpt
-        )
-        mem_rr = _unique_run_ready(mem_rep)
-        staged_rr = _unique_run_ready(staged_res.phases)
-        assert mem_rr["forcing_data"] == staged_rr["forcing_data"]
-        assert (
-            mem_rr["forcing_data"]["status"],
-            mem_rr["forcing_data"]["reason"],
-        ) == ("blocked", "upstream_failed")
         if ckpt is not None:
-            for issues, rr in (
-                (mem_rep.issues, mem_rr),
-                ([i for p in staged_res.phases for i in p.issues], staged_rr),
-            ):
-                assert any(i.code == "runtime.restart_invalid" for i in issues)
-                assert rr["restart_readiness"]["status"] == "completed"
-                assert rr["restart_readiness"]["blocks"] is True
+            assert any(i.code == "runtime.restart_invalid" for i in rep.issues)
+            assert rr["restart_readiness"]["status"] == "completed"
+            assert rr["restart_readiness"]["blocks"] is True
 
     # Non-mapping YAML roots ('null', '[]') with an explicit missing checkpoint
-    # validate the checkpoint on both in-memory and staged ABC routes.
+    # still validate the checkpoint.
     for name, content in (("empty_root.yml", "null\n"), ("list_root.yml", "[]\n")):
         bad_root = tmp_path / name
         bad_root.write_text(content, encoding="utf-8")
-        mem_rep = validate_config(
+        rep = validate_config(
             bad_root, mode="public", forcing="off", checkpoint=missing_ckpt
         )
-        staged_res = run_pipeline(
-            str(bad_root), mode="public", forcing="off", checkpoint=missing_ckpt
-        )
-        mem_rr = _unique_run_ready(mem_rep)
-        staged_rr = _unique_run_ready(staged_res.phases)
-        assert mem_rr == staged_rr
-        assert any(
-            i.code == "runtime.restart_invalid"
-            for p in staged_res.phases
-            for i in p.issues
-        )
-        assert staged_rr["restart_readiness"]["status"] == "completed"
-        assert staged_rr["restart_readiness"]["blocks"] is True
+        rr = _unique_run_ready(rep)
+        assert any(i.code == "runtime.restart_invalid" for i in rep.issues)
+        assert rr["restart_readiness"]["status"] == "completed"
+        assert rr["restart_readiness"]["blocks"] is True
         for rid in ("forcing_data", "run_period", "backend_readiness"):
-            assert (staged_rr[rid]["status"], staged_rr[rid]["reason"]) == (
+            assert (rr[rid]["status"], rr[rid]["reason"]) == (
                 "blocked",
                 "parse_failed",
             )
@@ -823,36 +735,28 @@ def test_assess_simulation_readiness_deduplicates_inner_runtime_records(
             ),
         )
         for name in ("empty_root.yml", "list_root.yml"):
-            bad_root = tmp_path / name
-            mem_rep = validate_config(
-                bad_root, mode="public", forcing="off", checkpoint=valid_ckpt
+            rr = _unique_run_ready(
+                validate_config(
+                    tmp_path / name, mode="public", forcing="off", checkpoint=valid_ckpt
+                )
             )
-            staged_res = run_pipeline(
-                str(bad_root), mode="public", forcing="off", checkpoint=valid_ckpt
-            )
-            for rr in (_unique_run_ready(mem_rep), _unique_run_ready(staged_res.phases)):
-                assert (
-                    rr["restart_readiness"]["status"],
-                    rr["restart_readiness"]["reason"],
-                ) == ("blocked", "parse_failed")
+            assert (
+                rr["restart_readiness"]["status"],
+                rr["restart_readiness"]["reason"],
+            ) == ("blocked", "parse_failed")
 
         # Valid checkpoint paired with model: null (config_obj is None, so config
-        # compatibility could not run) reports blocked/upstream_failed on both routes.
+        # compatibility could not run) reports blocked/upstream_failed.
         for forcing_opt in ("on", "off"):
-            mem_rep = validate_config(
-                null_model, mode="public", forcing=forcing_opt, checkpoint=valid_ckpt
+            rr = _unique_run_ready(
+                validate_config(
+                    null_model, mode="public", forcing=forcing_opt, checkpoint=valid_ckpt
+                )
             )
-            staged_res = run_pipeline(
-                str(null_model),
-                mode="public",
-                forcing=forcing_opt,
-                checkpoint=valid_ckpt,
-            )
-            for rr in (_unique_run_ready(mem_rep), _unique_run_ready(staged_res.phases)):
-                assert (
-                    rr["restart_readiness"]["status"],
-                    rr["restart_readiness"]["reason"],
-                ) == ("blocked", "upstream_failed")
+            assert (
+                rr["restart_readiness"]["status"],
+                rr["restart_readiness"]["reason"],
+            ) == ("blocked", "upstream_failed")
 
     # Live simulation with a valid checkpoint whose continuity check cannot run
     # because forcing is unloaded (deferred_input) or slicing failed on cadence
@@ -984,18 +888,6 @@ def test_assess_simulation_readiness_deduplicates_inner_runtime_records(
                 "not_applicable",
                 "disabled",
             )
-    rr_staged_schema = _unique_run_ready(
-        run_pipeline(
-            str(bad_schema_path),
-            mode="public",
-            forcing="off",
-            checkpoint=missing_ckpt,
-        ).phases
-    )
-    assert (
-        rr_staged_schema["restart_readiness"]["status"],
-        rr_staged_schema["restart_readiness"]["reason"],
-    ) == ("blocked", "upstream_failed")
     bad_syntax_path = tmp_path / "bad_syntax_ckpt.yml"
     bad_syntax_path.write_text("model: [unterminated\n", encoding="utf-8")
     rr_syntax = _unique_run_ready(
@@ -1025,57 +917,3 @@ def test_assess_simulation_readiness_deduplicates_inner_runtime_records(
 
     for rid, rec in _unique_run_ready(assess_simulation_readiness(_sample_dict())).items():
         assert (rec["status"], rec["reason"]) == ("not_applicable", "disabled"), (rid, rec)
-
-
-def test_staged_pipeline_preserves_input_on_in_place_rejection(tmp_path: Path) -> None:
-    """Rejected in-place staged ABC validation never unlinks the supplied input file."""
-    from supy.data_model.validation.pipeline.orchestrator import run_pipeline
-
-    for name, content in (
-        ("empty.yml", "# comment only\n"),
-        ("list.yml", "[]\n"),
-        ("broken.yml", "model: [unterminated\n"),
-    ):
-        src = tmp_path / name
-        src.write_text(content, encoding="utf-8")
-        run_pipeline(str(src), mode="public", forcing="off", final_yaml_name=src.name)
-        assert src.is_file(), name
-        assert src.read_text(encoding="utf-8") == content, name
-
-    # Symlink alias: neither the symlink nor its target is unlinked on in-place rejection.
-    target = tmp_path / "target.yml"
-    target.write_text("# empty\n", encoding="utf-8")
-    link = tmp_path / "link.yml"
-    link.symlink_to(target)
-    run_pipeline(str(link), mode="public", forcing="off", final_yaml_name=link.name)
-    assert link.is_symlink() and target.is_file()
-    run_pipeline(str(link), mode="public", forcing="off", final_yaml_name=target.name)
-    assert link.is_symlink() and target.is_file()
-
-    # Out-of-place stale output file is still removed on rejection.
-    stale_src = tmp_path / "stale_case.yml"
-    stale_src.write_text("# empty\n", encoding="utf-8")
-    stale_out = tmp_path / f"updated_{stale_src.name}"
-    stale_out.write_text("stale: true\n", encoding="utf-8")
-    run_pipeline(str(stale_src), mode="public", forcing="off")
-    assert stale_src.is_file()
-    assert not stale_out.exists()
-
-    # Dangling symlink, symlink loop, and same-inode alias (e.g. macOS case-insensitive).
-    from supy.data_model.validation.pipeline.orchestrator import _same_yaml_path
-
-    dangling = tmp_path / "dangling.yml"
-    dangling.symlink_to(tmp_path / "does_not_exist.yml")
-    assert _same_yaml_path(dangling, dangling)
-    assert not _same_yaml_path(dangling, stale_src)
-
-    loop_a = tmp_path / "loop_a.yml"
-    loop_b = tmp_path / "loop_b.yml"
-    loop_a.symlink_to(loop_b)
-    loop_b.symlink_to(loop_a)
-    assert _same_yaml_path(loop_a, loop_a)
-    assert not _same_yaml_path(loop_a, loop_b)
-
-    alias = tmp_path / "alias.yml"
-    alias.hardlink_to(stale_src)
-    assert _same_yaml_path(alias, stale_src)

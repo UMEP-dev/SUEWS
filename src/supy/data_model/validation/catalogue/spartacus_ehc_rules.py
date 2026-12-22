@@ -5,23 +5,25 @@ import re
 from ..problem_codes import LAYER_INPUT, LAYER_LENGTH
 from ..rules import spartacus_ehc_kernels as checks
 from ..rules.typed_view import TypedConfigView, model_bool
+from .field_paths import field_paths, property_paths
 from .rules_core import STATIC_RULE_CATALOGUE, RulesRegistry, ValidationResult
 
 _NET = "model.physics.net_radiation"
 _STORAGE = "model.physics.storage_heat"
-_SITE = ("sites.*.name", "sites.*.gridiv")
-_COVER = "sites.*.properties.land_cover"
-_VERTICAL = "sites.*.properties.vertical_layers"
-_SP = "sites.*.properties.spartacus"
 
 
-def _inputs(site):
+def _inputs(site, *, states=False, user_set_paths=None):
+    """Adapt one site; ``states`` adds its ``initial_states`` block."""
+    initial = None
+    if states and site.raw.get("initial_states", {}) is not None:
+        initial = site.initial_states
     return checks.LayerSite(
         site.index,
         site.model_name,
         site.properties,
-        None if site.raw.get("initial_states", {}) is None else site.initial_states,
+        initial,
         strict=False,
+        user_set_paths=user_set_paths,
     )
 
 
@@ -44,6 +46,12 @@ def _spartacus(view: TypedConfigView) -> bool:
     return view.physics.is_spartacus_enabled
 
 
+def _direct_albedo_on(view):
+    return _spartacus(view) and any(
+        checks.direct_albedo_on(_inputs(site)) for site in view.sites
+    )
+
+
 def _check_parameters(view):
     return _spartacus(view) or any(
         checks.spartacus_inputs(_inputs(site), active=False) for site in view.sites
@@ -61,7 +69,7 @@ def validate_dimensions(context):
     ehc = view.physics.code("storage_heat", 1) == 5
     results = []
     for site in view.sites:
-        inputs = _inputs(site)
+        inputs = _inputs(site, states=True)
         findings = checks.layer_inputs(inputs, active=sp or ehc, spartacus=sp)
         if (sp or ehc) and checks.valid_count(inputs.count):
             findings.extend(checks.dimensions(inputs, spartacus=sp))
@@ -81,7 +89,17 @@ def validate_dimensions(context):
     "spartacus_inputs_present",
     category="PHYSICS",
     blocking_class="invariant",
-    reads=(*_SITE, _NET, _SP, _COVER),
+    reads=(
+        *field_paths("sites.*.{name,gridiv}", "model.physics.net_radiation"),
+        *property_paths(
+            "land_cover.{evetr,dectr}.sfr",
+            "spartacus.{air_ext_lw,air_ext_sw,air_ssa_lw,air_ssa_sw,"
+            "ground_albedo_dir_mult_fact,n_stream_lw_forest,n_stream_lw_urban,"
+            "n_stream_sw_forest,n_stream_sw_urban,n_vegetation_region_forest,"
+            "n_vegetation_region_urban,use_sw_direct_albedo,"
+            "veg_contact_fraction_const,veg_fsd_const,veg_ssa_lw,veg_ssa_sw}",
+        ),
+    ),
     switch_paths=(_NET,),
     when=_check_parameters,
     when_description="SPARTACUS active or non-finite SPARTACUS input",
@@ -112,12 +130,18 @@ def validate_spartacus_inputs(context):
     category="PHYSICS",
     blocking_class="invariant",
     reads=(
-        *_SITE,
-        _NET,
-        _VERTICAL,
-        _COVER,
-        "model.physics.stebbs",
-        "sites.*.properties.building_archetype",
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.net_radiation",
+            "model.physics.stebbs.enabled",
+        ),
+        *property_paths(
+            "building_archetype.archetype_height",
+            "land_cover.bldgs.bldgh",
+            "land_cover.dectr.height_deciduous_tree",
+            "land_cover.evetr.height_evergreen_tree",
+            "vertical_layers.{building_frac,height,nlayer,veg_frac,veg_scale}",
+        ),
     ),
     switch_paths=(_NET,),
     when=_spartacus,
@@ -147,8 +171,160 @@ def validate_geometry(context):
     return results
 
 
+def _stebbs(view: TypedConfigView) -> bool:
+    return view.physics.stebbs_method in {1, 2}
+
+
+def _reads_layers(view: TypedConfigView) -> bool:
+    return _spartacus(view) or view.physics.code("storage_heat", 1) == 5
+
+
+def _warning(site, finding):
+    return ValidationResult(
+        status="WARNING",
+        category="PHYSICS",
+        parameter=finding.path,
+        path=f"sites[{site.index}].{finding.path}",
+        site_index=site.index,
+        site_gridid=site.model_gridiv,
+        message=finding.message,
+        code=finding.code,
+        verdict="notice",
+    )
+
+
+@RulesRegistry.add_rule(
+    "building_tree_heights_agree",
+    category="PHYSICS",
+    blocking_class="advisory",
+    reads=(
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.stebbs.enabled",
+            "model.physics.{net_radiation,storage_heat}",
+        ),
+        *property_paths(
+            "building_archetype.archetype_height",
+            "land_cover.bldgs.{bldgh,sfr}",
+            "land_cover.dectr.{height_deciduous_tree,sfr}",
+            "land_cover.evetr.{height_evergreen_tree,sfr}",
+            "vertical_layers.{building_frac,height,veg_frac}",
+        ),
+    ),
+    switch_paths=(_NET, _STORAGE, "model.physics.stebbs.enabled"),
+    when=lambda view: _reads_layers(view) or _stebbs(view),
+    when_description=(
+        "per site and per comparison: bldgh against vertical_layers where "
+        "bldgs.sfr > 0 under SPARTACUS radiation or EHC storage heat; bldgh "
+        "against archetype_height where bldgs.sfr > 0 with STEBBS on; each tree "
+        "height (dectr, evetr) with sfr > 0 against the vegetated layers under "
+        "SPARTACUS radiation"
+    ),
+    codes=(
+        "building.height_archetype_mismatch",
+        "building.height_profile_mismatch",
+        "spartacus.tree_above_vegetation",
+    ),
+)
+def validate_heights_agree(context):
+    """Warn when the heights given for the same buildings, or trees, do not match.
+
+    The heights a configuration gives for the same buildings, and for the
+    same trees, must match (#2931). The validator warns when the building
+    height ``land_cover.bldgs.bldgh`` differs from the mean building height
+    implied by ``vertical_layers``,
+    ``sum(building_frac[i] * (height[i+1] - height[i])) / building_frac[0]``,
+    or, with STEBBS on, from ``building_archetype.archetype_height``. It also
+    warns when a tree height is above the top of the highest vertical layer
+    that holds vegetation (``veg_frac`` > 0). Values within 1e-6 m count as
+    equal; there is no other tolerance. No value is changed, and the run is
+    not stopped.
+
+    Notes
+    -----
+    - A null or ``-999`` entry in ``vertical_layers.height`` or
+      ``building_frac``, arrays of mismatched length, or ``building_frac[0]``
+      not above 0 leave the building profile uncompared. A null, ``-999`` or
+      non-positive ``archetype_height``, ``bldgh`` or tree height leaves that
+      comparison out.
+    - The tree comparison is left out when no layer holds vegetation:
+      ``spartacus.lowest_layer_mismatch`` reports a ``veg_frac`` written as
+      zeros, but not one left to its schema default of zeros. It is also left
+      out when the tree is above the whole domain (``spartacus_geometry``
+      reports that). Trees below the vegetated layers are reported by
+      ``spartacus_geometry``.
+    - Where a field holds a value it never allows (a wrong type, a null or a
+      number, such as a null in ``building_frac`` or a ``bldgh`` of -999), the
+      whole rule waits for that site until the value is corrected. An error
+      that depends on other fields or on the scheme (such as arrays of
+      mismatched length) does not hold the rule back.
+    - An omitted ``vertical_layers`` array or ``archetype_height`` is compared
+      at its schema default, and the message says so.
+    """
+    view = context.view
+    layers, stebbs, sp = _reads_layers(view), _stebbs(view), _spartacus(view)
+    return [
+        _warning(site, finding)
+        for site in view.sites
+        for finding in checks.height_agreement(
+            _inputs(site, user_set_paths=context.user_set_paths),
+            layers=layers,
+            stebbs=stebbs,
+            spartacus=sp,
+        )
+    ]
+
+
+@RulesRegistry.add_rule(
+    "spartacus_direct_albedo",
+    category="PHYSICS",
+    blocking_class="invariant",
+    reads=(
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.net_radiation",
+            "sites.*.initial_states.grass.{alb_id,lai_id}",
+        ),
+        *property_paths(
+            "land_cover.grass.lai.{lai_max,lai_min}",
+            "land_cover.grass.{alb_max,alb_min}",
+            "land_cover.{paved,bsoil,water}.alb",
+            "land_cover.{paved,grass,bsoil,water}.sfr",
+            "spartacus.{ground_albedo_dir_mult_fact,use_sw_direct_albedo}",
+            "vertical_layers.building_frac",
+            "vertical_layers.roofs.*.{alb,roof_albedo_dir_mult_fact}",
+        ),
+    ),
+    switch_paths=(_NET,),
+    when=_direct_albedo_on,
+    when_description="SPARTACUS active with use_sw_direct_albedo on",
+    codes=("value.out_of_range",),
+)
+def validate_direct_albedo(context):
+    """Keep each albedo times its direct-albedo multiplier between 0 and 1.
+
+    With ``spartacus.use_sw_direct_albedo`` on, SPARTACUS multiplies the
+    albedo of every ground surface present (all but buildings and trees) by
+    ``ground_albedo_dir_mult_fact``, and the albedo of every layer with an
+    exposed roof by that roof's ``roof_albedo_dir_mult_fact``.
+
+    Notes
+    -----
+    The check uses the albedos a run starts with. For grass that is
+    ``initial_states.grass.alb_id``, or the value the model derives from the
+    initial LAI when it is omitted. Snow and seasonal changes can still raise a
+    product above 1 during a run.
+    """
+    view = context.view
+    return [
+        _result(site, finding, "PHYSICS")
+        for site in view.sites
+        for finding in checks.direct_albedo(_inputs(site, states=True))
+    ]
+
+
 def _thermal_findings(view, site):
-    inputs = _inputs(site)
+    inputs = _inputs(site, states=True)
     sh = view.physics.code("storage_heat", 1)
     sp = _spartacus(view)
     yield from checks.temperatures(inputs, ehc=sh == 5, spartacus=sp)
@@ -175,7 +351,23 @@ def _check_thermal(view):
     "ehc_facet_inputs_present",
     category="PHYSICS",
     blocking_class="invariant",
-    reads=(*_SITE, _STORAGE, _NET, _COVER, _VERTICAL, "sites.*.initial_states"),
+    reads=(
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.{net_radiation,storage_heat}",
+            "sites.*.initial_states.<surface>.{temperature,tin,tsfc}",
+            "sites.*.initial_states.roofs.*.{temperature,tin,tsfc}",
+            "sites.*.initial_states.walls.*.{temperature,tin,tsfc}",
+        ),
+        *property_paths(
+            "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
+            "vertical_layers.nlayer",
+            "vertical_layers.roofs.*.soil_store_capacity",
+            "vertical_layers.roofs.*.thermal_layers.{dz,k,rho_cp}",
+            "vertical_layers.walls.*.soil_store_capacity",
+            "vertical_layers.walls.*.thermal_layers.{dz,k,rho_cp}",
+        ),
+    ),
     switch_paths=(_STORAGE, _NET),
     when=_check_thermal,
     when_description="EHC active or invalid thermal inputs read by another scheme",
@@ -195,4 +387,64 @@ def validate_thermal_inputs(context):
         _result(site, f, "PHYSICS")
         for site in view.sites
         for f in _thermal_findings(view, site)
+    ]
+
+
+def _reads_thermal_layers(view):
+    return view.physics.code("storage_heat", 1) in {5, 6, 7, 8}
+
+
+@RulesRegistry.add_rule(
+    "thermal_layers_positive",
+    category="PHYSICS",
+    blocking_class="invariant",
+    reads=(
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.{ehc_surface_coupling,net_radiation,storage_heat}",
+        ),
+        *property_paths(
+            "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
+            "vertical_layers.roofs.*.thermal_layers.{dz,k,rho_cp}",
+            "vertical_layers.walls.*.thermal_layers.{dz,k,rho_cp}",
+        ),
+    ),
+    switch_paths=(_STORAGE, _NET),
+    when=_reads_thermal_layers,
+    when_description="storage_heat is EHC, DyOHM, DyOHM building or STEBBS",
+    codes=("value.out_of_range",),
+)
+def validate_thermal_layers_positive(context):
+    """Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
+
+    Notes
+    -----
+    - EHC reads all layers of every land-cover surface, whatever its fraction.
+      With SPARTACUS radiation it reads the roof and wall facets instead of
+      ``bldgs``.
+    - DyOHM reads the outermost layer of every surface, DyOHM building the
+      outermost layer of ``bldgs``, and STEBBS the outermost layer of every
+      surface except ``bldgs``.
+    - Under EHC, a column with ``dz`` of ``-999`` or ``rho_cp`` of 0 in every
+      layer counts as absent: that surface or facet stores no heat, and the
+      column is not judged. With explicit surface coupling, ``-999`` in the
+      first ``dz`` is enough. One exception: with explicit coupling and
+      SPARTACUS radiation, ``rho_cp`` of 0 in every layer of ``water`` is
+      refused, because the run would never end.
+    - Anywhere else, ``-999`` is refused like any other non-positive value.
+    - With explicit EHC surface coupling the model gives no error for such a
+      layer, but the layer is refused there too. With SPARTACUS radiation, a bad
+      layer in ``water`` can keep the run from ever ending.
+    """
+    view = context.view
+    code = view.physics.code("storage_heat", 1)
+    return [
+        _result(site, finding, "PHYSICS")
+        for site in view.sites
+        for finding in checks.layer_signs(
+            _inputs(site),
+            code,
+            spartacus_on=_spartacus(view),
+            explicit_coupling=view.physics.code("ehc_surface_coupling", 1) == 0,
+        )
     ]

@@ -30,6 +30,7 @@ import yaml
 
 from ...constants import C2K
 from ...data_model.configuration import CURRENT_SCHEMA_VERSION
+from ...data_model.configuration.departures import Departure, closest_departures
 from ...data_model.configuration.frozen_schema import (
     FrozenSchemaError,
     _is_unquoted_number,
@@ -64,6 +65,11 @@ from ...data_model.core.field_names import (
     SpellingClashError,
 )
 from ...data_model.core.physics_families import STEBBS_PUBLIC_KEY_ALIASES, coerce_nested_to_flat
+from ...data_model.core.physics_written import (
+    reserved_option_codes,
+    respell_options,
+    surplus_option_refs,
+)
 from ...data_model.core.surface import (
     collect_and_clear_vertical_layer_optical_nulls_in_raw_config,
     strip_vertical_layer_cross_facet_keys_in_raw_config,
@@ -1476,7 +1482,7 @@ def _warn_if_legacy_anohm_selected(cfg: dict) -> None:
             _advise(
                 "[yaml-upgrade] WARNING: model.physics selects storage heat method 3 "
                 "(AnOHM), which has been retired (gh#2907) and is refused at "
-                "validation; choose OHM (1), EHC (5) or DyOHM (6) instead."
+                "validation; choose `ohm`, `ehc` or `dyohm` instead."
             )
             return
 
@@ -1857,6 +1863,9 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         _clear_narp_trans_site_for_candidate(candidate)
         _clear_stebbs_parameters_for_candidate(candidate)
         _clear_anohm_parameters_for_candidate(candidate)
+        # Moved in dev32, after the dev30 drops.
+        with capture_upgrade_log():
+            _move_site_air_temperatures(candidate)
         candidate["schema_version"] = CURRENT_SCHEMA_VERSION
         from pydantic import ValidationError
 
@@ -3908,8 +3917,9 @@ _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
 
 # 2026.6.dev25 (#2690): the loader reads only the current schema. Up to
 # 2026.6.dev24 the loader itself repaired older spellings and shapes in any
-# document it read; this edge does exactly those repairs and nothing else, so
-# a document gets the meaning the 2026.6.dev24 loader gave it.
+# document it read; this step does exactly those repairs and nothing else, so
+# a document gets the meaning the 2026.6.dev24 loader gave it. The checks of
+# 2026.6.dev24 run before it (#3055).
 
 
 _LOADER_RENAME_CLASSES: tuple[str, ...] = (
@@ -3941,7 +3951,8 @@ def _loader_class_renames(cls_name: str) -> dict[str, str]:
             leaving.setdefault(event.old, event)
     return {
         old: new
-        for old, new in ledger.old_spellings(cls_name).items()
+        # At dev31: the air temperatures were still STEBBS fields (#2932).
+        for old, new in ledger.old_spellings(cls_name, "2026.6.dev31").items()
         if old in leaving
         and old != "outer_cap_fraction"
         and (
@@ -4419,10 +4430,11 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
     if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
         _HANDLERS[_source, "2026.6.dev24"] = _handler
         _HANDLERS[_source, _target] = _with_dev25_delta(_handler)
-_HANDLERS["2026.6.dev24", "2026.6.dev24"] = _HANDLERS[
-    CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
-]
-_HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _migrate_2026_6_dev24_to_2026_6_dev25
+_prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+_HANDLERS["2026.6.dev24", "2026.6.dev24"] = _prev_same_version
+_HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _with_dev25_delta(
+    _prev_same_version
+)
 
 _NARP_TRANS_SITE_DROP_REASON = (
     "never read by the model: the kernel only used it for NARP longwave "
@@ -4710,6 +4722,154 @@ _HANDLERS["2026.6.dev30", "2026.6.dev30"] = _prev_same_version
 _HANDLERS["2026.6.dev30", CURRENT_SCHEMA_VERSION] = _with_hf08_delta(_prev_same_version)
 
 
+# The two outdoor air temperatures that left ``properties.stebbs`` at dev32.
+_MOVED_SITE_AIR_TEMPERATURES = (
+    "temperature_air_annual_mean",
+    "temperature_air_month_mean_diffmax",
+)
+
+
+# What dev31 used for ``stebbs.temperature_air_annual_mean`` when omitted.
+_DEV31_ANNUAL_MEAN_DEFAULT = 10.0
+
+
+def _same_number(first, second) -> bool:
+    """Compare two raw scalars as the loader reads them (``"10"`` is ``10.0``)."""
+    try:
+        return float(first) == float(second)
+    except (TypeError, ValueError):
+        return first == second
+
+
+def _move_site_air_temperatures(cfg: dict) -> None:
+    """Move the site air temperatures out of ``stebbs`` on a detached document.
+
+    Each value moves as written, with any ``ref`` it carries. A file that also
+    gives a different value at the new place is refused, because only its author
+    knows which one is meant. Of two equal values, the one with a ``ref`` stays.
+
+    ``stebbs.deep_soil_temperature`` was a read-only copy of the annual mean
+    that saved files could carry. An equal copy is dropped and a different value
+    is refused, as the loader refused it.
+    """
+    sites = cfg.get("sites")
+    for idx, site in enumerate(sites if isinstance(sites, list) else ()):
+        props = site.get("properties") if isinstance(site, dict) else None
+        stebbs = props.get("stebbs") if isinstance(props, dict) else None
+        if not isinstance(stebbs, dict):
+            continue
+        where = f"sites[{idx}].properties"
+        for name in _MOVED_SITE_AIR_TEMPERATURES:
+            if name not in stebbs:
+                continue
+            old, new = f"{where}.stebbs.{name}", f"{where}.{name}"
+            if name in props and not _same_number(
+                _unwrap_scalar(props[name]), _unwrap_scalar(stebbs[name])
+            ):
+                raise YamlUpgradeError(
+                    f"{old} and {new} give different values. The field moved to "
+                    f"{new}: keep the value you mean there and delete {old}."
+                )
+            value = stebbs.pop(name)
+            kept = props.get(name)
+            if name not in props or (
+                isinstance(value, dict)
+                and value.get("ref")
+                and not (isinstance(kept, dict) and kept.get("ref"))
+            ):
+                props[name] = value
+            _log(f"[yaml-upgrade]   renamed {old!r} -> {new!r}")
+        if "deep_soil_temperature" not in stebbs:
+            continue
+        copy = _unwrap_scalar(stebbs["deep_soil_temperature"])
+        annual_mean = _unwrap_scalar(
+            props.get("temperature_air_annual_mean", _DEV31_ANNUAL_MEAN_DEFAULT)
+        )
+        if copy is not None and not _same_number(copy, annual_mean):
+            raise YamlUpgradeError(
+                f"{where}.stebbs.deep_soil_temperature is not an input: the model "
+                f"uses {where}.temperature_air_annual_mean, which gives "
+                f"{annual_mean!r}, not {copy!r}. Set the annual mean and delete "
+                "deep_soil_temperature."
+            )
+        del stebbs["deep_soil_temperature"]
+        _log(
+            f"[yaml-upgrade]   dropped '{where}.stebbs.deep_soil_temperature' "
+            "(a copy of temperature_air_annual_mean)"
+        )
+
+
+def _with_site_air_temperature_move_delta(handler):
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, _detached(cfg), migration_context=migration_context
+        )
+        _move_site_air_temperatures(cfg)
+        return cfg
+
+    return migrate
+
+
+# As for dev31: historical targets keep their shape, and a current-labelled file
+# with a field at the old place is refused, not rewritten.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev31"] = _handler
+        _HANDLERS[_source, _target] = _with_site_air_temperature_move_delta(_handler)
+_prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+_HANDLERS["2026.6.dev31", "2026.6.dev31"] = _prev_same_version
+_HANDLERS["2026.6.dev31", CURRENT_SCHEMA_VERSION] = (
+    _with_site_air_temperature_move_delta(_prev_same_version)
+)
+
+
+def _name_option_codes(cfg: dict) -> None:
+    """Write every physics option of a detached document by name (gh#2913).
+
+    Numeric codes, and registered names other than the written form, become
+    the written form of the option; a ``ref`` stays with it. A reserved code
+    has no method behind it and so no name, and only the author can choose
+    the option that was meant. It is reported here and stays, so the check of
+    the converted document refuses it and no file is written. A number that
+    was never a code goes the same way.
+    """
+    for surplus in surplus_option_refs(cfg):
+        _log(f"[yaml-upgrade]   WARNING: {surplus}")
+    for path in respell_options(cfg):
+        _log(f"[yaml-upgrade]   wrote the option {path!r} by name")
+    for reserved in reserved_option_codes(cfg):
+        _log(f"[yaml-upgrade]   WARNING: {reserved}")
+
+
+def _with_named_options_delta(handler):
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, _detached(cfg), migration_context=migration_context
+        )
+        _name_option_codes(cfg)
+        return cfg
+
+    return migrate
+
+
+# Unlike dev31 and dev32, converting a current-labelled file rewrites it too:
+# the loader refuses its numeric codes and sends the user to the converter.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev32"] = _handler
+        _HANDLERS[_source, _target] = _with_named_options_delta(_handler)
+_prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+_HANDLERS["2026.6.dev32", "2026.6.dev32"] = _prev_same_version
+_HANDLERS["2026.6.dev32", CURRENT_SCHEMA_VERSION] = _with_named_options_delta(
+    _prev_same_version
+)
+_HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = _with_named_options_delta(
+    _prev_same_version
+)
+
+
 def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:
     """Copy 2025.10 ``building_archetype.Wallx1`` to ``Roofx1`` when absent (gh#2742).
 
@@ -4761,6 +4921,27 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
 
 class YamlUpgradeError(RuntimeError):
     """Raised when a YAML cannot be upgraded (no handler, missing signature, ...)."""
+
+
+class NoReleaseFitsError(YamlUpgradeError):
+    """No candidate release fits a document; says where it departs from the closest."""
+
+    # A file this far from every candidate was written by another release.
+    LISTED = 50
+
+    def __init__(self, reason: str, release: str, departures: list[Departure]):
+        self.departures = departures[: self.LISTED]
+        count = len(departures)
+        places = "1 place" if count == 1 else f"{count} places"
+        if count > self.LISTED:
+            places += f" (the first {self.LISTED} are listed)"
+        advice = (
+            f"The file differs from the closest release, {release}, in {places}. "
+            "If that release wrote the file, correct what is named"
+        )
+        self.summary = f"{reason} {advice}."
+        listed = "".join(f"\n- {departure}" for departure in self.departures)
+        super().__init__(f"{reason}\n{advice}:{listed}")
 
 
 class YamlGraphError(GraphError, YamlUpgradeError):
@@ -5091,17 +5272,23 @@ def _valid_hdd_wrapper(raw: object) -> bool:
     return True
 
 
-def _source_matches(document: dict, label: str | None) -> list[str]:
-    """Retry a failed match with bare HDD lists, leaving frozen forms intact."""
-    matches = matching_releases(document, label)
-    if matches:
-        return matches
+def _with_bare_hdd_lists(document: dict) -> dict | None:
+    """Copy a document with its wrapped HDD lists unwrapped; None without any."""
     probe = None
     for index, _, raw, items in _hdd_lists(document):
         if _valid_hdd_wrapper(raw):
             if probe is None:
                 probe = _detached(document)
             probe["sites"][index]["initial_states"]["hdd_id"] = items
+    return probe
+
+
+def _source_matches(document: dict, label: str | None) -> list[str]:
+    """Retry a failed match with bare HDD lists, leaving frozen forms intact."""
+    matches = matching_releases(document, label)
+    if matches:
+        return matches
+    probe = _with_bare_hdd_lists(document)
     return matching_releases(probe, label) if probe is not None else matches
 
 
@@ -5176,7 +5363,7 @@ def resolve_document_schema(
         description = "no label" if label is None else f"label {label!r}"
         outcome = "no release fits" if not matches else f"several releases fit: {', '.join(matches)}"
         reason = f"Cannot resolve configuration with {description}: {outcome}."
-    raise YamlUpgradeError(
+    reason = (
         f"{reason} Candidates: {', '.join(candidates)}. "
         "Select the source with 'suews convert -f <release tag>' or "
         "'suews schema migrate --from <release tag>'. In the "
@@ -5185,6 +5372,13 @@ def resolve_document_schema(
         "convert_soil_observation_files(), or as from_version= to "
         "SchemaMigrator.migrate()."
     )
+    if matches:
+        raise YamlUpgradeError(reason)
+    try:
+        closest = closest_departures(_with_bare_hdd_lists(cfg) or cfg, candidates)
+    except FrozenSchemaError as exc:
+        raise YamlUpgradeError(f"Cannot resolve configuration shape: {exc}") from exc
+    raise NoReleaseFitsError(reason, *closest)
 
 
 @dataclass
@@ -5204,9 +5398,11 @@ class CurrentSchemaDocument:
 
 def _is_routine_message(message: str) -> bool:
     text = message.strip()
-    return text.startswith("[yaml-upgrade]   renamed ") or text.startswith(
-        "[yaml-upgrade] Applying handler"
-    )
+    return text.startswith((
+        "[yaml-upgrade]   renamed ",
+        "[yaml-upgrade]   wrote the option ",
+        "[yaml-upgrade] Applying handler",
+    ))
 
 
 def to_current_schema(document, *, from_ver: str | None = None) -> CurrentSchemaDocument:
@@ -5306,7 +5502,11 @@ def _resolve_handler_chain(
     land alongside structural schema changes. For now this raises when a
     non-trivial upgrade is asked for.
     """
-    if from_schema == to_schema and to_schema in _PACKAGE_TO_SCHEMA.values():
+    if (
+        from_schema == to_schema
+        and to_schema in _PACKAGE_TO_SCHEMA.values()
+        and to_schema != CURRENT_SCHEMA_VERSION
+    ):
         return
     if from_schema == "0.0" and to_schema == CURRENT_SCHEMA_VERSION:
         # Legacy version/config_version files used the same raw checks as
@@ -5445,7 +5645,9 @@ def _migrate_resolved_document(
         _stamp_migration_target(document, from_schema, to_schema, signature)
         if to_schema == CURRENT_SCHEMA_VERSION:
             _validate_current_target(
-                document, strict=complete or from_schema == "0.0" or consumed_legacy_metadata
+                document,
+                strict=complete or from_schema == "0.0" or consumed_legacy_metadata,
+                written_label=_written_label(from_schema, signature),
             )
     return document
 
@@ -5553,8 +5755,27 @@ def _normalise_hdd_lists(document: dict) -> None:
             site["initial_states"]["hdd_id"] = items
 
 
-def _validate_current_target(document: dict, *, strict: bool) -> None:
-    """Check supplied HDD lists even in fragments, then load complete outputs."""
+def _written_label(source: str, signature: str | None) -> str | None:
+    """Return the label a refusal names; None when the file has the current one.
+
+    *signature* comes from the file, not from ``--from``; ``"0.0"`` stands for
+    the version keys used before ``schema_version``.
+    """
+    if signature == CURRENT_SCHEMA_VERSION:
+        return None
+    if signature == "0.0":
+        return "(none)"
+    return signature or f"(none; read as {source})"
+
+
+def _validate_current_target(
+    document: dict, *, strict: bool, written_label: str | None = None
+) -> None:
+    """Check supplied HDD lists even in fragments, then load complete outputs.
+
+    *document* already carries the current label. ``written_label`` is the one
+    the file has on disk, for a refusal to name (gh#3057).
+    """
     _normalise_hdd_lists(document)
 
     if strict:
@@ -5578,7 +5799,14 @@ def _validate_current_target(document: dict, *, strict: bool) -> None:
                     del block[old]
                     _log(f"[yaml-upgrade] dropped duplicate model.{section}.{old}")
         # The caller scanned the source at entry; validate without a second scan.
-        SUEWSConfig._from_dict_impl(_detached(document), _entry_prepared=True)
+        checked = _detached(document)
+        if written_label is not None:
+            # For an older label these two refusals add "convert the file",
+            # so they run before the label is known: this is the conversion.
+            SUEWSConfig._prepare_radiation_memory_input(checked)
+            SUEWSConfig._prepare_continuation_state_input(checked)
+            checked["_source_schema_version"] = written_label
+        SUEWSConfig._from_dict_impl(checked, _entry_prepared=True)
 
 
 def _dir_is_case_insensitive(directory: Path) -> bool:
@@ -5699,9 +5927,8 @@ def upgrade_yaml(
 
     if source_schema == target_schema:
         _log(
-            f"[yaml-upgrade] No upgrade needed: YAML already at schema "
-            f"{target_schema}. Writing defensively cleaned copy to "
-            f"{output_path}."
+            f"[yaml-upgrade] YAML already at schema {target_schema}. Writing a "
+            f"cleaned copy, with every physics option by name, to {output_path}."
         )
 
     # The entry scan above already checked this document's spellings.

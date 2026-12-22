@@ -23,6 +23,7 @@ from supy import SUEWSSimulation
 from supy._run_rust import run_suews_rust  # ruff: ignore[import-private-name]
 from supy.cmd.validate_config import cli as validate_cli
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.physics,
@@ -38,8 +39,10 @@ DAYS = ("working_day", "holiday")
 @pytest.fixture(scope="module")
 def sample():
     sim = SUEWSSimulation.from_sample_data()
+    data = sim.config.model_dump(mode="json")
+    respell_options(data)
     return (
-        sim.config.model_dump(mode="json"),
+        data,
         sim.forcing.df.iloc[:SHORT_STEPS].copy(),
     )
 
@@ -81,6 +84,7 @@ def test_repaired_traffic_profile_passes_bridge_handoff(sample, tmp_path, emissi
     # ARRANGE: the science fixes null every traffic slot under units digit 1-3
     data, forcing = copy.deepcopy(sample[0]), sample[1]
     data["model"]["physics"]["emissions"] = {"value": emissions}
+    respell_options(data)
     original_profile = copy.deepcopy(_traffic_profile(data))
     repaired_path = _repair(tmp_path, data)
     repaired_raw = yaml.safe_load(repaired_path.read_text(encoding="utf-8"))
@@ -107,7 +111,7 @@ def test_null_traffic_slot_runs_through_public_simulation(sample):
     """``SUEWSSimulation.run`` accepts a null traffic slot under emissions 2 unchanged."""
     # ARRANGE
     data, forcing = copy.deepcopy(sample[0]), sample[1]
-    data["model"]["physics"]["emissions"] = {"value": 2}
+    data["model"]["physics"]["emissions"] = {"heat": "J11"}
     perturbed = copy.deepcopy(data)
     _traffic_profile(perturbed)["working_day"]["7"] = None
 
@@ -137,6 +141,7 @@ def _repaired_and_restored(
     """Repair the sample under *emissions*; also write it with the profile restored."""
     data = copy.deepcopy(sample[0])
     data["model"]["physics"]["emissions"] = {"value": emissions}
+    respell_options(data)
     original_profile = copy.deepcopy(_traffic_profile(data))
     repaired_path = _repair(tmp_path, data)
     restored_raw = yaml.safe_load(repaired_path.read_text(encoding="utf-8"))
@@ -201,7 +206,7 @@ def test_null_traffic_days_run_with_co2_calculation_on(sample, tmp_path):
     """
     # ARRANGE
     data, forcing = copy.deepcopy(sample[0]), sample[1]
-    data["model"]["physics"]["emissions"] = {"value": 12}
+    data["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
     nulled = copy.deepcopy(data)
     for day in DAYS:
         _traffic_profile(nulled)[day] = {str(h): None for h in range(1, 25)}

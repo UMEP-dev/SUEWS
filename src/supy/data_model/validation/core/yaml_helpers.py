@@ -272,10 +272,8 @@ def _is_stebbs_nested_block(entry):
 
 
 def _unwrap_enum_scalar(raw):
-    """Unwrap an ``Enum`` or ``ReadOnlyEnumProxy`` to its underlying scalar value."""
-    if isinstance(raw, Enum) or (
-        type(raw).__name__ == "ReadOnlyEnumProxy" and hasattr(raw, "value")
-    ):
+    """Unwrap an ``Enum`` to its underlying scalar value."""
+    if isinstance(raw, Enum):
         return raw.value
     return raw
 
@@ -434,11 +432,11 @@ def get_stebbs_block(physics):
     Returns
     -------
     Mapping
-        A copy of the nested ``stebbs`` sub-dict, or ``{}`` when it is absent
-        or not a nested block.
+        The nested ``stebbs`` sub-dict itself, for reading only, or ``{}``
+        when it is absent or not a nested block.
     """
     block = read_stebbs_master(physics).block
-    return dict(block) if block is not None else {}
+    return block if block is not None else {}
 
 
 def get_stebbsmethod_value(physics):

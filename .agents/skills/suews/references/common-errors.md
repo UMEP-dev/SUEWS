@@ -19,7 +19,7 @@ the fix.
   file) and look up the canonical name. Do not rename fields silently.
 - **Type error** -- value is not the expected type (e.g. a string where a
   number is expected). Fix: read the validator message; the standard
-  envelope's `errors[].field` shows the YAML path.
+  envelope's `errors[].yaml_path` shows the YAML path.
 
 ## Input data errors
 

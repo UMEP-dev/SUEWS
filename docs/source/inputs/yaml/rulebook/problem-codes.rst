@@ -6,7 +6,7 @@
 Problem codes
 =============
 
-Every finding in a validation report carries one of the 89
+Every finding in a validation report carries one of the 92
 lowercase ``domain.problem`` codes below (for example ``field.missing``).
 Prefixes are grouped by topic below for easier browsing. The shared code
 :term:`validator.rule_failed` can be emitted if any rule fails to run,
@@ -134,7 +134,7 @@ File and configuration codes
 
       *Reported by:* :ref:`Configuration completeness <validation-rule-schema-completeness>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Restart and streaming output settings <validation-rule-restart-readiness>`
 
-      *Related settings:* :input:option:`model.control.output <modelcontrol.output>`
+      *Related settings:* :input:option:`model.control.forcing.timestamp_reference <forcingcontrol.timestamp_reference>`, :input:option:`model.control.output <modelcontrol.output>`, :input:option:`model.control.tstep <modelcontrol.tstep>`
 
 Field and value codes
 ---------------------
@@ -154,11 +154,11 @@ Field and value codes
    field.missing
       Required configuration field read in every run is absent or null.
 
-      *Reported by:* 48 rules. Use ``yaml_path`` and ``rule_id`` in your report to jump directly to the field and rule.
+      *Reported by:* 49 rules. Use ``yaml_path`` and ``rule_id`` in your report to jump directly to the field and rule.
 
-      .. dropdown:: Show all 48 reporting rules
+      .. dropdown:: Show all 49 reporting rules
 
-         :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Building frontal area for RSL <validation-rule-rsl-building-frontal-area>`, :ref:`Building radiation properties <validation-rule-archetype-properties>`, :ref:`CO2 fuel factors <validation-rule-co2-parameters-present>`, :ref:`Compatible physics options <validation-rule-option-dependencies>`, :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Configuration completeness <validation-rule-schema-completeness>`, :ref:`Daylight control settings <validation-rule-daylight-control>`, :ref:`Daylight saving dates <validation-rule-dls-schedule-mismatch>`, :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`, :ref:`Drainage settings present <validation-rule-drainage-blocks-present>`, :ref:`DyOHM building inputs <validation-rule-dyohm-storage-inputs>`, :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Heating and cooling setpoints <validation-rule-setpoint>`, :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`, :ref:`Internal window shading <validation-rule-internal-shading>`, :ref:`Invalid field value <validation-rule-invalid-field-value>`, :ref:`Invalid profile time keys <validation-rule-profile-key-error>`, :ref:`Irrigation season window <validation-rule-irrigation>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Malformed sites section <validation-rule-site-structure>`, :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`, :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`, :ref:`Required physics options <validation-rule-physics-params>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`, :ref:`Required value left empty <validation-rule-non-null-value-error>`, :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`Site location <validation-rule-geographic>`, :ref:`Snow model inputs <validation-rule-snow-engine-inputs-present>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`, :ref:`Snow settings present <validation-rule-snow-block-present>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`, :ref:`Usable scheme site values <validation-rule-site-scheme-scalars-present>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+         :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Building frontal area for RSL <validation-rule-rsl-building-frontal-area>`, :ref:`Building radiation properties <validation-rule-archetype-properties>`, :ref:`CO2 fuel factors <validation-rule-co2-parameters-present>`, :ref:`Compatible physics options <validation-rule-option-dependencies>`, :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Configuration completeness <validation-rule-schema-completeness>`, :ref:`Daylight control settings <validation-rule-daylight-control>`, :ref:`Daylight saving dates <validation-rule-dls-schedule-mismatch>`, :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`, :ref:`Drainage settings present <validation-rule-drainage-blocks-present>`, :ref:`DyOHM building inputs <validation-rule-dyohm-storage-inputs>`, :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Heating and cooling setpoints <validation-rule-setpoint>`, :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`, :ref:`Internal window shading <validation-rule-internal-shading>`, :ref:`Invalid field value <validation-rule-invalid-field-value>`, :ref:`Invalid profile time keys <validation-rule-profile-key-error>`, :ref:`Irrigation season window <validation-rule-irrigation>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Malformed sites section <validation-rule-site-structure>`, :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`, :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`, :ref:`Required physics options <validation-rule-physics-params>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`, :ref:`Required value left empty <validation-rule-non-null-value-error>`, :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`Site location <validation-rule-geographic>`, :ref:`Snow model inputs <validation-rule-snow-engine-inputs-present>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`, :ref:`Snow settings present <validation-rule-snow-block-present>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Unsupported schema version <validation-rule-schema-version>`, :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`, :ref:`Usable scheme site values <validation-rule-site-scheme-scalars-present>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
 
    field.needed_by_scheme
       Configuration field required by an active physics or model option is absent or null.
@@ -177,16 +177,16 @@ Field and value codes
    field.spelling_clash
       Configuration specifies two conflicting spellings or aliases for the same parameter.
 
-      *Reported by:* :ref:`Conflicting field spellings <validation-rule-spelling-clash>`
+      *Reported by:* :ref:`Conflicting field spellings <validation-rule-spelling-clash>`, :ref:`Unsupported schema version <validation-rule-schema-version>`
 
    field.unknown
       Configuration contains an unrecognised field not permitted by the schema.
 
-      *Reported by:* 7 rules. Use ``yaml_path`` and ``rule_id`` in your report to jump directly to the field and rule.
+      *Reported by:* 8 rules. Use ``yaml_path`` and ``rule_id`` in your report to jump directly to the field and rule.
 
-      .. dropdown:: Show all 7 reporting rules
+      .. dropdown:: Show all 8 reporting rules
 
-         :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Configuration completeness <validation-rule-schema-completeness>`, :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Invalid field value <validation-rule-invalid-field-value>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
+         :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Configuration completeness <validation-rule-schema-completeness>`, :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Invalid field value <validation-rule-invalid-field-value>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`, :ref:`Unsupported schema version <validation-rule-schema-version>`
 
    field.unused_value
       Field carries a value that is unused under the selected model options and can be cleared.
@@ -205,20 +205,20 @@ Field and value codes
    value.invalid
       Parameter value fails a domain validation constraint.
 
-      *Reported by:* 7 rules. Use ``yaml_path`` and ``rule_id`` in your report to jump directly to the field and rule.
+      *Reported by:* 8 rules. Use ``yaml_path`` and ``rule_id`` in your report to jump directly to the field and rule.
 
-      .. dropdown:: Show all 7 reporting rules
+      .. dropdown:: Show all 8 reporting rules
 
-         :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Invalid field value <validation-rule-invalid-field-value>`, :ref:`Invalid leaf senescence state <validation-rule-senescence-state-error>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
+         :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Invalid field value <validation-rule-invalid-field-value>`, :ref:`Invalid leaf senescence state <validation-rule-senescence-state-error>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`, :ref:`Unsupported schema version <validation-rule-schema-version>`
 
    value.not_allowed
       Parameter value is not among the allowed discrete values.
 
-      *Reported by:* 11 rules. Use ``yaml_path`` and ``rule_id`` in your report to jump directly to the field and rule.
+      *Reported by:* 13 rules. Use ``yaml_path`` and ``rule_id`` in your report to jump directly to the field and rule.
 
-      .. dropdown:: Show all 11 reporting rules
+      .. dropdown:: Show all 13 reporting rules
 
-         :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Daylight control settings <validation-rule-daylight-control>`, :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Hot water flow profile <validation-rule-stebbs-props>`, :ref:`Internal window shading <validation-rule-internal-shading>`, :ref:`Invalid field value <validation-rule-invalid-field-value>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`, :ref:`Water use weekdays <validation-rule-irrigation-weekday-flags>`
+         :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Daylight control settings <validation-rule-daylight-control>`, :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Hot water flow profile <validation-rule-stebbs-props>`, :ref:`Internal window shading <validation-rule-internal-shading>`, :ref:`Invalid field value <validation-rule-invalid-field-value>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`, :ref:`Traffic rate basis <validation-rule-traffic-rate-basis>`, :ref:`Unsupported schema version <validation-rule-schema-version>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`, :ref:`Water use weekdays <validation-rule-irrigation-weekday-flags>`
 
    value.not_finite
       Numeric parameter value is NaN, infinite, or overflows float range.
@@ -232,25 +232,29 @@ Field and value codes
    value.out_of_range
       Numeric or sequence parameter value lies outside its permitted bounds.
 
-      *Reported by:* 31 rules. Use ``yaml_path`` and ``rule_id`` in your report to jump directly to the field and rule.
-
-      .. dropdown:: Show all 31 reporting rules
-
-         :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Building radiation properties <validation-rule-archetype-properties>`, :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Daylight saving dates <validation-rule-dls-schedule-mismatch>`, :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`, :ref:`DyOHM building inputs <validation-rule-dyohm-storage-inputs>`, :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`, :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`, :ref:`Internal window shading <validation-rule-internal-shading>`, :ref:`Invalid field value <validation-rule-invalid-field-value>`, :ref:`Irrigation season window <validation-rule-irrigation>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`, :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`, :ref:`Site location <validation-rule-geographic>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`, :ref:`Usable scheme site values <validation-rule-site-scheme-scalars-present>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
-
-   value.wrong_order
-      Paired parameter values violate a required ordering constraint.
-
-      *Reported by:* :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Roughness length below displacement height <validation-rule-roughness-length-order>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
-
-   value.wrong_type
-      Parameter value has the wrong data type for its schema field.
-
       *Reported by:* 34 rules. Use ``yaml_path`` and ``rule_id`` in your report to jump directly to the field and rule.
 
       .. dropdown:: Show all 34 reporting rules
 
-         :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Building radiation properties <validation-rule-archetype-properties>`, :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Daylight saving dates <validation-rule-dls-schedule-mismatch>`, :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`, :ref:`DyOHM building inputs <validation-rule-dyohm-storage-inputs>`, :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`, :ref:`Internal window shading <validation-rule-internal-shading>`, :ref:`Invalid field value <validation-rule-invalid-field-value>`, :ref:`Invalid profile time keys <validation-rule-profile-key-error>`, :ref:`Irrigation season window <validation-rule-irrigation>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Malformed sites section <validation-rule-site-structure>`, :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`, :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`, :ref:`Required physics options <validation-rule-physics-params>`, :ref:`Required value left empty <validation-rule-non-null-value-error>`, :ref:`Site location <validation-rule-geographic>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`, :ref:`Usable scheme site values <validation-rule-site-scheme-scalars-present>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+         :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Building radiation properties <validation-rule-archetype-properties>`, :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Daylight saving dates <validation-rule-dls-schedule-mismatch>`, :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`, :ref:`DyOHM building inputs <validation-rule-dyohm-storage-inputs>`, :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`, :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`, :ref:`Internal window shading <validation-rule-internal-shading>`, :ref:`Invalid field value <validation-rule-invalid-field-value>`, :ref:`Irrigation season window <validation-rule-irrigation>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`, :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`, :ref:`Positive minimum LAI <validation-rule-vegetation-lai-min-positive>`, :ref:`Positive thermal layer values <validation-rule-thermal-layers-positive>`, :ref:`Site location <validation-rule-geographic>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`, :ref:`Usable scheme site values <validation-rule-site-scheme-scalars-present>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+
+   value.wrong_order
+      Paired parameter values violate a required ordering constraint.
+
+      *Reported by:* 7 rules. Use ``yaml_path`` and ``rule_id`` in your report to jump directly to the field and rule.
+
+      .. dropdown:: Show all 7 reporting rules
+
+         :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Forcing height above roughness <validation-rule-forcing-height-above-roughness>`, :ref:`Roughness length below displacement height <validation-rule-roughness-length-order>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+
+   value.wrong_type
+      Parameter value has the wrong data type for its schema field.
+
+      *Reported by:* 35 rules. Use ``yaml_path`` and ``rule_id`` in your report to jump directly to the field and rule.
+
+      .. dropdown:: Show all 35 reporting rules
+
+         :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Building radiation properties <validation-rule-archetype-properties>`, :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Daylight saving dates <validation-rule-dls-schedule-mismatch>`, :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`, :ref:`DyOHM building inputs <validation-rule-dyohm-storage-inputs>`, :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`, :ref:`Internal window shading <validation-rule-internal-shading>`, :ref:`Invalid field value <validation-rule-invalid-field-value>`, :ref:`Invalid profile time keys <validation-rule-profile-key-error>`, :ref:`Irrigation season window <validation-rule-irrigation>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Malformed sites section <validation-rule-site-structure>`, :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`, :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`, :ref:`Required physics options <validation-rule-physics-params>`, :ref:`Required value left empty <validation-rule-non-null-value-error>`, :ref:`Site location <validation-rule-geographic>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Unsupported schema version <validation-rule-schema-version>`, :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`, :ref:`Usable scheme site values <validation-rule-site-scheme-scalars-present>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
 
 .. _validation-codes-scheme:
 
@@ -264,14 +268,12 @@ Field and value codes
 
       *Reported by:* :ref:`Experimental schemes in use <validation-rule-experimental-features>`
 
-      *Related settings:* :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`
+      *Related settings:* :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
 
    scheme.incompatible
       Selected physics or model options are incompatible with each other.
 
-      *Reported by:* :ref:`Compatible physics options <validation-rule-option-dependencies>`
-
-      *Related settings:* :input:option:`sites[*].properties.soil_observation <siteproperties.soil_observation>`
+      *Reported by:* :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Compatible physics options <validation-rule-option-dependencies>`, :ref:`Unsupported schema version <validation-rule-schema-version>`
 
    scheme.section_empty
       Physics configuration section is empty or missing required scheme selectors.
@@ -281,7 +283,11 @@ Field and value codes
    scheme.unknown_name
       Physics option specifies an unrecognised scheme name or code.
 
-      *Reported by:* :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Invalid field value <validation-rule-invalid-field-value>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
+      *Reported by:* 7 rules. Use ``yaml_path`` and ``rule_id`` in your report to jump directly to the field and rule.
+
+      .. dropdown:: Show all 7 reporting rules
+
+         :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Invalid field value <validation-rule-invalid-field-value>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`, :ref:`Unsupported schema version <validation-rule-schema-version>`
 
 .. _validation-codes-profile:
 
@@ -313,7 +319,7 @@ Run, forcing and output codes
    forcing.height_below_canopy
       Forcing measurement height lies at or below the urban canopy or displacement height.
 
-      *Reported by:* :ref:`Forcing measurement height <validation-rule-forcing-height>`
+      *Reported by:* :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`
 
       *Related settings:* :input:option:`sites[*].properties.z <siteproperties.z>`
 
@@ -390,10 +396,14 @@ Run, forcing and output codes
 
       *Reported by:* :ref:`Output interval and clocks <validation-rule-output-stream-chunk>`
 
+      *Related settings:* :input:option:`model.control.forcing.timestamp_reference <forcingcontrol.timestamp_reference>`, :input:option:`model.control.output <modelcontrol.output>`
+
    output.timestamp_reference
       Output timestamp reference conflicts with the site timezone or daylight saving configuration.
 
       *Reported by:* :ref:`Output time zone and daylight saving <validation-rule-output-daylight-timezone>`
+
+      *Related settings:* :input:option:`model.control.output.timestamp_reference <outputcontrol.timestamp_reference>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`, :input:option:`sites[*].properties.timezone <siteproperties.timezone>`
 
 .. _validation-codes-run:
 
@@ -610,6 +620,8 @@ Site and surface codes
 
       *Reported by:* :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
 
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
+
 Building and radiation codes
 ----------------------------
 
@@ -625,7 +637,21 @@ Building and radiation codes
 
       *Reported by:* :ref:`Building radiation properties <validation-rule-archetype-properties>`
 
-      *Related settings:* :input:option:`model.physics.stebbs <modelphysics.stebbs>`
+      *Related settings:* :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
+
+   building.height_archetype_mismatch
+      Building height differs from the STEBBS building archetype height.
+
+      *Reported by:* :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`
+
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
+
+   building.height_profile_mismatch
+      Building height differs from the mean building height implied by the vertical layer profile.
+
+      *Reported by:* :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`
+
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
 
    building.same_value_archetype_differs
       Building archetype facet property differs from the uniform vertical layer value while same-value mode is enabled.
@@ -667,33 +693,40 @@ Building and radiation codes
 
       *Reported by:* :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
 
-      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
 
    spartacus.ground_veg_missing
       SPARTACUS upper layers contain vegetation while the ground-level vegetation fraction is zero.
 
       *Reported by:* :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
 
-      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
 
    spartacus.height_exceeds_domain
       Building or tree height exceeds the top of the SPARTACUS vertical layer domain.
 
       *Reported by:* :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
 
-      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
 
    spartacus.lowest_layer_mismatch
       Lowest SPARTACUS vertical layer fraction does not match the surface plan fraction.
 
       *Reported by:* :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
 
+   spartacus.tree_above_vegetation
+      Tree height lies above the top of the highest SPARTACUS vertical layer that holds vegetation.
+
+      *Reported by:* :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`
+
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
+
    spartacus.veg_above_canopy
       SPARTACUS layer contains nonzero vegetation fraction above the tallest configured tree height.
 
       *Reported by:* :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
 
-      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
 
 .. _validation-codes-stebbs:
 
@@ -714,7 +747,7 @@ Building and radiation codes
 
       *Reported by:* :ref:`Occupancy and metabolism <validation-rule-occupants-metabolism>`
 
-      *Related settings:* :input:option:`model.physics.stebbs <modelphysics.stebbs>`
+      *Related settings:* :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
 
    stebbs.setpoint_unusual
       STEBBS heating or cooling setpoint lies outside the typical comfort range.
@@ -741,7 +774,7 @@ Validator operation codes
    validator.cleanup_warning
       Validator could not remove a temporary working artefact after a run.
 
-      *Reported by:* :ref:`Temporary files left after output <validation-rule-temporary-cleanup-failed>`, :ref:`Temporary files not removed <validation-rule-cleanup-warning>`
+      *Reported by:* :ref:`Temporary files not removed <validation-rule-cleanup-warning>`
 
    validator.fix_oscillation
       Iterative scientific fix planner detected oscillating patches and stopped.
@@ -760,7 +793,7 @@ Validator operation codes
    validator.internal_error
       Unexpected internal validator error prevented normal check execution.
 
-      *Reported by:* :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Unexpected validator error <validation-rule-pipeline-exception>`, :ref:`Updated configuration header missing <validation-rule-malformed-yaml-header>`, :ref:`Updated configuration not written <validation-rule-missing-yaml>`, :ref:`Validation report not written <validation-rule-missing-report>`
+      *Reported by:* :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Unexpected validator error <validation-rule-pipeline-exception>`
 
    validator.patch_conflict
       Two scientific fix proposals targeted the same YAML path with conflicting values.

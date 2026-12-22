@@ -55,8 +55,18 @@ def validate_config(
       (for example the quoted number ``"300"``) is accepted, as loading
       accepts it.
 
-    Each finding carries the engine's ``issue_code`` beside the envelope
-    ``code``.
+    A file that is missing, cannot be read, is not UTF-8 text or cannot
+    be parsed is reported by the command like any other finding (for
+    example ``FILE_NOT_FOUND`` with ``rule_id`` ``file_not_found``), so the
+    envelope says what to fix (gh#2874). A path, or a forcing file the
+    configuration names, outside the project root, and a document with
+    unsafe aliases or a duplicated key, are refused by the tool itself.
+
+    Each entry of ``errors`` and ``warnings`` is one finding: its ``file``,
+    the integer ``code`` and ``code_name``, the ``message``, ``severity``,
+    ``rule_id``, the problem's ``issue_code`` and the ``yaml_path`` it is
+    about. ``data.files`` holds one record per file with its ``verdict``,
+    ``findings`` and ``rule_evaluations`` (one record per rule).
 
     What is **not** checked by default: forcing-file content (run
     ``suews validate --dry-run --forcing on <path>`` from the CLI) or runtime
@@ -79,24 +89,30 @@ def validate_config(
     -------
     dict
         The CLI's JSON envelope verbatim, or an error envelope generated
-        locally when sandboxing or process invocation fails.
+        locally when the tool refuses the path or document, or the process
+        cannot be run.
     """
     try:
         root = ProjectRoot(project_root)
+        # The command judges the name as given (a link's own name, a link
+        # whose target does not exist), as when it is typed.
+        given = root.locate(config_path)
         path = root.resolve(config_path)
-        root.check_config(path)
+        # A file the command cannot read is a finding in its envelope; the
+        # dry run reads no forcing file, so only confinement is checked here.
+        root.check_config(path, defer_document_errors=True)
     except (SUEWSMCPSandboxError, OSError) as exc:
         return _error_envelope(str(exc), command=f"suews validate {config_path}")
 
     try:
         return run_suews_cli(
             "validate",
-            ["--dry-run", "--format", "json", str(path)],
+            ["--dry-run", "--format", "json", str(given)],
             project_root=root.root,
         )
     except SUEWSMCPError as exc:
         return _error_envelope(
-            str(exc), command=f"suews validate --dry-run --format json {path}"
+            str(exc), command=f"suews validate --dry-run --format json {given}"
         )
 
 

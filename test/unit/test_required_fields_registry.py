@@ -942,7 +942,7 @@ def test_validate_for_engine_enforces_non_null_ref_values_and_waterdist() -> Non
     """SUEWSConfig.validate_for_engine owns both RefValue null and waterdist checks."""
     # ARRANGE: mutate min_res_bioco2.value = None under active biogenic CO2 (method 22).
     raw = _load_sample_raw()
-    raw["model"]["physics"]["emissions"] = {"value": 22}
+    raw["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "bellucco_local"}}
     cfg = SUEWSConfig.from_dict(raw)
     cfg.sites[0].properties.land_cover.grass.min_res_bioco2.value = None
 
@@ -1022,17 +1022,19 @@ def test_message_strings_are_frozen() -> None:
 def test_required_when_returns_condition_or_empty() -> None:
     """The generator lookup answers for known fields and declines otherwise."""
     # ARRANGE / ACT / ASSERT
-    assert "``model.physics.laimethod`` is ``1`` (MODELLED)" in required_when(
+    assert "``model.physics.laimethod`` is ``modelled``" in required_when(
         "LAIParams", "base_temperature_senescence"
     )
     assert required_when("BldgsProperties", "bldgh").startswith(
         "buildings are present"
     )
     # store_cap (derived) and store_max (unread fallback) are not in DOC_REQUIRED_WHEN;
-    # type_traffic_rate is enforced under detailed emissions (units digit 4-6).
+    # type_traffic_rate is enforced under detailed emissions.
     assert not required_when("StorageDrainParams", "store_cap")
     assert not required_when("StorageDrainParams", "store_max")
-    assert "units digit ``4``-``6``" in required_when("CO2Params", "type_traffic_rate")
+    assert "``co2.anthropogenic`` set to ``detailed``" in required_when(
+        "CO2Params", "type_traffic_rate"
+    )
     assert not required_when("LAIParams", "not_a_field")
 
 

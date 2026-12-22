@@ -21,9 +21,12 @@ import yaml
 
 from supy.cmd.table_converter import convert_table_cmd
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION
+from supy.data_model.configuration.frozen_schema import matching_releases
 from supy.data_model.configuration.migration import SchemaMigrator
+from supy.data_model.configuration.version import SCHEMA_VERSIONS
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.field_names import bridge_renames
+from supy.util.converter import yaml_upgrade
 from supy.util.converter.yaml_upgrade import (
     YamlUpgradeError,
     to_current_schema,
@@ -42,6 +45,12 @@ RELEASE_FIXTURE = (
 PRE_DRIFT_FIXTURE = (
     REPO_ROOT / "test" / "fixtures" / "release_configs" / "2026.1.28.yml"
 )
+
+
+@pytest.fixture(scope="session")
+def _warmed_frozen_schema_validators() -> None:
+    """Compile frozen release matchers once per worker in setup, not in a test's call phase."""
+    matching_releases({}, None)
 
 
 @pytest.fixture
@@ -282,7 +291,7 @@ class TestYamlUpgradeModule:
             "model": {
                 "physics": {
                     "snowuse": {"value": 0},
-                    "snow_use": {"value": 1},
+                    "snow_use": {"value": "enabled"},
                 }
             },
         }
@@ -315,7 +324,7 @@ class TestYamlUpgradeModule:
                 "physics": {
                     "stebbs": {
                         "enabled": {"value": True},
-                        "capacitance": {"value": 1},
+                        "capacitance": {"value": "provided"},
                     },
                     flat_key: {"value": 0},
                 }
@@ -518,7 +527,7 @@ class TestYamlUpgradeModule:
         assert "parameter_source" not in stebbs
         assert master_key not in reloaded["model"]["physics"]
 
-    @pytest.mark.medium
+    @pytest.mark.usefixtures("_warmed_frozen_schema_validators")
     def test_missing_signature_raises_error_message_points_at_from_flag(
         self, release_yaml: Path, tmp_path: Path
     ):
@@ -537,6 +546,7 @@ class TestYamlUpgradeModule:
         assert "-f <release tag>" in str(excinfo.value)
 
     @staticmethod
+    @pytest.mark.usefixtures("_warmed_frozen_schema_validators")
     def test_missing_signature_resolved_by_content(
         release_yaml: Path, tmp_path: Path
     ):
@@ -882,13 +892,15 @@ class TestPreSetpointSplitMigration:
         assert "profile_setpoint_temperature_cooling_air" in arch
         assert isinstance(arch["setpoint_temperature_heating_air"], dict)
         assert "value" in arch["setpoint_temperature_heating_air"]
-        # Profile intent is preserved by defaulting setpoint to SCHEDULED=2
+        # Profile intent is preserved by defaulting setpoint to "scheduled"
         # (key was renamed from fused `setpointmethod` to `setpoint` in #1321;
         # gh#1456 then folded it under model.physics.stebbs.setpoint)
-        assert payload["model"]["physics"]["stebbs"]["setpoint"]["value"] == 2
+        assert payload["model"]["physics"]["stebbs"]["setpoint"] == "scheduled"
         # #1240 rename lives under the stebbs sub-tree, not building_archetype.
         assert "DeepSoilTemperature" not in stebbs
-        assert "temperature_air_annual_mean" in stebbs
+        # #2932 then moved the field to properties.
+        assert "temperature_air_annual_mean" not in stebbs
+        assert "temperature_air_annual_mean" in payload["sites"][0]["properties"]
         # #1242 drop: DHW volume bounds removed from the schema entirely.
         assert "MinimumVolumeOfDHWinUse" not in stebbs
         assert "MaximumVolumeOfDHWinUse" not in stebbs
@@ -2158,14 +2170,12 @@ def test_dev21_to_dev22_migrates_and_phase_a_normalises_cross_facet_keys(
     SUEWSConfig.from_yaml(str(new_yml))
 
 
-def test_phase_a_annotate_cleans_cross_facet_keys_and_preserves_owning_values(
+def test_validation_cleans_cross_facet_keys_and_preserves_owning_values(
     tmp_path: Path,
 ) -> None:
-    """gh#2085: Phase A annotate_missing_parameters drops cross-facet keys without losing owning values."""
+    """gh#2085: the updated YAML drops cross-facet keys without losing owning values."""
     from supy.data_model.core import SUEWSConfig
-    from supy.data_model.validation.pipeline.structure_checks import (
-        annotate_missing_parameters,
-    )
+    from supy.data_model.validation import validate_config
 
     sample_path = REPO_ROOT / "src" / "supy" / "sample_data" / "sample_config.yml"
     legacy_cfg = yaml.safe_load(sample_path.read_text(encoding="utf-8"))
@@ -2182,19 +2192,11 @@ def test_phase_a_annotate_cleans_cross_facet_keys_and_preserves_owning_values(
         "roof_albedo_dir_mult_fact"
     ] = {"value": 0.85}
 
-    user_yml = tmp_path / "user_cross_facet.yml"
-    updated_yml = tmp_path / "updated.yml"
-    report_txt = tmp_path / "report.txt"
+    user_yml = tmp_path / "cross_facet.yml"
+    updated_yml = tmp_path / "updated_cross_facet.yml"
     user_yml.write_text(yaml.safe_dump(legacy_cfg, sort_keys=False), encoding="utf-8")
 
-    annotate_missing_parameters(
-        user_file=str(user_yml),
-        standard_file=str(sample_path),
-        uptodate_file=str(updated_yml),
-        report_file=str(report_txt),
-        mode="public",
-        forcing="off",
-    )
+    validate_config(str(user_yml), forcing="off", write_outputs=True)
 
     updated_doc = yaml.safe_load(updated_yml.read_text(encoding="utf-8"))
     vlayers = updated_doc["sites"][0]["properties"]["vertical_layers"]
@@ -2263,7 +2265,7 @@ def test_historical_observed_soil_preserves_optical_null_while_dev22_rejects(
         null_cfg = deepcopy(dev8)
         null_cfg["schema_version"] = src_ver
         null_cfg["model"]["physics"].pop("soil_moisture_deficit", None)
-        null_cfg["model"]["physics"]["soil_moisture"] = 0
+        null_cfg["model"]["physics"]["soil_moisture"] = "modelled"
         null_cfg["sites"][0]["properties"].pop("soil_observation", None)
         with pytest.raises(YamlUpgradeError, match=rf"{facet}\[0\]\.{field}: explicit null is disallowed"):
             migrator.migrate(deepcopy(null_cfg), to_version="2026.6.dev22")
@@ -2582,13 +2584,19 @@ def test_dev31_upgrade_rewrites_only_the_roughness_sublayer_value(
 @pytest.mark.parametrize("value", [0, 1, 2, "HF08", "most", "variable"])
 @pytest.mark.parametrize("wrapped", [False, True])
 def test_dev31_preserves_other_roughness_sublayer_values(value, wrapped):
-    """Numeric codes and other valid names retain their original representation."""
+    """Other codes and names keep their option; dev33 then writes it by name."""
     entry = {"value": value, "ref": {"desc": "Site choice"}} if wrapped else value
     document = {
         "schema_version": "2026.6.dev30",
         "model": {"physics": {"roughness_sublayer": entry}},
     }
-    expected = {**deepcopy(document), "schema_version": CURRENT_SCHEMA_VERSION}
+    expected = {**deepcopy(document), "schema_version": "2026.6.dev32"}
+    assert SchemaMigrator().migrate(document, to_version="2026.6.dev32") == expected
+    name = {0: "most", 1: "HF08", 2: "variable"}.get(value, value)
+    expected["schema_version"] = CURRENT_SCHEMA_VERSION
+    expected["model"]["physics"]["roughness_sublayer"] = (
+        {**entry, "value": name} if wrapped else name
+    )
     assert SchemaMigrator().migrate(document) == expected
 
 
@@ -2669,3 +2677,223 @@ def test_current_upgrade_refuses_retired_roughness_sublayer_names(
     assert not target.exists()
     with pytest.raises(ValueError, match="roughness_sublayer"):
         SchemaMigrator().migrate(document)
+
+
+_SITE_AIR_TEMPERATURES = (
+    "temperature_air_annual_mean",
+    "temperature_air_month_mean_diffmax",
+)
+
+
+def _dev31_document(sample_yaml_path, **stebbs):
+    """Return the sample as dev31 wrote it, with *stebbs* set in that block."""
+    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    document["schema_version"] = "2026.6.dev31"
+    properties = document["sites"][0]["properties"]
+    for name in _SITE_AIR_TEMPERATURES:
+        properties["stebbs"][name] = properties.pop(name)
+    properties["stebbs"].update(stebbs)
+    return document
+
+
+@pytest.mark.parametrize(
+    "storage_heat,entry",
+    [
+        *((method, 16.3) for method in ("ohm", "ehc", "dyohm")),
+        ("dyohm", {"value": 16.3, "ref": {"desc": "CRU"}}),
+        # OHM reads neither value, so a null one is still valid once moved.
+        ("ohm", None),
+        ("ohm", {"value": None}),
+    ],
+)
+def test_dev32_moves_site_air_temperatures_as_written(
+    sample_yaml_path, storage_heat, entry, capsys
+):
+    """Only the location changes, whatever the value and the selected scheme."""
+    document = _dev31_document(
+        sample_yaml_path, **{name: deepcopy(entry) for name in _SITE_AIR_TEMPERATURES}
+    )
+    document["model"]["physics"]["storage_heat"] = storage_heat
+    expected = deepcopy(document)
+    expected["schema_version"] = CURRENT_SCHEMA_VERSION
+    properties = expected["sites"][0]["properties"]
+    for name in _SITE_AIR_TEMPERATURES:
+        properties[name] = properties["stebbs"].pop(name)
+
+    assert SchemaMigrator().migrate(document) == expected
+    log = capsys.readouterr().err
+    for name in _SITE_AIR_TEMPERATURES:
+        assert (
+            f"'sites[0].properties.stebbs.{name}' -> 'sites[0].properties.{name}'"
+            in log
+        )
+
+
+def test_dev32_moves_site_air_temperatures_at_every_site():
+    """Sites without the block, or with a null one, are left alone."""
+    moved = {"temperature_air_annual_mean": 5.0}
+    document = {
+        "schema_version": "2026.6.dev31",
+        "sites": [
+            {"properties": {"stebbs": None}},
+            {"properties": {}},
+            {"properties": {"stebbs": {**moved, "temperature_air_indoor_initial": 20}}},
+        ],
+    }
+    assert SchemaMigrator().migrate(document) == {
+        "schema_version": CURRENT_SCHEMA_VERSION,
+        "sites": [
+            {"properties": {"stebbs": None}},
+            {"properties": {}},
+            {"properties": {"stebbs": {"temperature_air_indoor_initial": 20}, **moved}},
+        ],
+    }
+
+
+@pytest.mark.parametrize("name", _SITE_AIR_TEMPERATURES)
+def test_dev32_refuses_two_different_site_air_temperatures(sample_yaml_path, name):
+    """An equal value at both places is one value; two values need the author."""
+    document = _dev31_document(sample_yaml_path, **{name: {"value": 9.0}})
+    properties = document["sites"][0]["properties"]
+    properties[name] = 9
+    migrated = SchemaMigrator().migrate(document)["sites"][0]["properties"]
+    assert migrated[name] == 9
+    assert name not in migrated["stebbs"]
+
+    ref = {"desc": "CRU"}
+    properties["stebbs"][name] = {"value": 9.0, "ref": ref}
+    migrated = SchemaMigrator().migrate(document)["sites"][0]["properties"]
+    assert migrated[name] == {"value": 9.0, "ref": ref}
+
+    properties[name] = 11.0
+    with pytest.raises(YamlUpgradeError, match=rf"stebbs\.{name} .* different values"):
+        SchemaMigrator().migrate(document)
+
+
+def test_dev32_drops_only_an_equal_deep_soil_temperature(sample_yaml_path):
+    """The saved copy of the annual mean goes; a different one is not guessed at."""
+    document = _dev31_document(
+        sample_yaml_path, temperature_air_annual_mean=16.3, deep_soil_temperature=16.3
+    )
+    properties = SchemaMigrator().migrate(document)["sites"][0]["properties"]
+    assert properties["temperature_air_annual_mean"] == 16.3
+    assert "deep_soil_temperature" not in properties["stebbs"]
+
+    # As the dev31 loader read them: a numeric string, and the default mean.
+    stebbs = document["sites"][0]["properties"]["stebbs"]
+    stebbs["temperature_air_annual_mean"] = "16.3"
+    SchemaMigrator().migrate(document)
+    del stebbs["temperature_air_annual_mean"]
+    stebbs["deep_soil_temperature"] = 10.0
+    properties = SchemaMigrator().migrate(document)["sites"][0]["properties"]
+    assert "temperature_air_annual_mean" not in properties
+
+    stebbs["deep_soil_temperature"] = 5.0
+    with pytest.raises(YamlUpgradeError, match="deep_soil_temperature is not an input"):
+        SchemaMigrator().migrate(document)
+
+
+def test_dev32_upgrade_from_released_yaml_preserves_dev31_target():
+    """A released file crosses the move; the dev31 target keeps the old place."""
+    release = RELEASE_FIXTURE.with_name("2026.6.5.yml")
+    document = yaml.safe_load(release.read_text(encoding="utf-8"))
+    stebbs = document["sites"][0]["properties"]["stebbs"]
+    for name, value in zip(_SITE_AIR_TEMPERATURES, (16.3, 7.4), strict=True):
+        assert name in stebbs
+        stebbs[name] = {"value": value}
+
+    with pytest.warns(UserWarning, match="2026.6.dev31"):
+        historical = SchemaMigrator().migrate(document, to_version="2026.6.dev31")
+    old = historical["sites"][0]["properties"]
+    assert old["stebbs"]["temperature_air_annual_mean"] == {"value": 16.3}
+    assert "temperature_air_annual_mean" not in old
+
+    upgraded = SchemaMigrator().migrate(document)
+    new = upgraded["sites"][0]["properties"]
+    assert [new[name] for name in _SITE_AIR_TEMPERATURES] == [
+        {"value": 16.3},
+        {"value": 7.4},
+    ]
+    assert not set(_SITE_AIR_TEMPERATURES) & set(new["stebbs"])
+    assert upgraded == SchemaMigrator().migrate(historical)
+
+
+@pytest.mark.parametrize("name", _SITE_AIR_TEMPERATURES)
+def test_current_label_refuses_a_site_air_temperature_under_stebbs(
+    sample_yaml_path, tmp_path, name
+):
+    """A current label must never opt into the move."""
+    document = _dev31_document(sample_yaml_path)
+    document["schema_version"] = CURRENT_SCHEMA_VERSION
+    source, target = tmp_path / "current.yml", tmp_path / "copy.yml"
+    source.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=rf"stebbs\.{name}"):
+        upgrade_yaml(source, target)
+    assert not target.exists()
+
+
+def _null_wall_specular(properties):
+    properties["vertical_layers"]["walls"][0]["wall_specular_frac"] = None
+
+
+def _roof_key_on_wall(properties):
+    wall = properties["vertical_layers"]["walls"][0]
+    wall["roof_albedo_dir_mult_fact"] = {"value": 0.1}
+
+
+def _fractional_irrigation_day(properties):
+    properties["irrigation"]["ie_start"] = {"value": 20.5}
+
+
+def _off_scale_population_profile(properties):
+    heat = properties["anthropogenic_emissions"]["heat"]
+    heat["popprof_24hr"]["working_day"]["1"] = 0.2
+
+
+@pytest.mark.parametrize(
+    ("fault", "expected", "refused"),
+    [
+        (_null_wall_specular, "wall_specular_frac: explicit null is disallowed", True),
+        (_roof_key_on_wall, "walls[0]: dropped 'roof_albedo_dir_mult_fact'", False),
+        (_fractional_irrigation_day, "irrigation.ie_start must be an integer day", True),
+        (_off_scale_population_profile, "outside the kernel's [1.0, 2.0]", True),
+    ],
+)
+def test_every_older_label_gets_the_earlier_checks(
+    sample_yaml_path, fault, expected, refused
+):
+    """Each label's route to the current schema reports four known faults (gh#3055).
+
+    The route of each label is run directly, because a release label such as
+    ``2026.5`` is first matched by content, which the current sample does not fit.
+    """
+    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    fault(document["sites"][0]["properties"])
+
+    skipped = []
+    for label in SCHEMA_VERSIONS:
+        document["schema_version"] = label
+        with yaml_upgrade.capture_upgrade_log() as log:
+            try:
+                yaml_upgrade._HANDLERS[label, CURRENT_SCHEMA_VERSION](deepcopy(document))
+                report, stopped = "\n".join(log), False
+            except YamlUpgradeError as exc:
+                report, stopped = str(exc), True
+        if expected not in report or stopped is not refused:
+            skipped.append(label)
+    assert not skipped
+
+
+def test_dev24_file_is_refused_like_its_neighbours(sample_yaml_path, tmp_path):
+    """Loading and ``upgrade_yaml()`` refuse the same fault under each label (gh#3055)."""
+    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    _null_wall_specular(document["sites"][0]["properties"])
+    source = tmp_path / "source.yml"
+    for label in ("2026.6.dev23", "2026.6.dev24", "2026.6.dev25"):
+        document["schema_version"] = label
+        source.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+        with pytest.raises(YamlUpgradeError, match="explicit null is disallowed"):
+            to_current_schema(document)
+        with pytest.raises(YamlUpgradeError, match="explicit null is disallowed"):
+            upgrade_yaml(source, tmp_path / "upgraded.yml")

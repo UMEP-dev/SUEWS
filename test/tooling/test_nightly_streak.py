@@ -50,7 +50,7 @@ def test_recording_job_failure_does_not_break_the_streak() -> None:
         _run(2, "success"),
         [
             _job("Tolerance spread cp312-manylinux x86_64", "failure"),
-            _job("Cost-marker drift (Linux cp312 CPU seconds)", "failure"),
+            _job("Cost-marker drift and test time (Linux cp312 CPU seconds)", "failure"),
             _job("RSS growth (Linux cp312)", "failure"),
         ],
     )
@@ -58,22 +58,44 @@ def test_recording_job_failure_does_not_break_the_streak() -> None:
     assert record["alert_expected"] is False
     assert record["gating_failures"] == []
     assert record["recording_failures"] == [
-        "Cost-marker drift (Linux cp312 CPU seconds)",
+        "Cost-marker drift and test time (Linux cp312 CPU seconds)",
         "RSS growth (Linux cp312)",
         "Tolerance spread cp312-manylinux x86_64",
     ]
 
 
-def test_python_coverage_failure_is_a_recording_failure() -> None:
-    """The nightly coverage job records; its failure or timeout is not a red night."""
-    record = summarise_run(
-        _run(5, "success"),
-        [_job("Python coverage (Linux cp312)", "timed_out")],
-    )
+@pytest.mark.parametrize(
+    "job_name",
+    [
+        "Python coverage (Linux cp312)",
+        "Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard 1-of-6)",
+        "Build and test (manylinux x86_64) / Python coverage combine (Linux cp312)",
+    ],
+)
+def test_python_coverage_failure_is_a_recording_failure(job_name: str) -> None:
+    """The nightly coverage jobs record; a green run with recording failure/timeout stays non-alerting."""
+    for conclusion in ("timed_out", "failure"):
+        record = summarise_run(
+            _run(5, "success"),
+            [_job(job_name, conclusion)],
+        )
+        assert record["alert_expected"] is False
+        assert record["gating_failures"] == []
+        assert record["recording_failures"] == [job_name]
 
-    assert record["alert_expected"] is False
+
+def test_cancelled_run_with_timed_out_coverage_shard_still_alerts() -> None:
+    """A non-success workflow conclusion still expects the alert while classifying the leaf as recording."""
+    shard_name = (
+        "Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard 1-of-6)"
+    )
+    record = summarise_run(
+        _run(6, "cancelled"),
+        [_job(shard_name, "timed_out")],
+    )
+    assert record["alert_expected"] is True
     assert record["gating_failures"] == []
-    assert record["recording_failures"] == ["Python coverage (Linux cp312)"]
+    assert record["recording_failures"] == [shard_name]
 
 
 @pytest.mark.core

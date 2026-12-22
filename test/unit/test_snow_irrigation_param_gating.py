@@ -25,6 +25,7 @@ import pytest
 import yaml
 
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -65,6 +66,7 @@ def _build(anchors, anchor, path, value, physics=None):
     """
     data = copy.deepcopy(anchors[anchor])
     data["model"]["physics"].update(physics or {})
+    respell_options(data)
     parent, key = _parent_and_key(data, path)
     if value is OMIT:
         parent.pop(key)

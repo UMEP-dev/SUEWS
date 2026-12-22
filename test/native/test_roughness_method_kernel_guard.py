@@ -1,12 +1,12 @@
-"""The kernel refuses a momentum roughness method it has no scheme for (gh#2105).
+"""The bridge refuses a momentum roughness method with no scheme (gh#2105, gh#2914).
 
 The data model rejects ``roughness_length_momentum = 5`` (ALTERNATIVE) before
 a run starts, but the Rust bridge can also be driven directly with a raw
-configuration mapping that never passed through Pydantic validation. Inside
-``SUEWS_cal_RoughnessParameters``, any unsupported ``RoughLenMomMethod`` (such
-as 5 or 99) must fail fatally through the error state (code 113) on both
-roughness-element grids (``Zh > 0``) and 100%-paved grids (``Zh == 0``),
-instead of leaving ``z0m_zh``/``zdm_zh`` unassigned or silently falling back.
+configuration mapping that never passed through Pydantic validation. Its
+reader refuses such a value with the data model's reason. The kernel's own
+stop in ``SUEWS_cal_RoughnessParameters`` (error 113), with and without
+roughness elements, is covered in ``sim.rs``
+(``the_kernel_stops_at_a_method_it_has_no_scheme_for``).
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from supy.data_model.core.config import _assign_trusted
 
 # ruff: enable[import-private-name]
 from supy.data_model.core.model import MomentumRoughnessMethod
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 
@@ -36,10 +37,9 @@ pytestmark = [
     pytest.mark.contract("C-VALID", "C-ERROR", "C-STRICT"),
 ]
 
-# Error code registered in suews_ctrl_error.f95 for an unsupported
-# RoughLenMomMethod with no scheme behind it.
-UNSUPPORTED_MOMENTUM_ROUGHNESS_CODE = 113
-# One hour at the sample 5-minute timestep: the guard fires on the first step.
+# The reader's reason for the reserved code, as the data model words it.
+RESERVED_METHOD_REASON = "roughness_length_momentum=5 (ALTERNATIVE) is not available"
+# One hour at the sample 5-minute timestep.
 N_STEPS = 12
 
 
@@ -62,6 +62,7 @@ def _make_config(inputs: dict, method: int, *, zero_zh: bool) -> dict:
     """Build a raw bridge config dict with ``roughness_length_momentum`` injected."""
     config = copy.deepcopy(inputs["config_dict"])
     config["model"]["physics"]["roughness_length_momentum"] = {"value": method}
+    respell_options(config)
     if zero_zh:
         land_cover = config["sites"][0]["properties"]["land_cover"]
         for surface in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
@@ -82,16 +83,20 @@ def _run_with_roughness_method(inputs: dict, method: int, *, zero_zh: bool):
     [False, True],
     ids=["zh-positive", "zh-zero-100pct-paved"],
 )
-@pytest.mark.parametrize("method", [5, 99], ids=["alternative-5", "unknown-99"])
-def test_unsupported_momentum_roughness_is_refused_at_the_kernel(
-    bridge_inputs, zero_zh, method
+@pytest.mark.parametrize(
+    ("method", "reason"),
+    [
+        (5, RESERVED_METHOD_REASON),
+        (99, "'roughness_length_momentum' got 99, which is not one of its options"),
+    ],
+    ids=["alternative-5", "unknown-99"],
+)
+def test_unsupported_momentum_roughness_is_refused_by_the_reader(
+    bridge_inputs, zero_zh, method, reason
 ):
     with pytest.raises(RuntimeError) as exc_info:
         _run_with_roughness_method(bridge_inputs, method, zero_zh=zero_zh)
-    message = str(exc_info.value)
-    assert f"(code {UNSUPPORTED_MOMENTUM_ROUGHNESS_CODE})" in message, message
-    assert "SUEWS_cal_RoughnessParameters" in message, message
-    assert f"RoughLenMomMethod {method}" in message, message
+    assert f"model.physics.roughness_length_momentum: {reason}" in str(exc_info.value)
 
 
 @pytest.mark.parametrize(
@@ -114,7 +119,7 @@ def _simulation_with_bypassed_method(method: int, *, n_grids: int):
 
     ``SUEWSConfig`` rejects method 5 at load and on assignment, so the method is
     written with the named ``_assign_trusted`` bypass after the configuration
-    has been accepted. ``SUEWSSimulation.run()`` then hands it to the kernel
+    has been accepted. ``SUEWSSimulation.run()`` then hands it to the engine
     through its own output-buffer bridge path, not ``run_suews_multi``.
     """
     sim = sp.SUEWSSimulation.from_sample_data()
@@ -133,7 +138,7 @@ def _simulation_with_bypassed_method(method: int, *, n_grids: int):
     _set_method_unvalidated(sim, method)
     # Every export re-runs the loader's validation unless the object was
     # admitted through a named bypass (``exit_gate``); record this one as
-    # unchecked so the method reaches the kernel guard under test.
+    # unchecked so the method reaches the reader under test.
     exit_gate.set_admission(sim.config, exit_gate.ADMISSION_UNCHECKED)
     return sim, forcing
 
@@ -157,7 +162,7 @@ def _set_method_unvalidated(sim, method) -> None:
 def test_unsupported_momentum_roughness_is_refused_through_simulation_run(
     n_jobs, n_grids
 ):
-    """``SUEWSSimulation.run()`` surfaces code 113 on its serial and parallel paths."""
+    """``SUEWSSimulation.run()`` surfaces the refusal on its serial and parallel paths."""
     sim, forcing = _simulation_with_bypassed_method(5, n_grids=n_grids)
     run_options = {
         "start_date": forcing.index[0],
@@ -167,12 +172,9 @@ def test_unsupported_momentum_roughness_is_refused_through_simulation_run(
 
     with pytest.raises(RuntimeError) as exc_info:
         sim.run(**run_options)
-    message = str(exc_info.value)
-    assert f"(code {UNSUPPORTED_MOMENTUM_ROUGHNESS_CODE})" in message, message
-    assert "SUEWS_cal_RoughnessParameters" in message, message
-    assert "RoughLenMomMethod 5" in message, message
+    assert RESERVED_METHOD_REASON in str(exc_info.value)
 
-    # The fatal state does not leak into the next run on the same object.
+    # The error does not leak into the next run on the same object.
     _set_method_unvalidated(sim, MomentumRoughnessMethod.FIXED)
     output = sim.run(**run_options)
     assert len(output.df.loc[1]) == len(forcing)

@@ -35,7 +35,7 @@ Counts include both configuration checks and diagnostics.
      - Blocks in ``dev``
    * - :bdg-danger:`Required`
      - Must hold in every mode; violations would crash or invalidate a run.
-     - 78
+     - 82
      - yes
      - yes
    * - :bdg-warning:`Experimental`
@@ -109,7 +109,8 @@ Lines shown under each rule
   that this rule can emit in your report.
 - :bdg-secondary-line:`YAML settings`: configuration paths this rule reads
   (``sites[*]`` stands for each entry in the ``sites`` list, such as
-  ``sites[0]`` in a report). Click any path to open the
+  ``sites[0]`` in a report). Where a rule reads many settings of one block,
+  the block is named with their number. Click any path to open the
   :doc:`YAML Configuration Reference <../config-reference/index>`.
 - :bdg-secondary-line:`May update`: configuration paths this rule can
   change when a fix is applied.

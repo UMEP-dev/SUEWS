@@ -416,6 +416,15 @@ def test_knowledge_pack_excludes_contract_artefacts(tmp_path: Path) -> None:
     )
 
 
+def _expected_frozen_versions(versions: dict[str, str]) -> dict[str, str]:
+    """Independently filter out development labels without calling production helpers."""
+    return {ver: digest for ver, digest in versions.items() if "-dev." not in ver}
+
+
+def _expected_dev_versions(versions: dict[str, str]) -> list[str]:
+    return [ver for ver in versions if "-dev." in ver]
+
+
 def test_publish_materialises_versioned_and_latest_artefacts(tmp_path: Path) -> None:
     """Build every registered release and matching ``latest`` aliases with valid schemas."""
     out_dir = tmp_path / "contracts"
@@ -424,7 +433,16 @@ def test_publish_materialises_versioned_and_latest_artefacts(tmp_path: Path) -> 
     assert CURRENT_FORCING_VERSION is not None
     assert CURRENT_OUTPUT_VERSION is not None
 
-    for ver, expected_digest in FORCING_VERSIONS.items():
+    expected_forcing = _expected_frozen_versions(FORCING_VERSIONS)
+    expected_output = _expected_frozen_versions(OUTPUT_VERSIONS)
+    assert contracts_mod.get_released_contract_versions("forcing") == expected_forcing
+    assert contracts_mod.get_released_contract_versions("output") == expected_output
+    latest_forcing = next(reversed(expected_forcing))
+    latest_output = next(reversed(expected_output))
+    assert contracts_mod.get_published_contract_version("forcing") == latest_forcing
+    assert contracts_mod.get_published_contract_version("output") == latest_output
+
+    for ver, expected_digest in expected_forcing.items():
         ver_dir = out_dir / "forcing" / ver
         assert {p.name for p in ver_dir.iterdir()} == set(BUNDLE_FILENAMES)
         cat_bytes = (ver_dir / "catalogue.json").read_bytes()
@@ -436,7 +454,7 @@ def test_publish_materialises_versioned_and_latest_artefacts(tmp_path: Path) -> 
         Draft202012Validator.check_schema(schema)
         Draft202012Validator(schema).validate(catalogue)
 
-    for ver, expected_digest in OUTPUT_VERSIONS.items():
+    for ver, expected_digest in expected_output.items():
         ver_dir = out_dir / "output" / ver
         assert {p.name for p in ver_dir.iterdir()} == set(BUNDLE_FILENAMES)
         manifest_bytes = (ver_dir / "manifest.json").read_bytes()
@@ -448,13 +466,18 @@ def test_publish_materialises_versioned_and_latest_artefacts(tmp_path: Path) -> 
         Draft202012Validator.check_schema(schema)
         Draft202012Validator(schema).validate(catalogue)
 
-    for iface, current in (
-        ("forcing", CURRENT_FORCING_VERSION),
-        ("output", CURRENT_OUTPUT_VERSION),
+    for dev_ver in _expected_dev_versions(FORCING_VERSIONS):
+        assert not (out_dir / "forcing" / dev_ver).exists()
+    for dev_ver in _expected_dev_versions(OUTPUT_VERSIONS):
+        assert not (out_dir / "output" / dev_ver).exists()
+
+    for iface, published in (
+        ("forcing", latest_forcing),
+        ("output", latest_output),
     ):
         for fname in BUNDLE_FILENAMES:
             assert (out_dir / iface / "latest" / fname).read_bytes() == (
-                out_dir / iface / current / fname
+                out_dir / iface / published / fname
             ).read_bytes()
 
     # Clean build and preservation build agree byte-for-byte.
@@ -759,9 +782,11 @@ def test_standalone_script_builds_validates_and_ignores_stale_installed_supy(
         check=False,
     )
     assert check.returncode == 0, check.stdout + check.stderr
+    expected_forcing = _expected_frozen_versions(FORCING_VERSIONS)
+    expected_output = _expected_frozen_versions(OUTPUT_VERSIONS)
     check_payload = json.loads(check.stdout)
-    assert check_payload["interfaces"]["forcing"] == list(FORCING_VERSIONS)
-    assert check_payload["interfaces"]["output"] == list(OUTPUT_VERSIONS)
+    assert check_payload["interfaces"]["forcing"] == list(expected_forcing)
+    assert check_payload["interfaces"]["output"] == list(expected_output)
 
     # Even if an older/stale installed supy.data_model.contracts is in sys.modules,
     # the repository script still loads its own checkout's contracts module.
@@ -780,8 +805,12 @@ def test_standalone_script_builds_validates_and_ignores_stale_installed_supy(
         standalone_out, base_url="https://suews.io", validate=True
     )
     assert report["validated"] is True
-    assert report["interfaces"]["forcing"]["current_version"] == CURRENT_FORCING_VERSION
-    assert report["interfaces"]["output"]["current_version"] == CURRENT_OUTPUT_VERSION
+    assert report["interfaces"]["forcing"]["current_version"] == next(
+        reversed(expected_forcing)
+    )
+    assert report["interfaces"]["output"]["current_version"] == next(
+        reversed(expected_output)
+    )
 
 
 def test_publish_dotdot_destination_alias_normalises_and_rolls_back(
@@ -1233,7 +1262,9 @@ def test_validation_caches_reuse_compiled_validators_on_repeated_runs(
     validate_published_contracts(base, base_url="https://suews.io")
     first_checks = counts["check_schema"]
     first_validates = counts["validate"]
-    expected_releases = len(FORCING_VERSIONS) + len(OUTPUT_VERSIONS)
+    expected_releases = len(_expected_frozen_versions(FORCING_VERSIONS)) + len(
+        _expected_frozen_versions(OUTPUT_VERSIONS)
+    )
     assert first_validates == expected_releases
     assert 0 < first_checks <= expected_releases
     assert contracts_mod._compile_schema_validator.cache_info().misses == first_checks
@@ -1376,35 +1407,41 @@ def test_development_version_is_reported_but_never_published(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Show a development version in info; publish only frozen releases."""
+    released_output = _expected_frozen_versions(OUTPUT_VERSIONS)
+    last_frozen_output = next(reversed(released_output))
+    released_forcing = _expected_frozen_versions(FORCING_VERSIONS)
+    last_frozen_forcing = next(reversed(released_forcing))
+    released_forcing_digests = _expected_frozen_versions(
+        FORCING_PUBLISHED_MANIFEST_DIGESTS
+    )
+
     dev_version = "9.0.0-dev.1"
     monkeypatch.setattr(
-        contracts_mod, "OUTPUT_VERSIONS", {**OUTPUT_VERSIONS, dev_version: _DEV_DIGEST}
+        contracts_mod, "OUTPUT_VERSIONS", {**released_output, dev_version: _DEV_DIGEST}
     )
     monkeypatch.setattr(contracts_mod, "CURRENT_OUTPUT_VERSION", dev_version)
     forcing_dev = "9.0.0-dev.4"
     monkeypatch.setattr(
         contracts_mod,
         "FORCING_VERSIONS",
-        {**FORCING_VERSIONS, forcing_dev: _DEV_DIGEST},
+        {**released_forcing, forcing_dev: _DEV_DIGEST},
     )
     monkeypatch.setattr(
         contracts_mod,
         "FORCING_PUBLISHED_MANIFEST_DIGESTS",
-        {**FORCING_PUBLISHED_MANIFEST_DIGESTS, forcing_dev: _DEV_DIGEST},
+        {**released_forcing_digests, forcing_dev: _DEV_DIGEST},
     )
     monkeypatch.setattr(contracts_mod, "CURRENT_FORCING_VERSION", forcing_dev)
 
     assert contracts_mod.is_development_contract_version(dev_version)
-    assert not contracts_mod.is_development_contract_version(CURRENT_OUTPUT_VERSION)
+    assert not contracts_mod.is_development_contract_version(last_frozen_output)
     assert contracts_mod.get_current_contract_version("output") == dev_version
-    assert contracts_mod.get_published_contract_version("output") == (
-        CURRENT_OUTPUT_VERSION
-    )
+    assert contracts_mod.get_published_contract_version("output") == last_frozen_output
     assert dev_version not in contracts_mod.get_released_contract_versions("output")
 
     info = contracts_mod.get_contract_info("output")["interfaces"]["output"]
     assert info["current_version"] == dev_version
-    assert info["published_version"] == CURRENT_OUTPUT_VERSION
+    assert info["published_version"] == last_frozen_output
     dev_entry = info["versions"][-1]
     assert dev_entry["version"] == dev_version
     assert dev_entry["development"] is True
@@ -1415,27 +1452,23 @@ def test_development_version_is_reported_but_never_published(
     root = tmp_path / "contracts"
     publish_contracts_site(root, base_url="https://suews.io", validate=True)
     output_index = json.loads((root / "output/index.json").read_text(encoding="ascii"))
-    assert output_index["current_version"] == CURRENT_OUTPUT_VERSION
+    assert output_index["current_version"] == last_frozen_output
     assert [entry["version"] for entry in output_index["versions"]] == list(
-        OUTPUT_VERSIONS
+        released_output
     )
     assert not (root / "output" / dev_version).exists()
     assert not (root / "forcing" / forcing_dev).exists()
     root_index = json.loads((root / "index.json").read_text(encoding="ascii"))
-    assert root_index["interfaces"]["forcing"]["current_version"] == (
-        CURRENT_FORCING_VERSION
-    )
-    assert root_index["interfaces"]["output"]["current_version"] == (
-        CURRENT_OUTPUT_VERSION
-    )
+    assert root_index["interfaces"]["forcing"]["current_version"] == last_frozen_forcing
+    assert root_index["interfaces"]["output"]["current_version"] == last_frozen_output
     assert (root / "output/latest/manifest.json").read_bytes() == (
-        root / "output" / CURRENT_OUTPUT_VERSION / "manifest.json"
+        root / "output" / last_frozen_output / "manifest.json"
     ).read_bytes()
     validate_published_contracts(root, base_url="https://suews.io")
 
     result = CliRunner().invoke(cli, ["contracts", "info", "output"])
     assert result.exit_code == 0, result.output
-    assert f"latest published release: {CURRENT_OUTPUT_VERSION}" in result.output
+    assert f"latest published release: {last_frozen_output}" in result.output
     assert f"{dev_version}  {_DEV_DIGEST}  (development, not published)" in (
         result.output
     )

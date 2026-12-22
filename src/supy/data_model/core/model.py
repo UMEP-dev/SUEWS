@@ -32,6 +32,7 @@ from .physics_families import (
     coerce_nested_to_flat,
     fold_physics_spellings,
     fold_stebbs_public_key_aliases,
+    refuse_unknown_code,
 )
 from .physics_orthogonal import coerce_orthogonal_to_flat
 from .read_when import (
@@ -58,7 +59,7 @@ from .type import (
     df_from_col_items,
     df_from_cols,
     is_bool_scalar_or_wrapped,
-    is_ohm_active_for_storage_heat,
+    is_ohm_inc_qf_read,
     merge_df_state_col_items,
     normalise_inactive_stebbs_scalar,
     reject_bool_input,
@@ -232,15 +233,15 @@ class NetRadiationMethod(Enum):
     1: LDOWN_OBSERVED - Models Q* using NARP (Net All-wave Radiation Parameterization; Offerle et al. 2003, Loridan et al. 2011) with observed longwave down radiation (L↓) from forcing file
     2: LDOWN_CLOUD - Models Q* using NARP with L↓ estimated from cloud cover fraction
     3: LDOWN_AIR - Models Q* using NARP with L↓ estimated from air temperature and relative humidity
-    11: LDOWN_SURFACE - Surface temperature variant of method 1 (not recommended)
-    12: LDOWN_CLOUD_SURFACE - Surface temperature variant of method 2 (not recommended)
-    13: LDOWN_AIR_SURFACE - Surface temperature variant of method 3 (not recommended)
-    100: LDOWN_ZENITH - Zenith angle correction variant of method 1 (not recommended)
-    200: LDOWN_CLOUD_ZENITH - Zenith angle correction variant of method 2 (not recommended)
-    300: LDOWN_AIR_ZENITH - Zenith angle correction variant of method 3 (not recommended)
-    1001: LDOWN_SS_OBSERVED - SPARTACUS-Surface with observed incoming longwave radiation ``ldown`` read from the forcing file, as in option 1 (experimental)
-    1002: LDOWN_SS_CLOUD - SPARTACUS-Surface with incoming longwave radiation estimated by NARP using observed cloud fraction ``fcld``, air temperature ``Tair`` and relative humidity ``RH``, as in option 2. Observed ``ldown`` is not used (experimental)
-    1003: LDOWN_SS_AIR - SPARTACUS-Surface with incoming longwave radiation estimated by NARP using a modelled cloud fraction derived from observed air temperature ``Tair`` and relative humidity ``RH``, as in option 3. Observed ``ldown`` and ``fcld`` are not used (experimental)
+    11: LDOWN_SURFACE - Surface temperature variant of NARP with ``ldown: observed`` (not recommended)
+    12: LDOWN_CLOUD_SURFACE - Surface temperature variant of NARP with ``ldown: cloud`` (not recommended)
+    13: LDOWN_AIR_SURFACE - Surface temperature variant of NARP with ``ldown: air`` (not recommended)
+    100: LDOWN_ZENITH - Zenith angle correction variant of NARP with ``ldown: observed`` (not recommended)
+    200: LDOWN_CLOUD_ZENITH - Zenith angle correction variant of NARP with ``ldown: cloud`` (not recommended)
+    300: LDOWN_AIR_ZENITH - Zenith angle correction variant of NARP with ``ldown: air`` (not recommended)
+    1001: LDOWN_SS_OBSERVED - SPARTACUS-Surface with observed incoming longwave radiation ``ldown`` read from the forcing file, as for NARP with ``ldown: observed`` (experimental)
+    1002: LDOWN_SS_CLOUD - SPARTACUS-Surface with incoming longwave radiation estimated by NARP using observed cloud fraction ``fcld``, air temperature ``Tair`` and relative humidity ``RH``, as for NARP with ``ldown: cloud``. Observed ``ldown`` is not used (experimental)
+    1003: LDOWN_SS_AIR - SPARTACUS-Surface with incoming longwave radiation estimated by NARP using a modelled cloud fraction derived from observed air temperature ``Tair`` and relative humidity ``RH``, as for NARP with ``ldown: air``. Observed ``ldown`` and ``fcld`` are not used (experimental)
     """
 
     OBSERVED = 0
@@ -301,7 +302,7 @@ class StorageHeatMethod(Enum):
     Method for calculating storage heat flux (ΔQS).
 
     0: OBSERVED - Uses observed ΔQS values from forcing file
-    1: OHM_WITHOUT_QF - Objective Hysteresis Model using Q* only (use with OhmIncQf=0)
+    1: OHM_WITHOUT_QF - Objective Hysteresis Model using Q* only (use with ohm_inc_qf exclude)
     3: ANOHM - Analytical OHM (Sun et al., 2017) - retired: rejected at validation (gh#2907); use OHM (1), EHC (5) or DyOHM (6)
     4: ESTM - Element Surface Temperature Method (Offerle et al., 2005) - not available: rejected at validation, because the YAML interface carries no surface-temperature input for it; use EHC (5) or DyOHM (6)
     5: EHC - Uses all five material layers for conducting roof, wall, and land-cover facets
@@ -342,7 +343,7 @@ class StorageHeatMethod(Enum):
 
 class EHCSurfaceCoupling(Enum):
     """
-    Coupling of the EHC (storage_heat 5) surface temperature to the surface energy balance.
+    Coupling of the EHC (``storage_heat: ehc``) surface temperature to the surface energy balance.
 
     0: EXPLICIT - Conduction driven by the current surface temperature, which a relaxed fixed-point iteration on the residual sensible heat flux updates (legacy)
     1: IMPLICIT - Surface energy balance solved together with the conduction layers as the top boundary of each column (backward Euler); building energy use enters at the indoor boundary and deep-soil and indoor boundary temperatures follow the annual cycle and the indoor setpoint
@@ -381,8 +382,8 @@ class OhmIncQf(Enum):
     """
     Controls inclusion of anthropogenic heat flux in OHM storage heat calculations.
 
-    0: EXCLUDE - Use Q* only (required when StorageHeatMethod=1)
-    1: INCLUDE - Use Q*+QF (for other OHM-based storage heat methods)
+    0: EXCLUDE - Use Q* only (required when storage_heat is ohm or dyohm_building)
+    1: INCLUDE - Use Q*+QF (not accepted with ohm or dyohm_building; no effect with other storage heat methods)
     """
 
     EXCLUDE = 0
@@ -437,7 +438,7 @@ class HeatRoughnessMethod(Enum):
     2: KAWAI - Kawai et al. (2009) formulation
     3: VOOGT_GRIMMOND - Voogt and Grimmond (2000) formulation
     4: KANDA - Kanda et al. (2007) formulation
-    5: ADAPTIVE - Adaptively using z0m based on pervious coverage: if fully pervious, use method 1; otherwise, use method 2
+    5: ADAPTIVE - Adaptively using z0m based on pervious coverage: if fully pervious, use B82; otherwise, use K09
     """
 
     BRUTSAERT = 1  # z0h = z0m/10
@@ -459,7 +460,7 @@ class StabilityMethod(Enum):
 
     0: NOT_USED - Reserved; not available (rejected at validation)
     1: NOT_USED2 - Reserved; not available (rejected at validation)
-    2: HOEGSTROM - Dyer (1974)/Högström (1988) for momentum, Van Ulden & Holtslag (1985) for stable conditions (not recommended). W16 in the kernel remains available with MOST (roughness_sublayer=0), but stops with error 108 when RSL requires its unimplemented phi functions, including roughness_sublayer=1 (HF08) and roughness_sublayer=2 (variable) when site geometry selects HF08. Use option 3 (recommended) or 4 for RSL.
+    2: HOEGSTROM - Dyer (1974)/Högström (1988) for momentum, Van Ulden & Holtslag (1985) for stable conditions (not recommended). W16 in the kernel remains available with ``roughness_sublayer: MOST``, but stops with error 108 when RSL requires its unimplemented phi functions, including ``HF08``, and ``variable`` when site geometry selects HF08. Use ``CN98`` (recommended) or ``BH71`` for RSL.
     3: CAMPBELL_NORMAN - Campbell & Norman (1998) formulations for both momentum and heat
     4: BUSINGER_HOEGSTROM - Businger et al. (1971)/Högström (1988) formulations (not recommended)
     """
@@ -589,7 +590,7 @@ class FAIMethod(Enum):
 class RSLLevel(Enum):
     """
     Air temperature passed to the calculations that respond to near-surface conditions: the daily state (daily temperature statistics and degree days, which drive leaf area index phenology, modelled irrigation and degree-day anthropogenic heat), the modelled anthropogenic heat flux (QF), the surface conductance that controls the latent heat flux (QE), and biogenic CO2 when it is modelled.
-    With a level above 0, a change in the diagnosed near-surface temperature therefore feeds into QF and QE.
+    With ``basic`` or ``detailed``, a change in the diagnosed near-surface temperature therefore feeds into QF and QE.
 
     0: NONE - Forcing air temperature
     1: BASIC - Near-surface air temperature T2 diagnosed by the roughness_sublayer scheme, at that scheme's reference height
@@ -833,6 +834,11 @@ for enum_class in [
     SameEmissivityRoof,
 ]:
     yaml.add_representer(enum_class, yaml_equivalent_of_default)
+
+
+# Storage heat methods that read ``ohm_inc_qf``. DyOHM and STEBBS use the net
+# radiation of each surface, which never includes the anthropogenic heat flux.
+OHM_INC_QF_STORAGE_HEAT = ("ohm", "dyohm_building")
 
 
 def _implicit_ehc_read_when() -> dict:
@@ -1134,7 +1140,9 @@ class StebbsPhysics(DataModelBase):
     def _coerce_readable_stebbs_physics(cls, value, info):
         # Accept readable method tokens under the nested STEBBS surface while
         # keeping the canonical stored shape as the existing enum code.
-        return coerce_nested_to_flat(info.field_name, value)
+        value = coerce_nested_to_flat(info.field_name, value)
+        refuse_unknown_code(info.field_name, value)
+        return value
 
     @field_validator(*DEPRECATED_STEBBS_SWITCHES, mode="after")
     @classmethod
@@ -1302,7 +1310,7 @@ class ModelPhysics(DataModelBase):
 
     def _is_ohm_validation_active(self) -> bool:
         """Return True when ``ohm_inc_qf`` is strictly validated."""
-        return is_ohm_active_for_storage_heat(resolve_storage_heat_code(self))
+        return is_ohm_inc_qf_read(resolve_storage_heat_code(self))
 
     def _is_ehc_validation_active(self) -> bool:
         """Return True when ``ehc_surface_coupling`` is strictly validated."""
@@ -1525,7 +1533,9 @@ class ModelPhysics(DataModelBase):
         # orthogonal physics tokens, family tags, and human-readable names
         # collapse to the flat `{value: N}` canonical shape.
         value = coerce_orthogonal_to_flat(info.field_name, value)
-        return coerce_nested_to_flat(info.field_name, value)
+        value = coerce_nested_to_flat(info.field_name, value)
+        refuse_unknown_code(info.field_name, value)
+        return value
 
     @field_validator("storage_heat", mode="after")
     @classmethod
@@ -1541,8 +1551,8 @@ class ModelPhysics(DataModelBase):
         if getattr(inner, "value", inner) == StorageHeatMethod.ESTM.value:
             raise ValueError(
                 "storage_heat=4 (ESTM) is not available: its surface-temperature "
-                "input (Ts5mindata_ir) has no YAML or forcing path. Use EHC (5) "
-                "or DyOHM (6) instead."
+                "input (Ts5mindata_ir) has no YAML or forcing path. Use ehc "
+                "or dyohm instead."
             )
         return value
 
@@ -1566,8 +1576,7 @@ class ModelPhysics(DataModelBase):
         if getattr(inner, "value", inner) == StorageHeatMethod.ANOHM.value:
             raise ValueError(
                 "storage_heat=3 (AnOHM) has been retired and is no longer "
-                "available (gh#2907). Use OHM (1), EHC (5) or DyOHM (6) "
-                "instead."
+                "available (gh#2907). Use ohm, ehc or dyohm instead."
             )
         return value
 
@@ -1584,8 +1593,8 @@ class ModelPhysics(DataModelBase):
         if code in {StabilityMethod.NOT_USED.value, StabilityMethod.NOT_USED2.value}:
             raise ValueError(
                 f"stability={code} is a reserved code with no stability-function "
-                "implementation. Use 3 (Campbell & Norman, recommended), or 2 "
-                "(Hoegstrom) or 4 (Businger-Hoegstrom)."
+                "implementation. Use CN98 (Campbell & Norman, recommended), "
+                "hoegstrom or BH71 (Businger-Hoegstrom)."
             )
         return value
 
@@ -1602,9 +1611,9 @@ class ModelPhysics(DataModelBase):
             raise ValueError(
                 "roughness_length_momentum=5 (ALTERNATIVE) is not available: "
                 "no momentum roughness-length formulation is implemented for it. "
-                "Use 1 (fixed), 2 (variable, Grimmond & Oke 1999), "
-                "3 (MacDonald et al. 1998), or 4 (lambda_p-dependent, "
-                "Grimmond & Oke 1999)."
+                "Use fixed, variable (Grimmond & Oke 1999), macdonald "
+                "(MacDonald et al. 1998) or lambdap_dependent (Grimmond & Oke "
+                "1999)."
             )
         return value
 
@@ -1615,7 +1624,7 @@ class ModelPhysics(DataModelBase):
             "unit": None,
             "depends_on": ["snow_use"],
             "provides_to": ["storage_heat"],
-            "note": "Values 1001--1003 activate SPARTACUS-Surface and provide facet radiation required by STEBBS (7) storage heat; EHC (5) uses it to resolve roof and wall facets and otherwise lumps all land covers into one plan-area slab.",
+            "note": "The ``spartacus`` options activate SPARTACUS-Surface and provide facet radiation required by ``storage_heat: stebbs``; ``storage_heat: ehc`` uses it to resolve roof and wall facets and otherwise lumps all land covers into one plan-area slab.",
         },
     )
     kdown_split_method: FlexibleRefValue(KdownSplitMethod) = Field(
@@ -1659,24 +1668,25 @@ class ModelPhysics(DataModelBase):
             "depends_on": ["net_radiation", "ohm_inc_qf", "snow_use", "stebbs"],
             "provides_to": ["energy_balance"],
             "note": (
-                "EHC (5) uses all five material layers for its conducting roof, "
-                "wall, and solid non-building land-cover facets. DyOHM (6) "
+                "``ehc`` uses all five material layers for its conducting roof, "
+                "wall, and solid non-building land-cover facets. ``dyohm`` "
                 "uses only the outermost material layer of each SUEWS land-cover "
                 "surface, including land_cover.bldgs for buildings. "
-                "Method 7 uses STEBBS for building storage heat and temperatures, "
+                "``stebbs`` uses STEBBS for building storage heat and temperatures, "
                 "does not use land_cover.bldgs material layers, and applies DyOHM "
                 "to non-building surfaces; it requires SPARTACUS-Surface net "
-                "radiation (1001--1003). Method 8 applies DyOHM only to "
-                "the building surface and requires OhmIncQf=0."
+                "radiation (``spartacus``). ``dyohm_building`` applies DyOHM only to "
+                "the building surface and requires ``ohm_inc_qf: exclude``."
             ),
         },
     )
     ohm_inc_qf: FlexibleRefValue(OhmIncQf) = Field(
         default=OhmIncQf.EXCLUDE,
         description=_enum_description(OhmIncQf),
-        json_schema_extra={"authored_when": always(),
+        json_schema_extra={
+            "authored_when": read_when(is_in(STORAGE_HEAT, *OHM_INC_QF_STORAGE_HEAT)),
             "unit": None,
-            "read_when": read_when(not_in(STORAGE_HEAT, "observed", "ehc")),
+            "read_when": read_when(is_in(STORAGE_HEAT, *OHM_INC_QF_STORAGE_HEAT)),
             "depends_on": ["emissions"],
             "provides_to": ["storage_heat"],
             "note": "Controls whether QF from emissions is added to Q* in OHM-based storage heat calculations.",
@@ -1688,8 +1698,8 @@ class ModelPhysics(DataModelBase):
         json_schema_extra={
             "unit": None,
             "read_when": read_when(is_in(STORAGE_HEAT, "ehc")),
-            "note": "Only used when storage_heat is EHC (5). Implicit is the default; "
-            "select explicit to retain the legacy surface coupling and boundary treatment.",
+            "note": "Only used with ``storage_heat: ehc``. ``implicit`` is the default; "
+            "select ``explicit`` to retain the legacy surface coupling and boundary treatment.",
         },
     )
     control_ehc_stability: FlexibleRefValue(EHCStabilityControl) = Field(
@@ -1814,7 +1824,7 @@ class ModelPhysics(DataModelBase):
         sh_code = resolve_storage_heat_code(self)
         coupling = resolve_ehc_coupling_code(self)
         self._sync_physics_validation_state(
-            ohm_active=is_ohm_active_for_storage_heat(sh_code),
+            ohm_active=is_ohm_inc_qf_read(sh_code),
             ehc_active=(sh_code is None or sh_code == 5),
             ehc_implicit_active=(
                 (sh_code is None or sh_code == 5)
@@ -1928,7 +1938,7 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(LAIMethod),
         json_schema_extra={
             "unit": None,
-            "note": "Set to 0 (OBSERVED) to prescribe LAI from the lai column of the meteorological forcing.",
+            "note": "Select observed to prescribe LAI from the lai column of the meteorological forcing.",
         },
     )
     # Emitted under the fused key the Rust bridge reads
@@ -2002,7 +2012,7 @@ class ModelPhysics(DataModelBase):
         json_schema_extra={
             "depends_on": ["storage_heat"],
             "provides_to": ["stebbs.capacitance"],
-            "note": "When storage_heat selects STEBBS (7), this block enables and parameterises the STEBBS contribution to storage heat.",
+            "note": "With ``storage_heat: stebbs``, this block enables and parameterises the STEBBS contribution to storage heat.",
         },
     )
 
@@ -2233,7 +2243,7 @@ class ModelPhysics(DataModelBase):
             sh_val = int(df.loc[grid_id, (sh_col, "0")])
         except KeyError:
             raise ValueError(f"Missing attribute '{sh_col}' in the DataFrame")
-        ohm_active_df = is_ohm_active_for_storage_heat(sh_val)
+        ohm_active_df = is_ohm_inc_qf_read(sh_val)
         ehc_active_df = sh_val == 5
 
         ehc_coupling_raw = (

@@ -1,0 +1,858 @@
+[
+ {
+  "case": "every option as a bare code",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "stebbs": {
+      "capacitance": 2,
+      "setpoint": 2,
+      "same_albedo_wall": 1,
+      "same_albedo_roof": 1,
+      "same_emissivity_wall": 1,
+      "same_emissivity_roof": 1
+     },
+     "net_radiation": 1003,
+     "kdown_split_method": 4,
+     "emissions": 46,
+     "storage_heat": 8,
+     "ohm_inc_qf": 1,
+     "ehc_surface_coupling": 1,
+     "control_ehc_stability": 2,
+     "roughness_length_momentum": 4,
+     "roughness_length_heat": 5,
+     "stability": 4,
+     "soil_moisture": 1,
+     "water_use": 1,
+     "laimethod": 1,
+     "roughness_sublayer": 2,
+     "frontal_area_index": 1,
+     "roughness_sublayer_level": 2,
+     "surface_conductance": 2,
+     "snow_use": 1
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert` on the file to rewrite every code:\n  model.physics.net_radiation: 1003 -> `net_radiation: {spartacus: {ldown: air}}`\n  model.physics.kdown_split_method: 4 -> `kdown_split_method: reindl`\n  model.physics.emissions: 46 -> `emissions: {heat: L11_UPDATED, co2: {anthropogenic: detailed, biogenic: conductance}}`\n  model.physics.storage_heat: 8 -> `storage_heat: dyohm_building`\n  model.physics.ohm_inc_qf: 1 -> `ohm_inc_qf: include`\n  model.physics.ehc_surface_coupling: 1 -> `ehc_surface_coupling: implicit`\n  model.physics.control_ehc_stability: 2 -> `control_ehc_stability: secant`\n  model.physics.roughness_length_momentum: 4 -> `roughness_length_momentum: lambdap_dependent`\n  model.physics.roughness_length_heat: 5 -> `roughness_length_heat: adaptive`\n  model.physics.stability: 4 -> `stability: BH71`\n  model.physics.soil_moisture: 1 -> `soil_moisture: observed`\n  model.physics.water_use: 1 -> `water_use: observed`\n  model.physics.laimethod: 1 -> `laimethod: modelled`\n  model.physics.roughness_sublayer: 2 -> `roughness_sublayer: variable`\n  model.physics.frontal_area_index: 1 -> `frontal_area_index: modelled`\n  model.physics.roughness_sublayer_level: 2 -> `roughness_sublayer_level: detailed`\n  model.physics.surface_conductance: 2 -> `surface_conductance: W16`\n  model.physics.snow_use: 1 -> `snow_use: enabled`\n  model.physics.stebbs.capacitance: 2 -> `capacitance: parameterise`\n  model.physics.stebbs.setpoint: 2 -> `setpoint: scheduled`\n  model.physics.stebbs.same_albedo_wall: 1 -> `same_albedo_wall: enabled`\n  model.physics.stebbs.same_albedo_roof: 1 -> `same_albedo_roof: enabled`\n  model.physics.stebbs.same_emissivity_wall: 1 -> `same_emissivity_wall: enabled`\n  model.physics.stebbs.same_emissivity_roof: 1 -> `same_emissivity_roof: enabled`"
+ },
+ {
+  "case": "every option as a bare code",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "stebbs": {
+      "capacitance": 2,
+      "setpoint": 2,
+      "same_albedo_wall": 1,
+      "same_albedo_roof": 1,
+      "same_emissivity_wall": 1,
+      "same_emissivity_roof": 1
+     },
+     "net_radiation": 1003,
+     "kdown_split_method": 4,
+     "emissions": 46,
+     "storage_heat": 8,
+     "ohm_inc_qf": 1,
+     "ehc_surface_coupling": 1,
+     "control_ehc_stability": 2,
+     "roughness_length_momentum": 4,
+     "roughness_length_heat": 5,
+     "stability": 4,
+     "soil_moisture": 1,
+     "water_use": 1,
+     "laimethod": 1,
+     "roughness_sublayer": 2,
+     "frontal_area_index": 1,
+     "roughness_sublayer_level": 2,
+     "surface_conductance": 2,
+     "snow_use": 1
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert --from VERSION` (the file has no schema_version) on the file to rewrite every code:\n  model.physics.net_radiation: 1003 -> `net_radiation: {spartacus: {ldown: air}}`\n  model.physics.kdown_split_method: 4 -> `kdown_split_method: reindl`\n  model.physics.emissions: 46 -> `emissions: {heat: L11_UPDATED, co2: {anthropogenic: detailed, biogenic: conductance}}`\n  model.physics.storage_heat: 8 -> `storage_heat: dyohm_building`\n  model.physics.ohm_inc_qf: 1 -> `ohm_inc_qf: include`\n  model.physics.ehc_surface_coupling: 1 -> `ehc_surface_coupling: implicit`\n  model.physics.control_ehc_stability: 2 -> `control_ehc_stability: secant`\n  model.physics.roughness_length_momentum: 4 -> `roughness_length_momentum: lambdap_dependent`\n  model.physics.roughness_length_heat: 5 -> `roughness_length_heat: adaptive`\n  model.physics.stability: 4 -> `stability: BH71`\n  model.physics.soil_moisture: 1 -> `soil_moisture: observed`\n  model.physics.water_use: 1 -> `water_use: observed`\n  model.physics.laimethod: 1 -> `laimethod: modelled`\n  model.physics.roughness_sublayer: 2 -> `roughness_sublayer: variable`\n  model.physics.frontal_area_index: 1 -> `frontal_area_index: modelled`\n  model.physics.roughness_sublayer_level: 2 -> `roughness_sublayer_level: detailed`\n  model.physics.surface_conductance: 2 -> `surface_conductance: W16`\n  model.physics.snow_use: 1 -> `snow_use: enabled`\n  model.physics.stebbs.capacitance: 2 -> `capacitance: parameterise`\n  model.physics.stebbs.setpoint: 2 -> `setpoint: scheduled`\n  model.physics.stebbs.same_albedo_wall: 1 -> `same_albedo_wall: enabled`\n  model.physics.stebbs.same_albedo_roof: 1 -> `same_albedo_roof: enabled`\n  model.physics.stebbs.same_emissivity_wall: 1 -> `same_emissivity_wall: enabled`\n  model.physics.stebbs.same_emissivity_roof: 1 -> `same_emissivity_roof: enabled`"
+ },
+ {
+  "case": "every option as a wrapped code",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "stebbs": {
+      "capacitance": {
+       "value": 2,
+       "ref": {
+        "desc": "site survey"
+       }
+      },
+      "setpoint": {
+       "value": 2,
+       "ref": {
+        "desc": "site survey"
+       }
+      },
+      "same_albedo_wall": {
+       "value": 1,
+       "ref": {
+        "desc": "site survey"
+       }
+      },
+      "same_albedo_roof": {
+       "value": 1,
+       "ref": {
+        "desc": "site survey"
+       }
+      },
+      "same_emissivity_wall": {
+       "value": 1,
+       "ref": {
+        "desc": "site survey"
+       }
+      },
+      "same_emissivity_roof": {
+       "value": 1,
+       "ref": {
+        "desc": "site survey"
+       }
+      }
+     },
+     "net_radiation": {
+      "value": 1003,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "kdown_split_method": {
+      "value": 4,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "emissions": {
+      "value": 46,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "storage_heat": {
+      "value": 8,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "ohm_inc_qf": {
+      "value": 1,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "ehc_surface_coupling": {
+      "value": 1,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "control_ehc_stability": {
+      "value": 2,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "roughness_length_momentum": {
+      "value": 4,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "roughness_length_heat": {
+      "value": 5,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "stability": {
+      "value": 4,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "soil_moisture": {
+      "value": 1,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "water_use": {
+      "value": 1,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "laimethod": {
+      "value": 1,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "roughness_sublayer": {
+      "value": 2,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "frontal_area_index": {
+      "value": 1,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "roughness_sublayer_level": {
+      "value": 2,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "surface_conductance": {
+      "value": 2,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "snow_use": {
+      "value": 1,
+      "ref": {
+       "desc": "site survey"
+      }
+     }
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert` on the file to rewrite every code:\n  model.physics.net_radiation: 1003 -> `net_radiation: {spartacus: {ldown: air}}`\n  model.physics.kdown_split_method: 4 -> `kdown_split_method: reindl`\n  model.physics.emissions: 46 -> `emissions: {heat: L11_UPDATED, co2: {anthropogenic: detailed, biogenic: conductance}}`\n  model.physics.storage_heat: 8 -> `storage_heat: dyohm_building`\n  model.physics.ohm_inc_qf: 1 -> `ohm_inc_qf: include`\n  model.physics.ehc_surface_coupling: 1 -> `ehc_surface_coupling: implicit`\n  model.physics.control_ehc_stability: 2 -> `control_ehc_stability: secant`\n  model.physics.roughness_length_momentum: 4 -> `roughness_length_momentum: lambdap_dependent`\n  model.physics.roughness_length_heat: 5 -> `roughness_length_heat: adaptive`\n  model.physics.stability: 4 -> `stability: BH71`\n  model.physics.soil_moisture: 1 -> `soil_moisture: observed`\n  model.physics.water_use: 1 -> `water_use: observed`\n  model.physics.laimethod: 1 -> `laimethod: modelled`\n  model.physics.roughness_sublayer: 2 -> `roughness_sublayer: variable`\n  model.physics.frontal_area_index: 1 -> `frontal_area_index: modelled`\n  model.physics.roughness_sublayer_level: 2 -> `roughness_sublayer_level: detailed`\n  model.physics.surface_conductance: 2 -> `surface_conductance: W16`\n  model.physics.snow_use: 1 -> `snow_use: enabled`\n  model.physics.stebbs.capacitance: 2 -> `capacitance: parameterise`\n  model.physics.stebbs.setpoint: 2 -> `setpoint: scheduled`\n  model.physics.stebbs.same_albedo_wall: 1 -> `same_albedo_wall: enabled`\n  model.physics.stebbs.same_albedo_roof: 1 -> `same_albedo_roof: enabled`\n  model.physics.stebbs.same_emissivity_wall: 1 -> `same_emissivity_wall: enabled`\n  model.physics.stebbs.same_emissivity_roof: 1 -> `same_emissivity_roof: enabled`"
+ },
+ {
+  "case": "every option as a wrapped code",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "stebbs": {
+      "capacitance": {
+       "value": 2,
+       "ref": {
+        "desc": "site survey"
+       }
+      },
+      "setpoint": {
+       "value": 2,
+       "ref": {
+        "desc": "site survey"
+       }
+      },
+      "same_albedo_wall": {
+       "value": 1,
+       "ref": {
+        "desc": "site survey"
+       }
+      },
+      "same_albedo_roof": {
+       "value": 1,
+       "ref": {
+        "desc": "site survey"
+       }
+      },
+      "same_emissivity_wall": {
+       "value": 1,
+       "ref": {
+        "desc": "site survey"
+       }
+      },
+      "same_emissivity_roof": {
+       "value": 1,
+       "ref": {
+        "desc": "site survey"
+       }
+      }
+     },
+     "net_radiation": {
+      "value": 1003,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "kdown_split_method": {
+      "value": 4,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "emissions": {
+      "value": 46,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "storage_heat": {
+      "value": 8,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "ohm_inc_qf": {
+      "value": 1,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "ehc_surface_coupling": {
+      "value": 1,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "control_ehc_stability": {
+      "value": 2,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "roughness_length_momentum": {
+      "value": 4,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "roughness_length_heat": {
+      "value": 5,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "stability": {
+      "value": 4,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "soil_moisture": {
+      "value": 1,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "water_use": {
+      "value": 1,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "laimethod": {
+      "value": 1,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "roughness_sublayer": {
+      "value": 2,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "frontal_area_index": {
+      "value": 1,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "roughness_sublayer_level": {
+      "value": 2,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "surface_conductance": {
+      "value": 2,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "snow_use": {
+      "value": 1,
+      "ref": {
+       "desc": "site survey"
+      }
+     }
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert --from VERSION` (the file has no schema_version) on the file to rewrite every code:\n  model.physics.net_radiation: 1003 -> `net_radiation: {spartacus: {ldown: air}}`\n  model.physics.kdown_split_method: 4 -> `kdown_split_method: reindl`\n  model.physics.emissions: 46 -> `emissions: {heat: L11_UPDATED, co2: {anthropogenic: detailed, biogenic: conductance}}`\n  model.physics.storage_heat: 8 -> `storage_heat: dyohm_building`\n  model.physics.ohm_inc_qf: 1 -> `ohm_inc_qf: include`\n  model.physics.ehc_surface_coupling: 1 -> `ehc_surface_coupling: implicit`\n  model.physics.control_ehc_stability: 2 -> `control_ehc_stability: secant`\n  model.physics.roughness_length_momentum: 4 -> `roughness_length_momentum: lambdap_dependent`\n  model.physics.roughness_length_heat: 5 -> `roughness_length_heat: adaptive`\n  model.physics.stability: 4 -> `stability: BH71`\n  model.physics.soil_moisture: 1 -> `soil_moisture: observed`\n  model.physics.water_use: 1 -> `water_use: observed`\n  model.physics.laimethod: 1 -> `laimethod: modelled`\n  model.physics.roughness_sublayer: 2 -> `roughness_sublayer: variable`\n  model.physics.frontal_area_index: 1 -> `frontal_area_index: modelled`\n  model.physics.roughness_sublayer_level: 2 -> `roughness_sublayer_level: detailed`\n  model.physics.surface_conductance: 2 -> `surface_conductance: W16`\n  model.physics.snow_use: 1 -> `snow_use: enabled`\n  model.physics.stebbs.capacitance: 2 -> `capacitance: parameterise`\n  model.physics.stebbs.setpoint: 2 -> `setpoint: scheduled`\n  model.physics.stebbs.same_albedo_wall: 1 -> `same_albedo_wall: enabled`\n  model.physics.stebbs.same_albedo_roof: 1 -> `same_albedo_roof: enabled`\n  model.physics.stebbs.same_emissivity_wall: 1 -> `same_emissivity_wall: enabled`\n  model.physics.stebbs.same_emissivity_roof: 1 -> `same_emissivity_roof: enabled`"
+ },
+ {
+  "case": "every option by name",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "stebbs": {
+      "capacitance": "parameterise",
+      "setpoint": "scheduled",
+      "same_albedo_wall": "enabled",
+      "same_albedo_roof": "enabled",
+      "same_emissivity_wall": "enabled",
+      "same_emissivity_roof": "enabled"
+     },
+     "net_radiation": {
+      "spartacus": {
+       "ldown": "air"
+      }
+     },
+     "kdown_split_method": "reindl",
+     "emissions": {
+      "heat": "L11_UPDATED",
+      "co2": {
+       "anthropogenic": "detailed",
+       "biogenic": "conductance"
+      }
+     },
+     "storage_heat": "dyohm_building",
+     "ohm_inc_qf": "include",
+     "ehc_surface_coupling": "implicit",
+     "control_ehc_stability": "secant",
+     "roughness_length_momentum": "lambdap_dependent",
+     "roughness_length_heat": "adaptive",
+     "stability": "BH71",
+     "soil_moisture": "observed",
+     "water_use": "observed",
+     "laimethod": "modelled",
+     "roughness_sublayer": "variable",
+     "frontal_area_index": "modelled",
+     "roughness_sublayer_level": "detailed",
+     "surface_conductance": "W16",
+     "snow_use": "enabled"
+    }
+   }
+  },
+  "message": null
+ },
+ {
+  "case": "every option by name",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "stebbs": {
+      "capacitance": "parameterise",
+      "setpoint": "scheduled",
+      "same_albedo_wall": "enabled",
+      "same_albedo_roof": "enabled",
+      "same_emissivity_wall": "enabled",
+      "same_emissivity_roof": "enabled"
+     },
+     "net_radiation": {
+      "spartacus": {
+       "ldown": "air"
+      }
+     },
+     "kdown_split_method": "reindl",
+     "emissions": {
+      "heat": "L11_UPDATED",
+      "co2": {
+       "anthropogenic": "detailed",
+       "biogenic": "conductance"
+      }
+     },
+     "storage_heat": "dyohm_building",
+     "ohm_inc_qf": "include",
+     "ehc_surface_coupling": "implicit",
+     "control_ehc_stability": "secant",
+     "roughness_length_momentum": "lambdap_dependent",
+     "roughness_length_heat": "adaptive",
+     "stability": "BH71",
+     "soil_moisture": "observed",
+     "water_use": "observed",
+     "laimethod": "modelled",
+     "roughness_sublayer": "variable",
+     "frontal_area_index": "modelled",
+     "roughness_sublayer_level": "detailed",
+     "surface_conductance": "W16",
+     "snow_use": "enabled"
+    }
+   }
+  },
+  "message": null
+ },
+ {
+  "case": "whole float",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "stability": 3.0
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert` on the file to rewrite every code:\n  model.physics.stability: 3.0 -> `stability: CN98`"
+ },
+ {
+  "case": "whole float",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "stability": 3.0
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert --from VERSION` (the file has no schema_version) on the file to rewrite every code:\n  model.physics.stability: 3.0 -> `stability: CN98`"
+ },
+ {
+  "case": "code under a family tag",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "net_radiation": {
+      "narp": {
+       "value": 3
+      }
+     },
+     "storage_heat": {
+      "dyohm": {
+       "value": 6,
+       "ref": {
+        "desc": "site survey"
+       }
+      }
+     }
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert` on the file to rewrite every code:\n  model.physics.net_radiation.narp: 3 -> `net_radiation: {narp: {ldown: air}}`\n  model.physics.storage_heat.dyohm: 6 -> `storage_heat: dyohm`"
+ },
+ {
+  "case": "code under a family tag",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "net_radiation": {
+      "narp": {
+       "value": 3
+      }
+     },
+     "storage_heat": {
+      "dyohm": {
+       "value": 6,
+       "ref": {
+        "desc": "site survey"
+       }
+      }
+     }
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert --from VERSION` (the file has no schema_version) on the file to rewrite every code:\n  model.physics.net_radiation.narp: 3 -> `net_radiation: {narp: {ldown: air}}`\n  model.physics.storage_heat.dyohm: 6 -> `storage_heat: dyohm`"
+ },
+ {
+  "case": "code of another family",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "net_radiation": {
+      "narp": {
+       "value": 1001
+      }
+     }
+    }
+   }
+  },
+  "message": null
+ },
+ {
+  "case": "code of another family",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "net_radiation": {
+      "narp": {
+       "value": 1001
+      }
+     }
+    }
+   }
+  },
+  "message": null
+ },
+ {
+  "case": "public spellings",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "snow": 1,
+     "leaf_area_index": {
+      "value": 0
+     }
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert` on the file to rewrite every code:\n  model.physics.leaf_area_index: 0 -> `leaf_area_index: observed`\n  model.physics.snow: 1 -> `snow: enabled`"
+ },
+ {
+  "case": "public spellings",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "snow": 1,
+     "leaf_area_index": {
+      "value": 0
+     }
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert --from VERSION` (the file has no schema_version) on the file to rewrite every code:\n  model.physics.leaf_area_index: 0 -> `leaf_area_index: observed`\n  model.physics.snow: 1 -> `snow: enabled`"
+ },
+ {
+  "case": "include_qf",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "storage_heat": {
+      "ohm": {
+       "include_qf": 1
+      }
+     }
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert` on the file to rewrite every code:\n  model.physics.storage_heat.ohm.include_qf: 1 -> `include_qf: true`"
+ },
+ {
+  "case": "include_qf",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "storage_heat": {
+      "ohm": {
+       "include_qf": 1
+      }
+     }
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert --from VERSION` (the file has no schema_version) on the file to rewrite every code:\n  model.physics.storage_heat.ohm.include_qf: 1 -> `include_qf: true`"
+ },
+ {
+  "case": "include_qf wrapped",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "storage_heat": {
+      "ohm": {
+       "include_qf": {
+        "value": 0
+       }
+      }
+     }
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert` on the file to rewrite every code:\n  model.physics.storage_heat.ohm.include_qf: 0 -> `include_qf: false`"
+ },
+ {
+  "case": "include_qf wrapped",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "storage_heat": {
+      "ohm": {
+       "include_qf": {
+        "value": 0
+       }
+      }
+     }
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert --from VERSION` (the file has no schema_version) on the file to rewrite every code:\n  model.physics.storage_heat.ohm.include_qf: 0 -> `include_qf: false`"
+ },
+ {
+  "case": "include_qf quoted",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "storage_heat": {
+      "ohm": {
+       "include_qf": "1"
+      }
+     }
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert` on the file to rewrite every code:\n  model.physics.storage_heat.ohm.include_qf: 1 -> `include_qf: true`"
+ },
+ {
+  "case": "include_qf quoted",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "storage_heat": {
+      "ohm": {
+       "include_qf": "1"
+      }
+     }
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert --from VERSION` (the file has no schema_version) on the file to rewrite every code:\n  model.physics.storage_heat.ohm.include_qf: 1 -> `include_qf: true`"
+ },
+ {
+  "case": "include_qf by name",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "storage_heat": {
+      "ohm": {
+       "include_qf": true
+      }
+     }
+    }
+   }
+  },
+  "message": null
+ },
+ {
+  "case": "include_qf by name",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "storage_heat": {
+      "ohm": {
+       "include_qf": true
+      }
+     }
+    }
+   }
+  },
+  "message": null
+ },
+ {
+  "case": "own state as a boolean",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "snow_use": false,
+     "control_ehc_stability": false
+    }
+   }
+  },
+  "message": null
+ },
+ {
+  "case": "own state as a boolean",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "snow_use": false,
+     "control_ehc_stability": false
+    }
+   }
+  },
+  "message": null
+ },
+ {
+  "case": "other booleans",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "stability": true,
+     "control_ehc_stability": true
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert` on the file to rewrite every code:\n  model.physics.control_ehc_stability: true -> `control_ehc_stability: relax`"
+ },
+ {
+  "case": "other booleans",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "stability": true,
+     "control_ehc_stability": true
+    }
+   }
+  },
+  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert --from VERSION` (the file has no schema_version) on the file to rewrite every code:\n  model.physics.control_ehc_stability: true -> `control_ehc_stability: relax`"
+ },
+ {
+  "case": "reserved and retired codes",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "stability": 0,
+     "roughness_length_momentum": 5,
+     "storage_heat": 3
+    }
+   }
+  },
+  "message": null
+ },
+ {
+  "case": "reserved and retired codes",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "stability": 0,
+     "roughness_length_momentum": 5,
+     "storage_heat": 3
+    }
+   }
+  },
+  "message": null
+ },
+ {
+  "case": "never a code",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "stability": 99,
+     "emissions": -1,
+     "water_use": 0.5
+    }
+   }
+  },
+  "message": null
+ },
+ {
+  "case": "never a code",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "stability": 99,
+     "emissions": -1,
+     "water_use": 0.5
+    }
+   }
+  },
+  "message": null
+ }
+]

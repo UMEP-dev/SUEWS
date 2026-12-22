@@ -409,6 +409,7 @@ def _normalise_inactive_hourly_profile(
                 return (False, val)
         out_days[day_key] = coerced_day
     inst = cls_target.model_construct(
+        _fields_set={k for k in ("working_day", "holiday", "ref") if k in val},
         working_day=out_days["working_day"],
         holiday=out_days["holiday"],
         ref=ref_obj,
@@ -1092,8 +1093,8 @@ class AnthropogenicHeat(
     configurations continue to round-trip without schema breaks, but they are
     uncalibrated placeholders rather than recommended site values. When loaded
     via ``SUEWSConfig.from_yaml`` or ``SUEWSConfig.from_dict`` under an active
-    modelled emissions method (``model.physics.emissions != 0``), omitting an
-    active parameter emits a ``UserWarning``.
+    modelled emissions method (``model.physics.emissions`` other than ``observed``
+    or ``stebbs``), omitting an active parameter emits a ``UserWarning``.
     """
 
     model_config = ConfigDict(title="Anthropogenic Heat")
@@ -1222,8 +1223,8 @@ class AnthropogenicHeat(
         description=(
             "Fraction of the temperature-independent (base) anthropogenic heat flux "
             "that comes from building energy use. Used to separate the building "
-            "share of heat and CO2 emissions. In the methods with codes ending in "
-            "1, 2 or 3 the rest of the base flux, less human metabolism, is "
+            "share of heat and CO2 emissions. Without ``co2.anthropogenic: detailed``, "
+            "the rest of the base flux, less human metabolism, is "
             "attributed to traffic."
         ),
         default_factory=DayProfile,
@@ -1240,8 +1241,8 @@ class AnthropogenicHeat(
     qf_a: DayProfile = Field(
         description=(
             "Temperature-independent (base) anthropogenic heat flux per unit "
-            "population density, that is per person, in the J11 heat basis (method "
-            "codes ending in 2 or 5)."
+            "population density, that is per person, with "
+            "``heat: J11``."
         ),
         default_factory=DayProfile,
         json_schema_extra={
@@ -1256,9 +1257,9 @@ class AnthropogenicHeat(
     )
     qf_b: DayProfile = Field(
         description=(
-            "Cooling coefficient in the J11 heat basis (method codes ending in 2 "
-            "or 5): anthropogenic heat flux per cooling degree day and per unit "
-            "population density, that is per person."
+            "Cooling coefficient of ``heat: J11``. "
+            "Heat flux per unit population density, that is per person, per kelvin of "
+            "the latest saved daily mean cooling departure. Steps below the base count as zero."
         ),
         default_factory=DayProfile,
         json_schema_extra={
@@ -1273,9 +1274,9 @@ class AnthropogenicHeat(
     )
     qf_c: DayProfile = Field(
         description=(
-            "Heating coefficient in the J11 heat basis (method codes ending in 2 "
-            "or 5): anthropogenic heat flux per heating degree day and per unit "
-            "population density, that is per person."
+            "Heating coefficient of ``heat: J11``. "
+            "Heat flux per unit population density, that is per person, per kelvin of "
+            "the latest saved daily mean heating departure. Steps above the base count as zero."
         ),
         default_factory=DayProfile,
         json_schema_extra={
@@ -1290,9 +1291,9 @@ class AnthropogenicHeat(
     )
     baset_cooling: DayProfile = Field(
         description=(
-            "Base temperature for cooling degree days. In the L11_UPDATED heat "
-            "basis (method codes ending in 3 or 6) it is also the critical "
-            "temperature above which the cooling term applies, compared with a "
+            "Base temperature for cooling degree days. With "
+            "``heat: L11_UPDATED`` it is also the critical temperature"
+            " above which the cooling term applies, compared with a "
             "running mean of daily mean air temperature over about five days."
         ),
         default_factory=DayProfile,
@@ -1307,8 +1308,8 @@ class AnthropogenicHeat(
     )
     baset_heating: DayProfile = Field(
         description=(
-            "Base temperature for heating degree days. In the L11 and L11_UPDATED "
-            "heat bases (method codes ending in 1, 3, 4 or 6) it is also the "
+            "Base temperature for heating degree days. With ``heat: L11`` or "
+            "``heat: L11_UPDATED`` it is also the "
             "critical air temperature below which the heating term applies."
         ),
         default_factory=DayProfile,
@@ -1323,14 +1324,14 @@ class AnthropogenicHeat(
     )
     ah_min: DayProfile = Field(
         description=(
-            "Temperature-independent (base) anthropogenic heat flux in the L11 and "
-            "L11_UPDATED heat bases (method codes ending in 1, 3, 4 or 6), as a "
+            "Temperature-independent (base) anthropogenic heat flux with "
+            "``heat: L11`` or ``heat: L11_UPDATED``, as a "
             "daily mean and not a lower bound: at each timestep it is multiplied by "
             "ahprof_24hr normalised to a mean of 1, so the modelled base term is "
-            "above this value at some hours and below it at others. In the detailed "
-            "methods (codes ending in 4 or 6) the building heat flux is rescaled by "
-            "the population profile instead. Not used by the J11 heat basis (codes "
-            "ending in 2 or 5)."
+            "above this value at some hours and below it at others. With "
+            "``co2.anthropogenic: detailed`` the building heat flux is rescaled by "
+            "the population profile instead. Not used by "
+            "``heat: J11``."
         ),
         default_factory=DayProfile,
         json_schema_extra={
@@ -1346,8 +1347,7 @@ class AnthropogenicHeat(
         description=(
             "Increase in anthropogenic heat flux per degree by which a running mean "
             "of daily mean air temperature (about five days) exceeds baset_cooling. "
-            "Used only by the L11_UPDATED heat basis (method codes ending in 3 or "
-            "6); scaled by the normalised ahprof_24hr."
+            "Used only by ``heat: L11_UPDATED``; scaled by the normalised ahprof_24hr."
         ),
         default_factory=DayProfile,
         json_schema_extra={
@@ -1362,10 +1362,10 @@ class AnthropogenicHeat(
     ah_slope_heating: DayProfile = Field(
         description=(
             "Increase in anthropogenic heat flux per degree of air temperature below "
-            "baset_heating: instantaneous air temperature in the L11 heat basis "
-            "(method codes ending in 1 or 4), a running mean of daily mean air "
-            "temperature over about five days in L11_UPDATED (codes ending in 3 or "
-            "6). Scaled by the normalised ahprof_24hr."
+            "baset_heating: instantaneous air temperature with "
+            "``heat: L11``, a running mean of daily mean air "
+            "temperature over about five days with "
+            "``heat: L11_UPDATED``. Scaled by the normalised ahprof_24hr."
         ),
         default_factory=DayProfile,
         json_schema_extra={
@@ -1412,7 +1412,7 @@ class AnthropogenicHeat(
             "Nighttime population density (people per hectare). The default "
             "10.0 ha-1 is a compatibility placeholder, not a calibrated site "
             "value; omitting it under active modelled emissions "
-            "(model.physics.emissions != 0) substitutes 10.0 ha-1 and can "
+            "(any option but ``observed`` or ``stebbs``) substitutes 10.0 ha-1 and can "
             "materially alter simulated QF and metabolic CO2, so specify the "
             "site value explicitly."
         ),
@@ -1896,12 +1896,12 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
                     },
                     activation_note=(
                         "Used only when model.physics.emissions selects a detailed "
-                        "anthropogenic branch (codes 4-6, 14-16, 24-26, 34-36, "
-                        "44-46); codes 4-6 still include traffic heat QF_traff "
+                        "anthropogenic branch (co2.anthropogenic: detailed); without "
+                        "a biogenic method it still includes traffic heat QF_traff "
                         "while zeroing Fc_anthro in the driver."
                     ),
                     inactive_note=(
-                        "Ignored when model.physics.emissions is 0 or ends in 1-3; "
+                        "Ignored by every other emissions method; "
                         "inside detailed emissions branches, any type_traffic_rate "
                         "other than 1 or 2 (including unset/0) raises Fortran "
                         "ErrorHint(75)."

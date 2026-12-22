@@ -7,7 +7,7 @@ name: Fortran sNaN nightly pilot
 # Deliberately isolated from `build-publish_to_pypi.yml` and shipped `release` /
 # `checked` wheels:
 # - Never uploads or publishes any wheel.
-# - Never reddens `report_scheduled_run` or `pr-gate`.
+# - Never reddens `pr-gate`.
 # - Surfaces NaN / non-finite propagation from uninitialised local real variables
 #   (such as `#2105` MomentumRoughnessMethod=5) cleanly in the job summary and
 #   report artefact without arming hardware FPE traps.
@@ -110,7 +110,13 @@ jobs:
           source .venv-snan/bin/activate
           mkdir -p snan-report
           set +e
+          # The Getting Started journeys (gh#2903) check that an installed
+          # wheel matches the checkout and refuse an editable install when CI
+          # is set. This lane builds with `make dev` (editable) on purpose, so
+          # it cannot satisfy that check; the journeys run in the wheel lanes.
           python -m pytest test -m physics \
+            --ignore=test/e2e/test_getting_started_journey.py \
+            --ignore=test/e2e/test_getting_started_cli_journey.py \
             -v --tb=short --durations=10 \
             -n auto --maxprocesses=4 --dist worksteal \
             --junitxml=snan-report/snan-physics-junit.xml \

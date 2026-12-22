@@ -69,23 +69,23 @@
   },
   {
    "release": "source",
-   "lineage_point": "2026.6.dev31",
-   "commit": "77b42bc7b0203db0bfe2aa9ffce03b20f2415d4a",
-   "label": "2026.6.dev31",
-   "supy": "2026.12.16.dev20",
+   "lineage_point": "2026.6.dev33",
+   "commit": "4125dad76655a41e3e3418bef3e36e7a0efd5055",
+   "label": "2026.6.dev33",
+   "supy": "2026.12.22.dev5",
    "pydantic": "2.14.4",
    "pypi_cutoff": null,
    "schema_from": "export",
-   "schema_sha256": "0162d282b54eb0e6b943e0522957adbe41900a62ddee584c3e8531f9cc83c5cc",
+   "schema_sha256": "a169a5827dd525d78ecb2c6edbc13aa1f2f950c23e3c5971055b02308fff7bc0",
    "models": 56,
    "fields": 742
   }
  ],
  "verdict_counts": {
   "NEEDS GUARD": 7,
-  "NOT DETECTABLE FROM THE SCHEMA": 15,
+  "NOT DETECTABLE FROM THE SCHEMA": 17,
   "NOT FOUND": 27,
-  "SAME": 334,
+  "SAME": 332,
   "SAME (accepted)": 12
  },
  "same_with_a_unit_unrecorded": 12,
@@ -4664,10 +4664,10 @@
    "from": "2026.6.5",
    "to": "source",
    "counts": {
-    "added": 64,
+    "added": 66,
     "default": 16,
     "enum": 2,
-    "removed": 60,
+    "removed": 62,
     "type": 5,
     "unit": 132,
     "unit notation": 275
@@ -7178,6 +7178,18 @@
     ],
     [
      "SiteProperties",
+     "temperature_air_annual_mean",
+     "added",
+     "number"
+    ],
+    [
+     "SiteProperties",
+     "temperature_air_month_mean_diffmax",
+     "added",
+     "number"
+    ],
+    [
+     "SiteProperties",
      "timezone",
      "default",
      "0.0 -> null"
@@ -7631,6 +7643,18 @@
      "surface_area_hot_water_tank",
      "unit notation",
      "m^2 -> m2"
+    ],
+    [
+     "StebbsProperties",
+     "temperature_air_annual_mean",
+     "removed",
+     "number"
+    ],
+    [
+     "StebbsProperties",
+     "temperature_air_month_mean_diffmax",
+     "removed",
+     "number"
     ],
     [
      "StebbsProperties",
@@ -18020,9 +18044,12 @@
        "default": "10.0"
       }
      }
-    }
+    },
+    "converter_functions": [
+     "_move_site_air_temperatures"
+    ]
    },
-   "verdict": "SAME"
+   "verdict": "NOT DETECTABLE FROM THE SCHEMA"
   },
   {
    "line": 279,
@@ -23096,9 +23123,12 @@
        "default": "10.0"
       }
      }
-    }
+    },
+    "converter_functions": [
+     "_move_site_air_temperatures"
+    ]
    },
-   "verdict": "SAME"
+   "verdict": "NOT DETECTABLE FROM THE SCHEMA"
   },
   {
    "line": 397,

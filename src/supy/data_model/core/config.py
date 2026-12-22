@@ -91,6 +91,7 @@ from . import exit_gate, shared_build
 from .type import (
     DataModelBase,
     RefValue,
+    SITE_AIR_TEMPERATURE_FIELDS,
     SurfaceType,
     _EHC_ACTIVE_CONTEXT,
     _EHC_IMPLICIT_CONTEXT,
@@ -99,6 +100,7 @@ from .type import (
     _OHM_ACTIVE_CONTEXT,
     _ROUGHNESS_IN_ACTIVE_CONTEXT,
     _RSL_METHOD_CONTEXT,
+    _SITE_AIR_TEMPERATURES_CONTEXT,
     _SNOW_ACTIVE_CONTEXT,
     _SOIL_OBSERVED_CONTEXT,
     _SPARTACUS_ACTIVE_CONTEXT,
@@ -112,7 +114,7 @@ from .type import (
     is_finite_real_number,
     is_lambda_c_active,
     is_non_finite_value,
-    is_ohm_active_for_storage_heat,
+    is_ohm_inc_qf_read,
     is_roughness_in_active,
     is_spartacus_active_for_net_radiation,
     is_vertical_layers_active,
@@ -123,12 +125,14 @@ from .type import (
     resolve_emissions_code,
     resolve_net_radiation_code,
     storage_heat_code_context,
+    leave_out_unusable_layers,
     surface_thermal_layer_contract,
     resolve_roughness_mom_code,
     resolve_rsl_code,
     resolve_snow_use_code,
     resolve_soil_moisture_code,
     resolve_stebbs_method_code,
+    resolve_site_air_temperature_fields,
     resolve_stebbs_shared_temp_fields,
     resolve_storage_heat_code,
     site_non_water_active,
@@ -185,6 +189,7 @@ from ..validation.required_fields import (
     WATER_USE_MODELLED,
 )
 from .field_errors import RuleFinding, StructuredRuleError
+from .physics_written import refuse_numeric_option_codes, respell_options
 from ..validation.applicability import inspect_switches
 from ..validation.read_conditions import absent_field_code
 from ..validation.rules import hard_invariants as stebbs_checks, snow_kernels
@@ -231,6 +236,7 @@ from ..validation.rules.land_cover_kernels import (
     check_soil_observation,
     check_vegetation_albedo_range,
     check_zero_soil_depth,
+    initial_vegetation_albedo,
 )
 from ..validation.rules.site_kernels import (
     CONDUCTANCE_CRITICAL_PARAMS,
@@ -1301,7 +1307,7 @@ class SUEWSConfig(DataModelBase):
 
     @staticmethod
     def _resolve_stebbs_shared_temp_fields_for_context(data: Any) -> frozenset[str]:
-        """Return ``properties.stebbs`` temperature fields actively consumed by EHC/DyOHM."""
+        """Return ``properties.stebbs`` temperature fields actively consumed by EHC."""
         if not isinstance(data, (SUEWSConfig, Mapping)):
             return frozenset()
         return resolve_stebbs_shared_temp_fields(
@@ -1332,6 +1338,7 @@ class SUEWSConfig(DataModelBase):
                 "emissions_active": True,
                 "roughness_in_active": True,
                 "lambda_c_active": True,
+                "air_temperatures_read": frozenset(SITE_AIR_TEMPERATURE_FIELDS),
                 "rsl_method_code": None,
             }
         phys = cls._extract_physics_from_config_data(data)
@@ -1356,12 +1363,13 @@ class SUEWSConfig(DataModelBase):
             "stebbs_setpoint_profile_active": stebbs_setpoint_profile_active,
             "ehc_active": ehc_active,
             "ehc_implicit_active": ehc_implicit_active,
-            "ohm_active": is_ohm_active_for_storage_heat(sh_code),
+            "ohm_active": is_ohm_inc_qf_read(sh_code),
             "spartacus_active": is_spartacus_active_for_net_radiation(nrad_code),
             "vertical_layers_active": is_vertical_layers_active(sh_code, nrad_code),
             "emissions_active": is_anthropogenic_emissions_active(em_code),
             "roughness_in_active": is_roughness_in_active(mom_code, rsl_code),
             "lambda_c_active": is_lambda_c_active(sh_code),
+            "air_temperatures_read": resolve_site_air_temperature_fields(phys),
             "rsl_method_code": rsl_code,
         }
 
@@ -1384,6 +1392,7 @@ class SUEWSConfig(DataModelBase):
         emissions_active: bool = True,
         roughness_in_active: bool = True,
         lambda_c_active: bool = True,
+        air_temperatures_read: frozenset[str] = frozenset(SITE_AIR_TEMPERATURE_FIELDS),
         rsl_method_code: int | None = None,
     ):
         """Propagate scheme activation flags into nested model/site/surface/state validators."""
@@ -1411,11 +1420,13 @@ class SUEWSConfig(DataModelBase):
         tok_em = _EMISSIONS_ACTIVE_CONTEXT.set(emissions_active)
         tok_rough = _ROUGHNESS_IN_ACTIVE_CONTEXT.set(roughness_in_active)
         tok_lambda = _LAMBDA_C_ACTIVE_CONTEXT.set(lambda_c_active)
+        tok_air = _SITE_AIR_TEMPERATURES_CONTEXT.set(air_temperatures_read)
         tok_rsl = _RSL_METHOD_CONTEXT.set(rsl_method_code)
         try:
             yield
         finally:
             _RSL_METHOD_CONTEXT.reset(tok_rsl)
+            _SITE_AIR_TEMPERATURES_CONTEXT.reset(tok_air)
             _LAMBDA_C_ACTIVE_CONTEXT.reset(tok_lambda)
             _ROUGHNESS_IN_ACTIVE_CONTEXT.reset(tok_rough)
             _EMISSIONS_ACTIVE_CONTEXT.reset(tok_em)
@@ -2833,12 +2844,13 @@ class SUEWSConfig(DataModelBase):
         ehc_implicit_active = ehc_active and (
             ehc_coupling is None or ehc_coupling != 0
         )
-        ohm_active = is_ohm_active_for_storage_heat(sh_code)
+        ohm_active = is_ohm_inc_qf_read(sh_code)
         spartacus_active = is_spartacus_active_for_net_radiation(nrad_code)
         vl_active = is_vertical_layers_active(sh_code, nrad_code)
         emissions_active = is_anthropogenic_emissions_active(em_code)
         roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
         lambda_c_active = is_lambda_c_active(sh_code)
+        air_temperatures_read = resolve_site_air_temperature_fields(physics)
 
         findings: list[RuleFinding] = []
 
@@ -3022,10 +3034,19 @@ class SUEWSConfig(DataModelBase):
             scalar_active = site_scheme_scalar_activity(
                 roughness_in_active=roughness_in_active,
                 lambda_c_active=lambda_c_active,
+                air_temperatures_read=air_temperatures_read,
                 non_water_active=non_water_on,
                 runoff_to_water_active=site_runoff_to_water_active(lc),
                 rsl_may_run=site_rsl_may_run(rsl_code, lc),
             )
+            for fname in SITE_AIR_TEMPERATURE_FIELDS:
+                # Set while unread, a numeric string is kept; it becomes a
+                # number once a scheme reads the field.
+                raw = getattr(props, fname, None)
+                if scalar_active[fname] and isinstance(_unwrap_value(raw), str):
+                    ok, normalised = normalise_inactive_stebbs_scalar(raw)
+                    if ok and not isinstance(_unwrap_value(normalised), str):
+                        setattr(props, fname, normalised)
             scalar_values = {
                 fname: _unwrap_value(getattr(props, fname, None))
                 for fname in scalar_active
@@ -3170,12 +3191,11 @@ class SUEWSConfig(DataModelBase):
             initial_states = site.initial_states
 
             vegetated_surfaces = [
-                (land_cover.evetr, initial_states.evetr, False),
-                (land_cover.dectr, initial_states.dectr, False),
-                (land_cover.grass, initial_states.grass, True),
+                (name, getattr(land_cover, name), getattr(initial_states, name))
+                for name in ("evetr", "dectr", "grass")
             ]
 
-            for surface_props, surface_state, is_grass in vegetated_surfaces:
+            for surface, surface_props, surface_state in vegetated_surfaces:
                 if surface_props is None or surface_state is None:
                     continue
 
@@ -3201,29 +3221,38 @@ class SUEWSConfig(DataModelBase):
                 if lai_min_val is None:
                     lai_min_val = LAIParams.model_fields["lai_min"].default
 
-                lai_range = lai_max_val - lai_min_val
-                if lai_range <= 0:
-                    lai_ratio = 0.0
-                else:
-                    lai_ratio = (lai_val - lai_min_val) / lai_range
-                    lai_ratio = min(max(lai_ratio, 0.0), 1.0)
-
                 alb_min_val = _unwrap_value(surface_props.alb_min)
                 alb_max_val = _unwrap_value(surface_props.alb_max)
                 if alb_min_val is None or alb_max_val is None:
                     continue
 
-                alb_range = alb_max_val - alb_min_val
-                if is_grass:
-                    alb_calc = alb_max_val - alb_range * lai_ratio
-                else:
-                    alb_calc = alb_min_val + alb_range * lai_ratio
+                alb_calc = initial_vegetation_albedo(
+                    surface=surface,
+                    lai_id=lai_val,
+                    lai_min=lai_min_val,
+                    lai_max=lai_max_val,
+                    alb_min=alb_min_val,
+                    alb_max=alb_max_val,
+                )
 
                 # Intentional in-place mutation of the Pydantic model instance.
                 # model_validator(mode='after') receives the fully-constructed
                 # object, so attribute assignment is safe here. This runs before
                 # validate_albedo_ranges (validators execute in definition order).
-                surface_state.alb_id = alb_calc
+                existing_alb = surface_state.alb_id
+                existing_ref = (
+                    existing_alb.ref if isinstance(existing_alb, RefValue) else None
+                )
+                was_set = "alb_id" in surface_state.__pydantic_fields_set__
+                surface_state.alb_id = (
+                    RefValue(value=alb_calc, ref=existing_ref)
+                    if existing_ref is not None
+                    else alb_calc
+                )
+                if not was_set:
+                    surface_state.__pydantic_fields_set__.discard("alb_id")
+                if hasattr(surface_state, "_derived_alb_id"):
+                    surface_state._derived_alb_id = (float(alb_calc), was_set)
 
         return self
 
@@ -4863,7 +4892,7 @@ class SUEWSConfig(DataModelBase):
                 entries,
                 physics_params=REQUIRED_PHYSICS_OPTIONS,
                 stebbs_params=REQUIRED_STEBBS_SWITCHES,
-                ohm_active=is_ohm_active_for_storage_heat(
+                ohm_active=is_ohm_inc_qf_read(
                     resolve_storage_heat_code(physics)
                 ),
                 stebbs_active=self._composed_stebbsmethod() != 0,
@@ -5757,6 +5786,46 @@ class SUEWSConfig(DataModelBase):
         profiles.
         """
         self.validate_for_engine(require_land_cover=False, require_drainage=False)
+
+    def resolve_parameters(
+        self,
+        *,
+        provenance: Any = None,
+        relations: Any = None,
+        applied_fix_paths: frozenset[str] = frozenset(),
+    ) -> tuple["SUEWSConfig", Any]:
+        """Resolve duplicated parameters onto an independent copy of ``self``.
+
+        Leaves ``self`` and ``self.model_fields_set`` unchanged. Configurations
+        reconstructed via ``from_df_state`` are reported as already resolved;
+        unchecked configurations (``use_conditional_validation=False`` /
+        ``model_construct``) are reported as skipped.
+
+        Parameters
+        ----------
+        provenance : UserProvenance, optional
+            Pre-captured leaf-level authorship. Captured from ``self`` when
+            omitted.
+        relations : RelationRegistry or sequence of ParameterRelation, optional
+            Custom relation registry or sequence (used for isolated testing
+            without mutating global state). Defaults to the production
+            registry.
+        applied_fix_paths : frozenset of str, optional
+            Canonical paths written by Phase B applied scientific fixes.
+
+        Returns
+        -------
+        tuple of (SUEWSConfig, ResolutionReport)
+            Independent resolved copy and its structured resolution report.
+        """
+        from .resolution import resolve_config_parameters  # ruff: ignore[import-outside-top-level]
+
+        return resolve_config_parameters(
+            self,
+            provenance=provenance,
+            relations=relations,
+            applied_fix_paths=applied_fix_paths,
+        )
 
     def _validate_engine_contracts(
         self,
@@ -6983,12 +7052,13 @@ class SUEWSConfig(DataModelBase):
         ehc_implicit_active = ehc_active and (
             ehc_coupling is None or ehc_coupling != 0
         )
-        ohm_active = is_ohm_active_for_storage_heat(sh_code)
+        ohm_active = is_ohm_inc_qf_read(sh_code)
         spartacus_active = is_spartacus_active_for_net_radiation(nrad_code)
         vl_active = is_vertical_layers_active(sh_code, nrad_code)
         emissions_active = is_anthropogenic_emissions_active(em_code)
         roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
         lambda_c_active = is_lambda_c_active(sh_code)
+        air_temperatures_read = resolve_site_air_temperature_fields(physics)
 
         if physics is not None and hasattr(physics, "_sync_physics_validation_state"):
             physics._sync_physics_validation_state(
@@ -7019,6 +7089,7 @@ class SUEWSConfig(DataModelBase):
                         vertical_layers_active=vl_active,
                         roughness_in_active=roughness_in_active,
                         lambda_c_active=lambda_c_active,
+                        air_temperatures_read=air_temperatures_read,
                         rsl_method_code=rsl_code,
                         config=self,
                     )
@@ -8545,6 +8616,7 @@ class SUEWSConfig(DataModelBase):
                 config_data,
                 None if yaml_path is None else str(yaml_path),
             )
+            refuse_numeric_option_codes(config_data)
         config_data = cls._prepare_radiation_memory_input(config_data)
         config_data = cls._prepare_continuation_state_input(config_data)
 
@@ -8743,10 +8815,12 @@ class SUEWSConfig(DataModelBase):
         Returns:
             pd.DataFrame: DataFrame containing SUEWS configuration state
         """
-        self.validate_for_serialisation()
+        from .resolution import resolve_for_export  # ruff: ignore[import-outside-top-level]
+
+        resolved, _ = resolve_for_export(self, contract="serialisation")
         if use_conditional_validation and _validation_available:
             # Pre-validate configuration before conversion
-            config_data = self.model_dump()
+            config_data = resolved.model_dump()
             try:
                 enhanced_to_df_state_validation(config_data, strict=strict)
             except ValueError:
@@ -8762,7 +8836,7 @@ class SUEWSConfig(DataModelBase):
             )
 
         # Proceed with DataFrame conversion under full scheme-activation context
-        phys = getattr(self.model, "physics", None)
+        phys = getattr(resolved.model, "physics", None)
         stebbs_code = resolve_stebbs_method_code(phys)
         stebbs_phys = getattr(phys, "stebbs", None) if phys is not None else None
         setpoint_raw = (
@@ -8776,22 +8850,23 @@ class SUEWSConfig(DataModelBase):
         try:
             with (
                 storage_heat_code_context(resolve_storage_heat_code(phys)),
-                type(self)._scheme_validation_context(
-                    **type(self)._resolve_scheme_context_kwargs(
-                        self, stebbs_setpoint_profile_active=setpoint_profile_active
+                type(resolved)._scheme_validation_context(
+                    **type(resolved)._resolve_scheme_context_kwargs(
+                        resolved,
+                        stebbs_setpoint_profile_active=setpoint_profile_active,
                     )
                 ),
             ):
                 grid_ids = []
                 site_col_dicts = []
-                for site in self.sites:
+                for site in resolved.sites:
                     grid_id = site.gridiv
                     grid_ids.append(grid_id)
                     site_cols = site._to_df_state_cols(grid_id)
-                    model_cols = self.model._to_df_state_cols(grid_id)
+                    model_cols = resolved.model._to_df_state_cols(grid_id)
                     merge_df_state_cols(site_cols, model_cols)
-                    site_cols[("config", "0")] = self.name
-                    site_cols[("description", "0")] = self.description
+                    site_cols[("config", "0")] = resolved.name
+                    site_cols[("description", "0")] = resolved.description
                     site_col_dicts.append(site_cols)
 
                 if not site_col_dicts:
@@ -8882,6 +8957,16 @@ class SUEWSConfig(DataModelBase):
 
 
         return df
+
+    def _to_run_df_state(self) -> pd.DataFrame:
+        """Return the state a run starts from.
+
+        As :meth:`to_df_state`, but a ``vertical_layers`` block that no active
+        scheme reads and that ``df_state`` cannot represent is left out, so it
+        never stops a run. The configuration itself keeps the block.
+        """
+        with leave_out_unusable_layers():
+            return self.to_df_state()
 
     @classmethod
     def from_df_state(cls, df: pd.DataFrame) -> "SUEWSConfig":
@@ -9032,9 +9117,8 @@ class SUEWSConfig(DataModelBase):
         # A configuration built without validation is skipped by its admission.
         self.revalidate()
         # Use mode='json' to serialize enums as their values. round_trip
-        # leaves out computed fields (stebbs.deep_soil_temperature): they are
-        # derived, so a stale copy in the YAML would fail the next load once
-        # its source changed (gh#2001).
+        # leaves out computed fields: they are derived, so a stale copy in the
+        # YAML would fail the next load once its source changed (gh#2001).
         config_dict = self.model_dump(exclude_none=True, mode="json", round_trip=True)
 
         # An explicit null forcing file means "forcing supplied at runtime"
@@ -9451,6 +9535,10 @@ class SUEWSConfig(DataModelBase):
         # stay clean and the field does not appear in user-facing exports.
         if config_dict.get("strict_initial_state_bounds") is True:
             config_dict.pop("strict_initial_state_bounds", None)
+
+        # The dump carries option codes; a file names its options (gh#2913).
+        # First, because ``constant`` takes in its internal-only fraction.
+        respell_options(config_dict)
 
         if not include_internal:
             _strip_internal_fields(config_dict, type(self))

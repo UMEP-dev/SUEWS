@@ -86,13 +86,12 @@ def test_kdown_split_method_rejects_unknown_values(value):
 
 
 @pytest.mark.parametrize(("name", "code"), [("perez", 3), ("reindl", 4)])
-@pytest.mark.parametrize("form", ["name", "wrapped_name", "wrapped_code"])
+@pytest.mark.parametrize("form", ["name", "wrapped_name"])
 @pytest.mark.parametrize("validate", [True, False])
 def test_shortwave_split_roundtrips_via_mapping_and_yaml(
     sample_yaml_path, tmp_path, name, code, form, validate
 ):
-    selector = {"name": name, "wrapped_name": {"value": name},
-                "wrapped_code": {"value": code}}[form]
+    selector = {"name": name, "wrapped_name": {"value": name}}[form]
     payload = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
     payload["model"]["physics"]["kdown_split_method"] = selector
     config = SUEWSConfig.from_dict(payload, use_conditional_validation=validate)
@@ -102,8 +101,8 @@ def test_shortwave_split_roundtrips_via_mapping_and_yaml(
     if validate:
         assert _method_code(restored.model.physics.kdown_split_method) == code
     else:
-        # The explicitly unchecked path preserves raw values without coercion.
-        assert restored.model["physics"]["kdown_split_method"] == selector
+        # The unchecked path keeps the raw model; saving writes the plain name.
+        assert restored.model["physics"]["kdown_split_method"] == name
 
 
 _SITE_SCALARS = {
@@ -275,7 +274,7 @@ def test_saved_file_writes_the_fraction_once(tmp_path):
     text = saved.read_text(encoding="utf-8")
     assert text.count("sw_dn_direct_frac") == 1
     data = yaml.safe_load(text)
-    data["model"]["physics"]["sw_dn_direct_frac"] = 0.6
+    data["model"]["physics"]["kdown_split_method"]["constant"]["sw_dn_direct_frac"] = 0.6
     edited = tmp_path / "edited.yml"
     edited.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 

@@ -76,8 +76,7 @@ does not catch a YAML that loads unchanged but behaves differently.
 Between formal releases we use PEP 440 `.devN` suffixes rather than
 inflating the CalVer number once per PR. This keeps the "target
 release" label stable throughout development while still satisfying
-the CI lint (which only checks that `CURRENT_SCHEMA_VERSION` moves
-*at all* when `src/supy/data_model/` is touched).
+the CI gate (see "CI gate and bypass label" below).
 
 **Naming rule:**
 
@@ -261,12 +260,28 @@ When reviewing a PR that touches `src/supy/data_model/`:
 ## CI gate and bypass label
 
 The `.github/workflows/schema-version-audit.yml` workflow runs
-`scripts/lint/check_schema_version_bump.py` on every PR. The script fast-skips
-when no YAML-owned model under `src/supy/data_model/core/**` (excluding forcing
-validation and DataFrame rename helpers) or
-`src/supy/sample_data/sample_config.yml` changed. If those paths changed but
-`src/supy/data_model/configuration/version.py` did not, the job fails with
-remediation guidance pointing at this rule.
+`scripts/lint/check_schema_version_bump.py` on every PR. The script exports the
+configuration schema and the names of the physics options from the base and from
+the PR. When the two differ in a field, type, option, default, unit or limit and
+`CURRENT_SCHEMA_VERSION` has the same value, the job fails and lists what
+differs. Unless the version moved, it also fails when it cannot import one of the
+two trees, for example because the PR renames a module that the export reads.
+[fact: git grep -n "def test_a_schema_change_needs_a_bump\|def test_a_module_that_leaves_the_package_is_not_a_pass" test/tooling/test_check_schema_version_bump.py]
+
+The gate compares schemas, not a list of changed files. When this was decided,
+61 commits to master since 1 December 2026 had touched a watched file, and 50 of
+them had needed the bypass label although they changed neither the schema nor
+the version (#3063). A change that needed a bump and merged because the gate did
+not stop it would be evidence against this decision.
+[decision: software maintainer, 2026-12-22]
+
+The gate does not see what the code does with a file while the schema stays the
+same: a loader or validator that now refuses an existing file or reads it
+differently, such as when the loader stopped reading physics options given as a
+number (#3033).
+[fact: git grep -n "loader decides in code does not show" scripts/lint/export_yaml_schema.py]
+The author of such a change says so in the PR, and the reviewer looks for it.
+[procedure: Principle 2]
 
 Forcing and output contract sources are intentionally outside this boundary.
 They have independent semantic-version owners. Their append-only release
@@ -283,13 +298,18 @@ PR. This closes the loop opened by gh#1304 (where the version number
 was the missing piece) -- now the user-facing explanation of what
 changed has to move with it, or CI blocks the merge.
 
-Bypass (for genuinely cosmetic diffs -- docstrings, comments,
-formatting, non-structural value tweaks): a maintainer adds the
-`0-ci:schema-audit-ok` label to the pull request. The workflow reads labels
-before running and short-circuits when that label is present. The
-label is deliberately specific to this gate so it cannot be
-absent-mindedly reused for unrelated bypasses.
+Bypass (for a schema change that "When to bump" exempts, such as an `Optional`
+field whose default reproduces the previous behaviour, and for trees that cannot
+be compared, once a reviewer has checked that the schema stays the same): a
+maintainer adds the `0-ci:schema-audit-ok` label to the pull request. The label
+is deliberately specific to this gate so it cannot be absent-mindedly reused for
+unrelated bypasses.
+[procedure: Principle 2]
+The workflow reads labels before running and short-circuits when that label is
+present.
+[fact: git grep -n "BYPASS_LABEL: '0-ci:schema-audit-ok'" .github/workflows/schema-version-audit.yml]
 
 Corollary: a contributor should not add the label themselves. If CI
-fails and you believe your diff is cosmetic, explain in the PR thread
+fails and you believe no bump is needed, explain why in the PR thread
 and ask a maintainer to apply the label.
+[procedure: Principle 2]

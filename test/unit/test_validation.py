@@ -38,9 +38,9 @@ from supy.data_model.core.state import (
     InitialStates,
 )
 from supy.data_model.core.type import RefValue
+from supy.data_model.validation.catalogue.rules_core import RulesRegistry
 from supy.data_model.validation.core.utils import check_missing_params
 from supy.data_model.validation.pipeline.science_checks import (
-    RulesRegistry,
     ValidationContext,
     adjust_model_option_rcmethod,
     adjust_model_option_setpointmethod,
@@ -1163,33 +1163,25 @@ def test_adjust_model_option_setpointmethod_sets_profiles_to_null_when_0_or_1():
     assert any(a.parameter == "building_archetype.profile_setpoint_temperature_heating_air.working_day" for a in adjustments)
     assert any(a.parameter == "building_archetype.profile_setpoint_temperature_cooling_air.holiday" for a in adjustments)
 
-def test_adjust_model_option_setpointmethod_sets_profiles_to_null_when_1():
-    # setpoint == 1: should nullify all profile entries (when STEBBS is active)
+def test_adjust_model_option_setpointmethod_clears_what_a_partial_profile_has():
+    # setpoint == 1, with no cooling profile and no holiday in the heating profile
+    heating = {"working_day": {"0": 21.0}}
     yaml_data = {
         "model": {"physics": {"stebbs": {"enabled": {"value": True}, "setpoint": {"value": 1}}}},
         "sites": [{
             "name": "site1",
             "properties": {
-                "building_archetype": {
-                    "profile_setpoint_temperature_heating_air": {
-                        "working_day": {"0": 21.0},
-                        "holiday": {"0": 20.0},
-                    },
-                    "profile_setpoint_temperature_cooling_air": {
-                        "working_day": {"0": 25.0},
-                        "holiday": {"0": 24.0},
-                    },
-                }
+                "building_archetype": {"profile_setpoint_temperature_heating_air": heating},
             }
         }],
     }
     updated, adjustments = adjust_model_option_setpointmethod(yaml_data)
-    ba = updated["sites"][0]["properties"]["building_archetype"]
-    for prof in ["profile_setpoint_temperature_heating_air", "profile_setpoint_temperature_cooling_air"]:
-        for daytype in ["working_day", "holiday"]:
-            for hour in ba[prof][daytype]:
-                assert ba[prof][daytype][hour] is None
-    assert any(a.parameter == "building_archetype.profile_setpoint_temperature_heating_air.working_day" for a in adjustments)
+    assert updated["sites"][0]["properties"]["building_archetype"] == {
+        "profile_setpoint_temperature_heating_air": {"working_day": {"0": None}}
+    }
+    assert [a.parameter for a in adjustments] == [
+        "building_archetype.profile_setpoint_temperature_heating_air.working_day"
+    ]
 
 def test_adjust_model_option_setpointmethod_sets_temps_to_null_when_2():
     # setpoint == 2: should nullify setpoint_temperature_heating_air and setpoint_temperature_cooling_air
@@ -1967,7 +1959,7 @@ def test_adjust_model_option_stebbsmethod_nullification(wwr, nullify, keep):
     # Adjustments
     if wwr in (0.0, 1.0):
         assert adjustments
-        assert all(a.new_value is None for a in adjustments)
+        assert all(a.new_value == "null" for a in adjustments)
     else:
         assert adjustments == []
 
@@ -2259,7 +2251,7 @@ def test_is_physics_explicitly_configured_false_for_unknown_option():
 def test_explicit_rsl_method_gates_rsl_validation_contract():
     """Explicit roughness_sublayer=2 triggers the RSL faibldg check; omitted does not."""
     data_explicit = _load_sample_config_dict()
-    data_explicit["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    data_explicit["model"]["physics"]["roughness_sublayer"] = {"value": "variable"}
     data_explicit["sites"][0]["properties"]["land_cover"]["bldgs"]["faibldg"] = {
         "value": None
     }
@@ -2281,14 +2273,14 @@ def test_explicit_rsl_method_gates_rsl_validation_contract():
 def test_explicit_storage_heat_dyohm_gates_storage_validation_contract():
     """Explicit storage_heat=6 enables DyOHM storage validation through from_dict."""
     data = _load_sample_config_dict()
-    data["model"]["physics"]["storage_heat"] = {"value": 6}
+    data["model"]["physics"]["storage_heat"] = {"value": "dyohm"}
     cfg = SUEWSConfig.from_dict(data)
     assert cfg._is_physics_explicitly_configured("storage_heat") is True
     assert cfg._needs_storage_validation() is True
 
     # Removing building thermal layers under explicit DyOHM must fail validation.
     data_missing_layers = _load_sample_config_dict()
-    data_missing_layers["model"]["physics"]["storage_heat"] = {"value": 6}
+    data_missing_layers["model"]["physics"]["storage_heat"] = {"value": "dyohm"}
     data_missing_layers["sites"][0]["properties"]["land_cover"]["bldgs"][
         "thermal_layers"
     ] = {"dz": {"value": []}, "k": {"value": []}, "rho_cp": {"value": []}}
@@ -2618,11 +2610,8 @@ def test_phase_b_storageheatmethod_ohmincqf_validation(registry):
     ]
     assert len(storage_results) == 1
     assert storage_results[0].status == "ERROR"
-    assert (
-        "StorageHeatMethod is set to 1 and OhmIncQf is set to 1"
-        in storage_results[0].message
-    )
-    assert "You should switch to OhmIncQf=0" in storage_results[0].message
+    assert "storage_heat is ohm and ohm_inc_qf is include" in storage_results[0].message
+    assert "{ohm: {include_qf: false}}" in storage_results[0].message
 
     # Test compatible combination: StorageHeatMethod=1 with OhmIncQf=0
     yaml_data_compatible = {
@@ -2875,8 +2864,8 @@ def test_phase_b_storageheatmethod_stebbs_requires_spartacus(registry):
     ]
     assert len(radiation_results) == 1
     assert radiation_results[0].status == "ERROR"
-    assert "requires a SPARTACUS-Surface NetRadiationMethod" in radiation_results[0].message
-    assert "1001, 1002, or 1003" in radiation_results[0].message
+    assert "requires a SPARTACUS-Surface net_radiation option" in radiation_results[0].message
+    assert "SPARTACUS-Surface" in radiation_results[0].message
 
 
 @pytest.mark.parametrize(
@@ -2925,7 +2914,7 @@ def test_phase_b_ohmincqf_include_requires_ohm_like_storage(registry):
     ]
     assert len(storage_results) == 1
     assert storage_results[0].status == "PASS"
-    assert "does not use OHM" in storage_results[0].message
+    assert "does not read it" in storage_results[0].message
 
 
 def test_phase_b_rcmethod_requires_stebbs_enabled(registry):
@@ -2971,12 +2960,12 @@ def test_phase_b_rcmethod_requires_stebbs_enabled(registry):
 def test_phase_b_rsl_stabilitymethod_validation(registry):
     """Test that existing RSL-StabilityMethod validation still works in Phase B."""
 
-    # Test incompatible combination: rslmethod=2 requires stabilitymethod=3
+    # Test incompatible combination: rslmethod=2 requires stabilitymethod 3 or 4
     yaml_data_incompatible = {
         "model": {
             "physics": {
                 "roughness_sublayer": {"value": 2},
-                "stability": {"value": 1},  # Should be 3
+                "stability": {"value": 1},  # Should be 3 or 4
             }
         }
     }
@@ -2987,8 +2976,8 @@ def test_phase_b_rsl_stabilitymethod_validation(registry):
     rsl_results = [r for r in results if "rslmethod-stabilitymethod" in r.parameter]
     assert len(rsl_results) == 1
     assert rsl_results[0].status == "ERROR"
-    assert "rslmethod == 2" in rsl_results[0].message
-    assert "stabilitymethod must be 3" in rsl_results[0].message
+    assert "roughness_sublayer (2)" in rsl_results[0].message
+    assert "needs stability CN98 or BH71" in rsl_results[0].message
 
 
 def test_phase_b_model_option_dependencies_comprehensive(registry):
@@ -3026,7 +3015,7 @@ def test_phase_b_model_option_dependencies_comprehensive(registry):
             "physics": {
                 "storage_heat": {"value": 1},  # OHM_WITHOUT_QF
                 "ohm_inc_qf": {"value": 0},  # EXCLUDE - compatible
-                "roughness_sublayer": {"value": 2},  # Should require stabilitymethod=3
+                "roughness_sublayer": {"value": 2},  # Requires stability 3 or 4
                 "stability": {"value": 1},  # Wrong value - incompatible
             }
         }
@@ -3080,10 +3069,10 @@ def test_phase_b_annual_mean_air_temperature_from_cru(cru_data_available):
                 "properties": {
                     "lat": {"value": test_lat},
                     "lng": {"value": test_lon},
+                    "temperature_air_annual_mean": {
+                        "value": 999.0
+                    },  # Wrong value to be updated
                     "stebbs": {
-                        "temperature_air_annual_mean": {
-                            "value": 999.0
-                        },  # Wrong value to be updated
                         "temperature_air_outdoor_initial": {
                             "value": 999.0
                         },  # Will be updated with monthly temp
@@ -3098,7 +3087,7 @@ def test_phase_b_annual_mean_air_temperature_from_cru(cru_data_available):
     updated_data, adjustments = adjust_surface_temperatures(yaml_data, start_date)
 
     # Check that temperature_air_annual_mean was updated
-    updated_annual_temp = updated_data["sites"][0]["properties"]["stebbs"][
+    updated_annual_temp = updated_data["sites"][0]["properties"][
         "temperature_air_annual_mean"
     ]["value"]
     assert updated_annual_temp == annual_temp, (
@@ -3107,15 +3096,13 @@ def test_phase_b_annual_mean_air_temperature_from_cru(cru_data_available):
 
     # Check that adjustment was recorded
     annual_temp_adjustments = [
-        adj for adj in adjustments if adj.parameter == "stebbs.temperature_air_annual_mean"
+        adj for adj in adjustments if adj.parameter == "temperature_air_annual_mean"
     ]
     assert len(annual_temp_adjustments) == 1
     adj = annual_temp_adjustments[0]
-    assert adj.old_value == pytest.approx(999.0)
-    assert adj.new_value == pytest.approx(annual_temp)
-    assert adj.unit == "C"
-    assert "CRU TS4.06" in adj.reason
-    assert "annual mean" in adj.reason
+    assert adj.old_value == "999.0"
+    assert f"{annual_temp}" in adj.new_value
+    assert "CRU annual mean" in adj.reason
     assert "1991-2020" in adj.reason
 
 
@@ -3140,11 +3127,9 @@ def test_phase_b_annual_mean_air_temperature_no_update_if_same(cru_data_availabl
                 "properties": {
                     "lat": {"value": test_lat},
                     "lng": {"value": test_lon},
-                    "stebbs": {
-                        "temperature_air_annual_mean": {
-                            "value": annual_temp
-                        },  # Already correct
-                    },
+                    "temperature_air_annual_mean": {
+                        "value": annual_temp
+                    },  # Already correct
                 },
                 "initial_states": {},
             }
@@ -3156,15 +3141,15 @@ def test_phase_b_annual_mean_air_temperature_no_update_if_same(cru_data_availabl
 
     # Check that NO adjustment was made (value already correct)
     annual_temp_adjustments = [
-        adj for adj in adjustments if adj.parameter == "stebbs.temperature_air_annual_mean"
+        adj for adj in adjustments if adj.parameter == "temperature_air_annual_mean"
     ]
     assert len(annual_temp_adjustments) == 0, (
         "Should not adjust if value already correct"
     )
 
 
-def test_phase_b_annual_mean_air_temperature_missing_stebbs():
-    """Test graceful handling when temperature_air_annual_mean is not in stebbs."""
+def test_phase_b_annual_mean_air_temperature_missing():
+    """Test graceful handling when temperature_air_annual_mean is not given."""
     from supy.data_model.validation.pipeline.science_checks import adjust_surface_temperatures
 
     # Test coordinates
@@ -3194,7 +3179,7 @@ def test_phase_b_annual_mean_air_temperature_missing_stebbs():
 
     # Check that no temperature_air_annual_mean adjustment was attempted
     annual_temp_adjustments = [
-        adj for adj in adjustments if adj.parameter == "stebbs.temperature_air_annual_mean"
+        adj for adj in adjustments if adj.parameter == "temperature_air_annual_mean"
     ]
     assert len(annual_temp_adjustments) == 0
 
@@ -3286,7 +3271,6 @@ def _tree_sync_land_cover(yaml_data: dict) -> dict:
 
 def test_phase_b_tree_cover_validator_warns_when_sync_is_feasible():
     """Validator reports tree-cover mismatch as a review warning."""
-    from supy.data_model.validation.pipeline.science_checks import create_science_report
     from supy.data_model.validation.catalogue.other_rules import (
         validate_land_cover_consistency,
     )
@@ -3312,12 +3296,6 @@ def test_phase_b_tree_cover_validator_warns_when_sync_is_feasible():
     )
     assert "trunk fraction" in tree_results[0].message
     assert tree_results[0].suggested_value is None
-    report = create_science_report(
-        validation_results=tree_results,
-        adjustments=[],
-        suggestions=[],
-    )
-    assert "differs from SPARTACUS lowest-layer tree fraction" in report
 
 
 def test_phase_b_tree_cover_validator_warns_when_ground_rebalance_is_unclear():
@@ -3813,89 +3791,6 @@ def test_forcing_validation_no_forcing_file_in_config():
         assert forcing_path is None
     finally:
         Path(config_path).unlink()
-
-
-def test_forcing_validation_report_integration():
-    """Test forcing errors are properly integrated into Phase A report."""
-    from supy.data_model.validation.pipeline.structure_checks import create_analysis_report
-
-    # Create test forcing errors
-    forcing_errors = [
-        "`pres` should be between [680, 1300] but 1 outliers are found at: [9]",
-        "`rain` should be between [0, inf] but 1 outliers are found at: [9]",
-    ]
-
-    # Generate report with forcing errors
-    report = create_analysis_report(
-        missing_params=[],
-        extra_params=[],
-        uptodate_filename="test.yml",
-        mode="public",
-        phase="A",
-        dimension_errors=[],
-        forcing_errors=forcing_errors,
-    )
-
-    # Verify forcing errors appear in ACTION NEEDED section
-    assert "## ACTION NEEDED" in report
-    assert "Found (2) forcing data validation error(s):" in report
-    assert "`pres` should be between [680, 1300]" in report
-    assert "`rain` should be between [0, inf]" in report
-    assert "Required fix: Review and correct forcing data file." in report
-    assert (
-        "Suggestion: You may want to plot the time series of your input data." in report
-    )
-
-    # Check single-line formatting
-    lines = report.split("\n")
-    for line in lines:
-        if "`pres`" in line or "`rain`" in line:
-            # Error message should be on one line (starting with --)
-            if line.strip().startswith("--"):
-                # Check it includes the complete message
-                assert "[9]" in line  # Index should be on same line
-
-
-def test_forcing_validation_can_be_disabled():
-    """Test that forcing validation can be disabled via parameter."""
-    from supy.data_model.validation.pipeline.structure_checks import (
-        annotate_missing_parameters,
-    )
-
-    sample_data_dir = trv_supy_module / "sample_data"
-    config_path = sample_data_dir / "sample_config.yml"
-
-    # Create temporary output files
-    with tempfile.NamedTemporaryFile(suffix=".yml", delete=False) as uptodate_f:
-        uptodate_path = uptodate_f.name
-    with tempfile.NamedTemporaryFile(suffix=".txt", delete=False) as report_f:
-        report_path = report_f.name
-
-    try:
-        # Run Phase A validation with forcing="off".
-        # `annotate_missing_parameters` takes str paths, so the packaged
-        # resource is materialised as a real file first.
-        with as_file(config_path) as config_file:
-            annotate_missing_parameters(
-                user_file=str(config_file),
-                standard_file=str(config_file),
-                uptodate_file=uptodate_path,
-                report_file=report_path,
-                mode="public",
-                phase="A",
-                nlayer=3,
-                forcing="off",
-            )
-
-        # Verify report does not contain forcing validation errors
-        with open(report_path, "r", encoding="utf-8") as f:
-            report_content = f.read()
-
-        assert "forcing data validation error" not in report_content.lower()
-    finally:
-        # Cleanup temporary files
-        Path(uptodate_path).unlink(missing_ok=True)
-        Path(report_path).unlink(missing_ok=True)
 
 
 def test_forcing_validation_line_number_accuracy():
@@ -4724,27 +4619,27 @@ model:
       freq: 3600
       dir: ./out
   physics:
-    net_radiation: {value: 3}
-    emissions: {value: 2}
-    storage_heat: {value: 1}
-    ohm_inc_qf: {value: 0}
-    roughness_length_momentum: {value: 1}
-    roughness_length_heat: {value: 2}
-    stability: {value: 3}
-    soil_moisture: {value: 0}
-    water_use: {value: 0}
-    roughness_sublayer: {value: 1}
-    roughness_sublayer_level: {value: 1}
-    surface_conductance: {value: 2}
-    snow_use: {value: 0}
+    net_radiation: {narp: {ldown: air}}
+    emissions: {heat: J11}
+    storage_heat: {value: ohm}
+    ohm_inc_qf: {value: exclude}
+    roughness_length_momentum: {value: fixed}
+    roughness_length_heat: {value: K09}
+    stability: {value: CN98}
+    soil_moisture: {value: modelled}
+    water_use: {value: modelled}
+    roughness_sublayer: {value: HF08}
+    roughness_sublayer_level: {value: basic}
+    surface_conductance: {value: W16}
+    snow_use: {value: disabled}
     stebbs:
       enabled: {value: false}
-      capacitance: {value: 0}
-      setpoint: {value: 0}
-      same_albedo_wall: {value: 0}
-      same_albedo_roof: {value: 0}
-      same_emissivity_wall: {value: 0}
-      same_emissivity_roof: {value: 0}
+      capacitance: {value: default}
+      setpoint: {value: constant}
+      same_albedo_wall: {value: disabled}
+      same_albedo_roof: {value: disabled}
+      same_emissivity_wall: {value: disabled}
+      same_emissivity_roof: {value: disabled}
 sites:
   - name: site
     gridiv: 1
@@ -4805,28 +4700,28 @@ model:
       freq: 3600
       dir: ./out
   physics:
-    net_radiation: {value: 3}
-    emissions: {value: 2}
-    storage_heat: {value: 1}
-    ohm_inc_qf: {value: 0}
-    roughness_length_momentum: {value: 1}
-    roughness_length_heat: {value: 2}
-    stability: {value: 3}
-    soil_moisture: {value: 0}
-    water_use: {value: 0}
-    roughness_sublayer: {value: 1}
-    frontal_area_index: {value: 1}
-    roughness_sublayer_level: {value: 1}
-    surface_conductance: {value: 2}
-    snow_use: {value: 0}
+    net_radiation: {narp: {ldown: air}}
+    emissions: {heat: J11}
+    storage_heat: {value: ohm}
+    ohm_inc_qf: {value: exclude}
+    roughness_length_momentum: {value: fixed}
+    roughness_length_heat: {value: K09}
+    stability: {value: CN98}
+    soil_moisture: {value: modelled}
+    water_use: {value: modelled}
+    roughness_sublayer: {value: HF08}
+    frontal_area_index: {value: modelled}
+    roughness_sublayer_level: {value: basic}
+    surface_conductance: {value: W16}
+    snow_use: {value: disabled}
     stebbs:
       enabled: {value: false}
-      capacitance: {value: 0}
-      setpoint: {value: 0}
-      same_albedo_wall: {value: 0}
-      same_albedo_roof: {value: 0}
-      same_emissivity_wall: {value: 0}
-      same_emissivity_roof: {value: 0}
+      capacitance: {value: default}
+      setpoint: {value: constant}
+      same_albedo_wall: {value: disabled}
+      same_albedo_roof: {value: disabled}
+      same_emissivity_wall: {value: disabled}
+      same_emissivity_roof: {value: disabled}
 sites:
   - name: site
     gridiv: 1
@@ -4897,29 +4792,29 @@ model:
       freq: 3600
       dir: ./out
   physics:
-    net_radiation: {value: 3}
-    emissions: {value: 2}
-    storage_heat: {value: 1}
-    ohm_inc_qf: {value: 0}
-    roughness_length_momentum: {value: 1}
-    roughness_length_heat: {value: 2}
-    stability: {value: 3}
-    soil_moisture: {value: 0}
-    water_use: {value: 0}
-    roughness_sublayer: {value: 1}
-    frontal_area_index: {value: 1}
-    roughness_sublayer_level: {value: 1}
-    surface_conductance: {value: 2}
-    laimethod: {value: 0}
-    snow_use: {value: 0}
+    net_radiation: {narp: {ldown: air}}
+    emissions: {heat: J11}
+    storage_heat: {value: ohm}
+    ohm_inc_qf: {value: exclude}
+    roughness_length_momentum: {value: fixed}
+    roughness_length_heat: {value: K09}
+    stability: {value: CN98}
+    soil_moisture: {value: modelled}
+    water_use: {value: modelled}
+    roughness_sublayer: {value: HF08}
+    frontal_area_index: {value: modelled}
+    roughness_sublayer_level: {value: basic}
+    surface_conductance: {value: W16}
+    laimethod: {value: observed}
+    snow_use: {value: disabled}
     stebbs:
       enabled: {value: false}
-      capacitance: {value: 0}
-      setpoint: {value: 0}
-      same_albedo_wall: {value: 0}
-      same_albedo_roof: {value: 0}
-      same_emissivity_wall: {value: 0}
-      same_emissivity_roof: {value: 0}
+      capacitance: {value: default}
+      setpoint: {value: constant}
+      same_albedo_wall: {value: disabled}
+      same_albedo_roof: {value: disabled}
+      same_emissivity_wall: {value: disabled}
+      same_emissivity_roof: {value: disabled}
 sites:
   - name: site
     gridiv: 1
@@ -5005,9 +4900,9 @@ def _phase_b_science_fixture():
                             )
                         },
                     },
+                    "temperature_air_annual_mean": {"value": 0.0},
                     "stebbs": {
                         "temperature_air_outdoor_initial": {"value": 0.0},
-                        "temperature_air_annual_mean": {"value": 0.0},
                     },
                 },
                 "initial_states": {
@@ -5123,110 +5018,6 @@ def test_phase_b_apply_science_suggestions_mutates_copy(monkeypatch):
     assert "snowalb" not in updated["sites"][0]["initial_states"]
     assert len(adjustments) == len(suggestions)
     assert yaml_data["sites"][0]["initial_states"]["paved"]["tsfc"]["value"] == 0.0
-
-
-@pytest.mark.parametrize(
-    ("science_fixes", "expect_mutation", "expected_section", "unexpected_section"),
-    [
-        ("suggest", False, "## SUGGESTED UPDATES", "## APPLIED UPDATES"),
-        ("apply", True, "## APPLIED UPDATES", "## SUGGESTED UPDATES"),
-        ("off", False, "## INFO", "## SUGGESTED UPDATES"),
-    ],
-)
-def test_phase_b_run_science_check_science_fixes_modes(
-    tmp_path,
-    monkeypatch,
-    science_fixes,
-    expect_mutation,
-    expected_section,
-    unexpected_section,
-):
-    from supy.data_model.validation.pipeline import science_checks as phase_b
-
-    monkeypatch.setattr(
-        phase_b, "get_mean_monthly_air_temperature", lambda *args: 15.5
-    )
-    monkeypatch.setattr(
-        phase_b, "get_monthly_air_temperature_diffmax", lambda *args: 9.0
-    )
-    monkeypatch.setattr(
-        phase_b, "get_mean_annual_air_temperature", lambda *args: 11.2
-    )
-    monkeypatch.setattr(phase_b.RulesRegistry, "run_validation", lambda self: [])
-
-    yaml_data = _phase_b_science_fixture()
-    yaml_data["model"]["control"] = {
-        "start_time": "2020-07-01",
-        "end_time": "2020-07-02",
-    }
-
-    input_file = tmp_path / "config.yml"
-    output_file = tmp_path / "updated_config.yml"
-    report_file = tmp_path / "report_config.txt"
-    input_file.write_text(yaml.safe_dump(yaml_data), encoding="utf-8")
-
-    phase_b.run_science_check(
-        uptodate_yaml_file=str(input_file),
-        user_yaml_file=str(input_file),
-        standard_yaml_file=str(input_file),
-        science_yaml_file=str(output_file),
-        science_report_file=str(report_file),
-        science_fixes=science_fixes,
-    )
-
-    updated = yaml.safe_load(output_file.read_text(encoding="utf-8"))
-    report = report_file.read_text(encoding="utf-8")
-
-    updated_tsfc = updated["sites"][0]["initial_states"]["paved"]["tsfc"]["value"]
-    expected_tsfc = 15.5 if expect_mutation else 0.0
-
-    assert updated_tsfc == expected_tsfc
-    assert expected_section in report
-    assert unexpected_section not in report
-
-
-def test_phase_b_report_uses_review_and_suggestion_sections():
-    from supy.data_model.validation.pipeline.science_checks import (
-        ScienceSuggestion,
-        ValidationResult,
-        create_science_report,
-    )
-
-    report = create_science_report(
-        validation_results=[
-            ValidationResult(
-                status="WARNING",
-                category="GEOGRAPHY",
-                parameter="timezone",
-                message="Review timezone choice",
-                code="value.invalid",
-            )
-        ],
-        adjustments=[],
-        suggestions=[
-            ScienceSuggestion(
-                parameter="snowalb",
-                code="initial_state.seasonal_value",
-                old_value=0.8,
-                suggested_value=None,
-                message="Seasonal initialisation suggestion",
-                source="Seasonal snow-albedo initialisation heuristic.",
-            )
-        ],
-    )
-
-    assert "## REVIEW ADVISED" in report
-    assert "## SUGGESTED UPDATES" in report
-    assert "## NO ACTION NEEDED" not in report
-    assert (
-        "- These suggestions were not written to the updated YAML. They may be "
-        "inappropriate for observed initial states, spin-up workflows, historical "
-        "timezone settings, or specialist case studies."
-    ) in report.splitlines()
-    assert (
-        "- Re-run with --science-fixes apply to apply them to the updated YAML, or "
-        "--science-fixes off to suppress scientific transformation suggestions."
-    ) in report.splitlines()
 
 
 def test_phase_b_structured_result_and_rule_order():

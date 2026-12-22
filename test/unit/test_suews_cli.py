@@ -258,6 +258,34 @@ def test_schema_migrate_leaves_input_unchanged(
     assert migrated_doc["schema_version"] == CURRENT_SCHEMA_VERSION
 
 
+def test_schema_migrate_prints_a_failure_on_one_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The table folds at the terminal width; the failure text must not (gh#3057)."""
+    from importlib.resources import files
+
+    import yaml as _yaml
+    from supy.cmd.suews_cli import cli
+
+    data = _yaml.safe_load(
+        (files("supy") / "sample_data" / "sample_config.yml").read_text(encoding="utf-8")
+    )
+    data["schema_version"] = "2026.6.dev30"
+    data["sites"][0]["properties"]["vertical_layers"]["walls"][0][
+        "wall_specular_frac_misspelt"
+    ] = 0.1
+    config = tmp_path / "config.yml"
+    config.write_text(_yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    monkeypatch.setenv("COLUMNS", "80")
+    path = "properties.vertical_layers.walls.0.wall_specular_frac_misspelt"
+
+    for quiet in ([], ["--quiet"]):
+        result = CliRunner().invoke(cli, ["schema", *quiet, "migrate", str(config)])
+        assert result.exit_code == 1
+        text = _stderr_or_output(result) if quiet else result.output
+        assert path in text, text
+
+
 def _stderr_or_output(result) -> str:
     """Return captured stderr when Click separates streams, else combined output."""
     try:
@@ -1076,6 +1104,17 @@ def _walk_click_tree(command, path: tuple[str, ...] = ()):
                 sub = command.get_command(ctx, name)
                 if sub is not None:
                     yield from _walk_click_tree(sub, (*path, name))
+
+
+def test_every_command_prints_its_help() -> None:
+    """``--help`` works for every registered command, however deeply it is nested."""
+    runner = CliRunner()
+    failed = {}
+    for path, _ in _walk_click_tree(suews_cli_root):
+        result = runner.invoke(suews_cli_root, [*path, "--help"])
+        if result.exit_code != 0 or "Usage: " not in result.output:
+            failed[" ".join(path)] = result.output[-300:]
+    assert not failed
 
 
 def test_registered_command_names_match_click_name() -> None:

@@ -24,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
+from enum import Enum
 from functools import lru_cache
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
@@ -62,6 +63,7 @@ from .core.yaml_helpers import (
 )
 from .read_conditions import (
     ALWAYS,
+    _plain,
     _sources_of,
     absent_field_code,
     compile_activation_graph,
@@ -70,12 +72,10 @@ from .source_values import NLAYER, REFUSED, _holders, read_source, source_view
 
 
 def thaw_for_source_view(value: Any) -> Any:
-    """Return a mutable copy with read-only proxies and ``RefValue`` wrappers unpacked.
+    """Return a mutable copy with read-only views and ``RefValue`` wrappers unpacked.
 
-    Converts read-only mappings and tuples into plain dicts and lists,
-    reads the snapshotted value of each ``ReadOnlyEnumProxy``, and turns
-    ``RefValue`` instances (whether bare or wrapped in ``ReadOnlyModelProxy``)
-    into plain ``{"value": ...}`` mappings without calling ``unwrap_copy()``.
+    Converts read-only mappings and tuples into plain dicts and lists, and
+    turns ``RefValue`` instances into plain ``{"value": ...}`` mappings.
     """
     if isinstance(value, (dict, list)) and type(value) not in {dict, list}:
         from .pipeline.document import (  # ruff: ignore[import-outside-top-level]
@@ -89,18 +89,15 @@ def thaw_for_source_view(value: Any) -> Any:
         return [thaw_for_source_view(item) for item in value]
     if value is None or type(value) in {bool, int, float, str, bytes}:
         return value
-    from .rules.readonly_model import (  # ruff: ignore[import-outside-top-level]
-        ReadOnlyEnumProxy,
-        _safe_snapshot_copy,
-        snapshot_reference,
+    from .pipeline.document import (  # ruff: ignore[import-outside-top-level]
+        _copy_snapshot_leaf,
+        canonical_wrapper,
     )
 
-    if isinstance(value, ReadOnlyEnumProxy):
-        return value.value
-    reference = snapshot_reference(value)
+    reference = canonical_wrapper(value)
     if reference is not value:
         return thaw_for_source_view(reference)
-    return _safe_snapshot_copy(value)
+    return value.value if isinstance(value, Enum) else _copy_snapshot_leaf(value)
 
 
 _thaw_copy = thaw_for_source_view
@@ -214,6 +211,29 @@ _CONDITIONALLY_GATED_SWITCHES: frozenset[str] = frozenset({
 })
 
 _VERTICAL_LAYER_SPARTACUS_PATH = "sites[0].properties.spartacus"
+
+
+def _is_true(value: Any) -> bool:
+    return value is True
+
+
+def _is_nonzero_code(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value != 0
+
+
+# Rules that apply when any one of their switches is on (gh#2993). For each,
+# the switches and what "on" means for each, tested on the switch's value in
+# the source view, reduced to a code or boolean as the activation graph
+# compares it. One valid switch known to be on decides that the
+# rule applies even if another of its switches is invalid; the rule body
+# checks each switch on its own, and the invalid switch is still reported
+# once as a blocking configuration error.
+_ANY_SWITCH_ON_RULES: Mapping[str, Mapping[str, Any]] = MappingProxyType({
+    "experimental_features": MappingProxyType({
+        "model.physics.stebbs.enabled": _is_true,
+        "model.physics.snow_use": _is_nonzero_code,
+    }),
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -987,7 +1007,39 @@ def _blocking_switches(meta, inspection, extra_errors):
                 resolve_emissions_code(physics)
             ) is not None:
                 blocked.clear()
+    if blocked and _any_valid_switch_on(meta.rule_id, blocked_switches, inspection):
+        blocked.clear()
     return tuple(dict.fromkeys(blocked))
+
+
+def _source_view_value(src_view: Any, path: str) -> Any:
+    """Return the switch at dotted *path* as the activation graph compares it.
+
+    The source-view state is reduced to a code or boolean; ``None`` when the
+    path cannot be read.
+    """
+    node = src_view
+    for segment in path.split("."):
+        if not isinstance(node, Mapping) or segment not in node:
+            return None
+        node = node[segment]
+    return _plain(node, path.rsplit(".", 1)[-1])
+
+
+def _any_valid_switch_on(
+    rule_id: str,
+    blocked_switches: set[str],
+    inspection: SwitchInspection,
+) -> bool:
+    """Report whether *rule_id* applies on any one switch and a valid one is known on."""
+    on_tests = _ANY_SWITCH_ON_RULES.get(rule_id)
+    if on_tests is None:
+        return False
+    return any(
+        is_on(_source_view_value(inspection.src_view, path))
+        for path, is_on in on_tests.items()
+        if path not in blocked_switches and path not in inspection.switch_errors
+    )
 
 
 def decide_rule_applicability(

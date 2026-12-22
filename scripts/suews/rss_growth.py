@@ -525,9 +525,12 @@ def run_spartacus(sim, recorder):
     layers["building_frac"]["value"][0] = land["bldgs"]["sfr"]["value"]
     layers["veg_frac"]["value"][2] = 0.0
     layers["veg_scale"]["value"][2] = 0.0
-    cfg["model"]["physics"]["net_radiation"] = {"value": 1003}
-    # Urban SPARTACUS needs facet-resolved heat storage; use EHC.
-    cfg["model"]["physics"]["storage_heat"] = {"value": 5}
+    # Urban SPARTACUS needs facet-resolved heat storage; use EHC. The dump holds
+    # option codes, which an update may not give, so patch these two by name.
+    cfg["model"]["physics"] = {
+        "net_radiation": {"spartacus": {"ldown": "air"}},
+        "storage_heat": "ehc",
+    }
     for key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):
         cfg.pop(key, None)
     sim.update_config(cfg, auto_load_forcing=False)

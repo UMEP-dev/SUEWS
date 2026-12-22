@@ -9,7 +9,7 @@ gh#2099 (part of gh#2083; Refs #1991, #2001, #2002, #2077):
    - Programmatic ``SUEWSConfig(**kwargs)`` at the execution/export handoff
      (``SUEWSSimulation``, ``config_to_engine_yaml``, ``_grid_config_jsons``)
    - ``SUEWSSimulation.update_config(...)``
-   - ``suews validate`` (``validate_single_file`` and Phase A round-trip)
+   - ``suews validate`` (``validate_single_file`` and the updated YAML it writes)
 2. Exercises the shipped ``suews validate`` CLI and feeds the
    validated YAML artefact into ``SUEWSSimulation`` for a real short run,
    paired with a single-field negative control that must fail.
@@ -22,7 +22,7 @@ gh#2099 (part of gh#2083; Refs #1991, #2001, #2002, #2077):
 from __future__ import annotations
 
 import copy
-from importlib.resources import as_file, files
+from importlib.resources import files
 import json
 import math
 from pathlib import Path
@@ -47,8 +47,9 @@ from supy.data_model.core.site import LAIParams
 from supy.data_model.core.surface import RoofLayer, VerticalLayers, WallLayer
 from supy.data_model.core.type import RefValue
 from supy.data_model.schema import generate_json_schema
-from supy.data_model.validation.pipeline.structure_checks import annotate_missing_parameters
+from supy.data_model.validation import validate_config
 from supy.suews_sim import SUEWSSimulation
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.native,
@@ -78,7 +79,7 @@ LAI_POWER_FIELDS: tuple[str, ...] = (
 )
 SHORT_RUN_STEPS = 12  # 1 hour at 300 s timestep
 # Only test-owned serialisation and assertion parsing use libyaml. Public
-# from_yaml/Phase A/CLI loaders still execute their normal implementation.
+# from_yaml/validate/CLI loaders still execute their normal implementation.
 _TEST_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _TEST_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 
@@ -235,6 +236,20 @@ def _strip_loader_bookkeeping(doc: dict[str, Any]) -> dict[str, Any]:
 def _normalise_engine_dict(raw_yaml: str) -> dict[str, Any]:
     """Parse engine YAML into a plain dict for structural/numeric comparison."""
     return _strip_loader_bookkeeping(yaml.load(raw_yaml, Loader=_TEST_YAML_LOADER))
+
+
+def _engine_dict_with_codes(raw_yaml: str) -> dict[str, Any]:
+    """Parse engine YAML with its option names read back as the integer codes.
+
+    ``to_df_state`` holds codes and the engine document holds names (gh#2914).
+    Only options the document carries are read back, so an omitted one still
+    counts as omitted.
+    """
+    doc = _normalise_engine_dict(raw_yaml)
+    written = doc["model"]["physics"]
+    codes = ModelPhysics.model_validate(written).model_dump(mode="json")
+    doc["model"]["physics"] = {key: codes[key] for key in written}
+    return doc
 
 
 def _get_yaml_path(doc: dict[str, Any], path: str) -> Any:
@@ -912,22 +927,13 @@ def _build_sparse_executable_dict(sample_dict: dict[str, Any]) -> dict[str, Any]
     return sparse
 
 
-def _run_phase_a_roundtrip(
+def _updated_yaml_roundtrip(
     payload: dict[str, Any], tmp_path: Path, stem: str
 ) -> SUEWSConfig:
-    """Run Phase A annotation on ``payload`` and reload the emitted YAML via ``from_yaml``."""
-    user_yaml = _write_yaml(tmp_path / f"{stem}_in.yml", payload)
-    uptodate_yaml = tmp_path / f"{stem}_updated.yml"
-    report_txt = tmp_path / f"{stem}_report.txt"
-    with as_file(trv_supy_module / "sample_data" / "sample_config.yml") as sample_path:
-        annotate_missing_parameters(
-            user_file=str(user_yaml),
-            standard_file=str(sample_path),
-            uptodate_file=str(uptodate_yaml),
-            report_file=str(report_txt),
-            forcing="off",
-        )
-    return SUEWSConfig.from_yaml(str(uptodate_yaml))
+    """Validate ``payload`` and reload the updated YAML it publishes via ``from_yaml``."""
+    user_yaml = _write_yaml(tmp_path / f"{stem}.yml", payload)
+    validate_config(user_yaml, forcing="off", write_outputs=True)
+    return SUEWSConfig.from_yaml(str(tmp_path / f"updated_{stem}.yml"))
 
 
 # ---------------------------------------------------------------------------
@@ -947,7 +953,7 @@ class TestFiveWayEntryPointPositiveParity:
         payload = copy.deepcopy(sample_dict)
         if variant == "custom_non_default":
             payload["model"]["control"]["tstep"] = {"value": 600}
-            payload["model"]["physics"]["emissions"] = {"value": 12}
+            payload["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
             payload["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
                 "emission_co2_point_source"
             ] = {"value": 2.5}
@@ -968,7 +974,7 @@ class TestFiveWayEntryPointPositiveParity:
         )
         cfg_update = sim_update.config
         is_valid, errors = validate_single_file(yaml_path, current_json_schema)
-        cfg_phase_a = _run_phase_a_roundtrip(payload, tmp_path, f"pos_{variant}")
+        cfg_updated = _updated_yaml_roundtrip(payload, tmp_path, f"pos_{variant}")
 
         # ASSERT
         assert is_valid, f"validate_single_file rejected valid {variant}: {errors}"
@@ -980,7 +986,7 @@ class TestFiveWayEntryPointPositiveParity:
             ("from_dict", cfg_dict, None),
             ("programmatic", cfg_prog, None),
             ("update_config", cfg_update, sim_update.state_init),
-            ("phase_a_roundtrip", cfg_phase_a, None),
+            ("updated_yaml", cfg_updated, None),
         ):
             assert _normalise_engine_dict(config_to_engine_yaml(cfg)) == ref_engine, (
                 f"{label} engine YAML diverged from from_yaml on {variant}"
@@ -1000,7 +1006,7 @@ class TestFiveWayEntryPointPositiveParity:
         # ARRANGE
         full_payload = copy.deepcopy(compact_valid_dict)
         full_payload["model"]["control"]["tstep"] = {"value": 600}
-        full_payload["model"]["physics"]["emissions"] = {"value": 12}
+        full_payload["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
         full_payload["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
             "emission_co2_point_source"
         ] = {"value": 2.5}
@@ -1022,7 +1028,7 @@ class TestFiveWayEntryPointPositiveParity:
             {
                 "model": {
                     "control": {"tstep": {"value": 600}},
-                    "physics": {"emissions": {"value": 12}},
+                    "physics": {"emissions": {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}},
                 },
                 "sites": {
                     0: {
@@ -1072,7 +1078,7 @@ class TestFiveWayEntryPointPositiveParity:
             .config
         )
         is_valid, errors = validate_single_file(yaml_path, current_json_schema)
-        cfg_phase_a = _run_phase_a_roundtrip(sparse, tmp_path, "sparse_defaults")
+        cfg_updated = _updated_yaml_roundtrip(sparse, tmp_path, "sparse_updated")
 
         # ASSERT
         assert is_valid, f"validate_single_file rejected sparse defaults: {errors}"
@@ -1097,7 +1103,7 @@ class TestFiveWayEntryPointPositiveParity:
             ("from_dict", cfg_dict),
             ("programmatic", cfg_prog),
             ("update_config", cfg_update),
-            ("phase_a_roundtrip", cfg_phase_a),
+            ("updated_yaml", cfg_updated),
         ):
             assert _normalise_engine_dict(config_to_engine_yaml(cfg)) == ref_engine, (
                 f"{label} diverged on omitted defaulted fields"
@@ -1140,7 +1146,7 @@ def _mutate_missing_conductance_g_max(data: dict[str, Any]) -> None:
 
 
 def _mutate_missing_co2_point_source(data: dict[str, Any]) -> None:
-    data["model"]["physics"]["emissions"] = {"value": 12}
+    data["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
     data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"].pop(
         "emission_co2_point_source", None
     )
@@ -1151,7 +1157,7 @@ def _mutate_null_non_optional_emis(data: dict[str, Any]) -> None:
 
 
 def _mutate_null_active_min_res_bioco2(data: dict[str, Any]) -> None:
-    data["model"]["physics"]["emissions"] = {"value": 22}
+    data["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "bellucco_local"}}
     data["sites"][0]["properties"]["land_cover"]["grass"]["min_res_bioco2"] = {
         "value": None
     }
@@ -1177,7 +1183,7 @@ def _mutate_invalid_output_freq(data: dict[str, Any]) -> None:
 
 
 def _mutate_stebbs_without_spartacus(data: dict[str, Any]) -> None:
-    data["model"]["physics"]["storage_heat"] = {"value": 7}
+    data["model"]["physics"]["storage_heat"] = {"value": "stebbs"}
 
 
 _NEGATIVE_CASES = [
@@ -1442,7 +1448,7 @@ class TestFiveWayEntryPointNegativeParity:
         # ARRANGE 2: roughness_sublayer=0 with default initial_states bypasses
         # _yaml_raw site checks at parse time...
         no_lc = copy.deepcopy(no_lc_rsl2)
-        no_lc["model"]["physics"]["roughness_sublayer"] = {"value": 0}
+        no_lc["model"]["physics"]["roughness_sublayer"] = {"value": "most"}
         no_lc["sites"][0].pop("initial_states", None)
         yaml_path = _write_yaml(tmp_path / "no_land_cover.yml", no_lc)
 
@@ -1594,7 +1600,7 @@ class TestDfStateEngineYamlParityRatchet:
 
         # ACT
         df = cfg.to_df_state()
-        engine = _normalise_engine_dict(config_to_engine_yaml(cfg))
+        engine = _engine_dict_with_codes(config_to_engine_yaml(cfg))
         divergences = _collect_df_yaml_divergences(df, engine, nlayer)
 
         # ASSERT: nothing diverges; the unpopulated soil_density used to be
@@ -1680,7 +1686,7 @@ class TestDfStateEngineYamlParityRatchet:
 
         # ACT
         df = cfg.to_df_state()
-        engine = _normalise_engine_dict(config_to_engine_yaml(cfg))
+        engine = _engine_dict_with_codes(config_to_engine_yaml(cfg))
         observed = _collect_df_yaml_divergences(df, engine, nlayer=1)
 
         # ASSERT: exact bidirectional shrinking ratchet
@@ -1692,7 +1698,7 @@ class TestDfStateEngineYamlParityRatchet:
     ) -> dict[str, Any]:
         """Build a sparse config with active paved/bldgs/evetr and omitted inactive veg."""
         base = _build_sparse_executable_dict(sample_dict)
-        base["model"]["physics"]["emissions"] = {"value": 12}
+        base["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
         base["sites"][0]["properties"]["conductance"] = copy.deepcopy(
             sample_dict["sites"][0]["properties"]["conductance"]
         )
@@ -1796,7 +1802,7 @@ class TestDfStateEngineYamlParityRatchet:
         df_rain_on_snow["Tair"] = 5.0
         df_rain_on_snow["rain"] = 5.0
         snow_low = copy.deepcopy(base)
-        snow_low["model"]["physics"]["snow"] = {"value": 1}
+        snow_low["model"]["physics"]["snow"] = {"value": "enabled"}
         snow_low["sites"][0]["initial_states"]["snowalb"] = {"value": 0.7}
         snow_low["sites"][0]["initial_states"]["paved"].update({
             "snowfrac": {"value": 1.0},
@@ -1829,7 +1835,7 @@ class TestDfStateEngineYamlParityRatchet:
         sparse = _build_sparse_executable_dict(sample_dict)
         cfg = SUEWSConfig.from_dict(sparse)
         df = cfg.to_df_state()
-        engine = _normalise_engine_dict(config_to_engine_yaml(cfg))
+        engine = _engine_dict_with_codes(config_to_engine_yaml(cfg))
 
         # ACT / ASSERT 1: inject a brand-new shadow default in df_state (raincover)
         df_mutated = df.copy()
@@ -2106,7 +2112,7 @@ class TestDfStateEngineYamlParityRatchet:
         # groups omitted (laimethod = 0 so omitted LAI phenology/power stays valid,
         # nlayer = 2 so VerticalLayers.from_df_state uses tuple-indexed columns).
         sparse = _build_sparse_executable_dict(sample_dict)
-        sparse["model"]["physics"]["leaf_area_index"] = {"value": 0}
+        sparse["model"]["physics"]["leaf_area_index"] = {"value": "observed"}
         vl = sparse["sites"][0]["properties"]["vertical_layers"]
         vl.update({
             "nlayer": {"value": 2},
@@ -2289,8 +2295,8 @@ class TestDfStateEngineYamlParityRatchet:
         # of letting it reach the native bridge, which refused it only when the
         # run started.
         ehc_facet_dict = copy.deepcopy(sample_dict)
-        ehc_facet_dict["model"]["physics"]["storage_heat"] = {"value": 5}
-        ehc_facet_dict["model"]["physics"]["net_radiation"] = {"value": 1003}
+        ehc_facet_dict["model"]["physics"]["storage_heat"] = {"value": "ehc"}
+        ehc_facet_dict["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "air"}}
         ehc_vl = ehc_facet_dict["sites"][0]["properties"]["vertical_layers"]
         ehc_vl["veg_scale"] = {"value": [0.1, 0.0, 0.0]}
         ehc_vl["veg_frac"] = {"value": [0.1, 0.0, 0.0]}
@@ -2360,7 +2366,7 @@ class TestDfStateEngineYamlParityRatchet:
         # restores dz=None and is rejected by validate_for_engine(), config_to_engine_yaml(),
         # and SUEWSSimulation.from_state() -> run().
         ehc_dict = copy.deepcopy(sample_dict)
-        ehc_dict["model"]["physics"]["storage_heat"] = {"value": 5}
+        ehc_dict["model"]["physics"]["storage_heat"] = {"value": "ehc"}
         ehc_df = SUEWSConfig.from_dict(ehc_dict).to_df_state()
         for depth in range(5):
             ehc_df.loc[ehc_df.index[0], ("dz_surf", f"(0, {depth})")] = float("nan")
@@ -2489,6 +2495,7 @@ class TestDfStateEngineYamlParityRatchet:
         base["model"]["physics"]["storage_heat"] = (
             {"value": method} if wrapped else method
         )
+        respell_options(base)
         props = base["sites"][0]["properties"]
         props["lambda_c"] = {"value": 0.4} if wrapped else 0.4
         th = props["land_cover"]["bldgs"]["thermal_layers"]
@@ -2572,7 +2579,7 @@ class TestDfStateEngineYamlParityRatchet:
         ``SUEWSConfig.from_yaml`` and ``SUEWSSimulation.update_config`` too.
         """
         base = copy.deepcopy(compact_valid_dict)
-        base["model"]["physics"]["storage_heat"] = {"value": 6}
+        base["model"]["physics"]["storage_heat"] = {"value": "dyohm"}
         props = base["sites"][0]["properties"]
         props["lambda_c"] = {"value": 0.4}
         th = props["land_cover"]["bldgs"]["thermal_layers"]

@@ -1,8 +1,7 @@
 """Typed read-only view over normalised YAML configuration mappings.
 
 Provides a single deeply immutable boundary through which validation rules
-inspect raw mappings, :class:`ConfigDocument` instances, or validated
-``SUEWSConfig`` models without repeating ad-hoc ``isinstance(..., dict)``,
+inspect raw mappings without repeating ad-hoc ``isinstance(..., dict)``,
 ``MappingProxyType``, or ``RefValue`` boilerplate. All unwrapping delegates to
 ``pipeline.document`` and ``core.yaml_helpers``, and every exposed container
 is frozen via ``deep_freeze``.
@@ -16,7 +15,7 @@ from enum import Enum, auto
 import math
 from numbers import Integral, Real
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -36,7 +35,7 @@ from ..core.yaml_helpers import (
     read_section,
 )
 from ..pipeline.document import (
-    ConfigDocument,
+    _forbid_reinit,
     canonical_wrapper,
     deep_freeze,
     is_ref_only,
@@ -44,13 +43,9 @@ from ..pipeline.document import (
     site_gridid,
     unwrap_entry,
 )
-from ..pipeline.style_ledger import _forbid_reinit
 from ..required_fields import BUILDING_PRESENT_SFR_TOL
 from .hard_invariants import SPARTACUS_METHODS
 from .land_cover_kernels import NON_WATER_SURFACE_NAMES
-
-if TYPE_CHECKING:
-    from .readonly_model import ReadOnlyModelProxy
 
 _EMPTY_MAPPING: Mapping[str, Any] = MappingProxyType({})
 
@@ -264,10 +259,7 @@ def classify_entry(entry: Any, *, present: bool = True) -> FieldRead:
         value = unwrap_entry(raw)
     if value is None:
         return FieldRead("null", raw=raw)
-    if (
-        isinstance(value, (Mapping, list, tuple, BaseModel))
-        or type(value).__name__ == "ReadOnlyModelProxy"
-    ):
+    if isinstance(value, (Mapping, list, tuple, BaseModel)):
         return FieldRead("malformed", raw=raw)
     return FieldRead("value", _unwrap_enum_scalar(value), raw)
 
@@ -1074,20 +1066,6 @@ class TypedConfigView:
             sites=tuple(site_views),
             site_structure_errors=tuple(structure_errors),
         )
-
-    @classmethod
-    def from_document(cls, document: ConfigDocument) -> TypedConfigView:
-        """Construct a deeply immutable ``TypedConfigView`` from a :class:`ConfigDocument`."""
-        return cls.from_mapping(document.data)
-
-    @classmethod
-    def from_config(cls, config: BaseModel | ReadOnlyModelProxy) -> TypedConfigView:
-        """Construct a deeply immutable ``TypedConfigView`` from a ``SUEWSConfig`` or proxy."""
-        from .readonly_model import freeze_model  # noqa: PLC0415
-
-        frozen_proxy = freeze_model(config)
-        dumped = frozen_proxy.model_dump(mode="json", round_trip=True)
-        return cls.from_mapping(dumped)
 
     @property
     def start_time(self) -> Any:

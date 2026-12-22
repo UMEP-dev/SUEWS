@@ -9,6 +9,7 @@ import yaml
 
 from supy import SUEWSSimulation
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.native,
@@ -21,9 +22,10 @@ pytestmark = [
 def radiation_inputs():
     sim = SUEWSSimulation.from_sample_data()
     config = sim.config.model_dump(exclude_none=True, mode="json")
-    config["model"]["physics"]["net_radiation"] = {"value": 1003}
+    config["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "air"}}
     # Use the supported facet-resolved configuration at the schema boundary.
-    config["model"]["physics"]["storage_heat"] = {"value": 5}
+    config["model"]["physics"]["storage_heat"] = {"value": "ehc"}
+    respell_options(config)
     run_rust = import_module("supy._run_rust")
     forcing = run_rust._prepare_forcing_block(sim.forcing.df.iloc[:2])
     return config, forcing.ravel(order="C").tolist(), run_rust._check_rust_available()

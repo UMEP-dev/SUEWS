@@ -150,7 +150,7 @@ class TestResampleOutput(TestCase):
                 "QN": "max",  # Maximum instead of mean
                 "Rain": "mean",  # Mean instead of sum
             },
-            "DailyState": {"HDD1_h": "last"},
+            "DailyState": {"HDD_daily": "last"},
         }
 
         # Resample with custom aggregation
@@ -249,10 +249,10 @@ class TestPostProcessingUtilities(TestCase):
         self.assertLessEqual(n_days, 3)
 
         # Check some DailyState variables exist
-        daily_vars = ["HDD1_h", "HDD2_c"]
+        daily_vars = ["HDD_daily", "CDD_daily"]
         for var in daily_vars:
-            if var in df_daily.columns:
-                self.assertTrue(df_daily[var].notna().any())
+            self.assertIn(var, df_daily.columns)
+            self.assertTrue(df_daily[var].notna().any())
 
         print(f"✓ Extracted {n_days} days of DailyState data")
 

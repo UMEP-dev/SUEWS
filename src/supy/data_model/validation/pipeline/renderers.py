@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from ..problem_codes import ABSENT_FIELD_CODES
+from ..problem_codes import ABSENT_FIELD_CODES, INTERNAL_ERROR
 from .report_schema import (
     SEVERITY_APPLIED_FIX,
     SEVERITY_ERROR,
@@ -50,9 +50,31 @@ def _issue_label(issue: Issue) -> str:
     return issue.rule_id or issue.code or "configuration"
 
 
-def _render_action_needed(issues: list[Issue]) -> list[str]:
-    """Render all blocking ``ERROR`` issues grouped by phase."""
+_COULD_NOT_FINISH = "Validation could not finish:"
+
+
+def _render_internal_errors(issues: list[Issue]) -> list[str]:
+    """Say that validation could not finish, once per internal error.
+
+    An error inside the validator is not a problem with the configuration,
+    so it is not counted among any check group's errors.
+    """
     lines: list[str] = []
+    for issue in issues:
+        detail = issue.message
+        if detail.startswith(_COULD_NOT_FINISH):
+            detail = detail[len(_COULD_NOT_FINISH) :].strip()
+        lines.append(f"- {_COULD_NOT_FINISH} {detail}".rstrip())
+    return lines
+
+
+def _render_action_needed(issues: list[Issue]) -> list[str]:
+    """Render all blocking ``ERROR`` issues grouped by phase.
+
+    Internal errors come first, on their own; the rest are grouped by phase.
+    """
+    lines = _render_internal_errors([i for i in issues if i.code == INTERNAL_ERROR])
+    issues = [i for i in issues if i.code != INTERNAL_ERROR]
     phase_a = [i for i in issues if i.phase == "A"]
     phase_b = [i for i in issues if i.phase == "B"]
     phase_c = [i for i in issues if i.phase == "C"]
@@ -195,10 +217,7 @@ def _render_suggested_updates(
         )
     for issue in issues:
         label = _issue_label(issue)
-        msg = issue.message
-        if issue.source and issue.source not in msg:
-            msg = f"{msg} Source: {issue.source}" if msg else issue.source
-        lines.append(f"-- {label}{_site_suffix(issue)}: {msg}")
+        lines.append(f"-- {label}{_site_suffix(issue)}: {issue.message}")
     return lines
 
 

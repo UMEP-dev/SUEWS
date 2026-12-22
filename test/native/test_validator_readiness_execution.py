@@ -140,7 +140,7 @@ def test_building_dyohm_zero_lambda_c_is_not_ready_and_does_not_run(
         envelope = json.loads(res.stdout)
         assert envelope["data"]["verdict"] == "cannot_run"
         assert [
-            (e["site_index"], e["rule_id"], e["schema_path"])
+            (e["site_index"], e["rule_id"], e["yaml_path"])
             for e in envelope["errors"]
         ] == [(0, "dyohm_storage_inputs", "sites[0].properties.lambda_c")]
         assert all("legacy_code" not in e for e in envelope["errors"])
@@ -191,10 +191,10 @@ def test_building_dyohm_zero_lambda_c_is_not_ready_and_does_not_run(
 
 
 def _ehc(data: dict) -> None:
-    data["model"]["physics"]["storage_heat"] = {"value": 5}
+    data["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     # Replacing the storage family drops include_qf; retain the authored core choice.
     data["model"]["physics"]["ohm_inc_qf"] = "exclude"
-    data["model"]["physics"]["ehc_surface_coupling"] = {"value": 1}
+    data["model"]["physics"]["ehc_surface_coupling"] = {"value": "implicit"}
 
 
 def _stebbs_storage(data: dict) -> None:
@@ -203,7 +203,7 @@ def _stebbs_storage(data: dict) -> None:
     physics["stebbs"]["enabled"] = True
     physics["storage_heat"] = "stebbs"
     physics["ohm_inc_qf"] = "exclude"
-    physics["net_radiation"] = {"value": 1001}
+    physics["net_radiation"] = {"spartacus": {"ldown": "observed"}}
     props = data["sites"][0]["properties"]
     land_cover = props["land_cover"]
     bldgs_sfr = land_cover["bldgs"]["sfr"]["value"]

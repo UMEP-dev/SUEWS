@@ -892,6 +892,24 @@ fn validate_checkpoint_stebbs_state(run_cfg: &RunConfig) -> Result<(), BridgeErr
     Ok(())
 }
 
+/// Reject a checkpoint written with another number of vertical layers.
+///
+/// Every storage heat method carries the roof and wall members of the heat and
+/// hydrology states, so the kernel cannot unpack them under another layer
+/// count. The EHC and STEBBS checks above say which inputs they read.
+fn validate_checkpoint_layer_count(run_cfg: &RunConfig) -> Result<(), BridgeError> {
+    let nlayer = usize::try_from(run_cfg.nlayer).unwrap_or(0);
+    let saved = run_cfg.state.heat_state.nlayer;
+    if saved != nlayer {
+        return Err(simulation_error(format!(
+            "checkpoint was written with nlayer = {saved}, but the configuration runs with \
+             nlayer = {nlayer}; a run can continue only with the same number of vertical \
+             layers"
+        )));
+    }
+    Ok(())
+}
+
 fn validate_dyohm_material_inputs(run_cfg: &RunConfig) -> Result<(), BridgeError> {
     let storage_heat_method = run_cfg.config.storage_heat_method;
     if !is_dyohm(storage_heat_method) {
@@ -1107,7 +1125,8 @@ pub fn run_from_config_str_and_forcing_with_state_into(
 ///
 /// Enforces the exact preflight checks required before stepping the kernel:
 /// checkpoint JSON decoding, timestep equality, DyOHM material inputs, EHC
-/// temperature dimensions/finiteness, and STEBBS building-state compatibility.
+/// temperature dimensions/finiteness, STEBBS building-state compatibility, and
+/// the number of vertical layers.
 /// Shared by `prepare_checkpoint_input` and `validate_checkpoint_for_config`.
 fn apply_and_validate_checkpoint(
     run_cfg: &mut RunConfig,
@@ -1134,6 +1153,7 @@ fn apply_and_validate_checkpoint(
     validate_dyohm_material_inputs(run_cfg)?;
     validate_checkpoint_ehc_temperatures(run_cfg)?;
     validate_checkpoint_stebbs_state(run_cfg)?;
+    validate_checkpoint_layer_count(run_cfg)?;
     Ok(checkpoint.timer.dt_since_start)
 }
 
@@ -1500,7 +1520,8 @@ pub fn run_simulation_into(
 #[cfg(test)]
 mod tests {
     use super::{
-        validate_checkpoint_ehc_temperatures, validate_dyohm_material_inputs,
+        validate_checkpoint_ehc_temperatures, validate_checkpoint_layer_count,
+        validate_dyohm_material_inputs,
         BUILDING_SURFACE_INDEX, OUTPUT_GROUP_LAYOUT,
     };
     use crate::ffi;
@@ -1577,7 +1598,18 @@ mod tests {
 
         run_cfg.config.storage_heat_method = 1;
         validate_checkpoint_ehc_temperatures(&run_cfg)
-            .expect("the layout is not checked outside EHC");
+            .expect("this check is for the temperatures EHC reads");
+        let error = validate_checkpoint_layer_count(&run_cfg)
+            .expect_err("the layer count must match for every storage heat method")
+            .to_string();
+        assert!(
+            error.contains(&format!("nlayer = {}", nlayer + 1))
+                && error.contains(&format!("nlayer = {nlayer};")),
+            "unexpected error: {error}"
+        );
+
+        validate_checkpoint_layer_count(&fixture_run_config(1))
+            .expect("a checkpoint with the configured layers should be accepted");
     }
 
     #[test]
@@ -2123,6 +2155,78 @@ mod dailystate_timestep_change_tests {
         // Use direct forcing temperature in DailyState (RSLLevel = 0).
         run_cfg.config.rsl_level = crate::option_codes::RslLevel::None.as_i32();
         run_cfg
+    }
+
+    /// Run one step with a configuration changed after the reader, which would
+    /// refuse these methods itself.
+    fn run_past_the_reader(change: impl FnOnce(&mut RunConfig)) -> Result<(), String> {
+        let mut run_cfg = load_sample_run_cfg();
+        run_cfg.timer.iy = 2012;
+        run_cfg.timer.id = 2;
+        run_cfg.timer.it = 12;
+        run_cfg.timer.tstep_prev = run_cfg.timer.tstep;
+        run_cfg.timer.dt_since_start = run_cfg.timer.tstep;
+        change(&mut run_cfg);
+        run_simulation(SimulationInput {
+            timer: run_cfg.timer,
+            config: run_cfg.config,
+            site: run_cfg.site,
+            site_scalars: run_cfg.site_scalars,
+            state: run_cfg.state,
+            forcing_block: met_row(2.0, 12.0, 0.0, 20.0, 0.0, 300.0),
+            len_sim: 1,
+            nlayer: run_cfg.nlayer,
+            ndepth: run_cfg.ndepth,
+        })
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn the_kernel_stops_at_a_method_it_has_no_scheme_for() {
+        run_past_the_reader(|_| ()).expect("the unchanged sample runs");
+        let error = run_past_the_reader(|run| run.config.net_radiation_method = 10)
+            .expect_err("net radiation");
+        assert!(
+            error.contains("(code 100)") && error.contains("NetRadiationMethod value not usable"),
+            "{error}"
+        );
+        for method in [2, 4, 14] {
+            let error = run_past_the_reader(|run| run.config.storage_heat_method = method)
+                .expect_err("storage heat");
+            assert!(
+                error.contains("(code 106)")
+                    && error.contains(&format!("StorageHeatMethod {method}"))
+                    && error.contains("not available"),
+                "{error}"
+            );
+        }
+        for method in [0, 1, -1, -999, 99] {
+            let error = run_past_the_reader(|run| run.config.stability_method = method)
+                .expect_err("stability");
+            assert!(
+                error.contains("(code 107)")
+                    && error.contains(&format!("stability={method} is reserved or unsupported")),
+                "{error}"
+            );
+        }
+        for method in [5, 99] {
+            for all_paved in [false, true] {
+                let error = run_past_the_reader(|run| {
+                    run.config.rough_len_mom_method = method;
+                    if all_paved {
+                        run.site_scalars.sfr_surf = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+                    }
+                })
+                .expect_err("momentum roughness");
+                assert!(
+                    error.contains("(code 113)")
+                        && error.contains("SUEWS_cal_RoughnessParameters")
+                        && error.contains(&format!("RoughLenMomMethod {method}")),
+                    "all paved {all_paved}: {error}"
+                );
+            }
+        }
     }
 
     #[test]

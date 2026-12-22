@@ -17,6 +17,7 @@ from supy._run_rust import (
     _parse_output_block,
     _prepare_forcing_block,
 )
+from supy.data_model.core.physics_written import respell_options
 
 # ruff: enable[import-private-name]
 
@@ -27,7 +28,9 @@ pytestmark = [
 
 
 def _config_dict(simulation):
-    return simulation.config.model_dump(exclude_none=True, mode="json")
+    config = simulation.config.model_dump(exclude_none=True, mode="json")
+    respell_options(config)
+    return config
 
 
 def _set_timestamp_reference(config, reference):

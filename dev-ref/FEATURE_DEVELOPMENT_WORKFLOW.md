@@ -110,10 +110,11 @@ git worktree remove ../suews-fix-b
 ## CI Matrix Awareness (`determine-matrix.sh`)
 
 Understanding how `.github/scripts/determine-matrix.sh` scales CI helps keep iteration fast:
-- **Python / util / tests / CI-only PRs** run on **`MINIMAL_PLATFORMS`** (`ubuntu-latest` `manylinux` `x86_64` only) during Draft (`smoke`) and Ready PR (`standard` or `smoke`) validation, saving macOS and Windows runner minutes.
-- **Fortran, Rust bridge, or build-system PRs** automatically widen to **`PR_PLATFORMS`** (Linux + macOS `arm64` + Windows `AMD64`) on Draft (`core` / `cfg`), Ready PR (`standard`), and Merge Queue runs.
-- **`0-physics:change` and `0-numerics:change` PRs** widen the physics axis to `physics-full` on Ready PRs and in the Merge Queue, and refresh moved reference fixtures (`provenance.json` + shards) in the same PR; `0-physics:change` requires `## Scientific evidence` and subsystem-owner sign-off, whereas `0-numerics:change` requires a per-variable numerical change table within threshold (see `.claude/rules/physics-change-evidence.md`).
-- **Nightly and Tag builds** build wheels on **`FULL_PLATFORMS`** (adding `macos-15-intel`) and run the `api` lanes on `NIGHTLY_API_PLATFORMS` (without `macos-15-intel`), across the `all` test tier.
+- **Every PR**, draft or ready, builds and tests on Linux only (**`MINIMAL_PLATFORMS`**: `ubuntu-latest` `manylinux` `x86_64`), saving macOS and Windows runner minutes. The `0-ci:full-matrix` label widens it to **`PR_PLATFORMS`** (Linux + macOS `arm64` + Windows `AMD64`).
+- **Python / util / tests / CI-only PRs** run the `physics-core` tier: of the physics tests, only the smoke tests and the exact sample-output check (about 50 s).
+- **Fortran, Rust bridge, or build-system PRs** run `physics-full`, which is every physics test.
+- **`0-physics:change` and `0-numerics:change` PRs** run `physics-full` too, and refresh moved reference fixtures (`provenance.json` + shards) in the same PR; `0-physics:change` requires `## Scientific evidence` and subsystem-owner sign-off, whereas `0-numerics:change` requires a per-variable numerical change table within threshold (see `.claude/rules/physics-change-evidence.md`).
+- **Merge Queue** runs use `physics-full`; **Nightly and Tag builds** run tier `all` on **`FULL_PLATFORMS`** (adding `macos-15-intel`).
 
 Isolating pure Python/schema/docs preparatory PRs from Fortran/Rust PRs therefore reduces CI turnaround time as well as review complexity.
 
@@ -141,7 +142,7 @@ Label each child with the repository's four-tier labels (`1-*`, `2-*`, `3-*`, `4
 
 - [ ] Scoped to one logical concern (`git diff origin/master --stat` is focused and free of unrelated edits)
 - [ ] New files added to `meson.build`; `python scripts/suews/gen_fortran_deps.py` run if Fortran `USE` edges changed
-- [ ] Every new `test/**/*.py` file carries `pytestmark = pytest.mark.api` or `pytest.mark.physics`
+- [ ] Every new `test/**/*.py` file names one axis at module level (`pytest.mark.tooling`, `unit`, `native` or `physics`) and lies in that axis's directory
 - [ ] `make format` and `make test-smoke` (plus `make test` where applicable) pass locally
 - [ ] PR description follows `.claude/rules/pr-description.md` (`## Why`, `## What changed` + known limits, `## How to review`, PR-specific `## Verification`; plus `## Stack` for stacked slices)
 - [ ] Classification label (`0-physics:change` or `0-numerics:change`), matching PR-body section (`## Scientific evidence` or numerical change table), and same-PR fixture refresh included if model physics or reference outputs moved (`.claude/rules/physics-change-evidence.md`)

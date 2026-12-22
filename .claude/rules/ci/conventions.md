@@ -302,11 +302,11 @@ Mitigate by:
 
 ## Multi-Axis CI Topology
 
-`build-publish_to_pypi.yml` runs the `4+1` dependency-axis topology under
-`GATE_AXIS_SCHEMA: '2'` (#2349), with canonical per-lane marker expressions in
-`scripts/suews/ci_tiers.py` (`--schema 2`), mirrored inline for the wheel-build
+`build-publish_to_pypi.yml` runs the `4+1` dependency-axis topology (#2349),
+with canonical per-lane marker expressions in
+`scripts/suews/ci_tiers.py`, mirrored inline for the wheel-build
 physics step in `.github/actions/build-suews/action.yml` and checked for parity
-by `test/tooling/test_core_guard.py`. [fact: git grep -n "GATE_AXIS_SCHEMA: '2'" .github/workflows/build-publish_to_pypi.yml && git grep -n 'SCHEMA_V2_AXES = ("tooling", "unit", "native", "physics")' scripts/suews/ci_tiers.py && git grep -n "inputs.test_tier == 'physics-core'" .github/actions/build-suews/action.yml]
+by `test/tooling/test_core_guard.py`. [fact: git grep -n '^AXES = ("tooling", "unit", "native", "physics")' scripts/suews/ci_tiers.py && git grep -n "inputs.test_tier == 'physics-core'" .github/actions/build-suews/action.yml]
 
 - **One required check.** Every axis reports through the existing required
   check `PR build validation`; no required check is added or renamed. [decision: software maintainer, 2026-11-26] [fact: git grep -n "name: PR build validation" .github/workflows/build-publish_to_pypi.yml]
@@ -358,11 +358,11 @@ by `test/tooling/test_core_guard.py`. [fact: git grep -n "GATE_AXIS_SCHEMA: '2'"
 
 ## Test Tier Definitions
 
-Test tiers control which pytest markers run in each lane under
-`GATE_AXIS_SCHEMA=2`. Markers are declared in `pyproject.toml`; per-lane marker
-expressions live in `scripts/suews/ci_tiers.py` (`--schema 2`) and are consumed
+Test tiers control which pytest markers run in each lane.
+Markers are declared in `pyproject.toml`; per-lane marker
+expressions live in `scripts/suews/ci_tiers.py` and are consumed
 by `test-source-lane-reusable.yml`, `test-wheel-lane-reusable.yml`,
-`build-wheels-reusable.yml`, and `.github/actions/build-suews/action.yml`. [fact: git grep -n "ci_tiers.py --schema 2" .github/workflows/test-source-lane-reusable.yml .github/workflows/test-wheel-lane-reusable.yml]
+`build-wheels-reusable.yml`, and `.github/actions/build-suews/action.yml`. [fact: git grep -n 'ci_tiers.py "$LANE" "$TIER"' .github/workflows/test-source-lane-reusable.yml .github/workflows/test-wheel-lane-reusable.yml]
 
 The `<lane>` expressions below apply to the four primary axes (`tooling`,
 `unit`, `native`, `physics`) and `os_compat`; the `abi3_smoke` lane always runs
@@ -382,36 +382,30 @@ seconds of the test body on the Linux reference runner (`cp312`), which the
 metrics plugin records per test: `medium` is 10 to 30 CPU seconds, `slow` is 30
 or more, or unsuitable for routine fast runs for a stated non-CPU reason
 (`pytest.mark.slow(reason="...")`). Absence of either cost marker means fast.
-The nightly `cost_markers` job (`scripts/lint/check_cost_markers.py`, also on
-`workflow_dispatch` with `inputs.cost_markers == true`) checks all four Linux
-`cp312` lanes (`tooling`, `unit`, `native`, `physics`) with job-level
-`continue-on-error: true` and reports every marker that disagrees with the
-measurement. [fact: git grep -n "^  cost_markers:" .github/workflows/build-publish_to_pypi.yml && git grep -n "inputs.cost_markers == true" .github/workflows/build-publish_to_pypi.yml && git grep -n -- "--require-axis physics" .github/workflows/build-publish_to_pypi.yml && git grep -n -A 15 "^  cost_markers:" .github/workflows/build-publish_to_pypi.yml | grep -q "continue-on-error: true"]
-Nightly `cost_markers` remains an advisory recording job (`continue-on-error:
-true`) so cost-marker drift or lint failure never gates merges or reddens the
-nightly (only cancellation or timeout can turn a recording job red; see "What
-may redden the nightly" below). [decision: software maintainer, 2026-12-03]
-On `pull_request` events, `cost_markers_pr` runs when `tests-changed == 'true'`
-and passes changed test files (`--test-file`) to `check_cost_markers.py` over
-the PR's own Linux `cp312` metrics artefacts (so tests omitted by the PR tier
-above -- non-core `slow` tests on non-physics lanes, or non-smoke physics tests
-under `physics-core` -- are not measured there), while `test_duration_guard`
-runs on ready tiers (`standard`, `physics-core`, `physics-full`) and invokes
-`scripts/lint/check_test_duration.py` against
-`scripts/lint/test_duration_baseline.json`; both write job summaries and update
-the CI summary comment (`postCostMarkers` / `postDurationGuard`) on
-same-repository PRs (fork PRs receive the job summary and a notice because
-their token is read-only). [fact: git grep -n -A 12 "^  cost_markers_pr:" .github/workflows/build-publish_to_pypi.yml | grep -q "tests-changed == 'true'" && git grep -n -A 65 "^  cost_markers_pr:" .github/workflows/build-publish_to_pypi.yml | grep -q "ci-metrics-physics-cp312-manylinux-x86_64" && git grep -n -- "--test-file" .github/workflows/build-publish_to_pypi.yml && git grep -n -A 10 "^  test_duration_guard:" .github/workflows/build-publish_to_pypi.yml | grep -q "test_tier == 'physics-full'" && git grep -n "scripts/lint/check_test_duration.py" .github/workflows/build-publish_to_pypi.yml && git grep -n -- "--baseline scripts/lint/test_duration_baseline.json" .github/workflows/build-publish_to_pypi.yml && git grep -n "postCostMarkers" .github/workflows/build-publish_to_pypi.yml && git grep -n "postDurationGuard" .github/workflows/build-publish_to_pypi.yml && git grep -n "head.repo.full_name == github.repository" .github/workflows/build-publish_to_pypi.yml]
-Under Gate G6 (#2366, #2349), `cost_markers_pr` and `test_duration_guard` on
-`pull_request` events are promoted from warn-only to blocking PR gates wired
-into `pr-gate` (reporting through `PR build validation`, calibrated from
-post-`03bdde1fe2` hosted runs; if runner noise or false positives recur later,
-handle in a dedicated follow-up issue or PR rather than silently reverting to
-warn-only). [decision: software maintainer, 2026-12-03]
-On the current workflow tree, `cost_markers_pr` and `test_duration_guard` run
-without job-level `continue-on-error: true`, are listed in `pr-gate`'s `needs:`
-block, and pass `COST_MARKERS_PR_RESULT` and `DURATION_GUARD_RESULT` to
-`pr-gate.sh`. [fact: ! git grep -n -A 16 "^  cost_markers_pr:" .github/workflows/build-publish_to_pypi.yml | grep -q "continue-on-error: true" && ! git grep -n -A 16 "^  test_duration_guard:" .github/workflows/build-publish_to_pypi.yml | grep -q "continue-on-error: true" && git grep -n -A 25 "^  pr-gate:" .github/workflows/build-publish_to_pypi.yml | grep -q "cost_markers_pr" && git grep -n -A 25 "^  pr-gate:" .github/workflows/build-publish_to_pypi.yml | grep -q "test_duration_guard" && git grep -n "COST_MARKERS_PR_RESULT:" .github/workflows/build-publish_to_pypi.yml && git grep -n "DURATION_GUARD_RESULT:" .github/workflows/build-publish_to_pypi.yml]
+
+No check compares the test time of a pull request with an earlier run, or its
+cost markers with the measured time. Instead, the nightly `cost_markers` job
+(`.github/scripts/nightly_test_time.py`, also on `workflow_dispatch` with the
+`cost_markers` input) writes three tables to its summary and its log: the CPU
+time of each Linux `cp312` lane against the green nightly run closest to a week
+old, the ten test files that grew most, and the tests whose cost marker clearly
+disagrees with the measured time (by the band in `.claude/rules/tests/patterns.md`).
+This replaces the duration guard and the cost-marker check that blocked pull
+requests under Gate G6 from 3 December 2026 (#2366, #2349): between 1 and
+21 December, 91 of the 255 failed pull-request runs had failed on nothing but
+these two, and the unit cases run on a pull request still grew from 7,252 on
+8 December to 16,822 on 21 December (read on 21 December; how they were counted
+is in #3030). The known cost is that a slow test can merge and is seen only when
+the report is next read. Overturn this if the report shows a lane growing by more
+than 10% in a week and nobody acts on it. [decision: software maintainer, 2026-12-21] [fact: git grep -n "nightly_test_time.py tonight --earlier earlier" .github/workflows/build-publish_to_pypi.yml && ! git grep -nE "^  (cost_markers_pr|test_duration_guard):" -- .github && ! git grep -nE "check_(test_duration|cost_markers)" -- .github]
+The software maintainer, or whoever they name, reads the report once a week. For
+a lane that grew by more than 10%, start from its files in the second table and
+open an issue for what is worth shortening. That table holds the ten files that
+grew most over all lanes, so if none of the lane's files is in it, run the script
+on the records of that lane alone. Correct the markers in the third table. [procedure: Principle 1]
+A `slow` physics test without `core` still has to be recorded before it can
+merge, because only the `physics-full` and `all` tiers run it
+(`.claude/rules/physics-change-evidence.md`). [fact: git grep -n "def test_physics_full_tier_adds_exactly_what_the_rule_records" test/tooling/test_physics_tier_delta.py]
 The thresholds and their reasoning are in `.claude/rules/tests/patterns.md`.
 
 ---
@@ -419,20 +413,20 @@ The thresholds and their reasoning are in `.claude/rules/tests/patterns.md`.
 ## Test Tier Assignment by Event
 
 The `determine_matrix` job (`build-publish_to_pypi.yml`, invoking
-`.github/scripts/determine-matrix.sh` with `GATE_AXIS_SCHEMA=2`) assigns
+`.github/scripts/determine-matrix.sh`) assigns
 platforms, Python versions, and tiers based on event type and change
 categories:
 
 ### Pull requests (draft and ready)
 
-Under `GATE_AXIS_SCHEMA=2`, pull requests (both draft and ready) follow the
-same automatic trigger rules with no draft exemption: [fact: git grep -n "PR_KIND=" .github/scripts/determine-matrix.sh]
+Pull requests (both draft and ready) follow the
+same automatic trigger rules, with no draft exemption: [fact: git grep -n "PR_KIND=" .github/scripts/determine-matrix.sh]
 
 - **Platform matrix:** `MINIMAL_PLATFORMS` (1: Linux x86_64) by default; adding
   the `0-ci:full-matrix` label opts the PR into `PR_PLATFORMS` (3: Linux
   x86_64, macOS ARM64, Windows AMD64). [fact: git grep -n 'PR_MATRIX_PLATFORMS="$MINIMAL_PLATFORMS"' .github/scripts/determine-matrix.sh && git grep -n 'PR_MATRIX_PLATFORMS="$PR_PLATFORMS"' .github/scripts/determine-matrix.sh]
 - `fortran`, `rust`, or `build`-system changes: test tier **physics-full**
-  (`full_physics=true`, `physics_full_trigger=compiled_or_build_change`). [fact: git grep -n "PHYSICS_FULL_TRIGGER=compiled_or_build_change" .github/scripts/determine-matrix.sh]
+  (`physics_full_trigger=compiled_or_build_change`). [fact: git grep -n "PHYSICS_FULL_TRIGGER=compiled_or_build_change" .github/scripts/determine-matrix.sh]
 - `python`, `util`, `tests`, or `ci` changes: test tier **physics-core**
   (`tooling`, `unit`, and `native` run their full ready suites, and so does
   `os_compat` where the matrix has a non-Linux platform;
@@ -460,7 +454,7 @@ same automatic trigger rules with no draft exemption: [fact: git grep -n "PR_KIN
   **physics-full** -- wheels are byte-for-byte identical to what `master`
   already validated across OS families, so one Linux build runs the new tests
   while the nightly still covers every platform. [fact: git grep -n 'MERGE_PLATFORMS="$MINIMAL_PLATFORMS"' .github/scripts/determine-matrix.sh]
-- Under `GATE_AXIS_SCHEMA=2`, the merge queue is one of the four automatic
+- The merge queue is one of the four automatic
   full-physics coverage triggers (`MERGE_TIER=physics-full`); `abi3_smoke` is
   skipped (`abi3_smoke_buildplat=[]`) because ready-PR CI already exercises the
   newest Python bookend, while `tooling`, `unit`, `native`, `os_compat` (on
@@ -482,12 +476,12 @@ on the same platforms less Linux (the `os_compat` entry above) (`cp312`); `abi3_
 
 **`macos-15-intel` trim for `abi3_smoke` (runs 28990965739 and 43734399764):**
 on the nightly schedule, `full` manual dispatch, and tag releases,
-`abi3_smoke_buildplat` uses `NIGHTLY_API_PLATFORMS` (`FULL_PLATFORMS` minus
+`abi3_smoke_buildplat` uses `ABI3_SMOKE_PLATFORMS` (`FULL_PLATFORMS` minus
 `macos-15-intel`). This avoids `macos-15-intel` runner scarcity and timeouts
 that previously stalled or cancelled runs before publish jobs could execute.
 Wheel builds, `physics` and `native` still run on all four `FULL_PLATFORMS`,
 and `os_compat` on the three non-Linux ones (both including macOS Intel), so Intel wheels keep shipping with
-full single-Python OS and physics coverage. [fact: git grep -n 'ABI3_SMOKE_BUILDPLAT="$NIGHTLY_API_PLATFORMS"' .github/scripts/determine-matrix.sh && git grep -n 'NATIVE_BUILDPLAT="$FULL_PLATFORMS"' .github/scripts/determine-matrix.sh]
+full single-Python OS and physics coverage. [fact: git grep -n 'ABI3_SMOKE_BUILDPLAT="$ABI3_SMOKE_PLATFORMS"' .github/scripts/determine-matrix.sh && git grep -n 'NATIVE_BUILDPLAT="$FULL_PLATFORMS"' .github/scripts/determine-matrix.sh]
 
 ### Manual dispatch (`workflow_dispatch`)
 
@@ -544,7 +538,7 @@ The merge queue deliberately uses a reduced platform/Python matrix rather than t
 duplicates coverage already performed on ready PRs or the nightly while
 lengthening queue latency. The queue keeps Linux and Windows wheel builds plus
 full Linux physics on the combined tree; nightly and release CI retain full
-four-platform and cross-version coverage. [decision: software maintainer, 2026-11-17; updated for GATE_AXIS_SCHEMA=2, 2026-11-26]
+four-platform and cross-version coverage. [decision: software maintainer, 2026-11-17; updated for the four axes, 2026-11-26]
 
 **Safety net:**
 
@@ -576,10 +570,11 @@ trusted, which is what the alert job below is for.
 |---|---|---|---|
 | `build_wheels` at test tier `all` | every event, but `all` only on schedule, tag and manual dispatch (`test_tier: all`, the dispatch default) | the `cp*` wheels and the `ci-metrics-*` artefacts | anyone diagnosing a lane's cost with `scripts/suews/analyse_ci_run.py` or `benchmark_ci_metrics.py` |
 | `build_wheels_checked` | `schedule` only | `checked-cp*` wheels, built `-O0 -fcheck=all`, running the full physics tier | whoever investigates a Fortran runtime error; the release-profile run in the same night is the comparison |
-| `python_coverage` | `schedule`, or `workflow_dispatch` with the `python_coverage` input | the `python-coverage` artefact (`coverage.json`, `coverage.xml`, 30-day retention) and a job-summary table of line and branch coverage per package, for `supy` and `suews_mcp` on the Linux cp312 wheel, over the test selection of the job's "Run the suite under coverage" step in `build-wheels-reusable.yml` (all but `qgis` and the exhaustive validator mutation sweep, which the nightly unit lane runs) [fact: git grep -n -- "--deselect" .github/workflows/build-wheels-reusable.yml] | whoever asks which code no test reaches; `pytest --cov` with that selection reproduces it locally from the `[tool.coverage.*]` tables in `pyproject.toml` |
+| `python_coverage` | `schedule`, or `workflow_dispatch` with the `python_coverage` input | six SHA-256 node-id shards (`scripts.suews.pytest_shard`) of the test selection of the job's "Run the suite under coverage" step in `build-wheels-reusable.yml` (all but `qgis` and the exhaustive validator mutation sweep, which the nightly unit lane runs), on the Linux cp312 wheel; each shard certifies its own session and uploads its session database (`coverage-shard-N.db`, a non-dot name) and completion marker (`shard-N-marker.json`) as `python-coverage-shard-N-of-6`, and publishes no report itself [fact: git grep -n -- "--deselect" .github/workflows/build-wheels-reusable.yml && git grep -n "shard: \[1, 2, 3, 4, 5, 6\]" .github/workflows/build-wheels-reusable.yml && git grep -n "name: python-coverage-shard-" .github/workflows/build-wheels-reusable.yml && git grep -n 'coverage-shard-{shard_index}.db' scripts/suews/coverage_shards.py && git grep -n 'shard-{shard_index}-marker.json' scripts/suews/coverage_shards.py && git grep -n "hashlib.sha256(node_id" scripts/suews/pytest_shard.py] | `python_coverage_combine`, which is its only consumer |
+| `python_coverage_combine` | `schedule`, or `workflow_dispatch` with the `python_coverage` input, after `python_coverage` unless it was skipped or the run was cancelled | the `python-coverage` artefact (`coverage.json`, `coverage.xml`, 30-day retention) and a job-summary table of line and branch coverage per package, for `supy` and `suews_mcp`, only when all six shards staged cleanly with distinct inventories; otherwise no artefact (`scripts/suews/coverage_shards.py combine`) [fact: git grep -n "python_coverage_combine:" .github/workflows/build-wheels-reusable.yml && git grep -n "scripts/suews/coverage_shards.py combine" .github/workflows/build-wheels-reusable.yml && git grep -n "retention-days: 30" .github/workflows/build-wheels-reusable.yml && git grep -n 'REPORT_INCLUDE_PATTERNS = "src/supy/' scripts/suews/coverage_shards.py] | whoever asks which code no test reaches; an unsharded `pytest --cov` run over the same selection, with the `[tool.coverage.*]` tables in `pyproject.toml` and the `--include=src/supy/*,mcp/src/suews_mcp/*` report filter, is the local equivalent [procedure: Principle 1] |
 | `tolerance_spread` | `schedule`, or `workflow_dispatch` with the `tolerance_spread` input | one `tolerance-spread-<platform>-<arch>-<cpXY>` JSON per matrix cell, 30-day retention | the tolerance derivation for `test/physics/test_sample_output.py`, via `tolerance_spread.py summarise` (see `.claude/rules/tests/patterns.md`) |
-| `cost_markers` | `schedule`, or `workflow_dispatch` with the `cost_markers` input | a step-summary table and histogram of every `medium` / `slow` marker that disagrees with the measured CPU seconds, and a drift status and count that `report_scheduled_run` prints in its job summary | whoever adds or changes a cost marker; thresholds in `.claude/rules/tests/patterns.md`. Pull requests run `cost_markers_pr` (changed test files) alongside `test_duration_guard`, promoted under Gate G6 to blocking PR gates in `pr-gate` (see "Test Tier Definitions" above), while nightly `cost_markers` stays advisory |
-| `report_scheduled_run` | `schedule` only | the cost-marker drift line in its job summary; it no longer writes issues | whoever reads the run |
+| `cost_markers` | `schedule`, or `workflow_dispatch` with the `cost_markers` input | three tables in its step summary and its log: CPU time per Linux lane against a nightly run about a week old, the ten test files that grew most, and the `medium` / `slow` markers that are clearly wrong or missing | the weekly reader ("Test Tier Definitions" above), and whoever adds or changes a cost marker; thresholds in `.claude/rules/tests/patterns.md` [fact: git grep -n "FILES_LISTED = 10" .github/scripts/nightly_test_time.py && git grep -n "inputs.cost_markers == true" .github/workflows/build-publish_to_pypi.yml] |
+| `rss_growth` | `schedule`, or `workflow_dispatch` with the `rss_growth` input | the `rss-growth-linux-cp312` artefact (30-day retention): the memory use of long series of runs on the Linux cp312 wheel, beside controls that leak a known amount (`scripts/suews/rss_growth.py`) | whoever looks into growing memory use [fact: git grep -n "name: rss-growth-linux-cp312" .github/workflows/build-publish_to_pypi.yml && git grep -n "inputs.rss_growth == true" .github/workflows/build-publish_to_pypi.yml && git grep -n "Nightly real-physics RSS witness" scripts/suews/rss_growth.py] |
 | `scheduled-run-tracker.yml` (separate workflow, `workflow_run` completed) | every finished scheduled run of every scheduled workflow | one `2-infra:ci` tracking issue per workflow ("Nightly scheduled run is failing" for this one), assigned to the maintainer named in `NIGHTLY_ASSIGNEE`, listing the failed job leaves and the PRs merged since the last green scheduled run (`.github/scripts/nightly-tracker.js`) | the assignee, notified by GitHub; everyone else through the issue. The first green scheduled run closes it |
 
 `create_nightly_tag` and the TestPyPI publish are schedule-side infrastructure
@@ -590,7 +585,7 @@ One further nightly-only behaviour is documented in its own section above:
 the build cache, which the nightly restores nothing from but still saves,
 under "Build Caches" (the `macos-15-intel` trim for `abi3_smoke` applies to
 nightly, full manual dispatch, and tag releases alike, under "Test Tier
-Assignment by Event"). [fact: git grep -n 'ABI3_SMOKE_BUILDPLAT="$NIGHTLY_API_PLATFORMS"' .github/scripts/determine-matrix.sh]
+Assignment by Event"). [fact: git grep -n 'ABI3_SMOKE_BUILDPLAT="$ABI3_SMOKE_PLATFORMS"' .github/scripts/determine-matrix.sh]
 
 ### What may redden the nightly
 
@@ -603,19 +598,22 @@ night too, where the earlier in-run alert finished before it and stayed silent.
 The same tracker covers every scheduled workflow, each with its own issue.
 [fact: git grep -n "workflow_run" .github/workflows/scheduled-run-tracker.yml]
 
-The recording jobs -- `tolerance_spread`, `cost_markers` and `python_coverage`
--- carry `continue-on-error: true`, so a failing recording job still leaves the
-run `success` and never opens the issue: a wide spread, a drifted marker or
-lower coverage is information to act on, not a red night. A recording job that
+The recording jobs -- `tolerance_spread`, `cost_markers`, `rss_growth`,
+`python_coverage` and `python_coverage_combine` -- carry `continue-on-error: true`, so a failing
+recording job still leaves the run `success` and never opens the issue: a wide
+spread, a drifted marker, growing memory use or lower coverage is information to
+act on, not a red night. For `rss_growth`: [fact: git grep -n -A 6 "^  rss_growth:" .github/workflows/build-publish_to_pypi.yml | grep "continue-on-error: true"]
+For the two coverage jobs: [fact: git grep -n -A 6 "^  python_coverage:" .github/workflows/build-wheels-reusable.yml | grep "continue-on-error: true" && git grep -n -A 6 "^  python_coverage_combine:" .github/workflows/build-wheels-reusable.yml | grep "continue-on-error: true"]
+A recording job that
 is cancelled or times out does turn the run red, and the report lists it marked
 "recording job", so the cure is to fix its runtime or timeout, not to ignore
-the alert. None of these nightly recording jobs feeds `pr-gate` (nightly
-`cost_markers` remains advisory/recording with `continue-on-error: true` even
-though Gate G6 promotes the PR-only `cost_markers_pr` and `test_duration_guard`
-jobs into `pr-gate`; see "Test Tier Definitions" above). [decision: software maintainer, 2026-12-03] A new recording job must be wired the same
-way, or the nightly stops being trusted and the fast PR tier stops being
-defensible. `scripts/suews/nightly_streak.py` lists recording-job failures
-separately from gating ones.
+the alert. None of these recording jobs feeds `pr-gate`. [decision: software maintainer, 2026-12-03] [fact: git grep -q "^  pr-gate:" .github/workflows/build-publish_to_pypi.yml && ! sed -n '/^  pr-gate:/,/^    steps:/p' .github/workflows/build-publish_to_pypi.yml | grep -qE "cost_markers|tolerance_spread|rss_growth"]
+The two coverage jobs run inside `build_wheels`, which `pr-gate` does need, but
+only on the schedule or on a dispatch. [fact: git grep -nE "^    if: inputs\.run_python_coverage$" .github/workflows/build-wheels-reusable.yml && git grep -n "^    if: .* && inputs.run_python_coverage && " .github/workflows/build-wheels-reusable.yml && git grep -A 3 "run_python_coverage: >-" .github/workflows/build-publish_to_pypi.yml | grep "        (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.python_coverage == true)) }}$"]
+A new recording job must be wired the same way, or the nightly stops being
+trusted and the fast PR tier stops being defensible.
+`scripts/suews/nightly_streak.py` lists recording-job failures separately from
+gating ones.
 
 A gating job that is skipped because an upstream job (`determine_matrix`,
 `create_nightly_tag`) failed reaches the alert through that upstream failure,
@@ -817,7 +815,7 @@ future test group on the second shape.
   in the caller's `if:`; a false `if` renders as one skipped group entry.
 - **Artefact names do not change when a job moves**, so the scripts that read
   them (`scripts/suews/tolerance_spread.py summarise`,
-  `scripts/lint/check_cost_markers.py`, the publish jobs' `cp[0-9][0-9][0-9]-*`
+  `.github/scripts/nightly_test_time.py`, the publish jobs' `cp[0-9][0-9][0-9]-*`
   download pattern) keep working; check the reader before renaming.
 - **Bookkeeping that follows a move**: the reusable file goes into the `ci`
   filter in `.github/path-filters.yml` (a PR touching only it must still
@@ -827,8 +825,8 @@ future test group on the second shape.
   (`test_caller_matrix_jobs_are_reusable_workflow_calls` fails on any new
   bare matrix job in the caller).
 
-A single job that is not a matrix (`Build MCP package`, the cost-marker drift
-check) renders as one entry already and needs no reusable workflow.
+A single job that is not a matrix (`Build MCP package`, the nightly test-time
+report) renders as one entry already and needs no reusable workflow.
 
 ---
 

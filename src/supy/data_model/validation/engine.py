@@ -1,4 +1,4 @@
-"""Unified in-memory and staged SUEWS configuration validation engine.
+"""Unified in-memory SUEWS configuration validation engine.
 
 Provides :class:`ValidationEngine` and the public top-level
 :func:`validate_config` entry point. By default validation runs completely in
@@ -8,9 +8,10 @@ memory with zero disk writes, executing the same Phase A (structural), Phase B
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+import os
 from pathlib import Path
 import types
 from typing import (
@@ -22,15 +23,27 @@ from typing import (
     get_args,
     get_origin,
 )
+import warnings
 
 from pydantic import BaseModel
 import yaml
 
+from ..._env import logger_supy
 from ..core._yaml_io import (
     GraphError, check_renderable_int_values, detached_copy, is_graph_refusal, load_user_yaml,
+    snapshot_model,
 )
+from ..core import exit_gate
 from ..core import field_names as ledger
 from ..core import shared_build
+from ..core.resolution import (
+    ResolutionReport,
+    UserProvenance,
+    capture_provenance_from_document,
+    capture_provenance_from_model,
+    enrich_provenance_with_model_defaults,
+    resolve_config_parameters,
+)
 from ..core.field_errors import InvalidFieldValue
 from ..core._entry import EntryClash, check_entry_label, scan_entry_clashes as find_spelling_clashes
 from ..core.field_names import spellings_of
@@ -43,6 +56,7 @@ from ..core.physics_orthogonal import (
     include_qf_token,
     storage_heat_qf_paths,
 )
+from ..core.physics_written import find_numeric_option_codes, respell_options
 from ..core.profile import (
     normalise_hourly_profile_keys_in_raw_config,
     normalise_ten_minute_profile_keys_in_raw_config,
@@ -67,9 +81,11 @@ from .pipeline import (
     science_checks as phase_b,
     structure_checks as phase_a,
 )
-from .pipeline.document import thaw_copy, unwrap_entry
+from .pipeline.document import deep_freeze, thaw_copy, unwrap_entry
+from .pipeline.patch_normaliser import _strict_equal
 from .pipeline.orchestrator import (
-    publish_validation_outputs,
+    input_name_error,
+    publish,
     render_yaml_with_standard_header,
     restamp_yaml_header,
 )
@@ -77,6 +93,7 @@ from .engine_contract import (
     not_evaluated_records as not_evaluated_engine_contract_records,
 )
 from .readiness import (
+    _resolve_config_model_with_error,
     engine_contract_alongside_errors_with_records,
     evaluate_runtime_readiness_for_config,
     missing_run_ready_records,
@@ -107,17 +124,13 @@ from .pipeline.report_schema import (
     merge_phase_findings,
     merge_typo_findings,
     populate_blocked_rules,
+    public_yaml_path,
     rewrite_written_paths,
 )
-from .problem_codes import FIELD_MISSING, RULE_FAILED
-from .rules.readonly_model import (
-    ReadOnlyModelProxy,
-    _dump_with_vetted_serializers,
-    _safe_snapshot_copy,
-    _unwrap_model_for_validation,
-)
+from .problem_codes import FIELD_MISSING, INTERNAL_ERROR, RULE_FAILED
 
 if TYPE_CHECKING:
+    from ..configuration.departures import Departure
     from ..core.config import SUEWSConfig
 
 VALID_MODES = frozenset({"public", "dev"})
@@ -522,9 +535,7 @@ def _restore_explicit_and_non_optional_nulls(
                     )
 
 
-def _validate_dict_backed_profile_keys(
-    config_copy: SUEWSConfig, *, from_readonly_proxy: bool = False
-) -> None:
+def _validate_dict_backed_profile_keys(config_copy: SUEWSConfig) -> None:
     """Validate hourly and 10-minute profile keys on a Python-mode dump before JSON coercion.
 
     Catches mixed integer/string key collisions (such as ``1`` alongside ``"1"``)
@@ -539,11 +550,7 @@ def _validate_dict_backed_profile_keys(
         normalise_ten_minute_profile_mapping,
     )
 
-    raw_py = (
-        _dump_with_vetted_serializers(config_copy, mode="python", round_trip=True)
-        if from_readonly_proxy
-        else config_copy.model_dump(mode="python", round_trip=True)
-    )
+    raw_py = config_copy.model_dump(mode="python", round_trip=True)
     sites = raw_py.get("sites") if isinstance(raw_py, Mapping) else None
     if not isinstance(sites, list):
         return
@@ -599,7 +606,6 @@ def _validate_suews_config_before_dump(
     config: SUEWSConfig,
     *,
     first_phase: str,
-    from_readonly_proxy: bool = False,
 ) -> tuple[SUEWSConfig, PhaseReport | None]:
     """Validate live model shapes, profile keys, and senescence states on a deep copy.
 
@@ -612,7 +618,6 @@ def _validate_suews_config_before_dump(
     ``SUEWSConfig`` instance or letting malformed nested values escape as raw
     exceptions.
     """
-    from ..core.config import SUEWSConfig as _SUEWSConfig  # noqa: PLC0415
     from ..core.site import Site  # noqa: PLC0415
     from ..core.type import RefValue  # noqa: PLC0415
 
@@ -645,39 +650,21 @@ def _validate_suews_config_before_dump(
     if isinstance(config_copy.sites, list) and all(
         isinstance(site, Site) for site in config_copy.sites
     ):
-        if from_readonly_proxy:
-            validators.extend([
-                (
-                    "PROFILE_KEY_ERROR",
-                    lambda: _SUEWSConfig.validate_hourly_profile_hours(config_copy),
-                ),
-                (
-                    "PROFILE_KEY_ERROR",
-                    lambda: _SUEWSConfig.validate_ten_minute_profile_keys(config_copy),
-                ),
-            ])
-        else:
-            validators.extend([
-                ("PROFILE_KEY_ERROR", config_copy.validate_hourly_profile_hours),
-                ("PROFILE_KEY_ERROR", config_copy.validate_ten_minute_profile_keys),
-            ])
+        validators.extend([
+            ("PROFILE_KEY_ERROR", config_copy.validate_hourly_profile_hours),
+            ("PROFILE_KEY_ERROR", config_copy.validate_ten_minute_profile_keys),
+        ])
     validators.append((
         "PROFILE_KEY_ERROR",
-        lambda: _validate_dict_backed_profile_keys(
-            config_copy, from_readonly_proxy=from_readonly_proxy
-        ),
+        lambda: _validate_dict_backed_profile_keys(config_copy),
     ))
     validators.append((
         "SENESCENCE_STATE_ERROR",
-        (lambda: _SUEWSConfig._validate_senescence_states(config_copy))
-        if from_readonly_proxy
-        else config_copy._validate_senescence_states,
+        config_copy._validate_senescence_states,
     ))
     validators.append((
         "NON_NULL_VALUE_ERROR",
-        (lambda: _SUEWSConfig.validate_non_null_ref_values(config_copy))
-        if from_readonly_proxy
-        else config_copy.validate_non_null_ref_values,
+        config_copy.validate_non_null_ref_values,
     ))
 
     issues: list[Issue] = []
@@ -760,14 +747,12 @@ def _dump_suews_config(
     config: SUEWSConfig,
     *,
     dumped_copy: SUEWSConfig | None = None,
-    from_readonly_proxy: bool = False,
     preserve_resolved_defaults: bool = False,
 ) -> dict[str, Any]:
     """Serialise an in-memory ``SUEWSConfig`` to a YAML-equivalent dict.
 
     Mirrors ``SUEWSConfig.to_yaml``: ``round_trip=True`` excludes computed
-    fields (such as ``stebbs.deep_soil_temperature``), ``exclude_none=True``
-    avoids inapplicable null slots while restoring explicit nulls on
+    fields, ``exclude_none=True`` avoids inapplicable null slots while restoring explicit nulls on
     non-optional fields, private bookkeeping keys are stripped, explicit
     runtime-null ``forcing.file`` is preserved, and unauthored required
     physics defaults are removed using live ``model_fields_set`` unless
@@ -776,14 +761,8 @@ def _dump_suews_config(
     from ..core.type import RefValue  # noqa: PLC0415
 
     source_for_dump = config if dumped_copy is None else dumped_copy
-    raw_data = (
-        _dump_with_vetted_serializers(
-            source_for_dump, exclude_none=True, mode="json", round_trip=True
-        )
-        if from_readonly_proxy
-        else source_for_dump.model_dump(
-            exclude_none=True, mode="json", round_trip=True, warnings=False
-        )
+    raw_data = source_for_dump.model_dump(
+        exclude_none=True, mode="json", round_trip=True, warnings=False
     )
     _restore_explicit_and_non_optional_nulls(
         source_for_dump, raw_data, ref_value_cls=RefValue
@@ -828,11 +807,160 @@ def _capture_mapping(source):
     """Check and detach before the ledger visits each written occurrence."""
     from ...util.converter.yaml_upgrade import _ALIAS_EXPANSION_LIMIT  # ruff: ignore[import-outside-top-level]
 
-    return detached_copy(source, limit=_ALIAS_EXPANSION_LIMIT, copy_leaf=thaw_copy)
+    return detached_copy(source, limit=_ALIAS_EXPANSION_LIMIT, copy_leaf=_capture_leaf)
+
+
+def _capture_leaf(value):
+    """Copy one written value, refusing one that no rule could read safely.
+
+    A model becomes the mapping it stands for, captured like any other: rules
+    read mappings, so a block written as a model would look absent.
+    """
+    name = type(value).__name__
+    try:
+        deep_freeze(value)
+    except TypeError as exc:
+        raise GraphError(
+            f"Cannot check a configuration that holds a value of type {name!r}."
+        ) from exc
+    captured = thaw_copy(value)
+    if not isinstance(captured, BaseModel):
+        return captured
+    try:
+        _mark_nested_edits(captured)
+        return _capture_mapping(_dump_written(captured))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise GraphError(f"Cannot read the {name} model in this mapping: {exc}") from exc
+
+
+def _dump_written(value: Any) -> Any:
+    """Dump *value* with only the fields that were written."""
+    if isinstance(value, BaseModel):
+        return value.model_dump(exclude_unset=True, round_trip=True, warnings=False)
+    if isinstance(value, list):
+        return [_dump_written(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _dump_written(item) for key, item in value.items()}
+    return value
+
+
+def _mark_nested_edits(value: Any) -> None:
+    """Mark a defaulted block as written once something inside it was edited.
+
+    Pydantic marks only the innermost edited field, so a dump of the written
+    fields would drop the edit together with its unwritten parent.
+    """
+    if isinstance(value, (list, dict)):
+        for item in value.values() if isinstance(value, dict) else value:
+            _mark_nested_edits(item)
+    if not isinstance(value, BaseModel):
+        return
+    for name, info in type(value).model_fields.items():
+        item = getattr(value, name)
+        _mark_nested_edits(item)
+        if name not in value.model_fields_set and isinstance(item, (BaseModel, list, dict)):
+            default = info.get_default(call_default_factory=True)
+            if not _strict_equal(_dump_written(item), _dump_written(default)):
+                value.model_fields_set.add(name)
+
+
+def _unreadable_file(
+    first_phase: str, path: Path, message: str, envelope_error: str
+) -> PhaseReport:
+    """Report that the file at *path* cannot be used as configuration text."""
+    return PhaseReport(
+        phase=first_phase,
+        issues=[
+            Issue(
+                phase=first_phase,
+                severity=SEVERITY_ERROR,
+                code="document.unreadable",
+                message=message,
+                category="PIPELINE",
+                rule_id="read_error",
+                _envelope_error=envelope_error,
+            )
+        ],
+        yaml_in=str(path),
+    )
+
+
+#: Entry findings that say the file was not read as YAML: nothing exists at
+#: the path, it cannot be read or its name is refused, or its text is not
+#: YAML.
+_UNREAD_CODES = frozenset(
+    {"document.not_found", "document.unreadable", "document.yaml_syntax"}
+)
+
+
+def _source_path(source: str | Path) -> Path:
+    """Return the absolute path the loader opens for *source*.
+
+    ``resolve()`` folds ``..`` and follows links. Where it cannot (a link
+    loop raises ``RuntimeError`` on Python 3.12 and ``OSError`` later), the
+    absolute path as given is used, so reading it reports why.
+    """
+    path = Path(source)
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return path.absolute()
+
+
+def _dangling_link_message(path: Path) -> str | None:
+    """Say why *path* is a link that cannot be followed to a file, or ``None``.
+
+    A link whose target does not exist is something existing at the path
+    given, so it is ``read_error``, not ``file_not_found``. A link loop is
+    left to the loader, which reports it as unreadable with the reason.
+    """
+    # ``os.path`` answers False where ``Path.is_symlink`` raises on Python
+    # 3.12 (a directory that cannot be searched, a name that is too long);
+    # reading the file then reports why.
+    if not os.path.islink(path):
+        return None
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return f"Cannot follow the link {path}: its target does not exist"
+    except OSError:
+        return None
+    return None
+
+
+def _refused_file_name(source: Any, first_phase: str) -> PhaseReport | None:
+    """Refuse an existing file that is not named ``.yml`` or ``.yaml``.
+
+    The name is judged as given, so a ``config.yml`` link to a file with
+    another name is accepted. A link whose target does not exist is
+    refused too, whatever its name. A file that does not exist is left for
+    the loader to report as not found.
+    """
+    if not isinstance(source, (str, Path)):
+        return None
+    # Judge the name as given, but ask whether something exists at the path
+    # the loader will open: ``Path`` drops a trailing slash and ``resolve()``
+    # folds ``..`` from the text, so ``config.txt/`` and
+    # ``nosuchdir/../config.txt`` are judged, not let through.
+    path = Path(source)
+    dangling = _dangling_link_message(path)
+    if dangling is not None:
+        return _unreadable_file(
+            first_phase, path.absolute(), dangling, "FILE_READ_ERROR"
+        )
+    message = input_name_error(path)
+    if message is None:
+        return None
+    resolved = _source_path(path)
+    # ``os.path.exists`` is False, not an error, for a link loop or where the
+    # directory cannot be searched; reading the file then reports why.
+    if not os.path.exists(resolved):
+        return None
+    return _unreadable_file(first_phase, resolved, message, "FILE_READ_ERROR")
 
 
 def _load_source_in_memory(
-    source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
+    source: str | Path | Mapping[str, Any] | SUEWSConfig,
     *,
     first_phase: str,
     preserve_resolved_defaults: bool = False,
@@ -850,14 +978,9 @@ def _load_source_in_memory(
     """
     from ..core.config import SUEWSConfig, _check_live_label  # noqa: PLC0415
 
-    from_readonly_proxy = isinstance(source, ReadOnlyModelProxy)
-    if from_readonly_proxy or isinstance(source, SUEWSConfig):
+    if isinstance(source, SUEWSConfig):
         try:
-            source = (
-                _unwrap_model_for_validation(source)
-                if from_readonly_proxy
-                else _safe_snapshot_copy(source, admit=True)
-            )
+            source = snapshot_model(source)
         except GraphError as exc:
             return None, None, _graph_refusal(first_phase, exc)
         except TypeError as exc:
@@ -871,11 +994,7 @@ def _load_source_in_memory(
                             phase=first_phase,
                             severity=SEVERITY_ERROR,
                             code="config.invalid_state",
-                            message=(
-                                f"Could not serialise read-only config proxy safely: {exc}"
-                                if from_readonly_proxy
-                                else f"Could not snapshot configuration safely: {exc}"
-                            ),
+                            message=f"Could not snapshot configuration safely: {exc}",
                             category="CONFIG_CONSISTENCY",
                             rule_id="invalid_model_state",
                         )
@@ -883,8 +1002,6 @@ def _load_source_in_memory(
                     yaml_in=None,
                 ),
             )
-
-    if isinstance(source, SUEWSConfig):
         if model_out is not None:
             model_out.append(source)
         # JSON mode can turn a byte-valued label into an apparently valid string.
@@ -895,7 +1012,6 @@ def _load_source_in_memory(
         validated_copy, pre_dump_err = _validate_suews_config_before_dump(
             source,
             first_phase=first_phase,
-            from_readonly_proxy=from_readonly_proxy,
         )
         if pre_dump_err is not None and (
             not recover_live
@@ -912,7 +1028,6 @@ def _load_source_in_memory(
             dumped = _dump_suews_config(
                 source,
                 dumped_copy=validated_copy,
-                from_readonly_proxy=from_readonly_proxy,
                 preserve_resolved_defaults=preserve_resolved_defaults,
             )
         except (ValueError, TypeError, AttributeError) as exc:
@@ -944,7 +1059,7 @@ def _load_source_in_memory(
         return source, None, None
 
     if isinstance(source, (str, Path)):
-        path = Path(source).resolve()
+        path = _source_path(source)
         try:
             text = (
                 source_text
@@ -970,24 +1085,16 @@ def _load_source_in_memory(
                     yaml_in=str(path),
                 ),
             )
-        except (OSError, UnicodeDecodeError) as exc:
-            return (
-                None,
+        except UnicodeDecodeError as exc:
+            return None, path, _unreadable_file(
+                first_phase,
                 path,
-                PhaseReport(
-                    phase=first_phase,
-                    issues=[
-                        Issue(
-                            phase=first_phase,
-                            severity=SEVERITY_ERROR,
-                            code="document.unreadable",
-                            message=str(exc),
-                            category="PIPELINE",
-                            rule_id="read_error",
-                        )
-                    ],
-                    yaml_in=str(path),
-                ),
+                f"File is not valid UTF-8 text: {path} ({exc})",
+                "INVALID_YAML",
+            )
+        except OSError as exc:
+            return None, path, _unreadable_file(
+                first_phase, path, str(exc), "FILE_READ_ERROR"
             )
         if text_out is not None:
             text_out.append(text)
@@ -1019,7 +1126,11 @@ def _load_source_in_memory(
             )
         return loaded, path, None
 
-    raise TypeError(
+    raise _unsupported_source(source)
+
+
+def _unsupported_source(source: Any) -> TypeError:
+    return TypeError(
         "source must be a YAML path (str or Path), a mapping, or a SUEWSConfig; "
         f"got {type(source).__name__}"
     )
@@ -1029,32 +1140,44 @@ def _schema_refusal_issues(
     first_phase: str,
     entries: Sequence[tuple[str, str]],
     yaml_in: str | None,
+    departures: Sequence[Departure] = (),
 ) -> PhaseReport:
-    return PhaseReport(
-        phase=first_phase,
-        issues=[
-            Issue(
-                phase=first_phase,
-                severity=SEVERITY_ERROR,
-                code="document.schema_unsupported",
-                message=message,
-                yaml_path=key,
-                category="PIPELINE",
-                verdict="needs_input",
-                rule_id="schema_version",
-                _rooted=True,
-            )
-            for key, message in entries
-        ],
-        yaml_in=yaml_in,
-    )
+    """Report a refused label, then each place that fits no release."""
+    shared = {
+        "phase": first_phase,
+        "severity": SEVERITY_ERROR,
+        "category": "PIPELINE",
+        "verdict": "needs_input",
+        "rule_id": "schema_version",
+        "_rooted": True,
+    }
+    issues = [
+        Issue(code="document.schema_unsupported", message=message, yaml_path=key, **shared)
+        for key, message in entries
+    ]
+    issues += [
+        Issue(code=found.code, message=found.detail, yaml_path=found.path, **shared)
+        for found in departures
+    ]
+    return PhaseReport(phase=first_phase, issues=issues, yaml_in=yaml_in)
 
 
 def _schema_refusal(first_phase: str, exc: ValueError, yaml_in: str | None) -> PhaseReport:
+    from ...util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
+        NoReleaseFitsError,
+    )
+
+    message = str(exc)
+    departures = ()
+    if isinstance(cause := exc.__cause__, NoReleaseFitsError):
+        # Each place is a finding of its own, so the first need not list them.
+        message = message.replace(str(cause), cause.summary)
+        departures = cause.departures
     return _schema_refusal_issues(
         first_phase,
-        [(getattr(exc, "key", "schema_version"), str(exc))],
+        [(getattr(exc, "key", "schema_version"), message)],
         yaml_in,
+        departures,
     )
 
 
@@ -1080,14 +1203,14 @@ def _convert_source_to_current(
         _convert_ranked_to_current,
     )
 
-    if isinstance(source, (SUEWSConfig, ReadOnlyModelProxy)) or not isinstance(
+    if isinstance(source, SUEWSConfig) or not isinstance(
         raw_data, dict
     ):
         return raw_data, None, live_error.issues if live_error else [], None
     where = str(source_path) if source_path is not None else "configuration"
     yaml_in = str(source_path) if source_path is not None else None
     try:
-        if isinstance(source, (SUEWSConfig, ReadOnlyModelProxy)):
+        if isinstance(source, SUEWSConfig):
             return raw_data, None, [], None
         document, source_label, notice = _convert_ranked_to_current(raw_data, where)
     except ValueError as exc:
@@ -1127,6 +1250,7 @@ class PreparedEntry:
     written_switch_paths: Mapping[str, str] = field(default_factory=dict)
     written_paths: Mapping[str, str] = field(default_factory=dict)
     invalid: tuple[InvalidFieldValue, ...] = ()
+    provenance: UserProvenance | None = None
 
     def entry_issues(self, first_phase: str) -> list[Issue]:
         """Report clashes and rejected winners at their original paths."""
@@ -1184,8 +1308,8 @@ def _prepare_validation_entry(
     yaml_in = str(source_path) if source_path is not None else None
     try:
         # JSON-mode model dumps are already detached. They still need
-        # bounded admission, but contain no proxies that require thawing.
-        if isinstance(source, (BaseModel, ReadOnlyModelProxy)):
+        # bounded admission, but contain no frozen views to thaw.
+        if isinstance(source, BaseModel):
             raw_data = detached_copy(raw_data)
         else:
             raw_data = _capture_mapping(raw_data)
@@ -1233,11 +1357,24 @@ def _prepare_validation_entry(
         if label is None
         else dict(written_switch)
     )
+    doc_provenance = (
+        capture_provenance_from_document(document)
+        if error is None and not isinstance(source, BaseModel)
+        else None
+    )
+    # A live configuration dumps codes that no user wrote.
+    numeric_codes = (
+        find_numeric_option_codes(document)
+        if error is None and not isinstance(source, BaseModel)
+        else ()
+    )
     entry = PreparedEntry(
         captured=raw_data, ranked=ranked.document, document=document, source_label=label,
-        notice=tuple(notices), clashes=clashes, refusal=error, invalid=ranked.invalid,
+        notice=tuple(notices), clashes=clashes, refusal=error,
+        invalid=(*ranked.invalid, *numeric_codes),
         written_switch_paths=written_switch,
         written_paths=written_all,
+        provenance=doc_provenance,
     )
     if error is not None:
         error.issues.extend(entry.entry_issues(first_phase))
@@ -1848,6 +1985,9 @@ def _restore_publication_physics(data: Any, publication_input: Any) -> Any:
     out_model = dict(data_model)
     out_model["physics"] = thaw_copy(pub_model["physics"])
     out["model"] = out_model
+    # A live configuration carries option codes, which a file cannot (gh#2913).
+    if find_numeric_option_codes(out):
+        respell_options(out)
     return out
 
 
@@ -1927,22 +2067,6 @@ def _render_consistency_document(
     return restamp_yaml_header(previous)
 
 
-def _prepare_typed_model_proxy(
-    typed_model: BaseModel | ReadOnlyModelProxy | None,
-) -> ReadOnlyModelProxy | None:
-    """Return a read-only proxy for Phase B rules, or ``None`` if safe freezing fails."""
-    if isinstance(typed_model, ReadOnlyModelProxy):
-        return typed_model
-    if not isinstance(typed_model, BaseModel):
-        return None
-    try:
-        # Entry already owns this detached model. Keep Phase B on precisely
-        # the same snapshot, including when the caller supplied a proxy.
-        return ReadOnlyModelProxy(typed_model, _detached=True)
-    except TypeError:
-        return None
-
-
 def _run_phase_b_in_memory(
     working_data: Any,
     *,
@@ -1952,8 +2076,9 @@ def _run_phase_b_in_memory(
     collect_all: bool = False,
     mode: str = "public",
     base_dir: Path | None = None,
-    typed_model: BaseModel | ReadOnlyModelProxy | None = None,
     written_switch_paths: Mapping[str, str] | None = None,
+    user_set_paths: frozenset[str] | None = None,
+    applied_fix_paths_out: set[str] | None = None,
 ) -> tuple[Any, PhaseReport]:
     """Run Phase B scientific checks and optional in-memory adjustments."""
     if not isinstance(working_data, Mapping):
@@ -1998,15 +2123,14 @@ def _run_phase_b_in_memory(
                 collect_all=collect_all,
             )
         )
-        frozen_typed_model = _prepare_typed_model_proxy(typed_model)
         validation_context = ValidationContext(
             yaml_data=data,
             start_date=start_date,
             model_year=model_year,
             effective_fixes=effective_fixes,
-            typed_model=frozen_typed_model,
             profile=mode,
             written_switch_paths=written_switch_paths,
+            user_set_paths=user_set_paths,
         )
         registry = RulesRegistry(
             context=validation_context, levels=MAIN_PASS_LEVELS
@@ -2098,9 +2222,9 @@ def _run_phase_b_in_memory(
                     start_date=start_date,
                     model_year=model_year,
                     effective_fixes=effective_fixes,
-                    typed_model=None,
                     profile=mode,
                     written_switch_paths=written_switch_paths,
+                    user_set_paths=user_set_paths,
                 )
                 post_results, eval_records = RulesRegistry(
                     context=post_ctx, levels=MAIN_PASS_LEVELS
@@ -2187,6 +2311,43 @@ def _run_phase_b_in_memory(
     if has_blocking_result or has_blocking_eval:
         adjustments = []
         data = thaw_copy(working_data) if isinstance(working_data, Mapping) else {}
+
+    if applied_fix_paths_out is not None and adjustments:
+        def _record_tree_leaves(
+            prefix: str, tree: Any, skip: frozenset[str]
+        ) -> None:
+            if isinstance(tree, Mapping):
+                for raw_k, val in tree.items():
+                    key = str(raw_k)
+                    if key.startswith("_") or key == "ref" or key in skip:
+                        continue
+                    _record_tree_leaves(f"{prefix}.{key}", val, frozenset())
+            else:
+                applied_fix_paths_out.add(prefix)
+
+        for adj in adjustments:
+            if adj.patches:
+                for patch in adj.patches:
+                    canon = (
+                        public_yaml_path(patch.path, site_index=adj.site_index)
+                        or patch.path
+                    )
+                    if not canon:
+                        continue
+                    if (
+                        getattr(patch, "action", None) == "nullify_tree"
+                        and isinstance(getattr(patch, "old_value", None), Mapping)
+                    ):
+                        skip_keys = frozenset(
+                            str(k) for k in (getattr(patch, "skip_keys", ()) or ())
+                        )
+                        _record_tree_leaves(canon, patch.old_value, skip_keys)
+                    else:
+                        applied_fix_paths_out.add(canon)
+            elif adj.parameter:
+                canon = public_yaml_path(adj.parameter, site_index=adj.site_index)
+                if canon:
+                    applied_fix_paths_out.add(canon)
 
     issues = [
         r.to_issue()
@@ -2486,85 +2647,9 @@ class ValidationEngine:
     ``updated_<name>.yml``, ``report_<stem>.txt``, and ``report_<stem>.json``.
     """
 
-    def _validate_staged(
-        self,
-        source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
-        *,
-        mode_norm: str,
-        forcing_norm: str,
-        fixes_norm: str,
-        continue_on_error: bool,
-        checkpoint: Any = None,
-    ) -> ValidationReport:
-        if not isinstance(source, (str, Path)):
-            raise ValueError(
-                "write_outputs=True requires a YAML file path (str or Path)."
-            )
-        path_str = str(Path(source).resolve())
-        # The unified run: load, scan clashes, convert, check policy and
-        # validate once in memory, then publish outputs once (gh#2690).
-        early_stop: list[bool] = []
-        report, document = self._validate_in_memory(
-            path_str,
-            mode_norm=mode_norm,
-            forcing_norm=forcing_norm,
-            fixes_norm=fixes_norm,
-            continue_on_error=continue_on_error,
-            checkpoint=checkpoint,
-            want_document=True,
-            _early_stop_out=early_stop,
-        )
-        if early_stop and document is None:
-            return report
-        staged = publish_validation_outputs(
-            path_str,
-            report.phases,
-            document.text if document is not None else None,
-            document.phases if document is not None else (),
-            mode=mode_norm,
-            science_fixes=fixes_norm,
-        )
-        return self._staged_report(staged, path_str, mode_norm, fixes_norm)
-
-    @staticmethod
-    def _staged_report(
-        staged, path_str: str, mode_norm: str, fixes_norm: str
-    ) -> ValidationReport:
-        """Include cleanup warnings even when only rejected YAML was written."""
-        staged_phases = list(staged.phases)
-        if staged.cleanup_warning:
-            evidence_note = (
-                f" Evidence preserved at: {staged.evidence_dir}"
-                if staged.evidence_dir
-                else ""
-            )
-            cleanup_issue = Issue(
-                phase="C",
-                severity=SEVERITY_WARNING,
-                code="validator.cleanup_warning",
-                message=f"{staged.cleanup_warning}{evidence_note}",
-                category="PIPELINE",
-                rule_id="cleanup_warning",
-            )
-            if staged_phases:
-                staged_phases[-1].issues.append(cleanup_issue)
-            else:
-                staged_phases.append(
-                    PhaseReport(
-                        phase="C",
-                        issues=[cleanup_issue],
-                        yaml_in=path_str,
-                    )
-                )
-        return ValidationReport(
-            phases=staged_phases,
-            _render_mode=mode_norm,
-            _render_science_fixes=fixes_norm,
-        )
-
     def validate(
         self,
-        source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
+        source: str | Path | Mapping[str, Any] | SUEWSConfig,
         *,
         mode: str = "public",
         forcing: str = "off",
@@ -2575,33 +2660,43 @@ class ValidationEngine:
         _preserve_resolved_defaults: bool = False,
         _admitted_models: list[BaseModel] | None = None,
         _pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None,
+        _relations: Any = None,
+        _authored_provenance: UserProvenance | None = None,
     ) -> ValidationReport:
-        """Validate *source* and return a structured :class:`ValidationReport`."""
-        mode_norm = _normalise_mode_arg(mode)
-        forcing_norm = _normalise_forcing_arg(forcing)
-        fixes_norm = _normalise_science_fixes_arg(science_fixes)
+        """Validate *source* and return a structured :class:`ValidationReport`.
 
-        if write_outputs:
-            return self._validate_staged(
-                source,
-                mode_norm=mode_norm,
-                forcing_norm=forcing_norm,
-                fixes_norm=fixes_norm,
+        The report is :func:`validate`'s; with *write_outputs* it is also
+        published, and a failure to render or write the files is raised.
+        """
+        if write_outputs and not isinstance(source, (str, Path)):
+            raise ValueError(
+                "write_outputs=True requires a YAML file path (str or Path)."
+            )
+        context = _RunContext(
+            preserve_resolved_defaults=_preserve_resolved_defaults,
+            admitted_models=_admitted_models,
+            pre_merge_findings=_pre_merge_findings,
+            relations=_relations,
+            authored_provenance=_authored_provenance,
+        )
+        report = validate(
+            source,
+            ValidationOptions(
+                mode=mode,
+                forcing=forcing,
+                science_fixes=science_fixes,
                 continue_on_error=continue_on_error,
                 checkpoint=checkpoint,
-            )
-
-        report, _ = self._validate_in_memory(
-            source,
-            mode_norm=mode_norm,
-            forcing_norm=forcing_norm,
-            fixes_norm=fixes_norm,
-            continue_on_error=continue_on_error,
-            checkpoint=checkpoint,
-            preserve_resolved_defaults=_preserve_resolved_defaults,
-            _admitted_models=_admitted_models,
-            _pre_merge_findings=_pre_merge_findings,
+                render_document=write_outputs,
+            ),
+            _context=None if context.is_empty else context,
         )
+        if write_outputs:
+            publication = publish(report)
+            if publication.exception is not None:
+                raise publication.exception
+            if publication.cleanup_issue is not None:
+                report.phases[-1].issues.append(publication.cleanup_issue)
         return report
 
     # One check builds each distinct document into a model once (gh#2867);
@@ -2609,7 +2704,7 @@ class ValidationEngine:
     @shared_build.one_build_per_document()
     def _validate_in_memory(
         self,
-        source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
+        source: str | Path | Mapping[str, Any] | SUEWSConfig,
         *,
         mode_norm: str,
         forcing_norm: str,
@@ -2620,9 +2715,10 @@ class ValidationEngine:
         want_document: bool = False,
         source_text: str | None = None,
         _prepared_entry: PreparedEntry | None = None,
-        _early_stop_out: list[bool] | None = None,
         _admitted_models: list[BaseModel] | None = None,
         _pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None,
+        _relations: Any = None,
+        _authored_provenance: UserProvenance | None = None,
     ) -> tuple[ValidationReport, PublishedDocument | None]:
         """Run every requested check in memory, writing nothing.
 
@@ -2634,24 +2730,48 @@ class ValidationEngine:
         stages that produced a document. It is ``None`` when no check
         produced one, except that a failed conversion with spelling clashes
         retains the captured input for publication.
+
+        An exception while rendering that document ends the rendering, not
+        the checks: the report keeps it in ``_document_error`` and the
+        returned document is ``None``.
         """
         first_phase = "A"
         entry_text: list[str] = []
         models: list[BaseModel] = []
+        document_error: Exception | None = None
+
+        def render(renderer: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+            nonlocal document_error
+            if document_error is not None:
+                return None
+            try:
+                return renderer(*args, **kwargs)
+            except Exception as exc:
+                document_error = exc
+                return None
+
         entry = _prepared_entry
         if entry is not None:
-            source_path = Path(source).resolve() if isinstance(source, (str, Path)) else None
+            source_path = _source_path(source) if isinstance(source, (str, Path)) else None
             if source_text is not None:
                 entry_text.append(source_text)
         else:
-            captured, source_path, error = _load_source_in_memory(
-                source,
-                first_phase=first_phase,
-                preserve_resolved_defaults=preserve_resolved_defaults,
-                recover_live=continue_on_error,
-                text_out=entry_text,
-                source_text=source_text,
-                model_out=models,
+            # A caller that has read the file has already judged its name.
+            refused_name = (
+                _refused_file_name(source, first_phase) if source_text is None else None
+            )
+            captured, source_path, error = (
+                (None, _source_path(source), refused_name)
+                if refused_name is not None
+                else _load_source_in_memory(
+                    source,
+                    first_phase=first_phase,
+                    preserve_resolved_defaults=preserve_resolved_defaults,
+                    recover_live=continue_on_error,
+                    text_out=entry_text,
+                    source_text=source_text,
+                    model_out=models,
+                )
             )
             entry = (
                 PreparedEntry(refusal=error)
@@ -2670,11 +2790,11 @@ class ValidationEngine:
         conversion_issues = list(entry.notice)
         load_error = entry.refusal
         clashes = entry.clashes
-        if source_label is not None and entry_text:
-            entry_text[0] = phase_a._dump_yaml_text(raw_data, source_text=entry_text[0])
+        if want_document and source_label is not None and entry_text:
+            entry_text[0] = render(
+                phase_a._dump_yaml_text, raw_data, source_text=entry_text[0]
+            )
         if load_error is not None:
-            if _early_stop_out is not None:
-                _early_stop_out.append(True)
             missing_rt = missing_run_ready_records(
                 [load_error],
                 forcing=forcing_norm,
@@ -2696,15 +2816,30 @@ class ValidationEngine:
                         ],
                     },
                 )
+            err_msg = (
+                load_error.issues[0].message
+                if load_error.issues
+                else "configuration could not be loaded for parameter resolution"
+            )
             return (
                 ValidationReport(
                     phases=[load_error],
                     _render_mode=mode_norm,
                     _render_science_fixes=fixes_norm,
                     _run_ready_checked=False,
+                    resolution_report=ResolutionReport(
+                        status="unavailable",
+                        error=err_msg,
+                    ),
+                    _document_error=document_error,
+                    _stop=(
+                        "unread"
+                        if any(i.code in _UNREAD_CODES for i in load_error.issues)
+                        else "refused"
+                    ),
                 ),
                 PublishedDocument(entry_text[0], (first_phase,))
-                if want_document and clashes and entry_text
+                if want_document and clashes and entry_text and document_error is None
                 else None,
             )
         # Share the admitted snapshot only after every entry check succeeds.
@@ -2712,6 +2847,16 @@ class ValidationEngine:
         if _admitted_models is not None:
             _admitted_models.extend(models)
         unwrapped_source: Any = models[0] if models else source
+        if _authored_provenance is not None:
+            authored_provenance = _authored_provenance
+        elif models:
+            authored_provenance = capture_provenance_from_model(models[0])
+        elif isinstance(source, BaseModel):
+            authored_provenance = capture_provenance_from_model(source)
+        elif entry.provenance is not None:
+            authored_provenance = entry.provenance
+        else:
+            authored_provenance = capture_provenance_from_document(checked_data)
 
         # A value written in two places is reported once, here, and every
         # check reads the document without the duplicate, so each still
@@ -2734,8 +2879,6 @@ class ValidationEngine:
         )
         policy_issues = conversion_issues + clash_issues + feature_issues
         if has_policy_errors and not continue_on_error:
-            if _early_stop_out is not None:
-                _early_stop_out.append(True)
             early_issues = [
                 *policy_issues,
                 *(
@@ -2766,6 +2909,14 @@ class ValidationEngine:
                     _render_mode=mode_norm,
                     _render_science_fixes=fixes_norm,
                     _run_ready_checked=False,
+                    resolution_report=ResolutionReport(
+                        status="skipped",
+                        user_set_paths=authored_provenance.user_set_paths,
+                        skipped_reason="early_stop",
+                        provenance=authored_provenance,
+                    ),
+                    _document_error=document_error,
+                    _stop="policy",
                 ),
                 None,
             )
@@ -2788,7 +2939,8 @@ class ValidationEngine:
         )
         phases.append(phase_a_report)
         if want_document:
-            document = _render_structure_document(
+            document = render(
+                _render_structure_document,
                 entry_text[0] if entry_text else None,
                 raw_data,
                 findings,
@@ -2812,8 +2964,8 @@ class ValidationEngine:
             _record_producer_batch(
                 _pre_merge_findings, "phase_a", phase_a_report.issues
             )
+        applied_fix_paths: set[str] = set()
         if not has_errors or continue_on_error:
-            phase_b_typed_source = models[0] if models else None
             phase_b_out, phase_b_report = _run_phase_b_in_memory(
                 working_data,
                 source_path=source_path,
@@ -2822,8 +2974,9 @@ class ValidationEngine:
                 collect_all=continue_on_error,
                 mode=mode_norm,
                 base_dir=bound_base_dir,
-                typed_model=phase_b_typed_source,
                 written_switch_paths=written_switch_paths,
+                user_set_paths=authored_provenance.user_set_paths,
+                applied_fix_paths_out=applied_fix_paths,
             )
             if _pre_merge_findings is not None:
                 _record_producer_batch(
@@ -2834,7 +2987,8 @@ class ValidationEngine:
             if not phase_b_report.has_errors:
                 working_data = phase_b_out
                 if want_document and not has_errors and not clashes:
-                    document = _render_science_document(
+                    document = render(
+                        _render_science_document,
                         phase_b_out,
                         phase_a_performed=True,
                         publication_input=raw_data,
@@ -2869,7 +3023,8 @@ class ValidationEngine:
                 and not has_errors
                 and not phase_c_report.has_errors
             ):
-                document = _render_consistency_document(
+                document = render(
+                    _render_consistency_document,
                     previous_doc,
                     working_data,
                     publication_input=raw_data,
@@ -2893,7 +3048,9 @@ class ValidationEngine:
         )
 
         if want_document and clashes and "A" not in document_phases:
-            document = entry_text[0] if entry_text else phase_a._dump_yaml_text(raw_data)
+            document = (
+                entry_text[0] if entry_text else render(phase_a._dump_yaml_text, raw_data)
+            )
             document_phases = [first_phase]
 
         checks_failed = any(p.has_errors for p in phases)
@@ -2938,6 +3095,17 @@ class ValidationEngine:
                 pre_merge_findings=_pre_merge_findings,
             )
 
+        resolution_report = _evaluate_parameter_resolution(
+            effective_doc=checked_data if clashes else working_data,
+            pre_fix_doc=checked_data,
+            authored_provenance=authored_provenance,
+            applied_fix_paths=applied_fix_paths,
+            phases=phases,
+            checks_failed=checks_failed,
+            continue_on_error=continue_on_error,
+            relations=_relations,
+        )
+
         rewrite_written_paths(phases, written_paths)
         merge_phase_findings(phases)
         merge_typo_findings(
@@ -2951,12 +3119,13 @@ class ValidationEngine:
                 phases=phases,
                 _render_mode=mode_norm,
                 _render_science_fixes=fixes_norm,
+                resolution_report=resolution_report,
+                _document_error=document_error,
             ),
             PublishedDocument(document, tuple(document_phases))
-            if document is not None
+            if document is not None and document_error is None
             else None,
         )
-
 
 
 @dataclass(frozen=True)
@@ -2976,6 +3145,235 @@ class PublishedDocument:
     phases: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class ValidationOptions:
+    """What one validation run checks, as :func:`validate_config` takes it.
+
+    Attributes
+    ----------
+    mode, forcing, science_fixes, continue_on_error, checkpoint
+        As the :func:`validate_config` parameters of the same names.
+    structural_schema : Mapping or str, optional
+        Check the file as written against an older saved JSON Schema instead
+        of running the engine's checks: the schema itself, or the schema
+        version to generate it for (once per version). Needs a file path;
+        forcing and checkpoint are not checked.
+    render_document : bool
+        Also render the updated YAML, so that the report can be published.
+        Needs a file path, and cannot be combined with *structural_schema*.
+    """
+
+    mode: str = "public"
+    forcing: str = "off"
+    science_fixes: str = "suggest"
+    continue_on_error: bool = True
+    checkpoint: Any = None
+    structural_schema: Mapping[str, Any] | str | None = None
+    render_document: bool = False
+
+
+@dataclass(frozen=True)
+class _RunContext:
+    """Inputs and output lists of the package's own callers of the engine.
+
+    A run with a context raises on an internal error instead of reporting it:
+    those callers handle the exception and read the lists.
+    """
+
+    preserve_resolved_defaults: bool = False
+    admitted_models: list[BaseModel] | None = None
+    pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None
+    relations: Any = None
+    authored_provenance: UserProvenance | None = None
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.preserve_resolved_defaults and all(
+            item is None
+            for item in (
+                self.admitted_models,
+                self.pre_merge_findings,
+                self.relations,
+                self.authored_provenance,
+            )
+        )
+
+
+def validate(
+    source: str | Path | Mapping[str, Any] | SUEWSConfig,
+    options: ValidationOptions = ValidationOptions(),
+    *,
+    _context: _RunContext | None = None,
+) -> ValidationReport:
+    """Validate *source* and return the one report every route presents.
+
+    Problems with the document are findings, never exceptions, and so is an
+    unexpected error inside the validator: the report then has the verdict
+    ``incomplete``. Nothing is written;
+    :func:`~supy.data_model.validation.pipeline.orchestrator.publish` writes
+    the outputs of a report made with ``render_document=True``.
+
+    Raises
+    ------
+    ValueError
+        If an option is not one of its accepted values, ``render_document``
+        or ``structural_schema`` is set for a source that is not a file
+        path, or both are set.
+    TypeError
+        If *source* is of an unsupported type, or ``structural_schema`` is
+        neither a mapping nor a version string.
+    """
+    from ..core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+
+    mode_norm = _normalise_mode_arg(options.mode)
+    forcing_norm = _normalise_forcing_arg(options.forcing)
+    fixes_norm = _normalise_science_fixes_arg(options.science_fixes)
+    is_path = isinstance(source, (str, Path))
+    if not is_path and not isinstance(
+        source, (Mapping, SUEWSConfig)
+    ):
+        raise _unsupported_source(source)
+    if options.render_document and not is_path:
+        raise ValueError(
+            "render_document=True requires a YAML file path (str or Path)."
+        )
+    structural = options.structural_schema
+    if structural is not None:
+        if not isinstance(structural, (Mapping, str)):
+            raise TypeError(
+                "structural_schema must be a JSON Schema mapping or a schema "
+                f"version string, not {type(structural).__name__}."
+            )
+        if not is_path:
+            raise ValueError(
+                "structural_schema requires a YAML file path (str or Path)."
+            )
+        if options.render_document:
+            raise ValueError(
+                "structural_schema cannot be combined with render_document=True."
+            )
+    context = _context if _context is not None else _RunContext()
+    try:
+        source_path = _source_path(source) if is_path else None
+        if structural is not None:
+            report = _structural_report(
+                source, source_path, structural, mode_norm, fixes_norm
+            )
+            report._source_path = source_path
+            return report
+        report, document = ValidationEngine()._validate_in_memory(
+            source,
+            mode_norm=mode_norm,
+            forcing_norm=forcing_norm,
+            fixes_norm=fixes_norm,
+            continue_on_error=options.continue_on_error,
+            checkpoint=options.checkpoint,
+            preserve_resolved_defaults=context.preserve_resolved_defaults,
+            want_document=options.render_document,
+            _admitted_models=context.admitted_models,
+            _pre_merge_findings=context.pre_merge_findings,
+            _relations=context.relations,
+            _authored_provenance=context.authored_provenance,
+        )
+    except Exception as exc:
+        if _context is not None:
+            raise
+        logger_supy.debug("Validation could not finish", exc_info=True)
+        return _internal_error_report(
+            exc, source if is_path else None, mode_norm, forcing_norm, fixes_norm, options
+        )
+    report._source_path = source_path
+    report._render_requested = options.render_document
+    report._document = document
+    return report
+
+
+def _structural_report(
+    source: str | Path,
+    path: Path,
+    schema: Mapping[str, Any] | str,
+    mode_norm: str,
+    fixes_norm: str,
+) -> ValidationReport:
+    """Check the file at *path* against an older saved schema only.
+
+    The file is admitted as on every other route: an existing file not
+    named ``.yml`` or ``.yaml`` (judged on *source*, the name as given) is
+    refused with ``read_error``, before any schema is generated.
+    """
+    from . import older_schema  # ruff: ignore[import-outside-top-level]
+
+    refused = _refused_file_name(source, "A")
+    if refused is not None:
+        return ValidationReport(
+            phases=[older_schema.structural_phase(path, None, refusal=refused.issues[0])],
+            _render_mode=mode_norm,
+            _render_science_fixes=fixes_norm,
+        )
+    generation_error = None
+    if isinstance(schema, str):
+        try:
+            schema = older_schema.schema_for_version(schema)
+        except Exception as exc:
+            logger_supy.debug("Schema generation failed", exc_info=True)
+            generation_error = (
+                f"the JSON Schema for version {schema} could not be generated: "
+                f"{type(exc).__name__}: {exc}"
+            )
+            schema = None
+    return ValidationReport(
+        phases=[
+            older_schema.structural_phase(
+                path, schema, generation_error=generation_error
+            )
+        ],
+        _render_mode=mode_norm,
+        _render_science_fixes=fixes_norm,
+    )
+
+
+def _internal_error_report(
+    exc: Exception,
+    source: str | Path | None,
+    mode_norm: str,
+    forcing_norm: str,
+    fixes_norm: str,
+    options: ValidationOptions,
+) -> ValidationReport:
+    """Report an exception that no check handled as one incomplete finding."""
+    detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+    message = f"Validation could not finish: {detail}"
+    yaml_in = str(_source_path(source)) if source is not None else None
+    phase = PhaseReport(
+        phase="A",
+        issues=[
+            Issue(
+                phase="A",
+                severity=SEVERITY_ERROR,
+                code=INTERNAL_ERROR,
+                message=message,
+                category="PIPELINE",
+                verdict="incomplete",
+                rule_id="pipeline_exception",
+            )
+        ],
+        yaml_in=yaml_in,
+    )
+    phase.extra["rule_evaluations"] = missing_run_ready_records(
+        [phase],
+        forcing=forcing_norm,
+        checkpoint_requested=options.checkpoint is not None,
+    )
+    return ValidationReport(
+        phases=[phase],
+        _render_mode=mode_norm,
+        _render_science_fixes=fixes_norm,
+        resolution_report=ResolutionReport(status="unavailable", error=message),
+        _render_requested=options.render_document,
+        _stop="internal",
+    )
+
+
 def validate_for_publication(
     source: str | Path,
     *,
@@ -2989,16 +3387,17 @@ def validate_for_publication(
     """Validate a YAML file in memory and render the updated YAML it publishes.
 
     The report is the one :func:`validate_config` returns for the same
-    arguments; the document is what ``suews validate`` writes as
+    arguments, except that an internal error is raised; the document is what ``suews validate`` writes as
     ``updated_<name>.yml`` (``None`` when no check produced one). Nothing is
-    written: :func:`~supy.data_model.validation.pipeline.orchestrator.publish_validation_outputs`
-    writes the files, and ``suews validate --dry-run`` reports the same
-    report without writing them.
+    written. ``suews validate`` itself now uses :func:`validate` with
+    ``render_document=True`` and
+    :func:`~supy.data_model.validation.pipeline.orchestrator.publish`.
 
-    *source_text* is the file's text when the caller has already read it
-    (the command does, once, at entry); the file is then not opened again.
+    *source_text* is the file's text when the caller has already read it;
+    the file is then not opened again.
+    An error while rendering the document is raised too.
     """
-    return ValidationEngine()._validate_in_memory(
+    report, document = ValidationEngine()._validate_in_memory(
         source,
         mode_norm=_normalise_mode_arg(mode),
         forcing_norm=_normalise_forcing_arg(forcing),
@@ -3008,10 +3407,13 @@ def validate_for_publication(
         source_text=source_text,
         _prepared_entry=_prepared_entry,
     )
+    if report._document_error is not None:
+        raise report._document_error
+    return report, document
 
 
 def validate_config(
-    source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
+    source: str | Path | Mapping[str, Any] | SUEWSConfig,
     *,
     mode: str = "public",
     forcing: str = "off",
@@ -3032,10 +3434,9 @@ def validate_config(
 
     Parameters
     ----------
-    source : str, pathlib.Path, Mapping, SUEWSConfig, or ReadOnlyModelProxy
-        Path to a SUEWS YAML configuration, an in-memory config mapping, an
-        already-loaded :class:`~supy.data_model.SUEWSConfig`, or a
-        :class:`~supy.data_model.validation.rules.readonly_model.ReadOnlyModelProxy`.
+    source : str, pathlib.Path, Mapping, or SUEWSConfig
+        Path to a SUEWS YAML configuration, an in-memory config mapping, or an
+        already-loaded :class:`~supy.data_model.SUEWSConfig`.
     mode : str, default "public"
         Validation mode: ``"public"`` (rejects experimental features such as
         STEBBS and snow) or ``"dev"``.
@@ -3054,7 +3455,12 @@ def validate_config(
         model) has reported a blocking error; the rest of that group still
         runs.
     write_outputs : bool, default False
-        When ``True``, run the staged disk publisher (requires a file path).
+        When ``True`` (with a file path), also write ``updated_<name>.yml``,
+        ``report_<stem>.txt`` and ``report_<stem>.json`` beside the
+        configuration, replacing earlier ones as one set. A file that
+        cannot be read as YAML, a run stopped by a policy and an error inside
+        the validator write nothing; a document refused at entry gets its two
+        reports, and an earlier ``updated_<name>.yml`` is removed.
     checkpoint : str, pathlib.Path, or SUEWSCheckpoint, optional
         Optional checkpoint to validate for restart readiness.
 
@@ -3065,7 +3471,20 @@ def validate_config(
         ``incomplete``, ``partial``, ``config_runnable``, or ``run_ready``),
         ``is_valid``, ``is_config_runnable``, ``is_run_ready``, ``readiness``,
         ``errors``, ``warnings``, ``suggestions``, ``applied_fixes``,
-        ``to_dict()``, and ``to_text()``.
+        ``to_dict()``, and ``to_text()``. An unexpected error inside the
+        validator is reported as one ``pipeline_exception`` finding, with the
+        verdict ``incomplete``, instead of being raised.
+
+    Raises
+    ------
+    ValueError
+        If an option is not one of its accepted values, or *write_outputs*
+        is set for a source that is not a file path.
+    TypeError
+        If *source* is of an unsupported type.
+    Exception
+        With *write_outputs*, the error that stopped the updated YAML from
+        being rendered or the output files from being written.
     """
     return ValidationEngine().validate(
         source,
@@ -3178,3 +3597,194 @@ def _append_engine_contract(
         *(list(existing_evals) if isinstance(existing_evals, list) else []),
         *(rec.to_dict() for rec in ec_records),
     ]
+
+
+def _resolution_conflicts_to_phase_records(
+    resolution_report: ResolutionReport,
+) -> tuple[list[Issue], list[RuleEvaluationRecord]]:
+    """Translate resolution conflicts into structured findings and rule records.
+
+    Emits no ``PASS`` findings and no records for routine derivations; an empty
+    conflict tuple yields ``([], [])``.
+    """
+    if not resolution_report.conflicts:
+        return [], []
+    issues: list[Issue] = []
+    by_rule: dict[str, list[Issue]] = {}
+    for conflict in resolution_report.conflicts:
+        is_error = conflict.severity == SEVERITY_ERROR
+        issue = Issue(
+            phase="C",
+            severity=conflict.severity,
+            code=conflict.code,
+            message=conflict.message,
+            yaml_path=conflict.yaml_path,
+            site_gridid=conflict.site_gridid,
+            site_index=conflict.site_index,
+            category=conflict.category,
+            suggested_value=conflict.derived_value,
+            verdict="needs_input" if is_error else "notice",
+            rule_id=conflict.rule_id,
+        )
+        issues.append(issue)
+        by_rule.setdefault(conflict.rule_id, []).append(issue)
+
+    records: list[RuleEvaluationRecord] = []
+    for rid, rule_issues in by_rule.items():
+        blocking = any(item.severity == SEVERITY_ERROR for item in rule_issues)
+        records.append(
+            RuleEvaluationRecord(
+                rule_id=rid,
+                status="completed",
+                verdict="needs_input" if blocking else "notice",
+                blocks=blocking,
+                issue_count=len(rule_issues),
+            )
+        )
+    return issues, records
+
+
+def _evaluate_parameter_resolution(
+    *,
+    effective_doc: Any,
+    pre_fix_doc: Any = None,
+    authored_provenance: UserProvenance,
+    applied_fix_paths: set[str],
+    phases: list[PhaseReport],
+    checks_failed: bool,
+    continue_on_error: bool,
+    relations: Any = None,
+) -> ResolutionReport:
+    """Run parameter resolution against the effective post-fix configuration.
+
+    Preserves original authored provenance separately from Phase B applied
+    fixes, enriches authored-default classification against the pre-fix input
+    before Phase B edits are attached, never mutates models shared through
+    ``shared_build``, reports build failures explicitly as ``unavailable``,
+    and appends any conflict findings and evaluation records before path
+    rewriting and finding merge.
+    """
+    if (
+        applied_fix_paths
+        and pre_fix_doc is not None
+        and not authored_provenance.authored_default_paths
+    ):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            pre_fix_model, _ = _resolve_config_model_with_error(
+                pre_fix_doc, _entry_prepared=True
+            )
+        if pre_fix_model is not None:
+            authored_provenance = enrich_provenance_with_model_defaults(
+                authored_provenance, pre_fix_model
+            )
+        else:
+            # A simultaneous repairable error (e.g. an unrelated null) can block
+            # whole-document pre-fix model construction. Still classify repaired
+            # authored leaves against their schema defaults from pre_fix_doc so
+            # authored_default is not lost when applied_fix_paths are excluded.
+            from ..core.provenance import (  # ruff: ignore[import-outside-top-level]
+                _lookup_raw_doc_value,
+                _lookup_schema_field_info,
+                _normalise_doc_for_provenance,
+                _resolve_field_default,
+                _same_physical_value,
+            )
+
+            norm_pre = _normalise_doc_for_provenance(pre_fix_doc)
+            matched_pre: set[str] = set()
+            for path in (
+                applied_fix_paths
+                & authored_provenance.user_set_paths
+                - authored_provenance.explicit_null_paths
+                - authored_provenance.authored_default_paths
+            ):
+                found, raw_val = _lookup_raw_doc_value(norm_pre, path)
+                if not found:
+                    continue
+                info = _lookup_schema_field_info(path)
+                if info is None:
+                    continue
+                default_val = _resolve_field_default(info[0], info[1], info[2], None)
+                if default_val is not exit_gate._NO_DEFAULT and _same_physical_value(
+                    raw_val, default_val
+                ):
+                    matched_pre.add(path)
+            if matched_pre:
+                authored_provenance = UserProvenance(
+                    user_set_paths=authored_provenance.user_set_paths,
+                    explicit_null_paths=authored_provenance.explicit_null_paths,
+                    authored_default_paths=(
+                        authored_provenance.authored_default_paths
+                        | frozenset(matched_pre)
+                    ),
+                    container_paths=authored_provenance.container_paths,
+                    metadata_only_paths=authored_provenance.metadata_only_paths,
+                    applied_fix_paths=authored_provenance.applied_fix_paths,
+                    admission=authored_provenance.admission,
+                )
+
+    eff_prov = authored_provenance.with_applied_fix_paths(applied_fix_paths)
+    if eff_prov.admission == exit_gate.ADMISSION_LEGACY_DF_STATE:
+        return ResolutionReport(
+            status="already_resolved",
+            user_set_paths=eff_prov.user_set_paths,
+            already_resolved=True,
+            provenance=eff_prov,
+        )
+    if eff_prov.admission == exit_gate.ADMISSION_UNCHECKED:
+        return ResolutionReport(
+            status="skipped",
+            user_set_paths=eff_prov.user_set_paths,
+            skipped_reason="unchecked",
+            provenance=eff_prov,
+        )
+    if checks_failed and not continue_on_error:
+        return ResolutionReport(
+            status="skipped",
+            user_set_paths=eff_prov.user_set_paths,
+            skipped_reason="early_stop",
+            provenance=eff_prov,
+        )
+
+    if checks_failed:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            effective_model, effective_err = _resolve_config_model_with_error(
+                effective_doc, _entry_prepared=True
+            )
+    else:
+        effective_model, effective_err = _resolve_config_model_with_error(
+            effective_doc, _entry_prepared=True
+        )
+    if effective_model is None:
+        return ResolutionReport(
+            status="unavailable",
+            user_set_paths=eff_prov.user_set_paths,
+            error=effective_err or "configuration could not be built for parameter resolution",
+            provenance=eff_prov,
+        )
+
+    resolved_model, res_report = resolve_config_parameters(
+        effective_model,
+        provenance=eff_prov,
+        relations=relations,
+        copy_on_noop=False,
+    )
+    if phases and (resolved_model is not effective_model or res_report.has_derivations):
+        from .readiness import _check_config_engine_contract  # ruff: ignore[import-outside-top-level]
+
+        phases[-1].issues.extend(
+            _check_config_engine_contract(resolved_model, None, just_built=False)
+        )
+    if res_report.conflicts and phases:
+        conflict_issues, conflict_records = _resolution_conflicts_to_phase_records(
+            res_report
+        )
+        phases[-1].issues.extend(conflict_issues)
+        existing_evals = phases[-1].extra.get("rule_evaluations", [])
+        phases[-1].extra["rule_evaluations"] = [
+            *(list(existing_evals) if isinstance(existing_evals, list) else []),
+            *(rec.to_dict() for rec in conflict_records),
+        ]
+    return res_report

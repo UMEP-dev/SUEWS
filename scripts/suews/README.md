@@ -44,13 +44,11 @@ no failed tests) or 1 (with a failed test or a collection error recorded) or 5
 (having collected nothing); every inventory node has a record with a terminal outcome
 and a logged teardown; the records' outcomes add up to `result.outcomes`;
 `phases` holds exactly `collection`, `session` and `tests`; there is no
-top-level `kind` (the lint readers skip a document whose top-level `kind` is
-one of the sidecar values they recognise; the validator refuses any `kind`);
-and every field that `check_core_guard.py`, `check_cost_markers.py`,
-`check_test_duration.py` and the step summary read is present with the type
-they expect, counts being non-negative integers (never `true` or `1.0`) and
-durations finite numbers. Each check in `validate_lane_document` names the
-consumer function that reads its field.
+top-level `kind`, which marks a sidecar file; and every field that
+`check_core_guard.py`, `.github/scripts/nightly_test_time.py` and the step
+summary read is present with the type they expect, counts being non-negative
+integers (never `true` or `1.0`) and durations finite numbers. Each check in
+`validate_lane_document` names what reads its field.
 
 Certification and the merge below guard against accidental incompleteness of
 the two pytest passes the source-lane step runs in a fresh runner: a pass that
@@ -174,47 +172,9 @@ carries `controller_peak_rss_bytes`; both are additive to schema v2.
 Per-test CPU is the `os.times()` delta (process plus reaped children) taken
 around each phase in the executing process; under xdist the worker carries it
 to the controller as `TestReport` attributes. `cpu_seconds` and `wall_seconds`
-are keyed by phase. The `medium` and `slow` cost markers are checked against
-these records by `scripts/lint/check_cost_markers.py`.
-
-On `physics-core`, `standard` and `physics-full` pull requests,
-`scripts/lint/check_test_duration.py` (wired in `build-publish_to_pypi.yml` as
-the `test_duration_guard` job, which blocks the merge through `pr-gate` under
-Gate G6) reads the Linux cp312 `tooling`, `unit`, `native` and `physics`
-metrics artefacts (unsharded or N-sharded),
-scales each artefact independently relative to unchanged reference tests in
-`scripts/lint/test_duration_baseline.json` (light and heavy tests each by the
-median per-test ratio of their own band of reference tests, cancelling
-bimodal hosted-runner speed differences, including heavy tests slowing down
-more than light ones on a slower runner, while measuring cost relative to that
-reference cohort; a slowdown shared by a band's reference tests is absorbed
-into that band's factor), and fails when:
-
-- any new or changed test's cohort-normalised `call`-phase CPU seconds exceed
-  the `medium` (10 CPU-s) or `slow` (30 CPU-s) threshold beyond the hysteresis
-  band (2x, reused from `check_cost_markers.py`) without the matching marker; or
-- a lane's cohort-normalised `call`-phase CPU total exceeds the committed
-  baseline by more than 10%.
-
-The baseline is schema 3, which also stores, per lane and per hardware kind
-(the `environment.hardware.cpu_model` each metrics artefact records), the
-reference costs and lane total measured on that kind (#2675). A lane whose
-artefacts all report one kind that the baseline holds with at least five source
-runs is compared with its own kind instead: each artefact is scaled by one
-median ratio of its unchanged reference tests to the kind's reference costs,
-and the total is judged against the kind's lane total, which is taken over the
-suite as it stood in the kind's newest source run. Every other lane (no
-hardware recorded, shards on different kinds, a kind the baseline lacks or
-holds with fewer runs) keeps the two-band estimator above. The 10% threshold
-is the same either way, the cost-marker check always uses the two-band
-scaling, and the job summary names the comparison each lane used.
-
-Regenerate `scripts/lint/test_duration_baseline.json` after deliberate suite
-growth (such as a new test module) or after test-hotspot speed-ups land on
-`master`, following "Regenerating the baseline" in the module docstring of
-`scripts/lint/check_test_duration.py` (schema 3: the `tooling`, `unit`,
-`native` and `physics` lane artefacts of the 30 to 40 most recent green
-`merge_group` runs, plus scheduled nightly runs for the `all` tier).
+are keyed by phase. The nightly run reads these records to show how the suite's
+CPU time changed and which `medium` or `slow` markers are missing or do not fit
+(`.github/scripts/nightly_test_time.py`).
 
 For xdist, each `execution.workers` record contains the assigned node IDs,
 their count/hash, `busy_duration_seconds`, `finished_at_seconds` and
@@ -310,21 +270,22 @@ This manual same-job result is the acceptance evidence. Ordinary PR runs and
 unrelated historical runs cannot establish the overhead bound because GitHub
 host load is uncontrolled.
 
-## Api-lane shards
+## Lane shards
 
 **Plugin**: `pytest_shard.py`
 
-On pull requests the Windows cp312 api cell runs as two jobs. Each loads this
-plugin and keeps only the tests whose node id hashes (SHA-256) to its shard;
-the shards are disjoint and together cover every selected test, on every
-platform and xdist worker. Without `--suews-shard` the plugin does nothing.
+A lane that takes too long for one job runs as several (`ci_test_layout.py` and
+the workflows say which). Each job loads this plugin and keeps only the tests
+whose node id hashes (SHA-256) to its shard; the shards are disjoint and
+together cover every selected test, on every platform and xdist worker. Without
+`--suews-shard` the plugin does nothing.
 
 ```bash
-python -m pytest -p scripts.suews.pytest_shard --suews-shard 1/2 test -m "api and (core or not slow) and not qgis"
+python -m pytest -p scripts.suews.pytest_shard --suews-shard 1/4 test -m "unit and (core or not slow) and not qgis"
 ```
 
 The split is by node id rather than by file because `test/native/test_stream_chunk.py`
-alone was 37% of the Windows api lane's test wall time (run 44997671456); a
+alone was 37% of the Windows lane's test wall time (run 44997671456); a
 file-level split left one shard at 1.35 times an even half, the node-id split
 at 1.02 to 1.03 across three pull-request runs.
 
@@ -366,8 +327,7 @@ per cell named `tolerance-spread-<platform>-<arch>-<cpXY>` (retained 30
 days). The matrix lives in the reusable workflow so the checks list shows one
 `Tolerance spread` group with a `cpXYZ-<platform> <arch>` child per cell. The
 same job runs on `workflow_dispatch` when the `tolerance_spread` input is set.
-It never fails the nightly: it feeds neither `report_scheduled_run` nor the PR
-gate.
+It never fails the nightly, and it does not feed the PR gate.
 
 `summarise` accepts artefact files or directories (the layout `gh run download
 <id> --pattern 'tolerance-spread-*'` produces), lists the artefacts with their
@@ -377,30 +337,55 @@ of them, which artefact and timestamp produced each, and the range of current
 tolerances. Deriving a tolerance from the spread is deliberately left to the
 reader of that table.
 
-## Python coverage summary
+## Python coverage sharding and summary
 
-**Script**: `coverage_summary.py`
+**Scripts**: `coverage_shards.py`, `pytest_coverage_guard.py`, `coverage_summary.py`
 
 The nightly `python_coverage` job in `build-wheels-reusable.yml` runs the
 whole suite except `qgis` and the exhaustive validator mutation sweep
 (`test_exhaustive_all_leaf_mutation_matrix`, which the nightly unit lane runs)
-under coverage on the Linux cp312 wheel and writes
-`coverage.json`; this script turns that report into the job summary: total line
-and branch percentages, then one row per package (each top-level `supy`
-subpackage, the modules directly under `supy`, and `suews_mcp`).
+across six parallel Linux cp312 shards (`scripts.suews.pytest_shard`) with
+session certification via `scripts.suews.pytest_ci_metrics` and fixture-error
+and worker-acknowledgement checks via `scripts.suews.pytest_coverage_guard`.
+Each shard calls `coverage_shards.py stage` to verify `validate_lane_document()`
+and shard membership (rejecting xdist worker crashes, which include tests
+stopped by the default `thread` timeout method, collection errors, missing
+`pytest-cov` worker acknowledgements, and fixture setup/teardown errors even
+when pytest exits `1`; a test that times out under the `signal` method counts
+as an ordinary failure), fold in any coverage data file written after
+pytest-cov's combine (the multiprocessing resource tracker writes an empty one
+when it exits after its worker), validate its combined `.coverage` SQLite
+database, copy it under a non-dot filename
+(`coverage-shard-K.db`) so `actions/upload-artifact` includes it, and write a
+completion marker JSON (`shard-K-marker.json`). The downstream
+`python_coverage_combine` job calls `coverage_shards.py combine`, which fails
+closed unless all six shards are present, certified with distinct inventories,
+and readable by `coverage.py`, restores `.coverage.1`..`.coverage.6` in an
+isolated temporary directory, runs `coverage combine`, and writes `coverage.json`
+and `coverage.xml` scoped to `src/supy/*` and `mcp/src/suews_mcp/*` (after
+rejecting any unmapped wheel sources under `site-packages`) with rollback if
+replacing the second file fails. Then `coverage_summary.py` turns
+`coverage.json` into the job summary: total line and branch percentages, then
+one row per package (each top-level `supy` subpackage, the modules directly
+under `supy`, and `suews_mcp`).
+
+To reuse the same `pyproject.toml` configuration, test selection, and filtered
+report generation locally:
 
 ```bash
 python -m pytest test -m "not qgis" \
   --deselect test/unit/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix \
-  -n 4 --cov --cov-report=json:coverage/coverage.json
+  -n 4 --cov --cov-report=
+python -m coverage json --include="src/supy/*,mcp/src/suews_mcp/*" -o coverage/coverage.json
 python scripts/suews/coverage_summary.py coverage/coverage.json [--markdown SUMMARY]
 ```
 
 The coverage configuration (`[tool.coverage.run]`, `[tool.coverage.paths]`,
 `[tool.coverage.report]`) is in `pyproject.toml`. `paths` maps an installed
 wheel back to `src/supy/` and `mcp/src/suews_mcp/`, so the report names
-repository paths; a file the mapping missed is listed under "other" with a
-note rather than dropped.
+repository paths; on unfiltered local reports, any file the mapping missed is
+listed under "other" with a note rather than dropped, whereas the nightly
+combine step fails closed on unmapped wheel paths before applying `--include`.
 
 ## Hosted pytest scheduler comparison
 
@@ -599,8 +584,10 @@ python scripts/suews/nightly_streak.py --json     # machine-readable
 ```
 
 A run counts as green when it concluded `success` and no gating job failed --
-the condition under which the `report_scheduled_run` alert stays silent. The
-recording jobs (`tolerance_spread`, `cost_markers`, `python_coverage`) are
+the condition under which the alert raised by `scheduled-run-tracker.yml`
+stays silent. The
+recording jobs (`tolerance_spread`, `cost_markers`, `rss_growth`,
+`python_coverage` and `python_coverage_combine`) are
 `continue-on-error` and are listed separately, so their failures do not break
 the streak. Runs and jobs
 come from `gh api`; `--runs-json` and `--jobs-json` read saved payloads instead.

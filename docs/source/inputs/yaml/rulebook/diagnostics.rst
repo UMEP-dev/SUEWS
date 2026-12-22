@@ -23,9 +23,9 @@ All diagnostics in this section are :bdg-danger:`Required; Errors from this rule
    * - Rule
      - What it reports
    * - :ref:`Configuration file not found <validation-rule-file-not-found>`
-     - Reports when the requested configuration file path does not exist before YAML loading begins.
+     - A configuration given as a path must exist.
    * - :ref:`Configuration file unreadable <validation-rule-read-error>`
-     - Reports when an existing configuration file cannot be read from disk or decoded as UTF-8 text.
+     - The configuration must be a readable UTF-8 file whose name ends in ``.yml`` or ``.yaml``.
    * - :ref:`Configuration form not recognised <validation-rule-normalisation-error>`
      - Reports when the loaded configuration cannot be normalised into the canonical representation expected by the validator (for example a malformed physics selector block).
    * - :ref:`Conflicting field spellings <validation-rule-spelling-clash>`
@@ -46,10 +46,9 @@ Configuration file not found
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``file_not_found``
 
-*Applies when:* configuration path does not exist.
+*Applies when:* the configuration is given as a path.
 
-Reports when the requested configuration file path does not exist before YAML
-loading begins.
+A configuration given as a path must exist.
 
 .. container:: rulebook-refs
 
@@ -64,10 +63,10 @@ Configuration file unreadable
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``read_error``
 
-*Applies when:* configuration file cannot be read or decoded.
+*Applies when:* the configuration is given as a path and something exists there (a directory, or a link that cannot be followed, counts).
 
-Reports when an existing configuration file cannot be read from disk or decoded
-as UTF-8 text.
+The configuration must be a readable UTF-8 file whose name ends in ``.yml`` or
+``.yaml``.
 
 .. container:: rulebook-refs
 
@@ -177,7 +176,7 @@ Schema version
      - What it reports
      - Level
    * - :ref:`Errors against an older schema <validation-rule-older-schema-validation>`
-     - Reports structural JSON Schema errors (or an unexpected validation error) when checking a file explicitly against a saved older schema version via the CLI.
+     - Checked against an older saved schema named with ``--schema-version``, the file must match that schema; when the check cannot be done, the report says so.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Unsupported schema version <validation-rule-schema-version>`
      - Reports when the configuration declares a ``schema_version`` (or legacy version metadata) that the validator cannot read or convert.
@@ -195,10 +194,10 @@ Errors against an older schema
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``older_schema_validation``
 
-*Applies when:* validating against a saved older JSON Schema.
+*Applies when:* ``suews validate --dry-run --schema-version`` or ``validate_single_file`` names an older schema version.
 
-Reports structural JSON Schema errors (or an unexpected validation error) when
-checking a file explicitly against a saved older schema version via the CLI.
+Checked against an older saved schema named with ``--schema-version``, the file
+must match that schema; when the check cannot be done, the report says so.
 
 .. container:: rulebook-refs
 
@@ -213,14 +212,17 @@ Unsupported schema version
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``schema_version``
 
-*Applies when:* declared schema version is unsupported or invalid.
+*Applies when:* the declared schema version is unsupported or invalid, or is the label of an earlier release.
 
 Reports when the configuration declares a ``schema_version`` (or legacy version
-metadata) that the validator cannot read or convert.
+metadata) that the validator cannot read or convert. A configuration saved by
+an earlier release must fit exactly one release that wrote its label. When it
+fits none, the report names each place where it departs from the closest of
+those releases, and what is wrong there.
 
 .. container:: rulebook-refs
 
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`document.schema_unsupported`
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`document.schema_unsupported`, :term:`field.missing`, :term:`field.spelling_clash`, :term:`field.unknown`, :term:`scheme.incompatible`, :term:`scheme.unknown_name`, :term:`value.invalid`, :term:`value.not_allowed`, :term:`value.wrong_type`
 
 .. _validation-rule-schema-converted:
 
@@ -606,7 +608,7 @@ inside the fix-recheck loop. Emits only the shared execution code
 Validator internals
 -------------------
 
-.. list-table:: Validator internals (7 diagnostics)
+.. list-table:: Validator internals (3 diagnostics)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -615,22 +617,10 @@ Validator internals
      - What it reports
      - Level
    * - :ref:`Unexpected validator error <validation-rule-pipeline-exception>`
-     - Reports an unexpected internal exception raised inside a staged pipeline runner.
+     - When a check, or publishing the outputs, fails unexpectedly, the report says validation could not finish and gives the error.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Updated configuration header missing <validation-rule-malformed-yaml-header>`
-     - Reports when the updated YAML file produced by the staged structure runner is missing its expected header marker.
-     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Updated configuration not written <validation-rule-missing-yaml>`
-     - Reports when a staged pipeline runner finishes without errors yet fails to write its expected updated YAML output file.
-     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Validation report not written <validation-rule-missing-report>`
-     - Reports when a staged pipeline runner finishes without errors yet fails to write its expected text report file.
-     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Temporary files left after output <validation-rule-temporary-cleanup-failed>`
-     - Emits a non-blocking warning in the CLI JSON envelope when outputs were published but removing the temporary working directory failed.
-     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Temporary files not removed <validation-rule-cleanup-warning>`
-     - Emits a non-blocking warning when the staged validation engine cannot remove its temporary working directory after publishing outputs.
+     - Emits a non-blocking warning when the validator cannot remove its temporary working directory after publishing outputs.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Validation summary message <validation-rule-validation-summary>`
      - Emits informational summary messages attached to a validated ``SUEWSConfig`` once consistency checks finish with no errors.
@@ -645,86 +635,14 @@ Unexpected validator error
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``pipeline_exception``
 
-*Applies when:* a staged pipeline runner raises an unhandled exception.
+*Applies when:* an exception that no check handles escapes a validation run, or writing the updated configuration and reports fails on the full command.
 
-Reports an unexpected internal exception raised inside a staged pipeline
-runner.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`validator.internal_error`
-
-.. _validation-rule-malformed-yaml-header:
-
-Updated configuration header missing
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. container:: rulebook-meta
-
-   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``malformed_yaml_header``
-
-*Applies when:* staged updated YAML output lacks expected header.
-
-Reports when the updated YAML file produced by the staged structure runner is
-missing its expected header marker.
+When a check, or publishing the outputs, fails unexpectedly, the report says
+validation could not finish and gives the error.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`validator.internal_error`
-
-.. _validation-rule-missing-yaml:
-
-Updated configuration not written
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. container:: rulebook-meta
-
-   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``missing_yaml``
-
-*Applies when:* staged pipeline runner omits expected YAML output.
-
-Reports when a staged pipeline runner finishes without errors yet fails to
-write its expected updated YAML output file.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`validator.internal_error`
-
-.. _validation-rule-missing-report:
-
-Validation report not written
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. container:: rulebook-meta
-
-   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``missing_report``
-
-*Applies when:* staged pipeline runner omits expected text report.
-
-Reports when a staged pipeline runner finishes without errors yet fails to
-write its expected text report file.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`validator.internal_error`
-
-.. _validation-rule-temporary-cleanup-failed:
-
-Temporary files left after output
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. container:: rulebook-meta
-
-   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``temporary_cleanup_failed``
-
-*Applies when:* CLI fails to remove temporary working files.
-
-Emits a non-blocking warning in the CLI JSON envelope when outputs were
-published but removing the temporary working directory failed.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`validator.cleanup_warning`
 
 .. _validation-rule-cleanup-warning:
 
@@ -735,10 +653,10 @@ Temporary files not removed
 
    :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``cleanup_warning``
 
-*Applies when:* staged engine cannot remove temporary working files.
+*Applies when:* the temporary working files cannot be removed.
 
-Emits a non-blocking warning when the staged validation engine cannot remove
-its temporary working directory after publishing outputs.
+Emits a non-blocking warning when the validator cannot remove its temporary
+working directory after publishing outputs.
 
 .. container:: rulebook-refs
 

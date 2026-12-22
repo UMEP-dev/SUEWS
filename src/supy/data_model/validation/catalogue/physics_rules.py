@@ -3,7 +3,7 @@ from contextlib import suppress
 from dataclasses import replace
 from typing import List
 
-from supy.data_model.core.field_names import latest_legacy_names
+from supy.data_model.core.field_names import latest_legacy_names, spellings_of
 
 from ...core.model import (
     REQUIRED_PHYSICS_OPTIONS,
@@ -16,7 +16,7 @@ from ...core.type import (
     RSL_PAI_LOWER,
     RSL_PAI_UPPER,
     is_non_finite_value,
-    is_ohm_active_for_storage_heat,
+    is_ohm_inc_qf_read,
 )
 from ..applicability import (
     canonical_switch_path,
@@ -71,6 +71,7 @@ from ..rules.typed_view import (
     surface_fraction,
 )
 from ..source_values import source_view
+from .field_paths import field_paths, property_paths
 from .rules_core import (
     RulesRegistry,
     ValidationResult,
@@ -131,7 +132,13 @@ def validate_spartacus_dependencies(
     category="PHYSICS",
     blocking_class="invariant",
     fix="none",
-    reads=("model.physics",),
+    reads=field_paths(
+        "model.physics.stebbs.{capacitance,enabled,setpoint}",
+        "model.physics.{emissions,frontal_area_index,net_radiation,ohm_inc_qf,"
+        "roughness_length_heat,roughness_length_momentum,roughness_sublayer,"
+        "roughness_sublayer_level,snow_use,soil_moisture,stability,storage_heat,"
+        "surface_conductance,water_use}",
+    ),
     switch_paths=(
         *(f"model.physics.{opt}" for opt in REQUIRED_PHYSICS_OPTIONS),
         "model.physics.stebbs.enabled",
@@ -217,7 +224,9 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="PHYSICS",
-                    code="value.wrong_type" if kind == "malformed" else absent_field_code(path),
+                    code="value.wrong_type"
+                    if kind == "malformed"
+                    else absent_field_code(path),
                     parameter=path,
                     message=f"Physics parameter '{key}' {problem}. This parameter controls critical model behaviour and must be set for proper simulation.",
                     suggested_value=f"Set '{key}' to an appropriate non-null value. Check documentation for parameter details: https://docs.suews.io/stable",
@@ -256,18 +265,30 @@ def validate_rslmethod_dependency(rslmethod, stabilitymethod):
 
     Notes
     -----
-    - If `rslmethod` is 2, `stabilitymethod` must be 3.
+    - `stabilitymethod` 2 has no `phi` functions, which the roughness sublayer
+      profile needs, so it runs only with MOST (`rslmethod` 0). It is refused
+      with `rslmethod` 2 whatever the canopy, because the plan area index can
+      change during a run.
+    - If `rslmethod` is 2, `stabilitymethod` must be 3 or 4; a missing or
+      unreadable value is refused too.
     - If `stabilitymethod` is 1, `rslmethod` must be provided (not None).
     """
-    if rslmethod == 2 and stabilitymethod != 3:
+    if (rslmethod == 1 and stabilitymethod == 2) or (
+        rslmethod == 2 and stabilitymethod not in {3, 4}
+    ):
+        chosen = "missing or unknown" if stabilitymethod is None else stabilitymethod
         return ValidationResult(
             status="ERROR",
             category="MODEL_OPTIONS",
             code="scheme.incompatible",
             parameter="rslmethod-stabilitymethod",
             path="model.physics.stability",
-            message="If rslmethod == 2, stabilitymethod must be 3",
-            suggested_value="Set stabilitymethod to 3",
+            message=(
+                f"stability ({chosen}) cannot be used with "
+                f"roughness_sublayer ({rslmethod}): the roughness sublayer "
+                "profile needs stability CN98 or BH71. Choose one of them, or "
+                "roughness_sublayer: most."
+            ),
         )
 
     elif stabilitymethod == 1 and rslmethod is None:
@@ -322,8 +343,8 @@ def validate_storageheatmethod_dependencies(
 
     Notes
     -----
-    - If StorageHeatMethod == 1, OhmIncQf must be 0.
-    - If OhmIncQf == 1, an OHM-like storage heat branch must be active.
+    - If StorageHeatMethod is 1 or 8, OhmIncQf must be 0. The other methods
+      do not read it.
     - StorageHeatMethod == 5 (EHC) runs with any NetRadiationMethod; only
       SPARTACUS codes resolve roof and wall facets.
     - If StorageHeatMethod == 7, NetRadiationMethod must be a SPARTACUS code
@@ -336,9 +357,9 @@ def validate_storageheatmethod_dependencies(
 
     results: List[ValidationResult] = []
 
-    if not is_ohm_active_for_storage_heat(storageheatmethod):
-        # #2363: StorageHeatMethod in {0 (Observed), 5 (EHC)} does not consume
-        # ohm_inc_qf; skip OHM compatibility checks when OHM is inactive.
+    if not is_ohm_inc_qf_read(storageheatmethod):
+        # #2363, #3054: only OHM (1) and DyOHM for buildings (8) read
+        # ohm_inc_qf; the others skip its compatibility checks.
         results.append(
             ValidationResult(
                 status="PASS",
@@ -346,7 +367,7 @@ def validate_storageheatmethod_dependencies(
                 code=CHECK_PASSED,
                 parameter="storageheatmethod-ohmincqf",
                 message=(
-                    f"StorageHeatMethod={storageheatmethod} does not use OHM; "
+                    f"StorageHeatMethod={storageheatmethod} does not read it; "
                     "OhmIncQf check skipped"
                 ),
             )
@@ -359,8 +380,11 @@ def validate_storageheatmethod_dependencies(
                 code="scheme.incompatible",
                 parameter="storageheatmethod-ohmincqf",
                 path="model.physics.ohm_inc_qf",
-                message=f"StorageHeatMethod is set to {storageheatmethod} and OhmIncQf is set to {ohmincqf}. You should switch to OhmIncQf=0.",
-                suggested_value="Set OhmIncQf to 0",
+                message=(
+                    "storage_heat is ohm and ohm_inc_qf is include. OHM needs QF "
+                    "left out: use storage_heat: {ohm: {include_qf: false}}."
+                ),
+                suggested_value="Use storage_heat: {ohm: {include_qf: false}}.",
             )
         )
     elif storageheatmethod == 8 and ohmincqf != 0:
@@ -372,27 +396,12 @@ def validate_storageheatmethod_dependencies(
                 parameter="storageheatmethod-ohmincqf",
                 path="model.physics.ohm_inc_qf",
                 message=(
-                    "StorageHeatMethod 8 (dyohm_building) uses DyOHM only for "
+                    "storage_heat: dyohm_building uses DyOHM only for "
                     "the building storage heat flux; all other land-cover "
-                    "surfaces use ordinary OHM, which requires OhmIncQf=0."
+                    "surfaces use ordinary OHM, which requires "
+                    "ohm_inc_qf: exclude."
                 ),
-                suggested_value="Set OhmIncQf to 0",
-            )
-        )
-    elif ohmincqf == 1 and storageheatmethod not in {6, 7}:
-        results.append(
-            ValidationResult(
-                status="ERROR",
-                category="MODEL_OPTIONS",
-                code="scheme.incompatible",
-                parameter="storageheatmethod-ohmincqf",
-                path="model.physics.ohm_inc_qf",
-                message=(
-                    "OhmIncQf=1 is only meaningful for OHM-like storage heat "
-                    "branches that include QF. StorageHeatMethod=1 is documented "
-                    "as OHM without QF and must use OhmIncQf=0."
-                ),
-                suggested_value="Use StorageHeatMethod 6 or 7 with OhmIncQf=1, or set OhmIncQf to 0.",
+                suggested_value="Use ohm_inc_qf: exclude.",
             )
         )
     else:
@@ -443,13 +452,13 @@ def validate_storageheatmethod_dependencies(
                     parameter="storageheatmethod-netradiationmethod",
                     path="model.physics.net_radiation",
                     message=(
-                        "StorageHeatMethod=7 uses separate STEBBS roof and wall "
+                        "storage_heat: stebbs uses separate STEBBS roof and wall "
                         "temperatures and therefore requires a SPARTACUS-Surface "
-                        "NetRadiationMethod (1001, 1002, or 1003)."
+                        "net_radiation option."
                     ),
                     suggested_value=(
-                        "Set net_radiation to a SPARTACUS method such as 1003 "
-                        "or net_radiation.spartacus.ldown=air."
+                        "Set net_radiation to a SPARTACUS method, such as "
+                        "net_radiation: {spartacus: {ldown: air}}."
                     ),
                 )
             )
@@ -638,7 +647,10 @@ def _locate_displaced_ohm_error(results, written_paths):
     written = display_switch_path(switch, written_paths or {})
     if canonical_switch_path(written) != switch:
         for finding in results:
-            if finding.status == "ERROR" and finding.parameter == "storageheatmethod-ohmincqf":
+            if (
+                finding.status == "ERROR"
+                and finding.parameter == "storageheatmethod-ohmincqf"
+            ):
                 finding.path = written
 
 
@@ -648,9 +660,12 @@ def _locate_displaced_ohm_error(results, written_paths):
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics",
-        "sites.*.properties.land_cover",
-        "sites.*.properties.soil_observation",
+        *field_paths(
+            "model.physics.stebbs.{capacitance,enabled}",
+            "model.physics.{emissions,net_radiation,ohm_inc_qf,roughness_sublayer,"
+            "stability,storage_heat}",
+        ),
+        *property_paths("land_cover.bldgs.sfr"),
     ),
     depends_on=("physics_params",),
     switch_paths=(
@@ -691,8 +706,9 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
 
     Notes
     -----
-    - The roughness-sublayer method must be compatible with the stability
-      method.
+    - ``stability: hoegstrom`` cannot be combined with a roughness-sublayer
+      profile (``roughness_sublayer`` ``HF08`` or ``variable``); use ``CN98`` or
+      ``BH71``, or ``MOST``.
     - The storage-heat method must be compatible with the option that adds
       anthropogenic heat to the OHM calculation.
     - The soil-moisture method must be consistent with the soil
@@ -700,7 +716,7 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
     - SPARTACUS radiation cannot be combined with observed storage heat
       and, where buildings are present, needs a facet-resolved storage-heat
       method (EHC or STEBBS).
-    - STEBBS anthropogenic heat (emissions method 7) needs STEBBS storage
+    - STEBBS anthropogenic heat (``emissions: stebbs``) needs STEBBS storage
       heat, an enabled STEBBS model and SPARTACUS radiation.
     """
 
@@ -735,7 +751,9 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
         netradiationmethod=netradiationmethod,
         stebbsmethod=stebbsmethod,
     )
-    _locate_displaced_ohm_error(storage_results, getattr(context, "written_switch_paths", None))
+    _locate_displaced_ohm_error(
+        storage_results, getattr(context, "written_switch_paths", None)
+    )
     results.extend(storage_results)
 
     # RC/capacitance method and STEBBS compatibility check
@@ -808,15 +826,13 @@ def _when_rsl_variable(view: TypedConfigView) -> bool:
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics.roughness_sublayer",
-        "sites.*.name",
-        "sites.*.gridiv",
-        "sites.*.properties.land_cover.bldgs",
+        *field_paths("sites.*.{name,gridiv}", "model.physics.roughness_sublayer"),
+        *property_paths("land_cover.bldgs.{faibldg,sfr}"),
     ),
     depends_on=("physics_params",),
     switch_paths=("model.physics.roughness_sublayer",),
     when=_when_rsl_variable,
-    when_description="roughness_sublayer set to the variable RSL method (2)",
+    when_description="roughness_sublayer is variable",
     level="config_runnable",
     codes=(
         "field.missing",
@@ -826,8 +842,8 @@ def _when_rsl_variable(view: TypedConfigView) -> bool:
 def validate_rsl_building_frontal_area(context) -> list[ValidationResult]:
     """Require the building frontal area index under the variable RSL method.
 
-    The variable roughness-sublayer method (``roughness_sublayer`` 2) reads
-    the building frontal area index of every site with buildings, so each
+    The variable roughness-sublayer method (``roughness_sublayer: variable``)
+    reads the building frontal area index of every site with buildings, so each
     site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``.
 
     Parameters
@@ -883,11 +899,8 @@ def _when_building_dyohm(view: TypedConfigView) -> bool:
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics.storage_heat",
-        "sites.*.name",
-        "sites.*.gridiv",
-        "sites.*.properties.land_cover.bldgs",
-        "sites.*.properties.lambda_c",
+        *field_paths("sites.*.{name,gridiv}", "model.physics.storage_heat"),
+        *property_paths("lambda_c", "land_cover.bldgs.thermal_layers.{dz,k,rho_cp}"),
     ),
     depends_on=("physics_params",),
     switch_paths=("model.physics.storage_heat",),
@@ -905,11 +918,12 @@ def _when_building_dyohm(view: TypedConfigView) -> bool:
 def validate_dyohm_storage_inputs(context) -> list[ValidationResult]:
     """Require the building inputs of building DyOHM storage heat.
 
-    Building DyOHM (``storage_heat`` 6 or 8) computes its coefficients from
-    the building thermal layers and the building surface-to-plan-area ratio,
-    so every site needs a ``land_cover.bldgs`` block whose
-    ``thermal_layers`` ``dz``, ``k`` and ``rho_cp`` are non-empty lists of
-    finite numbers, and a ``properties.lambda_c`` above 0.
+    Building DyOHM (the ``storage_heat`` options ``dyohm`` and
+    ``dyohm_building``) computes its coefficients from the building thermal
+    layers and the building surface-to-plan-area ratio, so every site needs a
+    ``land_cover.bldgs`` block whose ``thermal_layers`` ``dz``, ``k`` and
+    ``rho_cp`` are non-empty lists of finite numbers, and a
+    ``properties.lambda_c`` above 0.
 
     Parameters
     ----------
@@ -925,7 +939,7 @@ def validate_dyohm_storage_inputs(context) -> list[ValidationResult]:
 
     Notes
     -----
-    - The STEBBS storage-heat method (7) reads none of these inputs; its
+    - The STEBBS storage-heat method (``stebbs``) reads none of these inputs; its
       SPARTACUS-Surface requirement is checked by ``option_dependencies``.
     - An omitted ``lambda_c`` takes the schema default of 0, which building
       DyOHM refuses.
@@ -994,10 +1008,27 @@ _SCHEME_FIELD_PATHS = tuple(
 )
 
 
+# The gated fields and ``storage_heat``, which decides whether they are read.
+_SCHEME_INPUT_SPELLINGS = tuple(
+    spelling
+    for name in ("storage_heat", *ModelPhysics._SCHEME_GATED_PHYSICS_FIELDS)
+    for spelling in spellings_of("ModelPhysics", name)
+)
+
+
 def _scheme_inputs(view):
     if view.physics.rejected:
         return {}, dict.fromkeys(_SCHEME_FIELD_PATHS, False)
-    physics_doc = {"model": {"physics": thaw_for_source_view(view.physics.raw)}}
+    raw = view.physics.raw
+    physics_doc = {
+        "model": {
+            "physics": {
+                key: thaw_for_source_view(raw[key])
+                for key in _SCHEME_INPUT_SPELLINGS
+                if key in raw
+            }
+        }
+    }
     with suppress(TypeError, ValueError):
         flatten_valid_selectors(physics_doc)
     flat_physics = physics_doc["model"]["physics"]
@@ -1047,7 +1078,7 @@ def _when_scheme_fields(view):
 def validate_physics_scheme_fields_present(context) -> list[ValidationResult]:
     """Refuse null or non-finite scheme-gated physics fields.
 
-    ``ohm_inc_qf`` (read by OHM storage heat), ``ehc_surface_coupling`` and
+    ``ohm_inc_qf`` (read by ``ohm`` and ``dyohm_building`` storage heat), ``ehc_surface_coupling`` and
     the implicit EHC controls and indoor resistances (read by EHC storage
     heat) cannot be null while their scheme reads them; when their scheme
     does not read them they must still not be NaN or infinite.
@@ -1180,7 +1211,17 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
-    reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
+    reads=(
+        *field_paths("sites.*.gridiv", "model.physics.stebbs.{capacitance,enabled}"),
+        *property_paths(
+            "building_archetype.{conductivity_roof_outer,conductivity_wall_outer,"
+            "density_roof_outer,density_wall_outer,"
+            "fraction_heat_capacity_roof_external,"
+            "fraction_heat_capacity_wall_external,specific_heat_capacity_roof_outer,"
+            "specific_heat_capacity_wall_outer,thickness_roof_outer,"
+            "thickness_wall_outer}",
+        ),
+    ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
     switch_paths=("model.physics.stebbs.capacitance",),
@@ -1198,9 +1239,9 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
 def validate_model_option_rcmethod(context) -> List[ValidationResult]:
     """Validate building-material inputs for the STEBBS capacitance option.
 
-    Applies when STEBBS is enabled. With ``capacitance`` set to 1, the outer
+    Applies when STEBBS is enabled. With ``capacitance: provided``, the outer
     heat-capacity fraction of the roof and of the wall must be provided and
-    lie strictly between 0 and 1. With ``capacitance`` set to 2, the outer
+    lie strictly between 0 and 1. With ``capacitance: parameterise``, the outer
     layer thickness, conductivity, density and specific heat capacity of the
     roof and wall must be provided and non-null, and the values that will be
     used are listed for review.
@@ -1301,9 +1342,16 @@ def validate_model_option_same_albedo_facet(site_data, facet, *, site_view=None)
     blocking_class="advisory",
     fix="none",
     reads=(
-        "model.physics.stebbs",
-        "sites.*.properties.vertical_layers",
-        "sites.*.properties.building_archetype",
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.stebbs.{enabled,same_albedo_roof,same_albedo_wall}",
+        ),
+        *property_paths(
+            "building_archetype.{reflectivity_roof_external,"
+            "reflectivity_wall_external}",
+            "vertical_layers.roofs.*.alb",
+            "vertical_layers.walls.*.alb",
+        ),
     ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
@@ -1319,7 +1367,7 @@ def validate_model_option_same_albedo(context) -> List[ValidationResult]:
     """Advise when facet albedos are not checked against the archetype.
 
     Applies when STEBBS is enabled. When ``same_albedo_wall`` (or
-    ``same_albedo_roof``) is 0, each site receives an advisory listing the
+    ``same_albedo_roof``) is ``disabled``, each site receives an advisory listing the
     vertical-layer wall (or roof) albedos and the archetype's external
     reflectivity, because their consistency is then not checked.
 
@@ -1367,9 +1415,15 @@ def validate_model_option_same_albedo(context) -> List[ValidationResult]:
     blocking_class="advisory",
     fix="none",
     reads=(
-        "model.physics.stebbs",
-        "sites.*.properties.vertical_layers",
-        "sites.*.properties.building_archetype",
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.stebbs.{enabled,same_emissivity_roof,same_emissivity_wall}",
+        ),
+        *property_paths(
+            "building_archetype.{emissivity_roof_external,emissivity_wall_external}",
+            "vertical_layers.roofs.*.emis",
+            "vertical_layers.walls.*.emis",
+        ),
     ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
@@ -1385,7 +1439,7 @@ def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
     """Advise when facet emissivities are not checked against the archetype.
 
     Applies when STEBBS is enabled. When ``same_emissivity_wall`` (or
-    ``same_emissivity_roof``) is 0, each site receives an advisory listing
+    ``same_emissivity_roof``) is ``disabled``, each site receives an advisory listing
     the vertical-layer wall (or roof) emissivities and the archetype's
     external emissivity, because their consistency is then not checked.
 
@@ -1447,7 +1501,71 @@ def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
 _RSL_ZH_MIN = 2.0  # Minimum effective RSL canopy height [m] (suews_phys_rslprof.f95)
 
 
-def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | None:
+def initial_dectr_porosity(site) -> float:
+    """Return the deciduous porosity a run starts with.
+
+    An omitted ``porosity_id`` takes the state schema default, as a constructed
+    model does.
+    """
+    init_dectr = unwrap_entry(site.initial_states.get("dectr"))
+    porosity = (
+        _as_float(get_value_safe(init_dectr, "porosity_id"))
+        if isinstance(init_dectr, Mapping)
+        else None
+    )
+    if porosity is None:
+        porosity = InitialStateDectr.model_fields["porosity_id"].default
+    return porosity
+
+
+def seasonal_dectr_porosities(site) -> tuple[float, ...]:
+    """Return the lowest and highest porosity deciduous trees can reach in a run.
+
+    Mirrors ``update_Veg``, which keeps the porosity between
+    ``porosity_min_deciduous`` and ``porosity_max_deciduous``, and within 0.1
+    to 0.9. It moves the porosity only where ``lai_max`` is above ``lai_min``;
+    otherwise the initial porosity, kept within the limits, is the only one.
+    Empty without deciduous trees or without usable limits.
+    """
+    from ...core.site import LAIParams  # ruff: ignore[import-outside-top-level]
+
+    dectr = site.model_surface("dectr")
+    if not isinstance(dectr, Mapping) or not (site.surface_sfr("dectr") or 0.0) > 0.0:
+        return ()
+    lowest, highest = (
+        _as_float(site.surface_field("dectr", dectr, key))
+        for key in ("porosity_min_deciduous", "porosity_max_deciduous")
+    )
+    if lowest is None or highest is None or lowest > highest:
+        return ()
+    lowest, highest = max(lowest, 0.1), min(highest, 0.9)
+    lai = read_section(dectr, "lai").mapping or {}
+    lai_min, lai_max = (
+        read_field(lai, key, default=LAIParams.model_fields[key].default).or_none()
+        for key in ("lai_min", "lai_max")
+    )
+    if lai_min is not None and lai_max is not None and lai_max <= lai_min:
+        kept = min(max(initial_dectr_porosity(site), lowest), highest)
+        return kept, kept
+    return lowest, highest
+
+
+def _rsl_plan_areas(site, porosity_dectr: float) -> tuple[float, float, float]:
+    """Return the building, evergreen and deciduous shares of the RSL plan area.
+
+    Mirrors ``suews_phys_resist.f95``: tree fractions are weighted by one minus
+    their porosity. A fraction with no usable value counts as zero.
+    """
+    return (
+        max(site.surface_sfr("bldgs") or 0.0, 0.0),
+        max(site.surface_sfr("evetr") or 0.0, 0.0) * (1.0 - POROSITY_EVETR),
+        max(site.surface_sfr("dectr") or 0.0, 0.0) * (1.0 - porosity_dectr),
+    )
+
+
+def _effective_rsl_canopy_height(
+    site, rslmethod_val: int | None, porosity_dectr: float
+) -> float | None:
     """Return effective RSL canopy height ``zH_RSL`` when the RSL branch is active.
 
     Mirrors ``suews_phys_resist.f95`` (PAI and porosity-weighted ``Zh``) and
@@ -1459,10 +1577,6 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
     """
     if rslmethod_val not in (1, 2):
         return None
-
-    sfr_bldg = site.surface_sfr("bldgs") or 0.0
-    sfr_evetr = site.surface_sfr("evetr") or 0.0
-    sfr_dectr = site.surface_sfr("dectr") or 0.0
 
     bldgs = site.model_surface("bldgs")
     evetr = site.model_surface("evetr")
@@ -1480,21 +1594,7 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
         else None
     )
 
-    # The kernel reads the deciduous porosity from the initial state, so an
-    # omitted ``porosity_id`` takes the state schema default, as a constructed
-    # model does.
-    init_dectr = unwrap_entry(site.initial_states.get("dectr"))
-    por_dectr = (
-        _as_float(get_value_safe(init_dectr, "porosity_id"))
-        if isinstance(init_dectr, Mapping)
-        else None
-    )
-    if por_dectr is None:
-        por_dectr = InitialStateDectr.model_fields["porosity_id"].default
-
-    w_bldg = max(sfr_bldg, 0.0)
-    w_evetr = max(sfr_evetr, 0.0) * (1.0 - POROSITY_EVETR)
-    w_dectr = max(sfr_dectr, 0.0) * (1.0 - por_dectr)
+    w_bldg, w_evetr, w_dectr = _rsl_plan_areas(site, porosity_dectr)
     pai = min(max(w_bldg + w_evetr + w_dectr, 0.0), 1.0)
     if pai <= 0.0:
         return _RSL_ZH_MIN if rslmethod_val == 1 else None
@@ -1508,9 +1608,7 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
         return None
 
     zh = (
-        (bldgh or 0.0) * w_bldg
-        + (evetrh or 0.0) * w_evetr
-        + (dectrh or 0.0) * w_dectr
+        (bldgh or 0.0) * w_bldg + (evetrh or 0.0) * w_evetr + (dectrh or 0.0) * w_dectr
     ) / pai
     if rslmethod_val == 2 and not (
         RSL_PAI_LOWER < pai < RSL_PAI_UPPER and zh > _RSL_ZH_MIN
@@ -1520,17 +1618,131 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
 
 
 @RulesRegistry.add_rule(
+    "forced_rsl_canopy",
+    category="MODEL_OPTIONS",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        "model.physics.roughness_sublayer",
+        "sites.*.name",
+        "sites.*.gridiv",
+        *(
+            f"sites.*.properties.land_cover.{name}.sfr"
+            for name in ("bldgs", "evetr", "dectr")
+        ),
+        "sites.*.initial_states.dectr.porosity_id",
+    ),
+    switch_paths=("model.physics.roughness_sublayer",),
+    when=lambda view: view.physics.code("roughness_sublayer", 2) == 1,
+    when_description="roughness_sublayer is HF08 (the forced RSL profile)",
+    level="config_runnable",
+    codes=("scheme.incompatible",),
+)
+def validate_forced_rsl_canopy(context) -> List[ValidationResult]:
+    """Refuse the forced RSL profile on a site with no buildings or trees.
+
+    The canopy drag length of the RSL profile divides by the plan area index of
+    buildings and trees, so it has no value where that index is zero.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
+
+    Notes
+    -----
+    - The plan area index adds ``bldgs.sfr`` and the tree fractions weighted by
+      one minus their porosity.
+    - A fraction that is null or not a number is left to the land-cover checks.
+    """
+    results: List[ValidationResult] = []
+    for site in context.view.sites:
+        fractions = [site.surface_sfr(name) for name in ("bldgs", "evetr", "dectr")]
+        plan_areas = _rsl_plan_areas(site, initial_dectr_porosity(site))
+        if None in fractions or sum(plan_areas) > 0.0:
+            continue
+        results.append(
+            ValidationResult(
+                status="ERROR",
+                category="MODEL_OPTIONS",
+                code="scheme.incompatible",
+                parameter="roughness_sublayer",
+                path="model.physics.roughness_sublayer",
+                site_index=site.index,
+                site_gridid=site.gridid,
+                message=(
+                    f"Site '{site.name}': roughness_sublayer (1) forces the RSL "
+                    "profile, but the site has no buildings or trees (plan area "
+                    "index 0). Use roughness_sublayer: variable or most."
+                ),
+            )
+        )
+    return results
+
+
+def _highest_rsl_canopy(
+    site, rslmethod_val: int | None
+) -> tuple[float | None, float | None]:
+    """Return the highest ``zH_RSL`` of a run and the deciduous porosity giving it.
+
+    The canopy height rises or falls steadily with the porosity while the RSL
+    branch is active. It is therefore highest at the start, at a limit of the
+    porosity, or just inside the plan area index at which the branch switches.
+    """
+    initial = initial_dectr_porosity(site)
+    porosities = [initial, *seasonal_dectr_porosities(site)]
+    if len(porosities) > 1:
+        lowest, highest = porosities[1:]
+        w_bldg, w_evetr, _ = _rsl_plan_areas(site, initial)
+        sfr_dectr = site.surface_sfr("dectr")
+        for bound in (RSL_PAI_LOWER, RSL_PAI_UPPER):
+            switch = 1.0 - (bound - w_bldg - w_evetr) / sfr_dectr
+            porosities += [
+                porosity
+                for porosity in (switch - 1e-6, switch + 1e-6)
+                if lowest <= porosity <= highest
+            ]
+    return max(
+        (
+            (height, porosity)
+            for porosity in porosities
+            if (height := _effective_rsl_canopy_height(site, rslmethod_val, porosity))
+            is not None
+        ),
+        key=lambda pair: pair[0],
+        default=(None, None),
+    )
+
+
+@RulesRegistry.add_rule(
     "forcing_height",
     category="FORCING",
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics",
-        "sites.*.properties.z",
-        "sites.*.properties.land_cover",
-        "sites.*.properties.building_archetype",
-        "sites.*.properties.vertical_layers",
-        "sites.*.initial_states",
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.stebbs.enabled",
+            "model.physics.{net_radiation,roughness_sublayer}",
+            "sites.*.initial_states.dectr.porosity_id",
+        ),
+        *property_paths(
+            "building_archetype.archetype_height",
+            "land_cover.bldgs.bldgh",
+            "land_cover.dectr.lai.{lai_max,lai_min}",
+            "land_cover.dectr.{height_deciduous_tree,porosity_max_deciduous,"
+            "porosity_min_deciduous}",
+            "land_cover.evetr.height_evergreen_tree",
+            "land_cover.{bldgs,evetr,dectr}.sfr",
+            "vertical_layers.height",
+            "z",
+        ),
     ),
     depends_on=("land_cover",),
     switch_paths=(
@@ -1556,9 +1768,13 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     For each site with buildings, the forcing height ``z`` must be a finite
     number strictly above the mean building height ``bldgh`` (``z <= 0`` or
     ``z <= bldgh`` is an error). When the roughness sublayer (RSL) branch is
-    active (``roughness_sublayer`` is 1 or auto-selected under 2), ``z`` must
+    active (``roughness_sublayer`` is ``HF08``, or ``variable`` selects it), ``z`` must
     also strictly exceed the porosity-weighted effective canopy height
     ``zH_RSL`` combining buildings and trees (matching kernel error 119).
+    The canopy height changes with the leaves of deciduous trees, so it is the
+    highest over the porosity they can reach during a run, whatever the season
+    of the run. Other porosities than the initial one count only where the
+    porosity can change, that is, where ``lai_max`` is greater than ``lai_min``.
     Recommended bounds lie between a lower and an upper multiple of ``bldgh``:
     the lower multiple is 2 when the building fraction ``sfr`` is below 0.35
     and 1.5 otherwise, and the upper multiple is 5. Values above the canopy
@@ -1583,7 +1799,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     - Sites without buildings (``bldgs.sfr <= 0``) get no building-height
       checks, because there is no building height to scale ``z`` against.
       When the RSL branch is active they must still satisfy ``z > zH_RSL``;
-      under forced RSL (``roughness_sublayer`` is 1) ``zH_RSL`` is at least
+      under forced RSL (``roughness_sublayer: HF08``) ``zH_RSL`` is at least
       2 m even with no buildings or trees.
     - Sites with no ``z`` are skipped; a missing ``bldgh`` or building
       ``sfr`` is reported as a warning.
@@ -1623,7 +1839,12 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
             )
             continue
 
-        zh_rsl = _effective_rsl_canopy_height(site, rslmethod_val)
+        zh_rsl, porosity_zh = _highest_rsl_canopy(site, rslmethod_val)
+        zh_season = (
+            f" once the porosity of the deciduous trees reaches {porosity_zh:.2g}"
+            if porosity_zh not in {None, initial_dectr_porosity(site)}
+            else ""
+        )
 
         bldgs = site.model_surface("bldgs")
         bldgh = _as_float(bldgs.get("bldgh")) if isinstance(bldgs, Mapping) else None
@@ -1644,7 +1865,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                         site_gridid=site_gridid,
                         message=(
                             f"Site '{site_name}': forcing height z={z} must exceed "
-                            f"effective RSL canopy height zH_RSL={zh_rsl:.2f}."
+                            f"effective RSL canopy height zH_RSL={zh_rsl:.2f}{zh_season}."
                         ),
                         suggested_value=(
                             f"Increase z above effective RSL canopy height {zh_rsl:.2f} m."
@@ -1733,7 +1954,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                     site_gridid=site_gridid,
                     message=(
                         f"Site '{site_name}': forcing height z={z} must exceed "
-                        f"effective RSL canopy height zH_RSL={zh_rsl:.2f}."
+                        f"effective RSL canopy height zH_RSL={zh_rsl:.2f}{zh_season}."
                     ),
                     suggested_value=(
                         f"Increase z above effective RSL canopy height {zh_rsl:.2f} m."
@@ -1812,10 +2033,14 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics.frontal_area_index",
-        "sites.*.properties.land_cover",
-        "sites.*.properties.surfacearea",
-        "sites.*.properties.n_buildings",
+        *field_paths("sites.*.{name,gridiv}", "model.physics.frontal_area_index"),
+        *property_paths(
+            "land_cover.bldgs.{bldgh,faibldg}",
+            "land_cover.dectr.{fai_deciduous_tree,height_deciduous_tree}",
+            "land_cover.evetr.{fai_evergreen_tree,height_evergreen_tree}",
+            "land_cover.{bldgs,evetr,dectr}.sfr",
+            "{n_buildings,surfacearea}",
+        ),
     ),
     depends_on=("land_cover",),
     switch_paths=("model.physics.frontal_area_index",),

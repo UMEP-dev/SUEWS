@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev31"`` describes the shape of the configuration
+``schema_version: "2026.6.dev33"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev31"
+   schema_version: "2026.6.dev33"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -169,7 +169,41 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev31** (current development version)
+**Schema 2026.6.dev33** (current development version)
+
+   Physics options under ``model.physics`` are written by name only (#2913).
+   The loader refuses a numeric option code, bare (``stability: 3``) or as
+   ``stability: {value: 3}``, with a message that shows the name to write and
+   points to ``suews convert``. The keys are unchanged. The
+   ``2026.6.dev32 -> 2026.6.dev33`` migration writes every option in its
+   written form (the name table agreed on #2890) and keeps its ``ref``;
+   ``ohm_inc_qf`` moves under ``storage_heat.ohm`` when OHM is selected. The
+   reserved codes ``stability`` 0 and 1 and ``roughness_length_momentum`` 5
+   have no method behind them, so the converter reports them with the options
+   to choose from and writes no file; the author chooses one. The retired
+   methods AnOHM and ESTM are refused in the same way, as before. Unlike
+   earlier steps, ``suews convert`` and ``suews schema migrate`` also rewrite
+   a file already labelled with this version, because the loader sends such a
+   file there. Files labelled with an older version are still converted when
+   they are loaded, so their codes keep working. Python objects and
+   ``df_state`` hold the codes as before.
+
+   Emissions with detailed anthropogenic CO2 and no biogenic model (codes 4
+   to 6) had no nested form; they are written
+   ``emissions: {heat: J11, co2: {anthropogenic: detailed}}``.
+
+**Schema 2026.6.dev32**
+
+   The ``2026.6.dev31 -> 2026.6.dev32`` migration moves
+   ``temperature_air_annual_mean`` and
+   ``temperature_air_month_mean_diffmax`` from ``sites[*].properties.stebbs``
+   to ``sites[*].properties``. The names are unchanged. Each value moves as
+   written, including null, with its ``ref``. A file that gives the two places
+   different values is refused. A saved ``stebbs.deep_soil_temperature`` is
+   dropped when it equals the annual mean and refused otherwise.
+   ``temperature_air_indoor_initial`` stays under ``stebbs``.
+
+**Schema 2026.6.dev31**
 
    The ``2026.6.dev30 -> 2026.6.dev31`` migration replaces ``rst`` and
    ``t19`` with ``HF08`` for ``model.physics.roughness_sublayer`` (method 1).
@@ -266,7 +300,8 @@ the schema that shipped with it in the model-version registry,
    per-class older spellings, flat or scalar STEBBS switches, the nested
    OHMIncQF, the ``model.control`` ``forcing_file``/``output_file`` forms and
    the site SPARTACUS direct fraction), so a dev24 file that relied on them
-   still loads; a file already in current spellings is unchanged.
+   still loads; a file already in current spellings is unchanged. The checks
+   of schema 2026.6.dev24 run before it, as for every earlier label (gh#3055).
    ``sites[*].properties.spartacus.sw_dn_direct_frac`` is retired: the
    direct fraction is written once, under ``model.physics``. The dev24
    loader overwrote the site value with the ``model.physics`` one, so the

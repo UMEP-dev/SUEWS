@@ -30,12 +30,16 @@ import yaml
 
 from supy.data_model.core._yaml_io import safe_dump_yaml, safe_load_yaml
 from supy.data_model.core.physics_families import flatten_physics_in_config
+from supy.data_model.validation import validate_config
 from supy.data_model.validation.pipeline import (
     patches,
     science_checks as phase_b,
     structure_checks as phase_a,
 )
-from supy.data_model.validation.pipeline.document import ConfigDocument
+from supy.data_model.validation.pipeline.document import (
+    ConfigPatch,
+    apply_patches_in_place,
+)
 from supy.data_model.validation.pipeline.patches import (
     plan_land_cover_fraction_patches,
     plan_model_dependent_nullification_patches,
@@ -152,8 +156,8 @@ def test_apply_mode_single_pass_preserves_bare_refvalue_and_ref_metadata(
     }
 
 
-def test_plan_patches_are_pure_and_apply_via_config_document() -> None:
-    """Pure patch planners leave input untouched and apply cleanly via ConfigDocument."""
+def test_plan_patches_are_pure_and_apply_together() -> None:
+    """The planners leave their input untouched, and their patches apply in one batch."""
     cfg = {
         "model": {
             "physics": {
@@ -208,8 +212,8 @@ def test_plan_patches_are_pure_and_apply_via_config_document() -> None:
     all_patches = [p for plan in plans for p in plan.patches]
     assert all_patches
 
-    doc = ConfigDocument.from_dict(cfg, normalise=False).apply_patches(all_patches)
-    arch = doc.data["sites"][0]["properties"]["building_archetype"]
+    props = apply_patches_in_place(deepcopy(cfg), all_patches)["sites"][0]["properties"]
+    arch = props["building_archetype"]
     assert arch["fraction_heat_capacity_wall_external"] == {
         "value": 0.5,
         "ref": {"ID": "w"},
@@ -219,95 +223,36 @@ def test_plan_patches_are_pure_and_apply_via_config_document() -> None:
         "working_day": {"1": None},
         "holiday": {"1": None},
     }
-    assert doc.data["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] == pytest.approx(
-        0.6
-    )
+    assert props["land_cover"]["paved"]["sfr"] == pytest.approx(0.6)
 
 
-def test_schema_driven_phase_a_needs_no_sample_config_and_does_not_pad_optional_fields(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Phase A uses SUEWSConfig schema, reports omitted optionals, and skips null padding."""
-    data = _load_sample_dict()
-    del data["model"]["control"]["start_time"]
-    del data["sites"][0]["properties"]["conductance"]["g_max"]
-    data["sites"][0]["properties"]["bogus_extra_field"] = 99
-
-    user_file = tmp_path / "user.yml"
-    updated_file = tmp_path / "updated.yml"
-    report_file = tmp_path / "report.txt"
-    user_file.write_text(
-        safe_dump_yaml(data, default_flow_style=False, sort_keys=False),
-        encoding="utf-8",
-    )
-
-    def _forbid_standard_load(*args, **kwargs):
-        raise AssertionError("Phase A must not load sample_config.yml")
-
-    monkeypatch.setattr(phase_a, "_load_normalised_standard_data", _forbid_standard_load)
-
-    report = phase_a.annotate_missing_parameters(
-        user_file=str(user_file),
-        uptodate_file=str(updated_file),
-        report_file=str(report_file),
-        forcing="off",
-        detect_nlayer=True,
-    )
-
-    assert not report.has_errors
-    missing_paths = {
-        i.yaml_path
-        for i in report.issues
-        if i.rule_id == "schema_completeness"
-        and i.code == "field.missing"
-        and i.severity == "WARNING"
-    }
-    extra_paths = {i.yaml_path for i in report.issues if i.code == "field.unknown"}
-    assert "model.control.start_time" not in missing_paths
-    assert "sites[0].properties.conductance.g_max" in missing_paths
-    assert "sites[0].properties.bogus_extra_field" in extra_paths
-
-    updated = yaml.safe_load(updated_file.read_text(encoding="utf-8"))
-    assert "start_time" not in updated["model"]["control"]
-    assert "g_max" not in updated["sites"][0]["properties"]["conductance"]
-
-
-def test_schema_driven_phase_a_pads_only_critical_missing_physics(
-    tmp_path: Path,
-) -> None:
-    """Critical missing physics still gets null placeholders; optionals do not."""
+def test_updated_yaml_pads_only_critical_missing_physics(tmp_path: Path) -> None:
+    """A missing critical option gets a null placeholder; other omitted fields do not."""
     data = _load_sample_dict()
     del data["model"]["physics"]["net_radiation"]
     del data["model"]["control"]["start_time"]
-
-    user_file = tmp_path / "crit.yml"
-    updated_file = tmp_path / "updated_crit.yml"
-    report_file = tmp_path / "report_crit.txt"
+    del data["sites"][0]["properties"]["conductance"]["g_max"]
+    data["sites"][0]["properties"]["bogus_extra_field"] = 99
+    user_file = tmp_path / "user.yml"
     user_file.write_text(
         safe_dump_yaml(data, default_flow_style=False, sort_keys=False),
         encoding="utf-8",
     )
 
-    report = phase_a.annotate_missing_parameters(
-        user_file=str(user_file),
-        uptodate_file=str(updated_file),
-        report_file=str(report_file),
-        forcing="off",
-        detect_nlayer=True,
-    )
+    report = validate_config(str(user_file), forcing="off", write_outputs=True)
 
-    assert report.has_errors
-    assert any(
-        i.code == "field.missing"
-        and i.severity == "ERROR"
-        and i.rule_id == "schema_completeness"
-        and i.yaml_path == "model.physics.net_radiation"
-        for i in report.issues
-    )
-    updated = yaml.safe_load(updated_file.read_text(encoding="utf-8"))
+    missing = {i.yaml_path: i.severity for i in report.issues if i.code == "field.missing"}
+    assert missing["model.physics.net_radiation"] == "ERROR"
+    assert missing["sites[0].properties.conductance.g_max"] == "WARNING"
+    assert "model.control.start_time" not in missing
+    assert "sites[0].properties.bogus_extra_field" in {
+        i.yaml_path for i in report.issues if i.code == "field.unknown"
+    }
+
+    updated = yaml.safe_load((tmp_path / "updated_user.yml").read_text(encoding="utf-8"))
     assert updated["model"]["physics"]["net_radiation"] == {"value": None}
     assert "start_time" not in updated["model"]["control"]
+    assert "g_max" not in updated["sites"][0]["properties"]["conductance"]
 
 
 def test_schema_finders_clean_on_sample_and_bare_nlayer_regex() -> None:
@@ -327,18 +272,6 @@ def test_schema_finders_clean_on_sample_and_bare_nlayer_regex() -> None:
     )
     assert not regex.match("sites[0].properties.vertical_layers.nlayer")
     assert not regex.match("sites[0].properties.pipe_capacity")
-
-
-def test_get_allowed_nested_sections_uses_schema_graph() -> None:
-    """Cached schema graph returns sorted extra-allowing nested sections without sharing mutable state.
-
-    Every configuration block refuses undeclared keys, so the list is empty.
-    """
-    first = phase_a.get_allowed_nested_sections_in_properties()
-    second = phase_a.get_allowed_nested_sections_in_properties()
-    assert first == second == sorted(first) == []
-    first.append("mutated_caller_copy")
-    assert "mutated_caller_copy" not in phase_a.get_allowed_nested_sections_in_properties()
 
 
 def test_patches_and_phase_a_hardening_regressions(monkeypatch) -> None:
@@ -691,7 +624,6 @@ def test_patch_plan_apply_to_dict_copies_once_and_preserves_input(
 ) -> None:
     """PatchPlan.apply_to_dict performs a single working copy without mutating the caller's dict."""
     from supy.data_model.validation.pipeline import patches as patches_mod
-    from supy.data_model.validation.pipeline.document import ConfigPatch
 
     copy_calls = 0
     real_prepare = patches_mod._prepare_working_dict
@@ -728,44 +660,7 @@ def test_patch_plan_apply_to_dict_copies_once_and_preserves_input(
     assert out["sites"][0]["properties"]["lat"] == {"value": 52.0}
     assert source == snapshot
 
-    # Delete patch parity between apply_to_dict and apply_to_document:
-    from supy.data_model.validation.pipeline.document import ConfigDocument
-
-    # 1. Missing parent raises ValueError in both entry points.
-    missing_parent = patches_mod.PatchPlan(
-        patches=[ConfigPatch(path="missing.child", action="delete")]
-    )
-    with pytest.raises(ValueError, match="parent container not found"):
-        missing_parent.apply_to_dict({})
-    with pytest.raises(ValueError, match="parent container not found"):
-        missing_parent.apply_to_document(ConfigDocument({}))
-
-    # 2. Unsupported non-mapping target (list index) raises ValueError in both.
-    list_target = patches_mod.PatchPlan(
-        patches=[ConfigPatch(path="sites[0]", action="delete")]
-    )
-    with pytest.raises(ValueError, match="mapping key"):
-        list_target.apply_to_dict(source)
-    with pytest.raises(ValueError, match="mapping key"):
-        list_target.apply_to_document(ConfigDocument(deepcopy(source)))
-
-    # 3. Missing leaf under an existing mapping parent is idempotent in both.
-    missing_leaf = patches_mod.PatchPlan(
-        patches=[ConfigPatch(path="sites[0].properties.absent", action="delete")]
-    )
-    assert missing_leaf.apply_to_dict(source) == snapshot
-    assert missing_leaf.apply_to_document(ConfigDocument(deepcopy(source))).data == snapshot
-
-    # 4. Existing leaf is deleted identically in both.
-    existing_leaf = patches_mod.PatchPlan(
-        patches=[ConfigPatch(path="sites[0].properties.lat", action="delete")]
-    )
-    assert existing_leaf.apply_to_dict(source) == {"sites": [{"properties": {}}]}
-    assert existing_leaf.apply_to_document(ConfigDocument(deepcopy(source))).data == {
-        "sites": [{"properties": {}}]
-    }
-
-    # 5. Selective apply_science_suggestions also performs a single working copy.
+    # Selective apply_science_suggestions also performs a single working copy.
     from supy.data_model.validation.pipeline import science_checks as phase_b_mod
 
     pb_copy_calls = 0

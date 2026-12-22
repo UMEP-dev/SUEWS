@@ -364,8 +364,10 @@ def test_run_refuses_mixed_canopy_rsl_height_above_bldgh(
     lc["bsoil"]["sfr"] = {"value": 0.0}
     lc["water"]["sfr"] = {"value": 0.0}
     site_props["z"] = {"value": 16.0}
-    cfg["model"]["physics"]["roughness_sublayer"] = {"value": 2}
-    cfg["model"]["physics"]["stability"] = {"value": 3}
+    # The sample's 14.2 leaves less than z0m_in between zdm_in and z.
+    site_props["zdm_in"] = {"value": 10.0}
+    cfg["model"]["physics"]["roughness_sublayer"] = {"value": "variable"}
+    cfg["model"]["physics"]["stability"] = {"value": "CN98"}
 
     report = supy.validate_config(
         copy.deepcopy(cfg), mode="dev", forcing="off", science_fixes="off"
@@ -382,7 +384,7 @@ def test_run_refuses_mixed_canopy_rsl_height_above_bldgh(
 
     # Under MOST (roughness_sublayer=0), z > bldgh is advisory only and runs cleanly.
     cfg_most = copy.deepcopy(cfg)
-    cfg_most["model"]["physics"]["roughness_sublayer"] = {"value": 0}
+    cfg_most["model"]["physics"]["roughness_sublayer"] = {"value": "most"}
     sim_most = _make_stubbed_sim(cfg_most)
     sim_most.run(_validate_forcing=False)
     assert len(rust_calls) == 1
@@ -502,7 +504,7 @@ def _rsl_land_cover(cfg: dict[str, Any], **sfr: float) -> dict[str, Any]:
     lc = cfg["sites"][0]["properties"]["land_cover"]
     for surf in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
         lc[surf]["sfr"] = {"value": sfr.get(surf, 0.0)}
-    cfg["model"]["physics"]["stability"] = {"value": 3}
+    cfg["model"]["physics"]["stability"] = {"value": "CN98"}
     return lc
 
 
@@ -522,7 +524,7 @@ def test_rsl_activation_uses_single_precision_kernel_thresholds(
     lc["bldgs"]["bldgh"] = {"value": 10.0}
     lc["evetr"]["height_evergreen_tree"] = {"value": 40.0}
     cfg["sites"][0]["properties"]["z"] = {"value": 15.0}
-    cfg["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    cfg["model"]["physics"]["roughness_sublayer"] = {"value": "variable"}
 
     errors = _forcing_height_errors(cfg)
     assert any("zH_RSL=16.00" in msg for msg in errors), errors
@@ -534,7 +536,7 @@ def test_rsl_activation_uses_single_precision_kernel_thresholds(
     lc_low = _rsl_land_cover(cfg_low, paved=0.8529411743, evetr=0.1470588257)
     lc_low["evetr"]["height_evergreen_tree"] = {"value": 30.0}
     cfg_low["sites"][0]["properties"]["z"] = {"value": 25.0}
-    cfg_low["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    cfg_low["model"]["physics"]["roughness_sublayer"] = {"value": "variable"}
     errors_low = _forcing_height_errors(cfg_low)
     assert any("zH_RSL=30.00" in msg for msg in errors_low), errors_low
 
@@ -549,7 +551,7 @@ def test_rsl_activation_uses_single_precision_kernel_thresholds(
     lc_off["dectr"]["height_deciduous_tree"] = {"value": 40.0}
     cfg_off["sites"][0]["initial_states"]["dectr"]["porosity_id"] = {"value": 0.0}
     cfg_off["sites"][0]["properties"]["z"] = {"value": 21.0}
-    cfg_off["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    cfg_off["model"]["physics"]["roughness_sublayer"] = {"value": "variable"}
     assert _forcing_height_errors(cfg_off) == []
 
     rust_calls: list[int] = []
@@ -576,7 +578,7 @@ def test_rsl_omitted_porosity_id_uses_state_default(
     lc["dectr"]["porosity_max_deciduous"] = {"value": 0.9}
     cfg["sites"][0]["initial_states"]["dectr"].pop("porosity_id")
     cfg["sites"][0]["properties"]["z"] = {"value": 21.0}
-    cfg["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    cfg["model"]["physics"]["roughness_sublayer"] = {"value": "variable"}
 
     errors = _forcing_height_errors(cfg)
     assert any("zH_RSL=23.33" in msg for msg in errors), errors
@@ -596,7 +598,7 @@ def test_forced_rsl_without_canopy_keeps_two_metre_floor(
     cfg = _load_sample_dict()
     _rsl_land_cover(cfg, paved=0.5, grass=0.5)
     cfg["sites"][0]["properties"]["z"] = {"value": 1.5}
-    cfg["model"]["physics"]["roughness_sublayer"] = {"value": 1}
+    cfg["model"]["physics"]["roughness_sublayer"] = {"value": "HF08"}
 
     errors = _forcing_height_errors(cfg)
     assert any("zH_RSL=2.00" in msg for msg in errors), errors
@@ -609,5 +611,5 @@ def test_forced_rsl_without_canopy_keeps_two_metre_floor(
 
     # Under the automatic choice (roughness_sublayer=2) PAI == 0 keeps MOST.
     cfg_auto = copy.deepcopy(cfg)
-    cfg_auto["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    cfg_auto["model"]["physics"]["roughness_sublayer"] = {"value": "variable"}
     assert _forcing_height_errors(cfg_auto) == []

@@ -161,6 +161,7 @@ class SurfaceInitialState(DataModelBase):
     _ehc_validation_active: bool = PrivateAttr(default=True)
     _ehc_requires_spartacus: bool = PrivateAttr(default=False)
     _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
+    _derived_alb_id: tuple[float, bool] | None = PrivateAttr(default=None)
 
     ref: Optional[Reference] = None
 
@@ -354,6 +355,8 @@ class SurfaceInitialState(DataModelBase):
         return handler(value)
 
     def __setattr__(self, name: str, value: Any) -> None:
+        if name == "alb_id" and getattr(self, "__pydantic_private__", None) is not None:
+            self.__pydantic_private__["_derived_alb_id"] = None
         if name == "temperature":
             if not self._is_ehc_validation_active():
                 ok, normalised = normalise_inactive_float_list_value(
@@ -1118,11 +1121,13 @@ class InitialStateWater(SurfaceInitialState):
 
 
 class HDD_ID(DataModelBase):
-    """Heating Degree Days and related meteorological tracking parameters.
+    """Temperature departures and related meteorological tracking parameters.
 
     This structure maintains both current day accumulations (fields 1-6) and
     previous day values (fields 7-12) for various meteorological parameters
-    used in anthropogenic heat and water use calculations.
+    used in anthropogenic heat and water use calculations. The first two
+    accumulators sum positive departures per step, then become means over
+    all represented steps at day close. The saved means used by QF are in K.
     """
 
     model_config = ConfigDict(title="Heating Degree Days")
@@ -1130,19 +1135,19 @@ class HDD_ID(DataModelBase):
     # Current day accumulations (updated throughout the day)
     hdd_accum: float = Field(
         default=0.0,
-        description="Current day's heating degree days accumulation [degC]",
+        description="Sum of positive heating departures per step, replaced by their mean at day close [K, equivalently a degC difference]",
         json_schema_extra={
             "unit": "degC",
-            "display_name": "Heating Degree Days Accumulation",
+            "display_name": "Heating Departure Accumulator",
             "internal_only": True,
         },
     )
     cdd_accum: float = Field(
         default=0.0,
-        description="Current day's cooling degree days accumulation [degC]",
+        description="Sum of positive cooling departures per step, replaced by their mean at day close [K, equivalently a degC difference]",
         json_schema_extra={
             "unit": "degC",
-            "display_name": "Cooling Degree Days Accumulation",
+            "display_name": "Cooling Departure Accumulator",
             "internal_only": True,
         },
     )
@@ -1186,19 +1191,19 @@ class HDD_ID(DataModelBase):
     # Previous day values (used in calculations)
     hdd_daily: float = Field(
         default=0.0,
-        description="Previous day's heating degree days for QF calculations [degC]",
+        description="Latest saved daily mean heating departure used by QF, including zero contributions [K, equivalently a degC difference]",
         json_schema_extra={
             "unit": "degC",
-            "display_name": "Daily Heating Degree Days",
+            "display_name": "Daily Mean Heating Departure",
             "internal_only": True,
         },
     )
     cdd_daily: float = Field(
         default=0.0,
-        description="Previous day's cooling degree days for QF calculations [degC]",
+        description="Latest saved daily mean cooling departure used by QF, including zero contributions [K, equivalently a degC difference]",
         json_schema_extra={
             "unit": "degC",
-            "display_name": "Daily Cooling Degree Days",
+            "display_name": "Daily Mean Cooling Departure",
             "internal_only": True,
         },
     )
@@ -1345,12 +1350,12 @@ class InitialStates(DataModelBase):
     rejected on fresh runs and restored solely through complete checkpoints.
     Other unconfigured Fortran state members follow documented cold-start
     conventions: step-1 running diagnostics are overwritten before use,
-    ``tmin_id``/``tmax_id`` assume a
-    midnight start at 0, DyOHM (methods 6-8) uses the ordinary OHM
+    ``tmin_id``/``tmax_id`` assume a midnight start at 0, ``dyohm``,
+    ``stebbs`` and ``dyohm_building`` storage heat use the ordinary OHM
     coefficients until the first midnight after a full day of running means,
     that first update assumes no midnight temperature change, the DyOHM
     temperature profile starts from the first forcing air temperature, and
-    STEBBS under NetRadiationMethod < 1000 sees 0 W m-2 BEERS radiation on
+    STEBBS without SPARTACUS radiation sees 0 W m-2 BEERS radiation on
     step 1 before BEERS runs at the end of the step.
     """
 
@@ -1500,11 +1505,17 @@ class InitialStates(DataModelBase):
         for surfaces in (self.roofs, self.walls):
             if surfaces:
                 for surf in surfaces:
-                    surf.snowfrac = None
-                    surf.snowpack = None
-                    surf.icefrac = None
-                    surf.snowwater = None
-                    surf.snowdens = None
+                    for snow_field in (
+                        "snowfrac",
+                        "snowpack",
+                        "icefrac",
+                        "snowwater",
+                        "snowdens",
+                    ):
+                        was_set = snow_field in surf.__pydantic_fields_set__
+                        setattr(surf, snow_field, None)
+                        if not was_set:
+                            surf.__pydantic_fields_set__.discard(snow_field)
         return self
 
     dqndt: float = Field(

@@ -412,7 +412,7 @@ def check_observed_ldown_sample_forcing(
             "NetRadiationMethod is set to 1 (using observed Ldown) with what "
             f"appears to be a sample forcing file '{forcing_file}'. "
             "Sample forcing files typically lack observed Ldown data. "
-            "If this is sample data, use net_radiation_method = 3. "
+            "If this is sample data, use net_radiation: {narp: {ldown: air}}. "
             "If this is real data with Ldown, consider renaming the file to avoid this warning."
         )
     return None

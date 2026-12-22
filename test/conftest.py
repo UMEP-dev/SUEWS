@@ -171,7 +171,7 @@ class _IncludeNodesPlugin:
     """Keep explicit ``--suews-include-node`` targets across ``-m`` filtering.
 
     Registered only when ``--suews-include-node`` is passed (used by the
-    Schema 2 ``physics-core`` CI tier so one pytest run executes physics smoke
+    ``physics-core`` CI tier so one pytest run executes the physics smoke
     tests plus the exact sample-output reference witness).  Leaves requested
     nodes in ``items`` while inner collection hooks run so marker-attachment
     hooks still inspect them, filters them out of ``pytest_deselected``, and
@@ -433,18 +433,6 @@ def get_reference_run_counts() -> dict[tuple[str, str], int]:
 def reset_reference_run_counts() -> None:
     """Clear the in-process reference-run build counter (for unit tests)."""
     _REFERENCE_RUN_COUNTS.clear()
-
-
-@pytest.fixture(scope="session")
-def workflow_bash_and_jq() -> tuple[str, str]:
-    """Skip when POSIX bash or jq is unavailable for workflow shell-step tests."""
-    if sys.platform == "win32":
-        pytest.skip("Workflow shell steps execute under POSIX bash on Linux CI")
-    bash = shutil.which("bash")
-    jq = shutil.which("jq")
-    if bash is None or jq is None:
-        pytest.skip("Requires both bash and jq on PATH (as on Linux CI)")
-    return bash, jq
 
 
 @pytest.fixture

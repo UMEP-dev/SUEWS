@@ -48,7 +48,7 @@ def _build_anthro_config(scenario: str) -> SUEWSConfig:
         .joinpath("sample_data/sample_config.yml")
         .read_text(encoding="utf-8")
     )
-    data["model"]["physics"]["emissions"] = {"value": 5}
+    data["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "detailed"}}
     anthro = data["sites"][0]["properties"]["anthropogenic_emissions"]
     heat = anthro["heat"]
     co2 = anthro["co2"]
@@ -423,7 +423,7 @@ def test_day_night_profile_defaults_and_shipped_scale_metabolic_bounds(
         .joinpath("sample_data/sample_config.yml")
         .read_text(encoding="utf-8")
     )
-    raw_shipped["model"]["physics"]["emissions"] = {"value": 12}
+    raw_shipped["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
     anthro_s = raw_shipped["sites"][0]["properties"]["anthropogenic_emissions"]
     pop_night = float(anthro_s["heat"]["popdensnighttime"])
     pop_day = float(anthro_s["heat"]["popdensdaytime"]["working_day"])
@@ -448,7 +448,7 @@ def test_day_night_profile_defaults_and_shipped_scale_metabolic_bounds(
         .joinpath("sample_data/sample_config.yml")
         .read_text(encoding="utf-8")
     )
-    raw_default["model"]["physics"]["emissions"] = {"value": 12}
+    raw_default["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
     raw_default["sites"][0]["properties"]["anthropogenic_emissions"]["heat"].pop(
         "popprof_24hr", None
     )

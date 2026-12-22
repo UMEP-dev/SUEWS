@@ -87,17 +87,17 @@ class TestModelPhysicsNested:
     def test_wrong_family_rejected_at_validation(self):
         with pytest.raises(ValidationError) as exc:
             ModelPhysics(net_radiation={"narp": {"value": 1001}})
-        assert "expects one of" in str(exc.value)
+        assert "does not name one of its options" in str(exc.value)
 
     def test_non_integral_nested_code_rejected(self):
         with pytest.raises(ValidationError) as exc:
             ModelPhysics(net_radiation={"narp": {"value": 3.7}})
-        assert "must be an integer code" in str(exc.value)
+        assert "does not name one of its options" in str(exc.value)
 
     def test_stringified_nested_code_rejected(self):
         with pytest.raises(ValidationError) as exc:
             ModelPhysics(net_radiation={"narp": {"value": "3"}})
-        assert "must be an integer code" in str(exc.value)
+        assert "does not name one of its options" in str(exc.value)
 
     def test_non_registered_field_unaffected(self):
         phys = ModelPhysics(snow_use={"value": 1})
@@ -135,7 +135,7 @@ class TestYamlRoundTrip:
         cfg = yaml.safe_load((_FIXTURES / "mixed_reject.yml").read_text(encoding="utf-8"))
         with pytest.raises(ValidationError) as exc:
             ModelPhysics(**cfg["model"]["physics"])
-        assert "expects one of" in str(exc.value)
+        assert "does not name one of its options" in str(exc.value)
 
 # ===========================================================================
 # physics_families registry and coerce_nested_to_flat -- formerly
@@ -234,15 +234,15 @@ class TestCoerceErrorPaths:
             )
 
     def test_inner_missing_value_rejected(self):
-        with pytest.raises(ValueError, match="must be a mapping with a 'value' key"):
+        with pytest.raises(ValueError, match="does not name one of its options"):
             coerce_nested_to_flat("net_radiation", {"narp": {}})
 
     def test_inner_not_a_mapping_rejected(self):
-        with pytest.raises(ValueError, match="must be a mapping with a 'value' key"):
+        with pytest.raises(ValueError, match="does not name one of its options"):
             coerce_nested_to_flat("net_radiation", {"narp": 3})
 
     def test_inner_value_is_dict_rejected(self):
-        with pytest.raises(ValueError, match="must be a scalar numeric code"):
+        with pytest.raises(ValueError, match="does not name one of its options"):
             coerce_nested_to_flat("net_radiation", {"narp": {"value": {"nested": 3}}})
 
     def test_inner_foreign_key_rejected(self):
@@ -257,19 +257,19 @@ class TestCoerceErrorPaths:
             coerce_nested_to_flat("storage_heat", {"ohm": {"value": 1, 42: False}})
 
     def test_inner_value_not_integerlike_rejected(self):
-        with pytest.raises(ValueError, match="must be an integer code"):
+        with pytest.raises(ValueError, match="does not name one of its options"):
             coerce_nested_to_flat("net_radiation", {"narp": {"value": "abc"}})
 
     def test_stringified_integer_rejected(self):
-        with pytest.raises(ValueError, match="must be an integer code"):
+        with pytest.raises(ValueError, match="does not name one of its options"):
             coerce_nested_to_flat("net_radiation", {"narp": {"value": "3"}})
 
     def test_non_integral_float_rejected(self):
-        with pytest.raises(ValueError, match="must be an integer code"):
+        with pytest.raises(ValueError, match="does not name one of its options"):
             coerce_nested_to_flat("net_radiation", {"narp": {"value": 3.7}})
 
     def test_code_wrong_family_rejected(self):
-        with pytest.raises(ValueError, match="expects one of"):
+        with pytest.raises(ValueError, match="does not name one of its options"):
             coerce_nested_to_flat("net_radiation", {"narp": {"value": 1001}})
 
     def test_unknown_family_tag_falls_through(self):
@@ -531,10 +531,10 @@ def test_model_physics_accepts_orthogonal_narp_default_variant():
     assert int(_unwrap(phys.net_radiation)) == 3
 
 
-@pytest.mark.parametrize("name", ["HF08", "hf08", " Hf08 ", 1, "rst", "T19"])
+@pytest.mark.parametrize("name", ["HF08", "hf08", " Hf08 ", "rst", "T19"])
 @pytest.mark.parametrize("wrapped", [False, True])
 def test_roughness_sublayer_current_yaml(sample_yaml_path, tmp_path, name, wrapped):
-    """Only migration translates legacy RSL names. Code 1 still selects HF08."""
+    """Only migration translates legacy RSL names."""
     sample_dir = shutil.copytree(sample_yaml_path.parent, tmp_path / "sample")
     path = sample_dir / sample_yaml_path.name
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -998,7 +998,7 @@ def test_stebbs_heat_config_accepts_no_legacy_sources(
 
 @pytest.mark.parametrize(
     "emissions, rejected",
-    [({"heat": "stebbs"}, False), (2, True)],
+    [({"heat": "stebbs"}, False), ({"heat": "J11"}, True)],
     ids=["stebbs-heat", "j11-control"],
 )
 def test_stebbs_heat_accepts_null_legacy_heat_values(
@@ -1033,9 +1033,9 @@ def test_stebbs_heat_accepts_null_legacy_heat_values(
 @pytest.mark.parametrize(
     "field, value, message",
     [
-        ("storage_heat", 1, "emissions=7.*STEBBS.*storage_heat=7"),
-        ("stebbs", {"enabled": False}, "emissions=7.*STEBBS.*enabled"),
-        ("net_radiation", 3, "emissions=7.*STEBBS.*SPARTACUS"),
+        ("storage_heat", "ohm", "emissions: stebbs.*STEBBS.*storage_heat: stebbs"),
+        ("stebbs", {"enabled": False}, "emissions: stebbs.*STEBBS.*enabled"),
+        ("net_radiation", {"narp": {"ldown": "air"}}, "emissions: stebbs.*STEBBS.*SPARTACUS"),
     ],
 )
 def test_stebbs_heat_requires_coupled_buildings(
@@ -1089,7 +1089,7 @@ def test_stebbs_qf_kernel_matches_phase_b_option_dependencies(codes, expected):
     stebbs_qf_errors = [
         r.message
         for r in results
-        if r.status == "ERROR" and r.message.startswith("emissions=7")
+        if r.status == "ERROR" and r.message.startswith("emissions: stebbs")
     ]
     assert stebbs_qf_errors == [v.message for v in violations]
 
@@ -1110,7 +1110,7 @@ def test_phase_b_resolves_orthogonal_stebbs_heat_selector():
         }
     )
     results = RulesRegistry()["option_dependencies"](ctx)
-    assert any(r.status == "ERROR" and "storage_heat=7" in r.message for r in results)
+    assert any(r.status == "ERROR" and "storage_heat: stebbs" in r.message for r in results)
 
 
 @pytest.mark.parametrize(
@@ -1161,8 +1161,7 @@ class TestEstmRejected:
     def test_message_names_the_supported_successors(self):
         with pytest.raises(ValidationError, match=re.escape(self.MESSAGE)) as exc:
             ModelPhysics(storage_heat=4)
-        assert "EHC (5)" in str(exc.value)
-        assert "DyOHM (6)" in str(exc.value)
+        assert "Use ehc or dyohm instead" in str(exc.value)
 
     def test_from_dict_rejected(self, sample_yaml_path):
         config = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
@@ -1208,8 +1207,7 @@ class TestAnohmRejected:
     def test_message_names_the_supported_successors(self):
         with pytest.raises(ValidationError, match=re.escape(self.MESSAGE)) as exc:
             ModelPhysics(storage_heat=3)
-        for successor in ("OHM (1)", "EHC (5)", "DyOHM (6)"):
-            assert successor in str(exc.value)
+        assert "Use ohm, ehc or dyohm instead" in str(exc.value)
 
     def test_from_dict_rejected(self, sample_yaml_path):
         config = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
@@ -1257,13 +1255,13 @@ class TestReservedStabilityRejected:
     def test_implemented_codes_accepted(self, code):
         assert int(_unwrap(ModelPhysics(stability=code).stability)) == code
 
-    def test_message_names_the_allowed_codes(self):
+    def test_message_names_the_allowed_options(self):
         with pytest.raises(ValidationError) as exc:
             ModelPhysics(stability=0)
         for allowed in (
-            "3 (Campbell & Norman",
-            "2 (Hoegstrom)",
-            "4 (Businger-Hoegstrom)",
+            "CN98 (Campbell & Norman",
+            "hoegstrom",
+            "BH71 (Businger-Hoegstrom)",
         ):
             assert allowed in str(exc.value)
 
@@ -1356,14 +1354,14 @@ class TestUnsupportedMomentumRoughnessRejected:
             == code
         )
 
-    def test_message_names_the_allowed_codes(self):
+    def test_message_names_the_allowed_options(self):
         with pytest.raises(ValidationError, match=re.escape(self.MESSAGE)) as exc:
             ModelPhysics(roughness_length_momentum=5)
         for allowed in (
-            "1 (fixed)",
-            "2 (variable, Grimmond & Oke 1999)",
-            "3 (MacDonald et al. 1998)",
-            "4 (lambda_p-dependent, Grimmond & Oke 1999)",
+            "fixed",
+            "variable (Grimmond & Oke 1999)",
+            "macdonald (MacDonald et al. 1998)",
+            "lambdap_dependent (Grimmond & Oke",
         ):
             assert allowed in str(exc.value)
 

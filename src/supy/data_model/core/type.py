@@ -754,6 +754,10 @@ _ROUGHNESS_IN_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
 _LAMBDA_C_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
     "_LAMBDA_C_ACTIVE_CONTEXT", default=None
 )
+# Names of the site air-temperature fields read under the selected physics.
+_SITE_AIR_TEMPERATURES_CONTEXT: ContextVar[frozenset[str] | None] = ContextVar(
+    "_SITE_AIR_TEMPERATURES_CONTEXT", default=None
+)
 _RSL_METHOD_CONTEXT: ContextVar[int | None] = ContextVar(
     "_RSL_METHOD_CONTEXT", default=None
 )
@@ -763,15 +767,18 @@ _RSL_METHOD_CONTEXT: ContextVar[int | None] = ContextVar(
 _STORAGE_HEAT_CODE_CONTEXT: ContextVar[int | None] = ContextVar(
     "_STORAGE_HEAT_CODE_CONTEXT", default=None
 )
+_LEAVE_OUT_UNUSABLE_LAYERS: ContextVar[bool] = ContextVar(
+    "_LEAVE_OUT_UNUSABLE_LAYERS", default=False
+)
 
 _EHC_IMPLICIT_STEBBS_TEMP_FIELDS: frozenset[str] = frozenset(
-    {
-        "temperature_air_annual_mean",
-        "temperature_air_month_mean_diffmax",
-        "temperature_air_indoor_initial",
-    }
+    {"temperature_air_indoor_initial"}
 )
-_DYOHM_STEBBS_TEMP_FIELDS: frozenset[str] = frozenset({"temperature_air_annual_mean"})
+# ``properties`` fields describing the site's outdoor air-temperature climate.
+SITE_AIR_TEMPERATURE_FIELDS: tuple[str, ...] = (
+    "temperature_air_annual_mean",
+    "temperature_air_month_mean_diffmax",
+)
 _STORAGE_HEAT_NAME_CODES: dict[str, int] = {
     "none": 0,
     "observed": 0,
@@ -933,8 +940,17 @@ def resolve_rsl_code(physics: Any) -> int | None:
 
 
 def is_ohm_active_for_storage_heat(sh_code: int | None) -> bool:
-    """Return True when ``ohm_inc_qf`` is consumed (all codes except 0=Observed, 5=EHC)."""
+    """Return True when OHM coefficients are read (all codes except 0=Observed, 5=EHC)."""
     return sh_code is None or sh_code not in (0, 5)
+
+
+def is_ohm_inc_qf_read(sh_code: int | None) -> bool:
+    """Return True when storage heat reads ``ohm_inc_qf`` (1=OHM, 8=DyOHM for buildings).
+
+    DyOHM and STEBBS take the net all-wave radiation of each surface, to which
+    the kernel never adds the anthropogenic heat flux.
+    """
+    return sh_code is None or sh_code in (1, 8)
 
 
 def is_spartacus_active_for_net_radiation(nrad_code: int | None) -> bool:
@@ -989,6 +1005,21 @@ def storage_heat_code_context(sh_code: int | None) -> Generator[None, None, None
         _STORAGE_HEAT_CODE_CONTEXT.reset(token)
 
 
+@contextmanager
+def leave_out_unusable_layers() -> Generator[None, None, None]:
+    """Export ``vertical_layers`` no scheme reads and ``df_state`` cannot hold as absent."""
+    token = _LEAVE_OUT_UNUSABLE_LAYERS.set(True)
+    try:
+        yield
+    finally:
+        _LEAVE_OUT_UNUSABLE_LAYERS.reset(token)
+
+
+def unusable_layers_left_out() -> bool:
+    """Return whether :func:`leave_out_unusable_layers` is in force."""
+    return _LEAVE_OUT_UNUSABLE_LAYERS.get()
+
+
 def is_lambda_c_active(sh_code: int | None) -> bool:
     """Return True when ``lambda_c`` is consumed (``storage_heat in {6, 8}`` or unresolved)."""
     return sh_code is None or sh_code in (6, 8)
@@ -1018,26 +1049,50 @@ def resolve_stebbs_shared_temp_fields(physics: Any) -> frozenset[str]:
 
     Even when STEBBS is disabled, Fortran ``ehc_implicit_boundaries``
     (``storage_heat == 5`` with implicit ``ehc_surface_coupling != 0``) consumes
-    ``temperature_air_annual_mean``, ``temperature_air_month_mean_diffmax``, and
-    ``temperature_air_indoor_initial``; ``suews_update_tsurf_dyohm`` consumes
-    ``temperature_air_annual_mean`` via ``deep_soil_temperature`` under every
-    storage-heat method except ordinary OHM (1, skipped since gh#2823) and
-    ``dyohm_building`` (8).
+    ``temperature_air_indoor_initial``.
     """
-    if physics is None:
+    if physics is None or not _is_ehc_implicit(physics):
         return frozenset()
+    return _EHC_IMPLICIT_STEBBS_TEMP_FIELDS
 
-    sh_code = resolve_storage_heat_code(physics)
-    if sh_code == 5:
-        coupling_code = resolve_ehc_coupling_code(physics)
-        if coupling_code == 0:
-            return _DYOHM_STEBBS_TEMP_FIELDS
-        return _EHC_IMPLICIT_STEBBS_TEMP_FIELDS
 
+def _is_ehc_implicit(physics: Any) -> bool:
+    """Return True when EHC storage heat runs with implicit surface coupling."""
+    return (
+        resolve_storage_heat_code(physics) == 5
+        and resolve_ehc_coupling_code(physics) != 0
+    )
+
+
+def site_air_temperature_fields_read(
+    sh_code: int | None, *, stebbs_on: bool, ehc_implicit: bool
+) -> frozenset[str]:
+    """Return the :data:`SITE_AIR_TEMPERATURE_FIELDS` these selections read.
+
+    STEBBS and Fortran ``ehc_implicit_boundaries`` (``storage_heat == 5`` with
+    implicit ``ehc_surface_coupling != 0``) read both.
+    ``suews_update_tsurf_dyohm`` reads ``temperature_air_annual_mean`` as the
+    deep soil temperature under every storage-heat method except ordinary OHM
+    (1, skipped since gh#2823) and ``dyohm_building`` (8).
+    """
+    if stebbs_on or (sh_code == 5 and ehc_implicit):
+        return frozenset(SITE_AIR_TEMPERATURE_FIELDS)
     if sh_code is not None and sh_code not in {1, 8}:
-        return _DYOHM_STEBBS_TEMP_FIELDS
-
+        return frozenset({"temperature_air_annual_mean"})
     return frozenset()
+
+
+def resolve_site_air_temperature_fields(physics: Any) -> frozenset[str]:
+    """Return the :data:`SITE_AIR_TEMPERATURE_FIELDS` the selected physics reads.
+
+    An unusable STEBBS switch or EHC coupling counts as reading them.
+    """
+    return site_air_temperature_fields_read(
+        resolve_storage_heat_code(physics),
+        stebbs_on=resolve_stebbs_method_code(physics) != 0,
+        ehc_implicit=resolve_ehc_coupling_code(physics) != 0,
+    )
+
 
 _SNOW_USE_NAME_CODES: dict[str, int] = {
     "disabled": 0,
@@ -1081,10 +1136,13 @@ def _unwrap_selector_raw(value: Any) -> Any:
 
 
 def resolve_snow_use_code(value: Any) -> int | None:
-    """Resolve a raw ``snow_use`` selector to 0 or 1; ``None`` if unknown or malformed."""
+    """Resolve a raw ``snow_use`` selector to 0 or 1; ``None`` if unknown or malformed.
+
+    YAML reads ``snow: on`` as true, which the model takes as enabled.
+    """
     raw = _unwrap_selector_raw(value)
     if isinstance(raw, bool):
-        return None
+        return int(raw)
     if isinstance(raw, str):
         text = raw.strip().lower()
         try:
@@ -1824,6 +1882,8 @@ class _SchemeActiveGuard:
             "emissions",
             "roughness_in",
             "lambda_c",
+            "temperature_air_annual_mean",
+            "temperature_air_month_mean_diffmax",
             "irrigation_modelled",
             "pipe_capacity",
             "runoff_to_water",
@@ -1872,7 +1932,7 @@ class _SchemeActiveGuard:
                 coupling = resolve_ehc_coupling_code(physics)
                 return coupling is None or coupling != 0
             if self._scheme == "ohm":
-                return is_ohm_active_for_storage_heat(resolve_storage_heat_code(physics))
+                return is_ohm_inc_qf_read(resolve_storage_heat_code(physics))
             if self._scheme == "spartacus":
                 return is_spartacus_active_for_net_radiation(
                     resolve_net_radiation_code(physics)
@@ -1893,6 +1953,8 @@ class _SchemeActiveGuard:
                 )
             if self._scheme == "lambda_c":
                 return is_lambda_c_active(resolve_storage_heat_code(physics))
+            if self._scheme in SITE_AIR_TEMPERATURE_FIELDS:
+                return self._scheme in resolve_site_air_temperature_fields(physics)
             if self._scheme == "irrigation_modelled":
                 from ..validation.rules.hard_invariants import (
                     is_modelled_irrigation_active,
@@ -1918,7 +1980,7 @@ class _SchemeActiveGuard:
                 )
                 return enabled_bool is not False
             if self._scheme == "ohm":
-                return is_ohm_active_for_storage_heat(resolve_storage_heat_code(owner))
+                return is_ohm_inc_qf_read(resolve_storage_heat_code(owner))
             if self._scheme == "ehc":
                 sh_code = resolve_storage_heat_code(owner)
                 return sh_code is None or sh_code == 5

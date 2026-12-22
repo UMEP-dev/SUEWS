@@ -107,3 +107,45 @@ def test_r6_preflight_without_spellings_of(
         config.write_text(f"model:\n  control:\n    {key}: ../outside.txt\n", encoding="utf-8")
         with pytest.raises(SUEWSMCPSandboxError, match="outside the project root"):
             root.check_config(config)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"name: \xff\n", b"", b"model: [1, 2]\n"],
+    ids=["not-utf8", "empty", "model-not-mapping"],
+)
+def test_check_config_defers_document_errors_only_when_asked(
+    tmp_path: Path, content: bytes
+) -> None:
+    root = ProjectRoot(tmp_path)
+    config = tmp_path / "config.yml"
+    config.write_bytes(content)
+
+    root.check_config(config, defer_document_errors=True)
+    with pytest.raises(SUEWSMCPSandboxError, match="Cannot preflight config"):
+        root.check_config(config)
+
+
+def test_check_config_never_defers_confinement(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    (tmp_path / "outside.txt").touch()
+    config = project / "config.yml"
+    config.write_text(
+        "model:\n  control:\n    forcing:\n      file: ../outside.txt\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(SUEWSMCPSandboxError, match="outside the project root"):
+        ProjectRoot(project).check_config(config, defer_document_errors=True)
+
+
+def test_check_config_never_defers_an_unsafe_document(tmp_path: Path) -> None:
+    config = tmp_path / "config.yml"
+    config.write_text(
+        "model:\n  control:\n    forcing:\n      file: a\n      file: b\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(SUEWSMCPSandboxError, match="duplicate key"):
+        ProjectRoot(tmp_path).check_config(config, defer_document_errors=True)

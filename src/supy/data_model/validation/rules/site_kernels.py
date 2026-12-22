@@ -16,6 +16,7 @@ from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
 
+from ...core.type import SITE_AIR_TEMPERATURE_FIELDS
 from ..read_conditions import absent_field_code
 
 _GRIDIV_INT = TypeAdapter(int)
@@ -225,12 +226,122 @@ def check_roughness_length_order(z0m: Any, zdm: Any, site_name: str) -> str | No
     return None
 
 
+def forcing_height_margin(z0m: float) -> float:
+    """Return the height above ``zdm`` that ``z`` must exceed for the kernel to run.
+
+    ``SUEWS_cal_RoughnessParameters`` stops when ``z - zdm`` is negative, and
+    ``cal_Stab`` when ``log((z - zdm) / z0m) < 0.001``.
+    """
+    return max(z0m * math.exp(0.001), 0.0)
+
+
+def check_forcing_height_gap(z: Any, zdm: Any, z0m: Any, site_name: str) -> str | None:
+    """Return the finding when ``z - zdm_in`` is not above ``z0m_in``.
+
+    Only finite real numbers are compared.
+    """
+    if not all(_is_finite_real_number(value) for value in (z, zdm, z0m)):
+        return None
+    gap, needed = float(z) - float(zdm), forcing_height_margin(float(z0m))
+    if gap > needed:
+        return None
+    return (
+        f"{site_name}: forcing height z ({z}) must lie above the displacement "
+        f"height zdm_in ({zdm}) by more than the roughness length z0m_in ({z0m}); "
+        f"z - zdm_in is {gap:g} and must exceed {needed:g}"
+    )
+
+
+#: Roughness length [m] of the surfaces without buildings or trees
+#: (``SUEWS_cal_RoughnessParameters``).
+_SMOOTH_ROUGHNESS_LENGTH: Mapping[str, float] = {
+    "paved": 0.003,
+    "grass": 0.02,
+    "bsoil": 0.002,
+    "water": 0.0005,
+}
+#: Frontal to plan area of a tree crown: ``fai_coef_tree_crown`` in the kernel.
+CROWN_FRONTAL_RATIO = 2.0 * 0.65 / (math.pi * 0.25)
+
+
+def computed_roughness_heights(
+    method: int,
+    fractions: Mapping[str, float],
+    heights: Mapping[str, float],
+    frontal_area_index: Mapping[str, float],
+    solidity: Mapping[str, float],
+) -> tuple[float, float]:
+    """Return the displacement height and roughness length the kernel computes.
+
+    Mirrors ``SUEWS_cal_RoughnessParameters`` for ``roughness_length_momentum``
+    2, 3 and 4.
+
+    Parameters
+    ----------
+    method : int
+        ``roughness_length_momentum`` code: 2, 3 or 4.
+    fractions : mapping
+        Land cover fraction of each of the seven surfaces.
+    heights, frontal_area_index, solidity : mapping
+        Height [m], frontal area index and one minus porosity of ``bldgs``,
+        ``evetr`` and ``dectr``.
+
+    Returns
+    -------
+    tuple of float
+        Displacement height and roughness length [m].
+    """
+    plan = {name: fractions[name] * solidity[name] for name in solidity}
+    pai = min(max(sum(plan.values()), 0.0), 1.0)
+    smooth = sum(
+        length * fractions[name] for name, length in _SMOOTH_ROUGHNESS_LENGTH.items()
+    )
+    if pai <= 0.0:
+        return 0.0, smooth
+    zh = sum(heights[name] * area for name, area in plan.items()) / pai
+
+    if method == 2:
+        zdm, z0m = 0.7 * zh, 0.1 * zh
+    elif method == 3:
+        built = fractions["bldgs"]
+        relative = 1.0 + 4.43 ** (-built) * (built - 1.0)
+        fai = max(
+            sum(
+                frontal_area_index[name] * solidity[name]
+                for name in solidity
+                if fractions[name] > 0.0
+            ),
+            1e-5,
+        )
+        drag = 0.5 * 1.2 / 0.4**2 * (1.0 - relative) * fai
+        zdm = relative * zh
+        z0m = (1.0 - relative) * math.exp(-(drag**-0.5)) * zh if drag > 0.0 else 0.0
+    else:
+
+        def sigmoid(value: float) -> float:
+            return 1.0 / (1.0 + math.exp(-value))
+
+        zdm = zh * (
+            0.794 * (sigmoid(-0.945 + 3.24 * pai) - sigmoid(-0.945))
+            + 0.503 * (sigmoid(-5.09 + 31.6 * pai) - sigmoid(-5.09))
+        )
+        drawn = min(pai, 0.73)
+        added = (
+            drawn
+            * (1.0 - drawn) ** 2
+            * (0.302 + 0.589 * math.exp(-(((drawn - 0.347) / 0.209) ** 2)))
+        )
+        # The curves refer to the total surface area: no weighting by ``pai``.
+        return zdm, zh * added + smooth
+    return zdm * pai, z0m * pai + smooth
+
+
 # ---------------------------------------------------------------------------
 # Scheme-gated site scalars (``validate_scheme_gated_parameters`` part 5)
 # ---------------------------------------------------------------------------
 
 #: ``(field, rule)`` for each scheme-gated site scalar, in checking order.
-#: ``gt0``: finite and positive; ``ge0``: finite and non-negative; ``unit``:
+#: ``finite``: finite; ``gt0``: finite and positive; ``ge0``: finite and non-negative; ``unit``:
 #: finite and in [0, 1]; ``int_ge0``: a non-negative integer.
 SITE_SCHEME_SCALAR_RULES: tuple[tuple[str, str], ...] = (
     ("z0m_in", "gt0"),
@@ -240,6 +351,8 @@ SITE_SCHEME_SCALAR_RULES: tuple[tuple[str, str], ...] = (
     ("runofftowater", "unit"),
     ("n_buildings", "int_ge0"),
     ("h_std", "ge0"),
+    ("temperature_air_annual_mean", "finite"),
+    ("temperature_air_month_mean_diffmax", "gt0"),
 )
 
 
@@ -247,12 +360,14 @@ def site_scheme_scalar_activity(
     *,
     roughness_in_active: bool,
     lambda_c_active: bool,
+    air_temperatures_read: frozenset[str],
     non_water_active: bool,
     runoff_to_water_active: bool,
     rsl_may_run: bool,
 ) -> dict[str, bool]:
     """Return whether each scheme-gated site scalar is read, keyed by field."""
     return {
+        **{name: name in air_temperatures_read for name in SITE_AIR_TEMPERATURE_FIELDS},
         "z0m_in": roughness_in_active,
         "zdm_in": roughness_in_active,
         "lambda_c": lambda_c_active,
@@ -277,6 +392,7 @@ def exact_int(val: Any) -> int | None:
 
 
 _SCALAR_RANGES: Mapping[str, tuple[Any, str]] = {
+    "finite": (lambda _: True, ""),
     "gt0": (lambda v: v > 0.0, "must be greater than 0"),
     "ge0": (lambda v: v >= 0.0, "must be greater than or equal to 0"),
     "unit": (lambda v: 0.0 <= v <= 1.0, "must be in range [0, 1]"),

@@ -368,7 +368,7 @@ def test_science_fixes_name_the_condition_they_correct() -> None:
 def test_thermal_layer_list_of_wrong_length_is_dimension_mismatch() -> None:
     """A material-layer list shorter than the layer count is a dimension mismatch."""
     doc = _sample()
-    doc["model"]["physics"]["storage_heat"] = {"value": 5}
+    doc["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     dz = _land_cover(doc)["paved"]["thermal_layers"]["dz"]
     dz["value"] = dz["value"][:-1]
     path = "sites[0].properties.land_cover.paved.thermal_layers.dz"
@@ -383,8 +383,8 @@ def test_thermal_layer_list_of_wrong_length_is_dimension_mismatch() -> None:
 
 def _vertical_layer_findings(edit) -> list[tuple[str, str, str]]:
     doc = _sample()
-    doc["model"]["physics"]["storage_heat"] = {"value": 5}
-    doc["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+    doc["model"]["physics"]["storage_heat"] = {"value": "ehc"}
+    doc["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
     edit(doc["sites"][0]["properties"]["vertical_layers"])
     report = validate_config(doc, mode="public", forcing="off", science_fixes="off")
     return sorted(
@@ -443,7 +443,7 @@ def _codes_for(report, path: str, rule_ids: tuple[str, ...] = ()) -> set[str]:
 
 
 def _snow_on(doc: dict) -> dict:
-    doc["model"]["physics"]["snow"] = {"value": 1}
+    doc["model"]["physics"]["snow"] = {"value": "enabled"}
     return doc
 
 
@@ -628,22 +628,24 @@ def test_refused_physics_switch_has_one_code_per_value() -> None:
 
     A number that selects no scheme is ``scheme.unknown_name``; a list or a
     fractional number cannot name a scheme and is ``value.wrong_type``. The
-    model check still reports each refusing branch, as before gh#2870.
+    model check still reports each refusing branch, as before gh#2870, except
+    that a whole number is refused before the branches are tried (gh#2913), so
+    it is reported once.
     """
     physics = "model.physics"
     cases = (
-        ("net_radiation", 999, "scheme.unknown_name"),
-        ("net_radiation", {"value": 999}, "scheme.unknown_name"),
-        ("net_radiation", [1], "value.wrong_type"),
-        ("net_radiation", {"value": [1]}, "value.wrong_type"),
-        ("stability", 1.5, "value.wrong_type"),
-        ("stability", {"value": 1.5}, "value.wrong_type"),
+        ("net_radiation", 999, "scheme.unknown_name", 1),
+        ("net_radiation", {"value": 999}, "scheme.unknown_name", 1),
+        ("net_radiation", [1], "value.wrong_type", 2),
+        ("net_radiation", {"value": [1]}, "value.wrong_type", 2),
+        ("stability", 1.5, "value.wrong_type", 2),
+        ("stability", {"value": 1.5}, "value.wrong_type", 2),
     )
     from supy.data_model.validation.pipeline.consistency_checks import (  # ruff: ignore[import-outside-top-level]
         validate_phase_c,
     )
 
-    for key, value, expected in cases:
+    for key, value, expected, n_reports in cases:
         doc = _sample()
         doc["model"]["physics"][key] = value
         path = f"{physics}.{key}"
@@ -654,12 +656,13 @@ def test_refused_physics_switch_has_one_code_per_value() -> None:
             for issue in raw_phase_c.issues
             if issue.yaml_path in {path, f"{path}.value"}
         ]
-        assert len(model_check) == 2, (key, value, model_check)
+        assert len(model_check) == n_reports, (key, value, model_check)
         assert {issue.code for issue in model_check} == {expected}, (key, value, model_check)
 
         report = validate_config(doc, forcing="off", mode="dev")
         assert _codes_for(report, path) == {expected}, (key, value)
-        assert "pydantic_model" in _rules_at(report, path), (key, value, _rules_at(report, path))
+        rule = "invalid_field_value" if n_reports == 1 else "pydantic_model"
+        assert rule in _rules_at(report, path), (key, value, _rules_at(report, path))
 
 
 def test_null_conductance_parameter_is_field_missing_on_every_route() -> None:
@@ -710,7 +713,7 @@ def test_refused_nlayer_is_named_by_its_value_in_the_structure_pass() -> None:
     )
     for value, expected in cases:
         doc = _sample()
-        doc["model"]["physics"]["net_radiation"] = {"value": 1003}
+        doc["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "air"}}
         doc["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": value}
 
         report = validate_config(doc, forcing="off", mode="dev")
@@ -822,7 +825,7 @@ def test_integer_too_large_for_a_float_is_not_finite_on_every_route() -> None:
 def test_spartacus_geometry_gives_distinct_codes_per_problem_kind() -> None:
     """SPARTACUS geometry violations on one path carry distinct problem codes."""
     doc = _sample()
-    doc["model"]["physics"]["net_radiation"] = {"value": 1003}
+    doc["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "air"}}
     props = doc["sites"][0]["properties"]
     vl = props["vertical_layers"]
     vl["building_frac"] = {"value": [0.9, 0.9, 0.0]}
@@ -850,7 +853,7 @@ def test_spartacus_geometry_gives_distinct_codes_per_problem_kind() -> None:
 
     # Also check vegetation above canopy top carries its own distinct code.
     canopy_doc = _sample()
-    canopy_doc["model"]["physics"]["net_radiation"] = {"value": 1003}
+    canopy_doc["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "air"}}
     cprops = canopy_doc["sites"][0]["properties"]
     cprops["vertical_layers"]["height"] = {"value": [0.0, 10.0, 20.0, 30.0]}
     cprops["vertical_layers"]["veg_frac"] = {"value": [0.1, 0.1, 0.1]}
@@ -911,24 +914,24 @@ def test_older_schema_errors_distinguish_schema_keywords(tmp_path) -> None:
     by_path = {f["yaml_path"]: f["code"] for f in findings}
 
     expected = {
-        "model -> physics -> net_radiation": "field.unknown",
-        "model -> physics -> storage_heat": "scheme.unknown_name",
-        "model -> physics -> emissions": "scheme.unknown_name",
-        "model -> physics -> water_use": "value.wrong_type",
-        "model -> physics -> snow_use": "value.wrong_type",
-        "model -> physics -> stability": "value.wrong_type",
-        "model -> physics -> surface_conductance": "value.wrong_type",
-        "model -> physics -> roughness_length_heat": "value.wrong_type",
-        "model -> physics -> roughness_sublayer": "scheme.unknown_name",
-        "model -> physics -> soil_moisture": "scheme.unknown_name",
-        "model -> physics -> roughness_length_momentum": "field.missing",
+        "model.physics.net_radiation": "field.unknown",
+        "model.physics.storage_heat": "scheme.unknown_name",
+        "model.physics.emissions": "scheme.unknown_name",
+        "model.physics.water_use": "value.wrong_type",
+        "model.physics.snow_use": "value.wrong_type",
+        "model.physics.stability": "value.wrong_type",
+        "model.physics.surface_conductance": "value.wrong_type",
+        "model.physics.roughness_length_heat": "value.wrong_type",
+        "model.physics.roughness_sublayer": "scheme.unknown_name",
+        "model.physics.soil_moisture": "scheme.unknown_name",
+        "model.physics.roughness_length_momentum": "field.missing",
         "sites": "value.out_of_range",
     }
     for yaml_path, code in expected.items():
         assert by_path.get(yaml_path) == code, (yaml_path, by_path)
 
     # Integer envelope code_name stays INVALID_VALUE for non-required/non-type errors.
-    by_error_path = {e.get("schema_path"): e for e in envelope["errors"]}
+    by_error_path = {e.get("yaml_path"): e for e in envelope["errors"]}
     for yaml_path, code in expected.items():
         assert by_error_path[yaml_path]["issue_code"] == code, (
             yaml_path,
@@ -1059,7 +1062,6 @@ _PRODUCER_CALLS = frozenset({
     "_control_result",
     "_make_restart_issue",
     "_restart_error_result",
-    "_phase_a_failure_report",
     "_error",
     "_warning",
 })
@@ -1425,10 +1427,6 @@ def _scan_call_node(
             call.args[0], rel, call.lineno, bindings, unregistered, emitted
         )
         return
-    if fn == "_emit_pipeline_startup_error":
-        _record_keyword_code(
-            call, rel, bindings, unregistered, emitted, kw_name="issue_code"
-        )
 
 
 def _scan_finding_dict(
@@ -1571,7 +1569,6 @@ def test_ast_guard_negative_patterns_and_comparison_exclusion() -> None:
         '    s = ScienceSuggestion("p", "bogus.suggestion")\n'
         '    adj = ScientificAdjustment("p", "bogus.adjustment")\n'
         '    r = ValidationResult("ERROR", "CAT", "p", 0, 1, "m", None, False, "bogus.result")\n'
-        '    _emit_pipeline_startup_error("msg", issue_code="bogus.startup_kw")\n'
         '    return d, x, v, a, p, s, adj, r\n'
     )
     bad, _ = _scan_validator_source_codes(snippet_bad, "cmd/validate_config.py")
@@ -1585,7 +1582,6 @@ def test_ast_guard_negative_patterns_and_comparison_exclusion() -> None:
         "bogus.suggestion",
         "bogus.adjustment",
         "bogus.result",
-        "bogus.startup_kw",
     } <= bad_codes
 
     snippet_snow_bad = (

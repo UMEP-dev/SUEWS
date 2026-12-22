@@ -30,13 +30,14 @@ When triggering via Actions tab → "Run workflow", you can configure:
   - `minimal` - Linux only, Python 3.12 + 3.15
   - `custom` - Use individual platform/Python toggles
 - **deploy_target**: `none` (validation) or `testpypi` (PyPI restricted to tags)
-- **test_tier**: `smoke`, `core`, `cfg`, `standard`, or `all`
+- **test_tier**: `all`, `physics-full`, `standard`, `physics-core`, `core`,
+  `cfg`, or `smoke`
 
 Every cp312-abi3 wheel also covers the current Windows QGIS 3 LTR and QGIS 4
 Python line. Both use Python 3.12 on Windows; the runtime pin is
 `numpy>=1.22` and the Rust bridge has no NumPy C-ABI dependency.
 
-**Test tier routing (Schema 2, `GATE_AXIS_SCHEMA=2`):**
+**Test tier routing:**
 - **Source-checkout lanes (`tooling`, `unit`)** start at `t=0` via
   `test-source-lane-reusable.yml` on Linux with `SUEWS_SOURCE_LANE_ONLY=1`
   without waiting for a wheel or MCP build (`unit` runs in 4 shards on every
@@ -90,14 +91,14 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   - `native | cp312 | manylinux x86_64 shard K-of-2` runs Linux native tests in
     two shards.
 
-  `test layout` (`scripts/suews/ci_test_layout.py --schema 2`) turns the call's
+  `test layout` (`scripts/suews/ci_test_layout.py`) turns the call's
   inputs into those jobs; small tiers (`smoke`, `core`, `cfg`) and
   `physics-core` stay inside the wheel job and are never sharded. The source,
   wheel-backed, and physics shard lanes install with uv and a cache. The
   lowest-direct dependency smoke tests run inside the Linux call as soon as its
   wheel exists.
 - **Core tests always pass on Linux before a merge.** The `Core-test guard
-  (Linux)` job (`scripts/suews/check_core_guard.py --schema 2`) runs on every
+  (Linux)` job (`scripts/suews/check_core_guard.py`) runs on every
   ready-tier run (`physics-core`, `standard`, or `physics-full`) and `PR build
   validation` requires it. It reads the Linux lanes' per-test metrics and the
   suite inventory recorded by the Linux `cp312` `native` cell with no `-m`
@@ -122,7 +123,7 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   (Linux, macOS arm64, Windows); use it for build-system, Fortran I/O and
   path-handling changes. It is read live when the run starts, so add it and
   then re-run the workflow (or push). The `pr_api_lane` dispatch input
-  (backward-compatible input key) enables the Schema 2 pull-request sharding
+  (backward-compatible input key) enables the pull-request sharding
   layout (Linux `native` 2-way sharded, split Linux
   full-physics shards) and `Core-test guard (Linux)` on a manual dispatch so
   the PR layout can be measured on a branch.
@@ -130,57 +131,37 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   dispatch with the `tolerance_spread` input) installs the built wheel on the
   two CPython bookends per platform and records the zero-tolerance spread of
   the sample comparison; it records and never gates.
-- The nightly `Python coverage (Linux cp312)` job (also on dispatch with the
+- The nightly Python coverage jobs (`Python coverage (Linux cp312 shard K-of-6)`
+  and `Python coverage combine (Linux cp312)`, also on dispatch with the
   `python_coverage` input), chained inside the Linux `build-wheels-reusable.yml`
-  call behind that wheel only, installs the Linux cp312 wheel, runs the whole suite
-  except `qgis` and the exhaustive validator mutation sweep (which the nightly
-  unit lane runs) on four workers under coverage, and uploads `coverage.json` and
-  `coverage.xml` as the `python-coverage` artefact with a per-package summary;
-  the configuration is in `pyproject.toml`, so `pytest --cov` with the same
-  test selection gives the same numbers locally. It records and never gates.
+  call behind that wheel only, install the Linux cp312 wheel on six parallel
+  runners, run the whole suite except `qgis` and the exhaustive validator
+  mutation sweep (which the nightly unit lane runs) across six SHA-256 node-id
+  shards (`scripts.suews.pytest_shard`) with four workers each under coverage,
+  certify each shard session via `scripts.suews.pytest_ci_metrics` and
+  `scripts.suews.pytest_coverage_guard` and stage its combined `.coverage`
+  database under a non-dot filename beside a completion marker
+  (`scripts/suews/coverage_shards.py stage`), and then validate and combine all
+  six shard databases in `python_coverage_combine` (`scripts/suews/coverage_shards.py combine`, failing
+  closed if any shard is missing, incomplete, or corrupt) before uploading
+  `coverage.json` and `coverage.xml` as the `python-coverage` artefact with a
+  per-package summary; the coverage settings live in `pyproject.toml`, and
+  `scripts/suews/README.md` documents the equivalent local selection and
+  filtered reporting commands. Both jobs carry `continue-on-error: true` and
+  record without gating.
 - `smoke` excludes both `medium` and `slow`; `core` and `cfg` exclude `slow`.
   `standard` includes non-slow tests plus essential `core` regressions even
   when they are slow. All normal tiers exclude `qgis`; `all` is reserved for
   scheduled builds, tagged releases, and explicit manual validation.
-- On `physics-core`, `standard`, and `physics-full` pull requests, the
-  blocking (Gate G6, wired into `pr-gate`) `Test duration guard (Linux cp312)` job
-  (`scripts/lint/check_test_duration.py`) compares the Linux `tooling`, `unit`,
-  `native`, and `physics` metrics against the schema 3 baseline in
-  `scripts/lint/test_duration_baseline.json`, passing the PR's tier as
-  `--tier "$TEST_TIER"`. A lane whose artefacts all ran on one CPU model that
-  the baseline holds with at least five source runs is compared with baseline
-  runs on that hardware kind; every other lane uses the two-band runner
-  estimator, and the job summary names the comparison each lane used (#2675).
-  The job also downloads the lane metrics of the successful `merge_group` run
-  of the commit the PR is merged onto (the first parent of the PR merge
-  commit; for a lane that run skipped, the nearest earlier first-parent
-  merge-queue run that recorded it: the base commit and up to seven before it) and, once
-  the base branch's script accepts `--base-run`, judges each
-  lane by its scaled total against that run's, so tests merged since the last
-  baseline refresh no longer count against the PR. The walk back stops at a
-  commit with no successful merge-queue run or with one older than 13 days
-  (artefacts expire after 14 and then drop out of the listing that tells a
-  skipped lane from a recorded one), and a lane a run recorded but
-  that fails to download is not taken from an older run; such a lane, or one
-  the base run cannot judge, falls back to the committed baseline (#2828). The baseline is stratified: top-level `lanes` hold the
-  PR/merge-queue cohort used for `physics-core`, `standard`, and
-  `physics-full`, while `tiers["all"]` holds the scheduled-nightly cohort
-  selected only by `--tier all` (no CI job runs that yet; use it offline on
-  nightly artefacts). Under `physics-core` the physics lane runs only its smoke
-  witness, so it is checked for completeness and reported as `skipped`
-  (`tier_subset`) rather than compared; the CI summary comment names it as not
-  compared. Collaborators with label permissions may apply
-  `0-ci:duration-guard-ok` to skip the duration-guard check for deliberate
-  suite growth or baseline skew while keeping `cost_markers_pr` blocking; like
-  `0-ci:full-matrix`, the label is read live when the job starts and label
-  events do not trigger this workflow, so after adding it re-run failed jobs
-  (or push), and after removing it from a skipped green run disarm auto-merge
-  if armed and explicitly re-run `Test duration guard (Linux cp312)` or all
-  jobs before merge.
-  Regenerate the baseline after deliberate suite growth or hotspot speed-ups
-  from recent green `merge_group` runs and scheduled nightlies with
-  `python scripts/lint/check_test_duration.py --write-baseline --baseline-schema 3 <merge_group_run_dirs...> --all-tier-runs <nightly_run_dirs...>`
-  (the download loop is in the script's module docstring).
+- The nightly run compares its CPU time per test with a nightly run from about a
+  week ago (`cost_markers` job, `.github/scripts/nightly_test_time.py`). The job
+  summary lists the growth of the Linux `tooling`, `unit`, `native` and
+  `physics` lanes, the ten test files that grew most, and the tests whose
+  `medium` or `slow` marker is missing or does not fit. The earlier times are
+  first converted to what tonight's runners would take, because hosted runners
+  differ by up to a factor of two. A lane whose records are missing or broke off
+  on a runner is named and not compared. No pull request waits for the report. A
+  dispatch with the `cost_markers` input produces the same tables on a branch.
 - UMEP/QGIS tests are `qgis`-marked integration tests: they run only when `all`
   reaches the Windows + Python 3.12 compatibility cell or when selected
   explicitly.

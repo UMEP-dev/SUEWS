@@ -238,7 +238,7 @@ def _multi_site_second_null_lat(doc: dict[str, Any]) -> None:
 
 
 def _nlayer_above_15(doc: dict[str, Any]) -> None:
-    doc["model"]["physics"]["storage_heat"] = 5
+    doc["model"]["physics"]["storage_heat"] = "ehc"
     doc["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 16}
 
 

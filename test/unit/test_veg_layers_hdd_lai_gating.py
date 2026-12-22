@@ -113,7 +113,7 @@ def test_spartacus_accepts_longer_vegetation_list(anchors):
 @pytest.mark.parametrize(
     ("anchor", "physics"),
     [
-        pytest.param(SPARTACUS, {"net_radiation": 3}, id="ehc-without-spartacus"),
+        pytest.param(SPARTACUS, {"net_radiation": {"narp": {"ldown": "air"}}}, id="ehc-without-spartacus"),
         pytest.param(BASELINE, None, id="ohm-narp"),
     ],
 )

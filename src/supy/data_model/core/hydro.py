@@ -161,6 +161,7 @@ class WaterDistribution(DataModelBase):
         le=1,
     )  # For vegetated surfaces
     _surface_type: Optional[SurfaceType] = PrivateAttr(None)
+    _authored_factory_fields: Optional[set[str]] = PrivateAttr(default=None)
 
     ref: Optional[Reference] = None
 

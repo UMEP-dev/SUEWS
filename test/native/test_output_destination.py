@@ -16,6 +16,7 @@ import yaml
 from supy import SUEWSSimulation
 from supy.cmd.suews_cli import cli
 from supy.data_model import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 bridge = import_module("supy._run_rust")
 
@@ -144,6 +145,7 @@ def test_multigrid_buffer_export_preserves_omitted_destination(tmp_path, monkeyp
     """Buffer-only site payloads can omit a file destination on every grid."""
     _, config = _source(tmp_path, None)
     data = config.model_dump(mode="json", exclude_none=True, round_trip=True)
+    respell_options(data)
     second = deepcopy(data["sites"][0])
     second["gridiv"] = 2
     data["sites"].append(second)
@@ -168,6 +170,7 @@ def test_direct_source_dump_library_calls_write_no_files(
     simulation = SUEWSSimulation(source)
     data = simulation.config.model_dump(mode="json", exclude_none=exclude_none)
     assert data["model"]["control"]["output"].get("dir") is None
+    respell_options(data)
     payload = yaml.safe_dump(data) if serialisation == "yaml" else json.dumps(data)
     forcing = bridge._prepare_forcing_block(simulation.forcing.df.iloc[:2])
     monkeypatch.chdir(tmp_path)

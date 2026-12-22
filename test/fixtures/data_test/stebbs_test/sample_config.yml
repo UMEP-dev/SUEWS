@@ -15,51 +15,52 @@ model:
         - STEBBS
   physics:
     net_radiation:
-      value: 1003
+      spartacus:
+        ldown: air
     kdown_split_method:
       constant:
         sw_dn_direct_frac: 0.45
     emissions:
-      value: 2
+      heat: J11
     storage_heat:
-      value: 7
+      value: stebbs
     ohm_inc_qf:
-      value: 0
+      value: exclude
     roughness_length_momentum:
-      value: 1
+      value: fixed
     roughness_length_heat:
-      value: 2
+      value: K09
     stability:
-      value: 3
+      value: CN98
     soil_moisture:
-      value: 0
+      value: modelled
     water_use:
-      value: 0
+      value: modelled
     roughness_sublayer:
-      value: 2
+      value: variable
     frontal_area_index:
-      value: 0
+      value: observed
     roughness_sublayer_level:
-      value: 1
+      value: basic
     snow_use:
-      value: 0
+      value: disabled
     surface_conductance:
-      value: 2
+      value: W16
     stebbs:
       enabled:
         value: true
       capacitance:
-        value: 2
+        value: parameterise
       setpoint:
-        value: 0
+        value: constant
       same_albedo_wall:
-        value: 0
+        value: disabled
       same_albedo_roof:
-        value: 0
+        value: disabled
       same_emissivity_wall:
-        value: 0
+        value: disabled
       same_emissivity_roof:
-        value: 0
+        value: disabled
 sites:
 - name: selected grid
   gridiv: 1
@@ -120,6 +121,10 @@ sites:
         value: 0.06
       veg_ssa_sw:
         value: 0.46
+    temperature_air_annual_mean:
+      value: 10.738
+    temperature_air_month_mean_diffmax:
+      value: 12.947
     stebbs:
       convection_coefficient_wall_internal:
         value: 7.69
@@ -466,10 +471,6 @@ sites:
         value: 17.540002822875977
       temperature_air_indoor_initial:
         value: 17.540002822875977
-      temperature_air_annual_mean:
-        value: 10.738
-      temperature_air_month_mean_diffmax:
-        value: 12.947
       thickness_hot_water_tank_wall:
         value: 0.055
       temperature_mains_water:

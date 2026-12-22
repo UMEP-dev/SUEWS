@@ -38,6 +38,7 @@ import yaml
 from supy import SUEWSSimulation
 from supy.cmd.suews_cli import cli as suews_cli
 from supy.data_model import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 
@@ -73,8 +74,8 @@ def _locate_suews_engine() -> Path:
 
 def _build_snow_case(
     *,
-    snow_use: int = 1,
-    storage_heat: int = 1,
+    snow_use: str = "enabled",
+    storage_heat: str = "ohm",
     snow_ohm_overrides: dict[str, dict[str, float]] | None = None,
     threshold_overrides: tuple[float, float] | None = None,
     n_steps: int = N_STEPS,
@@ -92,7 +93,7 @@ def _build_snow_case(
     site = sites[0]
     snow_covered_sfr = 0.0
     for surf in ALL_SURFACES:
-        is_land = surf != "water" and snow_use == 1
+        is_land = surf != "water" and snow_use == "enabled"
         frac = 1.0 if is_land else 0.0
         state = site["initial_states"][surf]
         state.update(
@@ -123,7 +124,7 @@ def _build_snow_case(
             "sites": sites,
             "model": {
                 "physics": {
-                    "net_radiation": 3,
+                    "net_radiation": {"narp": {"ldown": "air"}},
                     "snow_use": snow_use,
                     "storage_heat": storage_heat,
                 },
@@ -257,10 +258,10 @@ def test_snow_ohm_non_winter_wet_regimes_and_thresholds_do_not_alter_delta_qi() 
 def test_snow_ohm_perturbation_invariant_when_snow_disabled() -> None:
     """With ``snow_use = 0``, changing all 14 snow OHM parameters must be bit-identical."""
     # ARRANGE
-    sim_base, forcing, _ = _build_snow_case(snow_use=0)
+    sim_base, forcing, _ = _build_snow_case(snow_use="disabled")
     pert_ww = {"a1": 0.9, "a2": 0.9, "a3": -50.0}
     sim_pert, _, _ = _build_snow_case(
-        snow_use=0,
+        snow_use="disabled",
         snow_ohm_overrides={season: dict(pert_ww) for season in OHM_SEASONS},
         threshold_overrides=(4.5, 0.35),
     )
@@ -358,7 +359,11 @@ def _run_standalone_and_supy_pair(
         {
             "sites": sites,
             "model": {
-                "physics": {"net_radiation": 3, "snow_use": 1, "storage_heat": 1},
+                "physics": {
+                    "net_radiation": {"narp": {"ldown": "air"}},
+                    "snow_use": "enabled",
+                    "storage_heat": "ohm",
+                },
                 "control": {
                     "start_time": None,
                     "end_time": None,
@@ -453,7 +458,7 @@ def test_snow_ohm_standalone_engine_parity_and_active_validation(
     off_dir = tmp_path / "inactive_snow_off"
     off_dir.mkdir()
     off_doc = yaml.safe_load(base_yaml)
-    off_doc["model"]["physics"]["snow_use"] = {"value": 0}
+    off_doc["model"]["physics"]["snow_use"] = {"value": "disabled"}
     off_doc["model"]["control"]["output"]["dir"] = str(off_dir)
     off_doc["sites"][0]["properties"]["snow"].pop("ohm_coef")
     off_cfg = off_dir / "resolved.yml"
@@ -475,8 +480,8 @@ def _write_snow_ohm_entry_point_yaml(
     case_dir: Path,
     forcing_file: Path,
     *,
-    snow_use: int,
-    storage_heat: int = 1,
+    snow_use: str,
+    storage_heat: str = "ohm",
     mutate_snow=None,
 ) -> Path:
     """Write a short YAML configuration for Python API and ``suews run`` checks."""
@@ -488,7 +493,7 @@ def _write_snow_ohm_entry_point_yaml(
     sites = [site.model_dump() for site in sim.config.sites]
     site = sites[0]
     for surf in ALL_SURFACES:
-        is_land = surf != "water" and snow_use == 1
+        is_land = surf != "water" and snow_use == "enabled"
         site["initial_states"][surf].update(
             snowfrac=1.0 if is_land else 0.0,
             snowpack=INITIAL_SNOWPACK_MM if is_land else 0.0,
@@ -502,7 +507,7 @@ def _write_snow_ohm_entry_point_yaml(
             "sites": sites,
             "model": {
                 "physics": {
-                    "net_radiation": 3,
+                    "net_radiation": {"narp": {"ldown": "air"}},
                     "snow_use": snow_use,
                     "storage_heat": storage_heat,
                 },
@@ -523,6 +528,7 @@ def _write_snow_ohm_entry_point_yaml(
     )
 
     doc = sim.config.model_dump(mode="json")
+    respell_options(doc)
     snow_cfg = doc["sites"][0]["properties"]["snow"]
     if mutate_snow is not None:
         mutate_snow(snow_cfg)
@@ -587,7 +593,7 @@ def test_snow_ohm_python_api_rejects_invalid_active_winter_wet(
     cfg_path = _write_snow_ohm_entry_point_yaml(
         tmp_path / case_name,
         forcing_file,
-        snow_use=1,
+        snow_use="enabled",
         mutate_snow=mutate_snow,
     )
 
@@ -630,7 +636,7 @@ def test_snow_ohm_python_cli_rejects_invalid_active_winter_wet(
     cfg_path = _write_snow_ohm_entry_point_yaml(
         tmp_path / f"cli_{case_name}",
         forcing_file,
-        snow_use=1,
+        snow_use="enabled",
         mutate_snow=mutate_snow,
     )
 
@@ -656,7 +662,7 @@ def test_snow_ohm_inactive_branch_succeeds_in_python_api_and_cli(
     api_cfg = _write_snow_ohm_entry_point_yaml(
         tmp_path / "inactive_api",
         forcing_file,
-        snow_use=0,
+        snow_use="disabled",
         mutate_snow=_omit_ohm_coef,
     )
     sim = SUEWSSimulation(api_cfg)
@@ -670,7 +676,7 @@ def test_snow_ohm_inactive_branch_succeeds_in_python_api_and_cli(
     cli_cfg = _write_snow_ohm_entry_point_yaml(
         tmp_path / "inactive_cli",
         forcing_file,
-        snow_use=0,
+        snow_use="disabled",
         mutate_snow=_omit_ohm_coef,
     )
     result = run_cli_command(cli_runner, suews_cli, ["run", str(cli_cfg)], check=False)

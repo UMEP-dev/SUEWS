@@ -769,11 +769,14 @@ CONTAINS
                   z0m_zh = ((1 - zdm_zh/Zh)*EXP(-(0.5*1.0*1.2/0.4**2*(1 - zdm_zh/Zh)*FAI)**(-0.5)))*Zh
                CASE (Z0M_LAMBDAP_DEPENDENT) ! lambdaP dependent as in Fig.1a of G&O (1999)
                   ! these are derived using digitalised points
-                  zdm_zh = (-0.182 + 0.722*sigmoid(-1.16 + 3.89*PAI) + 0.493*sigmoid(-5.17 + 32.7*PAI))*Zh
-                  z0m_zh = (0.00208 + &
-                            0.0165*MIN(PAI, .7) + 2.52*MIN(PAI, .7)**2 + &
-                            3.21*MIN(PAI, .7)**3 - 43.6*MIN(PAI, .7)**4 + &
-                            76.5*MIN(PAI, .7)**5 - 40.*MIN(PAI, .7)**6)*Zh
+                  ! zdm: the curve in the figure starts at (0, 0) and ends at (1, 1); taking off the value of
+                  ! each sigmoid at PAI = 0 keeps the fit at or above zero (#3065)
+                  zdm_zh = (0.794D0*(sigmoid(-0.945D0 + 3.24D0*PAI) - sigmoid(-0.945D0)) + &
+                            0.503D0*(sigmoid(-5.09D0 + 31.6D0*PAI) - sigmoid(-5.09D0)))*Zh
+                  ! z0m: the additional roughness of the elements, zero at PAI = 0 (#3077). The curve in
+                  ! the figure ends near PAI = 0.75; its last value is kept for denser sites.
+                  z0m_zh = MIN(PAI, 0.73D0)*(1D0 - MIN(PAI, 0.73D0))**2* &
+                           (0.302D0 + 0.589D0*EXP(-((MIN(PAI, 0.73D0) - 0.347D0)/0.209D0)**2))*Zh
                CASE DEFAULT
                   WRITE (str_rough_method, '(I0)') RoughLenMomMethod
                   CALL set_supy_error( &
@@ -791,8 +794,13 @@ CONTAINS
                   FAIDecTree_use = -999.0D0
                   RETURN
                END SELECT
-               ! #271: to smooth the z0m (and zdm) values when other non-rough surfaces are present
-               IF (non_rough_fraction > eps_fp) THEN
+               IF (RoughLenMomMethod == Z0M_LAMBDAP_DEPENDENT) THEN
+                  ! #3077: the curves refer to the total surface area and start at zero, so they need no
+                  ! weighting by PAI; the roughness of the ground between the elements adds to them
+                  z0m = z0m_zh + z0m_zh0*non_rough_fraction
+                  zdm = zdm_zh
+               ELSEIF (non_rough_fraction > eps_fp) THEN
+                  ! #271: to smooth the z0m (and zdm) values when other non-rough surfaces are present
                   z0m = DOT_PRODUCT([z0m_zh, z0m_zh0], [PAI, non_rough_fraction])
                   zdm = DOT_PRODUCT([zdm_zh, zdm_zh0], [PAI, non_rough_fraction])
                ELSE

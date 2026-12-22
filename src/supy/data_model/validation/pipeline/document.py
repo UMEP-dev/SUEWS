@@ -1,4 +1,4 @@
-"""Unified YAML document model, RefValue helpers, and patch primitives.
+"""RefValue helpers, frozen views, and patch primitives for a YAML configuration.
 
 Every validation phase (A, B, C) reads and modifies the same SUEWS YAML
 configuration shape, where leaves may be authored as bare scalars/lists
@@ -23,8 +23,9 @@ import datetime
 from decimal import Decimal
 from enum import Enum
 from fractions import Fraction
+import functools
 import gc
-from pathlib import Path, PosixPath, PurePosixPath, PureWindowsPath, WindowsPath
+from pathlib import PosixPath, PurePosixPath, PureWindowsPath, WindowsPath
 import re
 from types import GetSetDescriptorType, MappingProxyType, MemberDescriptorType
 from typing import TYPE_CHECKING, Any, Literal
@@ -34,55 +35,38 @@ from zoneinfo import ZoneInfo
 import numpy as np
 from pydantic import BaseModel
 
-from ...core._yaml_io import (
-    GraphError,
-    check_renderable_int_values,
-    detached_copy,
-    load_user_yaml,
-)
-from ...core.field_names import folded_leaves
-from ...core.physics_families import (
-    PHYSICS_PUBLIC_KEY_ALIASES,
-    STEBBS_PUBLIC_KEY_ALIASES,
-)
-from ...core.profile import (
-    normalise_hourly_profile_key,
-    normalise_hourly_profile_keys_in_raw_config,
-)
-from ..applicability import flatten_valid_selectors
-from .style_ledger import (
-    PathStyle,
-    StyleLedger,
-    WrapperStyle,
-    _forbid_reinit,
-    _join_key_path,
-    dump_yaml_with_style,
-)
+from ...core._yaml_io import GraphError
 
 if TYPE_CHECKING:
-    from ..rules.typed_view import TypedConfigView
     from .patches import ScienceReplay
 
 _MISSING = object()
-
-
-class _UnsetType:
-    """Sentinel distinguishing an omitted raw payload from an explicit ``None``."""
-
-    def __repr__(self) -> str:
-        """Return a readable sentinel representation."""
-        return "<UNSET>"
-
-    def __deepcopy__(self, _memo: dict[int, Any]) -> _UnsetType:
-        """Preserve sentinel identity across deep copies."""
-        return self
-
-
-_UNSET = _UnsetType()
+_INITIALISED_FROZEN_IDS: set[int] = set()
 _PATH_TOKEN_RE = re.compile(r"([^\.\[\]]+)|\[(\d+)\]")
 _VALID_PATH_RE = re.compile(
     r"^(?:[^\.\[\]]+(?:\[\d+\])*)(?:\.[^\.\[\]]+(?:\[\d+\])*)*$"
 )
+
+
+def _forbid_reinit(cls: type[Any]) -> type[Any]:
+    """Prevent calling ``__init__`` again on an already-initialised immutable object."""
+    orig_init = cls.__init__
+
+    @functools.wraps(orig_init)
+    def _guarded_init(self: Any, *args: Any, **kwargs: Any) -> None:
+        key = id(self)
+        if key in _INITIALISED_FROZEN_IDS:
+            raise TypeError(f"{type(self).__name__} instances cannot be re-initialised")
+        _INITIALISED_FROZEN_IDS.add(key)
+        try:
+            orig_init(self, *args, **kwargs)
+        except BaseException:
+            _INITIALISED_FROZEN_IDS.discard(key)
+            raise
+        weakref.finalize(self, _INITIALISED_FROZEN_IDS.discard, key)
+
+    cls.__init__ = _guarded_init  # type: ignore[method-assign]
+    return cls
 
 
 @_forbid_reinit
@@ -118,13 +102,6 @@ def make_key_token(key: Any) -> str | MappingKey:
     return MappingKey(key)
 
 
-def canonicalise_token(token: PathToken) -> PathToken:
-    """Canonicalise equivalent mapping-key tokens so ``MappingKey('a') == 'a'``."""
-    if isinstance(token, MappingKey):
-        return make_key_token(token.key)
-    return token
-
-
 _EXACT_IMMUTABLE_TYPES: frozenset[type[Any]] = frozenset({
     type(None),
     bool,
@@ -154,14 +131,6 @@ _NUMPY_IMMUTABLE_SCALARS = (
     np.datetime64,
     np.timedelta64,
 )
-
-_ENUM_INTERNAL_ATTRS = frozenset({
-    "_name_",
-    "_value_",
-    "__objclass__",
-    "_sort_order_",
-    "_inverted_",
-})
 
 _FROZEN_ARRAY_STATE: dict[int, tuple[bytes, np.dtype[Any], tuple[int, ...]]] = {}
 _FROZEN_SLICE_STATE: dict[int, tuple[Any, Any, Any]] = {}
@@ -243,57 +212,6 @@ def _clone_copy_on_read_scalar(value: Any) -> Any:
     return _build_copy_on_read_scalar(value_type, arg1, arg2)
 
 
-_STD_ENUM_GETATTRIBUTES = frozenset({
-    object.__getattribute__,
-    int.__getattribute__,
-    str.__getattribute__,
-    float.__getattribute__,
-    bytes.__getattribute__,
-    tuple.__getattribute__,
-})
-
-
-def _is_descriptor(obj: Any) -> bool:
-    """Return True iff *obj*'s class hierarchy defines ``__get__`` without invoking hooks."""
-    return any("__get__" in base.__dict__ for base in type(obj).__mro__)
-
-
-def _enum_has_standard_accessors(member: Enum) -> bool:
-    """Return True when *member* uses standard ``__getattribute__``, ``name``, and ``value``."""
-    cls = type(member)
-    if cls.__getattribute__ not in _STD_ENUM_GETATTRIBUTES:
-        return False
-    for attr_name in ("name", "value"):
-        found = None
-        for base in cls.__mro__:
-            if attr_name in base.__dict__:
-                found = base.__dict__[attr_name]
-                break
-        if found is not Enum.__dict__[attr_name]:
-            return False
-    for internal in ("_name_", "_value_"):
-        for base in cls.__mro__:
-            if internal in base.__dict__:
-                desc = base.__dict__[internal]
-                if _is_descriptor(desc) and not isinstance(desc, MemberDescriptorType):
-                    return False
-                break
-    return True
-
-
-def _read_enum_raw_name_value(member: Enum) -> tuple[Any, Any]:
-    """Read ``(_name_, _value_)`` without executing overridden properties or descriptors."""
-    if not _enum_has_standard_accessors(member):
-        raise TypeError(
-            f"Cannot safely inspect Enum {type(member).__name__!r} with overridden "
-            "__getattribute__, name, or value accessor"
-        )
-    return (
-        object.__getattribute__(member, "_name_"),
-        object.__getattribute__(member, "_value_"),
-    )
-
-
 def _get_instance_dict_descriptor(cls: type[Any]) -> GetSetDescriptorType | None:
     """Return the verified C ``__dict__`` descriptor for *cls*, rejecting shadowed descriptors."""
     for base in cls.__mro__:
@@ -322,96 +240,6 @@ def _read_instance_dict(obj: Any) -> dict[str, Any] | None:
             f"{type(inst_dict).__name__!r}, not builtin dict"
         )
     return inst_dict
-
-
-def _write_instance_dict(obj: Any, new_dict: dict[str, Any]) -> None:
-    """Write *obj*'s real instance ``__dict__`` via its verified descriptor."""
-    desc = _get_instance_dict_descriptor(type(obj))
-    if desc is None:
-        raise TypeError(f"{type(obj).__name__!r} has no instance __dict__")
-    desc.__set__(obj, new_dict)
-
-
-def _enum_extra_attrs_immutable(value: Enum, seen: set[int]) -> bool:
-    """Return True when all custom instance/slot attributes of *value* are immutable."""
-    if not _enum_has_standard_accessors(value):
-        return False
-    try:
-        inst_dict = _read_instance_dict(value)
-    except TypeError:
-        return False
-    if inst_dict is not None and any(
-        not _is_deeply_immutable_payload(attr_val, seen)
-        for attr_name, attr_val in inst_dict.items()
-        if attr_name not in _ENUM_INTERNAL_ATTRS
-    ):
-        return False
-    for cls in type(value).__mro__:
-        slots = cls.__dict__.get("__slots__")
-        if not slots:
-            continue
-        slot_names = (slots,) if isinstance(slots, str) else slots
-        for slot_name in slot_names:
-            if slot_name in _ENUM_INTERNAL_ATTRS or slot_name in {
-                "__dict__",
-                "__weakref__",
-            }:
-                continue
-            resolved_name = slot_name
-            if slot_name.startswith("__") and not slot_name.endswith("__"):
-                stripped = cls.__name__.lstrip("_")
-                if stripped:
-                    resolved_name = f"_{stripped}{slot_name}"
-            slot_desc = cls.__dict__.get(resolved_name)
-            if not isinstance(slot_desc, MemberDescriptorType):
-                continue
-            try:
-                slot_val = slot_desc.__get__(value, cls)
-            except AttributeError:
-                continue
-            if not _is_deeply_immutable_payload(slot_val, seen):
-                return False
-    return True
-
-
-def _is_deeply_immutable_payload(value: Any, active: set[int]) -> bool:
-    """Return True when *value* contains no reachable mutable or cyclic objects."""
-    if isinstance(value, Enum):
-        if not _enum_has_standard_accessors(value):
-            return False
-        obj_id = id(value)
-        if obj_id in active:
-            return False
-        active.add(obj_id)
-        try:
-            _raw_name, raw_value = _read_enum_raw_name_value(value)
-            return _is_deeply_immutable_payload(
-                raw_value, active
-            ) and _enum_extra_attrs_immutable(value, active)
-        finally:
-            active.discard(obj_id)
-    if _is_exact_immutable_scalar(value) or _is_copy_on_read_scalar(value):
-        return True
-    if type(value) is slice:
-        return all(
-            _is_deeply_immutable_payload(bound, active)
-            for bound in (value.start, value.stop, value.step)
-        )
-    if type(value) in {tuple, frozenset}:
-        obj_id = id(value)
-        if obj_id in active:
-            return False
-        active.add(obj_id)
-        try:
-            return all(_is_deeply_immutable_payload(item, active) for item in value)
-        finally:
-            active.discard(obj_id)
-    return False
-
-
-def _is_immutable_enum(member: Enum) -> bool:
-    """Return True when an ``Enum`` member carries only deeply immutable state."""
-    return _is_deeply_immutable_payload(member, set())
 
 
 _UNSAFE_DTYPE_META_MSG = (
@@ -902,7 +730,7 @@ def _copy_numpy_payload(value: np.ndarray[Any, Any] | np.void) -> Any:
 
 
 def _copy_non_container_payload(value: Any) -> Any:
-    """Copy slices, NumPy values, lazy frozen specs, or proxies while keeping representations."""
+    """Copy slices, NumPy values, lazy frozen specs while keeping representations."""
     if isinstance(value, _LAZY_FROZEN_SPECS):
         return _copy_payload(value.materialise())
     if _is_copy_on_read_scalar(value):
@@ -919,28 +747,11 @@ def _copy_non_container_payload(value: Any) -> Any:
 
 
 def _copy_snapshot_leaf(value: Any) -> Any:
-    """Keep enum proxies immutable and export reference leaves for editing."""
-    from ..rules.readonly_model import (  # noqa: PLC0415
-        ReadOnlyDataclassProxy,
-        ReadOnlyEnumProxy,
-        ReadOnlyModelProxy,
-        _detach_snapshot_tree,
-    )
-
-    if isinstance(value, ReadOnlyEnumProxy):
-        return value
+    """Copy one leaf, exporting reference models as editable mappings."""
+    if isinstance(value, memoryview):
+        return bytes(value)
     wrapper = canonical_wrapper(value)
-    if wrapper is not value:
-        return wrapper
-    if isinstance(value, (ReadOnlyModelProxy, ReadOnlyDataclassProxy)):
-        return value.unwrap_copy()
-    if isinstance(value, (BaseModel, memoryview, bytearray)) or (
-        is_dataclass(value) and not isinstance(value, type)
-    ):
-        # deepcopy populates a mutable __slotnames__ cache on a dataclass's
-        # class, which prevents a later frozen_data() round trip.
-        return _detach_snapshot_tree(value, {})
-    return deepcopy(value)
+    return wrapper if wrapper is not value else deepcopy(value)
 
 
 def _copy_mapping_key(key: Any) -> Any:
@@ -981,12 +792,11 @@ def _copy_mapping_key(key: Any) -> Any:
 class _SequenceOverlay(MutableSequence):
     """Fixed-length replay view. Only detached entries can be replaced."""
 
-    __slots__ = ("_entries", "_rows", "opened_tuple")
+    __slots__ = ("_entries", "_rows")
 
-    def __init__(self, rows, entries, *, opened_tuple=False):
+    def __init__(self, rows, entries):
         self._rows = rows
         self._entries = entries
-        self.opened_tuple = opened_tuple
 
     def __len__(self):
         return len(self._rows)
@@ -1072,16 +882,14 @@ def _copy_document_value(root: Mapping, value: Any) -> Any:
     return _copy_payload(value)
 
 
-def _prepare_working_dict(target: ConfigDocument | Mapping[str, Any]) -> dict[str, Any]:
+def _prepare_working_dict(target: Mapping[str, Any]) -> dict[str, Any]:
     """Prepare a detached mutable root mapping with consistent list/tuple semantics.
 
     Explicitly frozen views (:class:`~types.MappingProxyType`,
     ``_ReadOnlyMaterialisingMapping``) thaw frozen sequence tuples back into
-    mutable lists; mutable :class:`ConfigDocument` data and plain mappings
-    preserve literal tuples identically to :func:`apply_patches_in_place`.
+    mutable lists; plain mappings preserve literal tuples identically to
+    :func:`apply_patches_in_place`.
     """
-    if isinstance(target, ConfigDocument):
-        return _copy_payload(target.data)
     return _copy_document_value(target, target)
 
 
@@ -1133,24 +941,20 @@ def _freeze_numpy_value(value: np.ndarray[Any, Any] | np.void, active: set[int])
 
 
 def _freeze_model_or_object(value: Any) -> Any:
-    """Freeze byte buffers, models, dataclasses, or already-frozen proxies, or reject."""
+    """Freeze byte buffers and reference leaves, detach other models, or reject.
+
+    A model or dataclass left in a raw document has no field a rule may read,
+    so a private copy is enough: changing it cannot reach the caller.
+    """
     if type(value) in {bytearray, memoryview}:
         return bytes(value)
-    from ..rules.readonly_model import (  # noqa: PLC0415
-        ReadOnlyDataclassProxy,
-        ReadOnlyEnumProxy,
-        ReadOnlyModelProxy,
-        freeze_model,
-    )
-
-    if isinstance(
-        value, (ReadOnlyModelProxy, ReadOnlyDataclassProxy, ReadOnlyEnumProxy)
+    wrapper = canonical_wrapper(value)
+    if wrapper is not value:
+        return _deep_freeze_internal(wrapper)
+    if isinstance(value, BaseModel) or (
+        is_dataclass(value) and not isinstance(value, type)
     ):
-        return value
-    if isinstance(value, BaseModel):
-        return freeze_model(value)
-    if is_dataclass(value) and not isinstance(value, type):
-        return ReadOnlyDataclassProxy(value)
+        return deepcopy(value)
     raise TypeError(
         f"deep_freeze cannot safely freeze mutable object of type {type(value).__name__!r}"
     )
@@ -1210,9 +1014,7 @@ def _deep_freeze_internal(value: Any, active: set[int] | None = None) -> Any:
     if active is None:
         active = set()
     if isinstance(value, Enum):
-        from ..rules.readonly_model import ReadOnlyEnumProxy  # noqa: PLC0415
-
-        return ReadOnlyEnumProxy(value)
+        return value
     if type(value) is slice:
         return _freeze_slice_value(
             value, lambda bound: _deep_freeze_internal(bound, active)
@@ -1238,7 +1040,7 @@ def deep_freeze(value: Any) -> Any:
 
 
 def _thaw_non_container(value: Any) -> Any:
-    """Thaw slices, lazy frozen specs, read-only proxies, or fall back to ``deepcopy``."""
+    """Thaw slices, lazy frozen specs, or fall back to ``deepcopy``."""
     if isinstance(value, _LAZY_FROZEN_SPECS):
         return thaw_copy(value.materialise())
     if _is_copy_on_read_scalar(value):
@@ -1255,7 +1057,7 @@ def _thaw_non_container(value: Any) -> Any:
 
 
 def thaw_copy(value: Any) -> Any:
-    """Recursively copy *value*, thawing frozen mappings, sequences, and model/dataclass proxies."""
+    """Recursively copy *value*, thawing frozen mappings and sequences."""
     if value is None or type(value) in {bool, int, float, str, bytes}:
         return value
     _reject_unsupported_collection_hooks(value)
@@ -1295,10 +1097,17 @@ def canonical_wrapper(entry: Any) -> Any:
     """Represent native reference leaves as editable mappings at the write boundary."""
     if type(entry) in _FAST_SCALAR_TYPES or type(entry) in _FAST_CONTAINER_TYPES:
         return entry
-    if type(entry).__name__ == "ReadOnlyModelProxy" or isinstance(entry, BaseModel):
-        from ..rules.readonly_model import snapshot_reference  # ruff: ignore[import-outside-top-level]
+    if not isinstance(entry, BaseModel):
+        return entry
+    from ...core.type import Reference, RefValue  # ruff: ignore[import-outside-top-level]
 
-        return snapshot_reference(entry)
+    if isinstance(entry, Reference):
+        return entry.model_dump(exclude_none=True)
+    if isinstance(entry, RefValue):
+        wrapper = {"value": _copy_payload(entry.value)}
+        if entry.ref is not None:
+            wrapper["ref"] = _copy_snapshot_leaf(entry.ref)
+        return wrapper
     return entry
 
 
@@ -1322,7 +1131,7 @@ def wrapped_value(entry: Any) -> Any:
 
 
 def _native_reference_raw(entry: Any) -> Any:
-    """Return the model behind a native or read-only reference leaf, else ``None``.
+    """Return *entry* when it is a native reference leaf, else ``None``.
 
     Read-only helpers inspect native ``RefValue`` / ``Reference`` leaves in
     place; only write-boundary callers export them through
@@ -1330,17 +1139,11 @@ def _native_reference_raw(entry: Any) -> Any:
     """
     if type(entry) in _FAST_SCALAR_TYPES or type(entry) in _FAST_CONTAINER_TYPES:
         return None
-    if type(entry).__name__ == "ReadOnlyModelProxy":
-        from ..rules.readonly_model import _PROXY_STATE  # noqa: PLC0415
-
-        raw = _PROXY_STATE[id(entry)][0]
-    elif isinstance(entry, BaseModel):
-        raw = entry
-    else:
+    if not isinstance(entry, BaseModel):
         return None
     from ...core.type import Reference, RefValue  # noqa: PLC0415
 
-    return raw if isinstance(raw, (Reference, RefValue)) else None
+    return entry if isinstance(entry, (Reference, RefValue)) else None
 
 
 def _unwrap_native_reference(entry: Any, raw: Any, default: Any) -> Any:
@@ -1417,120 +1220,16 @@ def read_scalar(container: Any, key: str, default: Any = None) -> Any:
     return unwrap_entry(entry, default)
 
 
-def _build_new_entry(
-    new_value: Any,
-    *,
-    default_wrapped: bool,
-    wrapper_style: WrapperStyle | None = None,
-    ref_metadata: Mapping[str, Any] | None = None,
-    has_ref: bool = False,
-) -> Any:
-    """Construct a new YAML entry honouring recorded authoring style and ``ref`` metadata."""
-    copied = thaw_copy(new_value)
-    if wrapper_style == "bare":
-        return copied
-    if (
-        wrapper_style == "ref_only"
-        and copied is None
-        and (ref_metadata is not None or has_ref)
-    ):
-        return {"ref": thaw_copy(ref_metadata) if ref_metadata is not None else None}
-    if wrapper_style in {"ref_value", "ref_only"}:
-        entry: dict[str, Any] = {"value": copied}
-        if ref_metadata is not None:
-            entry["ref"] = thaw_copy(ref_metadata)
-        elif has_ref:
-            entry["ref"] = None
-        return entry
-    if default_wrapped:
-        entry = {"value": copied}
-        if ref_metadata is not None:
-            entry["ref"] = thaw_copy(ref_metadata)
-        elif has_ref:
-            entry["ref"] = None
-        return entry
-    return copied
-
-
-def _update_existing_entry(
-    existing: Any,
-    new_value: Any,
-    *,
-    original_style: WrapperStyle | None = None,
-    original_ref: Mapping[str, Any] | None = None,
-    has_ref: bool = False,
-) -> Any:
+def _update_existing_entry(existing: Any, new_value: Any) -> Any:
     """Update an existing bare, ``RefValue``, or ref-only entry preserving metadata."""
     existing = canonical_wrapper(existing)
     copied = thaw_copy(new_value)
-    if copied is None and (
-        original_style == "ref_only"
-        or (original_style is None and is_ref_only(existing))
-    ):
-        if isinstance(existing, Mapping) and "ref" in existing:
-            return {"ref": thaw_copy(existing["ref"])}
-        if original_ref is not None or has_ref:
-            return {
-                "ref": thaw_copy(original_ref) if original_ref is not None else None
-            }
+    if copied is None and is_ref_only(existing):
+        return {"ref": thaw_copy(existing["ref"])}
     if isinstance(existing, Mapping) and ("value" in existing or is_ref_only(existing)):
         wrapper = existing if isinstance(existing, dict) else thaw_copy(existing)
         return {**wrapper, "value": copied}
     return copied
-
-
-def write_scalar(
-    container: dict[str, Any],
-    key: str,
-    new_value: Any,
-    *,
-    default_wrapped: bool = True,
-    wrapper_style: WrapperStyle | None = None,
-    ref_metadata: Mapping[str, Any] | None = None,
-    has_ref: bool = False,
-) -> None:
-    """Update ``container[key]`` while preserving ``RefValue`` metadata or bare style.
-
-    - Existing ``RefValue`` or ref-only ``dict`` entries (e.g.
-      ``{"value": old, "ref": ...}`` or ``{"ref": ...}``) are replaced
-      with an updated copy preserving ``"ref"`` metadata.
-    - Existing read-only ``Mapping`` entries are replaced with a thawed dict
-      copy carrying the updated ``"value"``.
-    - Existing non-mapping entries (bare scalars, lists, or ``None``) stay bare.
-    - Absent keys consult *wrapper_style* and *ref_metadata* (from a
-      :class:`StyleLedger` or normalised patch) when provided, otherwise falling
-      back to ``{"value": new_value}`` when ``default_wrapped=True`` or bare
-      ``new_value``.
-    """
-    with _atomic_edit(container):
-        _write_scalar(
-            container, key, new_value, default_wrapped=default_wrapped,
-            wrapper_style=wrapper_style, ref_metadata=ref_metadata, has_ref=has_ref,
-        )
-
-
-def _write_scalar(
-    container, key, new_value, *, default_wrapped, wrapper_style, ref_metadata, has_ref
-):
-    if key in container:
-        existing = container[key]
-        updated = _update_existing_entry(
-            existing,
-            new_value,
-            original_style=wrapper_style,
-            original_ref=ref_metadata,
-            has_ref=has_ref,
-        )
-        if updated is not existing:
-            container[key] = updated
-    else:
-        container[key] = _build_new_entry(
-            new_value,
-            default_wrapped=default_wrapped,
-            wrapper_style=wrapper_style,
-            ref_metadata=ref_metadata,
-            has_ref=has_ref,
-        )
 
 
 def site_gridid(site: Any, fallback: Any = None) -> Any:
@@ -1669,17 +1368,8 @@ def format_path_tokens(tokens: Sequence[PathToken]) -> str:
     return ".".join(parts)
 
 
-def canonicalise_path(path: str) -> str:
-    """Validate and return the canonical string form of *path*."""
-    return format_path_tokens(parse_path_tokens(path))
-
-
-def _step_read(current: Any, token: PathToken) -> Any:
+def _step_read(current: Any, token: str | int) -> Any:
     current = canonical_wrapper(current)
-    if isinstance(token, MappingKey):
-        if isinstance(current, Mapping) and token.key in current:
-            return current[token.key]
-        return _MISSING
     if isinstance(token, int):
         if isinstance(current, _PATH_SEQUENCES) and 0 <= token < len(current):
             return current[token]
@@ -1690,7 +1380,7 @@ def _step_read(current: Any, token: PathToken) -> Any:
 
 
 def read_raw_tokens(
-    data: Any, tokens: Sequence[PathToken], default: Any = _MISSING
+    data: Any, tokens: Sequence[str | int], default: Any = _MISSING
 ) -> Any:
     """Resolve *tokens* inside *data* and return the raw entry without unwrapping."""
     current: Any = data
@@ -1699,28 +1389,6 @@ def read_raw_tokens(
         if current is _MISSING:
             return default
     return current
-
-
-def read_raw_path(data: Any, path: str, default: Any = _MISSING) -> Any:
-    """Resolve *path* inside *data* and return the raw entry without unwrapping ``RefValue``."""
-    try:
-        tokens = parse_path_tokens(path)
-    except ValueError:
-        return default
-    return read_raw_tokens(data, tokens, default=default)
-
-
-def path_exists(data: Any, path: str) -> bool:
-    """Return True when *path* resolves to an existing entry in *data* (even if ``None``)."""
-    return read_raw_path(data, path, default=_MISSING) is not _MISSING
-
-
-def read_path(data: Any, path: str, default: Any = None) -> Any:
-    """Resolve a dotted/indexed *path* inside *data*, unwrapping a leaf ``RefValue``."""
-    raw = read_raw_path(data, path, default=_MISSING)
-    if raw is _MISSING:
-        return default
-    return unwrap_entry(raw, default)
 
 
 def _is_list_index_token(token: PathToken) -> bool:
@@ -1766,41 +1434,11 @@ def _can_resolve_parent(
     return creating or isinstance(canonical_wrapper(probe), Mapping)
 
 
-def find_first_created_ancestor(
-    data: Mapping[str, Any], tokens: Sequence[PathToken]
-) -> tuple[tuple[PathToken, ...], bool] | None:
-    """Return ``(ancestor_tokens, was_none)`` for the shallowest missing/null ancestor.
-
-    Returns ``None`` when all parent containers already exist and are non-null.
-    """
-    current: Any = data
-    for pos, token in enumerate(tokens[:-1]):
-        if _is_list_index_token(token):
-            assert isinstance(token, int)
-            if not isinstance(current, _PATH_SEQUENCES) or not (
-                0 <= token < len(current)
-            ):
-                return None
-            current = current[token]
-            continue
-        if not isinstance(current, Mapping):
-            return None
-        raw_key = _mapping_key_from_token(token)
-        if raw_key not in current:
-            return tuple(tokens[: pos + 1]), False
-        if current[raw_key] is None:
-            return tuple(tokens[: pos + 1]), True
-        current = current[raw_key]
-    return None
-
-
 def _ensure_parent_container(
     data: dict[str, Any], tokens: Sequence[PathToken], *, create_missing: bool
 ) -> tuple[Any, PathToken] | None:
     """Walk *data* to the parent container of *tokens[-1]* without partial mutations."""
-    if not tokens or not _can_resolve_parent(
-        data, tokens, create_missing=create_missing
-    ):
+    if not _can_resolve_parent(data, tokens, create_missing=create_missing):
         return None
     current: Any = data
     for token in tokens[:-1]:
@@ -1812,130 +1450,34 @@ def _ensure_parent_container(
     return current, tokens[-1]
 
 
-def write_tokens(
-    data: dict[str, Any],
-    tokens: Sequence[PathToken],
-    new_value: Any,
-    *,
-    default_wrapped: bool = True,
-    create_missing: bool = True,
-    style_ledger: StyleLedger | None = None,
-    original_style: WrapperStyle | None = None,
-    original_ref: Mapping[str, Any] | None = None,
-    has_ref: bool | None = None,
-    replace_raw: bool = False,
-) -> bool:
-    """Write *new_value* at *tokens* in *data*, preserving style or replacing raw."""
-    with _atomic_edit(data):
-        return _write_tokens(
-            data, tokens, new_value, default_wrapped=default_wrapped,
-            create_missing=create_missing, style_ledger=style_ledger,
-            original_style=original_style, original_ref=original_ref, has_ref=has_ref,
-            replace_raw=replace_raw,
-        )
-
-
 def _write_tokens(
-    data: dict[str, Any],
-    tokens: Sequence[PathToken],
-    new_value: Any,
-    *,
-    default_wrapped: bool = True,
-    create_missing: bool = True,
-    style_ledger: StyleLedger | None = None,
-    original_style: WrapperStyle | None = None,
-    original_ref: Mapping[str, Any] | None = None,
-    has_ref: bool | None = None,
-    replace_raw: bool = False,
+    data: dict[str, Any], tokens: Sequence[PathToken], new_value: Any
 ) -> bool:
-    """Write *new_value* at *tokens* in *data*, preserving style or replacing raw."""
-    canon_path = format_path_tokens(tokens)
-    located = _ensure_parent_container(data, tokens, create_missing=create_missing)
+    """Write *new_value* at *tokens*, keeping the form of an entry that exists."""
+    located = _ensure_parent_container(data, tokens, create_missing=True)
     if located is None:
         return False
     parent, leaf = located
-    if replace_raw:
-        if _is_list_index_token(leaf):
-            assert isinstance(leaf, int)
-            if not isinstance(parent, (list, _SequenceOverlay)) or not (0 <= leaf < len(parent)):
-                return False
-            parent[leaf] = _copy_payload(new_value)
-            return True
-        if not isinstance(parent, dict):
-            return False
-        parent[_mapping_key_from_token(leaf)] = _copy_payload(new_value)
-        return True
-
-    effective_style = original_style
-    effective_ref = original_ref
-    effective_has_ref = True if effective_ref is not None else bool(has_ref)
-    if style_ledger is not None:
-        if effective_style is None:
-            effective_style = style_ledger.wrapper_style(canon_path)
-        if has_ref is None and effective_ref is None:
-            effective_ref = style_ledger.ref_metadata(canon_path)
-            effective_has_ref = style_ledger.has_ref_key(canon_path)
+    key = _mapping_key_from_token(leaf)
     if _is_list_index_token(leaf):
         assert isinstance(leaf, int)
         if not isinstance(parent, (list, _SequenceOverlay)) or not (0 <= leaf < len(parent)):
             return False
-        existing = parent[leaf]
-        updated = _update_existing_entry(
-            existing,
-            new_value,
-            original_style=effective_style,
-            original_ref=effective_ref,
-            has_ref=effective_has_ref,
-        )
-        if updated is not existing:
-            parent[leaf] = updated
-        return True
-    if not isinstance(parent, dict):
+    elif not isinstance(parent, dict):
         return False
-    _write_scalar(
-        parent,
-        _mapping_key_from_token(leaf),
-        new_value,
-        default_wrapped=default_wrapped,
-        wrapper_style=effective_style,
-        ref_metadata=effective_ref,
-        has_ref=effective_has_ref,
-    )
+    elif key not in parent:
+        parent[key] = {"value": thaw_copy(new_value)}
+        return True
+    existing = parent[key]
+    updated = _update_existing_entry(existing, new_value)
+    if updated is not existing:
+        parent[key] = updated
     return True
 
 
-def write_path(
-    data: dict[str, Any],
-    path: str,
-    new_value: Any,
-    *,
-    default_wrapped: bool = True,
-    create_missing: bool = True,
-    style_ledger: StyleLedger | None = None,
-    original_style: WrapperStyle | None = None,
-    original_ref: Mapping[str, Any] | None = None,
-    has_ref: bool | None = None,
-    replace_raw: bool = False,
-) -> bool:
-    """Write *new_value* at *path* in *data*, preserving bare vs ``RefValue`` style."""
-    tokens = parse_path_tokens(path)
-    return write_tokens(
-        data,
-        tokens,
-        new_value,
-        default_wrapped=default_wrapped,
-        create_missing=create_missing,
-        style_ledger=style_ledger,
-        original_style=original_style,
-        original_ref=original_ref,
-        has_ref=has_ref,
-        replace_raw=replace_raw,
-    )
-
-
 def _delete_entry(data, tokens, path):
-    """Return the removed entry. Missing keys must not open tuple parents."""
-    if not tokens or not _can_resolve_parent(data, tokens, create_missing=False):
+    """Remove an entry. Missing keys must not open tuple parents."""
+    if not _can_resolve_parent(data, tokens, create_missing=False):
         raise ValueError(
             f"Failed to apply 'delete' patch at path {path!r}: parent container not found"
         )
@@ -1944,23 +1486,11 @@ def _delete_entry(data, tokens, path):
             f"Failed to apply 'delete' patch at path {path!r}: target must be a mapping key"
         )
     if read_raw_tokens(data, tokens) is _MISSING:
-        return _MISSING
+        return
     located = _ensure_parent_container(data, tokens, create_missing=False)
     assert located is not None
     parent, leaf = located
-    return parent.pop(_mapping_key_from_token(leaf))
-
-
-def delete_path(data: dict[str, Any], path: str) -> bool:
-    """Delete the leaf key at *path* in *data* if present."""
-    tokens = parse_path_tokens(path)
-    with _atomic_edit(data):
-        if (
-            not tokens or _is_list_index_token(tokens[-1])
-            or read_raw_tokens(data, tokens) is _MISSING
-        ):
-            return False
-        return _delete_entry(data, tokens, path) is not _MISSING
+    del parent[leaf]
 
 
 def _editable_branch(value: Any) -> Any:
@@ -1987,9 +1517,11 @@ def _collect_nullifiable_token_entries(
     *,
     prefix_tokens: tuple[PathToken, ...] = (),
     skip_keys: frozenset[str] = frozenset(),
-    skip_at_root_only: bool = True,
 ) -> list[tuple[tuple[PathToken, ...], str, Any, Any]]:
-    """Return ``(tokens, display_path, old_unwrapped_value, new_null_value)`` for every nullified leaf."""
+    """Return ``(tokens, display_path, old_unwrapped_value, new_null_value)`` for every nullified leaf.
+
+    ``skip_keys`` names keys of *node* itself, not of the mappings below it.
+    """
     entries: list[tuple[tuple[PathToken, ...], str, Any, Any]] = []
 
     def _collect_wrapper(
@@ -2026,9 +1558,7 @@ def _collect_nullifiable_token_entries(
                 _collect_wrapper(cur, cur_tokens)
                 return
             for key, raw_val in cur.items():
-                if key == "ref" or (
-                    key in skip_keys and (is_root or not skip_at_root_only)
-                ):
+                if key == "ref" or (is_root and key in skip_keys):
                     continue
                 val = _editable_branch(raw_val)
                 child_tokens = (*cur_tokens, make_key_token(key))
@@ -2066,13 +1596,7 @@ def _collect_nullifiable_token_entries(
     return entries
 
 
-def nullify_tree_in_place(
-    node: Any,
-    *,
-    skip_keys: frozenset[str] = frozenset(),
-    skip_at_root_only: bool = True,
-    _at_root: bool = True,
-) -> list[str]:
+def nullify_tree_in_place(node: Any) -> list[str]:
     """Nullify scalar and list leaves in *node* in place, preserving ref metadata.
 
     Returns the relative paths of leaves that changed from non-null to null in
@@ -2085,11 +1609,7 @@ def nullify_tree_in_place(
             f"got {type(node).__name__}"
         )
     with _atomic_edit(node, allow_list=True):
-        entries = _collect_nullifiable_token_entries(
-            node,
-            skip_keys=skip_keys if _at_root or not skip_at_root_only else frozenset(),
-            skip_at_root_only=skip_at_root_only,
-        )
+        entries = _collect_nullifiable_token_entries(node)
         # A temporary mapping lets the same token writer handle a root list.
         root = {"tree": node}
         for tokens, path, _, cleared in entries:
@@ -2100,20 +1620,9 @@ def nullify_tree_in_place(
         return [path for _, path, _, _ in entries]
 
 
-def apply_nullify_tree_at_tokens(
-    target: dict[str, Any],
-    tokens: Sequence[PathToken],
-    *,
-    skip_keys: frozenset[str] = frozenset(),
-) -> bool:
-    """Apply ``nullify_tree_in_place`` at *tokens* (supporting dict keys and list indices)."""
-    with _atomic_edit(target):
-        return _nullify_at_tokens(target, tokens, skip_keys=skip_keys)
-
-
 def _nullify_at_tokens(target, tokens, *, skip_keys):
     node = read_raw_tokens(target, tokens)
-    if not tokens or node is _MISSING:
+    if node is _MISSING:
         return False
     entries = _collect_nullifiable_token_entries(
         node, prefix_tokens=tuple(tokens), skip_keys=skip_keys
@@ -2124,147 +1633,29 @@ def _nullify_at_tokens(target, tokens, *, skip_keys):
     return True
 
 
-def apply_nullify_tree_at_path(
-    target: dict[str, Any],
-    path: str,
-    *,
-    skip_keys: frozenset[str] = frozenset(),
-) -> bool:
-    """Apply ``nullify_tree_in_place`` at *path* (supporting dict keys and list indices)."""
-    return apply_nullify_tree_at_tokens(
-        target, parse_path_tokens(path), skip_keys=skip_keys
-    )
-
-
 @_forbid_reinit
 @dataclass(frozen=True)
 class ConfigPatch:
-    """Declarative mutation planned against a :class:`ConfigDocument`.
+    """Declarative mutation of one entry of a configuration.
 
-    Pure planners (Phase B scientific suggestions, Phase A normalisations)
-    return ``list[ConfigPatch]`` so suggest mode never needs to deep-copy and
-    discard mutated trees, and apply mode applies the exact same patch list.
-    When normalised via :func:`normalise_patches`, every patch carries its
-    original value (``old_value``), existence flag (``had_original``),
-    authoring wrapper style (``original_style``), frozen ``original_ref``
-    metadata, exact raw pre-patch entry (``original_raw``), and any implicitly
-    created ancestor (``created_ancestor``) so conflicts, oscillation checks,
-    and exact rollbacks are well-defined.
+    Pure planners return ``list[ConfigPatch]`` so suggest mode never needs to
+    deep-copy and discard mutated trees, and apply mode applies the exact same
+    patch list.
     """
 
     path: str
     action: PatchAction
     new_value: Any = None
     old_value: Any = None
-    reason: str = ""
-    parameter: str | None = None
-    site_index: int | None = None
-    site_gridid: int | None = None
     source: str = ""
     skip_keys: tuple[str, ...] = ()
-    default_wrapped: bool = True
     had_original: bool | None = None
-    original_style: WrapperStyle | None = None
-    original_ref: Mapping[str, Any] | None = None
-    path_tokens: tuple[PathToken, ...] | None = None
-    original_raw: Any = _UNSET
-    replace_raw: bool = False
-    created_ancestor: tuple[tuple[PathToken, ...], bool] | None = None
-    write_style: WrapperStyle | None = None
-    write_ref: Mapping[str, Any] | None = None
-    write_has_ref: bool = False
     replay: ScienceReplay | None = field(default=None, repr=False, compare=False)
-    # Forward writes remember only the tuple paths they open. Inverse writes
-    # repack those paths from live contents after restoring the atomic entry.
-    tuple_ancestors: tuple[tuple[PathToken, ...], ...] = ()
-    repack_tuples: tuple[tuple[PathToken, ...], ...] = ()
-    # Inverse deletes own only the empty chain up to this original boundary.
-    prune_ancestor: tuple[tuple[PathToken, ...], bool] | None = None
 
     def __post_init__(self) -> None:
-        """Defensively copy mutable payloads and freeze ``original_ref`` metadata."""
+        """Defensively copy mutable payloads."""
         object.__setattr__(self, "new_value", _copy_payload(self.new_value))
         object.__setattr__(self, "old_value", _copy_payload(self.old_value))
-        if self.original_ref is not None:
-            object.__setattr__(self, "original_ref", deep_freeze(self.original_ref))
-        if self.write_ref is not None:
-            object.__setattr__(self, "write_ref", deep_freeze(self.write_ref))
-            if not self.write_has_ref:
-                object.__setattr__(self, "write_has_ref", True)
-        if self.path_tokens is not None:
-            object.__setattr__(
-                self,
-                "path_tokens",
-                tuple(canonicalise_token(tok) for tok in self.path_tokens),
-            )
-        if self.original_raw is not _UNSET:
-            object.__setattr__(self, "original_raw", _copy_payload(self.original_raw))
-
-
-def _prune_created_ancestors(target, tokens, boundary):
-    """Undo implicit dict creation without discarding subsequent sibling writes."""
-    if boundary is None:
-        return
-    ancestor, was_none = boundary
-    if not ancestor or tokens[:len(ancestor)] != ancestor or len(ancestor) >= len(tokens):
-        raise ValueError(f"Invalid created ancestor {ancestor!r} for {tokens!r}")
-    for depth in range(len(tokens) - 1, len(ancestor) - 1, -1):
-        parent = read_raw_tokens(target, tokens[:depth - 1])
-        key = _mapping_key_from_token(tokens[depth - 1])
-        if not isinstance(parent, dict):
-            break
-        current = parent.get(key)
-        if not isinstance(current, dict) or current:
-            break
-        if depth == len(ancestor) and was_none:
-            parent[key] = None
-        else:
-            del parent[key]
-
-
-def _repack_tuple_ancestors(target, tokens, paths):
-    """Rebuild just the opened sequences, from innermost to outermost."""
-    for path in reversed(paths):
-        if not (
-            0 < len(path) < len(tokens)
-            and tokens[:len(path)] == path
-            and _is_list_index_token(tokens[len(path)])
-        ):
-            raise ValueError(f"Invalid tuple ancestor {path!r} for {tokens!r}")
-        parent = read_raw_tokens(target, path[:-1])
-        key = _mapping_key_from_token(path[-1])
-        current = parent[key]
-        if not isinstance(current, (list, tuple)):
-            raise ValueError(f"Expected sequence at tuple ancestor {path!r}")
-        parent[key] = tuple(current)
-
-
-def _resolve_patch_write_metadata(
-    patch: ConfigPatch,
-) -> tuple[WrapperStyle | None, Mapping[str, Any] | None, bool | None]:
-    """Resolve effective forward write style/ref metadata for a ``set`` patch.
-
-    Explicit forward metadata (``write_style``, ``write_ref``, ``write_has_ref``)
-    always takes precedence. Unnormalised patches (``had_original is None``)
-    forward ``original_style`` / ``original_ref`` hints; partially pre-enriched
-    patches without explicit forward metadata defer to the live target entry or
-    :class:`StyleLedger` identically across direct application and normalisation.
-    """
-    if (
-        patch.write_style is not None
-        or patch.write_ref is not None
-        or patch.write_has_ref
-    ):
-        eff_style = patch.write_style
-        eff_ref = patch.write_ref
-        eff_has_ref: bool | None = patch.write_has_ref or eff_ref is not None
-        return eff_style, eff_ref, eff_has_ref
-    if patch.had_original is None:
-        eff_style = patch.original_style
-        eff_ref = patch.original_ref
-        eff_has_ref = True if eff_ref is not None else None
-        return eff_style, eff_ref, eff_has_ref
-    return None, None, None
 
 
 def _collection_backings(node):
@@ -2407,9 +1798,8 @@ def _assert_no_aliased_containers(value: Any, *, snapshots=None) -> None:
             return
         if id(node) in seen:
             raise ValueError(
-                "Cannot apply or normalise patches against a target with aliased or cyclic "
-                "containers; construct a detached copy (e.g. ConfigDocument.from_dict "
-                "or thaw_copy) first"
+                "Cannot apply patches against a target with aliased or cyclic "
+                "containers; construct a detached copy (e.g. thaw_copy) first"
             )
         seen[id(node)] = node
         _reject_unsupported_collection_hooks(node)
@@ -2454,30 +1844,21 @@ def _assert_no_aliased_containers(value: Any, *, snapshots=None) -> None:
     _walk(value)
 
 
-def verify_patch_replay(
-    target: Mapping,
-    patches: Sequence[ConfigPatch],
-    *,
-    style_ledger: StyleLedger | None = None,
-) -> None:
-    """Check collected science groups before writing or rebasing their originals."""
+def verify_patch_replay(target: Mapping, patches: Sequence[ConfigPatch]) -> None:
+    """Check collected science groups before writing them."""
     if any(p.replay is not None for p in patches):
         from .patches import verify_science_replay  # ruff: ignore[import-outside-top-level]
 
-        verify_science_replay(target, patches, style_ledger=style_ledger)
+        verify_science_replay(target, patches)
 
 
 def apply_patches_in_place(
-    target: dict[str, Any],
-    patches: Sequence[ConfigPatch],
-    *,
-    style_ledger: StyleLedger | None = None,
+    target: dict[str, Any], patches: Sequence[ConfigPatch]
 ) -> dict[str, Any]:
     """Apply a sequence of :class:`ConfigPatch` mutations to *target* in place.
 
-    Shared by :meth:`ConfigDocument.apply_patches`, :meth:`PatchPlan.apply_to_dict`,
-    and selective suggestion application so all entry points enforce identical
-    validation semantics:
+    Shared by :meth:`PatchPlan.apply_to_dict` and selective suggestion
+    application so all entry points enforce identical validation semantics:
 
     - ``set`` raises :class:`ValueError` if the path cannot be written.
     - ``delete`` raises :class:`ValueError` if the parent container does not
@@ -2485,60 +1866,41 @@ def apply_patches_in_place(
       key from an existing mapping parent is an idempotent no-op.
     - ``nullify_tree`` raises :class:`ValueError` if the path cannot be resolved.
     """
-    return _apply_verified_patches_in_place(
-        target, patches, style_ledger=style_ledger, verify_replay=True
-    )
+    return _apply_verified_patches_in_place(target, patches, verify_replay=True)
 
 
 def _apply_verified_patches_in_place(
     target: dict[str, Any],
     patches: Sequence[ConfigPatch],
     *,
-    style_ledger: StyleLedger | None = None,
     verify_replay: bool = False,
     alias_checked: bool = False,
 ) -> dict[str, Any]:
     """Preflight external writes. Internal callers own an alias-checked tree."""
     if not patches and isinstance(target, dict):
         return target
-    paths = [
-        p.path_tokens if p.path_tokens is not None else tuple(parse_path_tokens(p.path))
-        for p in patches
-    ]
+    paths = [parse_path_tokens(p.path) for p in patches]
     boundary = nullcontext() if alias_checked else _atomic_edit(target)
     with boundary:
         if verify_replay:
-            verify_patch_replay(target, patches, style_ledger=style_ledger)
+            verify_patch_replay(target, patches)
             # Exercise unguarded writes too, including deletes after other edits.
-            _write_batch(_prepare_working_dict(target), patches, paths, style_ledger)
-        _write_batch(target, patches, paths, style_ledger)
+            _write_batch(_prepare_working_dict(target), patches, paths)
+        _write_batch(target, patches, paths)
     return target
 
 
-def _write_batch(target, patches, paths, style_ledger):
+def _write_batch(target, patches, paths):
     for patch, tokens in zip(patches, paths, strict=True):
         if patch.action not in _VALID_PATCH_ACTIONS:
             raise ValueError(
                 f"Unsupported patch action {patch.action!r} at path {patch.path!r}"
             )
         if patch.action == "set":
-            eff_style, eff_ref, eff_has_ref = _resolve_patch_write_metadata(patch)
-            applied = _write_tokens(
-                target,
-                tokens,
-                patch.new_value,
-                default_wrapped=patch.default_wrapped,
-                style_ledger=style_ledger,
-                original_style=eff_style,
-                original_ref=eff_ref,
-                has_ref=eff_has_ref,
-                replace_raw=patch.replace_raw,
-            )
-            if not applied:
+            if not _write_tokens(target, tokens, patch.new_value):
                 raise ValueError(f"Failed to apply 'set' patch at path {patch.path!r}")
         elif patch.action == "delete":
             _delete_entry(target, tokens, patch.path)
-            _prune_created_ancestors(target, tokens, patch.prune_ancestor)
         elif patch.action == "nullify_tree":
             applied = _nullify_at_tokens(
                 target,
@@ -2549,577 +1911,15 @@ def _write_batch(target, patches, paths, style_ledger):
                 raise ValueError(
                     f"Failed to apply 'nullify_tree' patch at path {patch.path!r}"
                 )
-        _repack_tuple_ancestors(target, tokens, patch.repack_tuples)
-
-
-class ConfigDocument:
-    """Canonical in-memory representation of a SUEWS YAML configuration.
-
-    Holds the parsed mapping alongside its immutable :class:`StyleLedger`,
-    optional original text, and source path, providing style-preserving reads,
-    GRIDID maps, patch normalisation and application, read-only typed views,
-    and style-preserving YAML serialisation.
-    """
-
-    def __init__(
-        self,
-        data: dict[str, Any],
-        *,
-        source_path: str | Path | None = None,
-        raw_text: str | None = None,
-        style_ledger: StyleLedger | None = None,
-    ) -> None:
-        self.data = detached_copy(data, copy_leaf=_copy_payload, preserve_tuples=True)
-        self.source_path: Path | None = (
-            Path(source_path) if source_path is not None else None
-        )
-        self.raw_text: str | None = raw_text
-        if style_ledger is not None:
-            self.style_ledger: StyleLedger = style_ledger
-        elif raw_text is not None:
-            self.style_ledger = StyleLedger.from_yaml_text(raw_text, data=self.data)
-        else:
-            self.style_ledger = StyleLedger.from_mapping(self.data)
-
-    @classmethod
-    def from_text(
-        cls,
-        raw_text: str,
-        *,
-        source_path: str | Path | None = None,
-        normalise: bool = True,
-        flatten_physics: bool = False,
-    ) -> ConfigDocument:
-        """Load YAML text into a :class:`ConfigDocument`, capturing its :class:`StyleLedger`."""
-        loaded = load_user_yaml(raw_text)
-        if not isinstance(loaded, dict):
-            raise ValueError("YAML root is not a mapping")
-        ledger = StyleLedger.from_yaml_text(raw_text, data=loaded)
-        return cls.from_dict(
-            loaded,
-            source_path=source_path,
-            raw_text=raw_text,
-            normalise=normalise,
-            flatten_physics=flatten_physics,
-            style_ledger=ledger,
-        )
-
-    @classmethod
-    def from_yaml(
-        cls,
-        source: str | Path,
-        *,
-        normalise: bool = True,
-        flatten_physics: bool = False,
-    ) -> ConfigDocument:
-        """Load YAML text or a file supplied as a Path through the shared reader."""
-        reader = cls.from_file if isinstance(source, Path) else cls.from_text
-        return reader(source, normalise=normalise, flatten_physics=flatten_physics)
-
-    @classmethod
-    def from_file(
-        cls,
-        path: str | Path,
-        *,
-        normalise: bool = True,
-        flatten_physics: bool = False,
-    ) -> ConfigDocument:
-        """Load a YAML file into a :class:`ConfigDocument`."""
-        file_path = Path(path)
-        raw_text = file_path.read_text(encoding="utf-8")
-        return cls.from_text(
-            raw_text,
-            source_path=file_path,
-            normalise=normalise,
-            flatten_physics=flatten_physics,
-        )
-
-    @classmethod
-    def from_dict(
-        cls,
-        data: Mapping[str, Any],
-        *,
-        source_path: str | Path | None = None,
-        raw_text: str | None = None,
-        normalise: bool = True,
-        flatten_physics: bool = False,
-        style_ledger: StyleLedger | None = None,
-    ) -> ConfigDocument:
-        """Construct a :class:`ConfigDocument` from an in-memory mapping."""
-        frozen = isinstance(data, (MappingProxyType, _ReadOnlyMaterialisingMapping))
-        working = detached_copy(
-            data, copy_leaf=thaw_copy if frozen else _copy_payload, preserve_tuples=not frozen
-        )
-        check_renderable_int_values(working)
-        if style_ledger is not None:
-            ledger = style_ledger
-        elif raw_text is not None:
-            ledger = StyleLedger.from_yaml_text(raw_text, data=working)
-        else:
-            ledger = StyleLedger.from_mapping(working)
-
-        if normalise:
-            # Current readable forms only, as the loader reads them: public
-            # physics aliases and families are folded, and profile keys made
-            # canonical. Older field spellings and forms are not renamed or
-            # moved here; the converter owns them (gh#2671).
-            flatten_valid_selectors(working)
-            relocations = _collect_stebbs_physics_relocations(working, ledger)
-            if relocations:
-                ledger = ledger.remap_paths(relocations)
-            ledger = _refresh_normalised_physics_ledger(working, ledger)
-            pre_profile = thaw_copy(working)
-            working, profile_changed = normalise_hourly_profile_keys_in_raw_config(
-                working
-            )
-            if profile_changed:
-                profile_renames, parent_key_renames = (
-                    _collect_mapping_key_renames_with_orders(pre_profile, working)
-                )
-                if profile_renames or parent_key_renames:
-                    ledger = ledger.remap_paths(
-                        profile_renames, parent_key_renames=parent_key_renames
-                    )
-        if flatten_physics:
-            flatten_valid_selectors(working)
-            stebbs_relocations = _collect_stebbs_physics_relocations(working, ledger)
-            if stebbs_relocations:
-                ledger = ledger.remap_paths(stebbs_relocations)
-            ledger = _refresh_normalised_physics_ledger(working, ledger)
-        return cls(
-            working,
-            source_path=source_path,
-            raw_text=raw_text,
-            style_ledger=ledger,
-        )
-
-    from_mapping = from_dict
-
-    def clone(self) -> ConfigDocument:
-        """Return an independent deep copy of this document preserving its style ledger."""
-        return ConfigDocument(
-            _copy_payload(self.data),
-            source_path=self.source_path,
-            raw_text=self.raw_text,
-            style_ledger=self.style_ledger,
-        )
-
-    def gridid_map(self) -> dict[int, Any]:
-        """Return ``{site_index: gridiv}`` for every site in the document."""
-        return site_gridid_map(self.data)
-
-    def read(self, path: str, default: Any = None) -> Any:
-        """Read the scalar or subtree at *path*, unwrapping leaf ``RefValue``."""
-        return read_path(self.data, path, default=default)
-
-    def frozen_data(self) -> Mapping[str, Any]:
-        """Return a deeply immutable ``MappingProxyType`` snapshot of ``self.data``."""
-        return deep_freeze(self.data)
-
-    def typed_view(self) -> TypedConfigView:
-        """Return a read-only :class:`TypedConfigView` over this document."""
-        from ..rules.typed_view import TypedConfigView  # noqa: PLC0415
-
-        return TypedConfigView.from_document(self)
-
-    def normalise_patches(
-        self,
-        patches: Sequence[ConfigPatch],
-        *,
-        expand_nullify_tree: bool = True,
-        drop_noops: bool = True,
-        coalesce: bool = True,
-    ) -> list[ConfigPatch]:
-        """Normalise *patches* against this document so every patch carries original values."""
-        from .patch_normaliser import normalise_patches  # noqa: PLC0415
-
-        return normalise_patches(
-            patches,
-            self,
-            expand_nullify_tree=expand_nullify_tree,
-            drop_noops=drop_noops,
-            coalesce=coalesce,
-        )
-
-    def apply_patches(
-        self,
-        patches: Sequence[ConfigPatch],
-        *,
-        normalise: bool = False,
-    ) -> ConfigDocument:
-        """Return a new :class:`ConfigDocument` with *patches* applied in order."""
-        if patches and not normalise:
-            _assert_no_aliased_containers(self.data)
-        effective_patches = self.normalise_patches(patches) if normalise else patches
-        target = self.clone()
-        apply_patches_in_place(
-            target.data, effective_patches, style_ledger=self.style_ledger
-        )
-        target.raw_text = None
-        return target
-
-    def dump_yaml(
-        self,
-        *,
-        header: str | None = None,
-        preserve_style: bool = True,
-        preserve_leading_comments: bool = False,
-    ) -> str:
-        """Serialise the document mapping to YAML text with optional style preservation."""
-        if preserve_style:
-            return dump_yaml_with_style(
-                self.data,
-                self.style_ledger,
-                header=header,
-                preserve_leading_comments=preserve_leading_comments,
-            )
-        return dump_yaml_with_style(
-            self.data,
-            None,
-            header=header,
-            preserve_leading_comments=False,
-        )
-
-
-def _collect_stebbs_physics_relocations(
-    working: Mapping[str, Any], ledger: StyleLedger
-) -> dict[str, str]:
-    """Map folded STEBBS and orthogonal physics paths onto their canonical paths."""
-    model = working.get("model")
-    if not isinstance(model, Mapping):
-        return {}
-    physics = model.get("physics")
-    if not isinstance(physics, Mapping):
-        return {}
-    relocations: dict[str, str] = {}
-    stebbs = physics.get("stebbs")
-    if isinstance(stebbs, Mapping):
-        for flat_key, target_leaf in folded_leaves(
-            "ModelPhysics", "stebbs", own_only=True
-        ).items():
-            if target_leaf not in stebbs:
-                continue
-            old_path = f"model.physics.{flat_key}"
-            new_path = f"model.physics.stebbs.{target_leaf}"
-            if old_path in ledger and new_path not in ledger:
-                relocations[old_path] = new_path
-    for alias_key, canon_key in PHYSICS_PUBLIC_KEY_ALIASES.items():
-        old_path = f"model.physics.{alias_key}"
-        new_path = f"model.physics.{canon_key}"
-        if canon_key in physics and old_path in ledger and new_path not in ledger:
-            relocations[old_path] = new_path
-    if isinstance(stebbs, Mapping):
-        for alias_key, canon_key in STEBBS_PUBLIC_KEY_ALIASES.items():
-            old_path = f"model.physics.stebbs.{alias_key}"
-            new_path = f"model.physics.stebbs.{canon_key}"
-            if canon_key in stebbs and old_path in ledger and new_path not in ledger:
-                relocations[old_path] = new_path
-    orthogonal_moves = (
-        (
-            "model.physics.kdown_split_method.constant.sw_dn_direct_frac",
-            "sw_dn_direct_frac",
-        ),
-        ("model.physics.storage_heat.ohm.include_qf", "ohm_inc_qf"),
-        ("model.physics.storage_heat.ohm_inc_qf", "ohm_inc_qf"),
-        ("model.physics.storage_heat.ohmincqf", "ohm_inc_qf"),
-    )
-    for old_path, flat_leaf in orthogonal_moves:
-        new_path = f"model.physics.{flat_leaf}"
-        if flat_leaf in physics and old_path in ledger and new_path not in ledger:
-            relocations[old_path] = new_path
-    return relocations
-
-
-def _sync_normalised_container_style(
-    ledger: StyleLedger, path: str, entry: Any, existing: PathStyle | None
-) -> StyleLedger:
-    """Refresh *path* when normalisation turned a scalar/wrapper into a bare container or scalar."""
-    if isinstance(entry, Mapping):
-        if (
-            existing is not None
-            and existing.is_container
-            and existing.wrapper_style == "bare"
-            and existing.ref is None
-            and not existing.has_ref
-        ):
-            return ledger
-        return ledger.with_entry(
-            path,
-            PathStyle(
-                wrapper_style="bare",
-                flow_style=(
-                    existing.flow_style
-                    if existing is not None and existing.is_container
-                    else None
-                ),
-                key_order=tuple(entry.keys()),
-                source_line=existing.source_line if existing is not None else None,
-                is_container=True,
-            ),
-        )
-    if isinstance(entry, (list, tuple)):
-        if existing is None or (
-            existing.wrapper_style == "bare"
-            and existing.ref is None
-            and not existing.has_ref
-        ):
-            return ledger
-        return ledger.with_entry(
-            path,
-            PathStyle(
-                wrapper_style="bare",
-                flow_style=existing.flow_style if existing.is_container else None,
-                source_line=existing.source_line,
-                is_container=any(
-                    isinstance(item, (Mapping, list, tuple)) for item in entry
-                ),
-            ),
-        )
-    if existing is not None and (
-        existing.is_container
-        or existing.wrapper_style != "bare"
-        or existing.ref is not None
-        or existing.has_ref
-    ):
-        return ledger.with_entry(
-            path,
-            PathStyle(
-                wrapper_style="bare",
-                scalar_style=(
-                    existing.scalar_style if existing.wrapper_style == "bare" else None
-                ),
-                source_line=existing.source_line,
-                is_container=False,
-            ),
-        )
-    return ledger
-
-
-def _sync_normalised_entry_style(
-    ledger: StyleLedger,
-    path: str,
-    entry: Any,
-    *,
-    fallback_source_line: int | None = None,
-) -> StyleLedger:
-    """Refresh *path* in *ledger* when physics normalisation rewrote its representation."""
-    existing = ledger.get(path)
-    eff_source_line = (
-        existing.source_line if existing is not None else fallback_source_line
-    )
-    if is_ref_wrapper(entry):
-        raw_ref = entry.get("ref")
-        ref_map = raw_ref if isinstance(raw_ref, Mapping) else None
-        has_ref = "ref" in entry
-        frozen_ref = deep_freeze(ref_map) if ref_map is not None else None
-        if (
-            existing is not None
-            and not existing.is_container
-            and existing.wrapper_style == "ref_value"
-            and existing.has_ref == has_ref
-            and existing.ref == frozen_ref
-        ):
-            return ledger
-        return ledger.with_entry(
-            path,
-            PathStyle(
-                wrapper_style="ref_value",
-                ref=ref_map,
-                flow_style=existing.flow_style if existing is not None else None,
-                value_flow_style=(
-                    existing.value_flow_style
-                    if existing is not None and not existing.is_container
-                    else None
-                ),
-                value_scalar_style=(
-                    existing.value_scalar_style
-                    if existing is not None and not existing.is_container
-                    else None
-                ),
-                key_order=tuple(entry.keys()),
-                source_line=eff_source_line,
-                has_ref=has_ref,
-                is_container=False,
-            ),
-        )
-    if is_ref_only(entry):
-        raw_ref = entry.get("ref")
-        ref_map = raw_ref if isinstance(raw_ref, Mapping) else None
-        frozen_ref = deep_freeze(ref_map) if ref_map is not None else None
-        if (
-            existing is not None
-            and not existing.is_container
-            and existing.wrapper_style == "ref_only"
-            and existing.has_ref
-            and existing.ref == frozen_ref
-        ):
-            return ledger
-        return ledger.with_entry(
-            path,
-            PathStyle(
-                wrapper_style="ref_only",
-                ref=ref_map,
-                flow_style=existing.flow_style if existing is not None else None,
-                key_order=tuple(entry.keys()),
-                source_line=eff_source_line,
-                has_ref=True,
-                is_container=False,
-            ),
-        )
-    return _sync_normalised_container_style(ledger, path, entry, existing)
-
-
-def _refresh_normalised_physics_ledger(
-    working: Mapping[str, Any], ledger: StyleLedger
-) -> StyleLedger:
-    """Keep physics selector ledger entries aligned after nested/orthogonal flattening."""
-    model = working.get("model")
-    if not isinstance(model, Mapping):
-        return ledger
-    physics = model.get("physics")
-    if not isinstance(physics, Mapping):
-        return ledger
-    prev_stebbs = ledger.get("model.physics.stebbs")
-    stebbs_master_line = (
-        prev_stebbs.source_line
-        if prev_stebbs is not None and not prev_stebbs.is_container
-        else None
-    )
-    for key, val in physics.items():
-        if isinstance(key, str) and key == "ref":
-            continue
-        ledger = _sync_normalised_entry_style(
-            ledger, _join_key_path("model.physics", key), val
-        )
-    stebbs = physics.get("stebbs")
-    if (
-        isinstance(stebbs, Mapping)
-        and not is_ref_wrapper(stebbs)
-        and not is_ref_only(stebbs)
-    ):
-        for key, val in stebbs.items():
-            if isinstance(key, str) and key == "ref":
-                continue
-            leaf_path = _join_key_path("model.physics.stebbs", key)
-            fallback_line = stebbs_master_line if key == "enabled" else None
-            ledger = _sync_normalised_entry_style(
-                ledger, leaf_path, val, fallback_source_line=fallback_line
-            )
-            if (
-                key == "enabled"
-                and not isinstance(val, Mapping)
-                and leaf_path not in ledger
-                and prev_stebbs is not None
-                and not prev_stebbs.is_container
-            ):
-                ledger = ledger.with_entry(
-                    leaf_path,
-                    PathStyle(
-                        wrapper_style="bare",
-                        source_line=stebbs_master_line,
-                        is_container=False,
-                    ),
-                )
-    return ledger
-
-
-def _typed_mapping_key(key: Any) -> tuple[type[Any], Any]:
-    return (type(key), key)
-
-
-def _match_profile_key_renames(
-    before: Mapping[Any, Any],
-    after_by_typed: dict[tuple[type[Any], Any], Any],
-) -> list[tuple[Any, str]]:
-    """Pair raw profile keys in *before* with their canonical string keys in *after*."""
-    matched: list[tuple[Any, str]] = []
-    seen_new: set[str] = set()
-    for old_k in before:
-        try:
-            new_k = normalise_hourly_profile_key(old_k)
-        except ValueError:
-            return []
-        if _typed_mapping_key(new_k) not in after_by_typed or new_k in seen_new:
-            return []
-        seen_new.add(new_k)
-        matched.append((old_k, new_k))
-    return matched
-
-
-def _collect_mapping_key_renames_with_orders(
-    before: Any, after: Any, prefix: str = ""
-) -> tuple[dict[str, str], dict[str, dict[tuple[type[Any], Any], Any]]]:
-    """Collect path and parent-container key-order renames produced by profile normalisation."""
-    renames: dict[str, str] = {}
-    parent_orders: dict[str, dict[tuple[type[Any], Any], Any]] = {}
-    if isinstance(before, Mapping) and isinstance(after, Mapping):
-        if len(before) == len(after):
-            before_by_typed = {_typed_mapping_key(k): k for k in before}
-            after_by_typed = {_typed_mapping_key(k): k for k in after}
-            if before_by_typed.keys() == after_by_typed.keys():
-                for typed_k, old_k in before_by_typed.items():
-                    new_k = after_by_typed[typed_k]
-                    child_path = _join_key_path(prefix, new_k)
-                    sub_ren, sub_ord = _collect_mapping_key_renames_with_orders(
-                        before[old_k], after[new_k], child_path
-                    )
-                    renames.update(sub_ren)
-                    parent_orders.update(sub_ord)
-            else:
-                for old_k, new_k in _match_profile_key_renames(before, after_by_typed):
-                    old_path = _join_key_path(prefix, old_k)
-                    new_path = _join_key_path(prefix, new_k)
-                    if old_path != new_path:
-                        renames[old_path] = new_path
-                    if type(old_k) is not type(new_k) or old_k != new_k:
-                        parent_orders.setdefault(prefix, {})[
-                            _typed_mapping_key(old_k)
-                        ] = new_k
-                    sub_ren, sub_ord = _collect_mapping_key_renames_with_orders(
-                        before[old_k], after[new_k], new_path
-                    )
-                    renames.update(sub_ren)
-                    parent_orders.update(sub_ord)
-    elif (
-        isinstance(before, list)
-        and isinstance(after, list)
-        and len(before) == len(after)
-    ):
-        for idx, (b_item, a_item) in enumerate(zip(before, after)):
-            child_prefix = f"{prefix}[{idx}]" if prefix else f"[{idx}]"
-            sub_ren, sub_ord = _collect_mapping_key_renames_with_orders(
-                b_item, a_item, child_prefix
-            )
-            renames.update(sub_ren)
-            parent_orders.update(sub_ord)
-    return renames, parent_orders
-
-
-def _collect_mapping_key_renames(
-    before: Any, after: Any, prefix: str = ""
-) -> dict[str, str]:
-    """Collect path renames produced by profile-key normalisation (e.g. ``1``/``"01"`` -> ``"1"``)."""
-    renames, _orders = _collect_mapping_key_renames_with_orders(before, after, prefix)
-    return renames
 
 
 __all__ = [
-    "ConfigDocument",
     "ConfigPatch",
     "MappingKey",
     "PatchAction",
-    "PathStyle",
     "PathToken",
-    "StyleLedger",
-    "WrapperStyle",
-    "apply_nullify_tree_at_path",
-    "apply_nullify_tree_at_tokens",
     "apply_patches_in_place",
-    "canonicalise_path",
-    "canonicalise_token",
     "deep_freeze",
-    "delete_path",
-    "find_first_created_ancestor",
     "format_path_tokens",
     "format_pydantic_loc",
     "is_ref_only",
@@ -3127,16 +1927,10 @@ __all__ = [
     "make_key_token",
     "nullify_tree_in_place",
     "parse_path_tokens",
-    "path_exists",
-    "read_path",
-    "read_raw_path",
     "read_raw_tokens",
     "read_scalar",
     "site_gridid",
     "site_gridid_map",
     "thaw_copy",
     "unwrap_entry",
-    "write_path",
-    "write_scalar",
-    "write_tokens",
 ]

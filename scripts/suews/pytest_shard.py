@@ -1,4 +1,4 @@
-"""Deterministic test sharding for the CI api lane, without a new dependency.
+"""Deterministic test sharding for the CI test lanes, without a new dependency.
 
 Load this module as a pytest plugin and pass ``--suews-shard K/N`` to keep
 only the collected tests whose node id hashes to shard ``K`` of ``N``; the
@@ -8,9 +8,9 @@ same on every platform, interpreter and xdist worker (Python's built-in
 different selection, which xdist rejects). The N shards are disjoint and
 together cover every collected test.
 
-The split is by node id rather than by file because one file dominates the
-Windows api lane: ``test/native/test_stream_chunk.py`` was 37% of its test wall
-time in run 44997671456, so a file-level split left one shard at 1.35 times
+The split is by node id rather than by file because one file can dominate a
+lane: ``test/native/test_stream_chunk.py`` was 37% of the Windows lane's test
+wall time in run 44997671456, so a file-level split left one shard at 1.35 times
 an even half, against 1.02 to 1.03 for the node-id split across three
 pull-request runs. The cost is that a module-scoped fixture used by tests
 in both shards is built once in each.

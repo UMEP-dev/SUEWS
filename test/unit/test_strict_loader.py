@@ -24,6 +24,7 @@ import yaml
 from supy.cmd.suews_cli import cli
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.type import SITE_AIR_TEMPERATURE_FIELDS
 from supy.util.converter.yaml_upgrade import upgrade_yaml
 
 pytestmark = [
@@ -120,10 +121,10 @@ def test_unknown_key_refused_at_every_mapping_node():
 
 
 def test_unknown_key_refused_in_wrapped_stebbs_field():
-    """A key inside the computed ``deep_soil_temperature`` is refused too."""
+    """A key beside a STEBBS field's ``value`` is refused too."""
     data = _sample()
     stebbs = data["sites"][0]["properties"]["stebbs"]
-    stebbs["deep_soil_temperature"] = {PROBE_KEY: 123}
+    stebbs["depth_ground"] = {"value": 2.0, PROBE_KEY: 123}
 
     with pytest.raises(ValueError, match=PROBE_KEY):
         SUEWSConfig.from_dict(data)
@@ -386,6 +387,10 @@ def _with_loader_era_spellings(doc: dict, pick: int = 0) -> tuple[dict, list[str
     """Put an older spelling in place of every name that has one, at every node."""
     by_new = _older_spellings_by_name()
     doc = copy.deepcopy(doc)
+    # These two sat under ``stebbs`` until 2026.6.dev32 (#2932).
+    props = doc["sites"][0]["properties"]
+    for name in SITE_AIR_TEMPERATURE_FIELDS:
+        props["stebbs"][name] = props.pop(name)
     done: list[str] = []
 
     def walk(node, parent, path):
@@ -603,6 +608,80 @@ def test_unknown_key_in_converted_file_is_not_sent_to_convert(tmp_path):
     assert "labelled 2026.6.dev24" in message
     assert "converting the file again keeps them" in message
     assert "Try: suews-convert" not in message
+
+
+@pytest.mark.parametrize("route", ["upgrade_yaml", "convert", "migrate"])
+@pytest.mark.parametrize(
+    ("written", "from_ver", "named"),
+    [
+        ({"schema_version": "2026.6.dev30"}, None, "labelled 2026.6.dev30 and"),
+        (
+            {"schema_version": "2026.6.dev30"},
+            CURRENT_SCHEMA_VERSION,
+            "labelled 2026.6.dev30 and",
+        ),
+        ({}, "2026.6.dev30", "labelled (none; read as 2026.6.dev30) and"),
+        (
+            {},
+            CURRENT_SCHEMA_VERSION,
+            f"labelled (none; read as {CURRENT_SCHEMA_VERSION}) and",
+        ),
+        ({"config_version": "v1.0"}, None, "labelled (none) and"),
+        (
+            {"schema_version": CURRENT_SCHEMA_VERSION},
+            "2026.6.dev30",
+            "already declares the current schema version",
+        ),
+    ],
+    ids=["old", "old-as-current", "none", "none-as-current", "legacy-key", "current"],
+)
+def test_migration_refusal_names_the_label_on_disk(
+    tmp_path, route, written, from_ver, named
+):
+    """A migrated file that fails is described by its own label (gh#3057)."""
+    data = _sample()
+    data.pop("schema_version")
+    data.update(written)
+    data["sites"][0]["properties"][PROBE_KEY] = 1
+    source = _write(tmp_path / "old.yml", data)
+    target = tmp_path / "out" / "new.yml"
+    target.parent.mkdir()
+
+    if route == "upgrade_yaml":
+        with pytest.raises(ValueError) as excinfo:
+            upgrade_yaml(source, target, from_ver=from_ver)
+        message = str(excinfo.value)
+    else:
+        if route == "convert":
+            args = ["convert", "-i", str(source), "-o", str(target)]
+            args += ["-f", from_ver] if from_ver else []
+        else:
+            args = ["schema", "migrate", "--output-dir", str(target.parent), str(source)]
+            args += ["--from", from_ver] if from_ver else []
+        result = CliRunner().invoke(cli, args)
+        assert result.exit_code != 0
+        message = result.output
+
+    assert PROBE_KEY in message
+    assert named in message
+    if written.get("schema_version") != CURRENT_SCHEMA_VERSION:
+        assert "already declares the current schema version" not in message
+    assert list(target.parent.iterdir()) == []
+
+
+@pytest.mark.parametrize("state", ["qn_surfs", "ustar"])
+def test_migration_refusal_does_not_suggest_the_conversion_it_is(tmp_path, state):
+    """A saved state an older file supplies is refused without "convert it first"."""
+    data = _sample()
+    data["schema_version"] = "2026.6.dev30"
+    value = [5.0] * 7 if state == "qn_surfs" else 5.0
+    data["sites"][0]["initial_states"][state] = value
+    source = _write(tmp_path / "old.yml", data)
+
+    with pytest.raises(ValueError, match=state) as excinfo:
+        upgrade_yaml(source, tmp_path / "new.yml")
+
+    assert "onvert the file" not in str(excinfo.value)
 
 
 @pytest.mark.parametrize("label", ["2099.1", True, False, [], {}])

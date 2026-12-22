@@ -193,8 +193,6 @@ _NOT_FIELD_NAMES = {
 }
 # Only the first element of these harvested pairs is a field name.
 _KEYS_ONLY = {
-    # The old table keyed each entry by (field, method name).
-    "physics_families:_DEPRECATED_PHYSICS_NAMES",
     "yaml_upgrade:_ARCH_DROPS_2026_1_TO_CURRENT",
     "yaml_upgrade:_ARCH_DROPS_TO_DEV11",
     "yaml_upgrade:_STEBBS_DROPS_2025_12_TO_2026_1",

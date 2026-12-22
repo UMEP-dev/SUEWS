@@ -169,8 +169,8 @@ The [parent build workflow](../../../.github/workflows/build-publish_to_pypi.yml
 [`rust_capi_observer` path filter](../../../.github/path-filters.yml) matches.
 It passes the merge-group head SHA (or `github.sha`) to the child. The parent's
 `PR build validation` job depends on `rust_capi_observer` and passes its result
-and changed flag to [pr-gate.sh](../../../.github/scripts/pr-gate.sh), whose
-`check_path_filtered_producer` enforces success when the filter matches.
+and changed flag to [pr-gate.sh](../../../.github/scripts/pr-gate.sh), which
+requires success when the filter matches.
 The standalone observer retains its path-filtered `pull_request` trigger; it
 has no standalone `merge_group` trigger. Merge-queue enforcement comes through
 the parent, not the standalone run

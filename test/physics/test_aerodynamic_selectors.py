@@ -20,6 +20,7 @@ import yaml
 from supy import SUEWSSimulation
 from supy.cmd.suews_cli import cli
 from supy.data_model import ModelPhysics, SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -64,7 +65,7 @@ def _unwrap(value):
 
 def _extract_four(physics) -> dict[str, int]:
     if isinstance(physics, dict):
-        return {k: int(_unwrap(physics[k])) for k in SELECTORS}
+        physics = ModelPhysics.model_validate(physics)
     return {k: int(_unwrap(getattr(physics, k))) for k in SELECTORS}
 
 
@@ -190,12 +191,11 @@ def _run_variant(physics_overrides: dict, forcing_df, *, site_mutator=None):
     raw = _sample_raw()
     for key, val in physics_overrides.items():
         raw["model"]["physics"][key] = {"value": val}
+    respell_options(raw)
     if site_mutator is not None:
         site_mutator(raw["sites"][0]["properties"])
     cfg = SUEWSConfig.from_dict(raw)
-    frame, _ = _run_config_frame(
-        cfg.model_dump(exclude_none=True, mode="json"), forcing_df
-    )
+    frame, _ = _run_config_frame(_run_rust._engine_document(cfg), forcing_df)
     return frame
 
 
@@ -303,10 +303,10 @@ def test_python_exports_preserve_defaults_on_inactive_combinations():
     ) == DOCUMENTED_DEFAULTS
 
     d_min = deepcopy(raw)
-    d_min["model"]["physics"]["emissions"] = 0
-    d_min["model"]["physics"]["storage_heat"] = 0
+    d_min["model"]["physics"]["emissions"] = "observed"
+    d_min["model"]["physics"]["storage_heat"] = "observed"
     d_min["model"]["physics"].pop("snow_use", None)
-    d_min["model"]["physics"]["snow"] = 0
+    d_min["model"]["physics"]["snow"] = "disabled"
     c_min = SUEWSConfig.from_dict(d_min)
     assert _extract_four(
         yaml.safe_load(_run_rust.config_to_engine_yaml(c_min))["model"]["physics"]
@@ -322,6 +322,7 @@ def test_omitted_source_selectors_match_explicit_defaults_in_oop_and_cli(
     explicit_raw = deepcopy(raw)
     for key, val in DOCUMENTED_DEFAULTS.items():
         explicit_raw["model"]["physics"][key] = {"value": val}
+    respell_options(explicit_raw)
 
     sim_omitted = SUEWSSimulation()
     sim_omitted.update_config(raw, auto_load_forcing=False)
@@ -329,10 +330,10 @@ def test_omitted_source_selectors_match_explicit_defaults_in_oop_and_cli(
     sim_explicit.update_config(explicit_raw, auto_load_forcing=False)
 
     df_omitted, state_omitted = _run_config_frame(
-        sim_omitted.config.model_dump(exclude_none=True, mode="json"), forcing_df
+        _run_rust._engine_document(sim_omitted.config), forcing_df
     )
     df_explicit, state_explicit = _run_config_frame(
-        sim_explicit.config.model_dump(exclude_none=True, mode="json"), forcing_df
+        _run_rust._engine_document(sim_explicit.config), forcing_df
     )
     np.testing.assert_array_equal(df_omitted.to_numpy(), df_explicit.to_numpy())
     assert json.loads(state_omitted) == json.loads(state_explicit)
@@ -395,7 +396,11 @@ def test_native_python_callers_reject_invalid_selectors_before_output(
         native_reject_context
     )
     invalid_payload = _dump_yaml(invalid)
-    pattern = rf"`model\.physics\.{selector}`"
+    if bad_value is True:
+        # Read as code 1, which is refused with the name to write (gh#2914).
+        pattern = rf"[\s\S]*model\.physics\.{selector}: true -> "
+    else:
+        pattern = rf"`model\.physics\.{selector}`"
 
     with pytest.raises(RuntimeError, match=pattern):
         rust_module.run_suews(invalid_payload, forcing_flat, n_steps)
@@ -490,7 +495,11 @@ def test_standalone_engine_rejects_invalid_selectors_without_writing_output(
     )
 
     assert result.returncode != 0
-    assert f"`model.physics.{selector}`" in result.stderr
+    if raw_snippet == "true":
+        # Read as code 1, which is refused with the name to write (gh#2914).
+        assert f"model.physics.{selector}: true -> " in result.stderr
+    else:
+        assert f"`model.physics.{selector}`" in result.stderr
     assert "suews run" in result.stderr
     assert not (tmp_path / "suews_output.arrow").exists()
     assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
@@ -664,6 +673,7 @@ def test_numerical_parity_between_python_and_standalone_engine_on_wet_windy_case
     control["end_time"] = case["end_time"]
     for key, val in case["physics"].items():
         raw["model"]["physics"][key] = {"value": val}
+    respell_options(raw)
 
     sim = SUEWSSimulation()
     sim.update_config(raw)

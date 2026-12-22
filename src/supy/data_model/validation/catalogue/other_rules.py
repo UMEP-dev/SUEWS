@@ -7,6 +7,7 @@ from ...core.state import SOILSTORE_DRY_START_MM, SurfaceInitialState
 from ...core.type import (
     is_biogenic_co2_active,
     is_ohm_active_for_storage_heat,
+    resolve_snow_use_code,
 )
 from ..applicability import (
     decide_rule_applicability,
@@ -70,6 +71,7 @@ from ..rules.typed_view import (
 )
 from ..source_values import source_view
 from ..problem_codes import CHECK_PASSED
+from .field_paths import field_paths, property_paths
 from .land_cover_rules import drain_equation, routing_block
 from .rules_core import (
     RulesRegistry,
@@ -405,10 +407,43 @@ def _specialist_errors(context, view):
     physics=False,
     destructive=False,
     reads=(
-        "model.physics",
-        "sites.*.properties.land_cover",
-        "sites.*.properties.vertical_layers",
-        "sites.*.initial_states",
+        *field_paths(
+            "sites.*.gridiv",
+            "model.physics.{emissions,laimethod,net_radiation,roughness_sublayer,"
+            "snow_use,soil_moisture,storage_heat}",
+            "sites.*.initial_states.<land>.soilstore",
+        ),
+        *property_paths(
+            "land_cover.<surface>.ohm_coef.summer_dry.{a1,a2,a3}",
+            "land_cover.<surface>.ohm_coef.summer_wet.{a1,a2,a3}",
+            "land_cover.<surface>.ohm_coef.winter_dry.{a1,a2,a3}",
+            "land_cover.<surface>.ohm_coef.winter_wet.{a1,a2,a3}",
+            "land_cover.<surface>.storage_drain_params.{drain_coef_1,drain_coef_2,"
+            "drain_eq,store_cap,store_max,store_min}",
+            "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
+            "land_cover.<surface>.waterdist.{to_<surface>,to_runoff,to_soilstore}",
+            "land_cover.<surface>.{emis,irrigation_fraction,"
+            "ohm_threshold_summer_winter,ohm_threshold_wet_dry,"
+            "saturated_hydraulic_conductivity,sfr,snowpack_limit,soil_density,"
+            "soil_depth,soil_field_capacity,soil_store_capacity,state_limit,"
+            "wet_threshold}",
+            "land_cover.<vegetated>.lai.lai_power.{growth_gdd,growth_lai,"
+            "senescence_lai,senescence_sdd}",
+            "land_cover.<vegetated>.lai.{base_temperature,base_temperature_senescence,"
+            "gdd_base,gdd_full,lai_max,lai_min,lai_type,sdd_base,sdd_full}",
+            "land_cover.<vegetated>.{alb_max,alb_min,alpha_bio_co2,alpha_enh_bioco2,"
+            "beta_bio_co2,beta_enh_bioco2,ie_a,ie_m,max_conductance,min_res_bioco2,"
+            "resp_a,resp_b,theta_bio_co2}",
+            "land_cover.bldgs.{bldgh,faibldg}",
+            "land_cover.dectr.{capacity_max_deciduous,capacity_min_deciduous,"
+            "fai_deciduous_tree,height_deciduous_tree,porosity_max_deciduous,"
+            "porosity_min_deciduous}",
+            "land_cover.evetr.{fai_evergreen_tree,height_evergreen_tree}",
+            "land_cover.water.flowchange",
+            "land_cover.{paved,bldgs,bsoil,water}.alb",
+            "soil_observation",
+            "vertical_layers.{building_frac,veg_frac}",
+        ),
     ),
     depends_on=("physics_params",),
     when_description=(
@@ -472,12 +507,19 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
       the capacity is below 10 mm, zero included, a null value or one above
       the capacity (including the 150 mm default of an omitted value) is an
       error that needs user input.
+    - The soil store capacity of a surface with cover must not be negative.
+      This applies to the paved, building, evergreen, deciduous, grass and
+      bare soil surfaces, not to water, whose soil store is not used.
+    - With snow on, the soil store that a paved or building surface starts
+      with must not exceed the capacity of that surface. ``--science-fixes
+      apply`` lowers it to a capacity of at least 10 mm.
     """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
     results = []
     spartacus_enabled = view.physics.is_spartacus_enabled
+    snow_on = resolve_snow_use_code(view.physics.read("snow_use", 0)) == 1
     complete = not view.physics.rejected
     specialist_errors = _specialist_errors(context, view) if complete else set()
 
@@ -633,14 +675,13 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
 
         if view.physics.rejected:
             continue
-        physics_raw = thaw_for_source_view(view.physics.raw)
         for surface_type, sfr_value in surface_types:
             if sfr_value > 0:
                 surface_props = model_props[surface_type]
                 missing_params, deferred, unreadable = scan_surface(
                     surface_props,
                     surface_type,
-                    physics=physics_raw,
+                    physics=view.physics.raw,
                     soil_included=read_section(props, "soil_observation").state
                     != "malformed",
                 )
@@ -685,6 +726,10 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                             site_idx,
                             site_gridid,
                             sfr_value,
+                            snow_on=snow_on,
+                            fixes_applied=(
+                                str(context.effective_fixes).lower() == "apply"
+                            ),
                         )
                     )
 
@@ -913,11 +958,11 @@ def _half_configured_dls_result(
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.control.start_time",
-        "sites.*.properties.lat",
-        "sites.*.properties.lng",
-        "sites.*.properties.timezone",
-        "sites.*.properties.anthropogenic_emissions",
+        *field_paths("sites.*.gridiv", "model.control.start_time"),
+        *property_paths(
+            "anthropogenic_emissions.{enddls,startdls}",
+            "{lat,lng,timezone}",
+        ),
     ),
     when_description="always",
     level="config_runnable",
@@ -1233,7 +1278,9 @@ def _daywat_flag_results(site) -> list[ValidationResult]:
     bad = {
         day: refusal
         for day in _IRRIGATION_WEEKDAYS
-        for refusal in find_invalid_daywat_flags([(day, weekday_number(daywat.get(day)))])
+        for refusal in find_invalid_daywat_flags([
+            (day, weekday_number(daywat.get(day)))
+        ])
     }
     if not bad:
         return []
@@ -1296,16 +1343,14 @@ def validate_irrigation_doy(
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics.water_use",
-        "sites.*.properties.irrigation.daywat",
-        "sites.*.gridiv",
-        "sites.*.name",
+        *field_paths("sites.*.{name,gridiv}", "model.physics.water_use"),
+        *property_paths("irrigation.daywat.<weekday>"),
     ),
     switch_paths=("model.physics.water_use",),
     when=lambda view: daywat_flags_read(
         resolve_water_use_code(view.physics.read("water_use", 0))
     ),
-    when_description="modelled water use (water_use == 0)",
+    when_description="modelled water use (water_use: modelled)",
     level="config_runnable",
     codes=("value.not_allowed",),
 )
@@ -1315,7 +1360,9 @@ def validate_irrigation_weekday_flags(context) -> list[ValidationResult]:
     The engine reads each flag as an on/off switch. Each must be 0 or 1,
     even when no other weekday enables irrigation.
     """
-    return [issue for site in context.view.sites for issue in _daywat_flag_results(site)]
+    return [
+        issue for site in context.view.sites for issue in _daywat_flag_results(site)
+    ]
 
 
 @RulesRegistry.add_rule(
@@ -1324,16 +1371,20 @@ def validate_irrigation_weekday_flags(context) -> list[ValidationResult]:
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics.water_use",
-        "model.control.start_time",
-        "sites.*.gridiv",
-        "sites.*.properties.irrigation",
-        "sites.*.properties.lat",
-        "sites.*.name",
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.control.start_time",
+            "model.physics.water_use",
+        ),
+        *property_paths(
+            "irrigation.daywat.<weekday>",
+            "irrigation.{ie_end,ie_start}",
+            "lat",
+        ),
     ),
     depends_on=("geographic",),
     read_when_paths=("sites.*.properties.irrigation.ie_start",),
-    when_description="active modelled irrigation (water_use == 0 and any daywat == 1)",
+    when_description="active modelled irrigation (water_use: modelled and any daywat == 1)",
     level="config_runnable",
     codes=(
         "field.missing",
@@ -1348,7 +1399,7 @@ def validate_irrigation_weekday_flags(context) -> list[ValidationResult]:
 def validate_irrigation_parameters(context) -> List[ValidationResult]:
     """Validate the irrigation window for sites with modelled irrigation.
 
-    Applies only where irrigation is modelled (``water_use`` is 0 and
+    Applies only where irrigation is modelled (``water_use: modelled`` and
     irrigation is enabled on at least one day of the week through
     ``daywat``). The start and end days of the irrigation season,
     ``ie_start`` and ``ie_end``, are either both null (no irrigation
@@ -1432,7 +1483,10 @@ def validate_irrigation_parameters(context) -> List[ValidationResult]:
     category="SEASONAL",
     blocking_class="advisory",
     fix="none",
-    reads=("sites.*.properties.land_cover", "sites.*.initial_states"),
+    reads=(
+        *field_paths("sites.*.gridiv", "sites.*.initial_states.<vegetated>.alb_id"),
+        *property_paths("land_cover.<vegetated>.sfr"),
+    ),
     depends_on=("land_cover",),
     when_description="active vegetated surfaces (sfr > 0)",
     level="config_runnable",
@@ -1515,10 +1569,26 @@ SOILSTORE_OMITTED_DEFAULT_MM = float(
 )
 
 
+#: Surfaces that keep an initial ``soilstore`` above the capacity with snow on.
+#: Without snow the excess goes to runoff, and so it does with snow on the
+#: vegetated and bare soil surfaces, unless they start fully snow covered.
+_SNOW_KEEPS_EXCESS_SOILSTORE = frozenset({"paved", "bldgs"})
+
+
 def _check_initial_soilstore(
-    site, surface_type: str, surface_props: Mapping, site_idx: int, site_gridid, sfr: float
+    site,
+    surface_type: str,
+    surface_props: Mapping,
+    site_idx: int,
+    site_gridid,
+    sfr: float,
+    *,
+    snow_on: bool,
+    fixes_applied: bool,
 ) -> list[ValidationResult]:
     """Check one active non-water surface's initial ``soilstore`` against capacity.
+
+    A negative ``soil_store_capacity`` is an error on the capacity itself.
 
     Any initial ``soilstore`` from zero to ``soil_store_capacity`` is valid
     (gh#2697). Below 10 mm on a positive capacity, an explicit value is kept
@@ -1526,8 +1596,11 @@ def _check_initial_soilstore(
     10 mm (zero included), a null value or one above the capacity, including
     the 150 mm default of an omitted value, cannot be repaired automatically
     and is reported as ``needs_input``; capacities of at least 10 mm are left
-    to the ``soilstore_initialisation`` planner. The omitted default is
-    evaluated so YAML and materialised model inputs agree.
+    to the ``soilstore_initialisation`` planner, except on paved and building
+    surfaces with *snow_on*, where a store above the capacity stops the run
+    and is an error too, unless *fixes_applied* lets the planner lower it. The
+    omitted default is evaluated so YAML and
+    materialised model inputs agree.
     """
     cap_entry = next(
         (
@@ -1540,11 +1613,32 @@ def _check_initial_soilstore(
     cap_val = read_field(
         {"soil_store_capacity": cap_entry}, "soil_store_capacity"
     ).or_none()
-    if cap_val is None or cap_val < 0.0:
+    if cap_val is None:
         return []
+    results = []
+    if cap_val < 0.0:
+        results.append(
+            ValidationResult(
+                status="ERROR",
+                category="LAND_COVER",
+                code="value.out_of_range",
+                parameter=f"land_cover.{surface_type}.soil_store_capacity",
+                path=(
+                    f"sites[{site_idx}].properties.land_cover.{surface_type}"
+                    ".soil_store_capacity"
+                ),
+                site_index=site_idx,
+                site_gridid=site_gridid,
+                message=(
+                    f"Surface '{surface_type}' has soil_store_capacity="
+                    f"{cap_val:g} mm; the smallest value is 0 mm (no soil store)."
+                ),
+                verdict="needs_input",
+            )
+        )
     surf_state = read_section(site.raw, "initial_states", surface_type).or_default()
     if surf_state is None:
-        return []
+        return results
     if "soilstore" in surf_state:
         state_key = "soilstore"
         cur_entry = surf_state.get(state_key)
@@ -1559,21 +1653,22 @@ def _check_initial_soilstore(
         omitted = True
     current = read_field({"soilstore": cur_entry}, "soilstore")
     if current.state in {"placeholder", "malformed"}:
-        return []
+        return results
     cur_val = current.or_none()
     parameter = f"initial_states.{surface_type}.{state_key}"
 
     condition = initial_soilstore_condition(
         sfr=sfr, capacity=cap_val, store=cur_val, dry_start_mm=SOILSTORE_DRY_START_MM
     )
+    provenance_note = (
+        f" (omitted {state_key} defaults to {SOILSTORE_OMITTED_DEFAULT_MM:g} mm)"
+        if omitted
+        else ""
+    )
     if condition in {"needs_input", "zero_capacity"}:
-        provenance_note = (
-            f" (omitted {state_key} defaults to {SOILSTORE_OMITTED_DEFAULT_MM:g} mm)"
-            if omitted
-            else ""
-        )
         current_label = "null" if current.state == "null" else f"{cur_val:g} mm"
         return [
+            *results,
             ValidationResult(
                 status="ERROR",
                 category="INITIAL_STATES",
@@ -1601,8 +1696,50 @@ def _check_initial_soilstore(
             )
         ]
 
+    if (
+        snow_on
+        and surface_type in _SNOW_KEEPS_EXCESS_SOILSTORE
+        and cur_val is not None
+        and cur_val > cap_val
+    ):
+        # ``soilstore_initialisation`` lowers the store on request. An error
+        # here would keep it from running, so it is only announced then.
+        planned = cap_val >= SOILSTORE_DRY_START_MM
+        will_be_lowered = planned and fixes_applied
+        excess = (
+            f"Surface '{surface_type}' has initial {state_key} "
+            f"{cur_val:g} mm{provenance_note} above soil_store_capacity="
+            f"{cap_val:g} mm."
+        )
+        return [
+            *results,
+            ValidationResult(
+                status="INFO" if will_be_lowered else "ERROR",
+                category="INITIAL_STATES",
+                code="value.out_of_range",
+                parameter=parameter,
+                site_index=site_idx,
+                site_gridid=site_gridid,
+                message=(
+                    f"{excess} It will be lowered to the capacity."
+                    if will_be_lowered
+                    else f"{excess} With snow on, the model does not move the "
+                    "excess on this surface to runoff, and the run stops."
+                ),
+                suggested_value=(
+                    None
+                    if will_be_lowered
+                    else cap_val
+                    if planned
+                    else "Correct soil_store_capacity first."
+                ),
+                verdict="suggest" if planned else "needs_input",
+            ),
+        ]
+
     if not omitted and condition == "dry":
         return [
+            *results,
             ValidationResult(
                 status="WARNING",
                 category="INITIAL_STATES",
@@ -1622,7 +1759,7 @@ def _check_initial_soilstore(
                 ),
             )
         ]
-    return []
+    return results
 
 
 def _output(view: TypedConfigView) -> Mapping | None:
@@ -1829,7 +1966,7 @@ def validate_output_daylight(context: ValidationContext) -> list[ValidationResul
     reads=("model.physics.net_radiation", "model.control.forcing.file"),
     switch_paths=("model.physics.net_radiation",),
     when=lambda view: view.physics.code("net_radiation") == 1,
-    when_description="net_radiation uses observed Ldown (1)",
+    when_description="net_radiation is {narp: {ldown: observed}}",
     codes=("forcing.sample_lacks_ldown",),
 )
 def validate_observed_ldown(context: ValidationContext) -> list[ValidationResult]:

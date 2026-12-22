@@ -1,34 +1,6 @@
-"""
-Consolidated tests for YAML processing pipeline.
-
-This file combines:
-- yaml_processor/test_uptodate_yaml.py (Phase A tests - 982 lines)
-- yaml_processor/test_precheck.py (Phase B tests - 1447 lines)
-- yaml_processor/test_suews_yaml_processor.py (Orchestrator tests - 1717 lines)
-
-Total: ~4146 lines of test code covering the three-phase YAML validation system.
-"""
-
-# ============================================================================
-# From test_uptodate_yaml.py - Phase A Parameter Update Tests
-# ============================================================================
-"""
-Comprehensive test suite for uptodate_yaml.py
-
-This test suite validates all functionality of the YAML configuration updating script,
-using the standard sample_config.yml as the reference configuration.
-
-Tests cover:
-- Missing parameter detection (URGENT physics and optional parameters)
-- Outdated names reported as keys not in the standard (nothing is renamed)
-- NOT IN STANDARD parameter detection
-- Clean YAML generation with null placeholders
-- Analysis report generation
-- Edge cases and error handling
-"""
+"""Tests of the YAML validation helpers: the structure, science and model checks."""
 
 import os
-from pathlib import Path
 import tempfile
 import unittest
 from copy import deepcopy
@@ -39,19 +11,12 @@ from supy._env import trv_supy_module
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID", "C-MIGRATE")]
 
-try:
-    from importlib.resources import as_file
-except ImportError:
-    # backport for python < 3.9
-    from importlib_resources import as_file
-
 # Import the functions we want to test
+from supy import validate_config
 from supy.data_model.validation.pipeline.structure_checks import (
     PHYSICS_OPTIONS,
     _is_default_backed_control_path,
     _normalise_phase_a_compatibility,
-    annotate_missing_parameters,
-    create_analysis_report,
     create_clean_missing_param_annotation,
     create_uptodate_yaml_with_missing_params,
     find_extra_parameters,
@@ -366,144 +331,6 @@ sites:
         normalised = _normalise_phase_a_compatibility(data)
         self.assertIn("diagmethod", normalised["model"]["physics"])
 
-    def _annotate(self, data: dict, *, mode: str = "dev") -> tuple[dict, str]:
-        """Run the pre-check on ``data`` against the in-class standard."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_path = Path(tmpdir)
-            user_file = tmp_path / "user.yml"
-            standard_file = tmp_path / "standard.yml"
-            updated_file = tmp_path / "updated.yml"
-            report_file = tmp_path / "report.txt"
-            user_file.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-            standard_file.write_text(
-                yaml.safe_dump(self.standard_data, sort_keys=False), encoding="utf-8"
-            )
-            annotate_missing_parameters(
-                user_file=str(user_file),
-                standard_file=str(standard_file),
-                uptodate_file=str(updated_file),
-                report_file=str(report_file),
-                mode=mode,
-                phase="A",
-                forcing="off",
-            )
-            updated = yaml.safe_load(updated_file.read_text(encoding="utf-8"))
-            return updated, report_file.read_text(encoding="utf-8")
-
-    def test_older_control_keys_are_extra_and_kept_as_written(self):
-        """``forcing_file``/``output_file`` are older forms, not current ones.
-
-        gh#2671: the pre-check does not fold them into ``forcing``/``output``;
-        they are keys not in the schema and the published YAML keeps the
-        user's keys.
-        """
-        data = deepcopy(self.standard_data)
-        control = data["model"]["control"]
-        legacy_forcing = control.pop("forcing")["file"]
-        legacy_output = deepcopy(control.pop("output"))
-        legacy_output["path"] = legacy_output.pop("dir", None)
-        control["forcing_file"] = legacy_forcing
-        control["output_file"] = legacy_output
-
-        extra_paths = set(find_extra_parameters(data, self.standard_data))
-        self.assertIn("model.control.forcing_file", extra_paths)
-        self.assertIn("model.control.output_file", extra_paths)
-
-        updated, report = self._annotate(data)
-        updated_control = updated["model"]["control"]
-        self.assertEqual(updated_control["forcing_file"], legacy_forcing)
-        self.assertEqual(updated_control["output_file"], legacy_output)
-        self.assertNotIn("changed to", report)
-
-    def test_older_control_keys_beside_current_blocks_are_kept(self):
-        """Current blocks are not overwritten and older keys are not dropped."""
-        data = deepcopy(self.standard_data)
-        control = data["model"]["control"]
-        control["forcing_file"] = {"value": "legacy_forcing.txt"}
-        control["output_file"] = {
-            "format": "parquet",
-            "freq": 1800,
-            "path": "./legacy_output",
-        }
-
-        extra_paths = set(find_extra_parameters(data, self.standard_data))
-        self.assertIn("model.control.forcing_file", extra_paths)
-        self.assertIn("model.control.output_file", extra_paths)
-
-        updated, report = self._annotate(data)
-        updated_control = updated["model"]["control"]
-        standard_control = self.standard_data["model"]["control"]
-        self.assertEqual(updated_control["forcing"], standard_control["forcing"])
-        self.assertEqual(updated_control["output"], standard_control["output"])
-        self.assertEqual(updated_control["forcing_file"], {"value": "legacy_forcing.txt"})
-        self.assertIn("output_file", updated_control)
-        self.assertNotIn("changed to", report)
-
-    def test_older_flat_stebbs_switches_are_extra_and_not_folded(self):
-        """Flat STEBBS switches and a ``stebbs.value`` master are older forms.
-
-        gh#2671: the pre-check reports them as keys not in the schema and
-        leaves them where the user wrote them.
-        """
-        data = deepcopy(self.standard_data)
-        physics = data["model"]["physics"]
-        physics["stebbs"] = {"value": 0}
-        physics["outer_cap_fraction"] = {"value": 2}
-        physics["setpoint"] = {"value": 1}
-        physics["same_albedo_wall"] = {"value": 0}
-
-        extra_paths = set(find_extra_parameters(data, self.standard_data))
-        for path in (
-            "model.physics.outer_cap_fraction",
-            "model.physics.setpoint",
-            "model.physics.same_albedo_wall",
-            "model.physics.stebbs.value",
-        ):
-            self.assertIn(path, extra_paths)
-
-        updated, report = self._annotate(data, mode="public")
-        updated_physics = updated["model"]["physics"]
-        self.assertEqual(updated_physics["outer_cap_fraction"], {"value": 2})
-        self.assertEqual(updated_physics["setpoint"], {"value": 1})
-        self.assertEqual(updated_physics["stebbs"]["value"], 0)
-        self.assertNotIn("changed to", report)
-
-    def _run_phase_a_on(self, data: dict) -> tuple[dict, str]:
-        """Run Phase A on ``data``; return the updated YAML and the report text."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_path = Path(tmpdir)
-            user_file = tmp_path / "user.yml"
-            updated_file = tmp_path / "updated.yml"
-            report_file = tmp_path / "report.txt"
-            user_file.write_text(
-                yaml.safe_dump(data, sort_keys=False), encoding="utf-8"
-            )
-            with as_file(self.standard_file) as standard_path:
-                annotate_missing_parameters(
-                    user_file=str(user_file),
-                    standard_file=str(standard_path),
-                    uptodate_file=str(updated_file),
-                    report_file=str(report_file),
-                    mode="public",
-                    phase="A",
-                    forcing="off",
-                )
-            updated = yaml.safe_load(updated_file.read_text(encoding="utf-8"))
-            return updated, report_file.read_text(encoding="utf-8")
-
-    def test_packaged_sample_phase_a_reports_no_renames(self):
-        """The packaged sample is current, so Phase A must rename nothing in it."""
-        self.assertNotIn("parameter_source", self.standard_data["model"]["physics"]["stebbs"])
-        self.assertNotIn("parameters", self.standard_data["model"]["physics"]["stebbs"])
-
-        updated, report = self._run_phase_a_on(deepcopy(self.standard_data))
-
-        self.assertNotIn("renamed parameter", report)
-        self.assertNotIn("changed to", report)
-        updated_stebbs = updated["model"]["physics"]["stebbs"]
-        self.assertNotIn("parameter_source", updated_stebbs)
-        self.assertNotIn("parameters", updated_stebbs)
-
     def test_older_stebbs_shapes_are_not_repaired(self):
         """Neither an older master value nor an older flat leaf is repaired."""
         data = deepcopy(self.standard_data)
@@ -517,92 +344,6 @@ sites:
         self.assertEqual(normalised_physics["stebbs"]["value"], 1)
         self.assertEqual(normalised_physics["outer_cap_fraction"], {"value": 0})
         self.assertEqual(normalised_physics["stebbs"]["capacitance"], "default")
-
-    def test_gh1417_empty_current_output_is_kept_beside_older_key(self):
-        """An empty current output block is valid and should not be overwritten."""
-        data = deepcopy(self.standard_data)
-        control = data["model"]["control"]
-        control["output"] = {}
-        control["output_file"] = {
-            "format": "parquet",
-            "freq": 1800,
-            "path": "./legacy_output",
-        }
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_path = Path(tmpdir)
-            user_file = tmp_path / "empty_current.yml"
-            standard_file = tmp_path / "standard.yml"
-            updated_file = tmp_path / "updated.yml"
-            report_file = tmp_path / "report.txt"
-
-            user_file.write_text(
-                yaml.safe_dump(data, sort_keys=False),
-                encoding="utf-8",
-            )
-            standard_file.write_text(
-                yaml.safe_dump(self.standard_data, sort_keys=False),
-                encoding="utf-8",
-            )
-
-            annotate_missing_parameters(
-                user_file=str(user_file),
-                standard_file=str(standard_file),
-                uptodate_file=str(updated_file),
-                report_file=str(report_file),
-                mode="dev",
-                phase="A",
-                forcing="off",
-            )
-
-            updated_data = yaml.safe_load(updated_file.read_text(encoding="utf-8"))
-            updated_control = updated_data["model"]["control"]
-            self.assertEqual(updated_control["output"], {})
-            # gh#2671: the older key is kept for the model check to refuse.
-            self.assertIn("output_file", updated_control)
-
-    def test_gh1417_invalid_current_output_is_kept_beside_older_key(self):
-        """Invalid current output values should survive for Phase C validation."""
-        data = deepcopy(self.standard_data)
-        control = data["model"]["control"]
-        control["output"] = "bad"
-        control["output_file"] = {
-            "format": "txt",
-            "freq": 3600,
-            "path": "./legacy_output",
-        }
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_path = Path(tmpdir)
-            user_file = tmp_path / "invalid_current.yml"
-            standard_file = tmp_path / "standard.yml"
-            updated_file = tmp_path / "updated.yml"
-            report_file = tmp_path / "report.txt"
-
-            user_file.write_text(
-                yaml.safe_dump(data, sort_keys=False),
-                encoding="utf-8",
-            )
-            standard_file.write_text(
-                yaml.safe_dump(self.standard_data, sort_keys=False),
-                encoding="utf-8",
-            )
-
-            annotate_missing_parameters(
-                user_file=str(user_file),
-                standard_file=str(standard_file),
-                uptodate_file=str(updated_file),
-                report_file=str(report_file),
-                mode="dev",
-                phase="A",
-                forcing="off",
-            )
-
-            updated_data = yaml.safe_load(updated_file.read_text(encoding="utf-8"))
-            updated_control = updated_data["model"]["control"]
-            self.assertEqual(updated_control["output"], "bad")
-            # gh#2671: the older key is kept for the model check to refuse.
-            self.assertIn("output_file", updated_control)
 
     def test_extra_parameter_detection(self):
         """Test detection of NOT IN STANDARD parameters."""
@@ -662,76 +403,6 @@ sites:
         # Should not contain inline comments in clean output
         self.assertNotIn("#RENAMED IN STANDARD", result)
 
-    def test_analysis_report_generation(self):
-        """Test generation of analysis report."""
-        missing_params = [
-            ("model.physics.net_radiation", {"value": 3}, True),  # URGENT
-            ("sites[0].properties.irrigation.holiday", {"1": -999}, False),  # Optional
-        ]
-        extra_params = ["model.control.custom_param"]
-
-        report = create_analysis_report(missing_params, extra_params)
-
-        # Should contain all sections
-        self.assertIn("# SUEWS Validation Report", report)
-        self.assertIn("## ACTION NEEDED", report)
-        self.assertIn("critical missing parameter", report)
-        # gh#2671: the pre-check renames nothing, so no rename section.
-        self.assertNotIn("renamed parameter", report)
-        # The report uses "not allowed extra parameter name(s):" format
-        self.assertIn("not allowed extra parameter", report)
-        # Report uses ## ACTION NEEDED and ## NO ACTION NEEDED sections
-        self.assertIn("## ACTION NEEDED", report)
-
-        # Should properly categorize URGENT vs optional
-        # In public mode uses "critical" not "URGENT"
-        self.assertIn("critical", report)
-        self.assertIn("net_radiation", report)
-
-        # Should contain extra parameter info
-        self.assertIn("custom_param", report)
-
-    def test_complete_workflow_with_files(self):
-        """Test complete workflow using temporary files."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            # Create temporary user file with issues
-            user_file = os.path.join(temp_dir, "user.yml")
-            with open(user_file, "w", encoding="utf-8") as f:
-                yaml.dump(self.missing_physics_yaml, f)
-
-            # Create output file paths
-            uptodate_file = os.path.join(temp_dir, "uptodate_user.yml")
-            report_file = os.path.join(temp_dir, "report_user.txt")
-
-            # Run the complete workflow
-            annotate_missing_parameters(
-                user_file=user_file,
-                standard_file=self.standard_file,
-                uptodate_file=uptodate_file,
-                report_file=report_file,
-            )
-
-            # Verify output files were created
-            self.assertTrue(os.path.exists(uptodate_file))
-            self.assertTrue(os.path.exists(report_file))
-
-            # Verify uptodate file content
-            with open(uptodate_file, encoding="utf-8") as f:
-                uptodate_content = f.read()
-
-            self.assertIn("Updated YAML", uptodate_content)
-            self.assertIn("net_radiation:", uptodate_content)
-            self.assertIn("value: null", uptodate_content)
-
-            # Verify report file content
-            with open(report_file, encoding="utf-8") as f:
-                report_content = f.read()
-
-            self.assertIn("# SUEWS Validation Report", report_content)
-            # In public mode, uses "critical" not "URGENT"
-            self.assertIn("critical", report_content)
-            self.assertIn("net_radiation", report_content)
-
     def test_no_missing_parameters_scenario(self):
         """Test behavior when no parameters are missing."""
         # Use complete YAML with all required parameters
@@ -758,390 +429,107 @@ sites:
             len(missing), 0, "Should find no missing parameters in complete match"
         )
 
-    def test_error_handling(self):
-        """Test error handling for invalid inputs.
 
-        ``annotate_missing_parameters`` returns a structured ``PhaseReport``
-        on every path (success and pipeline failure) so callers and the
-        JSON sidecar share the same shape. I/O failures surface as a
-        single ``A.PIPELINE.*`` issue rather than collapsing to ``None``.
-        """
-        from supy.data_model.validation.pipeline.report_schema import PhaseReport
+def _older_control_keys(data):
+    control = data["model"]["control"]
+    control["forcing_file"] = control.pop("forcing")["file"]
+    control["output_file"] = control.pop("output")
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            # Test with non-existent file -> A.PIPELINE.FILE_NOT_FOUND
-            non_existent = os.path.join(temp_dir, "does_not_exist.yml")
-            result = annotate_missing_parameters(
-                user_file=non_existent, standard_file=self.standard_file
-            )
-            self.assertIsInstance(result, PhaseReport)
-            self.assertTrue(result.has_errors)
-            self.assertEqual(result.issues[0].rule_id, "file_not_found")
 
-            # Test with invalid YAML -> yaml_parse_error
-            invalid_yaml = os.path.join(temp_dir, "invalid.yml")
-            with open(invalid_yaml, "w", encoding="utf-8") as f:
-                f.write("invalid: yaml: content: [unclosed")
+def _older_control_keys_beside_current_blocks(data):
+    data["model"]["control"].update(
+        forcing_file={"value": "legacy_forcing.txt"},
+        output_file={"format": "parquet", "freq": 1800, "path": "./legacy_output"},
+    )
 
-            result = annotate_missing_parameters(
-                user_file=invalid_yaml, standard_file=self.standard_file
-            )
-            self.assertIsInstance(result, PhaseReport)
-            self.assertTrue(result.has_errors)
-            self.assertEqual(result.issues[0].rule_id, "yaml_parse_error")
 
-class TestEndToEndWorkflow(unittest.TestCase):
-    """Comprehensive end-to-end workflow testing."""
+def _older_output_beside_an_empty_block(data):
+    data["model"]["control"].update(output={}, output_file={"format": "txt"})
 
-    def test_complete_workflow_all_scenarios(self):
-        """Test complete end-to-end workflow covering all scenarios at once."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            # Create a comprehensive user YAML that has all types of issues
-            problematic_yaml_content = """
-name: comprehensive test config
-description: A test config with all types of issues
-model:
-  control:
-    tstep: 300
-    forcing:
-      file:
-        value: test_forcing.txt
-    output:
-      format: txt
-      freq: 3600
-      groups: ["SUEWS"]
-    start_time: "2011-01-01"
-    end_time: "2011-12-31"
-    custom_control_param: "hello world"  # NOT IN STANDARD
-  physics:
-    # Missing netradiationmethod - URGENT!
-    emissionsmethod:
-      value: 2
-    storageheatmethod:
-      value: 1
-    diagmethod:  # OLD NAME - should be roughness_sublayer
-      value: 2
-    cp:  # OLD NAME - should be rho_cp
-      value: 1005
-    custom_physics_param:  # NOT IN STANDARD
-      value: 999
-sites:
-- name: ComprehensiveTestSite
-  gridiv: 1
-  properties:
-    alb:
-      value: 0.15
-    emis:
-      value: 0.95
-    # Missing many optional parameters like irrigation.wuprofm_24hr.holiday
-    custom_site_property:  # NOT IN STANDARD
-      test_value: 123
-      nested_custom:
-        deep_custom: "not in standard"
-"""
 
-            # Write the problematic user config
-            user_file = os.path.join(temp_dir, "comprehensive_user.yml")
-            with open(user_file, "w", encoding="utf-8") as f:
-                f.write(problematic_yaml_content.strip())
+def _older_output_beside_an_invalid_block(data):
+    data["model"]["control"].update(output="bad", output_file={"format": "txt"})
 
-            # Define output files
-            uptodate_file = os.path.join(temp_dir, "uptodate_comprehensive_user.yml")
-            report_file = os.path.join(temp_dir, "report_comprehensive_user.txt")
 
-            # Run the complete workflow
-            # annotate_missing_parameters expects a file path string
-            # Extract resource to a temporary file
-            with as_file(
-                trv_supy_module / "sample_data" / "sample_config.yml"
-            ) as standard_path:
-                annotate_missing_parameters(
-                    user_file=user_file,
-                    standard_file=str(standard_path),
-                    uptodate_file=uptodate_file,
-                    report_file=report_file,
-                )
+def _flat_stebbs_switches(data):
+    data["model"]["physics"].update(
+        stebbs={"value": 0},
+        outer_cap_fraction={"value": 2},
+        setpoint={"value": "dependent"},
+        same_albedo_wall={"value": "disabled"},
+    )
 
-            # === VERIFY OUTPUT FILES EXIST ===
-            self.assertTrue(
-                os.path.exists(uptodate_file), "Uptodate YAML file should be created"
-            )
-            self.assertTrue(
-                os.path.exists(report_file), "Report file should be created"
-            )
 
-            # === VERIFY UPTODATE YAML CONTENT ===
-            with open(uptodate_file, encoding="utf-8") as f:
-                uptodate_content = f.read()
+def _several_sites_with_unknown_keys(data):
+    sites = [deepcopy(data["sites"][0]) for _ in range(3)]
+    for index, site in enumerate(sites, start=1):
+        site.update(name=f"Site_{index}", gridiv=index)
+        site["properties"][f"custom_param_{index}"] = {"value": f"custom_{index}"}
+    data["sites"] = sites
 
-            # Should contain header
-            self.assertIn("Updated YAML", uptodate_content)
-            self.assertIn("Updated YAML", uptodate_content)
 
-            # gh#2671: older names are not renamed; they stay as written and
-            # are reported as keys not in the schema.
-            uptodate_yaml = yaml.safe_load(uptodate_content)
-            uptodate_physics = uptodate_yaml.get("model", {}).get("physics", {})
-            self.assertIn("diagmethod", uptodate_physics)
-            self.assertIn("cp", uptodate_physics)
+def _keeps(published, written):
+    """Whether *published* still holds every key and value of *written*."""
+    if isinstance(written, dict):
+        return isinstance(published, dict) and all(
+            key in published and _keeps(published[key], value)
+            for key, value in written.items()
+        )
+    if isinstance(written, list):
+        return (
+            isinstance(published, list)
+            and len(published) == len(written)
+            and all(map(_keeps, published, written))
+        )
+    return published == written
 
-            # Should have MISSING parameters added with null values
-            self.assertIn(
-                "net_radiation:",
-                uptodate_content,
-                "Missing URGENT parameter should be added",
-            )
-            uptodate_yaml_data = yaml.safe_load(uptodate_content)
-            self.assertEqual(
-                uptodate_yaml_data["model"]["physics"]["net_radiation"]["value"],
-                None,
-                "Missing parameter should have null value",
-            )
 
-            # Should contain NOT IN STANDARD parameters (preserved)
-            self.assertIn(
-                "custom_control_param:",
-                uptodate_content,
-                "NOT IN STANDARD params should be preserved",
-            )
-            self.assertIn(
-                "custom_physics_param:",
-                uptodate_content,
-                "NOT IN STANDARD params should be preserved",
-            )
-            self.assertIn(
-                "custom_site_property:",
-                uptodate_content,
-                "NOT IN STANDARD params should be preserved",
-            )
+_KEPT_AND_REPORTED = {
+    _older_control_keys: {"model.control.forcing_file", "model.control.output_file"},
+    _older_control_keys_beside_current_blocks: {
+        "model.control.forcing_file",
+        "model.control.output_file",
+    },
+    _older_output_beside_an_empty_block: {"model.control.output_file"},
+    _older_output_beside_an_invalid_block: {
+        "model.control.output",
+        "model.control.output_file",
+    },
+    _flat_stebbs_switches: {
+        "model.physics.outer_cap_fraction",
+        "model.physics.same_albedo_wall",
+        "model.physics.setpoint",
+        "model.physics.stebbs.value",
+    },
+    _several_sites_with_unknown_keys: {
+        f"sites[{index}].properties.custom_param_{index + 1}" for index in range(3)
+    },
+}
 
-            # Should NOT contain inline comments in clean YAML
-            self.assertNotIn(
-                "#RENAMED IN STANDARD",
-                uptodate_content,
-                "Clean YAML should have no inline comments",
-            )
-            self.assertNotIn(
-                "#NOT IN STANDARD",
-                uptodate_content,
-                "Clean YAML should have no inline comments",
-            )
-            self.assertNotIn(
-                "#MISSING",
-                uptodate_content,
-                "Clean YAML should have no inline comments",
-            )
 
-            # === VERIFY REPORT CONTENT ===
-            with open(report_file, encoding="utf-8") as f:
-                report_content = f.read()
+@pytest.mark.parametrize(
+    ("edit", "reported"),
+    list(_KEPT_AND_REPORTED.items()),
+    ids=[edit.__name__.strip("_") for edit in _KEPT_AND_REPORTED],
+)
+def test_updated_yaml_keeps_everything_the_user_wrote(tmp_path, edit, reported):
+    """Each older or unknown key is reported by path, and none is renamed or dropped."""
+    data = yaml.safe_load(
+        (trv_supy_module / "sample_data" / "sample_config.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    edit(data)
+    path = tmp_path / "user.yml"
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
-            # Should contain all sections
-            self.assertIn("# SUEWS Validation Report", report_content)
-            self.assertIn("## ACTION NEEDED", report_content)
-            # The report uses "critical missing parameter(s):" format
-            self.assertIn("critical missing parameter", report_content)
-            # gh#2671: the pre-check renames nothing.
-            self.assertNotIn("renamed parameter", report_content)
-            # The report uses "not allowed extra parameter name(s):" format
-            self.assertIn("not allowed extra parameter", report_content)
-            # Report uses ## ACTION NEEDED and ## NO ACTION NEEDED sections
-            self.assertIn("## ACTION NEEDED", report_content)
+    report = validate_config(path, write_outputs=True)
 
-            # Should properly identify URGENT vs optional missing parameters
-            self.assertIn(
-                "critical",
-                report_content,
-                "Should identify critical physics parameters",
-            )
-            self.assertIn(
-                "net_radiation",
-                report_content,
-                "Should list missing physics parameter",
-            )
-            # Report doesn't use "physics options" phrasing, just lists parameters
-            self.assertIn(
-                "Suggested fix:", report_content, "Should provide fix suggestions"
-            )
-
-            # Older names are listed as keys not in the schema, not renamed.
-            self.assertNotIn("changed to", report_content)
-            self.assertIn("diagmethod", report_content)
-
-            # Should list NOT IN STANDARD parameters
-            self.assertIn(
-                "custom_control_param",
-                report_content,
-                "Should list extra control parameter",
-            )
-            self.assertIn(
-                "custom_physics_param",
-                report_content,
-                "Should list extra physics parameter",
-            )
-            self.assertIn(
-                "custom_site_property",
-                report_content,
-                "Should list extra site parameter",
-            )
-
-            # Should contain usage instructions with manual link
-            self.assertIn(
-                "https://docs.suews.io/latest/",
-                report_content,
-                "Should contain manual link",
-            )
-            # Report no longer references the specific filename in the new format
-            # It just says things were "added to the updated YAML"
-            self.assertIn(
-                "updated YAML", report_content, "Should reference updated YAML"
-            )
-
-            # === VERIFY DATA COMPLETENESS ===
-            # Load both original and updated YAML for comparison
-            with open(user_file, encoding="utf-8") as f:
-                original_data = yaml.safe_load(f.read())
-
-            updated_data = yaml.safe_load(uptodate_content)
-
-            # Original user data should be preserved
-            self.assertEqual(updated_data["name"], original_data["name"])
-            self.assertEqual(updated_data["description"], original_data["description"])
-            self.assertEqual(
-                updated_data["model"]["control"]["tstep"],
-                original_data["model"]["control"]["tstep"],
-            )
-
-            # NOT IN STANDARD parameters should be preserved
-            self.assertEqual(
-                updated_data["model"]["control"]["custom_control_param"],
-                original_data["model"]["control"]["custom_control_param"],
-            )
-            self.assertEqual(
-                updated_data["model"]["physics"]["custom_physics_param"],
-                original_data["model"]["physics"]["custom_physics_param"],
-            )
-
-            # gh#2671: older names stay as written (keys not in the schema);
-            # their current spellings are only annotated as missing.
-            self.assertEqual(updated_data["model"]["physics"]["diagmethod"], {"value": 2})
-            self.assertEqual(updated_data["model"]["physics"]["cp"], {"value": 1005})
-            self.assertIsNone(updated_data["model"]["physics"]["roughness_sublayer"]["value"])
-
-            # MISSING parameters should be added with null values
-            self.assertIn(
-                "net_radiation",
-                updated_data["model"]["physics"],
-                "Missing parameter should be added",
-            )
-            self.assertIsNone(
-                updated_data["model"]["physics"]["net_radiation"]["value"],
-                "Missing parameter should have null value",
-            )
-
-            # === VERIFY COUNTS AND STATISTICS ===
-            # The new report format doesn't have a "## Summary" section
-            # Instead it lists counts directly in the ACTION NEEDED and NO ACTION NEEDED sections
-            # e.g. "Found (12) critical missing parameter(s):"
-
-            # Should report correct counts in the report
-            self.assertIn(
-                "critical missing parameter",
-                report_content,
-                "Should count missing parameters",
-            )
-            self.assertNotIn(
-                "renamed parameter",
-                report_content,
-                "The pre-check renames nothing (gh#2671)",
-            )
-            self.assertIn(
-                "not allowed extra parameter",
-                report_content,
-                "Should count extra parameters",
-            )
-            # The report uses "critical" not "URGENT" in public mode
-            self.assertIn(
-                "critical", report_content, "Should identify critical parameters"
-            )
-
-            # === VERIFY YAML VALIDITY ===
-            # Final verification that the output YAML is valid and parseable
-            try:
-                yaml.safe_load(uptodate_content)
-            except yaml.YAMLError as e:
-                self.fail(f"Generated YAML should be valid, but got error: {e}")
-
-            # === VERIFY FILE STRUCTURE INTEGRITY ===
-            # Ensure the updated YAML maintains proper structure
-            self.assertIn("model", updated_data, "Should maintain model section")
-            self.assertIn(
-                "control", updated_data["model"], "Should maintain control section"
-            )
-            self.assertIn(
-                "physics", updated_data["model"], "Should maintain physics section"
-            )
-            self.assertIn("sites", updated_data, "Should maintain sites section")
-            self.assertIsInstance(updated_data["sites"], list, "Sites should be a list")
-            self.assertGreater(
-                len(updated_data["sites"]), 0, "Should have at least one site"
-            )
-
-            print("\n✅ End-to-end test completed successfully!")
-            print(
-                f"   - Generated uptodate YAML: {os.path.getsize(uptodate_file)} bytes"
-            )
-            print(f"   - Generated report: {os.path.getsize(report_file)} bytes")
-            print("   - All scenarios tested: MISSING, RENAMED, NOT IN STANDARD")
-
-    def test_annotation_preserves_multiple_sites(self):
-        """Keep every site and its custom properties in the updated YAML."""
-        multi_site_config = {
-            "name": "multi-site test config",
-            "model": {
-                "control": {"tstep": 300},
-                "physics": {"emissions": {"value": 2}},
-            },
-            "sites": [
-                {
-                    "name": f"Site_{index}",
-                    "gridiv": 1,
-                    "properties": {
-                        "alb": {"value": 0.15},
-                        f"custom_param_{index}": {"value": f"custom_value_{index}"},
-                    },
-                }
-                for index in range(3)
-            ],
-        }
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            user_file = os.path.join(temp_dir, "multi_site_user.yml")
-            uptodate_file = os.path.join(temp_dir, "uptodate_multi_site_user.yml")
-            report_file = os.path.join(temp_dir, "report_multi_site_user.txt")
-            with open(user_file, "w", encoding="utf-8") as stream:
-                yaml.dump(multi_site_config, stream)
-
-            with as_file(
-                trv_supy_module / "sample_data" / "sample_config.yml"
-            ) as standard_path:
-                annotate_missing_parameters(
-                    user_file=user_file,
-                    standard_file=str(standard_path),
-                    uptodate_file=uptodate_file,
-                    report_file=report_file,
-                )
-
-            with open(uptodate_file, encoding="utf-8") as stream:
-                updated_data = yaml.safe_load(stream)
-
-        self.assertEqual(len(updated_data["sites"]), 3)
-        for index, site in enumerate(updated_data["sites"]):
-            self.assertEqual(site["name"], f"Site_{index}")
-            self.assertEqual(
-                site["properties"][f"custom_param_{index}"]["value"],
-                f"custom_value_{index}",
-            )
+    assert {issue.yaml_path for issue in report.errors} == reported
+    updated = yaml.safe_load(
+        (tmp_path / "updated_user.yml").read_text(encoding="utf-8")
+    )
+    assert _keeps(updated, data)
 
 
 # ============================================================================
@@ -1547,41 +935,14 @@ class TestPrecheckRefValueHandling:
 
 
 # ============================================================================
-# From test_suews_yaml_processor.py - Orchestrator Integration Tests
+# Checks that read a whole configuration
 # ============================================================================
-
-
-"""
-Comprehensive Test Suite for SUEWS YAML Processor
-
-This test suite covers all five components of the SUEWS YAML processor:
-1. phase_a.py (Phase A functions)
-2. phase_b.py (Phase B functions)
-3. core.py (Phase C Pydantic validation)
-4. phase_c.py (Phase C reporting)
-5. orchestrator.py (orchestrator functions)
-
-Testing strategy:
-- Unit tests for individual functions in each module
-- Integration tests for phase workflows (A, B, C, AB, AC, BC, ABC)
-- Error handling and edge case validation
-- Mode-specific behavior testing (public vs developer)
-- Cross-phase data consistency validation
-- Regression testing with known configurations
-
-Robust design principles:
-- Uses pytest fixtures for reusable test data
-- Parameterized tests for multiple input scenarios
-- Isolated test environments to prevent side effects
-- Mocking external dependencies (file I/O, CRU data)
-- Clear test naming following existing SUEWS patterns
-"""
 
 import shutil
 from unittest.mock import MagicMock, patch
 
+from supy.data_model.validation.catalogue.rules_core import RulesRegistry
 from supy.data_model.validation.pipeline import (
-    orchestrator as suews_yaml_processor,
     consistency_checks as phase_c_reports,
     science_checks as science_check,
     structure_checks as uptodate_yaml,
@@ -1592,91 +953,6 @@ class TestProcessorFixtures:
     """Pytest fixtures for common test data and setup."""
 
     @pytest.fixture
-    def sample_standard_config(self):
-        """Standard SUEWS configuration for comparison."""
-        return {
-            "name": "Standard SUEWS Configuration",
-            "model": {
-                "control": {
-                    "tstep": {"value": 300},
-                    "start_time": {"value": "2011-01-01"},
-                    "end_time": {"value": "2011-12-31"},
-                    "output": {
-                        "freq": {"value": 3600},
-                        "groups": {"value": ["SUEWS"]},
-                    },
-                },
-                "physics": {
-                    "net_radiation": {"value": None},
-                    "emissions": {"value": None},
-                    "storage_heat": {"value": None},
-                    "ohm_inc_qf": {"value": None},
-                    "roughness_length_momentum": {"value": None},
-                    "roughness_length_heat": {"value": None},
-                    "stability": {"value": None},
-                    "soil_moisture": {"value": None},
-                    "water_use": {"value": None},
-                    "roughness_sublayer": {"value": None},
-                    "frontal_area_index": {"value": None},
-                    "roughness_sublayer_level": {"value": None},
-                    "surface_conductance": {"value": None},
-                    "snow_use": {"value": None},
-                    "stebbs": {"value": None},
-                },
-            },
-            "sites": [
-                {
-                    "site_name": {"value": "TestSite"},
-                    "properties": {
-                        "lat": {"value": None},
-                        "lng": {"value": None},
-                        "alt": {"value": None},
-                        "timezone": {"value": None},
-                        "surfacearea": {"value": None},
-                        "z": {"value": None},
-                        "z0m_in": {"value": None},
-                        "zdm_in": {"value": None},
-                        "land_cover": {
-                            "paved": {"sfr": {"value": None}},
-                            "bldgs": {"sfr": {"value": None}},
-                            "water": {"sfr": {"value": None}},
-                        },
-                        "anthropogenic_emissions": {},
-                        "stebbs": {},
-                    },
-                    "initial_states": {"soilstore_id": {"value": None}},
-                }
-            ],
-        }
-
-    @pytest.fixture
-    def minimal_user_config(self):
-        """Minimal user configuration for basic testing."""
-        return {
-            "name": "User Test Configuration",
-            "model": {
-                "control": {"start_time": "2025-01-01", "end_time": "2025-12-31"},
-                "physics": {
-                    "net_radiation": {"value": 1},
-                    "emissions": {"value": 2},
-                    # Missing other physics parameters
-                },
-            },
-            "sites": [
-                {
-                    "properties": {
-                        "lat": {"value": 51.5074},
-                        "lng": {"value": -0.1278},
-                        "land_cover": {
-                            "paved": {"sfr": {"value": 0.5}},
-                            "bldgs": {"sfr": {"value": 0.5}},
-                        },
-                    }
-                }
-            ],
-        }
-
-    @pytest.fixture
     def temp_directory(self):
         """Temporary directory for test files."""
         temp_dir = tempfile.mkdtemp()
@@ -1684,46 +960,12 @@ class TestProcessorFixtures:
         shutil.rmtree(temp_dir, ignore_errors=True)
 
     @pytest.fixture
-    def temp_yaml_files(
-        self, temp_directory, minimal_user_config, sample_standard_config
-    ):
-        """Create temporary YAML files for testing."""
-        user_file = Path(temp_directory) / "user_config.yml"
-        standard_file = Path(temp_directory) / "standard_config.yml"
-
-        with open(user_file, "w", encoding="utf-8") as f:
-            yaml.dump(minimal_user_config, f, default_flow_style=False)
-
-        with open(standard_file, "w", encoding="utf-8") as f:
-            yaml.dump(sample_standard_config, f, default_flow_style=False)
-
-        return {
-            "user_file": str(user_file),
-            "standard_file": str(standard_file),
-            "temp_dir": temp_directory,
-        }
-    
-    @pytest.fixture
     def registry(self):
-        return science_check.RulesRegistry()
+        return RulesRegistry()
 
 
 class TestPhaseAUptoDateYaml(TestProcessorFixtures):
     """Test suite for Phase A (parameter update) functionality."""
-
-    def test_extra_parameters_categorization(self):
-        """Test categorization of extra (not in standard) parameters."""
-        extra_params = [
-            ("model.control.custom_param", "test_value"),
-            ("sites[0].properties.custom_site_param", "test_value"),
-            ("sites[0].properties.stebbs.custom_stebbs", "test_value"),
-        ]
-
-        categorized = uptodate_yaml.categorise_extra_parameters(extra_params)
-
-        # Should categorize based on Pydantic constraints
-        assert "NO_ACTION_NEEDED" in categorized
-        assert "ACTION_NEEDED" in categorized
 
     def test_path_resolution_insertion_point(self):
         """Test that missing parameters are inserted in the correct path location."""
@@ -1837,21 +1079,6 @@ class TestPhaseAUptoDateYaml(TestProcessorFixtures):
         pos = uptodate_yaml.find_array_section_position(yaml_lines, "sites", 5)
         assert pos is None
 
-    def test_get_allowed_nested_sections_dynamic_introspection(self):
-        """Test that dynamic introspection correctly identifies allowed nested sections."""
-        allowed_sections = uptodate_yaml.get_allowed_nested_sections_in_properties()
-
-        # Should return a list of strings
-        assert isinstance(allowed_sections, list)
-        assert all(isinstance(section, str) for section in allowed_sections)
-
-        # Should be sorted for consistency
-        assert allowed_sections == sorted(allowed_sections)
-
-        # Every configuration block refuses undeclared keys, so no nested
-        # section of the site properties allows extra parameters.
-        assert allowed_sections == []
-
     def test_extract_nested_model_type(self):
         """Test extraction of nested BaseModel types from field annotations."""
         from typing import Dict, List, Optional, Union
@@ -1902,194 +1129,6 @@ class TestPhaseAUptoDateYaml(TestProcessorFixtures):
             primitive_annotation
         )
         assert primitive_result is None
-
-    def test_allows_extra_parameters(self):
-        """Test detection of models that allow extra parameters."""
-        from pydantic import BaseModel, ConfigDict
-
-        # Model with default configuration (allows extra)
-        class DefaultModel(BaseModel):
-            field: str = "value"
-
-        # Model with explicit forbid
-        class ForbidModel(BaseModel):
-            model_config = ConfigDict(extra="forbid")
-            field: str = "value"
-
-        # Model with explicit allow
-        class AllowModel(BaseModel):
-            model_config = ConfigDict(extra="allow")
-            field: str = "value"
-
-        # Model with no model_config
-        class NoConfigModel(BaseModel):
-            field: str = "value"
-
-        # Test default behavior allows extra
-        assert uptodate_yaml._allows_extra_parameters(DefaultModel) == True
-
-        # Test explicit forbid
-        assert uptodate_yaml._allows_extra_parameters(ForbidModel) == False
-
-        # Test explicit allow
-        assert uptodate_yaml._allows_extra_parameters(AllowModel) == True
-
-        # Test no config (default behavior)
-        assert uptodate_yaml._allows_extra_parameters(NoConfigModel) == True
-
-    def test_dynamic_vs_static_consistency(self):
-        """Introspection agrees with the strict data model: no section allows extras."""
-        from supy.data_model.core.config import SUEWSConfig
-        from supy.data_model.core.site import SiteProperties
-
-        dynamic_sections = uptodate_yaml.get_allowed_nested_sections_in_properties()
-
-        assert dynamic_sections == []
-        assert not uptodate_yaml._allows_extra_parameters(SiteProperties)
-        assert uptodate_yaml._allows_extra_parameters(SUEWSConfig)
-
-    def test_nested_sections_are_valid_model_fields(self):
-        """Test that all returned nested sections correspond to actual model fields."""
-        allowed_sections = uptodate_yaml.get_allowed_nested_sections_in_properties()
-
-        # Import the data model modules to verify field names exist
-        import importlib
-
-        from pydantic import BaseModel
-
-        data_model_modules = [
-            "hydro",
-            "human_activity",
-            "model",
-            "state",
-            "site",
-            "core",
-            "ohm",
-            "profile",
-            "surface",
-            "timezone_enum",
-            "type",
-        ]
-
-        found_fields = set()
-
-        for module_name in data_model_modules:
-            try:
-                module = importlib.import_module(f"supy.data_model.{module_name}")
-
-                # Find models with extra="forbid"
-                for attr_name in dir(module):
-                    attr = getattr(module, attr_name)
-                    if (
-                        isinstance(attr, type)
-                        and issubclass(attr, BaseModel)
-                        and attr is not BaseModel
-                        and hasattr(attr, "model_config")
-                    ):
-                        config = attr.model_config
-                        # Handle both ConfigDict and dict cases
-                        if isinstance(config, dict):
-                            extra_setting = config.get("extra", None)
-                        else:
-                            extra_setting = getattr(config, "extra", None)
-
-                        if extra_setting == "forbid":
-                            # Collect field names
-                            for field_name in attr.model_fields.keys():
-                                found_fields.add(field_name)
-
-            except ImportError:
-                continue
-
-        # All allowed sections should correspond to actual model fields
-        for section in allowed_sections:
-            assert section in found_fields, (
-                f"Allowed section '{section}' not found in any model fields"
-            )
-
-    def test_introspection_handles_import_errors_gracefully(self):
-        """Test that introspection handles missing or problematic modules gracefully."""
-        # This test ensures the function doesn't crash on import errors
-        # We can't easily simulate import errors in a test, but we can verify
-        # the function completes successfully even with potential issues
-
-        try:
-            result = uptodate_yaml.get_allowed_nested_sections_in_properties()
-            assert isinstance(result, list)
-            # Should not raise any exceptions
-        except Exception as e:
-            pytest.fail(f"Introspection should handle errors gracefully, but got: {e}")
-
-    @pytest.mark.parametrize(
-        "mode,expected_behavior",
-        [
-            ("public", "preserves_but_warns_extra_params"),
-            ("dev", "preserves_extra_params"),
-        ],
-    )
-    def test_mode_dependent_processing(self, temp_yaml_files, mode, expected_behavior):
-        """Test mode-dependent extra parameter handling."""
-        # Add extra parameter to user config
-        user_file = temp_yaml_files["user_file"]
-        with open(user_file, encoding="utf-8") as f:
-            data = yaml.safe_load(f)
-
-        data["model"]["control"]["custom_param"] = "test_value"
-
-        with open(user_file, "w", encoding="utf-8") as f:
-            yaml.dump(data, f)
-
-        # Run Phase A with specified mode
-        result = uptodate_yaml.annotate_missing_parameters(
-            user_file=user_file,
-            standard_file=temp_yaml_files["standard_file"],
-            uptodate_file=os.path.join(
-                temp_yaml_files["temp_dir"], f"updated_{mode}.yml"
-            ),
-            report_file=os.path.join(temp_yaml_files["temp_dir"], f"report_{mode}.txt"),
-            mode=mode,
-            phase="A",
-        )
-
-        # Function may return None but should create output files
-        output_file = os.path.join(temp_yaml_files["temp_dir"], f"updated_{mode}.yml")
-        report_file = os.path.join(temp_yaml_files["temp_dir"], f"report_{mode}.txt")
-
-        # Check that output files were created (main success indicator)
-        assert os.path.exists(output_file), "Updated YAML file should be created"
-        assert os.path.exists(report_file), "Report file should be created"
-
-        # Check output file content for mode-dependent behavior
-        with open(output_file, encoding="utf-8") as f:
-            output_data = yaml.safe_load(f)
-
-        if expected_behavior in [
-            "preserves_but_warns_extra_params",
-            "removes_extra_params",
-        ]:
-            # Both old and new public mode behavior: extra parameters are PRESERVED
-            # (behavior was changed from removing to preserving but warning)
-            assert "custom_param" in output_data.get("model", {}).get("control", {}), (
-                "Custom param should be preserved in public mode (but reported as ACTION NEEDED)"
-            )
-
-            # Check that the report contains ACTION NEEDED section with extra parameter warning
-            with open(report_file, encoding="utf-8") as f:
-                report_content = f.read()
-            assert "## ACTION NEEDED" in report_content, (
-                "Report should have ACTION NEEDED section in public mode"
-            )
-            assert "not allowed extra parameter name(s)" in report_content, (
-                "Report should warn about extra parameters"
-            )
-            assert "You are in Public mode" in report_content, (
-                "Report should mention public mode suggestion"
-            )
-        else:  # preserves_extra_params (dev mode)
-            # In dev mode, extra parameters should be preserved
-            assert "custom_param" in output_data.get("model", {}).get("control", {}), (
-                "Custom param should be preserved in dev mode"
-            )
 
     def test_physics_options_completeness(self):
         """Test that PHYSICS_OPTIONS set contains all required physics parameters."""
@@ -2246,36 +1285,6 @@ class TestPhaseBScienceCheck(TestProcessorFixtures):
         assert any(
             "null" in msg.lower() or "empty" in msg.lower() for msg in error_messages
         )
-
-    @patch(
-        "supy.data_model.validation.pipeline.science_checks.get_mean_monthly_air_temperature"
-    )
-    def test_cru_temperature_integration(self, mock_cru):
-        """Test CRU temperature data integration."""
-        mock_cru.return_value = 15.2  # Mock temperature value
-
-        yaml_input = {
-            "model": {"control": {"start_time": "2025-07-01"}},
-            "sites": [
-                {
-                    "properties": {"lat": {"value": 51.5}, "lng": {"value": -0.12}},
-                    "initial_states": {
-                        "paved": {
-                            "tsfc": {"value": 0},
-                            "temperature": {"value": [0, 0, 0, 0, 0]},
-                        }
-                    },
-                }
-            ],
-        }
-
-        # This would be called internally by run_science_check
-        mock_cru.assert_not_called()  # Haven't called science check yet
-
-        # Verify CRU function would be called with correct parameters
-        lat, lng, month = 51.5, -0.12, 7
-        expected_temp = mock_cru(lat, lng, month)
-        assert expected_temp == 15.2
 
     def test_land_cover_fraction_validation(self, registry):
         """Test land cover fraction sum validation."""
@@ -2840,160 +1849,6 @@ class TestPhaseCReporting(TestProcessorFixtures):
             report_content = f.read()
 
         assert "# SUEWS Validation Report" in report_content
-
-
-class TestSuewsYamlProcessorOrchestrator(TestProcessorFixtures):
-    """Test suite for orchestrator functionality."""
-
-    def test_individual_phase_execution(self, temp_yaml_files):
-        """Internal structure-check stage returns a report and writes both artefacts."""
-        output_dir = Path(temp_yaml_files["temp_dir"])
-        updated_yaml = output_dir / "phase_a_updated.yml"
-        report_file = output_dir / "phase_a_report.txt"
-
-        phase_report = suews_yaml_processor._run_phase_a(
-            user_yaml_file=temp_yaml_files["user_file"],
-            standard_yaml_file=temp_yaml_files["standard_file"],
-            uptodate_file=str(updated_yaml),
-            report_file=str(report_file),
-            mode="public",
-            silent=True,
-        )
-
-        assert phase_report.phase == "A"
-        assert updated_yaml.exists()
-        assert report_file.exists()
-
-    def test_pydantic_defaults_detection(self):
-        """Test detection of Pydantic defaults in configuration."""
-        original_data = {
-            "model": {"physics": {"net_radiation": 1}},
-            "sites": [{"properties": {"lat": 51.5}}],
-        }
-
-        updated_data = {
-            "model": {"physics": {"net_radiation": 1, "emissions": 2}},
-            "sites": [{"properties": {"lat": 51.5, "lng": -0.12}}],
-        }
-
-        defaults = suews_yaml_processor.detect_pydantic_defaults(
-            original_data, updated_data
-        )
-
-        # Should detect added fields
-        assert "emissions" in str(defaults) or len(defaults) > 0
-        assert "lng" in str(defaults) or len(defaults) > 0
-
-    def test_detect_pydantic_defaults_skips_underscore_keys(self):
-        """Recursion must skip private extras like ``_yaml_raw``.
-
-        Regression for gh#1353: ``SUEWSConfig`` uses ``extra="allow"``, so
-        ``from_yaml`` snapshots the raw user YAML into ``_yaml_raw`` and that
-        key round-trips through ``model_dump()``. Without a guard, the
-        recursion walked into ``_yaml_raw`` and flagged every nested
-        user-set field as "found missing" because the parallel
-        ``original_data`` had no ``_yaml_raw`` chain to compare against.
-        """
-        original_data = {
-            "model": {"physics": {"net_radiation": {"value": 3}}},
-        }
-        # Simulate the post-``model_dump()`` shape without the strip applied:
-        # ``_yaml_raw`` carries a deep-copy of the user YAML.
-        processed_data = {
-            "model": {"physics": {"net_radiation": {"value": 3, "ref": None}}},
-            "_yaml_raw": deepcopy(original_data),
-            "_yaml_path": "/tmp/example.yml",
-            "_auto_generate_annotated": False,
-        }
-
-        critical_nulls, normal_defaults = (
-            suews_yaml_processor.detect_pydantic_defaults(
-                original_data, processed_data, ""
-            )
-        )
-
-        assert critical_nulls == []
-        # No entry's field_path may walk through any underscore-prefixed key.
-        offending = [
-            entry
-            for entry in normal_defaults
-            if any(part.startswith("_") for part in entry["field_path"].split("."))
-        ]
-        assert offending == [], (
-            f"detect_pydantic_defaults walked into private extras: {offending}"
-        )
-
-    def test_detect_pydantic_defaults_user_set_field_not_flagged(self):
-        """Fields that the user set must not appear under "found missing".
-
-        Sister regression for gh#1353. With the underscore guard in place,
-        the user's explicitly-set ``net_radiation`` should round-trip
-        without being reported as a default.
-        """
-        original_data = {
-            "model": {"physics": {"net_radiation": {"value": 3}}},
-        }
-        processed_data = {
-            "model": {"physics": {"net_radiation": {"value": 3, "ref": None}}},
-            "_yaml_raw": deepcopy(original_data),
-        }
-
-        _, normal_defaults = suews_yaml_processor.detect_pydantic_defaults(
-            original_data, processed_data, ""
-        )
-
-        bad = [
-            entry
-            for entry in normal_defaults
-            if entry["field_name"] == "net_radiation"
-            and entry["status"] == "found missing"
-        ]
-        assert bad == [], (
-            f"User-set net_radiation was flagged 'found missing': {bad}"
-        )
-
-    def test_error_handling_invalid_yaml(self, temp_directory):
-        """Test error handling with invalid YAML syntax."""
-        invalid_yaml_file = Path(temp_directory) / "invalid.yml"
-
-        with open(invalid_yaml_file, "w", encoding="utf-8") as f:
-            f.write("invalid: yaml: content: [unclosed bracket")
-
-        try:
-            result = suews_yaml_processor.run_workflow(
-                user_file=str(invalid_yaml_file),
-                standard_file=str(invalid_yaml_file),  # Also invalid
-                output_dir=temp_directory,
-                phases="A",
-                mode="public",
-            )
-
-            # Should handle error gracefully
-            assert result is False or result is None
-
-        except Exception:
-            # Exceptions are acceptable for invalid input
-            pass
-
-    def test_file_cleanup_after_workflow(self, temp_yaml_files):
-        """Test that intermediate files are properly cleaned up."""
-        # Test file handling concepts rather than specific implementation
-        output_dir = Path(temp_yaml_files["temp_dir"])
-
-        # Test that temp directory exists and is writable
-        assert output_dir.exists(), "Output directory should exist"
-        assert output_dir.is_dir(), "Output path should be a directory"
-
-        # Test creating a test file to verify write permissions
-        test_file = output_dir / "test_cleanup.yml"
-        with open(test_file, "w", encoding="utf-8") as f:
-            f.write("test: cleanup_validation")
-
-        assert test_file.exists(), "Should be able to create files in output directory"
-
-        # Cleanup test file
-        test_file.unlink()
-        assert not test_file.exists(), "Should be able to cleanup test files"
 
 
 if __name__ == "__main__":

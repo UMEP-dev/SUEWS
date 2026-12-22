@@ -3,7 +3,7 @@ r"""Merge a source lane's parallel and serial pytest passes into one metrics doc
 A lane may run its ``serial`` modules in a second pytest invocation without
 xdist workers (gh#2705), so that a heavy module fixture does not compete with
 the other workers for the runner's CPUs. The consumers of a lane's metrics
-(the core-test guard, the cost-marker and duration checks, the step summary)
+(the core-test guard, the nightly test-time report, the step summary)
 expect one document per lane and shard, so the two passes' documents are
 merged into one rather than published side by side.
 

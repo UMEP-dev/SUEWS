@@ -37,6 +37,7 @@ from supy.data_model.core.surface import (
     WallLayer,
 )
 from supy.data_model.core.type import RefValue
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.unit,
@@ -100,7 +101,8 @@ def spartacus_ehc_dict() -> dict:
     """Load SPARTACUS + EHC fixture configuration."""
     fixture = PROJECT_ROOT / "test" / "fixtures" / "bridge" / "stebbs_resolved.yml"
     doc = _load_yaml(fixture.read_text(encoding="utf-8"))
-    doc["model"]["physics"]["storage_heat"] = {"value": 5}
+    doc["model"]["physics"]["storage_heat"] = {"value": "ehc"}
+    respell_options(doc)  # the engine document holds codes
     return doc
 
 
@@ -214,7 +216,7 @@ def test_inactive_ehc_relaxes_controls_and_resistances(
 ) -> None:
     """When ``storage_heat != 5`` (OHM=1), EHC controls and resistances accept null/relaxed values."""
     data = copy.deepcopy(compact_inactive_ehc_dict)
-    data["model"]["physics"]["storage_heat"] = 1
+    data["model"]["physics"]["storage_heat"] = "ohm"
     data["model"]["physics"][field_name] = relaxed_value
 
     cfg = SUEWSConfig.from_dict(data)
@@ -270,14 +272,14 @@ def test_active_implicit_ehc_and_standalone_enforce_controls(
         ModelPhysics(resistance_ehc_indoor_roof=-0.1)
 
     data = copy.deepcopy(spartacus_ehc_dict)
-    data["model"]["physics"]["ehc_surface_coupling"] = 1
+    data["model"]["physics"]["ehc_surface_coupling"] = "implicit"
     data["model"]["physics"]["resistance_ehc_indoor_roof"] = -0.1
     with pytest.raises((ValidationError, ValueError)):
         SUEWSConfig.from_dict(data)
 
     # Non-finite values stay rejected even when EHC is inactive.
     data_inf = copy.deepcopy(spartacus_ehc_dict)
-    data_inf["model"]["physics"]["storage_heat"] = 1
+    data_inf["model"]["physics"]["storage_heat"] = "ohm"
     data_inf["model"]["physics"]["resistance_ehc_indoor_roof"] = float("nan")
     with pytest.raises((ValidationError, ValueError)):
         SUEWSConfig.from_dict(data_inf)
@@ -318,7 +320,7 @@ def test_model_dump_preserves_inactive_physics_wrapper_guards(
 ) -> None:
     """Dumping ``ModelPhysics`` must not strip scheme guards from wrapped inactive fields."""
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["storage_heat"] = 1
+    data["model"]["physics"]["storage_heat"] = "ohm"
     data["model"]["physics"]["resistance_ehc_indoor_roof"] = {"value": 0.25}
     cfg = SUEWSConfig.from_dict(data)
 
@@ -367,7 +369,7 @@ def test_inactive_ehc_relaxes_surface_initial_temperature(
     """When ``storage_heat != 5``, ground and facet ``initial_states.*.temperature`` accept null/non-5 lists."""
     # Case A: df_state-representable (None, RefValue(None), and 5-element list with None)
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["storage_heat"] = 1
+    data["model"]["physics"]["storage_heat"] = "ohm"
     data["sites"][0]["initial_states"]["paved"]["temperature"] = None
     data["sites"][0]["initial_states"]["bldgs"]["temperature"] = [
         15.0,
@@ -422,7 +424,7 @@ def test_inactive_ehc_relaxes_surface_initial_temperature(
     # fixed 5-layer df_state round-trip contract stays strictly lossless.
     for bad_len_list in ([15.0], [15.0] * 6):
         data_len = copy.deepcopy(sample_dict)
-        data_len["model"]["physics"]["storage_heat"] = 1
+        data_len["model"]["physics"]["storage_heat"] = "ohm"
         data_len["sites"][0]["initial_states"]["bldgs"]["temperature"] = bad_len_list
         with pytest.raises((ValidationError, ValueError), match="5 items"):
             SUEWSConfig.from_dict(data_len)
@@ -441,8 +443,8 @@ def test_inactive_ehc_relaxes_surface_initial_temperature(
     # Live activation to lumped EHC (storage_heat=5, net_radiation=3) must also reject
     # any supplied facet temperature containing None, matching Rust yaml_config.rs.
     data_lumped = copy.deepcopy(sample_dict)
-    data_lumped["model"]["physics"]["storage_heat"] = 1
-    data_lumped["model"]["physics"]["net_radiation"] = 3
+    data_lumped["model"]["physics"]["storage_heat"] = "ohm"
+    data_lumped["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     data_lumped["sites"][0]["initial_states"]["roofs"][0]["temperature"] = [
         15.0,
         None,
@@ -464,8 +466,8 @@ def test_lumped_ehc_permits_null_facet_temperatures_across_lifecycle(
     """Lumped EHC (``storage_heat=5, net_radiation=3``) accepts null facet temperatures across construction, live switching, and round-trips."""
     # Direct lumped-EHC construction with null roof/wall temperatures.
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["storage_heat"] = 5
-    data["model"]["physics"]["net_radiation"] = 3
+    data["model"]["physics"]["storage_heat"] = "ehc"
+    data["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     data["sites"][0]["initial_states"]["roofs"][0]["temperature"] = None
     data["sites"][0]["initial_states"]["walls"][0]["temperature"] = {"value": None}
 
@@ -479,8 +481,8 @@ def test_lumped_ehc_permits_null_facet_temperatures_across_lifecycle(
 
     # Live OHM -> lumped EHC transition with null roof temperature must pass.
     data_ohm = copy.deepcopy(sample_dict)
-    data_ohm["model"]["physics"]["storage_heat"] = 1
-    data_ohm["model"]["physics"]["net_radiation"] = 3
+    data_ohm["model"]["physics"]["storage_heat"] = "ohm"
+    data_ohm["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     data_ohm["sites"][0]["initial_states"]["roofs"][0]["temperature"] = None
     cfg_ohm = SUEWSConfig.from_dict(data_ohm)
     cfg_ohm.model.physics.storage_heat = 5
@@ -500,7 +502,7 @@ def test_inactive_all_null_temperature_list_yaml_ok_df_state_raises(
 ) -> None:
     """Inactive all-null temperature list preserves list shape via YAML and raises explicitly on ``to_df_state()``."""
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["storage_heat"] = 1
+    data["model"]["physics"]["storage_heat"] = "ohm"
     data["sites"][0]["initial_states"]["paved"]["temperature"] = [None] * 5
 
     cfg = SUEWSConfig.from_dict(data)
@@ -520,7 +522,7 @@ def test_inactive_ehc_vegetation_mixed_null_temperature_df_state_roundtrip(
 ) -> None:
     """Mixed-null inactive ``temperature`` profiles on ``evetr``, ``dectr``, and ``grass`` survive ``df_state`` round-trips."""
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["storage_heat"] = 1
+    data["model"]["physics"]["storage_heat"] = "ohm"
     expected = {
         "evetr": [10.0, None, 12.0, 13.0, 14.0],
         "dectr": [11.0, 12.0, None, 14.0, 15.0],
@@ -560,7 +562,7 @@ def test_thermal_layer_warning_helper_gated_on_storage_heat(sample_dict: dict) -
     # supplied empty rho_cp=[] is rejected by Rust (diagnostic suews_update_tsurf_dyohm)
     # and must still warn.
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["storage_heat"] = 1
+    data["model"]["physics"]["storage_heat"] = "ohm"
     cfg = SUEWSConfig.from_dict(data)
     cfg.sites[0].properties.land_cover.paved.thermal_layers.dz = []
     _reset_summary(cfg)
@@ -614,7 +616,7 @@ def test_thermal_layer_warning_helper_gated_on_storage_heat(sample_dict: dict) -
 # =============================================================================
 
 
-@pytest.mark.parametrize("inactive_sh", [0, "observed", 5])
+@pytest.mark.parametrize("inactive_sh", ["observed", "ehc", "dyohm"])
 @pytest.mark.parametrize("relaxed_val", [None, {"value": None}, "TBD", -1])
 def test_inactive_ohm_relaxes_ohm_inc_qf(
     compact_inactive_ehc_dict: dict,
@@ -623,14 +625,10 @@ def test_inactive_ohm_relaxes_ohm_inc_qf(
     inactive_sh: object,
     relaxed_val: object,
 ) -> None:
-    """``storage_heat`` in ``{0 (Observed), 5 (EHC)}`` does not enforce ``ohm_inc_qf``."""
+    """Storage heat methods that do not read ``ohm_inc_qf`` do not enforce it (#3054)."""
     data = copy.deepcopy(
-        compact_spartacus_ehc_dict if inactive_sh == 5 else compact_inactive_ehc_dict
+        compact_spartacus_ehc_dict if inactive_sh == "ehc" else compact_inactive_ehc_dict
     )
-    if inactive_sh != 5:
-        # Observed storage heat (0) reads stebbs.temperature_air_annual_mean for
-        # Ts_*_dyohm diagnostics, so omit explicit null stebbs block to keep default.
-        data["sites"][0]["properties"].pop("stebbs", None)
     data["model"]["physics"]["storage_heat"] = inactive_sh
     data["model"]["physics"]["ohm_inc_qf"] = relaxed_val
 
@@ -643,11 +641,11 @@ def test_inactive_ohm_relaxes_ohm_inc_qf(
         cfg.validate_for_engine()
 
 
-@pytest.mark.parametrize("active_sh", [1, 6, 8])
+@pytest.mark.parametrize("active_sh", ["ohm", "dyohm_building"])
 def test_active_ohm_and_standalone_enforce_ohm_inc_qf(
     sample_dict: dict, active_sh: int
 ) -> None:
-    """OHM-consuming storage-heat schemes and standalone ``ModelPhysics`` reject null/invalid ``ohm_inc_qf``."""
+    """Storage heat methods that read ``ohm_inc_qf`` and standalone ``ModelPhysics`` reject null/invalid ``ohm_inc_qf``."""
     with pytest.raises((ValidationError, ValueError)):
         ModelPhysics(ohm_inc_qf=None)
 
@@ -668,8 +666,8 @@ def test_inactive_spartacus_and_vertical_layers_null_preserves_facet_states(
 ) -> None:
     """When ``storage_heat=1`` and ``net_radiation=3``, wholly null ``spartacus`` and ``vertical_layers`` round-trip and preserve roof/wall initial states."""
     data_null = copy.deepcopy(sample_dict)
-    data_null["model"]["physics"]["storage_heat"] = 1
-    data_null["model"]["physics"]["net_radiation"] = 3
+    data_null["model"]["physics"]["storage_heat"] = "ohm"
+    data_null["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     data_null["sites"][0]["properties"]["spartacus"] = None
     data_null["sites"][0]["properties"]["vertical_layers"] = None
     for idx, (r_st, r_soil, w_st, w_soil) in enumerate([
@@ -723,8 +721,8 @@ def test_inactive_spartacus_and_vertical_layers_accept_relaxed(
     # Case B: present blocks with relaxed/mismatched values round-trip via YAML,
     # pass engine YAML export, and raise explicitly on to_df_state() instead of rewriting.
     data_relaxed = copy.deepcopy(sample_dict)
-    data_relaxed["model"]["physics"]["storage_heat"] = 1
-    data_relaxed["model"]["physics"]["net_radiation"] = 3
+    data_relaxed["model"]["physics"]["storage_heat"] = "ohm"
+    data_relaxed["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     data_relaxed["sites"][0]["properties"]["spartacus"]["n_stream_sw_urban"] = None
     data_relaxed["sites"][0]["properties"]["spartacus"]["air_ext_sw"] = -5.0
     vl = data_relaxed["sites"][0]["properties"]["vertical_layers"]
@@ -750,8 +748,8 @@ def test_inactive_spartacus_and_vertical_layers_accept_relaxed(
     # Case C: positive nlayer with mismatched finite height list passes while inactive,
     # and activating EHC live rejects BOTH ordinary to_yaml() AND config_to_engine_yaml().
     data_mismatch = copy.deepcopy(sample_dict)
-    data_mismatch["model"]["physics"]["storage_heat"] = 1
-    data_mismatch["model"]["physics"]["net_radiation"] = 3
+    data_mismatch["model"]["physics"]["storage_heat"] = "ohm"
+    data_mismatch["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     data_mismatch["sites"][0]["properties"]["vertical_layers"]["nlayer"] = 2
     data_mismatch["sites"][0]["properties"]["vertical_layers"]["height"] = [0.0, 10.0]
     cfg_mismatch = SUEWSConfig.from_dict(data_mismatch)
@@ -779,8 +777,8 @@ def test_inactive_short_layer_arrays_export_to_df_state_and_rebuild(
     and ``from_df_state`` reads back as null.
     """
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["storage_heat"] = 1
-    data["model"]["physics"]["net_radiation"] = 3
+    data["model"]["physics"]["storage_heat"] = "ohm"
+    data["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     vl = data["sites"][0]["properties"]["vertical_layers"]
     for key in ("height", "veg_frac", "building_frac"):
         _drop_last(vl, key)
@@ -815,8 +813,8 @@ def test_read_short_layer_arrays_refuse_df_state_export_with_value_error(
     # refuses it at load (#2480) before the export would; either way it is a
     # ValueError naming the field.
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["storage_heat"] = 1
-    data["model"]["physics"]["net_radiation"] = 3
+    data["model"]["physics"]["storage_heat"] = "ohm"
+    data["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     _drop_last(
         data["sites"][0]["properties"]["land_cover"]["grass"]["thermal_layers"], "k"
     )
@@ -854,8 +852,8 @@ def test_df_state_nan_in_read_thermal_layer_still_refused_on_import(
     standalone import that knows no scheme.
     """
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["storage_heat"] = 1
-    data["model"]["physics"]["net_radiation"] = 3
+    data["model"]["physics"]["storage_heat"] = "ohm"
+    data["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     df_state = SUEWSConfig.from_dict(data).to_df_state()
     grid = df_state.index[0]
     paved_idx = 0
@@ -902,8 +900,8 @@ def test_inactive_facet_thermal_layers_and_standalone_deprecation_attribution(
 ) -> None:
     """Inactive facet ``thermal_layers=None`` round-trips losslessly, and cross-facet warnings point to caller."""
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["storage_heat"] = 1
-    data["model"]["physics"]["net_radiation"] = 3
+    data["model"]["physics"]["storage_heat"] = "ohm"
+    data["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     data["sites"][0]["properties"]["vertical_layers"]["roofs"][0]["thermal_layers"] = (
         None
     )
@@ -944,8 +942,8 @@ def test_inactive_facet_optical_bare_null_roundtrip_and_live_activation(
 ) -> None:
     """Bare-null facet optical scalars survive ``df_state`` as ``None`` and fail on live SPARTACUS activation."""
     data_opt = copy.deepcopy(sample_dict)
-    data_opt["model"]["physics"]["storage_heat"] = 1
-    data_opt["model"]["physics"]["net_radiation"] = 3
+    data_opt["model"]["physics"]["storage_heat"] = "ohm"
+    data_opt["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     data_opt["sites"][0]["properties"]["vertical_layers"]["roofs"][0][
         "roof_albedo_dir_mult_fact"
     ] = None
@@ -1002,8 +1000,8 @@ def test_spartacus_without_ehc_preserves_null_facet_thermal_layers_and_live_repl
 ) -> None:
     """With SPARTACUS on (``net_radiation=1003``) and EHC off (``storage_heat=7``), facet ``thermal_layers=None`` round-trips and supports live block replacement."""
     data = copy.deepcopy(spartacus_ehc_dict)
-    data["model"]["physics"]["storage_heat"] = 7
-    data["model"]["physics"]["net_radiation"] = 1003
+    data["model"]["physics"]["storage_heat"] = "stebbs"
+    data["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "air"}}
     data["sites"][0]["properties"]["vertical_layers"]["roofs"][0]["thermal_layers"] = (
         None
     )
@@ -1029,8 +1027,8 @@ def test_inactive_vertical_layers_all_null_lists_yaml_ok_df_state_raises(
         ("height", [None] * 4),
     ):
         data = copy.deepcopy(sample_dict)
-        data["model"]["physics"]["storage_heat"] = 1
-        data["model"]["physics"]["net_radiation"] = 3
+        data["model"]["physics"]["storage_heat"] = "ohm"
+        data["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
         data["sites"][0]["properties"]["vertical_layers"][field_name] = null_list
         cfg = SUEWSConfig.from_dict(data)
         reloaded, _ = _assert_round_trips(
@@ -1049,8 +1047,8 @@ def test_vertical_layers_and_initial_states_facet_list_replacement_rebinds_child
 ) -> None:
     """Replacing ``roofs``/``walls`` lists rebinds standalone and transplanted children to the receiving config."""
     data_inactive = copy.deepcopy(sample_dict)
-    data_inactive["model"]["physics"]["storage_heat"] = 1
-    data_inactive["model"]["physics"]["net_radiation"] = 3
+    data_inactive["model"]["physics"]["storage_heat"] = "ohm"
+    data_inactive["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     cfg_inactive = SUEWSConfig.from_dict(data_inactive)
 
     # Donor config with SPARTACUS + EHC active.
@@ -1098,8 +1096,8 @@ def test_inactive_vertical_layers_relaxed_ndepth_yaml_and_df_state_contract(
     """Relaxed inactive ``ndepth`` (``None`` or ``-1``) round-trips via YAML and raises explicitly on ``to_df_state()``."""
     for relaxed_ndepth in (None, -1):
         data = copy.deepcopy(sample_dict)
-        data["model"]["physics"]["storage_heat"] = 1
-        data["model"]["physics"]["net_radiation"] = 3
+        data["model"]["physics"]["storage_heat"] = "ohm"
+        data["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
         data["sites"][0]["properties"]["vertical_layers"]["ndepth"] = relaxed_ndepth
         cfg = SUEWSConfig.from_dict(data)
         reloaded, _ = _assert_round_trips(
@@ -1115,8 +1113,8 @@ def test_lumped_ehc_requires_building_geometry_but_relaxes_spartacus_facets(
 ) -> None:
     """Lumped EHC (``storage_heat=5, net_radiation=3``) checks geometry lengths but relaxes ``spartacus`` and ``roofs``/``walls``."""
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["storage_heat"] = 5
-    data["model"]["physics"]["net_radiation"] = 3
+    data["model"]["physics"]["storage_heat"] = "ehc"
+    data["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     data["sites"][0]["properties"]["spartacus"] = None
     vl = data["sites"][0]["properties"]["vertical_layers"]
     vl["roofs"] = None
@@ -1168,7 +1166,7 @@ def test_inactive_emissions_relaxes_profiles_co2_and_popdens(
     """``emissions == 0`` relaxes ``co2``, ``popdensnighttime``, and all anthropogenic hourly profiles."""
     # Case A: df_state-representable inactive forms (None profile + populated-day/None-day profile)
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["emissions"] = 0
+    data["model"]["physics"]["emissions"] = "observed"
     anthro = data["sites"][0]["properties"]["anthropogenic_emissions"]
     anthro["heat"]["popdensnighttime"] = None
     anthro["heat"]["ahprof_24hr"] = None
@@ -1254,7 +1252,7 @@ def test_inactive_empty_hourly_profile_block_preserves_defaults(
 ) -> None:
     """Empty hourly profile block ``{}`` keeps full 24-hour defaults when inactive and stays valid upon live activation."""
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["emissions"] = 0
+    data["model"]["physics"]["emissions"] = "observed"
     data["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
         "ahprof_24hr"
     ] = {}
@@ -1278,7 +1276,7 @@ def test_inactive_profile_single_missing_day_roundtrip_and_live_activation(
 ) -> None:
     """Missing ``holiday=None`` with valid ``working_day`` survives ``df_state`` as ``None`` and fails on live activation."""
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["emissions"] = 0
+    data["model"]["physics"]["emissions"] = "observed"
     data["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
         "popprof_24hr"
     ] = {
@@ -1310,8 +1308,8 @@ def test_live_replacement_of_anthropogenic_emissions_and_irrigation_blocks(
 ) -> None:
     """Replacing ``anthropogenic_emissions`` or ``irrigation`` on ``SiteProperties`` preserves config scheme context and rebinds children."""
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["emissions"] = 0
-    data["model"]["physics"]["water_use"] = 1
+    data["model"]["physics"]["emissions"] = "observed"
+    data["model"]["physics"]["water_use"] = "observed"
     cfg = SUEWSConfig.from_dict(data)
     props = cfg.sites[0].properties
 
@@ -1349,7 +1347,7 @@ def test_standalone_emissions_from_df_state_when_emissions_disabled(
 ) -> None:
     """Standalone ``AnthropogenicEmissions``, ``AnthropogenicHeat``, and ``CO2Params`` ``from_df_state`` honour ``emissionsmethod == 0``."""
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["emissions"] = 0
+    data["model"]["physics"]["emissions"] = "observed"
     anthro = data["sites"][0]["properties"]["anthropogenic_emissions"]
     anthro["heat"]["popdensnighttime"] = None
     anthro["co2"] = None
@@ -1368,7 +1366,7 @@ def test_standalone_emissions_from_df_state_when_emissions_disabled(
 
     # Present CO2 block with relaxed inactive fraction also reconstructs standalone.
     data_co2 = copy.deepcopy(sample_dict)
-    data_co2["model"]["physics"]["emissions"] = 0
+    data_co2["model"]["physics"]["emissions"] = "observed"
     data_co2["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
         "fraction_fossil_fuel_heating"
     ] = 2.5
@@ -1381,7 +1379,7 @@ def test_standalone_emissions_from_df_state_when_emissions_disabled(
 def test_emissions_1_to_6_keeps_co2_profiles_active(sample_dict: dict) -> None:
     """``emissions=2`` still reads CO2 profiles in Fortran and must reject null/invalid CO2 fields."""
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["emissions"] = 2
+    data["model"]["physics"]["emissions"] = {"heat": "J11"}
     data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"] = None
     with pytest.raises((ValidationError, ValueError)):
         SUEWSConfig.from_dict(data)
@@ -1392,7 +1390,7 @@ def test_inactive_day_night_df_state_sentinel_and_non_finite_handling(
 ) -> None:
     """Inactive day/night decoder converts only exact ``-999.0`` to ``None``, rejects ``+/-inf``, and preserves ``-1000.0``."""
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["emissions"] = 0
+    data["model"]["physics"]["emissions"] = "observed"
     cfg = SUEWSConfig.from_dict(data)
     base_df = cfg.to_df_state()
     grid_id = base_df.index[0]
@@ -1421,7 +1419,7 @@ def test_inactive_irrigation_relaxes_faut_and_profiles(
 ) -> None:
     """Non-modelled irrigation (``water_use=1`` or all ``daywat=0``) relaxes ``faut`` and ``wuprof*_24hr``."""
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["water_use"] = 1
+    data["model"]["physics"]["water_use"] = "observed"
     irr = data["sites"][0]["properties"]["irrigation"]
     irr["faut"] = None
     irr["wuprofa_24hr"] = None
@@ -1467,7 +1465,7 @@ def test_inactive_snow_relaxes_snow_profile_24hr(
     """``snow_use == 0`` relaxes empty or null ``snow.snow_profile_24hr``."""
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"].pop("snow", None)
-    data["model"]["physics"]["snow_use"] = 0
+    data["model"]["physics"]["snow_use"] = "disabled"
     data["sites"][0]["properties"]["snow"]["snow_profile_24hr"] = {
         "working_day": {},
         "holiday": None,
@@ -1522,7 +1520,7 @@ def test_pure_water_snow_enabled_omits_inactive_snow_profile_in_engine_yaml(
     """Pure-water site with ``snow_use=1`` omits empty ``snow_profile_24hr`` from engine YAML so Rust accepts it."""
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"].pop("snow", None)
-    data["model"]["physics"]["snow_use"] = 1
+    data["model"]["physics"]["snow_use"] = "enabled"
     lc = data["sites"][0]["properties"]["land_cover"]
     for surf in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil"):
         lc[surf]["sfr"] = 0.0
@@ -1548,10 +1546,10 @@ def test_site_scalars_gated_on_owning_schemes(
     """``z0m_in``/``zdm_in``, ``lambda_c``, and RSL fields gate on owning schemes."""
     # Case A: RST (rsl=1) + mom=2 + nrad=0 + OHM=1 -> z0m_in/zdm_in, lambda_c inactive
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["roughness_length_momentum"] = 2
-    data["model"]["physics"]["roughness_sublayer"] = 1
-    data["model"]["physics"]["net_radiation"] = 0
-    data["model"]["physics"]["storage_heat"] = 1
+    data["model"]["physics"]["roughness_length_momentum"] = "variable"
+    data["model"]["physics"]["roughness_sublayer"] = "HF08"
+    data["model"]["physics"]["net_radiation"] = "observed"
+    data["model"]["physics"]["storage_heat"] = "ohm"
     props = data["sites"][0]["properties"]
     props["z0m_in"] = 5.0
     props["zdm_in"] = 1.0  # z0m_in >= zdm_in permitted while roughness_in is inactive
@@ -1565,7 +1563,7 @@ def test_site_scalars_gated_on_owning_schemes(
 
     # Case B: MOST (rsl=0) -> n_buildings and h_std inactive (RSL_cal_prms never executes)
     data_most = copy.deepcopy(sample_dict)
-    data_most["model"]["physics"]["roughness_sublayer"] = 0
+    data_most["model"]["physics"]["roughness_sublayer"] = "most"
     data_most["sites"][0]["properties"]["n_buildings"] = None
     data_most["sites"][0]["properties"]["h_std"] = None
     cfg_most = SUEWSConfig.from_dict(data_most)
@@ -1633,7 +1631,7 @@ def test_lai_range_warning_gated_on_sfr_and_active_under_observed_lai(
     """``_check_lai_ranges`` still checks present vegetation under ``laimethod == 0`` (consumed by ``update_Veg``) and skips zero-fraction vegetation."""
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"].pop("leaf_area_index", None)
-    data["model"]["physics"]["laimethod"] = 0
+    data["model"]["physics"]["laimethod"] = "observed"
     data["sites"][0]["properties"]["land_cover"]["grass"]["lai"]["lai_min"] = 9.0
     data["sites"][0]["properties"]["land_cover"]["grass"]["lai"]["lai_max"] = 5.0
     cfg = SUEWSConfig.from_dict(data)
@@ -1651,8 +1649,8 @@ def test_lai_range_warning_gated_on_sfr_and_active_under_observed_lai(
 def test_deepcopy_owner_ref_isolation(sample_dict: dict) -> None:
     """``deepcopy`` rebinds child scheme-gated models so mutations on copy never affect original."""
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["storage_heat"] = 1
-    data["model"]["physics"]["ohm_inc_qf"] = 0
+    data["model"]["physics"]["storage_heat"] = "ohm"
+    data["model"]["physics"]["ohm_inc_qf"] = "exclude"
     orig = SUEWSConfig.from_dict(data)
     cloned = copy.deepcopy(orig)
 

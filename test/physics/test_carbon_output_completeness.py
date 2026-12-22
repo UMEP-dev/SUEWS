@@ -7,6 +7,7 @@ import pytest
 
 from supy import SUEWSOutput
 from supy.data_model.output.suews_vars import SUEWS_VARIABLES
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [pytest.mark.physics, pytest.mark.contract("C-OUTPUT")]
 
@@ -118,7 +119,9 @@ def test_parquet_null_does_not_hide_missing_carbon(tmp_path):
 @pytest.mark.parametrize("emissions", [2, 12, 22, 32, 42])
 def test_native_carbon_complete_from_first_to_last_step(short_sample_sim, emissions):
     sim = short_sample_sim()
-    sim.update_config({"model": {"physics": {"emissions": {"value": emissions}}}})
+    patch = {"model": {"physics": {"emissions": {"value": emissions}}}}
+    respell_options(patch)
+    sim.update_config(patch)
     forcing = sim.forcing.df.iloc[:576].copy()
     sim.update_forcing(forcing)
     output = sim.run(start_date=forcing.index[0], end_date=forcing.index[-1], n_jobs=1)

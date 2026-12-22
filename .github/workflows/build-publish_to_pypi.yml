@@ -5,8 +5,10 @@ name: Build and Publish Python wheels to PyPI and TestPyPI
 # Triggers:
 #   schedule  -- Nightly 2 AM UTC: tag YYYY.M.D.dev -> build -> TestPyPI
 #   tags      -- Any tag push: full matrix build -> PyPI (non-dev) or TestPyPI (dev)
-#   PR        -- Validation only with adaptive matrix (draft=minimal, ready=reduced)
-#   merge_group -- Merge queue validation (reduced matrix)
+#   PR        -- Validation only, on Linux (0-ci:full-matrix adds macOS arm64 and
+#                Windows)
+#   merge_group -- Merge queue validation (Linux, and Windows unless only tests
+#                changed)
 #   dispatch  -- Manual with configurable matrix, deploy target, test tier
 #
 # Build strategy:
@@ -73,10 +75,10 @@ on:
         type: boolean
         default: true
 
-      # Python toggles drive the non-floor cross-CPython abi3_smoke matrix under
-      # Schema 2. The build is always cp312-abi3 (one wheel covers all supported
-      # CPythons), so non-floor toggles select which interpreters install the
-      # wheel and run `abi3_smoke` in test-wheel-lane-reusable.yml.
+      # Python toggles drive the non-floor cross-CPython abi3_smoke matrix. The
+      # build is always cp312-abi3 (one wheel covers all supported CPythons), so
+      # non-floor toggles select which interpreters install the wheel and run
+      # `abi3_smoke` in test-wheel-lane-reusable.yml.
       py312:
         description: '[custom] Test on Python 3.12 (build is always cp312-abi3)'
         type: boolean
@@ -137,11 +139,11 @@ on:
         type: string
         default: ''
       pr_api_lane:
-        description: 'Enable Schema 2 pull-request sharding and Core-test guard on a manual dispatch (Linux native lane in 2 shards, split Linux standard/physics-full shards, and Linux core_guard); pair with test_tier physics-core or physics-full and matrix_config minimal (or pr/custom) to measure the PR layout on a branch'
+        description: 'Enable the pull-request sharding and the core-test guard on a manual dispatch (Linux native lane in 2 shards, split Linux standard/physics-full shards, and Linux core_guard); pair with test_tier physics-core or physics-full and matrix_config minimal (or pr/custom) to measure the PR layout on a branch'
         type: boolean
         default: false
       cost_markers:
-        description: 'Also check the medium/slow cost markers against the per-test CPU seconds of the Linux cp312 tooling, unit, native, and physics lanes (what the nightly does; needs test_tier all and Linux + py312 in the matrix)'
+        description: 'Also compare the CPU time of the Linux cp312 tooling, unit, native, and physics lanes with a nightly run from about a week ago and check the medium/slow cost markers (what the nightly does; needs test_tier all and Linux + py312 in the matrix)'
         type: boolean
         default: false
       python_coverage:
@@ -157,6 +159,9 @@ permissions:
   contents: read
 
 env:
+  # Nothing here reads this any more. A pull request takes the scripts in
+  # .github/scripts from its base commit, and those of an older base pick the
+  # retired test layout unless this says 2.
   GATE_AXIS_SCHEMA: '2'
 
 concurrency:
@@ -249,15 +254,12 @@ jobs:
       build-files: ${{ steps.filter.outputs.build_files }}
       ci-files: ${{ steps.filter.outputs.ci_files }}
       tests-files: ${{ steps.filter.outputs.tests_files }}
-      tests-content-files: ${{ steps.classify-tests.outputs.tests_content_files || steps.filter.outputs.tests_files }}
       docs-files: ${{ steps.filter.outputs.docs_files }}
       site-files: ${{ steps.filter.outputs.site_files }}
       pyproject-files: ${{ steps.filter.outputs.pyproject_files }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          # Fetch immediate parents so pull_request synthetic merge HEAD^1/HEAD^2 are local
-          fetch-depth: 2
           persist-credentials: false
 
       - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3
@@ -278,37 +280,6 @@ jobs:
             git fetch --depth=1 origin "$BASE_SHA" 2>/dev/null || true
           fi
           python3 .github/scripts/classify_pyproject.py
-
-      # Exclude byte-identical pure renames (R100) from Gate G6 changed-test lists
-      - name: Classify test file content changes
-        id: classify-tests
-        if: steps.filter.outputs.tests == 'true' && github.event_name == 'pull_request'
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          TESTS_FILES: ${{ steps.filter.outputs.tests_files || '[]' }}
-        run: |
-          head_p1=""
-          head_p2=""
-          parent_count=0
-          while IFS= read -r sha; do
-            parent_count=$((parent_count + 1))
-            case "$parent_count" in
-              1) head_p1="$sha" ;;
-              2) head_p2="$sha" ;;
-              *) head_p1=""; head_p2=""; break ;;
-            esac
-          done < <(git cat-file -p HEAD | awk '/^$/{exit} /^parent /{print $2}')
-          if [ "$parent_count" -eq 2 ] && [ -n "$PR_HEAD_SHA" ] && [ "$head_p2" = "$PR_HEAD_SHA" ]; then
-            if ! git cat-file -e "${head_p1}^{commit}" 2>/dev/null; then
-              git fetch --depth=1 origin "$head_p1" 2>/dev/null || true
-            fi
-          fi
-          if { [ "$parent_count" -ne 2 ] || [ "$head_p2" != "$PR_HEAD_SHA" ] || ! git cat-file -e "${head_p1}^{commit}" 2>/dev/null; } && [ -n "$BASE_SHA" ]; then
-            git fetch --depth=1 origin "$BASE_SHA" 2>/dev/null || true
-          fi
-          python3 .github/scripts/filter_content_changed_tests.py
 
       - name: Compute build decision
         id: decide
@@ -373,16 +344,13 @@ jobs:
       bookend_python: ${{ steps.set-matrix.outputs.bookend_python }}
       test_tier: ${{ steps.set-matrix.outputs.test_tier }}
       physics_change: ${{ steps.physics-label.outputs.found || 'false' }}
-      gate_axis_schema: ${{ steps.set-matrix.outputs.gate_axis_schema }}
       source_lanes: ${{ steps.set-matrix.outputs.source_lanes }}
-      source_buildplat: ${{ steps.set-matrix.outputs.source_buildplat }}
       source_python: ${{ steps.set-matrix.outputs.source_python }}
       native_python: ${{ steps.set-matrix.outputs.native_python }}
       native_buildplat: ${{ steps.set-matrix.outputs.native_buildplat }}
       abi3_smoke_python: ${{ steps.set-matrix.outputs.abi3_smoke_python }}
       abi3_smoke_buildplat: ${{ steps.set-matrix.outputs.abi3_smoke_buildplat }}
       os_compat_buildplat: ${{ steps.set-matrix.outputs.os_compat_buildplat }}
-      full_physics: ${{ steps.set-matrix.outputs.full_physics }}
       physics_full_trigger: ${{ steps.set-matrix.outputs.physics_full_trigger }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -485,7 +453,6 @@ jobs:
       - name: Set matrix based on trigger type
         id: set-matrix
         env:
-          GATE_AXIS_SCHEMA: '2'
           EVENT_NAME: ${{ github.event_name }}
           PHYSICS_CHANGE: ${{ steps.physics-label.outputs.found || 'false' }}
           FULL_MATRIX: ${{ steps.full-matrix-label.outputs.found || 'false' }}
@@ -496,7 +463,6 @@ jobs:
           UTIL_CHANGED: ${{ needs.detect-changes.outputs.util-changed || 'false' }}
           BUILD_CHANGED: ${{ needs.detect-changes.outputs.build-changed || 'false' }}
           CI_CHANGED: ${{ needs.detect-changes.outputs.ci-changed || 'false' }}
-          TESTS_CHANGED: ${{ needs.detect-changes.outputs.tests-changed || 'false' }}
           INPUT_MATRIX_CONFIG: ${{ inputs.matrix_config }}
           INPUT_PLAT_LINUX: ${{ inputs.plat_linux }}
           INPUT_PLAT_MACOS_INTEL: ${{ inputs.plat_macos_intel }}
@@ -508,7 +474,6 @@ jobs:
           INPUT_PY315: ${{ inputs.py315 }}
           INPUT_TEST_TIER: ${{ inputs.test_tier }}
           INPUT_LOWEST_DIRECT_DEPS: ${{ inputs.lowest_direct_deps }}
-          GITHUB_REF: ${{ github.ref }}
           PR_PYPROJECT: _pr_meta/pyproject.toml
         run: bash .github/scripts/determine-matrix.sh
 
@@ -554,7 +519,6 @@ jobs:
           SITE_FILES: ${{ needs.detect-changes.outputs.site-files || '[]' }}
           PYPROJECT_FILES: ${{ needs.detect-changes.outputs.pyproject-files || '[]' }}
           NEEDS_BUILD: ${{ (needs.detect-changes.outputs.needs-build == 'true' || needs.determine_matrix.outputs.physics_change == 'true') && 'true' || 'false' }}
-          GATE_AXIS_SCHEMA: '2'
           PHYSICS_CHANGE: ${{ needs.determine_matrix.outputs.physics_change || 'false' }}
           TEST_TIER: ${{ needs.determine_matrix.outputs.test_tier }}
           BUILDPLAT_JSON: ${{ needs.determine_matrix.outputs.buildplat }}
@@ -573,7 +537,7 @@ jobs:
             const script = require('./.github/scripts/post-ci-summary.js');
             await script({ github, context });
 
-  # Schema 2 source-checkout lanes (#2349 W1-6): start at t=0 once
+  # Source-checkout lanes (#2349): start at t=0 once
   # determine_matrix completes, without waiting for wheel or MCP builds.
   # SUEWS_SOURCE_LANE_ONLY=1 loads supy and suews_mcp directly from source and
   # blocks compiled extensions.
@@ -652,7 +616,7 @@ jobs:
       lane_test_tier: ${{ needs.determine_matrix.outputs.test_tier }}
       is_testpypi_build: ${{ (github.event_name == 'schedule' || (startsWith(github.ref, 'refs/tags/') && contains(github.ref, 'dev'))) && 'true' || 'false' }}
       build_profile: ${{ inputs.build_profile || 'release' }}
-      # Schema 2 wheel-backed lanes (#2349 W1-6):
+      # Wheel-backed lanes (#2349):
       # - native runs once per built OS on cp312 (the abi3 build floor).
       # - os_compat runs the cross-OS slice on cp312 on every built non-Linux OS
       #   (on Linux each os_compat test already runs in its primary lane).
@@ -667,7 +631,7 @@ jobs:
       abi3_smoke_python_json: ${{ needs.determine_matrix.outputs.abi3_smoke_python || '[]' }}
       # Full-physics runs on Linux PRs and the merge queue split physics tests
       # into parallel shards in the wheel's manylinux image; physics-core stays
-      # inside the wheel job (~50 s) via SCHEMA_V2_UNSHARDED_TIERS.
+      # inside the wheel job (~50 s) via WHEEL_JOB_PHYSICS_TIERS.
       split_tests: >-
         ${{ matrix.buildplat[1] == 'manylinux' &&
         (needs.determine_matrix.outputs.test_tier == 'standard' || needs.determine_matrix.outputs.test_tier == 'physics-full') &&
@@ -817,7 +781,7 @@ jobs:
   # however large the spread, continue-on-error on the measuring job (inside
   # the reusable workflow, where GitHub accepts it) keeps a runner or install
   # failure here from turning the nightly red, and the job feeds neither
-  # report_scheduled_run nor pr-gate. It installs the release wheel the run
+  # pr-gate nor the nightly alert. It installs the release wheel the run
   # built (or the profile a dispatch chose), so it measures what ships.
   # build_wheels covers each platform's wheel build and wheel-backed lanes, so
   # this job starts once the wheel-backed lanes have finished too; it records,
@@ -845,31 +809,22 @@ jobs:
       python_json: ${{ needs.determine_matrix.outputs.bookend_python }}
       build_profile: ${{ inputs.build_profile || 'release' }}
 
-  # Nightly and on demand: check the `medium` and `slow` cost markers against
-  # the CPU seconds the metrics plugin records per test on the Linux reference
-  # runner (scripts/lint/check_cost_markers.py; thresholds and reasoning in
-  # .claude/rules/tests/patterns.md). Wall time on a hosted runner sits on a 2x
-  # noise floor, so the markers are defined by process CPU seconds and this
-  # job is where drift shows. It reports and never gates: the lint exits 1 on
-  # drift so a local run is useful and this job's page marks the night, and
-  # continue-on-error keeps that (and any download failure) from turning the
-  # nightly red. Its outputs (status drift, clean or unavailable, and the number
-  # of flagged tests) go to report_scheduled_run, which prints them in its job
-  # summary and, on a night that is failing for another reason, in the
-  # tracking-issue comment; drift is never counted as a failure there, so on its
-  # own it neither reddens the night nor opens an issue. The job is not in
-  # pr-gate. It needs the Linux cp312 tooling, unit, native, and physics metrics
-  # artefacts, which only a full-tier run with Linux and py312 in its matrix
-  # produces. Pull requests run the same lint on the test files they change
-  # (cost_markers_pr below).
+  # Nightly and on demand: how the test suite's CPU time changed. The job
+  # compares the per-test records of this run with those of a nightly run from
+  # about a week ago and writes three tables to its summary: CPU time per lane,
+  # the test files that grew most, and the tests whose `medium` or `slow` marker
+  # is missing or does not fit. It is there to be read: no pull request runs it or
+  # waits for it (software maintainer, 21 December 2026), it is not in pr-gate,
+  # and `continue-on-error` keeps a failure in it from turning the night red.
+  # It reads the records of the four Linux cp312 lanes. It also runs after a
+  # failed lane or wheel build: a lane without complete records (a lost runner, a
+  # session that broke off, or a run without Linux and py312 in its matrix) is
+  # named in the table.
   cost_markers:
-    name: Cost-marker drift (Linux cp312 CPU seconds)
+    name: Cost-marker drift and test time (Linux cp312 CPU seconds)
     needs: [tooling, unit, build_wheels]
     if: |
-      always() &&
-      needs.tooling.result == 'success' &&
-      needs.unit.result == 'success' &&
-      needs.build_wheels.result == 'success' &&
+      !cancelled() &&
       (
         github.event_name == 'schedule' ||
         (github.event_name == 'workflow_dispatch' && inputs.cost_markers == true)
@@ -877,580 +832,62 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 10
-    outputs:
-      status: ${{ steps.outcome.outputs.status }}
-      flagged: ${{ steps.outcome.outputs.flagged }}
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-        with:
-          sparse-checkout: scripts/lint/check_cost_markers.py
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
-      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
-        with:
-          python-version: '3.12'
-
-      - name: Download the Linux cp312 tooling metrics
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          pattern: ci-metrics-tooling-cp312-manylinux-x86_64*
-          merge-multiple: true
-          path: ci-metrics/tooling
-
-      - name: Download the Linux cp312 unit metrics
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          pattern: ci-metrics-unit-cp312-manylinux-x86_64*
-          merge-multiple: true
-          path: ci-metrics/unit
-
-      - name: Download the Linux cp312 native metrics
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          pattern: ci-metrics-native-cp312-manylinux-x86_64*
-          merge-multiple: true
-          path: ci-metrics/native
-
-      - name: Download the Linux cp312 physics metrics
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          pattern: ci-metrics-physics-cp312-manylinux-x86_64*
-          merge-multiple: true
-          path: ci-metrics/physics
-
-      - name: Check cost markers against measured CPU seconds
-        shell: bash
-        run: >-
-          python scripts/lint/check_cost_markers.py ci-metrics
-          --require-axis tooling
-          --require-axis unit
-          --require-axis native
-          --require-axis physics
-          --histogram
-          --markdown "$GITHUB_STEP_SUMMARY"
-          --json cost-markers.json
-
-      # Runs whatever the lint concluded, so report_scheduled_run learns the
-      # outcome. No report (a download or schema failure) reads as
-      # unavailable, never as clean; nor does a report that is not ok only
-      # because some per-test records have no usable time (#2730).
-      - name: Record the drift outcome
-        id: outcome
-        if: always()
-        shell: bash
-        run: |
-          if [ -f cost-markers.json ]; then
-            flagged="$(jq -r '.flagged' cost-markers.json)"
-            unusable="$(jq -r '.unusable // 0' cost-markers.json)"
-            if [ "$(jq -r '.ok' cost-markers.json)" = true ]; then
-              status=clean
-            elif [ "$flagged" -gt 0 ]; then
-              status=drift
-            else
-              status=unavailable
-            fi
-          else
-            flagged=0
-            unusable=0
-            status=unavailable
-          fi
-          echo "status=${status}" >> "$GITHUB_OUTPUT"
-          echo "flagged=${flagged}" >> "$GITHUB_OUTPUT"
-          echo "Cost-marker drift: ${status} (${flagged} flagged, ${unusable} unusable record(s))"
-          if [ "$status" = drift ]; then
-            echo "::warning title=Cost-marker drift::${flagged} test(s) carry a cost marker that disagrees with their measured CPU seconds; see the Cost-marker drift job summary"
-          fi
-          if [ "$unusable" -gt 0 ]; then
-            echo "::warning title=Unusable timing records::${unusable} per-test record(s) have no usable CPU or wall time and were not judged; see the Cost-marker drift job summary"
-          fi
-
-  # Pull requests: blocking Gate G6 cost-marker check (#2366, #2536) restricted
-  # to the test files the PR adds or changes, wired into pr-gate (PR build
-  # validation) and adding its result to the CI summary comment that
-  # post-ci-summary writes. Neither the job nor the lint step carries
-  # continue-on-error, so drifted cost markers in changed test files fail the
-  # job and block pr-gate. Artifact downloads keep continue-on-error so a lane
-  # that legitimately did not produce metrics does not abort the job before
-  # check_cost_markers.py inspects the remaining lanes (and fails closed if no
-  # per-test records exist). The lint and the comment script come from the base
-  # branch, as in post-ci-summary, because the job holds a write token; the
-  # metrics artefacts and file names it reads are data. PR tiers do not run
-  # `slow` tests (physics-core skips non-smoke physics tests too), so the
-  # comment states how many tests it measured and says nothing when none of the
-  # changed tests ran. Sticky PR-comment updates run on success() || failure()
-  # with continue-on-error on same-repository PRs so findings still post when
-  # the gate fails without letting a comment error mask a green run; a fork
-  # PR's token is read-only, so there the comment step is skipped and a notice
-  # says the result is in the job summary.
-  cost_markers_pr:
-    name: Cost markers of changed tests
-    needs: [detect-changes, determine_matrix, post-ci-summary, tooling, unit, build_wheels]
-    if: |
-      always() &&
-      github.event_name == 'pull_request' &&
-      needs.detect-changes.outputs.tests-changed == 'true' &&
-      (needs.post-ci-summary.result == 'success' || needs.post-ci-summary.result == 'failure' || needs.post-ci-summary.result == 'skipped') &&
-      (
-        needs.tooling.result == 'success' || needs.tooling.result == 'failure' ||
-        needs.unit.result == 'success' || needs.unit.result == 'failure' ||
-        needs.build_wheels.result == 'success' || needs.build_wheels.result == 'failure'
-      )
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: write
-      issues: write
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          sparse-checkout: |
-            scripts/lint/check_cost_markers.py
-            .github/scripts
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
-      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
-        with:
-          python-version: '3.12'
-
-      - name: Download the Linux cp312 tooling metrics
-        continue-on-error: true
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          pattern: ci-metrics-tooling-cp312-manylinux-x86_64*
-          merge-multiple: true
-          path: ci-metrics/tooling
-
-      - name: Download the Linux cp312 unit metrics
-        continue-on-error: true
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          pattern: ci-metrics-unit-cp312-manylinux-x86_64*
-          merge-multiple: true
-          path: ci-metrics/unit
-
-      - name: Download the Linux cp312 native metrics
-        continue-on-error: true
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          pattern: ci-metrics-native-cp312-manylinux-x86_64*
-          merge-multiple: true
-          path: ci-metrics/native
-
-      - name: Download the Linux cp312 physics metrics
-        continue-on-error: true
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          pattern: ci-metrics-physics-cp312-manylinux-x86_64*
-          merge-multiple: true
-          path: ci-metrics/physics
-
-      - name: Check the cost markers of the changed test files
-        shell: bash
-        env:
-          TESTS_FILES: ${{ needs.detect-changes.outputs.tests-content-files || needs.detect-changes.outputs.tests-files || '[]' }}
-        run: |
-          mkdir -p ci-metrics
-          # File names are PR data: read them into an array through jq, never
-          # into the text of a command.
-          mapfile -t files < <(printf '%s' "$TESTS_FILES" | jq -r '.[] | select(test("^test/.+\\.py$"))')
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo "No Python files under test/ changed; nothing to check."
-            exit 0
-          fi
-          args=()
-          for f in "${files[@]}"; do args+=(--test-file "$f"); done
-          python scripts/lint/check_cost_markers.py ci-metrics "${args[@]}" \
-            --json cost-markers.json --markdown "$GITHUB_STEP_SUMMARY"
-
-      - name: Add the result to the CI summary comment
-        if: (success() || failure()) && github.event.pull_request.head.repo.full_name == github.repository
-        continue-on-error: true
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
-        env:
-          TEST_TIER: ${{ needs.determine_matrix.outputs.test_tier }}
-        with:
-          script: |
-            const fs = require('fs');
-            if (!fs.existsSync('cost-markers.json')) {
-              core.info('No cost-marker report (no changed test file, or the check could not run); comment left as it is.');
-              return;
-            }
-            const report = JSON.parse(fs.readFileSync('cost-markers.json', 'utf8'));
-            const { postCostMarkers } = require('./.github/scripts/post-ci-summary.js');
-            await postCostMarkers({ github, context, core, report, testTier: process.env.TEST_TIER });
-
-      # A fork PR's token cannot edit comments (GitHub restricts it to read),
-      # so say where the result is instead of failing the comment step.
-      - name: Explain why a fork PR gets no comment
-        if: (success() || failure()) && github.event.pull_request.head.repo.full_name != github.repository
-        shell: bash
-        run: |
-          echo "::notice title=Cost markers::This pull request comes from a fork, whose workflow token is read-only, so the CI summary comment is not edited. The cost-marker result is in this job's summary."
-
-  # Pull requests (ready tiers): blocking Gate G6 duration guard (#2366, #2536)
-  # that checks whether the PR makes the Linux cp312 tooling, unit, native, or
-  # physics lanes slower by more than 10% relative to the unchanged reference
-  # cohort in the calibrated Schema-2 baseline
-  # (`scripts/lint/test_duration_baseline.json`), or leaves new/changed tests
-  # over the repository's cost-marker thresholds without the matching marker.
-  # Where the successful merge_group run of the PR's base commit still has its
-  # lane metrics, the guard judges each lane against that run instead, so
-  # tests merged since the last baseline refresh are not charged to the PR
-  # (#2828); otherwise it falls back to the committed baseline.
-  # It downloads both unsharded and N-sharded lane artefacts into separate
-  # subdirectories (aggregating across shards after per-shard scaling), emits
-  # annotations and a job summary, and updates the CI summary comment on
-  # same-repository PRs (with continue-on-error on the comment step; fork PRs
-  # receive the job summary and a notice). Neither the job nor the evaluation
-  # step carries continue-on-error, and pr-gate depends on it on pull_request
-  # (report_scheduled_run does not). Collaborators with label permissions may
-  # apply `0-ci:duration-guard-ok` (queried live via the paginated GitHub API
-  # like `0-ci:full-matrix`, `0-ci:schema-audit-ok`, and `0-ci:encoding-audit-ok`)
-  # to skip the duration-guard check for deliberate suite growth or calibration
-  # skew while keeping `cost_markers_pr` blocking. Like `0-ci:full-matrix` and
-  # `0-physics:change`, workflow triggering stays on `[opened, synchronize,
-  # reopened, ready_for_review]` (no `labeled`/`unlabeled` events) so routine PR
-  # label edits do not cancel in-flight wheel/test runs under
-  # `cancel-in-progress: true`: after adding `0-ci:duration-guard-ok`, re-run
-  # failed jobs (or re-run `Test duration guard (Linux cp312)` / push); after
-  # removing `0-ci:duration-guard-ok` from a skipped green run, disarm
-  # auto-merge if armed and explicitly re-run `Test duration guard (Linux cp312)`
-  # or all jobs before merge (since `Re-run failed jobs` skips green jobs and
-  # `merge_group` does not run `test_duration_guard`).
-  # Ordering post-ci-summary -> cost_markers_pr -> test_duration_guard (with
-  # always()) prevents concurrent updates to the sticky PR comment.
-  test_duration_guard:
-    name: Test duration guard (Linux cp312)
-    needs: [detect-changes, determine_matrix, post-ci-summary, tooling, unit, build_wheels, cost_markers_pr]
-    if: |
-      always() &&
-      github.event_name == 'pull_request' &&
-      needs.determine_matrix.result == 'success' &&
-      (needs.determine_matrix.outputs.test_tier == 'standard' || needs.determine_matrix.outputs.test_tier == 'physics-core' || needs.determine_matrix.outputs.test_tier == 'physics-full') &&
-      (needs.post-ci-summary.result == 'success' || needs.post-ci-summary.result == 'failure' || needs.post-ci-summary.result == 'skipped') &&
-      (needs.tooling.result == 'success' || needs.tooling.result == 'failure' || needs.tooling.result == 'skipped') &&
-      (needs.unit.result == 'success' || needs.unit.result == 'failure' || needs.unit.result == 'skipped') &&
-      (needs.build_wheels.result == 'success' || needs.build_wheels.result == 'failure') &&
-      (needs.cost_markers_pr.result == 'success' || needs.cost_markers_pr.result == 'failure' || needs.cost_markers_pr.result == 'skipped')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      # Read the base commit's merge-queue run and its artefacts (#2828).
       actions: read
-      pull-requests: write
-      issues: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          sparse-checkout: |
-            scripts/lint/check_cost_markers.py
-            scripts/lint/check_test_duration.py
-            scripts/lint/test_duration_baseline.json
-            .github/scripts
+          sparse-checkout: .github/scripts/nightly_test_time.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: Decide whether to skip (PR has 0-ci:duration-guard-ok label)
-        id: bypass
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          BYPASS_LABEL: '0-ci:duration-guard-ok'
-        run: |
-          set -euo pipefail
-          if [[ ! "${PR_NUMBER:-}" =~ ^[0-9]+$ ]]; then
-            echo "No pull_request number for bypass label lookup; running duration guard."
-            echo "bypass=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          labels_json="$(gh api --paginate "repos/${REPO}/issues/${PR_NUMBER}/labels?per_page=100" --jq '[.[].name]')"
-          matched="$(printf '%s\n' "$labels_json" | jq -rs --arg wanted "$BYPASS_LABEL" '[(add // [])[] | select(. == $wanted)] | length')"
-          if [[ "$matched" -gt 0 ]]; then
-            echo "bypass=true" >> "$GITHUB_OUTPUT"
-            echo "PR #${PR_NUMBER} carries label '${BYPASS_LABEL}'; skipping duration guard."
-            {
-              echo "## Test duration guard"
-              echo ""
-              echo "Skipped: PR #${PR_NUMBER} carries \`${BYPASS_LABEL}\`."
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "bypass=false" >> "$GITHUB_OUTPUT"
-            echo "Label '${BYPASS_LABEL}' not present on PR #${PR_NUMBER}; running duration guard."
-          fi
-
-      - if: steps.bypass.outputs.bypass != 'true'
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
         with:
           python-version: '3.12'
 
-      # Pattern matches both an unsharded Linux cp312 artefact and any
-      # sharded artefacts (`...-shard-K-of-N`) into separate subdirectories.
-      - name: Download the Linux cp312 tooling metrics
-        if: steps.bypass.outputs.bypass != 'true'
-        continue-on-error: true
+      - name: Download this run's test records
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          pattern: ci-metrics-tooling-cp312-manylinux-x86_64*
-          path: ci-metrics/tooling
+          pattern: ci-metrics-*-cp312-manylinux-x86_64*
+          path: tonight
 
-      - name: Download the Linux cp312 unit metrics
-        if: steps.bypass.outputs.bypass != 'true'
+      # The green nightly run closest to a week old. Records are kept for 14
+      # days. Without one the report still lists tonight's times and markers.
+      - name: Download the test records of about a week ago
         continue-on-error: true
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          pattern: ci-metrics-unit-cp312-manylinux-x86_64*
-          path: ci-metrics/unit
-
-      - name: Download the Linux cp312 native metrics
-        if: steps.bypass.outputs.bypass != 'true'
-        continue-on-error: true
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          pattern: ci-metrics-native-cp312-manylinux-x86_64*
-          path: ci-metrics/native
-
-      # Pattern matches both an unsharded Linux cp312 physics artefact and any
-      # sharded artefacts (`...-shard-K-of-N`) into separate subdirectories,
-      # isolating unsuffixed wheel-job metadata from the pytest shard JSONs.
-      - name: Download the Linux cp312 physics metrics
-        if: steps.bypass.outputs.bypass != 'true'
-        continue-on-error: true
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          pattern: ci-metrics-physics-cp312-manylinux-x86_64*
-          path: ci-metrics/physics
-
-      # The committed baseline is a snapshot of master, so tests merged after a
-      # refresh would count against every later PR (#2828). Fetch the lane
-      # metrics of the merge-queue run that tested the commit this PR is
-      # merged onto (the first parent of the PR merge commit), so the guard can
-      # judge the PR against that run instead. A merge-queue run skips the
-      # lanes a commit cannot affect (a docs- or rules-only commit runs no
-      # tests), and such a commit leaves those lanes' tests as its parent had
-      # them, so for each lane the step walks back along first parents (at
-      # most BASE_RUN_MAX_DEPTH commits) to the nearest successful merge-queue
-      # run that recorded it. Only a skipped lane is evidence that the commit
-      # left that lane alone, so the walk stops at a commit with no successful
-      # merge-queue run (a direct push, a stacked PR's parent branch) and does
-      # not walk past a lane the run recorded but whose download failed.
-      # GitHub stops listing an artefact once it expires (14 days), so a lane
-      # missing from an older run's listing may have expired rather than been
-      # skipped: the walk also stops at a run older than BASE_RUN_MAX_AGE_DAYS,
-      # a day inside the retention, where a listing is still complete. Each
-      # lane is downloaded into a staging directory and kept only when the
-      # download succeeds, so a failed download leaves nothing behind; the
-      # guard then decides per lane whether what arrived can judge it.
-      # Fail-soft: a lane with no such run (artefacts expired, a direct push,
-      # an API error) is judged against the committed baseline as before, and
-      # `found` stays unset when no lane arrived.
-      - name: Download the base commit's merge-queue metrics
-        id: base_run
-        if: steps.bypass.outputs.bypass != 'true'
-        continue-on-error: true
-        # Leave most of the job's ten minutes to the guard itself.
         timeout-minutes: 3
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          MERGE_SHA: ${{ github.sha }}
-          WORKFLOW_FILE: build-publish_to_pypi.yml
-          BASE_RUN_MAX_DEPTH: '8'
-          # One day inside the 14-day retention-days of the ci-metrics
-          # uploads (test-source-lane-reusable.yml, test-wheel-lane-reusable.yml,
-          # build-wheels-reusable.yml, actions/build-suews); keep it below theirs.
-          BASE_RUN_MAX_AGE_DAYS: '13'
+          GH_REPO: ${{ github.repository }}
         run: |
-          set -uo pipefail
-          fallback() {
-            echo "::notice title=Duration guard::$1; judging against the committed baseline."
-          }
-          first_parent() {
-            gh api "repos/${REPO}/commits/$1" --jq '.parents[0].sha'
-          }
-          if ! sha="$(first_parent "$MERGE_SHA")"; then
-            fallback "Could not look up the parents of ${MERGE_SHA}"
+          run_id="$(gh run list --workflow build-publish_to_pypi.yml --event schedule \
+            --status success --limit 20 --json databaseId,createdAt --jq '
+              def days: (now - (.createdAt | fromdateiso8601)) / 86400;
+              map(select(days > 3 and days < 13)) | min_by(days - 7 | fabs) | .databaseId')"
+          # Given an empty id, gh would search every artefact of the repository.
+          if [ -z "$run_id" ]; then
+            echo "No green nightly run between 3 and 13 days old."
             exit 0
           fi
-          pending=(tooling unit native physics)
-          found=false
-          depth=0
-          while [ "${#pending[@]}" -gt 0 ] && [ "$depth" -lt "$BASE_RUN_MAX_DEPTH" ]; do
-            if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "Stopped at a commit with no usable parent after ${depth} step(s)."
-              break
-            fi
-            depth=$((depth + 1))
-            if ! run="$(gh api "repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs?event=merge_group&head_sha=${sha}&status=success&per_page=1" --jq '.workflow_runs[0] // empty | "\(.id) \(.created_at)"')"; then
-              echo "Could not look up the merge-queue run of ${sha}; stopping the search."
-              break
-            fi
-            read -r run_id run_created <<<"$run"
-            if [[ ! "${run_id:-}" =~ ^[0-9]+$ ]]; then
-              echo "No successful merge-queue run for ${sha}; stopping the search."
-              break
-            fi
-            # Within the retention every artefact the run uploaded is still
-            # listed, so a lane missing from the listing was skipped.
-            if [[ ! "${run_created:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
-              || ! created="$(date -u -d "$run_created" +%s)" \
-              || [ $(( $(date -u +%s) - created )) -gt $(( BASE_RUN_MAX_AGE_DAYS * 86400 )) ]; then
-              echo "Merge-queue run ${run_id} of ${sha} is older than ${BASE_RUN_MAX_AGE_DAYS} days (or undated), so its artefacts may have expired; stopping the search."
-              break
-            fi
-            # Which lanes did this run record?
-            if ! recorded="$(gh api "repos/${REPO}/actions/runs/${run_id}/artifacts?per_page=100" --jq '.artifacts[].name')"; then
-              echo "Could not list the artefacts of merge-queue run ${run_id}; stopping the search."
-              break
-            fi
-            still=()
-            for lane in "${pending[@]}"; do
-              pattern="ci-metrics-${lane}-cp312-manylinux-x86_64*"
-              listed=false
-              while IFS= read -r name; do
-                # shellcheck disable=SC2053 # $pattern is a glob on purpose
-                if [[ "$name" == $pattern ]]; then listed=true; break; fi
-              done <<<"$recorded"
-              if [ "$listed" != true ]; then
-                still+=("$lane")
-                continue
-              fi
-              staging="base-metrics-staging/${lane}"
-              if gh run download "$run_id" -R "$REPO" -p "$pattern" \
-                  -D "$staging" >/dev/null 2>&1 \
-                && [ -n "$(find "$staging" -name '*.json' -print -quit 2>/dev/null)" ]; then
-                mkdir -p base-metrics
-                mv "$staging" "base-metrics/${lane}"
-                echo "Base ${lane} metrics: commit ${sha}, merge-queue run ${run_id}."
-                found=true
-              else
-                echo "Merge-queue run ${run_id} recorded ${lane} but its metrics could not be downloaded; that lane keeps the committed baseline."
-              fi
-            done
-            pending=("${still[@]}")
-            [ "${#pending[@]}" -eq 0 ] && break
-            if ! sha="$(first_parent "$sha")"; then
-              echo "Could not look up the parent of ${sha}; stopping the search."
-              break
-            fi
-          done
-          rm -rf base-metrics-staging
-          for lane in "${pending[@]}"; do
-            echo "No ${lane} metrics found within ${depth} base commit(s); that lane keeps the committed baseline."
-          done
-          if [ "$found" = true ]; then
-            echo "found=true" >> "$GITHUB_OUTPUT"
-          else
-            fallback "No merge-queue lane metrics found within ${depth} base commit(s)"
-          fi
+          gh run download "$run_id" --pattern 'ci-metrics-*-cp312-manylinux-x86_64*' --dir earlier
 
-      - name: Check runner-normalised test durations against baseline
-        if: steps.bypass.outputs.bypass != 'true'
+      # The log gets the report too: the API returns a log, but not a summary.
+      - name: Compare the CPU times and check the cost markers
         shell: bash
-        env:
-          # Set only when the base commit's merge-queue metrics were downloaded.
-          BASE_RUN_FOUND: ${{ steps.base_run.outputs.found || 'false' }}
-          TESTS_FILES: ${{ needs.detect-changes.outputs.tests-content-files || needs.detect-changes.outputs.tests-files || '[]' }}
-          # The ready PR tier selects which lanes are compared: under
-          # physics-core the physics lane runs only its smoke witness, so the
-          # guard reports it as skipped (tier_subset) instead of incomplete.
-          TEST_TIER: ${{ needs.determine_matrix.outputs.test_tier }}
-        run: |
-          if [ ! -f scripts/lint/check_test_duration.py ] || [ ! -f scripts/lint/test_duration_baseline.json ]; then
-            echo "check_test_duration.py or its baseline is not yet on the base branch; skipping."
-            exit 0
-          fi
-          mkdir -p ci-metrics
-          # File names are PR data: read them into an array through jq, never
-          # into the text of a command.
-          mapfile -t files < <(printf '%s' "$TESTS_FILES" | jq -r '.[] | select(test("^test/.+\\.py$"))')
-          args=(--tier "$TEST_TIER")
-          if [ "${#files[@]}" -eq 0 ]; then
-            args+=(--no-changed-test-files)
-          else
-            for f in "${files[@]}"; do args+=(--test-file "$f"); done
-          fi
-          # The base script may predate --base-run (#2828); then the guard
-          # judges against the committed baseline alone. Ask the script's own
-          # argument parser rather than searching its source: argparse lists
-          # each option at the start of a line, indented by two spaces. A
-          # script that cannot print its help is broken, not old, so the
-          # step fails instead of quietly dropping the base run.
-          if [ "$BASE_RUN_FOUND" = "true" ]; then
-            if ! guard_help="$(python scripts/lint/check_test_duration.py --help 2>&1)"; then
-              echo "::error title=Duration guard::The base branch's guard script failed to print its options."
-              printf '%s\n' "$guard_help"
-              exit 1
-            fi
-            if grep -qE -- '^  (-[A-Za-z]( [A-Z_]+)?, )?--base-run([ =,]|$)' <<<"$guard_help"; then
-              args+=(--base-run base-metrics)
-            else
-              echo "The base branch's guard script has no --base-run option; judging against the committed baseline."
-            fi
-          fi
-          python scripts/lint/check_test_duration.py ci-metrics \
-            --baseline scripts/lint/test_duration_baseline.json \
-            "${args[@]}" \
-            --annotations \
-            --json duration-guard.json \
-            --markdown "$GITHUB_STEP_SUMMARY"
-
-      # Loaded from the trusted base.sha checkout above, so the sticky
-      # `skipped via 0-ci:duration-guard-ok` notice renders once the updated
-      # helper is on the target base branch (against an older base branch,
-      # passing `report: null` clears any prior section cleanly).
-      - name: Add the duration-guard result to the CI summary comment
-        if: (success() || failure()) && github.event.pull_request.head.repo.full_name == github.repository
-        continue-on-error: true
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
-        env:
-          TEST_TIER: ${{ needs.determine_matrix.outputs.test_tier }}
-          DURATION_GUARD_BYPASS: ${{ steps.bypass.outputs.bypass || 'false' }}
-        with:
-          script: |
-            const fs = require('fs');
-            const bypassed = process.env.DURATION_GUARD_BYPASS === 'true';
-            if (!bypassed && !fs.existsSync('duration-guard.json')) {
-              core.info('No duration-guard report; comment left as it is.');
-              return;
-            }
-            const summaryMod = require('./.github/scripts/post-ci-summary.js');
-            if (typeof summaryMod.postDurationGuard !== 'function') {
-              core.info('postDurationGuard not yet on base branch; comment left as it is.');
-              return;
-            }
-            const report = bypassed ? null : JSON.parse(fs.readFileSync('duration-guard.json', 'utf8'));
-            await summaryMod.postDurationGuard({
-              github,
-              context,
-              core,
-              report,
-              testTier: process.env.TEST_TIER,
-              bypassed,
-            });
-
-      - name: Explain why a fork PR gets no duration-guard comment
-        if: (success() || failure()) && github.event.pull_request.head.repo.full_name != github.repository
-        shell: bash
-        run: |
-          echo "::notice title=Test duration guard::This pull request comes from a fork, whose workflow token is read-only, so the CI summary comment is not edited. The duration-guard result is in this job's summary."
+        run: >-
+          python .github/scripts/nightly_test_time.py tonight --earlier earlier
+          | tee "$GITHUB_STEP_SUMMARY"
 
   # Standalone static lints over the test tree. Both use AST-based scripts
   # that never import supy, so CI can run them without building — that is
   # what keeps the check cheap for test-only PRs.
   #
-  #  1. Every test file must declare `physics` or `api` (gh#1300). The
-  #     runtime counterpart is a pytest_collection_finish hook in
-  #     test/conftest.py, which catches the same thing during normal
-  #     full-tree pytest runs.
+  #  1. Every test file names one axis: `tooling`, `unit`, `native` or
+  #     `physics` (gh#1300). The runtime counterpart is a
+  #     pytest_collection_finish hook in test/conftest.py, which catches the
+  #     same thing during normal full-tree pytest runs.
   #  2. No test may inspect an imported module through `<module>.__file__`;
   #     use `importlib.resources` for packaged data instead. See
   #     `.claude/rules/tests/patterns.md` ("Locating packaged data").
@@ -1489,7 +926,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Lint physics/api marker coverage
+      - name: Check test markers
         shell: bash
         run: python scripts/lint/check_test_markers.py
 
@@ -1773,11 +1210,12 @@ jobs:
   # its tier selects (shards present, disjoint and complete), that every core
   # test passed (a skip passes only by exact node id in
   # scripts/suews/core_guard_allowlist.json), and names the exact sample-output
-  # reproduction test. It runs on ready tiers only; draft tiers run a subset
-  # by design. A run whose paths need no build (needs-build false and no
-  # physics or numerics label, in practice documentation-only changes)
-  # builds nothing and runs no tests: that is the single exemption, and this
-  # job is skipped there. pr-gate requires it whenever the ready tier ran.
+  # reproduction test. It runs on the ready tiers only; the smaller ones, which
+  # a manual run can ask for, leave core tests out on purpose. A run whose paths
+  # need no build (needs-build false and no physics or numerics label, in
+  # practice documentation-only changes) builds nothing and runs no tests: that
+  # is the single exemption, and this job is skipped there. pr-gate requires it
+  # whenever a ready tier ran.
   # The pr_api_lane dispatch runs it too, so the pull-request layout can be
   # checked on a branch.
   core_guard:
@@ -1816,7 +1254,6 @@ jobs:
       - name: Check every core test passed on Linux
         shell: bash
         env:
-          GATE_AXIS_SCHEMA: '2'
           TEST_TIER: ${{ needs.determine_matrix.outputs.test_tier }}
           PHYSICS_PYTHON: ${{ fromJson(needs.determine_matrix.outputs.python)[0] }}
           SOURCE_PYTHON: ${{ fromJson(needs.determine_matrix.outputs.source_python || needs.determine_matrix.outputs.python)[0] }}
@@ -1824,7 +1261,7 @@ jobs:
           REQUIRE_OS_COMPAT: ${{ contains(needs.determine_matrix.outputs.os_compat_buildplat || needs.determine_matrix.outputs.buildplat, '"ubuntu-latest"') }}
         run: |
           python -m pip install --quiet pytest==9.1.1
-          args=(--schema 2 --tier "$TEST_TIER"
+          args=(--tier "$TEST_TIER"
                 --physics-python "$PHYSICS_PYTHON"
                 --source-python "$SOURCE_PYTHON"
                 --abi3-smoke-python "$ABI3_SMOKE_PYTHON"
@@ -1842,8 +1279,6 @@ jobs:
       - build_wheels
       - build_mcp
       - core_guard
-      - cost_markers_pr
-      - test_duration_guard
       - check_test_markers
       - check_physics_label
       - detect-changes
@@ -1898,11 +1333,10 @@ jobs:
           echo "result=${result}" >> "$GITHUB_OUTPUT"
 
       # build_wheels aggregates every platform's wheel build and its chained
-      # Schema 2 wheel-backed lanes (physics, native, os_compat, abi3_smoke),
-      # while tooling and unit run independently from source at t=0.
+      # wheel-backed lanes (physics, native, os_compat, abi3_smoke), while
+      # tooling and unit run independently from source at t=0.
       - name: Check build results
         env:
-          GATE_AXIS_SCHEMA: '2'
           EVENT_NAME: ${{ github.event_name }}
           DETECT_CHANGES_RESULT: ${{ needs.detect-changes.result }}
           BUILD_WHEELS_RESULT: ${{ needs.build_wheels.result }}
@@ -1912,19 +1346,11 @@ jobs:
           NATIVE_RESULT: ${{ needs.build_wheels.result }}
           PHYSICS_RESULT: ${{ needs.build_wheels.result }}
           OS_COMPAT_RESULT: ${{ needs.build_wheels.result }}
-          # os_compat cells run inside build_wheels, so its result is build_wheels';
-          # required whenever wheels are, including when determine_matrix schedules
-          # no os_compat cell (it never schedules Linux, and the default PR matrix
-          # is Linux only).
-          OS_COMPAT_REQUIRED: ${{ (needs.detect-changes.outputs.needs-build == 'true' || needs.determine_matrix.outputs.physics_change == 'true') && 'true' || 'false' }}
-          # The scheduled cells, so the gate reports an empty list as "none
-          # scheduled" instead of a success no os_compat cell earned.
+          # Every platform built, apart from Linux, must be in the os_compat list.
           OS_COMPAT_BUILDPLAT: ${{ needs.determine_matrix.outputs.os_compat_buildplat }}
-          # Every non-Linux platform built must have one of those cells.
           BUILT_PLATFORMS: ${{ needs.determine_matrix.outputs.buildplat }}
           ABI3_SMOKE_RESULT: ${{ needs.determine_matrix.outputs.abi3_smoke_buildplat != '[]' && needs.build_wheels.result || 'skipped' }}
           ABI3_SMOKE_PYTHON: ${{ needs.determine_matrix.outputs.abi3_smoke_python || '[]' }}
-          ABI3_SMOKE_REQUIRED: ${{ (needs.detect-changes.outputs.needs-build == 'true' || needs.determine_matrix.outputs.physics_change == 'true') && needs.determine_matrix.outputs.abi3_smoke_python != '[]' && 'true' || 'false' }}
           CORE_GUARD_RESULT: ${{ needs.core_guard.result }}
           TEST_TIER: ${{ needs.determine_matrix.outputs.test_tier }}
           CHECK_MARKERS_RESULT: ${{ needs.check_test_markers.result }}
@@ -1934,8 +1360,6 @@ jobs:
           # wheel build (#2284).
           LOWEST_DIRECT_DEPS_RESULT: ${{ steps.lowest-direct-result.outputs.result }}
           LOWEST_DIRECT_DEPS_REQUIRED: ${{ needs.build_wheels.result == 'success' && needs.detect-changes.outputs.dependency-audit-changed == 'true' }}
-          COST_MARKERS_PR_RESULT: ${{ needs.cost_markers_pr.result }}
-          DURATION_GUARD_RESULT: ${{ needs.test_duration_guard.result }}
           RUST_TEST_RESULT: ${{ needs.rust_test.result }}
           RUST_TEST_CHANGED: ${{ needs.detect-changes.outputs.rust-test-changed }}
           RUST_CLIPPY_RESULT: ${{ needs.rust_clippy.result }}
@@ -2042,40 +1466,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Prints the cost-marker drift status of a scheduled run in its job
-  # summary. Reporting a red scheduled run to a person is no longer done here:
-  # scheduled-run-tracker.yml (on: workflow_run) judges the whole run after it
-  # has finished, cancelled and timed-out jobs included, and opens, updates or
-  # closes the tracking issue. This job keeps its needs so it still runs once
-  # the scheduled jobs it summarises are done; it writes nothing and never
-  # fails the night.
-  report_scheduled_run:
-    name: Report scheduled run outcome
-    runs-on: ubuntu-latest
-    needs: [create_nightly_tag, tooling, unit, build_wheels, build_wheels_checked, build_mcp, check_test_markers, deploy_testpypi, cost_markers]
-    if: always() && github.event_name == 'schedule'
-    permissions: {}
-    steps:
-      - name: Summarise cost-marker drift
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
-        env:
-          NEEDS_JSON: ${{ toJSON(needs) }}
-        with:
-          script: |
-            const needs = JSON.parse(process.env.NEEDS_JSON);
-            const cost = (needs.cost_markers && needs.cost_markers.outputs) || {};
-            const costNote = {
-              drift: `${cost.flagged} test(s) carry a cost marker that disagrees with their measured CPU seconds; see the "Cost-marker drift" job summary`,
-              clean: 'none; every medium and slow marker agrees with its measured CPU seconds',
-              unavailable: 'not checked; the job could not read its metrics artefacts',
-            }[cost.status] || 'not checked; the job did not run';
-            try {
-              await core.summary.addHeading('Cost-marker drift', 3)
-                .addRaw(`Cost-marker drift (information, not a failure): ${costNote}.`, true).write();
-            } catch (err) {
-              core.warning(`Could not write the cost-marker summary: ${err.message}`);
-            }
-
   deploy_testpypi:
     name: Publish to TestPyPI
     runs-on: ubuntu-latest
@@ -2087,7 +1477,7 @@ jobs:
       - build_mcp
       - create_nightly_tag
       - verify-release-tag
-    # Publish only when every Schema 2 axis succeeded (source tooling/unit,
+    # Publish only when every test lane succeeded (source tooling/unit,
     # per-OS wheels + physics + native + os_compat, cross-CPython abi3_smoke,
     # and MCP build).
     if: |
@@ -2137,7 +1527,7 @@ jobs:
       - build_mcp
       - create_nightly_tag
       - verify-release-tag
-    # Production tags only: every Schema 2 axis must pass (source tooling/unit,
+    # Production tags only: every test lane must pass (source tooling/unit,
     # every platform wheel + physics + native + os_compat, cross-CPython
     # abi3_smoke across cp313..cp315, and MCP build).
     if: |

@@ -600,7 +600,7 @@ def test_library_and_cli_json_emit_identical_phase_free_findings(tmp_path: Path)
     assert all("phase" not in f for f in payload["data"]["findings"])
     assert all("phase" not in e for e in payload["errors"])
     assert [
-        (e["code"], e["rule_id"], e["yaml_path"], e["message"])
+        (e["issue_code"], e["rule_id"], e["yaml_path"], e["message"])
         for e in payload["errors"]
     ] == [
         (i.code, i.rule_id, i.yaml_path, i.message)
@@ -744,7 +744,7 @@ def test_r1_review_regressions_blocked_ec_and_startup_json(
     )
     assert res_pub.exit_code == 1, res_pub.output
     env_pub = json.loads(res_pub.stdout)
-    assert env_pub["errors"][0]["code"] == "yaml_read_failed"
+    assert env_pub["errors"][0]["code_name"] == "INVALID_YAML"
     assert env_pub["errors"][0]["rule_id"] == "yaml_parse_error"
     assert env_pub["data"]["findings"]
     assert all("phase" not in f for f in env_pub["data"]["findings"])
@@ -760,8 +760,11 @@ def test_r1_review_regressions_blocked_ec_and_startup_json(
     )
     assert res_clash.exit_code == 1, res_clash.output
     env_clash = json.loads(res_clash.stdout)
-    assert env_clash["errors"][0]["code"] == "experimental_features_restricted"
-    assert env_clash["errors"][0]["rule_id"] == "experimental_features"
+    assert any(
+        e["issue_code"] == "scheme.experimental"
+        and e["rule_id"] == "experimental_features"
+        for e in env_clash["errors"]
+    ), env_clash["errors"]
     assert any(
         e.get("rule_id") == "spelling_clash"
         and "legacy_code" not in e

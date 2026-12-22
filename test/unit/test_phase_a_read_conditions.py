@@ -63,6 +63,7 @@ from supy.data_model.validation.read_conditions import (
     compile_activation_graph,
 )
 from supy.data_model.validation.source_values import source_view
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.unit,
@@ -106,6 +107,8 @@ def _properties(mapping: dict) -> dict:
 
 
 def _report(mapping: dict):
+    mapping = copy.deepcopy(mapping)
+    respell_options(mapping)  # the cases set codes; a file gives names (gh#2913)
     return validate_config(mapping, mode="dev", science_fixes="off")
 
 
@@ -610,13 +613,17 @@ def test_presence_initial_temperature_outside_ehc(sample, surface):
 
 
 @pytest.mark.parametrize("storage_heat", [0, 1, 5])
-def test_presence_all_core_switches_are_authored_even_when_unread(sample, storage_heat):
+def test_presence_core_switches_are_authored_even_when_unread(sample, storage_heat):
+    """``ohm_inc_qf`` is the exception: it is asked for only where it is read (#3054)."""
     for name in REQUIRED_PHYSICS_OPTIONS:
         mapping = copy.deepcopy(sample)
         _set(mapping["model"]["physics"], "storage_heat", storage_heat)
         mapping["model"]["physics"].pop(name)
         missing = {p: critical for p, _, critical in find_missing_parameters_from_schema(mapping)}
-        assert missing[f"model.physics.{name}"] is True
+        if name == "ohm_inc_qf" and storage_heat != 1:
+            assert f"model.physics.{name}" not in missing
+        else:
+            assert missing[f"model.physics.{name}"] is True
 
 
 def test_presence_authored_compiler_rejects_unknown_source_and_dropped_metadata():
@@ -781,6 +788,23 @@ def test_presence_authored_unread_switch_is_checked_before_model_stashing(sample
     _set(mapping["model"]["physics"], "storage_heat", storage_heat)
     _set(mapping["model"]["physics"], "ohm_inc_qf", 0)
     assert "model.physics.ohm_inc_qf" not in _missing(_report(mapping))
+
+
+@pytest.mark.parametrize("storage_heat, asked", [
+    ("ohm", True), ("dyohm_building", True),
+    ("dyohm", False), ("stebbs", False), ("ehc", False), ("observed", False),
+])
+def test_presence_ohm_inc_qf_is_asked_for_only_where_it_is_read(sample, storage_heat, asked):
+    """DyOHM and STEBBS use the net radiation of each surface, without QF (#3054)."""
+    mapping = copy.deepcopy(sample)
+    physics = mapping["model"]["physics"]
+    physics["storage_heat"] = storage_heat
+    physics.pop("ohm_inc_qf", None)
+    path = "model.physics.ohm_inc_qf"
+    report = _report(mapping)
+    assert (path in _missing(report)) is asked
+    asking = [i for i in report.issues if i.yaml_path == path and i.severity != "INFO"]
+    assert bool(asking) is asked
 
 
 @pytest.mark.parametrize("empty", [None, [], ""])

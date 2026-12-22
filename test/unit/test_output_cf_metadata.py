@@ -270,7 +270,7 @@ def test_only_qhinit_is_removed_from_6_0_0():
     """7.0.0 removes SUEWS/QHinit and shifts later SUEWS ordinals by one; nothing else changes (gh#2819)."""
     artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
     v600 = json.loads(artefacts.joinpath("6.0.0/catalogue.json").read_text(encoding="utf-8"))
-    current = get_output_contract_catalogue().model_dump(mode="json")
+    current = json.loads(artefacts.joinpath("7.0.0/catalogue.json").read_text(encoding="utf-8"))
 
     qhinit_ordinal = next(
         v["ordinal"] for v in v600["variables"] if (v["group"], v["name"]) == ("SUEWS", "QHinit")
@@ -287,6 +287,32 @@ def test_only_qhinit_is_removed_from_6_0_0():
     assert current["variables"] == expected_vars
     assert {k: v for k, v in current.items() if k != "variables"} == {
         k: v for k, v in v600.items() if k != "variables"
+    }
+
+
+def test_only_two_daily_departures_change_from_7_0_0():
+    """8.0.0-dev.1 replaces DailyState HDD1_h/HDD2_c in place with HDD_daily/CDD_daily; nothing else changes (gh#2814)."""
+    artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
+    before = json.loads(artefacts.joinpath("7.0.0/catalogue.json").read_text(encoding="utf-8"))
+    after = get_output_contract_catalogue().model_dump(mode="json")
+    assert len(after["variables"]) == len(before["variables"])
+    renamed = {"HDD1_h": "HDD_daily", "HDD2_c": "CDD_daily"}
+    for old, new in zip(before["variables"], after["variables"]):
+        if old["group"] == "DailyState" and old["name"] in renamed:
+            assert new["name"] == renamed[old["name"]]
+            assert new["unit"] == "K d"
+            assert new["aggregation"] == "S"
+            assert new["cell_methods"] == "time: sum"
+            assert new["units_metadata"] == "temperature: difference"
+            assert not new["interval_water_flux"]
+            changed = {"name", "unit", "aggregation", "cell_methods", "description"}
+            assert {k: v for k, v in new.items() if k not in changed} == {
+                k: v for k, v in old.items() if k not in changed
+            }
+        else:
+            assert new == old
+    assert {k: v for k, v in after.items() if k != "variables"} == {
+        k: v for k, v in before.items() if k != "variables"
     }
 
 
@@ -346,8 +372,8 @@ def test_unknown_cf_metadata_is_rejected(invalid):
 @pytest.mark.parametrize(
     ("name", "method", "temperature"),
     [
-        ("HDD1_h", "time: mean", "temperature: difference"),
-        ("HDD2_c", "time: mean", "temperature: difference"),
+        ("HDD_daily", "time: sum", "temperature: difference"),
+        ("CDD_daily", "time: sum", "temperature: difference"),
         ("Tmean", "time: mean", "temperature: on_scale"),
         ("Rain_daily", "time: sum", None),
         ("DLHrs", "time: sum", None),
@@ -362,7 +388,11 @@ def test_daily_statistics_describe_the_producer(name, method, temperature):
         for v in OUTPUT_REGISTRY.variables
         if v.group == "DailyState" and v.name == name
     )
-    assert variable.aggregation == ("S" if name == "Rain_daily" else "L")
+    assert variable.aggregation == (
+        "S" if name in {"Rain_daily", "HDD_daily", "CDD_daily"} else "L"
+    )
+    if name in {"HDD_daily", "CDD_daily"}:
+        assert variable.unit == "K d"
     assert variable.cell_methods == method
     assert variable.units_metadata == temperature
 

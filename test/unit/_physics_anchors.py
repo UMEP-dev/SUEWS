@@ -121,7 +121,7 @@ def _build_co2_methods() -> dict[str, Any]:
     """Build the active anthropogenic + biogenic CO2 anchor (``emissions = 12``)."""
     data = _build_all_surfaces_baseline()
     data["name"] = "anchor_co2_methods"
-    data["model"]["physics"]["emissions"] = {"value": 12}
+    data["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
     co2 = data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"]
     # Non-zero active point source verifies active wiring rather than a zero default.
     co2["emission_co2_point_source"] = {"value": 2.75}
@@ -164,8 +164,8 @@ def _build_spartacus_ehc_stebbs() -> dict[str, Any]:
     data = _build_all_surfaces_baseline()
     data["name"] = "anchor_spartacus_ehc_stebbs"
     physics = data["model"]["physics"]
-    physics["net_radiation"] = {"value": 1003}
-    physics["storage_heat"] = {"value": 5}
+    physics["net_radiation"] = {"spartacus": {"ldown": "air"}}
+    physics["storage_heat"] = {"value": "ehc"}
     physics["stebbs"]["enabled"] = True
 
     vl = data["sites"][0]["properties"]["vertical_layers"]
@@ -178,7 +178,7 @@ def _build_observed_and_dyohm() -> dict[str, Any]:
     data = _build_all_surfaces_baseline()
     data["name"] = "anchor_observed_and_dyohm"
     physics = data["model"]["physics"]
-    physics["storage_heat"] = {"value": 6}
+    physics["storage_heat"] = {"value": "dyohm"}
     physics["soil_moisture"] = "observed"
     physics["leaf_area_index"] = "observed"
     physics["water_use"] = "observed"

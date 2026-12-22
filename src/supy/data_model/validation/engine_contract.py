@@ -8,7 +8,9 @@ document itself:
 
 - a rule whose inputs are valid runs and reports under its own ``rule_id``;
 - a rule that reads a field the model check found invalid is held back and
-  reported as skipped, naming that field; no default is put in its place.
+  reported as skipped, naming that field; no default is put in its place;
+- a rule that would read a schema default because the field is there only
+  under a misspelt key is held back in the same way, naming that key.
 
 When the configuration does build, ``validate_for_engine()`` still runs as a
 backstop, and only the findings not already reported are kept.
@@ -41,9 +43,10 @@ from .catalogue.rules_core import (
     normalise_field_path,
 )
 from .core.yaml_helpers import read_section
-from .pipeline.document import is_ref_wrapper
+from .pipeline.document import is_ref_wrapper, read_raw_tokens
 from .pipeline.report_schema import (
     Issue,
+    _typo_distance,
     finding_identity_key,
     is_invalid_field_finding,
 )
@@ -230,20 +233,18 @@ _PREREQUISITES = {
     "option_dependencies": (),
     "physics_scheme_fields_present": (),
     "net_radiation_observed_ldown_sample_forcing": ("model.physics.net_radiation",),
-    "forcing_height": ("model.physics.net_radiation", "model.physics.storage_heat"),
+    "forcing_height": ("model.physics.net_radiation",),
     "land_cover": (),
     "geographic": ("model.control.start_time",),
-    "morphology": ("model.physics.frontal_area_index", _FRACTIONS),
+    "morphology": (
+        "model.physics.frontal_area_index",
+        *(_SITE + f"land_cover.{name}.sfr" for name in ("bldgs", "evetr", "dectr")),
+    ),
     "irrigation_weekday_flags": ("model.physics.water_use",),
     "irrigation": ("model.physics.water_use", "model.control.start_time", *_WEEKDAYS),
     "veg_albedo": (
         *(_SITE + f"land_cover.{name}.sfr" for name in _VEGETATED),
         *(f"sites.*.initial_states.{name}.alb_id" for name in _VEGETATED),
-    ),
-    "land_cover_parameters_present": tuple(
-        _SITE + f"land_cover.{name}.{key}"
-        for name in _VEGETATED
-        for key in ("sfr", "lai")
     ),
     "snow_parameter_order": ("model.physics.snow_use",),
     "snow_block_present": ("model.physics.snow_use", _FRACTIONS),
@@ -280,8 +281,16 @@ _PREREQUISITES = {
     "setpoint_cleanup": (_STEBBS,),
     "same_surface_property_uniform": (
         _STEBBS,
-        _SITE + "vertical_layers",
-        _SITE + "building_archetype",
+        *(
+            _SITE + f"building_archetype.{prop}_{facet}_external"
+            for facet in ("roof", "wall")
+            for prop in ("emissivity", "reflectivity")
+        ),
+        *(
+            _SITE + f"vertical_layers.{facet}.*.{prop}"
+            for facet in ("roofs", "walls")
+            for prop in ("alb", "emis")
+        ),
     ),
     "internal_shading": (_STEBBS, _SITE + "stebbs.internal_shading"),
     STATIC_RULE_CATALOGUE["rcmethod_capacity_fix"].depends_on[0]: (
@@ -305,8 +314,16 @@ def _site_reads(rule_id, site, reads, *, water_observed: bool = False):
     """Bind selectors and the concrete blocks the site adapter consumes."""
     paths = _PREREQUISITES.get(rule_id, reads)
     if rule_id == "site_scheme_scalars_present":
+        # The rule counts an unusable STEBBS switch or EHC coupling as off, so
+        # neither holds back the scalars that do not depend on them.
         paths = tuple(
-            _FRACTIONS if path == _SITE + "land_cover" else path for path in reads
+            path
+            for path in reads
+            if path
+            not in {
+                "model.physics.stebbs.enabled",
+                "model.physics.ehc_surface_coupling",
+            }
         )
     elif rule_id == "irrigation_engine_inputs_present":
         paths = ("model.physics.water_use",)
@@ -320,7 +337,10 @@ def _site_reads(rule_id, site, reads, *, water_observed: bool = False):
             "model.physics.snow_use",
             "model.physics.storage_heat",
             *(
-                (_SITE + "snow.ohm_coef",)
+                tuple(
+                    _SITE + f"snow.ohm_coef.winter_wet.{coef}"
+                    for coef in ("a1", "a2", "a3")
+                )
                 if isinstance(site.properties.get("snow"), Mapping)
                 else ()
             ),
@@ -331,13 +351,6 @@ def _site_reads(rule_id, site, reads, *, water_observed: bool = False):
                 and surface_fraction(props) is not None
                 for key in ("sfr", "snowpack_limit")
             ),
-        )
-    elif rule_id == "vertical_layer_dimensions":
-        paths = (
-            "model.physics.net_radiation",
-            "model.physics.storage_heat",
-            _SITE + "vertical_layers",
-            "sites.*.initial_states",
         )
     return tuple(
         path.replace("sites.*.", f"sites.{site.index}.", 1)
@@ -526,6 +539,9 @@ def _instances(rule_id, view, reads):
         surfaces = _SURFACES.get(rule_id, NON_WATER_SURFACE_NAMES)
         for surface in surfaces:
             fields = _SURFACE_FIELDS[rule_id]
+            if rule_id == "water_distribution_routing" and surface == "water":
+                # Water takes no routing block, so its fraction is not looked at.
+                fields = ("waterdist",)
             props = surface_properties(site, surface)
             if (
                 "sfr" in fields
@@ -704,18 +720,34 @@ def _diagnoses(rule_id, path, view):
     return path[2:] in _DIAGNOSTIC_FIELDS.get(rule_id, ())
 
 
+class _ShadowedField(tuple):
+    """Location of a field left out of the file because its key is misspelt.
+
+    ``written`` is where the misspelt key stands, for display.
+    """
+
+    written: str
+
+
 def _scope(meta, view, invalid):
     """Return blocked instances, the invalid fields and whether any can run."""
     if not invalid:
         return _Scope()
-    invalid = tuple(
-        path for path in invalid if not _diagnoses(meta.rule_id, path, view)
-    )
+    shadowed = [path for path in invalid if isinstance(path, _ShadowedField)]
+    plain = [
+        path
+        for path in invalid
+        if not isinstance(path, _ShadowedField)
+        and not _diagnoses(meta.rule_id, path, view)
+    ]
     blocked = []
     paths = {}
     runnable = False
     for key, reads in _instances(meta.rule_id, view, meta.reads):
-        held = blocking_field_paths(reads, invalid)
+        held = (
+            *blocking_field_paths(reads, plain),
+            *(f.written for f in shadowed if blocking_field_paths(reads, (f,))),
+        )
         if held:
             blocked.append(key)
             for path in held:
@@ -727,7 +759,7 @@ def _scope(meta, view, invalid):
     activity_unknown = "sfr" in _SURFACE_FIELDS.get(meta.rule_id, ()) and bool(
         blocking_field_paths(
             (f"sites.{i}.properties.land_cover.{name}.sfr" for i, name in blocked),
-            invalid,
+            (*plain, *shadowed),
         )
     )
     return _Scope(tuple(blocked), tuple(paths.values()), runnable, activity_unknown)
@@ -808,11 +840,11 @@ def _validation_errors(exc: BaseException) -> list[dict[str, Any]]:
     return []
 
 
-def _child_errors(root, loc, data):
-    """Check children independently when a mapping validator stops descent."""
+def _model_at(root, loc):
+    """Return the model class that describes the block at *loc*, or ``None``."""
     model = root
     for part in loc:
-        if isinstance(part, int):
+        if isinstance(part, int) or part.isdecimal():
             model = next(iter(get_args(model)), None)
         elif (
             isinstance(model, type)
@@ -821,10 +853,50 @@ def _child_errors(root, loc, data):
         ):
             model = model.model_fields[part].annotation
         else:
-            return
+            return None
         if type(None) in get_args(model):
             model = next(t for t in get_args(model) if t is not type(None))
-    if not isinstance(model, type) or not issubclass(model, BaseModel):
+    if isinstance(model, type) and issubclass(model, BaseModel):
+        return model
+    return None
+
+
+def _shadowed_fields(root, path, data):
+    """Yield the fields that the unknown key at *path* looks like a misspelling of.
+
+    The value under a misspelt key never reaches a rule, which would judge the
+    schema default instead and report a value the user did not write. Only a
+    field with a default is returned: one without is simply missing, and its
+    rules say so. A key from an older schema is a rename, not a misspelling.
+    """
+    from ..core.config import (  # ruff: ignore[import-outside-top-level]
+        _legacy_yaml_key_suggestion,
+    )
+
+    *parent, key = path
+    model = _model_at(root, parent)
+    tokens = [int(part) if part.isdecimal() else part for part in parent]
+    block = read_raw_tokens(data, tokens)
+    if model is None or not isinstance(block, Mapping):
+        return
+    for name, field in model.model_fields.items():
+        if (
+            _typo_distance(key, name) is None
+            or any(spelling in block for spelling in spellings_of(None, name))
+            or field.is_required()
+            or field.get_default(call_default_factory=True) is None
+            or _legacy_yaml_key_suggestion(key) is not None
+        ):
+            continue
+        shadowed = _ShadowedField((*parent, name))
+        shadowed.written = field_label(path)
+        yield shadowed
+
+
+def _child_errors(root, loc, data):
+    """Check children independently when a mapping validator stops descent."""
+    model = _model_at(root, loc)
+    if model is None:
         return
     # Keep the owner's field validators, configuration and sibling data. Only
     # bypass the model validators which stopped descent in the first place.
@@ -907,6 +979,8 @@ def _build_model(
             path = _location_segments(error.get("loc", ()), cfg_data, error)
             if path:
                 paths[path] = None
+            if path and error.get("type") == "extra_forbidden":
+                paths |= dict.fromkeys(_shadowed_fields(SUEWSConfig, path, cfg_data))
     return None, tuple(paths)
 
 

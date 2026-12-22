@@ -25,8 +25,9 @@ from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
 from ...core.physics_families import read_physics_key, read_renamed_key
 from ...core.type import (
     is_non_finite_value,
-    is_ohm_active_for_storage_heat,
+    is_ohm_inc_qf_read,
 )
+from ..applicability import canonical_switch_path
 from ..catalogue.rules_core import (
     RuleEvaluationRecord,
     compute_rule_verdict,
@@ -109,7 +110,7 @@ def critical_physics_findings(
         stebbs_block = {}
 
     sh_code = read_selector(physics_dict, "storage_heat", 1)
-    ohm_active = sh_code is not None and is_ohm_active_for_storage_heat(sh_code)
+    ohm_active = sh_code is not None and is_ohm_inc_qf_read(sh_code)
     stebbs_active = stebbs_requires_switches(physics_dict)
 
     entries: dict[str, Any] = {}
@@ -261,10 +262,14 @@ def validation_error_code(
     enum or literal error when there is one, so a value refused by several
     branches of its type gets one code. *path* names the field, or with
     *nested* the block whose field the first error's location names; *value*
-    overrides the error's own input. A ``WrongTypeError`` keeps its code; any
-    other refusal is ``value.invalid``.
+    overrides the error's own input. A ``WrongTypeError`` keeps its code, and
+    so does the ``InvalidFieldValue`` a field check raised; any other refusal
+    is ``value.invalid``.
     """
-    from ...core.field_errors import WrongTypeError  # ruff: ignore[import-outside-top-level]
+    from ...core.field_errors import (  # ruff: ignore[import-outside-top-level]
+        InvalidFieldValue,
+        WrongTypeError,
+    )
 
     if isinstance(exc, WrongTypeError):
         return exc.code
@@ -275,6 +280,9 @@ def validation_error_code(
         (err for err in errors if err["type"] in _SELECTOR_ERROR_TYPES), None
     )
     first = selector or errors[0]
+    cause = (first.get("ctx") or {}).get("error")
+    if isinstance(cause, InvalidFieldValue):
+        return cause.code
     if nested and first.get("loc"):
         path = f"{path}.{first['loc'][0]}"
     return pydantic_problem_code(
@@ -582,12 +590,13 @@ def _phase_c_input(raw_data, input_yaml_file, prepared):
             return load_user_yaml(fh)
     if prepared:
         return raw_data
-    from ..rules.readonly_model import _is_config, _safe_snapshot_copy  # ruff: ignore[import-outside-top-level]
+    from ...core._yaml_io import snapshot_model  # ruff: ignore[import-outside-top-level]
+    from ...core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
 
     if isinstance(raw_data, Mapping):
         result = detached_copy(raw_data)
-    elif _is_config(raw_data):
-        result = _safe_snapshot_copy(raw_data, admit=True)
+    elif isinstance(raw_data, SUEWSConfig):
+        result = snapshot_model(raw_data)
     else:
         check_graph(raw_data)
         result = raw_data
@@ -786,7 +795,11 @@ def validate_phase_c(
             if isinstance(cause, InvalidFieldValue):
                 finding_path = cause.path or gridid_path
                 if finding_path and _written_switch_paths:
-                    finding_path = _written_switch_paths.get(finding_path, finding_path)
+                    # The refusal names the option by its public key; the file
+                    # may use the other spelling.
+                    finding_path = _written_switch_paths.get(
+                        canonical_switch_path(finding_path), finding_path
+                    )
                 invalid_code = cause.code
                 raw_input = err.get("input", _NO_INPUT)
                 if (

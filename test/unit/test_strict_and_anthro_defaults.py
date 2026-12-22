@@ -212,7 +212,7 @@ def test_observed_emissions_method_omitted_heat_emits_no_warning(
     """When ``model.physics.emissions == 0`` (OBSERVED), omitting heat fields emits zero warnings."""
     # ARRANGE
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["emissions"] = {"value": 0}
+    data["model"]["physics"]["emissions"] = {"value": "observed"}
     del data["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]
 
     # ACT
@@ -317,7 +317,7 @@ def test_active_l11_warns_only_for_l11_active_dayprofiles(
     """L11 (method 1) ignores omitted J11-only fields but warns on omitted L11 fields."""
     # ARRANGE: omit J11-only fields (qf_a, qf_b, qf_c, baset_cooling) under L11 -> zero warnings
     data_inactive_omitted = copy.deepcopy(sample_dict)
-    data_inactive_omitted["model"]["physics"]["emissions"] = {"value": 1}
+    data_inactive_omitted["model"]["physics"]["emissions"] = {"heat": "L11"}
     for field in ("qf_a", "qf_b", "qf_c", "baset_cooling", "ah_slope_cooling"):
         _heat_block(data_inactive_omitted).pop(field, None)
 
@@ -352,7 +352,7 @@ def test_active_l11_updated_warns_on_cooling_slope_and_base_temp(
     """L11_UPDATED (method 3) warns when ``ah_slope_cooling`` or ``baset_cooling`` is omitted."""
     # ARRANGE
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["emissions"] = {"value": 3}
+    data["model"]["physics"]["emissions"] = {"heat": "L11_UPDATED"}
     del _heat_block(data)["ah_slope_cooling"]
     del _heat_block(data)["baset_cooling"]
 

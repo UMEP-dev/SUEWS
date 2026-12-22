@@ -33,6 +33,7 @@ import pytest
 
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.validation.derived_fields import unused_when_omitted
+from supy.data_model.core.physics_written import WRITTEN_FORMS
 
 _DATA_MODEL_DIR = Path(__file__).resolve().parent
 if str(_DATA_MODEL_DIR) not in sys.path:
@@ -101,7 +102,7 @@ CAPACITANCE_ONLY = {
 }
 
 
-# StebbsProperties temperatures the kernel reads with STEBBS off, stated from
+# Temperatures the kernel reads with STEBBS off, stated from
 # the read site (ehc_implicit_boundaries in suews_ctrl_driver.f95, storage
 # heat 5) rather than from the validator's own table, so removing the guard
 # fails here.
@@ -161,12 +162,12 @@ def _stebbs(*, enabled: bool, capacitance: int = 0) -> Mutator:
         physics.pop("stebbsmethod", None)
         physics["stebbs"] = {
             "enabled": enabled,
-            "capacitance": capacitance,
-            "setpoint": 0,
-            "same_albedo_wall": 0,
-            "same_albedo_roof": 0,
-            "same_emissivity_wall": 0,
-            "same_emissivity_roof": 0,
+            "capacitance": WRITTEN_FORMS["capacitance"][capacitance],
+            "setpoint": "constant",
+            "same_albedo_wall": "disabled",
+            "same_albedo_roof": "disabled",
+            "same_emissivity_wall": "disabled",
+            "same_emissivity_roof": "disabled",
         }
 
     return mutate
@@ -227,7 +228,7 @@ def _unread_at_position(key: str) -> list[Case]:
                 key,
                 f"snow on, storage heat {sh}",
                 SNOW,
-                _physics(storage_heat={"value": sh}),
+                _physics(storage_heat=WRITTEN_FORMS["storage_heat"][sh]),
                 path,
                 False,
             )
@@ -238,7 +239,7 @@ def _unread_at_position(key: str) -> list[Case]:
             key,
             f"{surf}, storage heat {sh}",
             BASE,
-            _physics(storage_heat={"value": sh}),
+            _physics(storage_heat=WRITTEN_FORMS["storage_heat"][sh]),
             _lc(surf, field),
             False,
         )
@@ -279,7 +280,7 @@ def _bioco2_enh_vegetated(key: str) -> list[Case]:
                 BASE,
                 _chain(
                     _point_source,
-                    _physics(emissions={"value": 32}),
+                    _physics(emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "bellucco_general"}}),
                     _bioco2_fallback_mutator(surf, sentinel=True),
                 ),
                 path,
@@ -291,7 +292,7 @@ def _bioco2_enh_vegetated(key: str) -> list[Case]:
                 BASE,
                 _chain(
                     _point_source,
-                    _physics(emissions={"value": 32}),
+                    _physics(emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "bellucco_general"}}),
                     _bioco2_fallback_mutator(surf, sentinel=False),
                 ),
                 path,
@@ -301,7 +302,7 @@ def _bioco2_enh_vegetated(key: str) -> list[Case]:
                 key,
                 f"{surf}, rectangular hyperbola (12)",
                 BASE,
-                _chain(_point_source, _physics(emissions={"value": 12})),
+                _chain(_point_source, _physics(emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}})),
                 path,
                 False,
             ),
@@ -323,7 +324,7 @@ def _ohm_thresholds_gated(key: str) -> list[Case]:
                 key,
                 f"{surf}, OHM (1)",
                 BASE,
-                _physics(storage_heat={"value": 1}),
+                _physics(storage_heat={"value": "ohm"}),
                 path,
                 True,
             )
@@ -333,7 +334,7 @@ def _ohm_thresholds_gated(key: str) -> list[Case]:
                 key,
                 f"{surf}, DyOHM (6)",
                 BASE,
-                _physics(storage_heat={"value": 6}),
+                _physics(storage_heat={"value": "dyohm"}),
                 path,
                 True,
             )
@@ -343,7 +344,7 @@ def _ohm_thresholds_gated(key: str) -> list[Case]:
                 key,
                 f"{surf}, observed (0)",
                 BASE,
-                _physics(storage_heat={"value": 0}),
+                _physics(storage_heat={"value": "observed"}),
                 path,
                 False,
             )
@@ -353,7 +354,7 @@ def _ohm_thresholds_gated(key: str) -> list[Case]:
                 key,
                 f"{surf}, EHC (5)",
                 EHC_SPARTACUS,
-                _physics(storage_heat={"value": 5}),
+                _physics(storage_heat={"value": "ehc"}),
                 path,
                 False,
             )
@@ -364,7 +365,7 @@ def _ohm_thresholds_gated(key: str) -> list[Case]:
                     key,
                     "bldgs, STEBBS storage heat (7)",
                     EHC_SPARTACUS,
-                    _physics(storage_heat={"value": 7}),
+                    _physics(storage_heat={"value": "stebbs"}),
                     path,
                     False,
                 )
@@ -380,7 +381,7 @@ def _bioco2_enh_evergreen(key: str) -> list[Case]:
             key,
             "general model (32)",
             BASE,
-            _chain(_point_source, _physics(emissions={"value": 32})),
+            _chain(_point_source, _physics(emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "bellucco_general"}})),
             path,
             True,
         ),
@@ -388,7 +389,7 @@ def _bioco2_enh_evergreen(key: str) -> list[Case]:
             key,
             "rectangular hyperbola (12)",
             BASE,
-            _chain(_point_source, _physics(emissions={"value": 12})),
+            _chain(_point_source, _physics(emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}})),
             path,
             False,
         ),
@@ -412,7 +413,7 @@ def _initial_temperature(key: str) -> list[Case]:
                         key,
                         f"{facet}, SPARTACUS + STEBBS (7)",
                         EHC_SPARTACUS,
-                        _physics(storage_heat={"value": 7}),
+                        _physics(storage_heat={"value": "stebbs"}),
                         path,
                         False,
                     )
@@ -426,9 +427,10 @@ def _initial_temperature(key: str) -> list[Case]:
     return cases
 
 
-def _stebbs_cases(key: str, section: str) -> list[Case]:
+def _stebbs_cases(key: str, *section: str) -> list[Case]:
+    """Cases for a field of a *section* of ``properties``, or of ``properties``."""
     _, field = key.split(".")
-    path = ("sites", 0, "properties", section, field)
+    path = ("sites", 0, "properties", *section, field)
     capacitance = CAPACITANCE_ONLY.get(field, 0)
     if field == "temperature_air_annual_mean":
         cases = [
@@ -442,9 +444,9 @@ def _stebbs_cases(key: str, section: str) -> list[Case]:
             ),
             Case(
                 key,
-                "STEBBS off, observed (0, reads deep_soil_temperature)",
+                "STEBBS off, observed (0, reads the deep-soil temperature)",
                 BASE,
-                _chain(_stebbs(enabled=False), _physics(storage_heat={"value": 0})),
+                _chain(_stebbs(enabled=False), _physics(storage_heat={"value": "observed"})),
                 path,
                 True,
             ),
@@ -455,8 +457,8 @@ def _stebbs_cases(key: str, section: str) -> list[Case]:
                 _chain(
                     _stebbs(enabled=False),
                     _physics(
-                        storage_heat={"value": 5},
-                        ehc_surface_coupling={"value": 0},
+                        storage_heat={"value": "ehc"},
+                        ehc_surface_coupling={"value": "explicit"},
                     ),
                 ),
                 path,
@@ -469,8 +471,8 @@ def _stebbs_cases(key: str, section: str) -> list[Case]:
                 _chain(
                     _stebbs(enabled=False),
                     _physics(
-                        storage_heat={"value": 5},
-                        ehc_surface_coupling={"value": 1},
+                        storage_heat={"value": "ehc"},
+                        ehc_surface_coupling={"value": "implicit"},
                     ),
                 ),
                 path,
@@ -488,7 +490,7 @@ def _stebbs_cases(key: str, section: str) -> list[Case]:
                 key,
                 "STEBBS off, DyOHM-building (8)",
                 BASE,
-                _chain(_stebbs(enabled=False), _physics(storage_heat={"value": 8})),
+                _chain(_stebbs(enabled=False), _physics(storage_heat={"value": "dyohm_building"})),
                 path,
                 False,
             ),
@@ -511,7 +513,7 @@ def _stebbs_cases(key: str, section: str) -> list[Case]:
                 key,
                 "STEBBS off, EHC reads the shared temperature",
                 BASE,
-                _chain(_stebbs(enabled=False), _physics(storage_heat={"value": 5})),
+                _chain(_stebbs(enabled=False), _physics(storage_heat={"value": "ehc"})),
                 path,
                 True,
             )
@@ -576,7 +578,7 @@ def _day_profile(key: str) -> list[Case]:
                 field,
                 "emissions 0",
                 BASE,
-                _physics(emissions={"value": 0}),
+                _physics(emissions={"value": "observed"}),
                 True,
             ),
             _case("heat", field, "emissions 2", BASE, None, True),
@@ -585,7 +587,7 @@ def _day_profile(key: str) -> list[Case]:
                 field,
                 "emissions 7 (STEBBS)",
                 EHC_SPARTACUS,
-                _physics(emissions={"value": 7}, storage_heat={"value": 7}),
+                _physics(emissions={"value": "stebbs"}, storage_heat={"value": "stebbs"}),
                 True,
             ),
         ]
@@ -598,7 +600,7 @@ def _day_profile(key: str) -> list[Case]:
                 field,
                 "emissions 0",
                 BASE,
-                _physics(emissions={"value": 0}),
+                _physics(emissions={"value": "observed"}),
                 False,
             ),
             _case(
@@ -606,7 +608,7 @@ def _day_profile(key: str) -> list[Case]:
                 field,
                 "emissions 7 (STEBBS)",
                 EHC_SPARTACUS,
-                _physics(emissions={"value": 7}, storage_heat={"value": 7}),
+                _physics(emissions={"value": "stebbs"}, storage_heat={"value": "stebbs"}),
                 False,
             ),
         ]
@@ -619,7 +621,7 @@ def _day_profile(key: str) -> list[Case]:
                 field,
                 "emissions 5 (J11 detailed)",
                 BASE,
-                _physics(emissions={"value": 5}),
+                _physics(emissions={"heat": "J11", "co2": {"anthropogenic": "detailed"}}),
                 True,
             ),
             _case(
@@ -627,7 +629,7 @@ def _day_profile(key: str) -> list[Case]:
                 field,
                 "emissions 1 (L11)",
                 BASE,
-                _physics(emissions={"value": 1}),
+                _physics(emissions={"heat": "L11"}),
                 False,
             ),
             _case(
@@ -635,7 +637,7 @@ def _day_profile(key: str) -> list[Case]:
                 field,
                 "emissions 0",
                 BASE,
-                _physics(emissions={"value": 0}),
+                _physics(emissions={"value": "observed"}),
                 False,
             ),
         ]
@@ -647,7 +649,7 @@ def _day_profile(key: str) -> list[Case]:
                 field,
                 "emissions 1 (L11)",
                 BASE,
-                _physics(emissions={"value": 1}),
+                _physics(emissions={"heat": "L11"}),
                 True,
             ),
             _case(
@@ -655,7 +657,7 @@ def _day_profile(key: str) -> list[Case]:
                 field,
                 "emissions 4 (L11 detailed)",
                 BASE,
-                _physics(emissions={"value": 4}),
+                _physics(emissions={"heat": "L11", "co2": {"anthropogenic": "detailed"}}),
                 True,
             ),
             _case("heat", field, "emissions 2 (J11)", BASE, None, False),
@@ -664,7 +666,7 @@ def _day_profile(key: str) -> list[Case]:
                 field,
                 "emissions 0",
                 BASE,
-                _physics(emissions={"value": 0}),
+                _physics(emissions={"value": "observed"}),
                 False,
             ),
         ]
@@ -675,7 +677,7 @@ def _day_profile(key: str) -> list[Case]:
             "ah_slope_cooling",
             "emissions 3",
             BASE,
-            _physics(emissions={"value": 3}),
+            _physics(emissions={"heat": "L11_UPDATED"}),
             True,
         ),
         _case(
@@ -683,7 +685,7 @@ def _day_profile(key: str) -> list[Case]:
             "ah_slope_cooling",
             "emissions 6",
             BASE,
-            _physics(emissions={"value": 6}),
+            _physics(emissions={"heat": "L11_UPDATED", "co2": {"anthropogenic": "detailed"}}),
             True,
         ),
         _case(
@@ -691,7 +693,7 @@ def _day_profile(key: str) -> list[Case]:
             "ah_slope_cooling",
             "emissions 1",
             BASE,
-            _physics(emissions={"value": 1}),
+            _physics(emissions={"heat": "L11"}),
             False,
         ),
         _case("heat", "ah_slope_cooling", "emissions 2", BASE, None, False),
@@ -703,7 +705,7 @@ def _day_profile(key: str) -> list[Case]:
             "emission_factor_co2_vehicle",
             "emissions 12 (CO2)",
             BASE,
-            _chain(_point_source, _physics(emissions={"value": 12})),
+            _chain(_point_source, _physics(emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}})),
             True,
         ),
         _case("co2", "emission_factor_co2_vehicle", "emissions 2", BASE, None, False),
@@ -715,7 +717,7 @@ def _day_profile(key: str) -> list[Case]:
             "traffic_rate",
             "emissions 4 (detailed)",
             BASE,
-            _physics(emissions={"value": 4}),
+            _physics(emissions={"heat": "L11", "co2": {"anthropogenic": "detailed"}}),
             True,
         ),
         _case(
@@ -723,7 +725,7 @@ def _day_profile(key: str) -> list[Case]:
             "traffic_rate",
             "emissions 15 (CO2 detailed)",
             BASE,
-            _chain(_point_source, _physics(emissions={"value": 15})),
+            _chain(_point_source, _physics(emissions={"heat": "J11", "co2": {"anthropogenic": "detailed", "biogenic": "rectangular"}})),
             True,
         ),
         _case("co2", "traffic_rate", "emissions 2", BASE, None, False),
@@ -732,7 +734,7 @@ def _day_profile(key: str) -> list[Case]:
             "traffic_rate",
             "emissions 12 (CO2 non-detailed)",
             BASE,
-            _chain(_point_source, _physics(emissions={"value": 12})),
+            _chain(_point_source, _physics(emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}})),
             False,
         ),
     ]
@@ -921,6 +923,11 @@ WITNESS_GROUPS: dict[str, tuple[str, Callable[[str], list[Case]], bool]] = {
     "nullable_stebbs_props_gated": (
         "optional_ref_with_default",
         lambda key: _stebbs_cases(key, "stebbs"),
+        True,
+    ),
+    "nullable_site_air_temperature_gated": (
+        "optional_ref_with_default",
+        _stebbs_cases,
         True,
     ),
     "nullable_day_profile_gated": (

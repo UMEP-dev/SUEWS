@@ -21,6 +21,7 @@ from ..required_fields import (
     THERMAL_LAYER_DIAGNOSTIC_FIELDS,
     THERMAL_LAYER_FIELDS,
 )
+from .land_cover_kernels import initial_vegetation_albedo
 from .site_kernels import exact_int, scalar_value_code
 from .typed_view import as_float, model_integer, surface_fraction
 
@@ -54,6 +55,8 @@ _FLOATS = (
     "veg_fsd_const",
 )
 _TOL = 1e-6
+_EPS_FRACTION = 1e-12  # eps_fp in suews_ctrl_const.f95
+_DIRECT_ALBEDO_ON = 0.5  # the bridge switches direct albedo on from 0.5
 
 
 def _block(value: Any) -> Block:
@@ -78,6 +81,7 @@ class LayerSite:
     props: Block
     states: Block | None
     strict: bool = True
+    user_set_paths: frozenset[str] | None = None
 
     def number(self, raw: Any, *, material: bool = False) -> float | None:
         """Live values must already be numeric. Thermal layers also reject input booleans."""
@@ -98,6 +102,17 @@ class LayerSite:
     def cover(self) -> Block:
         """Land-cover properties supplied by the site."""
         return _block(self.props.get("land_cover"))
+
+    def omitted(self, block: str, field: str) -> bool:
+        """Whether the user left ``field`` of a site property block out.
+
+        Read from the record of user-set fields where there is one: a loaded
+        configuration carries its defaults as if they had been written.
+        """
+        if self.user_set_paths is None:
+            return field not in _block(self.props.get(block))
+        path = f"sites[{self.index}].properties.{block}.{field}"
+        return path not in self.user_set_paths
 
     def array(self, field: str) -> Any:
         """Apply a geometry default only when the key is absent."""
@@ -557,14 +572,17 @@ def fractions(site: LayerSite) -> list[Finding]:
     return findings
 
 
+_TREE_HEIGHTS = (
+    ("dectr", "height_deciduous_tree"),
+    ("evetr", "height_evergreen_tree"),
+)
+
+
 def canopy(site: LayerSite) -> list[Finding]:
     """Vegetation ends at the first interface reaching the tallest tree."""
     trees = [
         h
-        for key, field in (
-            ("dectr", "height_deciduous_tree"),
-            ("evetr", "height_evergreen_tree"),
-        )
+        for key, field in _TREE_HEIGHTS
         if (h := site.number(_block(site.cover.get(key)).get(field))) is not None
     ]
     heights = [site.number(v) for v in _items(site.array("height"))]
@@ -592,6 +610,279 @@ def canopy(site: LayerSite) -> list[Finding]:
                         "spartacus.veg_above_canopy",
                     )
                 )
+    return findings
+
+
+def _metres(value: float, difference: float) -> str:
+    """Format a height or a difference in metres, to the millimetre or finer.
+
+    A ``difference`` below a millimetre takes more digits, so that two heights
+    reported as different never print as the same number.
+    """
+    digits = 3 if difference >= 1e-3 else 7
+    return f"{value:.{digits}f}".rstrip("0").rstrip(".")
+
+
+def _layer_numbers(site: LayerSite, field: str) -> list[float] | None:
+    """Return a vertical array as numbers, or ``None`` if any entry is unusable."""
+    values = [site.number(v) for v in _items(site.array(field))]
+    if not values or any(v is None or v == -999 for v in values):
+        return None
+    return values
+
+
+def _defaults_note(site: LayerSite, fields: tuple[str, ...]) -> str:
+    """Name the vertical arrays the configuration leaves to the schema default."""
+    omitted = [
+        f"vertical_layers.{f}" for f in fields if site.omitted("vertical_layers", f)
+    ]
+    if not omitted:
+        return ""
+    verb = "is" if len(omitted) == 1 else "are"
+    return f"; {' and '.join(omitted)} {verb} the schema default, not set in the configuration"
+
+
+def _archetype_height(site: LayerSite) -> tuple[float | None, bool]:
+    """Return the STEBBS archetype height and whether it is the schema default."""
+    from ...core.site import ArchetypeProperties  # ruff: ignore[import-outside-top-level]
+
+    archetype = site.props.get("building_archetype", {})
+    if not isinstance(archetype, Mapping):
+        return None, False
+    if "archetype_height" not in archetype:
+        return ArchetypeProperties.model_fields["archetype_height"].default, True
+    return site.number(archetype["archetype_height"]), site.omitted(
+        "building_archetype", "archetype_height"
+    )
+
+
+def height_agreement(
+    site: LayerSite, *, layers: bool, stebbs: bool, spartacus: bool
+) -> list[Finding]:
+    """Compare the heights a site gives for its buildings and for its trees (#2931).
+
+    ``layers`` says the run reads ``vertical_layers`` (SPARTACUS or EHC),
+    ``stebbs`` that STEBBS is on and ``spartacus`` that SPARTACUS is on.
+    """
+    findings = []
+    bldgs = _block(site.cover.get("bldgs"))
+    sfr = surface_fraction(bldgs)
+    bldgh = site.number(bldgs.get("bldgh"))
+    if sfr is not None and sfr > 0 and bldgh is not None and bldgh > 0:
+        if layers:
+            findings.extend(_building_profile(site, bldgh))
+        if stebbs:
+            findings.extend(_building_archetype(site, bldgh))
+    if spartacus:
+        findings.extend(_tree_tops(site))
+    return findings
+
+
+def _building_profile(site: LayerSite, bldgh: float) -> list[Finding]:
+    heights = _layer_numbers(site, "height")
+    fractions = _layer_numbers(site, "building_frac")
+    if (
+        heights is None
+        or fractions is None
+        or len(heights) != len(fractions) + 1
+        or fractions[0] <= 0
+    ):
+        return []
+    implied = (
+        sum(f * (top - base) for f, base, top in zip(fractions, heights, heights[1:]))
+        / fractions[0]
+    )
+    difference = abs(bldgh - implied)
+    if difference <= _TOL:
+        return []
+    note = _defaults_note(site, ("height", "building_frac"))
+    return [
+        Finding(
+            "properties.land_cover.bldgs.bldgh",
+            f"Site '{site.name}': building height land_cover.bldgs.bldgh "
+            f"({_metres(bldgh, difference)} m) differs by {_metres(difference, difference)} m from the mean "
+            f"building height implied by vertical_layers.height and "
+            f"vertical_layers.building_frac ({_metres(implied, difference)} m){note}. Both "
+            "describe the same buildings; check which is right.",
+            "building.height_profile_mismatch",
+        )
+    ]
+
+
+def _building_archetype(site: LayerSite, bldgh: float) -> list[Finding]:
+    archetype, default = _archetype_height(site)
+    if archetype is None or archetype == -999 or archetype <= 0:
+        return []
+    difference = abs(bldgh - archetype)
+    if difference <= _TOL:
+        return []
+    note = (
+        "; archetype_height is the schema default, not set in the configuration"
+        if default
+        else ""
+    )
+    return [
+        Finding(
+            "properties.land_cover.bldgs.bldgh",
+            f"Site '{site.name}': building height land_cover.bldgs.bldgh "
+            f"({_metres(bldgh, difference)} m) differs by {_metres(difference, difference)} m from the STEBBS "
+            f"building_archetype.archetype_height ({_metres(archetype, difference)} m){note}. "
+            "Both describe the same buildings; check which is right.",
+            "building.height_archetype_mismatch",
+        )
+    ]
+
+
+def _tree_tops(site: LayerSite) -> list[Finding]:
+    heights = _layer_numbers(site, "height")
+    vegetation = _layer_numbers(site, "veg_frac")
+    if heights is None or vegetation is None or len(heights) != len(vegetation) + 1:
+        return []
+    vegetated = [i for i, f in enumerate(vegetation) if f > 0]
+    if not vegetated:
+        return []  # No vegetated layer, as in the schema default.
+    top = heights[vegetated[-1] + 1]
+    domain = max(heights[1:])
+    findings = []
+    for surface, field in _TREE_HEIGHTS:
+        block = _block(site.cover.get(surface))
+        sfr = surface_fraction(block)
+        tree = site.number(block.get(field))
+        if sfr is None or sfr <= 0 or tree is None or tree == -999 or tree <= 0:
+            continue
+        # spartacus_geometry reports a tree above the whole domain.
+        excess = tree - top
+        if tree > domain or excess <= _TOL:
+            continue
+        note = _defaults_note(site, ("height",))
+        findings.append(
+            Finding(
+                f"properties.land_cover.{surface}.{field}",
+                f"Site '{site.name}': tree height land_cover.{surface}.{field} "
+                f"({_metres(tree, excess)} m) is {_metres(excess, excess)} m above the top of the "
+                f"highest vertical layer with veg_frac > 0 (vertical_layers.height"
+                f"[{vegetated[-1] + 1}] = {_metres(top, excess)} m){note}. SPARTACUS places "
+                "vegetation only in layers with veg_frac > 0; check which is right.",
+                "spartacus.tree_above_vegetation",
+            )
+        )
+    return findings
+
+
+def direct_albedo_on(site: LayerSite) -> bool:
+    """Return True when the site's SPARTACUS block switches direct albedo on."""
+    block = _block(site.props.get("spartacus"))
+    switch = site.number(_value(block.get("use_sw_direct_albedo", 0.0)))
+    return switch is not None and switch >= _DIRECT_ALBEDO_ON
+
+
+def _starting_grass_albedo(site: LayerSite, surface: Block) -> tuple[Any, str]:
+    """Return the albedo grass starts a run with, and where it comes from.
+
+    An ``alb_id`` that is omitted or null is derived from the initial LAI, as
+    ``SUEWSConfig`` does. None means an input of that derivation is unusable.
+    """
+    from ...core.site import (  # ruff: ignore[import-outside-top-level]
+        GrassProperties,
+        LAIParams,
+    )
+    from ...core.state import InitialStateVeg  # ruff: ignore[import-outside-top-level]
+
+    state = _block(_block(site.states).get("grass"))
+    given = _value(state.get("alb_id"))
+    if given is not None:
+        return given, "initial_states.grass.alb_id"
+
+    lai = _block(surface.get("lai"))
+    inputs = {
+        name: site.number(_value(block.get(name, model.model_fields[name].default)))
+        for name, block, model in (
+            ("lai_id", state, InitialStateVeg),
+            ("lai_min", lai, LAIParams),
+            ("lai_max", lai, LAIParams),
+            ("alb_min", surface, GrassProperties),
+            ("alb_max", surface, GrassProperties),
+        )
+    }
+    if None in inputs.values():
+        return None, ""
+    return (
+        initial_vegetation_albedo(surface="grass", **inputs),
+        "derived from initial_states.grass.lai_id",
+    )
+
+
+def direct_albedo(site: LayerSite) -> list[Finding]:
+    """Check each albedo times its direct-beam multiplier, as the kernel does.
+
+    Judges the starting albedos: ``land_cover.*.alb`` for paved, bare soil and
+    water, ``initial_states.grass.alb_id`` for grass (or the value the model
+    derives for it), and each roof's ``alb``. An unreadable albedo or
+    multiplier is left to the checks of its own field.
+    """
+    if not direct_albedo_on(site):
+        return []
+    block = _block(site.props.get("spartacus"))
+    findings = []
+
+    def product(albedo: Any, multiplier: Any) -> float | None:
+        """Return a product outside [0, 1], or None."""
+        alb, mult = site.number(_value(albedo)), site.number(_value(multiplier))
+        if alb is None or mult is None or 0 <= alb * mult <= 1:
+            return None
+        return alb * mult
+
+    ground = block.get("ground_albedo_dir_mult_fact", 1.0)
+    refused = []
+    for name in ("paved", "grass", "bsoil", "water"):
+        surface = site.cover.get(name, {})
+        if (
+            not isinstance(surface, Mapping)
+            or (surface_fraction(surface) or 0.0) <= _EPS_FRACTION
+        ):
+            continue
+        if name == "grass":
+            albedo, path = _starting_grass_albedo(site, surface)
+        else:
+            path = f"land_cover.{name}.alb"
+            albedo = surface.get("alb", 0.1)
+        value = product(albedo, ground)
+        if value is not None:
+            refused.append(f"{value:.10g} for {name} ({path})")
+    if refused:
+        path = "properties.spartacus.ground_albedo_dir_mult_fact"
+        findings.append(
+            Finding(
+                path,
+                f"{site.name}: spartacus.ground_albedo_dir_mult_fact times the "
+                "surface albedo must stay in [0,1] when use_sw_direct_albedo is "
+                f"on, got {', '.join(refused)}",
+                "value.out_of_range",
+            )
+        )
+
+    levels = [site.number(v) or 0.0 for v in _items(site.array("building_frac"))]
+    roofs = _items(site.vertical.get("roofs", _DEFAULT_FACETS))
+    # The roof exposed at a layer is what the layer above does not cover.
+    for idx, (level, above, roof) in enumerate(
+        zip(levels, [*levels[1:], 0.0], roofs, strict=False)
+    ):
+        if not isinstance(roof, Mapping) or level - above <= _EPS_FRACTION:
+            continue
+        label = f"vertical_layers.roofs[{idx}]"
+        value = product(
+            roof.get("alb", 0.1), roof.get("roof_albedo_dir_mult_fact", 1.0)
+        )
+        if value is not None:
+            findings.append(
+                Finding(
+                    f"properties.{label}.roof_albedo_dir_mult_fact",
+                    f"{site.name}: {label}.roof_albedo_dir_mult_fact times "
+                    f"{label}.alb must stay in [0,1] when use_sw_direct_albedo "
+                    f"is on, got {value:.10g}",
+                    "value.out_of_range",
+                )
+            )
     return findings
 
 
@@ -865,6 +1156,98 @@ def thermal_issues(
                 )
 
     return issues
+
+
+def _ehc_column_absent(
+    site: LayerSite, layers: Block, *, explicit: bool, own_solver: bool
+) -> bool:
+    """Whether EHC treats this column of thermal layers as not there.
+
+    Mirrors ``column_absent`` in ``suews_phys_ehc.f95``: ``dz`` of -999 or
+    ``rho_cp`` of 0 in every layer. Explicit coupling looks for -999 in the
+    first ``dz`` only, and skips a column without heat capacity later, inside
+    its solvers. ``own_solver`` marks the one that does not: water with
+    SPARTACUS goes to ``heatcond1d_CN``, whose time step is then zero, so the
+    run never ends.
+    """
+    dz, rho_cp = (
+        [site.number(raw, material=True) for raw in _items(_value(layers.get(field)))]
+        for field in ("dz", "rho_cp")
+    )
+    return (
+        (bool(dz) and set(dz) == {-999.0})
+        or (bool(rho_cp) and set(rho_cp) == {0.0} and not own_solver)
+        or (explicit and dz[:1] == [-999.0])
+    )
+
+
+def layer_signs(
+    site: LayerSite,
+    sh_code: int | None,
+    *,
+    spartacus_on: bool,
+    explicit_coupling: bool,
+) -> list[Finding]:
+    """Refuse a non-positive ``dz``, ``k`` or ``rho_cp`` in a layer that is read.
+
+    EHC reads every layer of each land-cover surface whatever its fraction;
+    with SPARTACUS it reads the roof and wall facets instead of ``bldgs``. A
+    column that EHC treats as absent stores no heat and is not judged. The
+    DyOHM schemes (6, 7 and 8) read only the outermost layer. Missing lists
+    and entries that are not finite numbers are left to ``thermal_issues``
+    and the DyOHM input checks.
+    """
+    ehc_on = sh_code == EHC_STORAGE_HEAT_METHOD
+    findings = []
+
+    def check(owner: Any, label: str, *, own_solver: bool = False) -> None:
+        layers = _block(owner)
+        if ehc_on and _ehc_column_absent(
+            site, layers, explicit=explicit_coupling, own_solver=own_solver
+        ):
+            return
+        for field in THERMAL_LAYER_FIELDS:
+            values = _items(_value(layers.get(field)))
+            numbers = [
+                site.number(raw, material=True)
+                for raw in (values if ehc_on else values[:1])
+            ]
+            refused = [
+                f"{field}[{idx}] ({number:g})"
+                for idx, number in enumerate(numbers)
+                if number is not None and number <= 0
+            ]
+            if refused:
+                name = f"{label}.thermal_layers.{field}"
+                findings.append(
+                    Finding(
+                        f"properties.{name}",
+                        f"{site.name}: {name} must be positive in every thermal "
+                        f"layer that storage heat method {sh_code} reads; refused: "
+                        f"{', '.join(refused)}",
+                        "value.out_of_range",
+                    )
+                )
+
+    for surface in LAND_COVER_SURFACES:
+        reads_layers, _ = surface_thermal_layer_contract(sh_code, surface)
+        if sh_code is None or not reads_layers:
+            continue
+        if ehc_on and spartacus_on and surface == "bldgs":
+            continue
+        check(
+            _block(site.cover.get(surface)).get("thermal_layers"),
+            f"land_cover.{surface}",
+            own_solver=surface == "water" and spartacus_on and explicit_coupling,
+        )
+    if ehc_on and spartacus_on:
+        for kind in FACETS:
+            for idx, facet in enumerate(_items(site.vertical.get(kind))):
+                check(
+                    _block(facet).get("thermal_layers"),
+                    f"vertical_layers.{kind}[{idx}]",
+                )
+    return findings
 
 
 def soil_issues(site: LayerSite) -> list[dict[str, str]]:

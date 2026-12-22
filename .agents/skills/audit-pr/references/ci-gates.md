@@ -37,12 +37,12 @@ paraphrasing from memory. Some failure paths print only the cause -- there, deri
 the remedy from the catalogue below, or say plainly that it needs a maintainer.
 
 Also read the `<!-- ci-build-plan -->` bot comment and any other CI bot comments
-(such as `<!-- cost-markers:start -->`) on the PR. `<!-- ci-build-plan -->`
-states which platforms, Python versions, and test tier this PR's paths selected,
-which explains why a check some other PR ran is absent here; check against
-`.claude/rules/review-convergence.md` ("Pre-enqueue CI coverage and advisory
-audit") whether any target platform the PR claims to fix was skipped, and list
-any non-gating advisory findings explicitly rather than dropping them silently.
+on the PR. `<!-- ci-build-plan -->` states which platforms, Python versions, and
+test tier this PR's paths selected, which explains why a check some other PR ran
+is absent here; check against `.claude/rules/review-convergence.md`
+("Pre-enqueue CI coverage and advisory audit") whether any target platform the
+PR claims to fix was skipped, and list any non-gating advisory findings
+explicitly rather than dropping them silently.
 
 ## Step 2 -- required is not the same as blocking
 
@@ -78,18 +78,19 @@ restate it.
 This classification is the actionable part of the finding. Name it explicitly.
 
 A remedy may be **compound**, and often is. On gh#1642 neither step alone cleared
-the gate: a maintainer applied `0-ci:schema-audit-ok` (which fired no run at all),
-and the author then pushed a commit to regenerate the event payload. Write such a
-remedy as an ordered pair with the actor named at each step
-(`maintainer-gated -> re-trigger`), not as whichever half you noticed first.
+the gate: a maintainer applied `0-ci:schema-audit-ok` (which fired no run at all;
+that workflow has listened to labels only since gh#2126), and the author then
+pushed a commit to regenerate the event payload. Write such a remedy as an
+ordered pair with the actor named at each step (`maintainer-gated ->
+re-trigger`), not as whichever half you noticed first.
 
 - **Author-fixable** -- the check is right and the diff is wrong or incomplete.
   Remedy: a specific edit, in this PR. Example: a public field was renamed, so bump
   `CURRENT_SCHEMA_VERSION`, add the `SCHEMA_VERSIONS` entry, register the
   `_HANDLERS` migration, and touch the two schema doc pages.
 - **Maintainer-gated** -- the check is a false positive for this diff and the
-  documented escape is a bypass label. Remedy: state the reason the diff is
-  genuinely non-structural or cosmetic, and *ask a maintainer* to apply the label.
+  documented escape is a bypass label. Remedy: state why the gate's rule exempts
+  the diff, and *ask a maintainer* to apply the label.
   Never apply it yourself as the reviewer (see "Never do these" below).
 - **Re-trigger mechanics** -- the code and labels are already correct and the run is
   stale. Remedy: the specific re-trigger that works for that gate (see the payload
@@ -134,14 +135,12 @@ below). "Fires on" lists the principal trigger paths (or notes unconditional
 workflow's `on:` / `paths:` rather than assuming.
 
 - **`Require schema version bump`** (`schema-version-audit.yml`)
-  - Fires on: every `pull_request` (workflow runs unconditionally;
-    `scripts/lint/check_schema_version_bump.py` fast-skips unless YAML-owned
-    models under `src/supy/data_model/core/` -- excluding forcing validation and
-    DataFrame rename helpers -- or `src/supy/sample_data/sample_config.yml`
-    changed, or `CURRENT_SCHEMA_VERSION` moved).
-  - Enforces: a structural YAML-surface change under `src/supy/data_model/core/`
-    or `sample_config.yml` moves `CURRENT_SCHEMA_VERSION`; and, if the version
-    did move, that the user-facing schema docs (`schema_versioning.rst` or
+  - Fires on: every `pull_request` (unconditional).
+  - Enforces: `CURRENT_SCHEMA_VERSION` moves when the configuration schema
+    exported from the PR differs from the base in a field, type, option,
+    default, unit or limit (`scripts/lint/check_schema_version_bump.py`; the log
+    lists what differs); and, if the version did move, that the user-facing
+    schema docs (`schema_versioning.rst` or
     `transition_guide.rst`) moved with it. Forcing and output contracts are
     outside this gate (see `Validate data-interface version histories` below).
   - Author-fixable when: the diff renames, removes, retypes, requires, or changes
@@ -149,8 +148,10 @@ workflow's `on:` / `paths:` rather than assuming.
     section. Full checklist in `.claude/rules/python/schema-versioning.md`
     (remember to regenerate `test/fixtures/sample_short/sample_config_short.yml`
     via `python test/fixtures/sample_short/make_sample_short.py`).
-  - Maintainer-gated when: the `data_model/core/` diff is genuinely non-structural
-    (docstrings, comments, validator-rule tightening, internal refactor). Label:
+  - Maintainer-gated when: `.claude/rules/python/schema-versioning.md` exempts
+    the listed changes from a bump (an opt-in `Optional` field, a limit that only
+    rules out impossible values), or the log says "cannot compare", the PR has to
+    leave it so, and its schema stays the same. Label:
     `0-ci:schema-audit-ok`. The workflow subscribes to `labeled`/`unlabeled` and
     queries live PR labels via the API, so applying the label re-evaluates
     cleanly without a close/reopen.
@@ -262,18 +263,30 @@ workflow's `on:` / `paths:` rather than assuming.
     `benchmark/regression_thresholds.json` sweep invariants; infrastructure when
     Zenodo sandbox is unreachable.
 - **`Check pytest marker axis`** (`check_test_markers` in `build-publish_to_pypi.yml`)
-  - Enforces four standalone static lints (`needs:` of `PR build validation`):
-    `scripts/lint/check_test_markers.py` (physics/api marker coverage),
+  - Enforces six standalone static lints (`needs:` of `PR build validation`):
+    `scripts/lint/check_test_markers.py` (each test file names one axis and lies
+    in its directory, or in `test/e2e/` when it is marked `e2e` as a whole; a
+    parametrised test that starts a simulation itself is listed in
+    `scripts/lint/parametrised_simulation_baseline.json`),
     `scripts/lint/check_packaged_data_paths.py` (no `<module>.__file__` data
     access), `scripts/lint/check_saved_fortran_locals.py` (no implicit/explicit
-    Fortran `SAVE` locals), and `scripts/lint/check_fortran_literals.py`
-    (per-file physical-constant literal counts equal
-    `scripts/lint/fortran_literals_baseline.json`).
-  - Author-fixable: add the missing pytest marker, switch to `importlib.resources`,
-    split declaration-initialised Fortran locals into executable assignments, or
+    Fortran `SAVE` locals), `scripts/lint/check_fortran_literals.py` and
+    `scripts/lint/check_python_literals.py` (per-file physical-constant literal
+    counts equal `scripts/lint/fortran_literals_baseline.json` and
+    `scripts/lint/python_literals_baseline.json`), and
+    `scripts/lint/check_rust_optional_reads.py` (optional YAML readers in the
+    Rust bridge equal `scripts/lint/rust_optional_reads_baseline.json`).
+  - Author-fixable: add the missing pytest marker or move the file, take the output
+    of a simulation from a shared fixture, switch to `importlib.resources`,
+    split declaration-initialised Fortran locals into executable assignments,
     replace a new constant literal with a named `PARAMETER` in
-    `suews_ctrl_const.f95` (lower the baseline with `--write-baseline` when a
-    count drops; `.claude/rules/fortran/conventions.md`).
+    `suews_ctrl_const.f95` (Fortran; `.claude/rules/fortran/conventions.md`) or
+    the constant from `supy.constants` (Python), or read a new YAML field with a
+    `require_*` reader (Rust; `.claude/rules/rust/bridge-contract.md`). When a
+    count drops, lower its baseline with `--write-baseline` (the Fortran-literal,
+    Python-literal and Rust-reader lints). The list of parametrised simulations is
+    edited by hand: take out a test that no longer starts one, and add a test only
+    with the reason in the pull request.
 - **`Physics-change label`** (`check_physics_label` in `build-publish_to_pypi.yml`)
   - Enforces `.claude/rules/physics-change-evidence.md` (`needs:` of `PR build validation`):
     fails if stored reference outputs (`test/fixtures/data_test/sample_output_2012-*.csv`,
@@ -282,7 +295,7 @@ workflow's `on:` / `paths:` rather than assuming.
     carries both labels simultaneously or if a labelled ready PR / `merge_group` run did not
     execute `test_tier=physics-full` (and `PR build validation` requires `build_wheels == success`
     whenever either label is present), and warns on unlabelled `suews_phys_*.f9*` edits.
-  - Maintainer-gated + author-fixable (no cosmetic bypass): for formulation, build-environment,
+  - Maintainer-gated + author-fixable (no bypass label): for formulation, build-environment,
     or above-threshold changes, add `## Scientific evidence` to the PR body and have a
     maintainer apply `0-physics:change`; for constant precision, unit conversion, or
     floating-point representation changes strictly below `0.5%` scale-relative and `0.5 W m-2`
@@ -295,12 +308,13 @@ workflow's `on:` / `paths:` rather than assuming.
 - **`Build MCP package`** (`build_mcp` in `build-publish_to_pypi.yml`)
   - Enforces (`needs:` of `build_wheels` and `PR build validation`): runs
     `python3 get_ver_git.py` and `python -m build mcp` to produce the
-    `suews-mcp-dist` artefact installed by the cross-CPython `api` test lane.
+    `suews-mcp-dist` artefact that the lanes behind each wheel build install
+    (`native`, `os_compat`, `abi3_smoke`).
   - Author-fixable: fix packaging metadata or imports under `mcp/` (`mcp/pyproject.toml`,
     `mcp/src/suews_mcp/**`).
 - **`PR build validation`** and the wheel/test matrix
   (`build-publish_to_pypi.yml`, `build-wheels-reusable.yml`,
-  `test-api-cross-python-reusable.yml`)
+  `test-source-lane-reusable.yml`, `test-wheel-lane-reusable.yml`)
   - The build and test lanes proper. A red one is ordinary review substance: read
     the failing job log and treat it as a code finding, not a gate finding.
 
@@ -346,8 +360,8 @@ workflow's `types:` line before advising a re-trigger.
   say so rather than creating it.
 - **Do not propose a bypass to dodge a real change.** The label is for diffs that
   do not need the bump, never for diffs that need it and would rather not. Verify
-  the non-structural claim against the diff yourself before writing the sentence.
-- **Do not propose a cosmetic bypass for `0-physics:change` or `0-numerics:change`.** Per
+  the reason against the diff and the rule yourself before writing the sentence.
+- **Do not propose a bypass for `0-physics:change` or `0-numerics:change`.** Per
   `.claude/rules/physics-change-evidence.md` neither label can be waived, and `0-numerics:change`
   must never be proposed for a formulation change or an output shift at or above the numerical threshold.
 - **Do not re-run, close/reopen, or push to a PR you do not own** to clear a check.

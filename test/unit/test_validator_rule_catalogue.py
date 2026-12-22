@@ -25,7 +25,6 @@ import io
 import json
 from pathlib import Path
 import pkgutil
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -262,7 +261,7 @@ def _daylight_nonzero_offset(data: dict[str, Any]) -> None:
 
 
 def _observed_ldown(data: dict[str, Any]) -> None:
-    _physics(data)["net_radiation"] = {"value": 1}
+    _physics(data)["net_radiation"] = {"narp": {"ldown": "observed"}}
 
 
 def _sample_ldown(data: dict[str, Any]) -> None:
@@ -271,12 +270,12 @@ def _sample_ldown(data: dict[str, Any]) -> None:
 
 
 def _vertical_layer_mismatch(data: dict[str, Any]) -> None:
-    _physics(data)["net_radiation"] = {"value": 1003}
+    _physics(data)["net_radiation"] = {"spartacus": {"ldown": "air"}}
     _props(data)["vertical_layers"]["nlayer"] = {"value": 5}
 
 
 def _enable_spartacus(data: dict[str, Any]) -> None:
-    _physics(data)["net_radiation"] = {"value": 1003}
+    _physics(data)["net_radiation"] = {"spartacus": {"ldown": "air"}}
 
 
 def _invalid_stream(data: dict[str, Any]) -> None:
@@ -291,6 +290,24 @@ def _high_building(data: dict[str, Any]) -> None:
 
 def _enable_ehc(data: dict[str, Any]) -> None:
     _physics(data)["storage_heat"] = "ehc"
+
+
+def _spartacus_ehc(data: dict[str, Any]) -> None:
+    """SPARTACUS radiation with EHC storage heat (#2931, example P1)."""
+    _enable_spartacus(data)
+    _enable_ehc(data)
+
+
+def _spartacus_tall_buildings(data: dict[str, Any]) -> None:
+    """Example F1 of #2931: bldgh 30 m against the 22 m the layers imply."""
+    _spartacus_ehc(data)
+    _bldgs(data)["bldgh"] = {"value": 30.0}
+
+
+def _heights_unread(data: dict[str, Any]) -> None:
+    """Example N1 of #2931: heights that disagree, read by no active scheme."""
+    _bldgs(data)["bldgh"] = {"value": 30.0}
+    _props(data)["land_cover"]["dectr"]["height_deciduous_tree"] = {"value": 20.0}
 
 
 def _short_temperature(data: dict[str, Any]) -> None:
@@ -318,7 +335,7 @@ def _ehc_null_stability_control(data: dict[str, Any]) -> None:
 
 
 def _active_irrigation_unpaired_end(data: dict[str, Any]) -> None:
-    _physics(data)["water_use"] = {"value": 0}
+    _physics(data)["water_use"] = {"value": "modelled"}
     irrigation = _props(data)["irrigation"]
     for day in irrigation["daywat"]:
         irrigation["daywat"][day] = 1.0
@@ -327,7 +344,7 @@ def _active_irrigation_unpaired_end(data: dict[str, Any]) -> None:
 
 
 def _active_irrigation_valid_window(data: dict[str, Any]) -> None:
-    _physics(data)["water_use"] = {"value": 0}
+    _physics(data)["water_use"] = {"value": "modelled"}
     irrigation = _props(data)["irrigation"]
     irrigation["daywat"]["monday"] = 1.0
     irrigation["ie_start"] = {"value": 152}
@@ -341,8 +358,8 @@ def _z0m_above_zdm(data: dict[str, Any]) -> None:
 
 def _roughness_inputs_unread(data: dict[str, Any]) -> None:
     """Variable momentum roughness with RST: ``z0m_in`` / ``zdm_in`` are not read."""
-    _physics(data)["roughness_length_momentum"] = {"value": 2}
-    _physics(data)["roughness_sublayer"] = {"value": 1}
+    _physics(data)["roughness_length_momentum"] = {"value": "variable"}
+    _physics(data)["roughness_sublayer"] = {"value": "HF08"}
 
 
 def _dls_pair(start: int, end: int) -> Mutation:
@@ -355,7 +372,7 @@ def _dls_pair(start: int, end: int) -> Mutation:
 
 
 def _observed_water_use_without_internal_use(data: dict[str, Any]) -> None:
-    _physics(data)["water_use"] = {"value": 1}
+    _physics(data)["water_use"] = {"value": "observed"}
     _props(data)["irrigation"]["internalwateruse_h"] = {"value": None}
 
 
@@ -446,21 +463,21 @@ def _stebbs_capacitance_provided(data: dict[str, Any]) -> None:
 
 def _uniform_wall(data: dict[str, Any]) -> None:
     _enable_stebbs(data)
-    _physics(data)["stebbs"]["same_albedo_wall"] = 1
+    _physics(data)["stebbs"]["same_albedo_wall"] = "enabled"
     props = _props(data)
     props["building_archetype"]["reflectivity_wall_external"] = props["vertical_layers"]["walls"][0]["alb"]
 
 
 def _enable_stebbs_same_albedo_checked(data: dict[str, Any]) -> None:
     _enable_stebbs(data)
-    _physics(data)["stebbs"]["same_albedo_wall"] = {"value": 1}
-    _physics(data)["stebbs"]["same_albedo_roof"] = {"value": 1}
+    _physics(data)["stebbs"]["same_albedo_wall"] = {"value": "enabled"}
+    _physics(data)["stebbs"]["same_albedo_roof"] = {"value": "enabled"}
 
 
 def _enable_stebbs_same_emissivity_checked(data: dict[str, Any]) -> None:
     _enable_stebbs(data)
-    _physics(data)["stebbs"]["same_emissivity_wall"] = {"value": 1}
-    _physics(data)["stebbs"]["same_emissivity_roof"] = {"value": 1}
+    _physics(data)["stebbs"]["same_emissivity_wall"] = {"value": "enabled"}
+    _physics(data)["stebbs"]["same_emissivity_roof"] = {"value": "enabled"}
 
 
 def _non_binary_hot_water_profile(data: dict[str, Any]) -> None:
@@ -659,6 +676,64 @@ class RuleCaseSpec:
     extra_not_applicable: tuple[CaseRunner, ...] = field(default_factory=tuple)
 
 
+def _forced_rsl(*, canopy: bool) -> Mutation:
+    """Force the RSL profile (#2901), with or without buildings and trees."""
+
+    def _mutate(data: dict[str, Any]) -> None:
+        _physics(data)["roughness_sublayer"] = "hf08"
+        if canopy:
+            return
+        props = _props(data)
+        props.update(zdm_in={"value": 0.2}, z0m_in={"value": 0.05})
+        for name, surface in props["land_cover"].items():
+            if isinstance(surface, dict) and "sfr" in surface:
+                surface["sfr"] = {"value": 0.5 if name in {"paved", "grass"} else 0.0}
+
+    return _mutate
+
+
+def _trees_above_buildings(data: dict[str, Any]) -> None:
+    """Compute the roughness (#3040) of tall trees, with z just above the roofs."""
+    _physics(data)["roughness_length_momentum"] = "variable"
+    props = _props(data)
+    props["z"] = {"value": 23.0}
+    cover = props["land_cover"]
+    cover["paved"]["sfr"] = {"value": 0.05}
+    cover["dectr"]["sfr"] = {"value": 0.4}
+    cover["dectr"]["height_deciduous_tree"] = {"value": 60.0}
+
+
+def _detailed_traffic(basis: float) -> Mutation:
+    """Select detailed emissions (#2998) with traffic-rate basis *basis*."""
+
+    def _mutate(data: dict[str, Any]) -> None:
+        _physics(data)["emissions"] = "l11_updated_detailed"
+        co2 = _props(data)["anthropogenic_emissions"]["co2"]
+        co2["type_traffic_rate"] = {"value": basis}
+
+    return _mutate
+
+
+def _direct_albedo(multiplier: float) -> Mutation:
+    """Switch direct albedo on (#3000) with ground multiplier *multiplier*."""
+
+    def _mutate(data: dict[str, Any]) -> None:
+        _enable_spartacus(data)
+        _props(data)["spartacus"].update(
+            use_sw_direct_albedo={"value": 1.0},
+            ground_albedo_dir_mult_fact={"value": multiplier},
+        )
+
+    return _mutate
+
+
+def _ehc_paved_gap(data: dict[str, Any]) -> None:
+    """Select EHC (#3001) with a zero-thickness paved layer."""
+    _enable_ehc(data)
+    layers = _props(data)["land_cover"]["paved"]["thermal_layers"]
+    layers["dz"] = {"value": [0.2, 0.0, 0.01, 0.01, 0.01]}
+
+
 def _enable_snow(data):
     _physics(data)["snow"] = "enabled"
     _props(data)["snow"] = {
@@ -684,6 +759,7 @@ def _snow_case(mutate, code):
 
 
 _QUIET_DEFAULT = _run_in_memory(cacheable=True)
+_EXAMPLE_SETTINGS = {"mode": "public", "forcing": "off", "science_fixes": "suggest"}
 _QUIET_STEBBS = _run_in_memory(stebbs=True, cacheable=True)
 _SKIP_STEBBS_OFF = _run_in_memory(_disable_stebbs, cacheable=True)
 _SKIP_NO_START_TIME = _run_in_memory(_no_start_time, cacheable=True)
@@ -752,6 +828,19 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         applies_quiet=_run_in_memory(_enable_spartacus, cacheable=True),
         not_applicable=_QUIET_DEFAULT,
     ),
+    # Built from the examples of #2931 (F1, P1, N1), run with the
+    # validate_config defaults. The verdict is recorded as observed.
+    "building_tree_heights_agree": RuleCaseSpec(
+        reports=_run_in_memory(_spartacus_tall_buildings, kwargs=_EXAMPLE_SETTINGS),
+        severity="WARNING",
+        code="building.height_profile_mismatch",
+        yaml_path="sites[0].properties.land_cover.bldgs.bldgh",
+        verdict="config_runnable",
+        applies_quiet=_run_in_memory(
+            _spartacus_ehc, kwargs=_EXAMPLE_SETTINGS, cacheable=True
+        ),
+        not_applicable=_run_in_memory(_heights_unread, kwargs=_EXAMPLE_SETTINGS),
+    ),
     "ehc_facet_inputs_present": RuleCaseSpec(
         reports=_run_in_memory(_short_temperature),
         severity="ERROR",
@@ -773,7 +862,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         applies_quiet=_QUIET_DEFAULT,
     ),
     "option_dependencies": RuleCaseSpec(
-        reports=_run_in_memory(_set(("stability",), {"value": 4}, _physics)),
+        reports=_run_in_memory(_set(("stability",), {"value": 2}, _physics)),
         severity="ERROR",
         code="scheme.incompatible",
         verdict="cannot_run",
@@ -789,6 +878,86 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         not_applicable=_run_in_memory(
             _set(("roughness_sublayer",), "most", _physics), cacheable=True
         ),
+    ),
+    # The next six are built from the examples of #2995, #2901, #2998, #3000,
+    # #2997 and #3001; test_validator_kernel_stop_rules.py runs every example.
+    # The report verdicts are recorded as observed.
+    "forcing_height_above_roughness": RuleCaseSpec(
+        reports=_run_in_memory(_set(("z0m_in",), {"value": 26.0}, _props)),
+        severity="ERROR",
+        code="value.wrong_order",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.z",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_run_in_memory(
+            _set(("roughness_length_momentum",), "macdonald", _physics),
+            cacheable=True,
+        ),
+    ),
+    # A case of its own for the rule of #3040, whose examples run in
+    # test_validator_kernel_stop_rules.py. The verdict is recorded as observed.
+    "forcing_height_above_computed_roughness": RuleCaseSpec(
+        reports=_run_in_memory(_trees_above_buildings),
+        severity="ERROR",
+        code="forcing.height_below_canopy",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.z",
+        applies_quiet=_run_in_memory(
+            _set(("roughness_length_momentum",), "macdonald", _physics),
+            cacheable=True,
+        ),
+        not_applicable=_QUIET_DEFAULT,
+    ),
+    "forced_rsl_canopy": RuleCaseSpec(
+        reports=_run_in_memory(_forced_rsl(canopy=False)),
+        severity="ERROR",
+        code="scheme.incompatible",
+        verdict="cannot_run",
+        yaml_path="model.physics.roughness_sublayer",
+        applies_quiet=_run_in_memory(_forced_rsl(canopy=True), cacheable=True),
+        not_applicable=_QUIET_DEFAULT,
+    ),
+    "traffic_rate_basis": RuleCaseSpec(
+        reports=_run_in_memory(_detailed_traffic(3)),
+        severity="ERROR",
+        code="value.not_allowed",
+        verdict="cannot_run",
+        yaml_path=(
+            "sites[0].properties.anthropogenic_emissions.co2.type_traffic_rate"
+        ),
+        applies_quiet=_run_in_memory(_detailed_traffic(2), cacheable=True),
+        not_applicable=_QUIET_DEFAULT,
+    ),
+    "spartacus_direct_albedo": RuleCaseSpec(
+        reports=_run_in_memory(_direct_albedo(12.0)),
+        severity="ERROR",
+        code="value.out_of_range",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.spartacus.ground_albedo_dir_mult_fact",
+        applies_quiet=_run_in_memory(_direct_albedo(1.0), cacheable=True),
+        not_applicable=_run_in_memory(_enable_spartacus, cacheable=True),
+    ),
+    "vegetation_lai_min_positive": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("land_cover", "dectr", "lai", "lai_min"), {"value": 0.0}, _props)
+        ),
+        severity="ERROR",
+        code="value.out_of_range",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.land_cover.dectr.lai.lai_min",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_run_in_memory(
+            _set(("leaf_area_index",), "observed", _physics), cacheable=True
+        ),
+    ),
+    "thermal_layers_positive": RuleCaseSpec(
+        reports=_run_in_memory(_ehc_paved_gap),
+        severity="ERROR",
+        code="value.out_of_range",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.land_cover.paved.thermal_layers.dz",
+        applies_quiet=_run_in_memory(_enable_ehc, cacheable=True),
+        not_applicable=_QUIET_DEFAULT,
     ),
     "dyohm_storage_inputs": RuleCaseSpec(
         reports=_run_in_memory(_building_dyohm_zero_lambda_c),
@@ -1596,8 +1765,8 @@ def _diag_read_error(
     tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
 ) -> DiagnosticObservation:
     tmp_path.mkdir(parents=True, exist_ok=True)
-    bad = tmp_path / "invalid_utf8.yml"
-    bad.write_bytes(b"\xff\xfe\x00")
+    bad = tmp_path / "config.txt"
+    bad.write_bytes(_sample_data_files()["sample_config.yml"])
     return _observe_report(supy.validate_config(bad))
 
 
@@ -1674,11 +1843,20 @@ def _diag_older_schema(valid: bool) -> DiagnosticRunner:
     }
 
     def _run(tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
-        cmd_mod = import_module("supy.cmd.validate_config")
+        from supy.cmd.validate_render import render  # ruff: ignore[import-outside-top-level]
+        from supy.data_model.validation import (  # ruff: ignore[import-outside-top-level]
+            ValidationOptions,
+            validate,
+        )
+
         tmp_path.mkdir(parents=True, exist_ok=True)
         cfg_file = tmp_path / ("ok.yml" if valid else "bad.yml")
         cfg_file.write_text("model: {}\n" if valid else "other: 1\n", encoding="utf-8")
-        result = cmd_mod._dry_run_older_schema_result(cfg_file, schema)
+        rendered = render(
+            validate(cfg_file, ValidationOptions(structural_schema=schema)),
+            str(cfg_file),
+        )
+        result = {**rendered["record"], "errors": rendered["errors"]}
         assert result["valid"] is valid, result
         assert result["error_count"] == (0 if valid else len(result["errors"])), result
         findings = tuple(
@@ -1917,92 +2095,39 @@ def _diag_validation_summary_clean(
 
 
 def _diag_cleanup_warning(with_warning: bool) -> DiagnosticRunner:
-    def _run(_tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
-        engine_mod = import_module("supy.data_model.validation.engine")
-        staged = SimpleNamespace(
-            phases=[],
-            cleanup_warning="could not remove temp dir" if with_warning else None,
-            evidence_dir=None,
-        )
-        report = engine_mod.ValidationEngine._staged_report(staged, "cfg.yml", "dev", "off")
-        return _observe_report(report)
-
-    return _run
-
-
-def _diag_temporary_cleanup_failed(with_warning: bool) -> DiagnosticRunner:
-    def _run(_tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
-        cmd_mod = import_module("supy.cmd.validate_config")
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            cmd_mod._render_pipeline_result(
-                [],
-                None,
-                None,
-                out_format="json",
-                cleanup_warning="could not remove temp dir" if with_warning else None,
-            )
-        payload = json.loads(buf.getvalue())
-        assert payload["status"] == ("warning" if with_warning else "success"), payload
-        assert payload["errors"] == [], payload
-        raw_warnings = payload["warnings"]
-        assert len(raw_warnings) == (1 if with_warning else 0), raw_warnings
-        findings = tuple(
-            DiagnosticFinding(
-                rule_id=item["rule_id"],
-                severity="WARNING",
-                code=item["code"],
-                yaml_path=item.get("path"),
-            )
-            for item in raw_warnings
-        )
-        return DiagnosticObservation(
-            findings=findings, report_verdict=payload["data"]["verdict"]
-        )
-
-    return _run
-
-
-def _diag_staged_phase_a(mode: str) -> DiagnosticRunner:
     def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
-        from supy.data_model.validation.pipeline import orchestrator as orch_mod  # noqa: PLC0415
-        from supy.data_model.validation.pipeline.report_schema import PhaseReport  # noqa: PLC0415
+        orch_mod = import_module("supy.data_model.validation.pipeline.orchestrator")
+        real_rmtree = orch_mod.shutil.rmtree
 
+        def rmtree(path, *args, **kwargs):
+            if with_warning and Path(path).name.startswith(".suews-validate-"):
+                raise OSError("could not remove temp dir")
+            return real_rmtree(path, *args, **kwargs)
+
+        monkeypatch.setattr(orch_mod.shutil, "rmtree", rmtree)
         tmp_path.mkdir(parents=True, exist_ok=True)
-        user_file = tmp_path / "user.yml"
-        uptodate_file = tmp_path / "updated.yml"
-        report_file = tmp_path / "report.txt"
-        user_file.write_text("model: {}\n", encoding="utf-8")
-
-        def _stub(**_kwargs: Any) -> PhaseReport:
-            if mode == "exception":
-                raise RuntimeError("staged boom")
-            if mode == "clean":
-                uptodate_file.write_text("# Updated YAML\nmodel: {}\n", encoding="utf-8")
-                report_file.write_text("ok\n", encoding="utf-8")
-            elif mode == "missing_yaml":
-                report_file.write_text("ok\n", encoding="utf-8")
-            elif mode == "malformed_header":
-                uptodate_file.write_text("model: {}\n", encoding="utf-8")
-                report_file.write_text("ok\n", encoding="utf-8")
-            elif mode == "missing_report":
-                uptodate_file.write_text("# Updated YAML\nmodel: {}\n", encoding="utf-8")
-            else:
-                raise AssertionError(mode)
-            return PhaseReport(
-                phase="A",
-                issues=[],
-                yaml_in=str(user_file),
-                yaml_out=str(uptodate_file),
-                text_report_path=str(report_file),
-            )
-
-        monkeypatch.setattr(orch_mod, "annotate_missing_parameters", _stub)
-        phase_report = orch_mod._run_phase_a(
-            str(user_file), None, str(uptodate_file), str(report_file), silent=True
+        cfg = tmp_path / "cfg.yml"
+        cfg.write_bytes(_sample_data_files()["sample_config.yml"])
+        report = supy.validate_config(
+            cfg, mode="dev", science_fixes="off", write_outputs=True
         )
-        report = ValidationReport(phases=[phase_report])
+        assert (tmp_path / "report_cfg.txt").is_file()
         return _observe_report(report)
+
+    return _run
+
+
+def _diag_internal_error(fault: bool) -> DiagnosticRunner:
+    """The unchanged sample, with a fault injected into the science checks."""
+
+    def _run(_tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        engine_mod = import_module("supy.data_model.validation.engine")
+        if fault:
+            def _fail(*_args: Any, **_kwargs: Any) -> Any:
+                raise RuntimeError("injected")
+
+            monkeypatch.setattr(engine_mod, "_run_phase_b_in_memory", _fail)
+        return _observe_report(supy.validate_config(_load_sample_dict()))
 
     return _run
 
@@ -2248,48 +2373,16 @@ DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
         clean=_diag_cleanup_warning(with_warning=False),
         severity="WARNING",
         code="validator.cleanup_warning",
-        verdict="partial",
+        verdict="config_runnable",
         allow_pathless=True,
     ),
-    "temporary_cleanup_failed": DiagnosticCaseSpec(
-        reports=_diag_temporary_cleanup_failed(with_warning=True),
-        clean=_diag_temporary_cleanup_failed(with_warning=False),
-        severity="WARNING",
-        code="validator.cleanup_warning",
-        verdict="partial",
-        allow_pathless=True,
-    ),
-    # --- Staged orchestrator diagnostics ------------------------------------
+    # --- Internal error ------------------------------------------------------
     "pipeline_exception": DiagnosticCaseSpec(
-        reports=_diag_staged_phase_a("exception"),
-        clean=_diag_staged_phase_a("clean"),
+        reports=_diag_internal_error(fault=True),
+        clean=_diag_internal_error(fault=False),
         severity="ERROR",
         code="validator.internal_error",
-        verdict="cannot_run",
-        allow_pathless=True,
-    ),
-    "missing_yaml": DiagnosticCaseSpec(
-        reports=_diag_staged_phase_a("missing_yaml"),
-        clean=_diag_staged_phase_a("clean"),
-        severity="ERROR",
-        code="validator.internal_error",
-        verdict="cannot_run",
-        allow_pathless=True,
-    ),
-    "malformed_yaml_header": DiagnosticCaseSpec(
-        reports=_diag_staged_phase_a("malformed_header"),
-        clean=_diag_staged_phase_a("clean"),
-        severity="ERROR",
-        code="validator.internal_error",
-        verdict="cannot_run",
-        allow_pathless=True,
-    ),
-    "missing_report": DiagnosticCaseSpec(
-        reports=_diag_staged_phase_a("missing_report"),
-        clean=_diag_staged_phase_a("clean"),
-        severity="ERROR",
-        code="validator.internal_error",
-        verdict="cannot_run",
+        verdict="incomplete",
         allow_pathless=True,
     ),
 }
@@ -2592,39 +2685,8 @@ def _assert_rule_reporting_contract(
             e.rule_id == rule_id or rule_id in e.also_reported_by
             for e in report.errors
         )
-    null_proposal_rules = frozenset({
-        "disabled_scheme_nullification",
-        "setpoint_cleanup",
-        "wwr_wall_window_cleanup",
-    })
     if severity == "SUGGESTION":
-        assert all(i.action_kind == "tool_apply" for i in hits)
-        for i in hits:
-            if i.suggested_value is None:
-                assert i.changes, (rule_id, i)
-                if i.rule_id == "seasonal_lai_albedo":
-                    assert all(
-                        ch.get("action") == "delete"
-                        and str(ch.get("path", "")).endswith(".snowalb")
-                        for ch in i.changes
-                    ), (rule_id, i)
-                else:
-                    assert i.rule_id in null_proposal_rules, (rule_id, i)
-                    assert all(
-                        ch.get("action") in {"delete", "nullify_tree"}
-                        or (
-                            ch.get("action") == "set"
-                            and "proposed_value" in ch
-                            and (
-                                ch["proposed_value"] is None
-                                or (
-                                    isinstance(ch["proposed_value"], list)
-                                    and all(v is None for v in ch["proposed_value"])
-                                )
-                            )
-                        )
-                        for ch in i.changes
-                    ), (rule_id, i)
+        assert all(i.suggested_value is not None for i in hits)
         assert all(not i.applied_fix for i in hits)
 
     record = _evaluation(report, rule_id)
@@ -2855,12 +2917,6 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
         "RuleEvaluationRecord": 0,
     }
     allowed_adjustment_forwarders = frozenset({
-        (
-            "src/supy/data_model/validation/pipeline/patches.py",
-            "normalised",
-            "PlannedAdjustment",
-            "adj.rule_id",
-        ),
         (
             "src/supy/data_model/validation/pipeline/science_checks.py",
             "_adjustment_to_suggestion",
@@ -3158,20 +3214,20 @@ def test_schema_completeness_declares_writes_and_does_not_rename() -> None:
 def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
     """``initial_state_temperatures`` reads ``model.physics.stebbs`` and ``properties.stebbs``."""
     stebbs_keys = {
-        "temperature_air_outdoor_initial",
-        "temperature_air_indoor_initial",
+        "stebbs.temperature_air_outdoor_initial",
+        "stebbs.temperature_air_indoor_initial",
         "temperature_air_month_mean_diffmax",
         "temperature_air_annual_mean",
     }
 
-    stebbs_prefix = "sites[0].properties.stebbs."
+    prefix = "sites[0].properties."
 
     def _stebbs_suggestions(data: dict[str, Any]) -> set[str]:
         report = supy.validate_config(data, mode="dev", science_fixes="suggest")
         return {
-            i.yaml_path.removeprefix(stebbs_prefix)
+            i.yaml_path.removeprefix(prefix)
             for i in _rule_issues(report, "initial_state_temperatures")
-            if i.severity == "SUGGESTION" and i.yaml_path.startswith(stebbs_prefix)
+            if i.severity == "SUGGESTION" and i.yaml_path.startswith(prefix)
         }
 
     off = _load_sample_dict()
@@ -3183,7 +3239,7 @@ def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
     assert _stebbs_suggestions(off) == set()
     assert _stebbs_suggestions(on) == stebbs_keys
     assert _stebbs_suggestions(on_without_outdoor) == stebbs_keys - {
-        "temperature_air_outdoor_initial"
+        "stebbs.temperature_air_outdoor_initial"
     }
 
     catalogue = RulesRegistry.catalogue()

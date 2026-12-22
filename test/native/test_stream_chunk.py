@@ -405,6 +405,16 @@ def test_files_match_run_then_save(
     assert output.groups == [g for g in GROUPS if g in groups]
     assert read_provenance(tmp_path)["run"]["stream_chunk"] == stream_chunk
     assert "stream_chunk" not in read_provenance(dir_whole)["run"]
+    sidecar_paths = sorted(tmp_path.glob("*_SUEWS_*.txt.units.json"))
+    assert sidecar_paths
+    sidecar_rain = json.loads(sidecar_paths[0].read_text(encoding="utf-8"))["columns"][
+        "Rain"
+    ]
+    for candidate in (output, sim.output):
+        actual = dict(candidate.units.metadata["SUEWS", "Rain"])
+        assert actual["units"] == sidecar_rain["units"]
+        assert actual["interval"] == sidecar_rain["interval"]
+        assert actual["cell_methods"] == sidecar_rain["cell_methods"]
 
 
 # Chunk length, output clock and grids across text and Parquet: every pair of
@@ -931,7 +941,8 @@ def test_long_in_memory_run_hints_at_stream_chunk(short_sample_sim, monkeypatch)
 def test_output_raises_on_row_access(short_sample_sim, tmp_path):
     """Row accessors of a streamed output raise and name the folder."""
     dir_out = tmp_path / "out"
-    sim = _year_crossing_sim(short_sample_sim, dir_out, 3600, 30)
+    sim = _year_crossing_sim(short_sample_sim, dir_out, None, 30)
+    assert sim.config.model.control.output.freq is None
     output = sim.run()
     folder = re.escape(str(dir_out.resolve()))
 
@@ -970,6 +981,22 @@ def test_output_raises_on_row_access(short_sample_sim, tmp_path):
     assert isinstance(output.kernel_warnings, pd.DataFrame)
     assert "streamed to" in repr(output)
     assert "streamed to" in repr(sim)
+
+    # Units metadata matches the written sidecar and survives later config edits.
+    sidecar_paths = sorted(dir_out.glob("*_SUEWS_60.txt.units.json"))
+    assert sidecar_paths
+    sidecar = json.loads(sidecar_paths[0].read_text(encoding="utf-8"))
+    for label in ("Rain", "T2"):
+        expected = sidecar["columns"][label]
+        for candidate in (output, sim.output):
+            actual = dict(candidate.units.metadata["SUEWS", label])
+            assert actual["units"] == expected["units"]
+            assert actual["interval"] == expected["interval"] == "1 hour"
+            assert actual["cell_methods"] == expected["cell_methods"]
+
+    sim.config.model.control.output.freq = 1800
+    assert output.units.metadata["SUEWS", "Rain"]["interval"] == "1 hour"
+    assert sim.output.units.metadata["SUEWS", "Rain"]["interval"] == "1 hour"
 
 
 def test_checkpoint_is_written_only_at_year_ends(

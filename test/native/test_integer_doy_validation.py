@@ -49,7 +49,7 @@ from supy.data_model.core.human_activity import (
 from supy.data_model.core.type import RefValue
 from supy.data_model.validation.core.yaml_helpers import DLSCheck
 from supy.data_model.validation.pipeline import science_checks as phase_b
-from supy.data_model.validation.pipeline.document import ConfigDocument
+from supy.data_model.validation.pipeline.document import apply_patches_in_place
 from supy.data_model.validation.pipeline.patches import plan_seasonal_patches
 from supy.data_model.validation.catalogue import (
     other_rules as phase_b_other_rules,
@@ -1391,7 +1391,7 @@ def test_plan_seasonal_patches_half_dst_and_full_pair_behaviour() -> None:
     only_start = _make_site_cfg(51.5, -0.1, 0, {"startdls": 90, "enddls": None})
     plan_s = plan_seasonal_patches(only_start, "2012-01-01", 2012)
     assert [a.parameter for a in plan_s.adjustments] == ["anthropogenic_emissions.enddls"]
-    applied_s = ConfigDocument.from_dict(only_start, normalise=False).apply_patches(plan_s.patches).data
+    applied_s = apply_patches_in_place(copy.deepcopy(only_start), plan_s.patches)
     assert applied_s["sites"][0]["properties"]["anthropogenic_emissions"]["startdls"] == 90
     assert applied_s["sites"][0]["properties"]["anthropogenic_emissions"]["enddls"] == calc_end
 
@@ -1399,7 +1399,7 @@ def test_plan_seasonal_patches_half_dst_and_full_pair_behaviour() -> None:
     only_end = _make_site_cfg(51.5, -0.1, 0, {"enddls": 295})
     plan_e = plan_seasonal_patches(only_end, "2012-01-01", 2012)
     assert [a.parameter for a in plan_e.adjustments] == ["anthropogenic_emissions.startdls"]
-    applied_e = ConfigDocument.from_dict(only_end, normalise=False).apply_patches(plan_e.patches).data
+    applied_e = apply_patches_in_place(copy.deepcopy(only_end), plan_e.patches)
     assert applied_e["sites"][0]["properties"]["anthropogenic_emissions"]["enddls"] == 295
     assert applied_e["sites"][0]["properties"]["anthropogenic_emissions"]["startdls"] == {"value": calc_start}
 
@@ -1407,7 +1407,7 @@ def test_plan_seasonal_patches_half_dst_and_full_pair_behaviour() -> None:
     both = _make_site_cfg(51.5, -0.1, 0, {"startdls": 90, "enddls": 295})
     plan_both = plan_seasonal_patches(both, "2012-01-01", 2012)
     assert [a.parameter for a in plan_both.adjustments] == []
-    applied_both = ConfigDocument.from_dict(both, normalise=False).apply_patches(plan_both.patches).data
+    applied_both = apply_patches_in_place(copy.deepcopy(both), plan_both.patches)
     assert applied_both["sites"][0]["properties"]["anthropogenic_emissions"]["startdls"] == 90
     assert applied_both["sites"][0]["properties"]["anthropogenic_emissions"]["enddls"] == 295
 

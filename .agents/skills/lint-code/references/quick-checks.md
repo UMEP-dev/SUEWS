@@ -68,9 +68,6 @@ python scripts/lint/check_data_interface_version_history.py --base origin/master
 python scripts/lint/check_forcing_contract_artefacts.py
 python scripts/lint/check_output_contract_artefacts.py
 python scripts/lint/check_knowledge_pack_freshness.py --base origin/master
-
-# Optional: audit medium/slow pytest markers against downloaded nightly CI metrics
-python scripts/lint/check_cost_markers.py <ci-metrics-dir>
 ```
 
 ### Fortran, Bridge, and Shared Agent Governance Checks

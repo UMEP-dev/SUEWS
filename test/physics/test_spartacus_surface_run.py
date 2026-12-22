@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from supy.data_model import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.physics,
@@ -127,8 +128,9 @@ def test_spartacus_with_buildings_refuses_non_facet_storage_heat(storage_heat):
     cfg_dict = SUEWSConfig.from_df_state(state.iloc[[0]]).model_dump(
         exclude_none=True, mode="json"
     )
-    cfg_dict["model"]["physics"]["net_radiation"] = {"value": 1003}
+    cfg_dict["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "air"}}
     cfg_dict["model"]["physics"]["storage_heat"] = {"value": storage_heat}
+    respell_options(cfg_dict)
     with pytest.raises(ValueError, match="SPARTACUS with buildings"):
         SUEWSConfig.from_dict(cfg_dict)
 

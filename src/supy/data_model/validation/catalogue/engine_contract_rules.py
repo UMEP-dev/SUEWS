@@ -35,7 +35,6 @@ from ..required_fields import (
 )
 from ..rules.engine_contract_kernels import (
     DAY_PROFILE_FIELDS,
-    DEFAULTED_NULL_FIELDS,
     SiteDayProfileNulls,
     SiteDefaultedNulls,
     SurfaceNulls,
@@ -58,13 +57,10 @@ from ..rules.typed_view import (
     surface_properties,
     weekday_number,
 )
+from .field_paths import field_paths, property_paths
 from .land_cover_rules import drain_equation
 from .rules_core import RulesRegistry, ValidationResult
 
-_SITES = ("sites.*.name", "sites.*.gridiv")
-_LAND = "sites.*.properties.land_cover"
-_ANTHRO = "sites.*.properties.anthropogenic_emissions"
-_IRRIGATION = "sites.*.properties.irrigation"
 _SWITCHES = (
     "model.physics.emissions",
     "model.physics.storage_heat",
@@ -138,11 +134,11 @@ def _when_active_non_water(view):
     blocking_class="invariant",
     fix="none",
     reads=(
-        *_SITES,
-        *(
-            f"{_LAND}.{surface}.{field}"
-            for surface in NON_WATER_SURFACE_NAMES
-            for field in ("sfr", *spellings_of(None, "storage_drain_params"))
+        *field_paths("sites.*.{name,gridiv}"),
+        *property_paths(
+            "land_cover.<land>.sfr",
+            "land_cover.<land>.storage_drain_params.{drain_coef_1,drain_coef_2,"
+            "drain_eq,store_cap,store_max,store_min}",
         ),
     ),
     when=_when_active_non_water,
@@ -352,14 +348,31 @@ def _null_category(issue: Mapping[str, str]) -> str:
     blocking_class="invariant",
     fix="none",
     reads=(
-        *_SITES,
-        *_SWITCHES,
-        f"{_LAND}.*.sfr",
-        f"{_LAND}.*.soil_store_capacity",
-        *(f"{_LAND}.*.{name}" for name in DEFAULTED_NULL_FIELDS),
-        *(f"{_ANTHRO}.{section}.{name}" for section, name in DAY_PROFILE_FIELDS),
-        f"{_IRRIGATION}.daywat",
-        f"{_IRRIGATION}.daywatper",
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.{emissions,storage_heat,water_use}",
+        ),
+        *property_paths(
+            "anthropogenic_emissions.co2.emission_factor_co2_vehicle.<day>",
+            "anthropogenic_emissions.co2.traffic_rate.<day>",
+            "anthropogenic_emissions.heat.ah_min.<day>",
+            "anthropogenic_emissions.heat.ah_slope_cooling.<day>",
+            "anthropogenic_emissions.heat.ah_slope_heating.<day>",
+            "anthropogenic_emissions.heat.baset_cooling.<day>",
+            "anthropogenic_emissions.heat.baset_heating.<day>",
+            "anthropogenic_emissions.heat.popdensdaytime.<day>",
+            "anthropogenic_emissions.heat.qf0_beu.<day>",
+            "anthropogenic_emissions.heat.qf_a.<day>",
+            "anthropogenic_emissions.heat.qf_b.<day>",
+            "anthropogenic_emissions.heat.qf_c.<day>",
+            "irrigation.daywat.<weekday>",
+            "irrigation.daywatper.<weekday>",
+            "land_cover.<surface>.{ohm_threshold_summer_winter,sfr}",
+            "land_cover.<vegetated>.{alpha_bio_co2,alpha_enh_bioco2,beta_bio_co2,"
+            "beta_enh_bioco2,min_res_bioco2,theta_bio_co2}",
+            "land_cover.{evetr,dectr,grass,bsoil}.{ohm_threshold_wet_dry,"
+            "soil_store_capacity}",
+        ),
     ),
     switch_paths=_SWITCHES,
     when_description="always",

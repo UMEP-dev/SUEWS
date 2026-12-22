@@ -7,6 +7,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,7 +17,6 @@ from typing import Any
 
 import pytest
 
-from scripts.lint import check_cost_markers, check_test_duration
 from scripts.suews import (
     check_core_guard,
     pytest_ci_metrics,
@@ -189,7 +190,9 @@ def _assert_per_process_peak(measurement: dict[str, Any]) -> None:
     assert measurement["value"] > 0
 
 
-def _assert_per_test_records(records: list[dict[str, Any]], node_ids: list[str]) -> None:
+def _assert_per_test_records(
+    records: list[dict[str, Any]], node_ids: list[str]
+) -> None:
     """Check the additive per-test records: one per node, phases, markers, CPU."""
     assert [record["node_id"] for record in records] == node_ids
     by_node = {record["node_id"]: record for record in records}
@@ -1148,6 +1151,14 @@ def test_counts_must_be_non_negative_ints(edit: Any, reason: str) -> None:
             "tests without a valid marker_reasons (1): a.py::t1",
         ),
         (
+            lambda d: _drop(d["tests"][0]["cpu_seconds"], "setup"),
+            "tests without a valid cpu_seconds (1): a.py::t1",
+        ),
+        (
+            lambda d: _drop(d["tests"][0]["cpu_seconds"], "teardown"),
+            "tests without a valid cpu_seconds (1): a.py::t1",
+        ),
+        (
             lambda d: _drop(d["tests"][0]["cpu_seconds"], "total"),
             "tests without a valid cpu_seconds (1): a.py::t1",
         ),
@@ -1191,6 +1202,8 @@ def test_counts_must_be_non_negative_ints(edit: Any, reason: str) -> None:
             "the per-test records (1 tests) do not reproduce the inventory",
         ),
         (lambda d: d.update(schema_version=3), "schema_version is 3"),
+        (lambda d: _drop(d, "generated_at"), "missing generated_at"),
+        (lambda d: d.update(generated_at=None), "generated_at is None"),
         (
             lambda d: d["resources"]["controller_peak_rss_bytes"].update(value=None),
             "resources.controller_peak_rss_bytes is",
@@ -1243,7 +1256,9 @@ def test_counts_must_be_non_negative_ints(edit: Any, reason: str) -> None:
         "no-outcome",
         "no-markers",
         "marker-reasons-not-a-mapping",
-        "cpu-phase-missing",
+        "no-cpu-time-of-the-setup",
+        "no-cpu-time-of-the-teardown",
+        "no-cpu-time-of-the-whole-test",
         "wall-phase-as-text",
         "empty-node-id",
         "no-environment",
@@ -1257,6 +1272,8 @@ def test_counts_must_be_non_negative_ints(edit: Any, reason: str) -> None:
         "outcome-count-mismatch",
         "inventory-mismatch",
         "schema-mismatch",
+        "no-date",
+        "date-not-text",
         "measurement-without-value",
         "worker-lost",
         "workers-lost-not-recorded",
@@ -1276,18 +1293,6 @@ def test_the_validator_names_each_defect(edit: Any, reason: str) -> None:
     reasons = validate_lane_document(_edited(edit))
 
     assert any(text.startswith(reason) for text in reasons), reasons
-
-
-def test_the_validator_reads_what_the_consumers_read() -> None:
-    """The phases, outcomes, statuses and version match the lane readers' own."""
-    assert pytest_ci_metrics.RECORD_PHASES == check_cost_markers.PHASES
-    assert set(pytest_ci_metrics.OUTCOME_NAMES) == check_cost_markers.KNOWN_OUTCOMES
-    assert pytest_ci_metrics.SCHEMA_VERSION == check_cost_markers.METRICS_SCHEMA_VERSION
-    assert (
-        set(pytest_ci_metrics.COMPLETE_EXIT_CODES)
-        - {pytest_ci_metrics.NO_TESTS_COLLECTED}
-        == check_test_duration._COMPLETE_EXIT_CODES
-    )
 
 
 # --- merging a serial pass (gh#2705) ----------------------------------------
@@ -1592,13 +1597,12 @@ def test_merged_serial_pass_matches_one_pass_over_the_same_selection(
 
 @pytest.mark.e2e
 def test_a_merged_lane_document_reads_cleanly_in_its_consumers(
-    split_runs: dict[str, Any],
+    split_runs: dict[str, Any], tmp_path: Path
 ) -> None:
     """The lane's real readers take every record of a certified merged document.
 
-    The document is named as a source lane names it, so each reader infers its
-    lane and none skips it; each reader then accounts for every collected test
-    without an invalid measurement.
+    The document is named as a source lane names it, so each reader finds its
+    lane and accounts for every collected test.
     """
     lane_dir = split_runs["lane_dir"]
     lane_path = split_runs["paths"]["lane"]
@@ -1608,29 +1612,16 @@ def test_a_merged_lane_document_reads_cleanly_in_its_consumers(
     outcomes = {record["node_id"]: record["outcome"] for record in merged["tests"]}
     assert len(outcomes) == merged["inventory"]["node_count"] == 7
 
-    for phase in check_cost_markers.PHASES:
-        skipped: list[str] = []
-        costs, sources = check_cost_markers.load_tests(
-            [lane_dir], phase=phase, skipped=skipped
-        )
-        assert (skipped, sources) == ([], [lane_path.name])
-        assert {cost.node_id: cost.outcome for cost in costs} == outcomes
-        assert {cost.axis for cost in costs} == {"unit"}
+    lanes = check_core_guard.load_lanes(lane_dir, check_core_guard.Report())
+    assert lanes == {("unit", "cp312"): {(1, 1): outcomes}}
 
-    skipped = []
-    (artefact,) = check_test_duration.load_artefacts([lane_dir], skipped=skipped)
-    assert skipped == []
-    assert artefact.lane == "unit"
-    assert artefact.invalid_measurement_count == 0
-    assert artefact.session_metadata_invalid is False
-    assert artefact.collected_count == artefact.recorded_outcome_count == 7
-    assert {cost.node_id for cost in artefact.tests} == set(outcomes)
-    assert check_test_duration._check_session_completeness([artefact]) is None
-
-    lanes, _ = check_core_guard.load_lanes(lane_dir, schema=2)
-    ((key, (shard,)),) = lanes.items()
-    assert key == ("unit", "cp312", "manylinux", "x86_64")
-    assert shard.outcomes == outcomes
+    nightly = runpy.run_path(str(PROJECT_ROOT / ".github/scripts/nightly_test_time.py"))
+    shutil.copytree(lane_dir, tmp_path / "ci-metrics-unit-cp312-manylinux-x86_64")
+    night, _ = nightly["read_night"](tmp_path)
+    (records,) = night["unit"]
+    assert {node: test["outcome"] for node, test in records.items()} == outcomes
+    assert set(nightly["compare_lane"]([records], [records]).tonight) == set(outcomes)
+    assert nightly["marker_rows"](night) == []
 
 
 @pytest.mark.e2e
@@ -2730,13 +2721,13 @@ def test_a_successful_merge_stages_the_document_and_its_summary(
 def test_the_merged_document_carries_only_fields_a_lane_document_owns(
     tmp_path: Path,
 ) -> None:
-    """Unknown keys stay behind, and both lint readers take the merged tests.
+    """Unknown keys stay behind, and the core guard takes the merged tests.
 
     Unknown keys at the top level, in a section or in a record are dropped; a
     key nested deeper (inside ``environment.hardware`` here) is copied.
 
     The staged document is moved to a name a source lane uses, as the workflow
-    moves it, so each reader infers the lane and none skips the file.
+    moves it, so the core guard finds its lane.
     """
     parallel = copy.deepcopy(_PARALLEL)
     parallel["unknown_top_level"] = {"kept": False}
@@ -2768,23 +2759,16 @@ def test_the_merged_document_carries_only_fields_a_lane_document_owns(
 
     lane_dir = tmp_path / "ci-metrics"
     lane_dir.mkdir()
-    lane_path = _write(lane_dir / "unit-cp312-manylinux-x86_64.json", merged)
+    _write(lane_dir / "unit-cp312-manylinux-x86_64.json", merged)
     node_ids = {"a.py::t1", "b.py::t2"}
-    for phase in check_cost_markers.PHASES:
-        skipped: list[str] = []
-        costs, sources = check_cost_markers.load_tests(
-            [lane_dir], phase=phase, skipped=skipped
-        )
-        assert (skipped, sources) == ([], [lane_path.name])
-        assert {cost.node_id for cost in costs} == node_ids
-    skipped = []
-    (artefact,) = check_test_duration.load_artefacts([lane_dir], skipped=skipped)
-    assert skipped == []
-    assert {cost.node_id for cost in artefact.tests} == node_ids
+    (shards,) = check_core_guard.load_lanes(
+        lane_dir, check_core_guard.Report()
+    ).values()
+    assert set(shards[1, 1]) == node_ids
 
 
 def test_a_top_level_kind_is_never_certified() -> None:
-    """The lint readers skip a document with a sidecar kind, so it never validates."""
+    """A top-level kind marks a sidecar file, not a lane document."""
     document = {**_PARALLEL, "kind": "wheel-job-ci-metrics"}
 
     reasons = validate_lane_document(document)

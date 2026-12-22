@@ -38,6 +38,7 @@ import yaml
 from supy import SUEWSSimulation
 from supy.cmd.suews_cli import cli as suews_cli
 from supy.data_model import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 
@@ -527,6 +528,7 @@ def _write_snow_ohm_entry_point_yaml(
     )
 
     doc = sim.config.model_dump(mode="json")
+    respell_options(doc)
     snow_cfg = doc["sites"][0]["properties"]["snow"]
     if mutate_snow is not None:
         mutate_snow(snow_cfg)

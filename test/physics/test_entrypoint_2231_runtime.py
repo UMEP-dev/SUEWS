@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from supy import SUEWSSimulation
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.physics,
@@ -74,6 +75,7 @@ def test_2207_snow_ohm_error_reaches_suews_simulation_run(tmp_path: Path) -> Non
 
     # Case 2: YAML with omitted active winter_wet.a1 loaded into SUEWSSimulation and run()
     doc = sim_live.config.model_dump(mode="json")
+    respell_options(doc)
     doc["model"]["control"]["forcing"]["file"] = None
     doc["sites"][0]["properties"]["snow"]["ohm_coef"]["winter_wet"].pop("a1", None)
     cfg_path = tmp_path / "snow_ohm_missing_a1.yml"

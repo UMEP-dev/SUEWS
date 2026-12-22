@@ -93,7 +93,6 @@ def _prepare_engine_inputs(
         if override_emissions_raw is not None
         else emissions
     }
-    respell_options(resolved_doc)
     if config_mutator is not None:
         config_mutator(resolved_doc)
 
@@ -117,8 +116,10 @@ def _read_arrow_columns(arrow_path: Path, columns: list[str]) -> dict[str, np.nd
 
 def _assert_public_config_error(doc: dict, needles: tuple[str, ...]) -> None:
     """Assert public ``SUEWSConfig.from_dict`` rejects ``doc`` with expected diagnostics."""
+    named = deepcopy(doc)
+    respell_options(named)
     with pytest.raises((ValueError, TypeError)) as cfg_exc:
-        SUEWSConfig.from_dict(doc)
+        SUEWSConfig.from_dict(named)
     msg = str(cfg_exc.value)
     for needle in needles:
         assert needle in msg, f"expected {needle!r} in {msg!r}"
@@ -284,7 +285,7 @@ def test_engine_and_python_reject_invalid_emissions_selector(
     config_path, mutated_doc = _prepare_engine_inputs(
         _engine_guards_base,
         tmp_path,
-        emissions={"heat": "J11"},
+        emissions=2,
         config_mutator=mutator,
     )
 
@@ -401,7 +402,7 @@ def test_engine_rejects_invalid_observed_qf_for_emissions_zero(
     config_path, _ = _prepare_engine_inputs(
         _engine_guards_base,
         tmp_path,
-        emissions="observed",
+        emissions=0,
         forcing_rows=4,
         forcing_mutator=mutate_forcing,
     )
@@ -483,7 +484,7 @@ def test_engine_accepts_valid_observed_qf_for_emissions_zero(
     config_path, _ = _prepare_engine_inputs(
         _engine_guards_base,
         tmp_path,
-        emissions="observed",
+        emissions=0,
         forcing_rows=3,
         forcing_mutator=set_valid_qf,
     )
@@ -523,7 +524,7 @@ def test_engine_does_not_interpolate_sentinel_into_corrupted_floats(
     config_path, _ = _prepare_engine_inputs(
         _engine_guards_base,
         tmp_path,
-        emissions={"heat": "J11"},
+        emissions=2,
         forcing_rows=4,
         forcing_mutator=inject_fcld_sentinel,
     )

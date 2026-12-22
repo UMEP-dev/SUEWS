@@ -1262,6 +1262,6 @@ def test_r22_displaced_ohm_diagnostic_path(shape):
     assert _clash_issues(report)
     assert any(
         issue.yaml_path == "model.physics.storage_heat_method.ohm.include_qf"
-        and "OhmIncQf" in issue.message
+        and "ohm_inc_qf" in issue.message
         for issue in report.errors
     )

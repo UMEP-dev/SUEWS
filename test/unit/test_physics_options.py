@@ -1033,9 +1033,9 @@ def test_stebbs_heat_accepts_null_legacy_heat_values(
 @pytest.mark.parametrize(
     "field, value, message",
     [
-        ("storage_heat", "ohm", "emissions=7.*STEBBS.*storage_heat=7"),
-        ("stebbs", {"enabled": False}, "emissions=7.*STEBBS.*enabled"),
-        ("net_radiation", {"narp": {"ldown": "air"}}, "emissions=7.*STEBBS.*SPARTACUS"),
+        ("storage_heat", "ohm", "emissions: stebbs.*STEBBS.*storage_heat: stebbs"),
+        ("stebbs", {"enabled": False}, "emissions: stebbs.*STEBBS.*enabled"),
+        ("net_radiation", {"narp": {"ldown": "air"}}, "emissions: stebbs.*STEBBS.*SPARTACUS"),
     ],
 )
 def test_stebbs_heat_requires_coupled_buildings(
@@ -1089,7 +1089,7 @@ def test_stebbs_qf_kernel_matches_phase_b_option_dependencies(codes, expected):
     stebbs_qf_errors = [
         r.message
         for r in results
-        if r.status == "ERROR" and r.message.startswith("emissions=7")
+        if r.status == "ERROR" and r.message.startswith("emissions: stebbs")
     ]
     assert stebbs_qf_errors == [v.message for v in violations]
 
@@ -1110,7 +1110,7 @@ def test_phase_b_resolves_orthogonal_stebbs_heat_selector():
         }
     )
     results = RulesRegistry()["option_dependencies"](ctx)
-    assert any(r.status == "ERROR" and "storage_heat=7" in r.message for r in results)
+    assert any(r.status == "ERROR" and "storage_heat: stebbs" in r.message for r in results)
 
 
 @pytest.mark.parametrize(

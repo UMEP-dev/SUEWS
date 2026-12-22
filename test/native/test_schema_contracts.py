@@ -1496,8 +1496,8 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
         )
         for field in ("z0m_in", "zdm_in")
         for branch, mom, rsl, active_label in (
-            ("fixed_mom", 1, 1, "roughness_length_momentum=1 (RSL=1)"),
-            ("non_rst", 2, 2, "roughness_sublayer!=1 (momentum=2)"),
+            ("fixed_mom", "fixed", "HF08", "roughness_length_momentum=1 (RSL=1)"),
+            ("non_rst", "variable", "variable", "roughness_sublayer!=1 (momentum=2)"),
         )
     ),
     RequiredRuleSpec(

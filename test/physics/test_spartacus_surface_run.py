@@ -76,7 +76,7 @@ def test_simulated_surface_ground_budget(direct_albedo):
 def test_spartacus_ehc_surface_energy_budget(ehc_surface_coupling, ground_includes_qf):
     """SPARTACUS with buildings and supported EHC closes the per-surface energy budget."""
     output, state, _ = run_surface_case(
-        storage_heat="ehc",
+        storage_heat=5,
         ehc_surface_coupling=ehc_surface_coupling,
     )
     fractions = state["sfr_surf"].iloc[0].to_numpy()

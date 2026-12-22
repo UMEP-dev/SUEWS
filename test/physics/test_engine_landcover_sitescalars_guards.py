@@ -302,7 +302,7 @@ def test_inactive_paved_only_omission_is_bit_identical(sample_bridge_inputs):
     phys = cfg_kept["model"]["physics"]
     phys["net_radiation"] = {"value": "observed"}
     phys["snow_use"] = {"value": "disabled"}
-    phys["storage_heat"] = {"value": "ohm"}
+    phys["storage_heat"] = {"ohm": {"include_qf": False}}
     phys["water_use"] = {"value": "observed"}
     phys["frontal_area_index"] = {"value": "modelled"}
     phys["roughness_sublayer"] = {"value": "variable"}

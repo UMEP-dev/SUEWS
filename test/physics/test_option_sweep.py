@@ -93,6 +93,7 @@ from supy.data_model.core.model import (
     StorageHeatMethod,
     WaterUseMethod,
 )
+from supy.data_model.core.physics_written import respell_options
 from supy.data_model.core.site import SoilObservationConfig
 from supy.data_model.forcing import FORCING_REGISTRY
 
@@ -145,7 +146,7 @@ OPTION_VALUES_REFUSED = {
     ("emissions", 0): "forcing column 'qf'",
     # STEBBS anthropogenic heat needs STEBBS storage heat, enabled STEBBS and
     # SPARTACUS; this sweep changes only emissions from the sample defaults.
-    ("emissions", 7): "requires storage_heat=7",
+    ("emissions", 7): "requires storage_heat: stebbs",
     ("storage_heat", 0): "forcing column 'qs'",
     # STEBBS storage heat needs SPARTACUS-Surface net radiation, which the
     # sample's net_radiation=3 is not; varying one option at a time cannot
@@ -164,7 +165,7 @@ OPTION_VALUES_REFUSED = {
     ("laimethod", 0): "forcing column 'lai'",
     # OHM without QF (storage_heat=1) requires ohm_inc_qf=0; pairing it with
     # ohm_inc_qf=1 is refused by option_dependencies (Decision 3, #2623).
-    ("ohm_inc_qf", 1): "You should switch to OhmIncQf=0",
+    ("ohm_inc_qf", 1): "OHM needs QF left out",
     # Variable RSL (rslmethod=2, the sample default) needs a stability method
     # with phi functions, 3 or 4, per option_dependencies (#2623, #2996).
     ("stability", 2): "profile needs stability CN98 or BH71",
@@ -1178,6 +1179,9 @@ def test_yaml_roundtrip_matches_in_memory_config_run(sample_sweep_base, tmp_path
         for k, v in yaml.safe_load(config_to_engine_yaml(reloaded)).items()
         if not str(k).startswith("_")
     }
+    # A named option reloads as {value: N} where the live one is a bare enum.
+    respell_options(mem_payload)
+    respell_options(yaml_payload)
     assert mem_payload == yaml_payload
     pd.testing.assert_frame_equal(df_mem, df_yaml, check_exact=True)
 
@@ -1290,8 +1294,8 @@ def test_observed_qn_finiteness_guard_respects_snow_use(sample_sweep_base, tmp_p
         df_no_snow,
         expected_grids=(1,),
         expected_timestamps=df_forcing.index,
-        net_radiation="observed",
-        snow_use="disabled",
+        net_radiation=0,
+        snow_use=0,
         forcing=df_forcing,
     )
     with pytest.raises(AssertionError, match="non-finite"):
@@ -1299,8 +1303,8 @@ def test_observed_qn_finiteness_guard_respects_snow_use(sample_sweep_base, tmp_p
             df_no_snow,
             expected_grids=(1,),
             expected_timestamps=df_forcing.index,
-            net_radiation="observed",
-            snow_use="enabled",
+            net_radiation=0,
+            snow_use=1,
             forcing=df_forcing,
         )
 
@@ -1308,8 +1312,8 @@ def test_observed_qn_finiteness_guard_respects_snow_use(sample_sweep_base, tmp_p
         df_snow,
         expected_grids=(1,),
         expected_timestamps=df_forcing.index,
-        net_radiation="observed",
-        snow_use="enabled",
+        net_radiation=0,
+        snow_use=1,
         forcing=df_forcing,
     )
     with pytest.raises(AssertionError, match="declared absent actually hold values"):
@@ -1317,8 +1321,8 @@ def test_observed_qn_finiteness_guard_respects_snow_use(sample_sweep_base, tmp_p
             df_snow,
             expected_grids=(1,),
             expected_timestamps=df_forcing.index,
-            net_radiation="observed",
-            snow_use="disabled",
+            net_radiation=0,
+            snow_use=0,
             forcing=df_forcing,
         )
 

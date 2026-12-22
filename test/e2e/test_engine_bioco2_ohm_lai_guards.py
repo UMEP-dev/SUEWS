@@ -353,8 +353,8 @@ def test_engine_rejects_missing_respiration_at_fortran_f32_boundary(
 
     config_path = _prepare_resolved_run(
         tmp_path,
-        emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}},
-        storage_heat="ohm",
+        emissions=12,
+        storage_heat=1,
         mutator=mutate,
     )
     result = subprocess.run(
@@ -401,8 +401,8 @@ def test_engine_accepts_omitted_inactive_fields_across_daily_update(tmp_path: Pa
 
     config_path = _prepare_resolved_run(
         tmp_path,
-        emissions={"heat": "J11"},
-        storage_heat="ohm",
+        emissions=2,
+        storage_heat=1,
         lai_method=0,
         n_forcing_rows=48,
         forcing_lai=1.5,
@@ -500,8 +500,8 @@ def test_engine_accepts_omitted_ohm_under_observed_qs(tmp_path: Path):
 
     config_path = _prepare_resolved_run(
         tmp_path,
-        emissions={"heat": "J11"},
-        storage_heat="observed",
+        emissions=2,
+        storage_heat=0,
         n_forcing_rows=24,
         forcing_qs=0.0,
         mutator=mutate,
@@ -528,8 +528,8 @@ def test_engine_rejects_deleted_evetr_surface_block(tmp_path: Path):
 
     config_path = _prepare_resolved_run(
         tmp_path,
-        emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "bellucco_general"}},
-        storage_heat="observed",
+        emissions=32,
+        storage_heat=0,
         mutator=mutate,
     )
     result = subprocess.run(
@@ -571,8 +571,8 @@ def test_engine_rejects_unresolved_veg_sfr_with_omitted_bioco2(
 
     config_path = _prepare_resolved_run(
         tmp_path,
-        emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}},
-        storage_heat="ohm",
+        emissions=12,
+        storage_heat=1,
         mutator=mutate,
     )
     result = subprocess.run(
@@ -599,8 +599,8 @@ def test_engine_rejects_malformed_inactive_parent_blocks(tmp_path: Path):
 
     config_path = _prepare_resolved_run(
         tmp_path,
-        emissions={"heat": "J11"},
-        storage_heat="observed",
+        emissions=2,
+        storage_heat=0,
         mutator=mutate,
     )
     result = subprocess.run(

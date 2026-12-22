@@ -1,5 +1,6 @@
-//! Requested simulation period: parsing, row selection and forcing coverage
-//! checks for resolved standalone file runs (`suews-engine run`).
+//! Requested simulation period: parsing, model-timestep check, row selection
+//! and forcing coverage checks for resolved standalone file runs
+//! (`suews-engine run`).
 //!
 //! Mirrors `src/supy/_run_period.py` and `docs/source/inputs/timestamp-convention.rst`.
 //! Python's `config_to_engine_yaml` canonicalises liberal user-supplied bounds

@@ -99,7 +99,7 @@ parameter, see [dev-ref/RUST_BRIDGE_ADD_PARAMETER.md](../../dev-ref/RUST_BRIDGE_
 SuPy is the only owner of forcing preparation, that is, resampling a file to
 the model timestep and checking the result. The engine expects rows that are
 already at the model timestep, normally written by SuPy, and refuses a file at
-any other step.
+any other step (a file with one row has no step to check).
 
 - **Python route (`SuPy`):** forcing file reading, `kPa -> hPa` pressure
   conversion and timestep resampling happen on the Python side (`supy._load` /

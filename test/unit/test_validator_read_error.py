@@ -440,6 +440,52 @@ def test_counter_example_cx2_dry_run_batch_after_a_missing_file(
         assert "[OK] Valid" in row
 
 
+def test_counter_example_cx3_links_that_cannot_be_followed_in_a_batch(
+    tmp_path: Path, _older_schema
+) -> None:
+    """CX3: a dangling link and a two-link cycle are each ``read_error``.
+
+    A link that cannot be followed counts as something existing there, so
+    it is not ``file_not_found``, whatever its name; ``config.yml`` after
+    them is still checked, and the dry run exits 1.
+    """
+    ghost = _link(tmp_path / "ghost.yml", tmp_path / "missing.yml")
+    ghost_txt = _link(tmp_path / "ghost.txt", tmp_path / "missing.yml")
+    first = tmp_path / "a.yml"
+    second = _link(tmp_path / "b.yml", first)
+    _link(first, second)
+    present = _write(tmp_path / "config.yml")
+
+    for route in ("dry-run", "older-schema"):
+        exit_code, payload = _json_run([
+            *_ROUTES[route], "--format", "json",
+            ghost, ghost_txt, first, second, present,
+        ])
+
+        assert exit_code == 1, route
+        assert _admission_errors(payload) == [
+            ("ghost.yml", "FILE_READ_ERROR", "read_error"),
+            ("ghost.txt", "FILE_READ_ERROR", "read_error"),
+            ("a.yml", "FILE_READ_ERROR", "read_error"),
+            ("b.yml", "FILE_READ_ERROR", "read_error"),
+        ], route
+        files = {Path(f["file"]).name: f["valid"] for f in payload["data"]["files"]}
+        assert files["config.yml"] is True, route
+
+    for name, link in (("ghost.yml", ghost), ("ghost.txt", ghost_txt)):
+        (finding,) = _findings(link)
+        assert finding.severity == "ERROR"
+        assert name in finding.message
+        assert _findings(link, rule_id="file_not_found") == []
+
+    exit_code, payload = _json_run(["--format", "json", ghost])
+    assert exit_code == 1
+    assert _admission_errors(payload) == [("ghost.yml", "FILE_READ_ERROR", "read_error")]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "a.yml", "b.yml", "config.yml", "ghost.txt", "ghost.yml",
+    ]
+
+
 def _unreadable_file(path: Path) -> Path:
     _write(path)
     path.chmod(0)

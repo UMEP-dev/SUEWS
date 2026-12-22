@@ -898,12 +898,31 @@ def _source_path(source: str | Path) -> Path:
         return path.absolute()
 
 
+def _dangling_link_message(path: Path) -> str | None:
+    """Say why *path* is a link that cannot be followed to a file, or ``None``.
+
+    A link whose target does not exist is something existing at the path
+    given, so it is ``read_error``, not ``file_not_found``. A link loop is
+    left to the loader, which reports it as unreadable with the reason.
+    """
+    if not path.is_symlink():
+        return None
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return f"Cannot follow the link {path}: its target does not exist"
+    except OSError:
+        return None
+    return None
+
+
 def _refused_file_name(source: Any, first_phase: str) -> PhaseReport | None:
     """Refuse an existing file that is not named ``.yml`` or ``.yaml``.
 
     The name is judged as given, so a ``config.yml`` link to a file with
-    another name is accepted. A file that does not exist is left for the
-    loader to report as not found.
+    another name is accepted. A link whose target does not exist is
+    refused too, whatever its name. A file that does not exist is left for
+    the loader to report as not found.
     """
     if not isinstance(source, (str, Path)):
         return None
@@ -912,6 +931,11 @@ def _refused_file_name(source: Any, first_phase: str) -> PhaseReport | None:
     # folds ``..`` from the text, so ``config.txt/`` and
     # ``nosuchdir/../config.txt`` are judged, not let through.
     path = Path(source)
+    dangling = _dangling_link_message(path)
+    if dangling is not None:
+        return _unreadable_file(
+            first_phase, path.absolute(), dangling, "FILE_READ_ERROR"
+        )
     message = input_name_error(path)
     if message is None:
         return None

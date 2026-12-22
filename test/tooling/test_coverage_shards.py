@@ -1511,7 +1511,7 @@ def _setup_e2e_sharded_fixture(tmp_path: Path) -> tuple[Path, Path]:
         "    )\n"
         "    assert out.strip() == '12'\n\n"
         "def test_temp_supy_fixture_module(tmp_path: Path):\n"
-        "    # Mirrors test/tooling/test_code_examples.py loading a temp supy.* module.\n"
+        "    # A test may load a temporary module under supy.*.\n"
         "    mod_file = tmp_path / 'fixture_cli.py'\n"
         "    mod_file.write_text('def tmp_helper(v): return v + 1\\n', encoding='utf-8')\n"
         "    spec = importlib.util.spec_from_file_location('supy.cmd.fixture_cli', mod_file)\n"

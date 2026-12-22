@@ -115,7 +115,8 @@ def validate_single_file(
     experimental features are reported as warnings (``--mode dev``), since
     this function has never applied the public-mode policy. An explicitly
     older *schema_version* checks the file as written against *schema*
-    only. *show_details* is kept for callers and has no effect. Like
+    only, or, when *schema* is ``None``, against the schema generated for
+    that version (once per version, as the dry run does). *show_details* is kept for callers and has no effect. Like
     ``suews validate``, the file must have a ``.yml`` or ``.yaml``
     extension; any other file is refused with ``FILE_READ_ERROR``.
 
@@ -158,7 +159,9 @@ def validate_single_file(
     options = (
         ValidationOptions(mode="dev")
         if target_is_current
-        else ValidationOptions(structural_schema=schema)
+        else ValidationOptions(
+            structural_schema=schema if schema is not None else schema_version
+        )
     )
     rendered = render(validate(file_path, options), str(file_path))
     if warnings is not None:

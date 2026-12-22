@@ -15,7 +15,7 @@ from click.testing import CliRunner
 import jsonschema
 import pytest
 
-from supy.cmd.validate_config import cli
+from supy.cmd.validate_config import cli, validate_single_file
 from supy.data_model.configuration import publisher
 from supy.data_model.validation import ValidationOptions, validate
 from supy.data_model.validation.older_schema import schema_for_version
@@ -233,6 +233,42 @@ def test_a_failed_generation_is_reported_on_each_file(tmp_path, monkeypatch):
         assert "2000.1" in issue.message
         assert _record(report)["status"] == "incomplete"
         assert report.verdict == "incomplete"
+
+
+def test_validate_single_file_without_a_schema_checks_the_generated_one(
+    tmp_path, monkeypatch
+):
+    """An older *schema_version* with ``schema=None`` checks that version's schema.
+
+    The schema is generated once for the version, as on the dry run. The
+    sample passes the current-schema checks; against the older schema its
+    top-level ``name`` is unknown, so a run that silently fell back to the
+    current schema would call it valid.
+    """
+    calls = []
+
+    def generate(version=None, include_internal=False):
+        calls.append(version)
+        return _SCHEMA
+
+    monkeypatch.setattr(publisher, "generate_json_schema", generate)
+    sample = (
+        Path(__file__).parents[2] / "src" / "supy" / "sample_data" / "sample_config.yml"
+    ).read_text(encoding="utf-8")
+    sample_path = _write(tmp_path / "sample.yml", sample)
+    clean_path = _write(tmp_path / "clean.yml", "model: {}\n")
+
+    ok, errors = validate_single_file(sample_path, None, schema_version="2000.1")
+    clean_ok, clean_errors = validate_single_file(
+        clean_path, None, schema_version="2000.1"
+    )
+
+    assert calls == ["2000.1"]
+    assert not ok
+    assert errors
+    assert {e.details["rule_id"] for e in errors} == {"older_schema_validation"}
+    assert "field.unknown" in {e.details["issue_code"] for e in errors}
+    assert (clean_ok, clean_errors) == (True, [])
 
 
 def test_the_dry_run_reports_a_failed_generation_on_each_file(tmp_path, monkeypatch):

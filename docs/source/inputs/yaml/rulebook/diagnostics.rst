@@ -617,7 +617,7 @@ Validator internals
      - What it reports
      - Level
    * - :ref:`Unexpected validator error <validation-rule-pipeline-exception>`
-     - When a check fails unexpectedly inside the validator, the report says validation could not finish and gives the error.
+     - When a check, or publishing the outputs, fails unexpectedly, the report says validation could not finish and gives the error.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Temporary files not removed <validation-rule-cleanup-warning>`
      - Emits a non-blocking warning when the validator cannot remove its temporary working directory after publishing outputs.
@@ -635,9 +635,9 @@ Unexpected validator error
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``pipeline_exception``
 
-*Applies when:* an exception that no check handles escapes a validation run.
+*Applies when:* an exception that no check handles escapes a validation run, or writing the updated configuration and reports fails on the full command.
 
-When a check fails unexpectedly inside the validator, the report says
+When a check, or publishing the outputs, fails unexpectedly, the report says
 validation could not finish and gives the error.
 
 .. container:: rulebook-refs

@@ -1982,13 +1982,17 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     "pipeline_exception": RuleMetadata(
         rule_id="pipeline_exception",
         description=(
-            "When a check fails unexpectedly inside the validator, the report "
-            "says validation could not finish and gives the error."
+            "When a check, or publishing the outputs, fails unexpectedly, the "
+            "report says validation could not finish and gives the error."
         ),
         category="PIPELINE",
         blocking_class="invariant",
         fix="none",
-        when_description="an exception that no check handles escapes a validation run",
+        when_description=(
+            "an exception that no check handles escapes a validation run, or "
+            "writing the updated configuration and reports fails on the full "
+            "command"
+        ),
         level="config_runnable",
         kind="diagnostic",
         codes=("validator.internal_error",),

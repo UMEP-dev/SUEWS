@@ -360,7 +360,7 @@ _COUNTER_EXAMPLES = [
         },
         (
             (_DECTR, ("'KCL'", "20 m", "13.1 m", "6.9 m")),
-            (_BLDGH.replace("[0]", "[1]"), ("'KCL2'", "24 m", "22 m", "2 m")),
+            (_BLDGH.replace("[0]", "[1]"), ("'KCL2'", "24 m", "22 m", "by 2 m")),
         ),
     ),
     Case(
@@ -377,9 +377,9 @@ _COUNTER_EXAMPLES = [
             _ARCHETYPE: 10.0,
         },
         (
-            (_BLDGH, ("21 m", "20 m", "1 m", "vertical_layers")),
+            (_BLDGH, ("21 m", "20 m", "by 1 m", "vertical_layers")),
             (_BLDGH, ("21 m", "10 m", "11 m", "archetype_height")),
-            (_DECTR, ("10.5 m", "= 10 m", "0.5 m")),
+            (_DECTR, ("10.5 m", "= 10 m", "is 0.5 m")),
         ),
     ),
     Case(
@@ -389,11 +389,32 @@ _COUNTER_EXAMPLES = [
     ),
 ]
 
+# Values the issue leaves open: the comparison that needs them is left out.
+_UNUSABLE_VALUES = [
+    Case("U1-bldgh-zero", {**_SPARTACUS, **_STEBBS, _BLDGH: {"value": 0.0}}),
+    Case(
+        "U2-negative-first-fraction",
+        {**_SPARTACUS, _LAYERS + "building_frac": {"value": [-0.38, 0.269, 0.0409]}},
+    ),
+    Case(
+        "U3-two-building-fractions",
+        {**_SPARTACUS, _LAYERS + "building_frac": {"value": [0.38, 0.269]}},
+    ),
+    Case(
+        "U4-two-vegetation-fractions",
+        {
+            **_SPARTACUS,
+            _LAYERS + "veg_frac": {"value": [0.02, 0.0]},
+            _DECTR: {"value": 20.0},
+        },
+    ),
+]
+
 
 @pytest.mark.parametrize(
     "case",
-    _CASES + _COUNTER_EXAMPLES,
-    ids=[case.name for case in _CASES + _COUNTER_EXAMPLES],
+    _CASES + _COUNTER_EXAMPLES + _UNUSABLE_VALUES,
+    ids=lambda case: case.name,
 )
 def test_rule_gives_each_example_its_stated_outcome(case: Case) -> None:
     """Warnings on exactly the stated paths, with their facts, never stopping the run."""
@@ -417,14 +438,23 @@ def test_rule_gives_each_example_its_stated_outcome(case: Case) -> None:
     assert record["blocks"] is False
 
 
-def test_default_is_named_only_when_omitted() -> None:
-    """F5 compares the default, and the resolution step records it as not set."""
-    edits, remove = _STEBBS, (_ARCHETYPE,)
+@pytest.mark.parametrize(
+    ("switches", "path"),
+    [(_STEBBS, _ARCHETYPE), (_SPARTACUS, _LAYERS + "height")],
+    ids=["archetype_height", "vertical_layers.height"],
+)
+@pytest.mark.parametrize("omitted", [True, False], ids=["omitted", "set"])
+def test_default_label_agrees_with_the_resolution_record(
+    switches: dict, path: str, omitted: bool
+) -> None:
+    """The message names a default exactly where the record has no user value."""
+    edits = {**switches, _BLDGH: {"value": 30.0}}
+    remove = (path,) if omitted else ()
     report = supy.validate_config(_edited(edits, remove), **_DEFAULTS)
-    assert _ARCHETYPE not in report.resolution_report.user_set_paths
-
-    (user_set,) = _hits(supy.validate_config(_edited(_STEBBS), **_DEFAULTS))
-    assert "default" not in user_set.message
+    recorded = any(p.startswith(path) for p in report.resolution_report.user_set_paths)
+    messages = [i.message for i in _hits(report) if i.yaml_path == _BLDGH]
+    assert len(messages) == 1
+    assert ("schema default" not in messages[0]) == recorded == (not omitted)
 
 
 @pytest.mark.parametrize("mode", ["public", "dev"])

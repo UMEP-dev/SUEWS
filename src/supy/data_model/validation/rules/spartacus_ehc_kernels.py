@@ -560,14 +560,17 @@ def fractions(site: LayerSite) -> list[Finding]:
     return findings
 
 
+_TREE_HEIGHTS = (
+    ("dectr", "height_deciduous_tree"),
+    ("evetr", "height_evergreen_tree"),
+)
+
+
 def canopy(site: LayerSite) -> list[Finding]:
     """Vegetation ends at the first interface reaching the tallest tree."""
     trees = [
         h
-        for key, field in (
-            ("dectr", "height_deciduous_tree"),
-            ("evetr", "height_evergreen_tree"),
-        )
+        for key, field in _TREE_HEIGHTS
         if (h := site.number(_block(site.cover.get(key)).get(field))) is not None
     ]
     heights = [site.number(v) for v in _items(site.array("height"))]
@@ -596,12 +599,6 @@ def canopy(site: LayerSite) -> list[Finding]:
                     )
                 )
     return findings
-
-
-_TREE_HEIGHTS = (
-    ("dectr", "height_deciduous_tree"),
-    ("evetr", "height_evergreen_tree"),
-)
 
 
 def _metres(value: float, difference: float) -> str:
@@ -727,7 +724,7 @@ def _tree_tops(site: LayerSite) -> list[Finding]:
         return []
     vegetated = [i for i, f in enumerate(vegetation) if f > 0]
     if not vegetated:
-        return []  # spartacus.lowest_layer_mismatch reports the missing trees.
+        return []  # No vegetated layer, as in the schema default.
     top = heights[vegetated[-1] + 1]
     domain = max(heights[1:])
     findings = []
@@ -741,7 +738,7 @@ def _tree_tops(site: LayerSite) -> list[Finding]:
         excess = tree - top
         if tree > domain or excess <= _TOL:
             continue
-        note = _defaults_note(site, ("height", "veg_frac"))
+        note = _defaults_note(site, ("height",))
         findings.append(
             Finding(
                 f"properties.land_cover.{surface}.{field}",

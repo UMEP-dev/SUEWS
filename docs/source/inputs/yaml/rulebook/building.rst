@@ -400,10 +400,12 @@ not stopped.
   not above 0 leave the building profile uncompared. A null, ``-999`` or
   non-positive ``archetype_height``, ``bldgh`` or tree height leaves that
   comparison out.
-- The tree comparison is left out when no layer holds vegetation
-  (``spartacus.lowest_layer_mismatch`` reports that) and when the tree is
-  above the whole domain (``spartacus_geometry`` reports that). Trees
-  below the vegetated layers are reported by ``spartacus_geometry``.
+- The tree comparison is left out when no layer holds vegetation:
+  ``spartacus.lowest_layer_mismatch`` reports a ``veg_frac`` written as
+  zeros, but not one left to its schema default of zeros. It is also left
+  out when the tree is above the whole domain (``spartacus_geometry``
+  reports that). Trees below the vegetated layers are reported by
+  ``spartacus_geometry``.
 - An omitted ``vertical_layers`` array or ``archetype_height`` is compared
   at its schema default, and the message says so.
 

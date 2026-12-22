@@ -134,7 +134,8 @@ Validate the heating and cooling setpoint configuration.
 Applies when STEBBS is active. The inputs checked
 depend on the STEBBS ``setpoint`` option.
 
-- With ``setpoint`` 0 or 1, ``setpoint_temperature_heating_air`` and
+- With ``setpoint: constant`` or ``setpoint: dependent``,
+  ``setpoint_temperature_heating_air`` and
   ``setpoint_temperature_cooling_air`` must be set in each site's
   ``building_archetype``.
 - With ``setpoint: scheduled``, require heating and cooling profile mappings.
@@ -210,9 +211,9 @@ Material inputs for heat capacity
 
 Validate building-material inputs for the STEBBS capacitance option.
 
-Applies when STEBBS is enabled. With ``capacitance`` set to 1, the outer
+Applies when STEBBS is enabled. With ``capacitance: provided``, the outer
 heat-capacity fraction of the roof and of the wall must be provided and
-lie strictly between 0 and 1. With ``capacitance`` set to 2, the outer
+lie strictly between 0 and 1. With ``capacitance: parameterise``, the outer
 layer thickness, conductivity, density and specific heat capacity of the
 roof and wall must be provided and non-null, and the values that will be
 used are listed for review.
@@ -481,8 +482,8 @@ When STEBBS is active, reads each site's
 window properties; at 1 it proposes nulling the external-wall properties,
 except the wall thickness, density and specific heat capacity when
 ``capacitance`` is ``parameterise``, which still reads them. A ratio of 1
-together with ``same_albedo_wall`` or ``same_emissivity_wall`` set to 1 is a
-blocking contradiction, and no fixes are applied.
+together with ``same_albedo_wall`` or ``same_emissivity_wall`` set to
+``enabled`` is a blocking contradiction, and no fixes are applied.
 
 .. container:: rulebook-refs
 

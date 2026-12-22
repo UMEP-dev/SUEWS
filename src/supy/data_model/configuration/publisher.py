@@ -29,11 +29,10 @@ from ..core.physics_families import (
     MODEL_PHYSICS_ENUM_FIELDS,
     PHYSICS_FAMILIES,
     PHYSICS_PUBLIC_KEY_ALIASES,
-    REFUSED_CODES,
     STEBBS_PHYSICS_ENUM_FIELDS,
     STEBBS_PUBLIC_KEY_ALIASES,
 )
-from ..core.physics_written import WRITTEN_FORMS, option_text
+from ..core.physics_written import option_text, readable_forms
 from .version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
 
@@ -197,8 +196,7 @@ def _name_options_in_text(field: str, text: str) -> str:
     named = [
         f"`{option_text(field, int(code))}` = {meaning}"
         for code, meaning in zip(parts[1::2], parts[2::2], strict=True)
-        if int(code) in WRITTEN_FORMS[field]
-        and int(code) not in REFUSED_CODES.get(field, ())
+        if int(code) in readable_forms(field)
     ]
     return f"{lead}{marker}{'; '.join(named)}"
 
@@ -224,11 +222,7 @@ def _describe_named_physics_options(definitions: Dict[str, Any]) -> None:
             entry = properties.get(field)
             if entry is None:
                 continue
-            forms = {
-                code: form
-                for code, form in WRITTEN_FORMS[field].items()
-                if code not in REFUSED_CODES.get(field, ())
-            }
+            forms = readable_forms(field)
             for option in entry["anyOf"]:
                 name = option.get("$ref", "").rpartition("/")[2]
                 replaced |= {name, name.removeprefix("RefValue_").removesuffix("_")}

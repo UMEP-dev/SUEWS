@@ -468,7 +468,7 @@ def _fixed_roughness(view: TypedConfigView) -> bool:
     ),
     switch_paths=("model.physics.roughness_length_momentum",),
     when=_fixed_roughness,
-    when_description="roughness_length_momentum is fixed (1)",
+    when_description="roughness_length_momentum is fixed",
     level="config_runnable",
     codes=("value.wrong_order",),
 )
@@ -610,8 +610,7 @@ def _roughness_is_computed(view: TypedConfigView) -> bool:
     switch_paths=("model.physics.roughness_length_momentum",),
     when=_roughness_is_computed,
     when_description=(
-        "roughness_length_momentum is variable (2), macdonald (3) or "
-        "lambdap_dependent (4)"
+        "roughness_length_momentum is variable, macdonald or lambdap_dependent"
     ),
     level="config_runnable",
     codes=("forcing.height_below_canopy",),

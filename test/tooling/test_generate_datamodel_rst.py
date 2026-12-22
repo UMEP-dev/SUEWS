@@ -27,6 +27,7 @@ from supy.data_model.core.physics_orthogonal import (
     coerce_orthogonal_to_flat,
     fold_storage_heat_ohm_inc_qf,
 )
+from supy.data_model.core.physics_written import WRITTEN_FORMS
 from supy.data_model.core.site import (
     Conductance,
     DectrProperties,
@@ -115,7 +116,8 @@ def test_public_physics_options_show_experimental_spartacus(tmp_path: Path) -> N
     assert "scientifically validated" not in radiation
 
     interactions = radiation.split(".. admonition:: Method Interactions", 1)[1]
-    assert "STEBBS" in interactions and "EHC" in interactions
+    assert "``storage_heat: stebbs``" in interactions
+    assert "``storage_heat: ehc``" in interactions
     assert "``ldown``" not in interactions and "``fcld``" not in interactions
 
 
@@ -131,6 +133,34 @@ def test_physics_options_are_listed_by_name(tmp_path: Path, model: str) -> None:
     assert options
     assert not [option for option in options if option.isdigit()]
     assert not named_defaults
+
+
+# Ways a text can name a physics option by its integer code.
+NUMBERED_OPTION = re.compile(
+    r"codes? ending in"
+    r"|\b[Mm]ethods? \d"
+    r"|\bValues \d{3,4}\b"
+    r"|\b(?:EHC|DyOHM|STEBBS|SPARTACUS\S*|storage_heat|fixed|variable|observed|macdonald"
+    r"|lambdap_dependent|[Mm]ethod|Ldown)`* \(\d+(?:[-, ]+\d+)*\)"
+    r"|[Mm]ethod`*(?: ==| !=| equals to| set to) \d"
+    rf"|\b(?:{'|'.join(WRITTEN_FORMS)})`* (?:[!=]= |not |set to |equal to )?\d"
+)
+
+
+def test_generated_pages_name_no_option_by_its_code(tmp_path: Path) -> None:
+    """The reference and the rulebook never tell an option by its code."""
+    module = _load_generator_module()
+    data = module.ModelDocExtractor().extract_all_models()
+    module.RSTGenerator(data).generate_all_rst(tmp_path, style="hybrid")
+    rulebook = PROJECT_ROOT / "docs/source/inputs/yaml/rulebook"
+    pages = [*tmp_path.rglob("*.rst"), *rulebook.glob("*.rst")]
+    assert len(pages) > 50
+    found = [
+        f"{page.name}: {match.group()}"
+        for page in pages
+        for match in NUMBERED_OPTION.finditer(page.read_text(encoding="utf-8"))
+    ]
+    assert not found
 
 
 def test_modelphysics_selector_guide_lists_registered_edge_tokens() -> None:

@@ -817,7 +817,7 @@ def _when_rsl_variable(view: TypedConfigView) -> bool:
     depends_on=("physics_params",),
     switch_paths=("model.physics.roughness_sublayer",),
     when=_when_rsl_variable,
-    when_description="roughness_sublayer set to the variable RSL method (2)",
+    when_description="roughness_sublayer is variable",
     level="config_runnable",
     codes=(
         "field.missing",
@@ -827,7 +827,8 @@ def _when_rsl_variable(view: TypedConfigView) -> bool:
 def validate_rsl_building_frontal_area(context) -> list[ValidationResult]:
     """Require the building frontal area index under the variable RSL method.
 
-    The variable roughness-sublayer method (``roughness_sublayer`` 2) reads
+    The variable roughness-sublayer method (``roughness_sublayer: variable``)
+    reads
     the building frontal area index of every site with buildings, so each
     site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``.
 
@@ -906,7 +907,8 @@ def _when_building_dyohm(view: TypedConfigView) -> bool:
 def validate_dyohm_storage_inputs(context) -> list[ValidationResult]:
     """Require the building inputs of building DyOHM storage heat.
 
-    Building DyOHM (``storage_heat`` 6 or 8) computes its coefficients from
+    Building DyOHM (``storage_heat: dyohm`` or
+    ``storage_heat: dyohm_building``) computes its coefficients from
     the building thermal layers and the building surface-to-plan-area ratio,
     so every site needs a ``land_cover.bldgs`` block whose
     ``thermal_layers`` ``dz``, ``k`` and ``rho_cp`` are non-empty lists of
@@ -926,7 +928,7 @@ def validate_dyohm_storage_inputs(context) -> list[ValidationResult]:
 
     Notes
     -----
-    - The STEBBS storage-heat method (7) reads none of these inputs; its
+    - The STEBBS storage-heat method (``stebbs``) reads none of these inputs; its
       SPARTACUS-Surface requirement is checked by ``option_dependencies``.
     - An omitted ``lambda_c`` takes the schema default of 0, which building
       DyOHM refuses.
@@ -1199,9 +1201,9 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
 def validate_model_option_rcmethod(context) -> List[ValidationResult]:
     """Validate building-material inputs for the STEBBS capacitance option.
 
-    Applies when STEBBS is enabled. With ``capacitance`` set to 1, the outer
+    Applies when STEBBS is enabled. With ``capacitance: provided``, the outer
     heat-capacity fraction of the roof and of the wall must be provided and
-    lie strictly between 0 and 1. With ``capacitance`` set to 2, the outer
+    lie strictly between 0 and 1. With ``capacitance: parameterise``, the outer
     layer thickness, conductivity, density and specific heat capacity of the
     roof and wall must be provided and non-null, and the values that will be
     used are listed for review.

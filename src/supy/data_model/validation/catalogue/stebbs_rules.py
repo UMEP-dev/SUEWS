@@ -536,7 +536,8 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
 
     Notes
     -----
-    - With ``setpoint`` 0 or 1, ``setpoint_temperature_heating_air`` and
+    - With ``setpoint: constant`` or ``setpoint: dependent``,
+      ``setpoint_temperature_heating_air`` and
       ``setpoint_temperature_cooling_air`` must be set in each site's
       ``building_archetype``.
     - With ``setpoint: scheduled``, require heating and cooling profile mappings.

@@ -2658,7 +2658,7 @@ class ArchetypeProperties(DataModelBase):
     )
     profile_setpoint_temperature_heating_air: Optional[HeatingSetpointProfile] = Field(
         default_factory=HeatingSetpointProfile,
-        description="10-minute profile of heating setpoints temperature when Setpointmethod equals to 2 [degC]",
+        description="10-minute profile of heating setpoint temperature with ``setpoint: scheduled`` [degC]",
         json_schema_extra={
             "unit": "degC",
             "display_name": "Heating setpoint temperature profile",
@@ -2666,7 +2666,7 @@ class ArchetypeProperties(DataModelBase):
     )
     profile_setpoint_temperature_cooling_air: Optional[CoolingSetpointProfile] = Field(
         default_factory=CoolingSetpointProfile,
-        description="10-minute profile of cooling setpoints temperature when Setpointmethod equals to 2 [degC]",
+        description="10-minute profile of cooling setpoint temperature with ``setpoint: scheduled`` [degC]",
         json_schema_extra={
             "unit": "degC",
             "display_name": "Cooling setpoint temperature profile",

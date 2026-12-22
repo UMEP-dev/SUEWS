@@ -1924,7 +1924,7 @@ def validate_output_daylight(context: ValidationContext) -> list[ValidationResul
     reads=("model.physics.net_radiation", "model.control.forcing.file"),
     switch_paths=("model.physics.net_radiation",),
     when=lambda view: view.physics.code("net_radiation") == 1,
-    when_description="net_radiation uses observed Ldown (1)",
+    when_description="net_radiation is {narp: {ldown: observed}}",
     codes=("forcing.sample_lacks_ldown",),
 )
 def validate_observed_ldown(context: ValidationContext) -> list[ValidationResult]:

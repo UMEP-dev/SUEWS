@@ -1031,7 +1031,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         rule_id="experimental_features",
         description=(
             "Checks whether ``model.physics`` enables an experimental scheme "
-            "(STEBBS, or snow with ``snow_use`` not 0). Each one is a blocking "
+            "(STEBBS, or snow with ``snow_use: enabled``). Each one is a blocking "
             "error in the ``public`` profile and a non-blocking warning in the "
             "``dev`` profile."
         ),
@@ -1519,7 +1519,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "properties, except the wall thickness, density and specific heat "
             "capacity when ``capacitance`` is ``parameterise``, which still reads "
             "them. A ratio of 1 together with ``same_albedo_wall`` or "
-            "``same_emissivity_wall`` set to 1 is a blocking contradiction, and no "
+            "``same_emissivity_wall`` set to ``enabled`` is a blocking contradiction, and no "
             "fixes are applied."
         ),
         category="MODEL_OPTIONS",

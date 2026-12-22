@@ -1351,8 +1351,8 @@ class InitialStates(DataModelBase):
     Other unconfigured Fortran state members follow documented cold-start
     conventions: step-1 running diagnostics are overwritten before use,
     ``tmin_id``/``tmax_id`` assume a
-    midnight start at 0, every DyOHM method uses the ordinary OHM
-    coefficients until the first midnight after a full day of running means,
+    midnight start at 0, ``dyohm``, ``stebbs`` and
+    ``dyohm_building`` storage heat use the ordinary OHM coefficients until the first midnight after a full day of running means,
     that first update assumes no midnight temperature change, the DyOHM
     temperature profile starts from the first forcing air temperature, and
     STEBBS without SPARTACUS radiation sees 0 W m-2 BEERS radiation on

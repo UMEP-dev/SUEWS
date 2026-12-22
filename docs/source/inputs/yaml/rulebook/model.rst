@@ -281,7 +281,7 @@ Observed longwave radiation forcing
 
    :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``net_radiation_observed_ldown_sample_forcing``
 
-*Applies when:* net_radiation uses observed Ldown (1).
+*Applies when:* net_radiation is {narp: {ldown: observed}}.
 
 Check the forcing filename for observed longwave radiation.
 
@@ -335,7 +335,7 @@ Warn when provisional output groups are requested without opt-in.
      - Checks that the compiled simulation backend can be imported and that its output layout is compatible.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Experimental schemes in use <validation-rule-experimental-features>`
-     - Checks whether ``model.physics`` enables an experimental scheme (STEBBS, or snow with ``snow_use`` not 0).
+     - Checks whether ``model.physics`` enables an experimental scheme (STEBBS, or snow with ``snow_use: enabled``).
      - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
    * - :ref:`Unused STEBBS and CO2 inputs <validation-rule-disabled-scheme-nullification>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
      - When STEBBS is switched off, proposes nulling each site's ``stebbs`` and ``building_archetype`` blocks, keeping the fields other active schemes still read.
@@ -481,8 +481,8 @@ Experimental schemes in use
    :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`  Rule ID: ``experimental_features``
 
 Checks whether ``model.physics`` enables an experimental scheme (STEBBS, or
-snow with ``snow_use`` not 0). Each one is a blocking error in the ``public``
-profile and a non-blocking warning in the ``dev`` profile.
+snow with ``snow_use: enabled``). Each one is a blocking error in the
+``public`` profile and a non-blocking warning in the ``dev`` profile.
 
 .. container:: rulebook-refs
 

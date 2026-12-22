@@ -116,6 +116,14 @@ def _build_written_forms() -> dict[str, dict[int, Any]]:
 WRITTEN_FORMS: dict[str, dict[int, Any]] = _build_written_forms()
 
 
+def readable_forms(field: str) -> dict[int, Any]:
+    """Return the written forms of *field* that a configuration may use."""
+    refused = REFUSED_CODES.get(field, ())
+    return {
+        code: form for code, form in WRITTEN_FORMS[field].items() if code not in refused
+    }
+
+
 def _copy_form(form: Any) -> Any:
     return (
         {key: _copy_form(value) for key, value in form.items()}
@@ -382,13 +390,9 @@ def _numeric_codes(document: Any):
             entry = block[key]
             place, number = _written_number(field, entry)
             code = _as_code(number)
-            form = WRITTEN_FORMS[field].get(code)
+            form = readable_forms(field).get(code)
             family = PHYSICS_FAMILIES.get(field, {}).get(place.removeprefix("."))
-            if (
-                form is not None
-                and code not in REFUSED_CODES.get(field, ())
-                and (family is None or code in family)
-            ):
+            if form is not None and (family is None or code in family):
                 yield f"{path}.{key}{place}", key, number, form
             for qf_key, number, code in _qf_codes(field, entry):
                 yield f"{path}.{key}.ohm.{qf_key}", "include_qf", number, code == 1

@@ -23,10 +23,13 @@ try:
     from supy.data_model.core.field_names import bridge_columns
     from supy.data_model.core.physics_families import (
         MODEL_PHYSICS_ENUM_FIELDS,
-        REFUSED_CODES,
         STEBBS_PHYSICS_ENUM_FIELDS,
     )
-    from supy.data_model.core.physics_written import WRITTEN_FORMS, option_text
+    from supy.data_model.core.physics_written import (
+        WRITTEN_FORMS,
+        option_text,
+        readable_forms,
+    )
     from supy.data_model.core.unit_metadata import resolve_conditional_unit_case
     from supy.data_model.doc_utils import ModelDocExtractor
 except ImportError:
@@ -36,10 +39,13 @@ except ImportError:
     from supy.data_model.core.field_names import bridge_columns
     from supy.data_model.core.physics_families import (
         MODEL_PHYSICS_ENUM_FIELDS,
-        REFUSED_CODES,
         STEBBS_PHYSICS_ENUM_FIELDS,
     )
-    from supy.data_model.core.physics_written import WRITTEN_FORMS, option_text
+    from supy.data_model.core.physics_written import (
+        WRITTEN_FORMS,
+        option_text,
+        readable_forms,
+    )
     from supy.data_model.core.unit_metadata import resolve_conditional_unit_case
     from supy.data_model.doc_utils import ModelDocExtractor
 
@@ -143,7 +149,7 @@ def _written_options(field_doc: dict[str, Any], model_name: str) -> list[dict]:
     field = field_doc["name"]
     if field not in PHYSICS_OPTIONS.get(model_name, ()):
         return field_doc["options"]
-    readable = WRITTEN_FORMS[field].keys() - set(REFUSED_CODES.get(field, ()))
+    readable = readable_forms(field)
     return [
         {**option, "written": option_text(field, int(option["value"]))}
         for option in field_doc["options"]

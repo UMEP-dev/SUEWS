@@ -233,12 +233,12 @@ class NetRadiationMethod(Enum):
     1: LDOWN_OBSERVED - Models Q* using NARP (Net All-wave Radiation Parameterization; Offerle et al. 2003, Loridan et al. 2011) with observed longwave down radiation (L↓) from forcing file
     2: LDOWN_CLOUD - Models Q* using NARP with L↓ estimated from cloud cover fraction
     3: LDOWN_AIR - Models Q* using NARP with L↓ estimated from air temperature and relative humidity
-    11: LDOWN_SURFACE - Surface temperature variant of method 1 (not recommended)
-    12: LDOWN_CLOUD_SURFACE - Surface temperature variant of method 2 (not recommended)
-    13: LDOWN_AIR_SURFACE - Surface temperature variant of method 3 (not recommended)
-    100: LDOWN_ZENITH - Zenith angle correction variant of method 1 (not recommended)
-    200: LDOWN_CLOUD_ZENITH - Zenith angle correction variant of method 2 (not recommended)
-    300: LDOWN_AIR_ZENITH - Zenith angle correction variant of method 3 (not recommended)
+    11: LDOWN_SURFACE - Surface temperature variant of NARP with ``ldown: observed`` (not recommended)
+    12: LDOWN_CLOUD_SURFACE - Surface temperature variant of NARP with ``ldown: cloud`` (not recommended)
+    13: LDOWN_AIR_SURFACE - Surface temperature variant of NARP with ``ldown: air`` (not recommended)
+    100: LDOWN_ZENITH - Zenith angle correction variant of NARP with ``ldown: observed`` (not recommended)
+    200: LDOWN_CLOUD_ZENITH - Zenith angle correction variant of NARP with ``ldown: cloud`` (not recommended)
+    300: LDOWN_AIR_ZENITH - Zenith angle correction variant of NARP with ``ldown: air`` (not recommended)
     1001: LDOWN_SS_OBSERVED - SPARTACUS-Surface with observed incoming longwave radiation ``ldown`` read from the forcing file, as for NARP with ``ldown: observed`` (experimental)
     1002: LDOWN_SS_CLOUD - SPARTACUS-Surface with incoming longwave radiation estimated by NARP using observed cloud fraction ``fcld``, air temperature ``Tair`` and relative humidity ``RH``, as for NARP with ``ldown: cloud``. Observed ``ldown`` is not used (experimental)
     1003: LDOWN_SS_AIR - SPARTACUS-Surface with incoming longwave radiation estimated by NARP using a modelled cloud fraction derived from observed air temperature ``Tair`` and relative humidity ``RH``, as for NARP with ``ldown: air``. Observed ``ldown`` and ``fcld`` are not used (experimental)
@@ -343,7 +343,7 @@ class StorageHeatMethod(Enum):
 
 class EHCSurfaceCoupling(Enum):
     """
-    Coupling of the EHC (storage_heat 5) surface temperature to the surface energy balance.
+    Coupling of the EHC (``storage_heat: ehc``) surface temperature to the surface energy balance.
 
     0: EXPLICIT - Conduction driven by the current surface temperature, which a relaxed fixed-point iteration on the residual sensible heat flux updates (legacy)
     1: IMPLICIT - Surface energy balance solved together with the conduction layers as the top boundary of each column (backward Euler); building energy use enters at the indoor boundary and deep-soil and indoor boundary temperatures follow the annual cycle and the indoor setpoint
@@ -590,7 +590,7 @@ class FAIMethod(Enum):
 class RSLLevel(Enum):
     """
     Air temperature passed to the calculations that respond to near-surface conditions: the daily state (daily temperature statistics and degree days, which drive leaf area index phenology, modelled irrigation and degree-day anthropogenic heat), the modelled anthropogenic heat flux (QF), the surface conductance that controls the latent heat flux (QE), and biogenic CO2 when it is modelled.
-    With a level above 0, a change in the diagnosed near-surface temperature therefore feeds into QF and QE.
+    With ``basic`` or ``detailed``, a change in the diagnosed near-surface temperature therefore feeds into QF and QE.
 
     0: NONE - Forcing air temperature
     1: BASIC - Near-surface air temperature T2 diagnosed by the roughness_sublayer scheme, at that scheme's reference height
@@ -1624,7 +1624,7 @@ class ModelPhysics(DataModelBase):
             "unit": None,
             "depends_on": ["snow_use"],
             "provides_to": ["storage_heat"],
-            "note": "Values 1001--1003 activate SPARTACUS-Surface and provide facet radiation required by STEBBS (7) storage heat; EHC (5) uses it to resolve roof and wall facets and otherwise lumps all land covers into one plan-area slab.",
+            "note": "The ``spartacus`` options activate SPARTACUS-Surface and provide facet radiation required by ``storage_heat: stebbs``; ``storage_heat: ehc`` uses it to resolve roof and wall facets and otherwise lumps all land covers into one plan-area slab.",
         },
     )
     kdown_split_method: FlexibleRefValue(KdownSplitMethod) = Field(
@@ -1668,15 +1668,15 @@ class ModelPhysics(DataModelBase):
             "depends_on": ["net_radiation", "ohm_inc_qf", "snow_use", "stebbs"],
             "provides_to": ["energy_balance"],
             "note": (
-                "EHC (5) uses all five material layers for its conducting roof, "
-                "wall, and solid non-building land-cover facets. DyOHM (6) "
+                "``ehc`` uses all five material layers for its conducting roof, "
+                "wall, and solid non-building land-cover facets. ``dyohm`` "
                 "uses only the outermost material layer of each SUEWS land-cover "
                 "surface, including land_cover.bldgs for buildings. "
-                "Method 7 uses STEBBS for building storage heat and temperatures, "
+                "``stebbs`` uses STEBBS for building storage heat and temperatures, "
                 "does not use land_cover.bldgs material layers, and applies DyOHM "
                 "to non-building surfaces; it requires SPARTACUS-Surface net "
-                "radiation (1001--1003). Method 8 applies DyOHM only to "
-                "the building surface and requires ohm_inc_qf: exclude."
+                "radiation (``spartacus``). ``dyohm_building`` applies DyOHM only to "
+                "the building surface and requires ``ohm_inc_qf: exclude``."
             ),
         },
     )
@@ -1698,8 +1698,8 @@ class ModelPhysics(DataModelBase):
         json_schema_extra={
             "unit": None,
             "read_when": read_when(is_in(STORAGE_HEAT, "ehc")),
-            "note": "Only used when storage_heat is EHC (5). Implicit is the default; "
-            "select explicit to retain the legacy surface coupling and boundary treatment.",
+            "note": "Only used with ``storage_heat: ehc``. ``implicit`` is the default; "
+            "select ``explicit`` to retain the legacy surface coupling and boundary treatment.",
         },
     )
     control_ehc_stability: FlexibleRefValue(EHCStabilityControl) = Field(
@@ -2012,7 +2012,7 @@ class ModelPhysics(DataModelBase):
         json_schema_extra={
             "depends_on": ["storage_heat"],
             "provides_to": ["stebbs.capacitance"],
-            "note": "When storage_heat selects STEBBS (7), this block enables and parameterises the STEBBS contribution to storage heat.",
+            "note": "With ``storage_heat: stebbs``, this block enables and parameterises the STEBBS contribution to storage heat.",
         },
     )
 

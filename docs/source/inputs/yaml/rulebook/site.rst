@@ -87,7 +87,7 @@ Forcing height above computed roughness
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``forcing_height_above_computed_roughness``
 
-*Applies when:* roughness_length_momentum is variable (2), macdonald (3) or lambdap_dependent (4).
+*Applies when:* roughness_length_momentum is variable, macdonald or lambdap_dependent.
 
 Keep ``z`` above the computed displacement height by more than the roughness length.
 
@@ -120,7 +120,7 @@ Forcing height above roughness
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``forcing_height_above_roughness``
 
-*Applies when:* roughness_length_momentum is fixed (1).
+*Applies when:* roughness_length_momentum is fixed.
 
 Keep ``z`` above ``zdm_in`` by more than the roughness length ``z0m_in``.
 

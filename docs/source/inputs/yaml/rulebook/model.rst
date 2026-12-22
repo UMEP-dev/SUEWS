@@ -281,7 +281,7 @@ Observed longwave radiation forcing
 
    :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``net_radiation_observed_ldown_sample_forcing``
 
-*Applies when:* net_radiation uses observed Ldown (1).
+*Applies when:* net_radiation is {narp: {ldown: observed}}.
 
 Check the forcing filename for observed longwave radiation.
 
@@ -335,7 +335,7 @@ Warn when provisional output groups are requested without opt-in.
      - Checks that the compiled simulation backend can be imported and that its output layout is compatible.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Experimental schemes in use <validation-rule-experimental-features>`
-     - Checks whether ``model.physics`` enables an experimental scheme (STEBBS, or snow with ``snow_use`` not 0).
+     - Checks whether ``model.physics`` enables an experimental scheme (STEBBS, or snow with ``snow_use: enabled``).
      - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
    * - :ref:`Unused STEBBS and CO2 inputs <validation-rule-disabled-scheme-nullification>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
      - When STEBBS is switched off, proposes nulling each site's ``stebbs`` and ``building_archetype`` blocks, keeping the fields other active schemes still read.
@@ -355,8 +355,9 @@ Validate the consistency of interdependent physics options.
 Checks combinations of physics options that cannot be used together, or
 that need supporting inputs.
 
-- Stability method 2 cannot be combined with a roughness-sublayer profile
-  (``roughness_sublayer`` 1 or 2); use stability 3 or 4, or MOST.
+- ``stability: hoegstrom`` cannot be combined with a roughness-sublayer
+  profile (``roughness_sublayer`` ``HF08`` or ``variable``); use ``CN98`` or
+  ``BH71``, or ``MOST``.
 - The storage-heat method must be compatible with the option that adds
   anthropogenic heat to the OHM calculation.
 - The soil-moisture method must be consistent with the soil
@@ -364,7 +365,7 @@ that need supporting inputs.
 - SPARTACUS radiation cannot be combined with observed storage heat
   and, where buildings are present, needs a facet-resolved storage-heat
   method (EHC or STEBBS).
-- STEBBS anthropogenic heat (emissions method 7) needs STEBBS storage
+- STEBBS anthropogenic heat (``emissions: stebbs``) needs STEBBS storage
   heat, an enabled STEBBS model and SPARTACUS radiation.
 
 .. container:: rulebook-refs
@@ -480,8 +481,8 @@ Experimental schemes in use
    :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`  Rule ID: ``experimental_features``
 
 Checks whether ``model.physics`` enables an experimental scheme (STEBBS, or
-snow with ``snow_use`` not 0). Each one is a blocking error in the ``public``
-profile and a non-blocking warning in the ``dev`` profile.
+snow with ``snow_use: enabled``). Each one is a blocking error in the
+``public`` profile and a non-blocking warning in the ``dev`` profile.
 
 .. container:: rulebook-refs
 

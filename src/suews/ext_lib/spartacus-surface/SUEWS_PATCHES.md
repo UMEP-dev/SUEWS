@@ -29,8 +29,8 @@ Existing ECMWF licence notices (`LICENSE`, `NOTICE`) and Robin Hogan's attributi
 | `radsurf/radsurf_overlap.F90` | #2075 | Return after `radiation_abort` when building fraction increases with height |
 | `radsurf/radsurf_save.F90` | #2075 | Propagate `radiation_error()` across NetCDF output routines |
 | `radsurf/radsurf_simple_spectrum.F90` | #1570, #1854, #2075 | Guard canopy emission on urban/flat tiles; return after `radiation_abort` |
-| `radsurf/radsurf_urban_lw.F90` | #1570, #2075, #2208 | Store optional layer-top/base LW diagnostics; propagate `radiation_error()`; reset `norm_perim_air_veg` per layer |
-| `radsurf/radsurf_urban_sw.F90` | #1570, #2075, #2208 | Store optional layer-top/base SW diagnostics; propagate `radiation_error()`; reset `norm_perim_air_veg` per layer |
+| `radsurf/radsurf_urban_lw.F90` | #1570, #2075, #2208, issue #3105 | Store optional layer-top/base LW diagnostics; propagate `radiation_error()`; reset `norm_perim_air_veg` per layer; assign walls to an open region that exists |
+| `radsurf/radsurf_urban_sw.F90` | #1570, #2075, #2208, issue #3105 | Store optional layer-top/base SW diagnostics; propagate `radiation_error()`; reset `norm_perim_air_veg` per layer; assign walls to an open region that exists |
 | `radtool/Makefile` | #1970 | Compile `../../../src/suews_ctrl_const.f95` into `libradtool.a`; add `radiation_constants.o` dependency |
 | `radtool/radiation_constants.F90` | #1970 | Import `StefanBoltzmann => SBConst` (CODATA 2018) from `module_ctrl_const_physconst` |
 | `radtool/radtool_calc_matrices_lw_eig.F90` | #1854 | Handle fully transparent LW spectral bands analytically |
@@ -125,3 +125,20 @@ All 6 modified files under `src/suews/ext_lib/spartacus-surface/` are listed bel
 
 Regression coverage in `test/physics/test_spartacus_non_urban.py` verifies flat-tile longwave emission against the CODATA 2018 `5.670374419e-8` W m-2 K-4 value within `1e-10` W m-2.
 Because `radtool/radiation_constants.F90` and `radtool/Makefile` depend directly on `src/suews/src/suews_ctrl_const.f95` (`module_ctrl_const_physconst`), building `spartacus-surface` outside the SUEWS source tree would require restoring a local `StefanBoltzmann` parameter and removing the `suews_ctrl_const.o` rule; upstream `ecmwf/spartacus-surface` could adopt the CODATA 2018 value directly as a standalone parameter.
+
+### Issue #3105: walls of a layer without clear air
+
+Both urban solvers share the wall perimeter `norm_perim_wall` between clear air (region `1`) and vegetation, but only solve the regions with an area above `min_vegetation_fraction`.
+The branch that moves all walls to vegetation when there is no clear air was an `else if` after `if (veg_contact_fraction(jlay) > 0.0_jprb)`, so it was reached only for a contact fraction of zero.
+Otherwise part or all of the walls stayed in region `1`: `emiss_wall` still counted their longwave emission, which never entered the radiation field, and they intercepted no longwave or shortwave.
+Where buildings filled the layer there was no open region at all, and the walls still emitted.
+
+Local changes, the same in `radsurf/radsurf_urban_lw.F90` and `radsurf/radsurf_urban_sw.F90`:
+
+- test for the absence of clear air before the contact fraction;
+- leave `norm_perim_wall` at zero when no region of the layer has an area above `min_vegetation_fraction`.
+
+Layers with clear air take the same path as before.
+Minimal upstream reproducer: one layer with `building_fraction = 0.38`, `veg_fraction = 0.62` and `veg_contact_fraction = 0.5` fails longwave budget closure by the wall emission, and closes with `veg_contact_fraction = 0`.
+Regression coverage in SUEWS lives in `test/physics/test_spartacus_no_clear_air.py`.
+This fix has no SUEWS-specific dependencies and can be submitted to `ecmwf/spartacus-surface`.

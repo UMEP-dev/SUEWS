@@ -23,8 +23,10 @@ from supy.cmd.table_converter import convert_table_cmd
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION
 from supy.data_model.configuration.frozen_schema import matching_releases
 from supy.data_model.configuration.migration import SchemaMigrator
+from supy.data_model.configuration.version import SCHEMA_VERSIONS
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.field_names import bridge_renames
+from supy.util.converter import yaml_upgrade
 from supy.util.converter.yaml_upgrade import (
     YamlUpgradeError,
     to_current_schema,
@@ -2829,3 +2831,69 @@ def test_current_label_refuses_a_site_air_temperature_under_stebbs(
     with pytest.raises(ValueError, match=rf"stebbs\.{name}"):
         upgrade_yaml(source, target)
     assert not target.exists()
+
+
+def _null_wall_specular(properties):
+    properties["vertical_layers"]["walls"][0]["wall_specular_frac"] = None
+
+
+def _roof_key_on_wall(properties):
+    wall = properties["vertical_layers"]["walls"][0]
+    wall["roof_albedo_dir_mult_fact"] = {"value": 0.1}
+
+
+def _fractional_irrigation_day(properties):
+    properties["irrigation"]["ie_start"] = {"value": 20.5}
+
+
+def _off_scale_population_profile(properties):
+    heat = properties["anthropogenic_emissions"]["heat"]
+    heat["popprof_24hr"]["working_day"]["1"] = 0.2
+
+
+@pytest.mark.parametrize(
+    ("fault", "expected", "refused"),
+    [
+        (_null_wall_specular, "wall_specular_frac: explicit null is disallowed", True),
+        (_roof_key_on_wall, "walls[0]: dropped 'roof_albedo_dir_mult_fact'", False),
+        (_fractional_irrigation_day, "irrigation.ie_start must be an integer day", True),
+        (_off_scale_population_profile, "outside the kernel's [1.0, 2.0]", True),
+    ],
+)
+def test_every_older_label_gets_the_earlier_checks(
+    sample_yaml_path, fault, expected, refused
+):
+    """Each label's route to the current schema reports four known faults (gh#3055).
+
+    The route of each label is run directly, because a release label such as
+    ``2026.5`` is first matched by content, which the current sample does not fit.
+    """
+    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    fault(document["sites"][0]["properties"])
+
+    skipped = []
+    for label in SCHEMA_VERSIONS:
+        document["schema_version"] = label
+        with yaml_upgrade.capture_upgrade_log() as log:
+            try:
+                yaml_upgrade._HANDLERS[label, CURRENT_SCHEMA_VERSION](deepcopy(document))
+                report, stopped = "\n".join(log), False
+            except YamlUpgradeError as exc:
+                report, stopped = str(exc), True
+        if expected not in report or stopped is not refused:
+            skipped.append(label)
+    assert not skipped
+
+
+def test_dev24_file_is_refused_like_its_neighbours(sample_yaml_path, tmp_path):
+    """Loading and ``upgrade_yaml()`` refuse the same fault under each label (gh#3055)."""
+    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    _null_wall_specular(document["sites"][0]["properties"])
+    source = tmp_path / "source.yml"
+    for label in ("2026.6.dev23", "2026.6.dev24", "2026.6.dev25"):
+        document["schema_version"] = label
+        source.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+        with pytest.raises(YamlUpgradeError, match="explicit null is disallowed"):
+            to_current_schema(document)
+        with pytest.raises(YamlUpgradeError, match="explicit null is disallowed"):
+            upgrade_yaml(source, tmp_path / "upgraded.yml")

@@ -174,47 +174,9 @@ carries `controller_peak_rss_bytes`; both are additive to schema v2.
 Per-test CPU is the `os.times()` delta (process plus reaped children) taken
 around each phase in the executing process; under xdist the worker carries it
 to the controller as `TestReport` attributes. `cpu_seconds` and `wall_seconds`
-are keyed by phase. The `medium` and `slow` cost markers are checked against
-these records by `scripts/lint/check_cost_markers.py`.
-
-On `physics-core`, `standard` and `physics-full` pull requests,
-`scripts/lint/check_test_duration.py` (wired in `build-publish_to_pypi.yml` as
-the `test_duration_guard` job, which blocks the merge through `pr-gate` under
-Gate G6) reads the Linux cp312 `tooling`, `unit`, `native` and `physics`
-metrics artefacts (unsharded or N-sharded),
-scales each artefact independently relative to unchanged reference tests in
-`scripts/lint/test_duration_baseline.json` (light and heavy tests each by the
-median per-test ratio of their own band of reference tests, cancelling
-bimodal hosted-runner speed differences, including heavy tests slowing down
-more than light ones on a slower runner, while measuring cost relative to that
-reference cohort; a slowdown shared by a band's reference tests is absorbed
-into that band's factor), and fails when:
-
-- any new or changed test's cohort-normalised `call`-phase CPU seconds exceed
-  the `medium` (10 CPU-s) or `slow` (30 CPU-s) threshold beyond the hysteresis
-  band (2x, reused from `check_cost_markers.py`) without the matching marker; or
-- a lane's cohort-normalised `call`-phase CPU total exceeds the committed
-  baseline by more than 10%.
-
-The baseline is schema 3, which also stores, per lane and per hardware kind
-(the `environment.hardware.cpu_model` each metrics artefact records), the
-reference costs and lane total measured on that kind (#2675). A lane whose
-artefacts all report one kind that the baseline holds with at least five source
-runs is compared with its own kind instead: each artefact is scaled by one
-median ratio of its unchanged reference tests to the kind's reference costs,
-and the total is judged against the kind's lane total, which is taken over the
-suite as it stood in the kind's newest source run. Every other lane (no
-hardware recorded, shards on different kinds, a kind the baseline lacks or
-holds with fewer runs) keeps the two-band estimator above. The 10% threshold
-is the same either way, the cost-marker check always uses the two-band
-scaling, and the job summary names the comparison each lane used.
-
-Regenerate `scripts/lint/test_duration_baseline.json` after deliberate suite
-growth (such as a new test module) or after test-hotspot speed-ups land on
-`master`, following "Regenerating the baseline" in the module docstring of
-`scripts/lint/check_test_duration.py` (schema 3: the `tooling`, `unit`,
-`native` and `physics` lane artefacts of the 30 to 40 most recent green
-`merge_group` runs, plus scheduled nightly runs for the `all` tier).
+are keyed by phase. The nightly run reads these records to show how the suite's
+CPU time changed and which `medium` or `slow` marker no longer fits
+(`.github/scripts/nightly_test_time.py`).
 
 For xdist, each `execution.workers` record contains the assigned node IDs,
 their count/hash, `busy_duration_seconds`, `finished_at_seconds` and
@@ -366,8 +328,7 @@ per cell named `tolerance-spread-<platform>-<arch>-<cpXY>` (retained 30
 days). The matrix lives in the reusable workflow so the checks list shows one
 `Tolerance spread` group with a `cpXYZ-<platform> <arch>` child per cell. The
 same job runs on `workflow_dispatch` when the `tolerance_spread` input is set.
-It never fails the nightly: it feeds neither `report_scheduled_run` nor the PR
-gate.
+It never fails the nightly, and it does not feed the PR gate.
 
 `summarise` accepts artefact files or directories (the layout `gh run download
 <id> --pattern 'tolerance-spread-*'` produces), lists the artefacts with their

@@ -823,8 +823,7 @@ def test_tolerance_spread_group_is_one_reusable_call() -> None:
     assert group["with"]["python_json"] == (
         "${{ needs.determine_matrix.outputs.bookend_python }}"
     )
-    # Recording only: the group feeds neither the nightly report nor the gate.
-    assert "tolerance_spread" not in caller["jobs"]["report_scheduled_run"]["needs"]
+    # Recording only: the group does not feed the gate.
     assert "tolerance_spread" not in caller["jobs"]["pr-gate"]["needs"]
 
     reusable = yaml.safe_load(
@@ -1046,7 +1045,6 @@ def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
     assert "github.event_name == 'schedule'" in trigger
     assert "inputs.python_coverage == true" in trigger
     for job_id in ("python_coverage", "python_coverage_combine"):
-        assert job_id not in caller["jobs"]["report_scheduled_run"]["needs"]
         assert job_id not in caller["jobs"]["pr-gate"]["needs"]
 
     def pins(text: str) -> set[str]:

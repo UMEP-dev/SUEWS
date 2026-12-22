@@ -152,45 +152,15 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   `standard` includes non-slow tests plus essential `core` regressions even
   when they are slow. All normal tiers exclude `qgis`; `all` is reserved for
   scheduled builds, tagged releases, and explicit manual validation.
-- On `physics-core`, `standard`, and `physics-full` pull requests, the
-  blocking (Gate G6, wired into `pr-gate`) `Test duration guard (Linux cp312)` job
-  (`scripts/lint/check_test_duration.py`) compares the Linux `tooling`, `unit`,
-  `native`, and `physics` metrics against the schema 3 baseline in
-  `scripts/lint/test_duration_baseline.json`, passing the PR's tier as
-  `--tier "$TEST_TIER"`. A lane whose artefacts all ran on one CPU model that
-  the baseline holds with at least five source runs is compared with baseline
-  runs on that hardware kind; every other lane uses the two-band runner
-  estimator, and the job summary names the comparison each lane used (#2675).
-  The job also downloads the lane metrics of the successful `merge_group` run
-  of the commit the PR is merged onto (the first parent of the PR merge
-  commit; for a lane that run skipped, the nearest earlier first-parent
-  merge-queue run that recorded it: the base commit and up to seven before it) and, once
-  the base branch's script accepts `--base-run`, judges each
-  lane by its scaled total against that run's, so tests merged since the last
-  baseline refresh no longer count against the PR. The walk back stops at a
-  commit with no successful merge-queue run or with one older than 13 days
-  (artefacts expire after 14 and then drop out of the listing that tells a
-  skipped lane from a recorded one), and a lane a run recorded but
-  that fails to download is not taken from an older run; such a lane, or one
-  the base run cannot judge, falls back to the committed baseline (#2828). The baseline is stratified: top-level `lanes` hold the
-  PR/merge-queue cohort used for `physics-core`, `standard`, and
-  `physics-full`, while `tiers["all"]` holds the scheduled-nightly cohort
-  selected only by `--tier all` (no CI job runs that yet; use it offline on
-  nightly artefacts). Under `physics-core` the physics lane runs only its smoke
-  witness, so it is checked for completeness and reported as `skipped`
-  (`tier_subset`) rather than compared; the CI summary comment names it as not
-  compared. Collaborators with label permissions may apply
-  `0-ci:duration-guard-ok` to skip the duration-guard check for deliberate
-  suite growth or baseline skew while keeping `cost_markers_pr` blocking; like
-  `0-ci:full-matrix`, the label is read live when the job starts and label
-  events do not trigger this workflow, so after adding it re-run failed jobs
-  (or push), and after removing it from a skipped green run disarm auto-merge
-  if armed and explicitly re-run `Test duration guard (Linux cp312)` or all
-  jobs before merge.
-  Regenerate the baseline after deliberate suite growth or hotspot speed-ups
-  from recent green `merge_group` runs and scheduled nightlies with
-  `python scripts/lint/check_test_duration.py --write-baseline --baseline-schema 3 <merge_group_run_dirs...> --all-tier-runs <nightly_run_dirs...>`
-  (the download loop is in the script's module docstring).
+- The nightly run compares its CPU time per test with a nightly run from about a
+  week ago (`cost_markers` job, `.github/scripts/nightly_test_time.py`). The job
+  summary lists the growth of the Linux `tooling`, `unit`, `native` and
+  `physics` lanes, the ten test files that grew most, and the tests whose
+  `medium` or `slow` marker no longer fits. The earlier times are converted to
+  the speed of tonight's runners first, because hosted runners differ by up to a
+  factor of two. No pull request waits for it: read it about once a week, and
+  look into a lane that grew by more than 10%. A dispatch with the
+  `cost_markers` input produces the same tables on a branch.
 - UMEP/QGIS tests are `qgis`-marked integration tests: they run only when `all`
   reaches the Windows + Python 3.12 compatibility cell or when selected
   explicitly.

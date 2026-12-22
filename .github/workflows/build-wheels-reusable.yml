@@ -433,7 +433,7 @@ jobs:
   # of after every test lane. The caller decides when it runs (dependency-
   # audit paths changed on a PR or in the queue, the schedule, or a dispatch
   # with lowest_direct_deps); its result rolls into build_wheels, which
-  # pr-gate and report_scheduled_run read.
+  # pr-gate reads.
   lowest_direct_deps:
     name: Lowest-direct dependency smoke tests (Linux cp312)
     needs: build
@@ -581,8 +581,8 @@ jobs:
   # `coverage.json` and `coverage.xml` as the `python-coverage` artefact.
   # Nothing here checks that the six shards together ran the whole
   # selection: each shard proves only its own session and membership, and
-  # the hash split is deterministic. Both jobs carry `continue-on-error: true` and feed neither
-  # `report_scheduled_run` nor `pr-gate`; a failing test is the test lanes' to
+  # the hash split is deterministic. Both jobs carry `continue-on-error: true` and do not
+  # feed `pr-gate`; a failing test is the test lanes' to
   # report, here it only lowers the figures. They live here, chained behind
   # `build`, so coverage starts when the Linux wheel exists rather than after
   # every platform's wheel lanes.

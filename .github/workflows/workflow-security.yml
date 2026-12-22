@@ -63,7 +63,7 @@ jobs:
         run: node --test .github/scripts/post-ci-summary.test.js
 
       # nightly-tracker.js opens, updates and closes the nightly tracking
-      # issue from report_scheduled_run; the test drives it with a fake client.
+      # issue from scheduled-run-tracker.yml; the test drives it with a fake client.
       - name: Run nightly-tracker unit tests
         run: node --test .github/scripts/nightly-tracker.test.js
 

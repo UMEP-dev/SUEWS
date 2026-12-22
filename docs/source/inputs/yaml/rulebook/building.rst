@@ -406,6 +406,9 @@ not stopped.
   out when the tree is above the whole domain (``spartacus_geometry``
   reports that). Trees below the vegetated layers are reported by
   ``spartacus_geometry``.
+- Where the model refuses one of these values as an error (for example a
+  null in ``building_frac``), the whole rule waits for that site until the
+  value is corrected.
 - An omitted ``vertical_layers`` array or ``archetype_height`` is compared
   at its schema default, and the message says so.
 
@@ -413,7 +416,7 @@ not stopped.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.height_archetype_mismatch`, :term:`building.height_profile_mismatch`, :term:`spartacus.tree_above_vegetation`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.land_cover.bldgs <landcover.bldgs>`, :input:option:`sites[*].properties.land_cover.dectr <landcover.dectr>`, :input:option:`sites[*].properties.land_cover.evetr <landcover.evetr>`, :input:option:`sites[*].properties.vertical_layers.height <verticallayers.height>`, :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.veg_frac <verticallayers.veg_frac>`, :input:option:`sites[*].properties.building_archetype.archetype_height <archetypeproperties.archetype_height>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.bldgs.bldgh <bldgsproperties.bldgh>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.height_deciduous_tree <dectrproperties.height_deciduous_tree>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.evetr.height_evergreen_tree <evetrproperties.height_evergreen_tree>`, :input:option:`sites[*].properties.vertical_layers.height <verticallayers.height>`, :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.veg_frac <verticallayers.veg_frac>`, :input:option:`sites[*].properties.building_archetype.archetype_height <archetypeproperties.archetype_height>`
 
 .. _validation-rule-setpoint-cleanup:
 

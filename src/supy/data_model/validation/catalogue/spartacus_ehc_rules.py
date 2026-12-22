@@ -185,9 +185,12 @@ def _warning(site, finding):
         _NET,
         _STORAGE,
         "model.physics.stebbs",
-        f"{_COVER}.bldgs",
-        f"{_COVER}.dectr",
-        f"{_COVER}.evetr",
+        f"{_COVER}.bldgs.sfr",
+        f"{_COVER}.bldgs.bldgh",
+        f"{_COVER}.dectr.sfr",
+        f"{_COVER}.dectr.height_deciduous_tree",
+        f"{_COVER}.evetr.sfr",
+        f"{_COVER}.evetr.height_evergreen_tree",
         f"{_VERTICAL}.height",
         f"{_VERTICAL}.building_frac",
         f"{_VERTICAL}.veg_frac",
@@ -235,6 +238,9 @@ def validate_heights_agree(context):
       out when the tree is above the whole domain (``spartacus_geometry``
       reports that). Trees below the vegetated layers are reported by
       ``spartacus_geometry``.
+    - Where the model refuses one of these values as an error (for example a
+      null in ``building_frac``), the whole rule waits for that site until the
+      value is corrected.
     - An omitted ``vertical_layers`` array or ``archetype_height`` is compared
       at its schema default, and the message says so.
     """

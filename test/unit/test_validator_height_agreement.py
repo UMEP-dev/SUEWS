@@ -482,3 +482,40 @@ def test_same_findings_in_every_mode(mode: str, science_fixes: str) -> None:
     hits = _hits(report)
     assert sorted(i.yaml_path for i in hits) == sorted([_BLDGH, _DECTR])
     assert all(i.severity == "WARNING" and not i.applied_fix for i in hits)
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "status"),
+    [
+        (_LAYERS + "building_frac", [0.38, 0.269, None], "blocked"),
+        (_COVER + "bldgs.faibldg", -5.0, "completed"),
+    ],
+    ids=["refused-input", "refused-value-it-does-not-read"],
+)
+def test_rule_waits_only_for_the_values_it_reads(
+    path: str, value: Any, status: str
+) -> None:
+    """A refused input holds the whole rule back for its site, as an error."""
+    edits = {**_SPARTACUS, _DECTR: {"value": 20.0}, path: {"value": value}}
+    report = supy.validate_config(_edited(edits), **_DEFAULTS)
+    assert any(
+        i.severity == "ERROR" and (i.yaml_path or "").startswith(path)
+        for i in report.issues
+    )
+    (record,) = [r for r in report.rule_evaluations if r["rule_id"] == RULE]
+    assert record["status"] == status
+    assert len(_hits(report)) == (status == "completed")
+
+
+def test_default_label_survives_an_applied_fix() -> None:
+    """The rules run again after a fix, with the same record of user-set fields."""
+    timezone = _SITE + "timezone"
+    edits = {**_STEBBS, timezone: {"value": 5}}
+    config = SUEWSConfig.from_dict(_edited(edits, (_ARCHETYPE,)))
+    report = supy.validate_config(
+        config, mode="dev", forcing="off", science_fixes="apply"
+    )
+    applied = {i.yaml_path for i in report.issues if i.severity == "APPLIED_FIX"}
+    assert timezone in applied
+    (issue,) = _hits(report)
+    assert "archetype_height is the schema default" in issue.message

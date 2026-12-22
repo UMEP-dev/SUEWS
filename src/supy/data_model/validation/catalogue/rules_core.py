@@ -46,6 +46,7 @@ from ..rules.typed_view import TypedConfigView, stebbs_switch as _switch
 from ..read_conditions import absent_field_code
 from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import deep_freeze, thaw_copy
+from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
 
 
 logger = logging.getLogger("supy.data_model")
@@ -206,6 +207,11 @@ class RuleMetadata:
     :data:`CANONICAL_BLOCKING_TABLE`), fix cardinality, physics-changing and
     destructive flags, field dependency footprint (``reads`` / ``writes`` /
     ``depends_on``), applicability predicate (``when``), and readiness level.
+
+    ``reads`` names each field the check reads, most easily as
+    ``field_paths`` patterns. A block is named only where the check asks
+    whether that block is there. ``test_validator_field_reads.py`` compares the
+    declaration with what the check reads when it runs.
 
     ``description`` is the user-facing explanation rendered in the generated
     validation rulebook (``docs/generate_rulebook_rst.py``). Rules registered
@@ -1038,7 +1044,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="POLICY",
         blocking_class="experimental_feature",
         fix="none",
-        reads=("model.physics.stebbs", "model.physics.snow_use"),
+        reads=field_paths("model.physics.snow_use", "model.physics.stebbs.enabled"),
         switch_paths=("model.physics.stebbs.enabled", "model.physics.snow_use"),
         when_description="always",
         level="config_runnable",
@@ -1092,8 +1098,21 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="STRUCTURE",
         blocking_class="invariant",
         fix="none",
-        reads=("model.physics", "sites.*.name", "sites.*.gridiv",
-               "sites.*.properties.vertical_layers", "sites.*.initial_states"),
+        reads=(
+            *field_paths(
+                "sites.*.{name,gridiv}",
+                "model.physics.{net_radiation,storage_heat}",
+                "sites.*.initial_states.{roofs,walls}",
+            ),
+            *property_paths(
+                "vertical_layers.roofs.*.{alb,emis,roof_albedo_dir_mult_fact,"
+                "state_limit,wet_threshold}",
+                "vertical_layers.walls.*.{alb,emis,state_limit,wall_specular_frac,"
+                "wet_threshold}",
+                "vertical_layers.{building_frac,building_scale,height,ndepth,nlayer,"
+                "veg_ext,veg_frac,veg_scale}",
+            ),
+        ),
         read_when_paths=("sites.*.properties.vertical_layers",),
         when_description="vertical_layers active (EHC or SPARTACUS)",
         level="config_runnable",
@@ -1143,7 +1162,12 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="FORCING",
         blocking_class="invariant",
         fix="none",
-        reads=("model.control.forcing", "model.control.start_time", "model.control.end_time"),
+        reads=field_paths(
+            "model.control.forcing.file",
+            "model.control.{end_time,start_time,tstep}",
+            "model.physics.{emissions,laimethod,net_radiation,snow_use,soil_moisture,"
+            "storage_heat,water_use}",
+        ),
         when_description="forcing validation enabled",
         level="run_ready",
         codes=(
@@ -1165,11 +1189,11 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="FORCING",
         blocking_class="invariant",
         fix="none",
-        reads=(
-            "model.control.forcing",
-            "model.control.start_time",
-            "model.control.end_time",
-            "model.control.tstep",
+        reads=field_paths(
+            "model.control.forcing.file",
+            "model.control.{end_time,start_time,tstep}",
+            "model.physics.{emissions,laimethod,net_radiation,snow_use,soil_moisture,"
+            "storage_heat,water_use}",
         ),
         when_description="forcing validation enabled",
         level="run_ready",
@@ -1190,7 +1214,13 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="RUNTIME",
         blocking_class="invariant",
         fix="none",
-        reads=("model.control.output", "sites.*.initial_states"),
+        reads=field_paths(
+            "sites.*.gridiv",
+            "model.control.forcing.timestamp_reference",
+            "model.control.output.{freq,groups,include_provisional,stream_chunk,"
+            "timestamp_reference}",
+            "model.control.tstep",
+        ),
         when_description="run-ready evaluation enabled",
         level="run_ready",
         codes=(
@@ -1211,7 +1241,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="RUNTIME",
         blocking_class="invariant",
         fix="none",
-        reads=("model.physics",),
+        reads=(),
         when_description="run-ready evaluation enabled",
         level="run_ready",
         codes=("runtime.backend_unavailable",),
@@ -1269,7 +1299,13 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="CONFIG_CONSISTENCY",
         blocking_class="invariant",
         fix="none",
-        reads=("model.physics",),
+        reads=field_paths(
+            "model.physics.stebbs.{capacitance,enabled,setpoint}",
+            "model.physics.{emissions,frontal_area_index,net_radiation,ohm_inc_qf,"
+            "roughness_length_heat,roughness_length_momentum,roughness_sublayer,"
+            "roughness_sublayer_level,snow_use,soil_moisture,stability,storage_heat,"
+            "surface_conductance,water_use}",
+        ),
         when_description="always",
         level="config_runnable",
         codes=("field.missing", "field.needed_by_scheme", "value.wrong_type"),
@@ -1286,7 +1322,10 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="LAND_COVER",
         blocking_class="invariant",
         fix="none",
-        reads=("sites.*.properties.land_cover",),
+        reads=(
+            *field_paths("sites.*.gridiv"),
+            *property_paths("land_cover.<surface>.sfr"),
+        ),
         when_description="always",
         level="config_runnable",
         codes=(
@@ -1314,7 +1353,10 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=False,
         destructive=False,
-        reads=("sites.*.properties.land_cover",),
+        reads=(
+            *field_paths("sites.*.gridiv"),
+            *property_paths("land_cover.<surface>.sfr"),
+        ),
         writes=("sites.*.properties.land_cover",),
         depends_on=("land_cover",),
         when_description="land-cover sum drift within 1e-4",
@@ -1338,14 +1380,20 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         physics=True,
         destructive=False,
         reads=(
-            "model.control.start_time",
-            "model.physics.stebbs",
-            "sites.*.properties.lat",
-            "sites.*.properties.lng",
-            "sites.*.properties.stebbs",
-            "sites.*.properties.temperature_air_annual_mean",
-            "sites.*.properties.temperature_air_month_mean_diffmax",
-            "sites.*.initial_states",
+            *field_paths(
+                "sites.*.gridiv",
+                "model.control.start_time",
+                "model.physics.stebbs.enabled",
+                "sites.*.initial_states.<surface>.{temperature,tin,tsfc}",
+                "sites.*.initial_states.roofs.*.{temperature,tin,tsfc}",
+                "sites.*.initial_states.walls.*.{temperature,tin,tsfc}",
+            ),
+            *property_paths(
+                "stebbs.{temperature_air_indoor_initial,"
+                "temperature_air_outdoor_initial}",
+                "{lat,lng,temperature_air_annual_mean,"
+                "temperature_air_month_mean_diffmax}",
+            ),
         ),
         writes=(
             "sites.*.initial_states",
@@ -1378,7 +1426,20 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=True,
         destructive=True,
-        reads=("model.control.start_time", "sites.*.properties.lat", "sites.*.properties.land_cover", "sites.*.initial_states"),
+        reads=(
+            *field_paths(
+                "sites.*.gridiv",
+                "model.control.start_time",
+                "sites.*.initial_states.<vegetated>.alb_id",
+                "sites.*.initial_states.dectr.lai_id",
+                "sites.*.initial_states.snowalb",
+            ),
+            *property_paths(
+                "land_cover.<vegetated>.{alb_max,alb_min,sfr}",
+                "land_cover.dectr.lai.{lai_max,lai_min}",
+                "lat",
+            ),
+        ),
         writes=("sites.*.initial_states",),
         depends_on=("geographic", "land_cover"),
         when_description="start_date and site latitude available",
@@ -1401,7 +1462,10 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=True,
         destructive=False,
-        reads=("sites.*.properties.land_cover", "sites.*.initial_states"),
+        reads=(
+            *field_paths("sites.*.gridiv", "sites.*.initial_states.<land>.soilstore"),
+            *property_paths("land_cover.<land>.{sfr,soil_store_capacity}"),
+        ),
         writes=("sites.*.initial_states",),
         depends_on=("land_cover",),
         when_description="active non-water surfaces with a null or over-capacity soilstore",
@@ -1423,8 +1487,14 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=True,
         destructive=False,
-        reads=("sites.*.properties.lat", "sites.*.properties.lng", "sites.*.properties.timezone", "sites.*.properties.anthropogenic_emissions"),
-        writes=("sites.*.properties.timezone", "sites.*.properties.anthropogenic_emissions"),
+        reads=property_paths(
+            "anthropogenic_emissions.{enddls,startdls}",
+            "{lat,lng,timezone}",
+        ),
+        writes=(
+            "sites.*.properties.timezone",
+            "sites.*.properties.anthropogenic_emissions",
+        ),
         depends_on=("geographic",),
         when_description="start date set; timezone differs from the computed offset or DST pair half-specified (never overwrites a full DST pair)",
         level="config_runnable",
@@ -1447,7 +1517,16 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=True,
         destructive=False,
-        reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
+        reads=(
+            *field_paths(
+                "sites.*.gridiv",
+                "model.physics.stebbs.{capacitance,enabled}",
+            ),
+            *property_paths(
+                "building_archetype.{fraction_heat_capacity_roof_external,"
+                "fraction_heat_capacity_wall_external}",
+            ),
+        ),
         writes=("sites.*.properties.building_archetype",),
         depends_on=("rcmethod",),
         read_when_paths=("sites.*.properties.building_archetype",),
@@ -1472,8 +1551,34 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=False,
         destructive=True,
-        reads=("model.physics", "sites.*.properties"),
-        writes=("sites.*.properties.stebbs", "sites.*.properties.building_archetype", "sites.*.properties.anthropogenic_emissions.co2", "sites.*.properties.land_cover"),
+        reads=(
+            *field_paths(
+                "sites.*.gridiv",
+                "model.physics.stebbs.enabled",
+                "model.physics.{ehc_surface_coupling,emissions,storage_heat}",
+            ),
+            *property_paths(
+                "anthropogenic_emissions.co2.emission_factor_co2_vehicle.<day>",
+                "anthropogenic_emissions.co2.profile_human_activity_24hr.<day>",
+                "anthropogenic_emissions.co2.profile_traffic_24hr.<day>",
+                "anthropogenic_emissions.co2.traffic_rate.<day>",
+                "anthropogenic_emissions.co2.{emission_co2_metabolism_max,"
+                "emission_co2_metabolism_min,emission_co2_point_source,"
+                "emission_factor_co2_fuel,emission_factor_energy_vehicle,"
+                "emission_heat_metabolism_max,emission_heat_metabolism_min,"
+                "fraction_fossil_fuel_heating,fraction_fossil_fuel_non_heating,"
+                "type_traffic_rate}",
+                "land_cover.<vegetated>.{alpha_bio_co2,alpha_enh_bioco2,beta_bio_co2,"
+                "beta_enh_bioco2,min_res_bioco2,resp_a,resp_b,theta_bio_co2}",
+            ),
+            *STEBBS_PARAMETER_PATHS,
+        ),
+        writes=(
+            "sites.*.properties.stebbs",
+            "sites.*.properties.building_archetype",
+            "sites.*.properties.anthropogenic_emissions.co2",
+            "sites.*.properties.land_cover",
+        ),
         depends_on=("option_dependencies",),
         switch_paths=(
             "model.physics.stebbs.enabled",
@@ -1500,7 +1605,15 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=False,
         destructive=True,
-        reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
+        reads=(
+            *field_paths("sites.*.gridiv", "model.physics.stebbs.{enabled,setpoint}"),
+            *property_paths(
+                "building_archetype.profile_setpoint_temperature_cooling_air.<day>",
+                "building_archetype.profile_setpoint_temperature_heating_air.<day>",
+                "building_archetype.{setpoint_temperature_cooling_air,"
+                "setpoint_temperature_heating_air}",
+            ),
+        ),
         writes=("sites.*.properties.building_archetype",),
         depends_on=("setpoint",),
         read_when_paths=("sites.*.properties.building_archetype",),
@@ -1526,7 +1639,28 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=False,
         destructive=True,
-        reads=("model.physics.stebbs", "sites.*.properties.building_archetype", "sites.*.properties.stebbs"),
+        reads=(
+            *field_paths(
+                "sites.*.gridiv",
+                "model.physics.stebbs.{capacitance,enabled,same_albedo_wall,"
+                "same_emissivity_wall}",
+            ),
+            *property_paths(
+                "building_archetype.{absorptivity_wall_external,"
+                "absorptivity_window_external,conductivity_wall,conductivity_window,"
+                "density_wall,density_window,emissivity_wall_external,"
+                "emissivity_wall_internal,emissivity_window_external,"
+                "emissivity_window_internal,ratio_window_to_wall,"
+                "reflectivity_wall_external,reflectivity_window_external,"
+                "specific_heat_capacity_wall,specific_heat_capacity_window,"
+                "thickness_wall,thickness_window,transmissivity_wall_external,"
+                "transmissivity_window_external}",
+                "stebbs.{convection_coefficient_wall_external,"
+                "convection_coefficient_wall_internal,"
+                "convection_coefficient_window_external,"
+                "convection_coefficient_window_internal}",
+            ),
+        ),
         writes=("sites.*.properties.building_archetype", "sites.*.properties.stebbs"),
         depends_on=("archetype_properties", "same_albedo", "same_emissivity"),
         read_when_paths=("sites.*.properties.building_archetype",),

@@ -71,6 +71,7 @@ from ..rules.typed_view import (
 )
 from ..source_values import source_view
 from ..problem_codes import CHECK_PASSED
+from .field_paths import field_paths, property_paths
 from .land_cover_rules import drain_equation, routing_block
 from .rules_core import (
     RulesRegistry,
@@ -406,10 +407,43 @@ def _specialist_errors(context, view):
     physics=False,
     destructive=False,
     reads=(
-        "model.physics",
-        "sites.*.properties.land_cover",
-        "sites.*.properties.vertical_layers",
-        "sites.*.initial_states",
+        *field_paths(
+            "sites.*.gridiv",
+            "model.physics.{emissions,laimethod,net_radiation,roughness_sublayer,"
+            "snow_use,soil_moisture,storage_heat}",
+            "sites.*.initial_states.<land>.soilstore",
+        ),
+        *property_paths(
+            "land_cover.<surface>.ohm_coef.summer_dry.{a1,a2,a3}",
+            "land_cover.<surface>.ohm_coef.summer_wet.{a1,a2,a3}",
+            "land_cover.<surface>.ohm_coef.winter_dry.{a1,a2,a3}",
+            "land_cover.<surface>.ohm_coef.winter_wet.{a1,a2,a3}",
+            "land_cover.<surface>.storage_drain_params.{drain_coef_1,drain_coef_2,"
+            "drain_eq,store_cap,store_max,store_min}",
+            "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
+            "land_cover.<surface>.waterdist.{to_<surface>,to_runoff,to_soilstore}",
+            "land_cover.<surface>.{emis,irrigation_fraction,"
+            "ohm_threshold_summer_winter,ohm_threshold_wet_dry,"
+            "saturated_hydraulic_conductivity,sfr,snowpack_limit,soil_density,"
+            "soil_depth,soil_field_capacity,soil_store_capacity,state_limit,"
+            "wet_threshold}",
+            "land_cover.<vegetated>.lai.lai_power.{growth_gdd,growth_lai,"
+            "senescence_lai,senescence_sdd}",
+            "land_cover.<vegetated>.lai.{base_temperature,base_temperature_senescence,"
+            "gdd_base,gdd_full,lai_max,lai_min,lai_type,sdd_base,sdd_full}",
+            "land_cover.<vegetated>.{alb_max,alb_min,alpha_bio_co2,alpha_enh_bioco2,"
+            "beta_bio_co2,beta_enh_bioco2,ie_a,ie_m,max_conductance,min_res_bioco2,"
+            "resp_a,resp_b,theta_bio_co2}",
+            "land_cover.bldgs.{bldgh,faibldg}",
+            "land_cover.dectr.{capacity_max_deciduous,capacity_min_deciduous,"
+            "fai_deciduous_tree,height_deciduous_tree,porosity_max_deciduous,"
+            "porosity_min_deciduous}",
+            "land_cover.evetr.{fai_evergreen_tree,height_evergreen_tree}",
+            "land_cover.water.flowchange",
+            "land_cover.{paved,bldgs,bsoil,water}.alb",
+            "soil_observation",
+            "vertical_layers.{building_frac,veg_frac}",
+        ),
     ),
     depends_on=("physics_params",),
     when_description=(
@@ -641,14 +675,13 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
 
         if view.physics.rejected:
             continue
-        physics_raw = thaw_for_source_view(view.physics.raw)
         for surface_type, sfr_value in surface_types:
             if sfr_value > 0:
                 surface_props = model_props[surface_type]
                 missing_params, deferred, unreadable = scan_surface(
                     surface_props,
                     surface_type,
-                    physics=physics_raw,
+                    physics=view.physics.raw,
                     soil_included=read_section(props, "soil_observation").state
                     != "malformed",
                 )
@@ -925,11 +958,11 @@ def _half_configured_dls_result(
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.control.start_time",
-        "sites.*.properties.lat",
-        "sites.*.properties.lng",
-        "sites.*.properties.timezone",
-        "sites.*.properties.anthropogenic_emissions",
+        *field_paths("sites.*.gridiv", "model.control.start_time"),
+        *property_paths(
+            "anthropogenic_emissions.{enddls,startdls}",
+            "{lat,lng,timezone}",
+        ),
     ),
     when_description="always",
     level="config_runnable",
@@ -1245,7 +1278,9 @@ def _daywat_flag_results(site) -> list[ValidationResult]:
     bad = {
         day: refusal
         for day in _IRRIGATION_WEEKDAYS
-        for refusal in find_invalid_daywat_flags([(day, weekday_number(daywat.get(day)))])
+        for refusal in find_invalid_daywat_flags([
+            (day, weekday_number(daywat.get(day)))
+        ])
     }
     if not bad:
         return []
@@ -1308,10 +1343,8 @@ def validate_irrigation_doy(
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics.water_use",
-        "sites.*.properties.irrigation.daywat",
-        "sites.*.gridiv",
-        "sites.*.name",
+        *field_paths("sites.*.{name,gridiv}", "model.physics.water_use"),
+        *property_paths("irrigation.daywat.<weekday>"),
     ),
     switch_paths=("model.physics.water_use",),
     when=lambda view: daywat_flags_read(
@@ -1327,7 +1360,9 @@ def validate_irrigation_weekday_flags(context) -> list[ValidationResult]:
     The engine reads each flag as an on/off switch. Each must be 0 or 1,
     even when no other weekday enables irrigation.
     """
-    return [issue for site in context.view.sites for issue in _daywat_flag_results(site)]
+    return [
+        issue for site in context.view.sites for issue in _daywat_flag_results(site)
+    ]
 
 
 @RulesRegistry.add_rule(
@@ -1336,12 +1371,16 @@ def validate_irrigation_weekday_flags(context) -> list[ValidationResult]:
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics.water_use",
-        "model.control.start_time",
-        "sites.*.gridiv",
-        "sites.*.properties.irrigation",
-        "sites.*.properties.lat",
-        "sites.*.name",
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.control.start_time",
+            "model.physics.water_use",
+        ),
+        *property_paths(
+            "irrigation.daywat.<weekday>",
+            "irrigation.{ie_end,ie_start}",
+            "lat",
+        ),
     ),
     depends_on=("geographic",),
     read_when_paths=("sites.*.properties.irrigation.ie_start",),
@@ -1444,7 +1483,10 @@ def validate_irrigation_parameters(context) -> List[ValidationResult]:
     category="SEASONAL",
     blocking_class="advisory",
     fix="none",
-    reads=("sites.*.properties.land_cover", "sites.*.initial_states"),
+    reads=(
+        *field_paths("sites.*.gridiv", "sites.*.initial_states.<vegetated>.alb_id"),
+        *property_paths("land_cover.<vegetated>.sfr"),
+    ),
     depends_on=("land_cover",),
     when_description="active vegetated surfaces (sfr > 0)",
     level="config_runnable",

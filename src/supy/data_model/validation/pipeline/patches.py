@@ -1794,11 +1794,13 @@ def _plan_site_dls_and_tz_patches(
     gid: Any,
     props: Mapping[str, Any],
     lat: float,
-    lng: float,
     model_year: int,
     dls_cls: type,
 ) -> None:
     """Append DST transition and timezone offset patches for one site."""
+    lng = read_field(props, "lng", Kind.FLOAT).or_none()
+    if lng is None:
+        return
     dls = dls_cls(lat=lat, lng=lng, year=model_year)
     schedule = resolve_dst_schedule(dls)
     start_dls = schedule.start
@@ -1923,7 +1925,6 @@ def plan_seasonal_patches(
         gid = site_gridid(site)
 
         lat = read_field(props, "lat", Kind.FLOAT).or_none()
-        lng = read_field(props, "lng", Kind.FLOAT).or_none()
         if lat is None:
             continue
 
@@ -1964,10 +1965,9 @@ def plan_seasonal_patches(
         _plan_site_seasonal_albedo_patches(
             plan, site_idx, gid, land_cover, initial_states, season
         )
-        if lng is not None:
-            _plan_site_dls_and_tz_patches(
-                plan, site_idx, gid, props, lat, lng, model_year, dls_cls
-            )
+        _plan_site_dls_and_tz_patches(
+            plan, site_idx, gid, props, lat, model_year, dls_cls
+        )
 
     return plan
 

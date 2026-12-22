@@ -8,7 +8,7 @@ Land cover checks
 
 Scheduled checks covering ``sites[*].properties.land_cover`` and related surface-level inputs.
 
-.. list-table:: Land cover checks (24 rules)
+.. list-table:: Land cover checks (23 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -24,9 +24,6 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Building frontal area for RSL <validation-rule-rsl-building-frontal-area>`
      - Require the building frontal area index under the variable RSL method.
-     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`
-     - Refuse the forced RSL profile on a site with no buildings or trees.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`
      - Check the deciduous-tree porosity range.
@@ -106,7 +103,7 @@ Check photosynthesis, respiration and LAI powers above their area thresholds.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`model.physics.laimethod <modelphysics.laimethod>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`model.physics.laimethod <modelphysics.laimethod>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (30 settings)
 
 .. _validation-rule-morphology:
 
@@ -144,7 +141,7 @@ value.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`land_cover.frontal_area`, :term:`value.out_of_range`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.frontal_area_index <modelphysics.frontal_area_index>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].properties.surfacearea <siteproperties.surfacearea>`, :input:option:`sites[*].properties.n_buildings <siteproperties.n_buildings>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.frontal_area_index <modelphysics.frontal_area_index>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (9 settings), :input:option:`sites[*].properties.n_buildings <siteproperties.n_buildings>`, :input:option:`sites[*].properties.surfacearea <siteproperties.surfacearea>`
 
 .. _validation-rule-rsl-building-frontal-area:
 
@@ -167,33 +164,7 @@ site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.bldgs <landcover.bldgs>`
-
-.. _validation-rule-forced-rsl-canopy:
-
-Canopy for the forced RSL profile
----------------------------------
-
-.. container:: rulebook-meta
-
-   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``forced_rsl_canopy``
-
-*Applies when:* roughness_sublayer is 1 (HF08, the forced RSL profile).
-
-Refuse the forced RSL profile on a site with no buildings or trees.
-
-The canopy drag length of the RSL profile divides by the plan area index of
-buildings and trees, so it has no value where that index is zero.
-
-- The plan area index adds ``bldgs.sfr`` and the tree fractions weighted by
-  one minus their porosity.
-- A fraction that is null or not a number is left to the land-cover checks.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`scheme.incompatible`
-
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].initial_states.dectr.porosity_id <initialstatedectr.porosity_id>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.land_cover.bldgs.faibldg <bldgsproperties.faibldg>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`
 
 .. _validation-rule-deciduous-porosity-range:
 
@@ -213,7 +184,7 @@ Check the deciduous-tree porosity range.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_order`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.dectr <landcover.dectr>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.dectr.porosity_max_deciduous <dectrproperties.porosity_max_deciduous>`, :input:option:`sites[*].properties.land_cover.dectr.porosity_min_deciduous <dectrproperties.porosity_min_deciduous>`
 
 .. _validation-rule-spartacus-direct-albedo:
 
@@ -242,7 +213,7 @@ product above 1 during a run.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`sites[*].properties.spartacus <siteproperties.spartacus>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.roofs <verticallayers.roofs>`, :input:option:`sites[*].initial_states.grass.alb_id <initialstategrass.alb_id>`, :input:option:`sites[*].initial_states.grass.lai_id <initialstategrass.lai_id>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`sites[*].initial_states.grass.alb_id <initialstategrass.alb_id>`, :input:option:`sites[*].initial_states.grass.lai_id <initialstategrass.lai_id>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (11 settings), :input:option:`sites[*].properties.spartacus.ground_albedo_dir_mult_fact <spartacusparams.ground_albedo_dir_mult_fact>`, :input:option:`sites[*].properties.spartacus.use_sw_direct_albedo <spartacusparams.use_sw_direct_albedo>`, :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.alb <rooflayer.alb>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.roof_albedo_dir_mult_fact <rooflayer.roof_albedo_dir_mult_fact>`
 
 .. _validation-rule-drainage-coefficients:
 
@@ -269,7 +240,7 @@ engine handoff check refuses it before a run.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (42 settings)
 
 .. _validation-rule-drainage-blocks-present:
 
@@ -293,7 +264,7 @@ refused before a run. The values inside a supplied block are checked by
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.paved.sfr <pavedproperties.sfr>`, :input:option:`sites[*].properties.land_cover.paved.storage_drain_params <pavedproperties.storage_drain_params>`, ``sites[*].properties.land_cover.paved.storedrainprm`` (see :input:option:`paved <landcover.paved>`), :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.bldgs.storage_drain_params <bldgsproperties.storage_drain_params>`, ``sites[*].properties.land_cover.bldgs.storedrainprm`` (see :input:option:`bldgs <landcover.bldgs>`), :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.evetr.storage_drain_params <evetrproperties.storage_drain_params>`, ``sites[*].properties.land_cover.evetr.storedrainprm`` (see :input:option:`evetr <landcover.evetr>`), :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.storage_drain_params <dectrproperties.storage_drain_params>`, ``sites[*].properties.land_cover.dectr.storedrainprm`` (see :input:option:`dectr <landcover.dectr>`), :input:option:`sites[*].properties.land_cover.grass.sfr <grassproperties.sfr>`, :input:option:`sites[*].properties.land_cover.grass.storage_drain_params <grassproperties.storage_drain_params>`, ``sites[*].properties.land_cover.grass.storedrainprm`` (see :input:option:`grass <landcover.grass>`), :input:option:`sites[*].properties.land_cover.bsoil.sfr <bsoilproperties.sfr>`, :input:option:`sites[*].properties.land_cover.bsoil.storage_drain_params <bsoilproperties.storage_drain_params>`, ``sites[*].properties.land_cover.bsoil.storedrainprm`` (see :input:option:`bsoil <landcover.bsoil>`)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (42 settings)
 
 .. _validation-rule-dyohm-storage-inputs:
 
@@ -323,7 +294,7 @@ finite numbers, and a ``properties.lambda_c`` above 0.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.bldgs <landcover.bldgs>`, :input:option:`sites[*].properties.lambda_c <siteproperties.lambda_c>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.lambda_c <siteproperties.lambda_c>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.dz <thermallayers.dz>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.k <thermallayers.k>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.rho_cp <thermallayers.rho_cp>`
 
 .. _validation-rule-ehc-facet-inputs-present:
 
@@ -342,7 +313,7 @@ Check material layers, exposed facet soil stores and initial temperatures.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`, :term:`vertical_layers.dimension_mismatch`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>`, :input:option:`sites[*].initial_states <site.initial_states>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].initial_states <site.initial_states>` (27 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (21 settings), :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (9 settings)
 
 .. _validation-rule-land-cover:
 
@@ -394,7 +365,7 @@ enables biogenic CO2.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`initial_state.soil_dry_start`, :term:`land_cover.all_fractions_zero`, :term:`land_cover.fraction_drift`, :term:`land_cover.fraction_sum`, :term:`land_cover.surface_inactive`, :term:`spartacus.lowest_layer_mismatch`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>`, :input:option:`sites[*].initial_states <site.initial_states>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (7 settings), :input:option:`sites[*].initial_states <site.initial_states>` (6 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (394 settings), :input:option:`sites[*].properties.soil_observation <siteproperties.soil_observation>`, :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.veg_frac <verticallayers.veg_frac>`
 
 .. _validation-rule-soil-depth-capacity:
 
@@ -417,7 +388,7 @@ capacity with no soil to hold it.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`land_cover.soil_depth_zero`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (18 settings)
 
 .. _validation-rule-soil-observation-consistency:
 
@@ -446,7 +417,7 @@ matching bounds and bulk capacity.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`soil_observation.inconsistent`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.soil_moisture <modelphysics.soil_moisture>`, :input:option:`sites[*].properties.soil_observation <siteproperties.soil_observation>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.soil_moisture <modelphysics.soil_moisture>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (24 settings), :input:option:`sites[*].properties.soil_observation.bulk_density <soilobservationconfig.bulk_density>`, :input:option:`sites[*].properties.soil_observation.layer_depth <soilobservationconfig.layer_depth>`, :input:option:`sites[*].properties.soil_observation.layer_top <soilobservationconfig.layer_top>`, :input:option:`sites[*].properties.soil_observation.soil_not_rocks <soilobservationconfig.soil_not_rocks>`
 
 .. _validation-rule-vegetation-lai-max-positive:
 
@@ -469,7 +440,7 @@ missing value is left to the missing-parameter checks.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings)
 
 .. _validation-rule-vegetation-lai-min-positive:
 
@@ -498,7 +469,7 @@ on the first day (``gdd_id`` or ``sdd_id`` reaches its base that day).
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.laimethod <modelphysics.laimethod>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.evetr.lai <evetrproperties.lai>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.lai <dectrproperties.lai>`, :input:option:`sites[*].properties.land_cover.grass.sfr <grassproperties.sfr>`, :input:option:`sites[*].properties.land_cover.grass.lai <grassproperties.lai>`, :input:option:`sites[*].initial_states.evetr.lai_id <initialstateevetr.lai_id>`, :input:option:`sites[*].initial_states.dectr.lai_id <initialstatedectr.lai_id>`, :input:option:`sites[*].initial_states.grass.lai_id <initialstategrass.lai_id>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.laimethod <modelphysics.laimethod>`, :input:option:`sites[*].initial_states.evetr.lai_id <initialstateevetr.lai_id>`, :input:option:`sites[*].initial_states.dectr.lai_id <initialstatedectr.lai_id>`, :input:option:`sites[*].initial_states.grass.lai_id <initialstategrass.lai_id>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (12 settings)
 
 .. _validation-rule-thermal-layers-positive:
 
@@ -534,7 +505,7 @@ Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, ``sites[*].properties.land_cover.*.thermal_layers`` (see :input:option:`land_cover <siteproperties.land_cover>`), :input:option:`sites[*].properties.vertical_layers.roofs <verticallayers.roofs>`, :input:option:`sites[*].properties.vertical_layers.walls <verticallayers.walls>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (21 settings), :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (6 settings)
 
 .. _validation-rule-spartacus-inputs-present:
 
@@ -553,7 +524,7 @@ Require finite SPARTACUS inputs and valid stream and vegetation counts.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`field.unknown`, :term:`scheme.unknown_name`, :term:`value.invalid`, :term:`value.not_allowed`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`sites[*].properties.spartacus <siteproperties.spartacus>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.spartacus <siteproperties.spartacus>` (16 settings)
 
 .. _validation-rule-land-cover-sum-kernel:
 
@@ -573,7 +544,7 @@ All-zero, non-finite or out-of-range fractions are also blocking errors.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`land_cover.all_fractions_zero`, :term:`land_cover.fraction_drift`, :term:`land_cover.fraction_sum`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (7 settings)
 
 .. _validation-rule-site-scheme-scalars-present:
 
@@ -609,7 +580,7 @@ infinite anywhere.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`, :input:option:`sites[*].properties.lambda_c <siteproperties.lambda_c>`, :input:option:`sites[*].properties.pipecapacity <siteproperties.pipecapacity>`, :input:option:`sites[*].properties.runofftowater <siteproperties.runofftowater>`, :input:option:`sites[*].properties.n_buildings <siteproperties.n_buildings>`, :input:option:`sites[*].properties.h_std <siteproperties.h_std>`, :input:option:`sites[*].properties.temperature_air_annual_mean <siteproperties.temperature_air_annual_mean>`, :input:option:`sites[*].properties.temperature_air_month_mean_diffmax <siteproperties.temperature_air_month_mean_diffmax>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (5 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (7 settings), :input:option:`sites[*].properties.h_std <siteproperties.h_std>`, :input:option:`sites[*].properties.lambda_c <siteproperties.lambda_c>`, :input:option:`sites[*].properties.n_buildings <siteproperties.n_buildings>`, :input:option:`sites[*].properties.pipecapacity <siteproperties.pipecapacity>`, :input:option:`sites[*].properties.runofftowater <siteproperties.runofftowater>`, :input:option:`sites[*].properties.temperature_air_annual_mean <siteproperties.temperature_air_annual_mean>`, :input:option:`sites[*].properties.temperature_air_month_mean_diffmax <siteproperties.temperature_air_month_mean_diffmax>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`
 
 .. _validation-rule-water-distribution-routing:
 
@@ -633,7 +604,7 @@ accepted, as on load, and an omitted block takes the model's defaults.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`land_cover.water_routing`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (61 settings)
 
 .. _validation-rule-snow-engine-inputs-present:
 
@@ -652,7 +623,7 @@ Require active snow scalars, surface limits and winter wet OHM inputs.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.snow <siteproperties.snow>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (12 settings), :input:option:`sites[*].properties.snow <siteproperties.snow>` (6 settings)
 
 .. _validation-rule-snow-block-present:
 
@@ -671,7 +642,7 @@ Require snow parameters and a profile where non-water surfaces are active.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.snow <siteproperties.snow>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].properties.snow.snow_profile_24hr <snowparams.snow_profile_24hr>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (7 settings)
 
 .. _validation-rule-land-cover-parameters-present:
 
@@ -697,7 +668,7 @@ Missing land-cover parameters on active surfaces are errors of the
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.wrong_order`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (15 settings)
 
 .. _validation-rule-land-cover-fraction-fix:
 
@@ -719,6 +690,6 @@ fractions sum to exactly 1.0.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`land_cover.fraction_drift`, :term:`validator.fix_oscillation`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (7 settings)
 
    :bdg-secondary-line:`May update; YAML paths this rule can change when a fix is applied.` :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`

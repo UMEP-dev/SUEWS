@@ -92,7 +92,7 @@ absorptivity and transmissivity must sum to 1.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.facet_radiation_sum`, :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (6 settings)
 
 .. _validation-rule-daylight-control:
 
@@ -116,7 +116,7 @@ not reported by this rule.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_allowed`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.stebbs.daylight_control <stebbsproperties.daylight_control>`, :input:option:`sites[*].properties.stebbs.threshold_lighting_illuminance <stebbsproperties.threshold_lighting_illuminance>`
 
 .. _validation-rule-setpoint:
 
@@ -145,7 +145,7 @@ depend on the STEBBS ``setpoint`` option.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`stebbs.setpoint_unusual`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.setpoint <stebbsphysics.setpoint>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (6 settings)
 
 .. _validation-rule-stebbs-props:
 
@@ -168,7 +168,7 @@ must be 0 or 1.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.not_allowed`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.stebbs.profile_flow_hot_water.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.stebbs.profile_flow_hot_water.holiday <tenminuteprofile.holiday>`
 
 .. _validation-rule-internal-shading:
 
@@ -195,7 +195,7 @@ An unset mode is not reported by this rule.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_allowed`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.stebbs.internal_shading <stebbsproperties.internal_shading>`, :input:option:`sites[*].properties.stebbs.radiation_threshold_shading <stebbsproperties.radiation_threshold_shading>`, :input:option:`sites[*].properties.stebbs.reduction_factor_shading <stebbsproperties.reduction_factor_shading>`, :input:option:`sites[*].properties.stebbs.temperature_threshold_shading <stebbsproperties.temperature_threshold_shading>`
 
 .. _validation-rule-rcmethod:
 
@@ -221,7 +221,7 @@ used are listed for review.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`stebbs.facet_parameters_used`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.capacitance <stebbsphysics.capacitance>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (10 settings)
 
 .. _validation-rule-occupants-metabolism:
 
@@ -245,7 +245,7 @@ must be 0 or null; nonzero entries are errors.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`stebbs.metabolism_without_occupants`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.building_archetype.occupants <archetypeproperties.occupants>`, :input:option:`sites[*].properties.building_archetype.profile_metabolism.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.building_archetype.profile_metabolism.holiday <tenminuteprofile.holiday>`
 
 .. _validation-rule-spartacus-geometry:
 
@@ -264,7 +264,7 @@ Check the radiation domain, combined occupancy and vegetation canopy.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`spartacus.fraction_sum`, :term:`spartacus.ground_veg_missing`, :term:`spartacus.height_exceeds_domain`, :term:`spartacus.veg_above_canopy`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.building_archetype.archetype_height <archetypeproperties.archetype_height>`, :input:option:`sites[*].properties.land_cover.bldgs.bldgh <bldgsproperties.bldgh>`, :input:option:`sites[*].properties.land_cover.dectr.height_deciduous_tree <dectrproperties.height_deciduous_tree>`, :input:option:`sites[*].properties.land_cover.evetr.height_evergreen_tree <evetrproperties.height_evergreen_tree>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (5 settings)
 
 .. _validation-rule-ten-minute-profile-keys:
 
@@ -281,7 +281,7 @@ Require unambiguous 10-minute step keys even in inactive profiles.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`profile.bad_keys`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.setpoint <stebbsphysics.setpoint>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (6 settings), :input:option:`sites[*].properties.stebbs.profile_appliance.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.stebbs.profile_appliance.holiday <tenminuteprofile.holiday>`, :input:option:`sites[*].properties.stebbs.profile_flow_hot_water.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.stebbs.profile_flow_hot_water.holiday <tenminuteprofile.holiday>`
 
 .. _validation-rule-stebbs-ten-minute-profiles-complete:
 
@@ -305,7 +305,7 @@ profile to ``setpoint``, so each malformed container gives one finding.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`field.unknown`, :term:`profile.bad_keys`, :term:`profile.incomplete`, :term:`scheme.unknown_name`, :term:`value.invalid`, :term:`value.not_allowed`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.setpoint <stebbsphysics.setpoint>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (6 settings), :input:option:`sites[*].properties.stebbs.profile_appliance.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.stebbs.profile_appliance.holiday <tenminuteprofile.holiday>`, :input:option:`sites[*].properties.stebbs.profile_flow_hot_water.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.stebbs.profile_flow_hot_water.holiday <tenminuteprofile.holiday>`
 
 .. _validation-rule-stebbs-required-parameters:
 
@@ -328,7 +328,7 @@ option are skipped.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.capacitance <stebbsphysics.capacitance>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>` (54 settings), :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (64 settings)
 
 .. _validation-rule-stebbs-blocks-present:
 
@@ -347,7 +347,7 @@ Require both active STEBBS blocks, or the indoor temperature implicit EHC reads.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`, :input:option:`sites[*].properties.stebbs.temperature_air_indoor_initial <stebbsproperties.temperature_air_indoor_initial>`
 
 .. _validation-rule-same-surface-property-uniform:
 
@@ -366,7 +366,7 @@ Require uniform wall or roof layer values equal to the archetype.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.same_value_archetype_differs`, :term:`building.same_value_layers_differ`, :term:`building.same_value_no_layers`, :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (5 settings), :input:option:`sites[*].properties.building_archetype.emissivity_roof_external <archetypeproperties.emissivity_roof_external>`, :input:option:`sites[*].properties.building_archetype.emissivity_wall_external <archetypeproperties.emissivity_wall_external>`, :input:option:`sites[*].properties.building_archetype.reflectivity_roof_external <archetypeproperties.reflectivity_roof_external>`, :input:option:`sites[*].properties.building_archetype.reflectivity_wall_external <archetypeproperties.reflectivity_wall_external>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.alb <rooflayer.alb>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.emis <rooflayer.emis>`, :input:option:`sites[*].properties.vertical_layers.walls.*.alb <walllayer.alb>`, :input:option:`sites[*].properties.vertical_layers.walls.*.emis <walllayer.emis>`
 
 .. _validation-rule-setpoint-cleanup:
 
@@ -389,7 +389,7 @@ corresponding ``profile_setpoint_temperature_*`` profiles.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.unused_value`, :term:`validator.fix_oscillation`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.setpoint <stebbsphysics.setpoint>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (6 settings)
 
    :bdg-secondary-line:`May update; YAML paths this rule can change when a fix is applied.` :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`
 
@@ -413,7 +413,7 @@ setting the archetype's external heat-capacity fractions of roof and wall,
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.omitted`, :term:`field.unused_value`, :term:`validator.fix_oscillation`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.capacitance <stebbsphysics.capacitance>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.building_archetype.fraction_heat_capacity_roof_external <archetypeproperties.fraction_heat_capacity_roof_external>`, :input:option:`sites[*].properties.building_archetype.fraction_heat_capacity_wall_external <archetypeproperties.fraction_heat_capacity_wall_external>`
 
    :bdg-secondary-line:`May update; YAML paths this rule can change when a fix is applied.` :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`
 
@@ -439,7 +439,7 @@ reflectivity, because their consistency is then not checked.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.same_value_unchecked`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.same_albedo_roof <stebbsphysics.same_albedo_roof>`, :input:option:`model.physics.stebbs.same_albedo_wall <stebbsphysics.same_albedo_wall>`, :input:option:`sites[*].properties.building_archetype.reflectivity_roof_external <archetypeproperties.reflectivity_roof_external>`, :input:option:`sites[*].properties.building_archetype.reflectivity_wall_external <archetypeproperties.reflectivity_wall_external>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.alb <rooflayer.alb>`, :input:option:`sites[*].properties.vertical_layers.walls.*.alb <walllayer.alb>`
 
 .. _validation-rule-same-emissivity:
 
@@ -463,7 +463,7 @@ external emissivity, because their consistency is then not checked.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.same_value_unchecked`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.same_emissivity_roof <stebbsphysics.same_emissivity_roof>`, :input:option:`model.physics.stebbs.same_emissivity_wall <stebbsphysics.same_emissivity_wall>`, :input:option:`sites[*].properties.building_archetype.emissivity_roof_external <archetypeproperties.emissivity_roof_external>`, :input:option:`sites[*].properties.building_archetype.emissivity_wall_external <archetypeproperties.emissivity_wall_external>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.emis <rooflayer.emis>`, :input:option:`sites[*].properties.vertical_layers.walls.*.emis <walllayer.emis>`
 
 .. _validation-rule-wwr-wall-window-cleanup:
 
@@ -488,6 +488,6 @@ blocking contradiction, and no fixes are applied.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.unused_value`, :term:`validator.fix_oscillation`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.capacitance <stebbsphysics.capacitance>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.same_albedo_wall <stebbsphysics.same_albedo_wall>`, :input:option:`model.physics.stebbs.same_emissivity_wall <stebbsphysics.same_emissivity_wall>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (19 settings), :input:option:`sites[*].properties.stebbs.convection_coefficient_wall_external <stebbsproperties.convection_coefficient_wall_external>`, :input:option:`sites[*].properties.stebbs.convection_coefficient_wall_internal <stebbsproperties.convection_coefficient_wall_internal>`, :input:option:`sites[*].properties.stebbs.convection_coefficient_window_external <stebbsproperties.convection_coefficient_window_external>`, :input:option:`sites[*].properties.stebbs.convection_coefficient_window_internal <stebbsproperties.convection_coefficient_window_internal>`
 
    :bdg-secondary-line:`May update; YAML paths this rule can change when a fix is applied.` :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`

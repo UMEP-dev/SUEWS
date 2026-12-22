@@ -1,0 +1,81 @@
+"""Each check declares exactly the configuration fields it reads."""
+
+import pytest
+from validator_field_reads import (
+    WHOLE_FILE_CHECKS,
+    configurations,
+    observe,
+    schema_blocks,
+    schema_fields,
+)
+
+from supy.data_model.validation.catalogue.field_paths import field_paths
+from supy.data_model.validation.catalogue.rules_core import RulesRegistry
+
+pytestmark = pytest.mark.unit
+
+CATALOGUE = RulesRegistry.catalogue()
+DECLARED = {
+    check: set(meta.reads)
+    for check, meta in CATALOGUE.items()
+    if meta.reads and check not in WHOLE_FILE_CHECKS
+}
+
+
+@pytest.fixture(scope="module")
+def observed():
+    """Run the checks once and share what they read."""
+    return observe(configurations())
+
+
+def test_whole_file_checks_are_the_only_ones_that_name_no_field():
+    assert {
+        check
+        for check in CATALOGUE
+        if set(CATALOGUE[check].reads) == {"model", "sites"}
+    } == (WHOLE_FILE_CHECKS)
+
+
+@pytest.mark.parametrize("check", sorted(DECLARED))
+def test_declared_paths_are_schema_fields(check):
+    """A path under a renamed or removed field must not stay declared."""
+    assert not DECLARED[check] - schema_fields() - schema_blocks()
+
+
+def test_every_check_with_a_declaration_runs(observed):
+    """The comparison below says nothing about a check that never ran."""
+    assert set(DECLARED) == observed.ran - WHOLE_FILE_CHECKS
+
+
+@pytest.mark.parametrize("check", sorted(DECLARED))
+def test_fields_read_are_declared(observed, check):
+    undeclared = observed.fields[check] - DECLARED[check]
+    assert not undeclared, f"{check} reads undeclared fields: {sorted(undeclared)}"
+
+
+@pytest.mark.parametrize("check", sorted(DECLARED))
+def test_blocks_are_declared_only_where_the_block_itself_is_asked_for(observed, check):
+    """A block name must not stand in for the fields read inside it."""
+    declared = DECLARED[check]
+    asked = observed.blocks[check]
+    assert not (declared & schema_blocks()) - asked
+    uncovered = {
+        block
+        for block in asked
+        if not any(path == block or path.startswith(f"{block}.") for path in declared)
+    }
+    assert not uncovered, f"{check} asks for undeclared blocks: {sorted(uncovered)}"
+
+
+def test_patterns_expand_to_single_fields():
+    assert field_paths("a.<vegetated>.{x,y}", "a.grass.x", "b.*.c") == (
+        "a.evetr.x",
+        "a.evetr.y",
+        "a.dectr.x",
+        "a.dectr.y",
+        "a.grass.x",
+        "a.grass.y",
+        "b.*.c",
+    )
+    with pytest.raises(KeyError):
+        field_paths("a.<vegetation>.x")

@@ -149,7 +149,7 @@ def test_land_cover_and_initial_state_temperatures_reads_metadata_and_acyclic_gr
     catalogue = RulesRegistry.catalogue()
 
     land_cover_meta = catalogue["land_cover"]
-    assert "sites.*.initial_states" in land_cover_meta.reads
+    assert "sites.*.initial_states.paved.soilstore" in land_cover_meta.reads
 
     # The STEBBS reads of initial_state_temperatures are witnessed by public
     # behaviour in test_validator_rule_catalogue.py

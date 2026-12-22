@@ -134,7 +134,7 @@ File and configuration codes
 
       *Reported by:* :ref:`Configuration completeness <validation-rule-schema-completeness>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Restart and streaming output settings <validation-rule-restart-readiness>`
 
-      *Related settings:* :input:option:`model.control.output <modelcontrol.output>`
+      *Related settings:* :input:option:`model.control.forcing.timestamp_reference <forcingcontrol.timestamp_reference>`, :input:option:`model.control.output <modelcontrol.output>`, :input:option:`model.control.tstep <modelcontrol.tstep>`
 
 Field and value codes
 ---------------------
@@ -268,7 +268,7 @@ Field and value codes
 
       *Reported by:* :ref:`Experimental schemes in use <validation-rule-experimental-features>`
 
-      *Related settings:* :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`
+      *Related settings:* :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
 
    scheme.incompatible
       Selected physics or model options are incompatible with each other.
@@ -392,10 +392,14 @@ Run, forcing and output codes
 
       *Reported by:* :ref:`Output interval and clocks <validation-rule-output-stream-chunk>`
 
+      *Related settings:* :input:option:`model.control.forcing.timestamp_reference <forcingcontrol.timestamp_reference>`, :input:option:`model.control.output <modelcontrol.output>`
+
    output.timestamp_reference
       Output timestamp reference conflicts with the site timezone or daylight saving configuration.
 
       *Reported by:* :ref:`Output time zone and daylight saving <validation-rule-output-daylight-timezone>`
+
+      *Related settings:* :input:option:`model.control.output.timestamp_reference <outputcontrol.timestamp_reference>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`, :input:option:`sites[*].properties.timezone <siteproperties.timezone>`
 
 .. _validation-codes-run:
 
@@ -612,6 +616,8 @@ Site and surface codes
 
       *Reported by:* :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
 
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
+
 Building and radiation codes
 ----------------------------
 
@@ -627,7 +633,7 @@ Building and radiation codes
 
       *Reported by:* :ref:`Building radiation properties <validation-rule-archetype-properties>`
 
-      *Related settings:* :input:option:`model.physics.stebbs <modelphysics.stebbs>`
+      *Related settings:* :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
 
    building.same_value_archetype_differs
       Building archetype facet property differs from the uniform vertical layer value while same-value mode is enabled.
@@ -669,21 +675,21 @@ Building and radiation codes
 
       *Reported by:* :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
 
-      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
 
    spartacus.ground_veg_missing
       SPARTACUS upper layers contain vegetation while the ground-level vegetation fraction is zero.
 
       *Reported by:* :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
 
-      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
 
    spartacus.height_exceeds_domain
       Building or tree height exceeds the top of the SPARTACUS vertical layer domain.
 
       *Reported by:* :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
 
-      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
 
    spartacus.lowest_layer_mismatch
       Lowest SPARTACUS vertical layer fraction does not match the surface plan fraction.
@@ -695,7 +701,7 @@ Building and radiation codes
 
       *Reported by:* :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
 
-      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
 
 .. _validation-codes-stebbs:
 
@@ -716,7 +722,7 @@ Building and radiation codes
 
       *Reported by:* :ref:`Occupancy and metabolism <validation-rule-occupants-metabolism>`
 
-      *Related settings:* :input:option:`model.physics.stebbs <modelphysics.stebbs>`
+      *Related settings:* :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
 
    stebbs.setpoint_unusual
       STEBBS heating or cooling setpoint lies outside the typical comfort range.

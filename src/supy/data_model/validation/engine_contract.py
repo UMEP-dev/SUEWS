@@ -308,10 +308,13 @@ def _site_reads(rule_id, site, reads, *, water_observed: bool = False):
         # The rule counts an unusable STEBBS switch or EHC coupling as off, so
         # neither holds back the scalars that do not depend on them.
         paths = tuple(
-            _FRACTIONS if path == _SITE + "land_cover" else path
+            path
             for path in reads
             if path
-            not in {"model.physics.stebbs", "model.physics.ehc_surface_coupling"}
+            not in {
+                "model.physics.stebbs.enabled",
+                "model.physics.ehc_surface_coupling",
+            }
         )
     elif rule_id == "irrigation_engine_inputs_present":
         paths = ("model.physics.water_use",)

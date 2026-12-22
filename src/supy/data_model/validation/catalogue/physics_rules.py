@@ -3,7 +3,7 @@ from contextlib import suppress
 from dataclasses import replace
 from typing import List
 
-from supy.data_model.core.field_names import latest_legacy_names
+from supy.data_model.core.field_names import latest_legacy_names, spellings_of
 
 from ...core.model import (
     REQUIRED_PHYSICS_OPTIONS,
@@ -71,6 +71,7 @@ from ..rules.typed_view import (
     surface_fraction,
 )
 from ..source_values import source_view
+from .field_paths import field_paths, property_paths
 from .rules_core import (
     RulesRegistry,
     ValidationResult,
@@ -131,7 +132,13 @@ def validate_spartacus_dependencies(
     category="PHYSICS",
     blocking_class="invariant",
     fix="none",
-    reads=("model.physics",),
+    reads=field_paths(
+        "model.physics.stebbs.{capacitance,enabled,setpoint}",
+        "model.physics.{emissions,frontal_area_index,net_radiation,ohm_inc_qf,"
+        "roughness_length_heat,roughness_length_momentum,roughness_sublayer,"
+        "roughness_sublayer_level,snow_use,soil_moisture,stability,storage_heat,"
+        "surface_conductance,water_use}",
+    ),
     switch_paths=(
         *(f"model.physics.{opt}" for opt in REQUIRED_PHYSICS_OPTIONS),
         "model.physics.stebbs.enabled",
@@ -217,7 +224,9 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
                 ValidationResult(
                     status="ERROR",
                     category="PHYSICS",
-                    code="value.wrong_type" if kind == "malformed" else absent_field_code(path),
+                    code="value.wrong_type"
+                    if kind == "malformed"
+                    else absent_field_code(path),
                     parameter=path,
                     message=f"Physics parameter '{key}' {problem}. This parameter controls critical model behaviour and must be set for proper simulation.",
                     suggested_value=f"Set '{key}' to an appropriate non-null value. Check documentation for parameter details: https://docs.suews.io/stable",
@@ -638,7 +647,10 @@ def _locate_displaced_ohm_error(results, written_paths):
     written = display_switch_path(switch, written_paths or {})
     if canonical_switch_path(written) != switch:
         for finding in results:
-            if finding.status == "ERROR" and finding.parameter == "storageheatmethod-ohmincqf":
+            if (
+                finding.status == "ERROR"
+                and finding.parameter == "storageheatmethod-ohmincqf"
+            ):
                 finding.path = written
 
 
@@ -648,9 +660,12 @@ def _locate_displaced_ohm_error(results, written_paths):
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics",
-        "sites.*.properties.land_cover",
-        "sites.*.properties.soil_observation",
+        *field_paths(
+            "model.physics.stebbs.{capacitance,enabled}",
+            "model.physics.{emissions,net_radiation,ohm_inc_qf,roughness_sublayer,"
+            "stability,storage_heat}",
+        ),
+        *property_paths("land_cover.bldgs.sfr"),
     ),
     depends_on=("physics_params",),
     switch_paths=(
@@ -735,7 +750,9 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
         netradiationmethod=netradiationmethod,
         stebbsmethod=stebbsmethod,
     )
-    _locate_displaced_ohm_error(storage_results, getattr(context, "written_switch_paths", None))
+    _locate_displaced_ohm_error(
+        storage_results, getattr(context, "written_switch_paths", None)
+    )
     results.extend(storage_results)
 
     # RC/capacitance method and STEBBS compatibility check
@@ -808,10 +825,8 @@ def _when_rsl_variable(view: TypedConfigView) -> bool:
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics.roughness_sublayer",
-        "sites.*.name",
-        "sites.*.gridiv",
-        "sites.*.properties.land_cover.bldgs",
+        *field_paths("sites.*.{name,gridiv}", "model.physics.roughness_sublayer"),
+        *property_paths("land_cover.bldgs.{faibldg,sfr}"),
     ),
     depends_on=("physics_params",),
     switch_paths=("model.physics.roughness_sublayer",),
@@ -883,11 +898,8 @@ def _when_building_dyohm(view: TypedConfigView) -> bool:
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics.storage_heat",
-        "sites.*.name",
-        "sites.*.gridiv",
-        "sites.*.properties.land_cover.bldgs",
-        "sites.*.properties.lambda_c",
+        *field_paths("sites.*.{name,gridiv}", "model.physics.storage_heat"),
+        *property_paths("lambda_c", "land_cover.bldgs.thermal_layers.{dz,k,rho_cp}"),
     ),
     depends_on=("physics_params",),
     switch_paths=("model.physics.storage_heat",),
@@ -994,10 +1006,27 @@ _SCHEME_FIELD_PATHS = tuple(
 )
 
 
+# The gated fields and ``storage_heat``, which decides whether they are read.
+_SCHEME_INPUT_SPELLINGS = tuple(
+    spelling
+    for name in ("storage_heat", *ModelPhysics._SCHEME_GATED_PHYSICS_FIELDS)
+    for spelling in spellings_of("ModelPhysics", name)
+)
+
+
 def _scheme_inputs(view):
     if view.physics.rejected:
         return {}, dict.fromkeys(_SCHEME_FIELD_PATHS, False)
-    physics_doc = {"model": {"physics": thaw_for_source_view(view.physics.raw)}}
+    raw = view.physics.raw
+    physics_doc = {
+        "model": {
+            "physics": {
+                key: thaw_for_source_view(raw[key])
+                for key in _SCHEME_INPUT_SPELLINGS
+                if key in raw
+            }
+        }
+    }
     with suppress(TypeError, ValueError):
         flatten_valid_selectors(physics_doc)
     flat_physics = physics_doc["model"]["physics"]
@@ -1180,7 +1209,17 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
-    reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
+    reads=(
+        *field_paths("sites.*.gridiv", "model.physics.stebbs.{capacitance,enabled}"),
+        *property_paths(
+            "building_archetype.{conductivity_roof_outer,conductivity_wall_outer,"
+            "density_roof_outer,density_wall_outer,"
+            "fraction_heat_capacity_roof_external,"
+            "fraction_heat_capacity_wall_external,specific_heat_capacity_roof_outer,"
+            "specific_heat_capacity_wall_outer,thickness_roof_outer,"
+            "thickness_wall_outer}",
+        ),
+    ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
     switch_paths=("model.physics.stebbs.capacitance",),
@@ -1301,9 +1340,16 @@ def validate_model_option_same_albedo_facet(site_data, facet, *, site_view=None)
     blocking_class="advisory",
     fix="none",
     reads=(
-        "model.physics.stebbs",
-        "sites.*.properties.vertical_layers",
-        "sites.*.properties.building_archetype",
+        *field_paths(
+            "sites.*.gridiv",
+            "model.physics.stebbs.{enabled,same_albedo_roof,same_albedo_wall}",
+        ),
+        *property_paths(
+            "building_archetype.{reflectivity_roof_external,"
+            "reflectivity_wall_external}",
+            "vertical_layers.roofs.*.alb",
+            "vertical_layers.walls.*.alb",
+        ),
     ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
@@ -1367,9 +1413,15 @@ def validate_model_option_same_albedo(context) -> List[ValidationResult]:
     blocking_class="advisory",
     fix="none",
     reads=(
-        "model.physics.stebbs",
-        "sites.*.properties.vertical_layers",
-        "sites.*.properties.building_archetype",
+        *field_paths(
+            "sites.*.gridiv",
+            "model.physics.stebbs.{enabled,same_emissivity_roof,same_emissivity_wall}",
+        ),
+        *property_paths(
+            "building_archetype.{emissivity_roof_external,emissivity_wall_external}",
+            "vertical_layers.roofs.*.emis",
+            "vertical_layers.walls.*.emis",
+        ),
     ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
@@ -1554,9 +1606,7 @@ def _effective_rsl_canopy_height(
         return None
 
     zh = (
-        (bldgh or 0.0) * w_bldg
-        + (evetrh or 0.0) * w_evetr
-        + (dectrh or 0.0) * w_dectr
+        (bldgh or 0.0) * w_bldg + (evetrh or 0.0) * w_evetr + (dectrh or 0.0) * w_dectr
     ) / pai
     if rslmethod_val == 2 and not (
         RSL_PAI_LOWER < pai < RSL_PAI_UPPER and zh > _RSL_ZH_MIN
@@ -1674,12 +1724,23 @@ def _highest_rsl_canopy(
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics",
-        "sites.*.properties.z",
-        "sites.*.properties.land_cover",
-        "sites.*.properties.building_archetype",
-        "sites.*.properties.vertical_layers",
-        "sites.*.initial_states",
+        *field_paths(
+            "sites.*.gridiv",
+            "model.physics.stebbs.enabled",
+            "model.physics.{net_radiation,roughness_sublayer}",
+            "sites.*.initial_states.dectr.porosity_id",
+        ),
+        *property_paths(
+            "building_archetype.archetype_height",
+            "land_cover.bldgs.bldgh",
+            "land_cover.dectr.lai.{lai_max,lai_min}",
+            "land_cover.dectr.{height_deciduous_tree,porosity_max_deciduous,"
+            "porosity_min_deciduous}",
+            "land_cover.evetr.height_evergreen_tree",
+            "land_cover.{bldgs,evetr,dectr}.sfr",
+            "vertical_layers.height",
+            "z",
+        ),
     ),
     depends_on=("land_cover",),
     switch_paths=(
@@ -1970,10 +2031,14 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics.frontal_area_index",
-        "sites.*.properties.land_cover",
-        "sites.*.properties.surfacearea",
-        "sites.*.properties.n_buildings",
+        *field_paths("sites.*.gridiv", "model.physics.frontal_area_index"),
+        *property_paths(
+            "land_cover.bldgs.{bldgh,faibldg}",
+            "land_cover.dectr.{fai_deciduous_tree,height_deciduous_tree}",
+            "land_cover.evetr.{fai_evergreen_tree,height_evergreen_tree}",
+            "land_cover.{bldgs,evetr,dectr}.sfr",
+            "{n_buildings,surfacearea}",
+        ),
     ),
     depends_on=("land_cover",),
     switch_paths=("model.physics.frontal_area_index",),

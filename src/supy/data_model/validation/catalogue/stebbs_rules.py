@@ -22,6 +22,7 @@ from ..rules.typed_view import (
     read_field,
     stebbs_switch as _switch,
 )
+from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
 from .rules_core import (
     RulesRegistry,
     ValidationResult,
@@ -123,7 +124,15 @@ def check_archetype_radiation_properties(archetype_data, facet):
     category="Archetype",
     blocking_class="invariant",
     fix="none",
-    reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
+    reads=(
+        *field_paths("sites.*.gridiv", "model.physics.stebbs.enabled"),
+        *property_paths(
+            "building_archetype.{absorptivity_roof_external,"
+            "absorptivity_wall_external,reflectivity_roof_external,"
+            "reflectivity_wall_external,transmissivity_roof_external,"
+            "transmissivity_wall_external}",
+        ),
+    ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
     when_description="STEBBS active",
@@ -182,7 +191,13 @@ def check_archetype_properties(context):
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
-    reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
+    reads=(
+        *field_paths("sites.*.gridiv", "model.physics.stebbs.enabled"),
+        *property_paths(
+            "building_archetype.occupants",
+            "building_archetype.profile_metabolism.<day>",
+        ),
+    ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
     when_description="STEBBS active",
@@ -256,7 +271,10 @@ def check_occupants_metabolism(context):
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
-    reads=("model.physics.stebbs", "sites.*.properties.stebbs"),
+    reads=(
+        *field_paths("sites.*.gridiv", "model.physics.stebbs.enabled"),
+        *property_paths("stebbs.{daylight_control,threshold_lighting_illuminance}"),
+    ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.stebbs.daylight_control",),
     when_description="STEBBS active",
@@ -322,7 +340,9 @@ def check_daylight_control(context):
                         ValidationResult(
                             status="ERROR",
                             category="MODEL_OPTIONS",
-                            code=absent_field_code("stebbs.threshold_lighting_illuminance"),
+                            code=absent_field_code(
+                                "stebbs.threshold_lighting_illuminance"
+                            ),
                             parameter="stebbs.threshold_lighting_illuminance",
                             site_index=site.index,
                             site_gridid=site_gridid,
@@ -339,7 +359,13 @@ def check_daylight_control(context):
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
-    reads=("model.physics.stebbs", "sites.*.properties.stebbs"),
+    reads=(
+        *field_paths("sites.*.gridiv", "model.physics.stebbs.enabled"),
+        *property_paths(
+            "stebbs.{internal_shading,radiation_threshold_shading,"
+            "reduction_factor_shading,temperature_threshold_shading}",
+        ),
+    ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.stebbs.internal_shading",),
     when_description="STEBBS active",
@@ -414,7 +440,10 @@ def check_internal_shading(context):
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
-    reads=("model.physics.stebbs", "sites.*.properties.stebbs"),
+    reads=(
+        *field_paths("sites.*.gridiv", "model.physics.stebbs.enabled"),
+        *property_paths("stebbs.profile_flow_hot_water.<day>"),
+    ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.stebbs.profile_flow_hot_water",),
     when_description="STEBBS active",
@@ -505,7 +534,15 @@ def _unusual_setpoints(profile, *, heating):
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
-    reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
+    reads=(
+        *field_paths("model.physics.stebbs.{enabled,setpoint}"),
+        *property_paths(
+            "building_archetype.profile_setpoint_temperature_cooling_air.<day>",
+            "building_archetype.profile_setpoint_temperature_heating_air.<day>",
+            "building_archetype.{setpoint_temperature_cooling_air,"
+            "setpoint_temperature_heating_air}",
+        ),
+    ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
     switch_paths=("model.physics.stebbs.setpoint",),
@@ -571,12 +608,16 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                     ValidationResult(
                         status="ERROR",
                         category="MODEL_OPTIONS",
-                        code=absent_field_code("building_archetype.setpoint_temperature_heating_air"),
+                        code=absent_field_code(
+                            "building_archetype.setpoint_temperature_heating_air"
+                        ),
                         parameter="setpoint_temperature_heating_air",
                         path="building_archetype.setpoint_temperature_heating_air",
                         site_gridid=site_name,
                         site_index=site.index,
-                        message=checks.missing_setpoint_message("setpoint_temperature_heating_air"),
+                        message=checks.missing_setpoint_message(
+                            "setpoint_temperature_heating_air"
+                        ),
                         suggested_value="Set setpoint_temperature_heating_air to a valid temperature value.",
                     )
                 )
@@ -585,12 +626,16 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                     ValidationResult(
                         status="ERROR",
                         category="MODEL_OPTIONS",
-                        code=absent_field_code("building_archetype.setpoint_temperature_cooling_air"),
+                        code=absent_field_code(
+                            "building_archetype.setpoint_temperature_cooling_air"
+                        ),
                         parameter="setpoint_temperature_cooling_air",
                         path="building_archetype.setpoint_temperature_cooling_air",
                         site_gridid=site_name,
                         site_index=site.index,
-                        message=checks.missing_setpoint_message("setpoint_temperature_cooling_air"),
+                        message=checks.missing_setpoint_message(
+                            "setpoint_temperature_cooling_air"
+                        ),
                         suggested_value="Set setpoint_temperature_cooling_air to a valid temperature value.",
                     )
                 )
@@ -617,12 +662,16 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                     ValidationResult(
                         status="ERROR",
                         category="MODEL_OPTIONS",
-                        code=absent_field_code("building_archetype.profile_setpoint_temperature_heating_air"),
+                        code=absent_field_code(
+                            "building_archetype.profile_setpoint_temperature_heating_air"
+                        ),
                         parameter="profile_setpoint_temperature_heating_air",
                         path="building_archetype.profile_setpoint_temperature_heating_air",
                         site_gridid=site_name,
                         site_index=site_idx,
-                        message=checks.missing_setpoint_message("profile_setpoint_temperature_heating_air"),
+                        message=checks.missing_setpoint_message(
+                            "profile_setpoint_temperature_heating_air"
+                        ),
                         suggested_value="Set profile_setpoint_temperature_heating_air to a mapping with working_day and holiday keys, each mapping ten-minute slices to temperature.",
                     )
                 )
@@ -649,17 +698,23 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
                     ValidationResult(
                         status="ERROR",
                         category="MODEL_OPTIONS",
-                        code=absent_field_code("building_archetype.profile_setpoint_temperature_cooling_air"),
+                        code=absent_field_code(
+                            "building_archetype.profile_setpoint_temperature_cooling_air"
+                        ),
                         parameter="profile_setpoint_temperature_cooling_air",
                         path="building_archetype.profile_setpoint_temperature_cooling_air",
                         site_gridid=site_name,
                         site_index=site_idx,
-                        message=checks.missing_setpoint_message("profile_setpoint_temperature_cooling_air"),
+                        message=checks.missing_setpoint_message(
+                            "profile_setpoint_temperature_cooling_air"
+                        ),
                         suggested_value="Set profile_setpoint_temperature_cooling_air to a mapping with working_day and holiday keys, each mapping ten-minutes slice to temperature.",
                     )
                 )
             else:
-                cooling_out_of_range = _unusual_setpoints(cooling_profile, heating=False)
+                cooling_out_of_range = _unusual_setpoints(
+                    cooling_profile, heating=False
+                )
                 if cooling_out_of_range:
                     results.append(
                         ValidationResult(
@@ -678,13 +733,6 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
 
 
 _STEBBS_MASTER = "model.physics.stebbs.enabled"
-_STEBBS_READS = (
-    "model.physics.stebbs",
-    "sites.*.name",
-    "sites.*.gridiv",
-    "sites.*.properties.stebbs",
-    "sites.*.properties.building_archetype",
-)
 _SURFACES = {
     f"same_{prop}_{facet}": (f"{facet}s", field, f"{attr}_{facet}_external", prop)
     for facet in ("wall", "roof")
@@ -763,9 +811,14 @@ def _findings(site, parameter, code, errors):
     category="MODEL_OPTIONS",
     blocking_class="experimental_feature",
     reads=(
-        *_STEBBS_READS,
-        "model.physics.storage_heat",
-        "model.physics.ehc_surface_coupling",
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.stebbs.enabled",
+            "model.physics.{ehc_surface_coupling,storage_heat}",
+        ),
+        *property_paths(
+            "building_archetype", "stebbs.temperature_air_indoor_initial"
+        ),
     ),
     switch_paths=(
         _STEBBS_MASTER,
@@ -801,7 +854,9 @@ def check_blocks(context):
         ):
             key = field.partition(".")[2]
             code = (
-                scalar_value_code(values[key], field) if key else absent_field_code(field)
+                scalar_value_code(values[key], field)
+                if key
+                else absent_field_code(field)
             )
             results.extend(_findings(site, "properties", code, [error]))
     return results
@@ -853,7 +908,19 @@ def _scheduled_setpoints(view):
     "ten_minute_profile_keys",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
-    reads=_STEBBS_READS,
+    reads=(
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.stebbs.{enabled,setpoint}",
+        ),
+        *property_paths(
+            "building_archetype.profile_metabolism.<day>",
+            "building_archetype.profile_setpoint_temperature_cooling_air.<day>",
+            "building_archetype.profile_setpoint_temperature_heating_air.<day>",
+            "stebbs.profile_appliance.<day>",
+            "stebbs.profile_flow_hot_water.<day>",
+        ),
+    ),
     codes=("profile.bad_keys",),
 )
 def check_profile_keys(context):
@@ -880,7 +947,19 @@ def check_profile_keys(context):
     "stebbs_ten_minute_profiles_complete",
     category="MODEL_OPTIONS",
     blocking_class="experimental_feature",
-    reads=_STEBBS_READS,
+    reads=(
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.stebbs.{enabled,setpoint}",
+        ),
+        *property_paths(
+            "building_archetype.profile_metabolism.<day>",
+            "building_archetype.profile_setpoint_temperature_cooling_air.<day>",
+            "building_archetype.profile_setpoint_temperature_heating_air.<day>",
+            "stebbs.profile_appliance.<day>",
+            "stebbs.profile_flow_hot_water.<day>",
+        ),
+    ),
     read_when_paths=("sites.*.properties.building_archetype",),
     switch_paths=(_STEBBS_MASTER,),
     when=_active,
@@ -963,7 +1042,13 @@ def check_profiles(context):
     "stebbs_required_parameters",
     category="MODEL_OPTIONS",
     blocking_class="experimental_feature",
-    reads=_STEBBS_READS,
+    reads=(
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.stebbs.{capacitance,enabled}",
+        ),
+        *STEBBS_PARAMETER_PATHS,
+    ),
     read_when_paths=("sites.*.properties.building_archetype",),
     switch_paths=(_STEBBS_MASTER,),
     when=_active,
@@ -1014,7 +1099,19 @@ def check_required_parameters(context):
     "same_surface_property_uniform",
     category="MODEL_OPTIONS",
     blocking_class="experimental_feature",
-    reads=(*_STEBBS_READS, "sites.*.properties.vertical_layers"),
+    reads=(
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.stebbs.{enabled,same_albedo_roof,same_albedo_wall,"
+            "same_emissivity_roof,same_emissivity_wall}",
+        ),
+        *property_paths(
+            "building_archetype.{emissivity_roof_external,emissivity_wall_external,"
+            "reflectivity_roof_external,reflectivity_wall_external}",
+            "vertical_layers.roofs.*.{alb,emis}",
+            "vertical_layers.walls.*.{alb,emis}",
+        ),
+    ),
     read_when_paths=("sites.*.properties.building_archetype",),
     switch_paths=(
         _STEBBS_MASTER,

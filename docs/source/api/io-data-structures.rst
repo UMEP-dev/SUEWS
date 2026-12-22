@@ -114,16 +114,22 @@ Users should follow the dimensionality requirements when preparing or modifying 
 
 The details of all forcing variables can be found in :doc:`/data-structures/df_forcing`.
 
-Missing values can be specified with ``-999``, which is the default NaN value accepted by SUEWS.
+Use ``-999`` for missing values only in columns that are optional or that the
+selected physics methods do not read. Fill gaps in every other column before the
+run. When SUEWS resamples a coarser forcing file, it fills remaining gaps from
+neighbouring values without an error; a run stops with ``ValueError`` only when
+``-999`` is still present in a column it needs.
 
 .. note::
 
    The index of ``df_forcing`` **must be** a ``DatetimeIndex``. The model
    time step is set by ``model.control.tstep`` in the configuration (in
-   seconds); forcing data loaded through
+   seconds); coarser forcing data loaded through
    :meth:`~supy.SUEWSSimulation.update_forcing` or from the configuration are
-   resampled to that time step. The hourly sample forcing is therefore held
-   at the sample configuration's 300 s time step:
+   resampled to that time step. Finer forcing is not averaged to it, and
+   :meth:`~supy.SUEWSSimulation.run` then raises ``ForcingCadenceError``. The
+   hourly sample forcing is therefore held at the sample configuration's 300 s
+   time step:
 
    .. code-block:: python
 
@@ -207,7 +213,9 @@ artefact for new object-oriented workflows.
 
 The checkpoint does not contain the full YAML configuration or forcing data. To
 continue a run, load the same YAML configuration, attach the next forcing
-period, and run from ``SUEWSSimulation.from_checkpoint(...)``. State-only
+period, and run from ``SUEWSSimulation.from_checkpoint(...)``. This does not load
+the forcing file named in the configuration, so a run needs
+``update_forcing(...)`` first. State-only
 checkpoint schema version 1 lacks the elapsed timer metadata required for
 correct continuation, schema version 2 used the legacy ``[D 00:00, D 23:55]``
 ``DailyState`` accumulation window, schema version 3 carried timer fields that
@@ -215,7 +223,11 @@ DyOHM no longer uses, and schema version 4 carried state of the retired AnOHM
 storage-heat scheme. SUEWS refuses all four: rerun the preceding segment to save
 a checkpoint with the current schema version 5. Chunked and restarted outputs
 are expected to match uninterrupted outputs within relative and absolute
-tolerances of ``1e-12``.
+tolerances of ``1e-12``. This needs the same forcing at every model time step.
+A forcing file coarser than the model time step is interpolated, so a file that
+starts at the segment boundary gives slightly different values within its first
+interval. To avoid that, attach one file that covers both periods and select the
+second with ``start_date`` and ``end_date``.
 
 .. code-block:: python
 

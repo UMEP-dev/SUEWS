@@ -815,11 +815,6 @@ def _location_segments(
     return tuple(segments)
 
 
-def field_path_from_loc(loc, raw=None, error=None) -> str | None:
-    """Return a display path for a Pydantic error."""
-    return field_label(_location_segments(loc, raw, error)) or None
-
-
 def _validation_errors(exc: BaseException) -> list[dict[str, Any]]:
     """Return the Pydantic errors behind *exc*, following the exception chain.
 

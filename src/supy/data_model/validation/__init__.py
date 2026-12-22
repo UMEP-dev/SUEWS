@@ -9,18 +9,13 @@ shared validation rules, and core validation utilities.
 from ..._env import logger_supy
 
 # Core validation utilities
-from .core.utils import (
-    check_missing_params,
-    validate_only_when_complete,
-    warn_missing_params,
-)
+from .core.utils import check_missing_params
 
 # Three-valued rule applicability
 from .applicability import (
     RuleApplicability,
     decide_catalogue_applicability,
     decide_rule_applicability,
-    gating_switches_for_catalogue,
 )
 
 # Public validation engine & report schema
@@ -49,7 +44,6 @@ from .catalogue import (
     STATIC_RULE_CATALOGUE,
     ValidationProfile,
     blocking_for_profile,
-    build_recheck_dependency_graph,
     build_rule_dependency_graph,
     compute_config_verdict,
     compute_rule_verdict,
@@ -88,7 +82,6 @@ __all__ = [
     "assess_simulation_readiness",
     "blocking_for_profile",
     "build_experimental_feature_issues",
-    "build_recheck_dependency_graph",
     "build_rule_dependency_graph",
     "check_missing_params",
     "check_public_mode_restrictions",
@@ -99,13 +92,10 @@ __all__ = [
     "decide_rule_applicability",
     "detect_patch_conflicts",
     "evaluate_runtime_readiness_for_config",
-    "gating_switches_for_catalogue",
     "logger_supy",
     "resolve_rule_execution_order",
     "summarise_readiness",
     "validate",
     "validate_config",
     "validate_input_file",
-    "validate_only_when_complete",
-    "warn_missing_params",
 ]

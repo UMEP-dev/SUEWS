@@ -11,8 +11,7 @@ public configuration and engine routes:
 2. Post-construction live mutations before or after ``SUEWSSimulation``
    initialisation at ``update_config``, ``sim.run``, ``config_to_engine_yaml``,
    ``_grid_config_jsons``, ``to_df_state``, and ``from_state``.
-3. CLI / Phase C validation (``suews validate -p C`` and
-   ``collect_phase_c_issues``).
+3. CLI / Phase C validation (``suews validate`` and ``validate_phase_c``).
 4. Direct resolved native Rust engine (``suews_bridge.run_suews``).
 
 Inactive vegetated surfaces (``sfr == 0``) with ``lai_max == 0`` or omitted
@@ -49,7 +48,7 @@ from supy import SUEWSSimulation
 from supy.cmd.suews_cli import cli
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core.type import RefValue
-from supy.data_model.validation.pipeline.consistency_checks import collect_phase_c_issues
+from supy.data_model.validation.pipeline.consistency_checks import validate_phase_c
 
 _run_rust_mod = import_module("supy._run_rust")
 _check_rust_available = _run_rust_mod._check_rust_available
@@ -496,11 +495,11 @@ def test_cli_validate_and_phase_c_reject_active_zero_lai_max_and_accept_inactive
     sample_dict: dict[str, Any],
     tmp_path: Path,
 ) -> None:
-    """``suews validate -p C`` and ``collect_phase_c_issues`` enforce the active ``lai_max`` guard."""
+    """``suews validate`` and ``validate_phase_c`` enforce the active ``lai_max`` guard."""
     bad_data = _with_veg_lai_max(sample_dict, "grass", {"value": 0.0}, active=True)
     bad_path = _write_yaml(bad_data, tmp_path / "cli_bad_grass.yml")
 
-    issues = collect_phase_c_issues(str(bad_path))
+    issues = [i for i in validate_phase_c(str(bad_path)).issues if i.severity == "ERROR"]
     assert any(
         "properties.land_cover.grass.lai.lai_max" in issue.message
         and "must be positive (> 0)" in issue.message
@@ -518,7 +517,8 @@ def test_cli_validate_and_phase_c_reject_active_zero_lai_max_and_accept_inactive
 
     good_data = _with_veg_lai_max(sample_dict, "grass", {"value": 0.0}, active=False)
     good_path = _write_yaml(good_data, tmp_path / "cli_inactive_grass.yml")
-    assert collect_phase_c_issues(str(good_path)) == []
+    good_issues = validate_phase_c(str(good_path)).issues
+    assert [i for i in good_issues if i.severity == "ERROR"] == []
 
 
 def test_annotated_yaml_fail_path_still_raises_and_writes_file(

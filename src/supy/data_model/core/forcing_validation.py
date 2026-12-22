@@ -40,13 +40,6 @@ def _resolve(value: Any) -> Any:
     return value
 
 
-def _matches_option_value(actual_value: Any, option_value: int) -> bool:
-    """Return True when a scalar or per-grid iterable selects ``option_value``."""
-    if isinstance(actual_value, (list, tuple, set, frozenset)):
-        return option_value in actual_value
-    return actual_value == option_value
-
-
 def _option_values(value: Any) -> tuple[Any, ...]:
     """Return scalar or per-grid selector values as an aligned tuple."""
     resolved = _resolve(value)

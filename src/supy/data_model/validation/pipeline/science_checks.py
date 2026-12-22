@@ -36,17 +36,13 @@ from ..core.yaml_helpers import (
     get_mean_annual_air_temperature as _get_mean_annual_air_temperature,
     get_mean_monthly_air_temperature as _get_mean_monthly_air_temperature,
     get_monthly_air_temperature_diffmax as _get_monthly_air_temperature_diffmax,
-    get_ref_or_bare,
-    get_value_safe,
     parse_simulation_bounds,
-    set_ref_or_bare,
 )
 from .document import (
     ConfigPatch,
     _apply_verified_patches_in_place,
     _assert_no_aliased_containers,
     _prepare_working_dict,
-    site_gridid as _doc_site_gridid,
     thaw_copy,
 )
 from .patch_normaliser import (
@@ -59,7 +55,6 @@ from .patch_normaliser import (
 from .patches import (
     PatchPlan,
     SiteIdentityIndex,
-    _at_target_temperature,
     _replay_scope,
     _staged_replay_states,
     _unsafe_wall_targets,
@@ -81,16 +76,8 @@ from .structure_checks import forcing_date_bounds
 from ..catalogue import (
     SFR_FRACTION_TOL,
     RuleEvaluationRecord,
-    ValidationContext,
     ValidationResult,
     compute_rule_verdict,
-)
-from ..catalogue.other_rules import (
-    _check_surface_parameters as _rules_check_surface_parameters,
-    check_missing_vegetation_albedo as _rules_check_missing_vegetation_albedo,
-    validate_geographic_parameters as _rules_validate_geographic_parameters,
-    validate_irrigation_doy,
-    validate_irrigation_parameters as _rules_validate_irrigation_parameters,
 )
 from ..catalogue.rules_core import (
     STATIC_RULE_CATALOGUE,
@@ -504,59 +491,6 @@ def _adjustment_to_suggestion(adjustment: ScientificAdjustment) -> ScienceSugges
     )
 
 
-def get_site_gridid(site_data: dict) -> int:
-    """
-    Extract GRIDID from site data, handling both direct and RefValue formats.
-
-    Parameters
-    ----------
-    site_data : dict
-        Dictionary containing site information, which may include a 'gridiv' key.
-
-    Returns
-    -------
-    int or None
-        The GRIDID value if found, otherwise None.
-    """
-    return _doc_site_gridid(site_data)
-
-
-def extract_simulation_parameters(yaml_data: dict) -> Tuple[int, str, str]:
-    """
-    Extract model year, start date, and end date from YAML configuration.
-
-    Parameters
-    ----------
-    yaml_data : dict
-        Dictionary containing the parsed YAML data, expected to have the structure:
-        {'model': {'control': {'start_time': str, 'end_time': str}}}
-
-    Returns
-    -------
-    Tuple[int, str, str]
-        A tuple containing:
-            - model_year (int): The year extracted from 'start_time'.
-            - start_date (str): The calendar day of 'start_time' as 'YYYY-MM-DD'.
-            - end_date (str): The calendar day of 'end_time' as 'YYYY-MM-DD'.
-
-    Raises
-    ------
-    ValueError
-        If 'start_time' or 'end_time' is missing or is neither a date
-        (YYYY-MM-DD) nor a timestamp (YYYY-MM-DD HH:MM).
-
-    Notes
-    -----
-    All validation errors are collected and reported together in the exception
-    message. A timestamp bound is reduced to its calendar day here, because the
-    seasonal and climatological adjustments only need the day.
-    """
-    errors, model_year, start_date, end_date = parse_simulation_bounds(yaml_data)
-    if errors:
-        raise ValueError("; ".join(errors))
-    return model_year, start_date, end_date
-
-
 def resolve_simulation_parameters(
     yaml_data: dict,
     yaml_dir: Path | None = None,
@@ -661,58 +595,6 @@ def resolve_simulation_parameters(
             )
         )
     return model_year, start_date, end_date, notes
-
-
-def _check_surface_parameters(surface_props: dict, surface_type: str) -> List[str]:
-    """Delegate to the canonical surface-parameter check in ``catalogue.other_rules``."""
-    return _rules_check_surface_parameters(surface_props, surface_type)
-
-
-def validate_geographic_parameters(
-    yaml_data: dict,
-    *,
-    effective_fixes: str = "suggest",
-    model_year: Optional[int] = None,
-) -> List[ValidationResult]:
-    """Delegate to the canonical geographic rule in ``catalogue.other_rules``."""
-    if model_year is None:
-        model_cfg = yaml_data.get("model") if isinstance(yaml_data, Mapping) else None
-        control_cfg = (
-            model_cfg.get("control") if isinstance(model_cfg, Mapping) else None
-        )
-        start_time = (
-            get_value_safe(control_cfg, "start_time")
-            if isinstance(control_cfg, Mapping)
-            else None
-        )
-        if start_time is not None:
-            try:
-                model_year = int(str(start_time)[:4])
-            except (TypeError, ValueError):
-                model_year = None
-    return _rules_validate_geographic_parameters(
-        ValidationContext(
-            yaml_data=yaml_data,
-            model_year=model_year,
-            effective_fixes=effective_fixes,
-        )
-    )
-
-
-def validate_irrigation_parameters(
-    yaml_data: dict, model_year: int
-) -> List[ValidationResult]:
-    """Delegate to the canonical irrigation rule in ``catalogue.other_rules``."""
-    return _rules_validate_irrigation_parameters(
-        ValidationContext(yaml_data=yaml_data, model_year=model_year)
-    )
-
-
-def check_missing_vegetation_albedo(yaml_data: dict) -> List[ValidationResult]:
-    """Delegate to the canonical vegetation-albedo rule in ``catalogue.other_rules``."""
-    return _rules_check_missing_vegetation_albedo(
-        ValidationContext(yaml_data=yaml_data)
-    )
 
 
 def get_mean_monthly_air_temperature(
@@ -901,34 +783,6 @@ def _to_scientific_adjustments(
         )
         for item in planned
     ]
-
-
-def update_temperature_parameters(
-    element: dict, avg_temp: float
-) -> Tuple[dict, List[str]]:
-    """Update temperature-related parameters ('temperature', 'tsfc', 'tin') in a dict element."""
-    _assert_no_aliased_containers(element)
-    updated_params = []
-
-    if "temperature" in element:
-        current_temp = get_ref_or_bare(element, "temperature")
-        if not _at_target_temperature(current_temp, avg_temp):
-            set_ref_or_bare(element, "temperature", [avg_temp] * 5)
-            updated_params.append("temperature")
-
-    if "tsfc" in element:
-        current_tsfc = get_ref_or_bare(element, "tsfc")
-        if current_tsfc != avg_temp:
-            set_ref_or_bare(element, "tsfc", avg_temp)
-            updated_params.append("tsfc")
-
-    if "tin" in element:
-        current_tin = get_ref_or_bare(element, "tin")
-        if current_tin != avg_temp:
-            set_ref_or_bare(element, "tin", avg_temp)
-            updated_params.append("tin")
-
-    return element, updated_params
 
 
 # These adjust_* functions consume their own plan immediately. Replanning

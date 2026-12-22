@@ -36,12 +36,9 @@ Phase A implements a systematic comparison algorithm that:
 
 ### Core Functions
 
-- `find_missing_parameters()`: Recursive parameter detection
-- `find_missing_parameters_in_lists()`: Missing parameter detection in list structures
-- `find_extra_parameters()`: NOT IN STANDARD detection
-- `find_extra_parameters_in_lists()`: Extra parameter detection in list structures
+- `find_missing_parameters_from_schema()`: Missing parameter detection against the data model
+- `find_extra_parameters_from_schema()`: NOT IN STANDARD detection against the data model
 - `extract_meaningful_parameter_name()`: Extract contextual parameter names from full paths for user-friendly reporting
-- `remove_extra_parameters_from_yaml()`: Remove extra parameters in public mode
 - `is_physics_option()`: Critical parameter classification logic
 - `create_uptodate_yaml_with_missing_params()`: Mode-dependent clean YAML generation
 - `validate_standard_file()`: **Git branch validation** and standard file consistency checks
@@ -416,24 +413,6 @@ Phase A includes comprehensive test coverage:
 - **Classification Logic**: Critical vs optional parameter sorting
 - **Output Generation**: YAML and report file creation
 - **Edge Cases**: Empty files, malformed YAML, permission errors
-
-### Example Test
-
-```python
-def test_urgent_parameter_classification():
-    """Test that physics parameters are classified as critical."""
-    user_config = {
-        'model': {
-            'physics': {'emissionsmethod': {'value': 2}}
-            # netradiationmethod missing
-        }
-    }
-    
-    missing_params = find_missing_parameters(user_config, standard_config)
-    urgent_params = [path for path, val, is_urgent in missing_params if is_urgent]
-    
-    assert 'model.physics.netradiationmethod' in urgent_params
-```
 
 ## Mode Selection Guidelines
 

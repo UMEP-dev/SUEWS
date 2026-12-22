@@ -12,9 +12,6 @@ from supy._env import trv_supy_module
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.model import SMDMethod
 from supy.data_model.validation import validate_config
-from supy.data_model.validation.pipeline.structure_checks import (
-    is_declared_schema_field,
-)
 from supy.util.converter.yaml_upgrade import to_current_schema
 
 pytestmark = [
@@ -63,15 +60,6 @@ def _soil_findings(issues):
             for name in ("soil_moisture", "soil_observation", "soil_field_capacity")
         )
     ]
-
-
-def test_declared_optional_fields_are_schema_fields():
-    assert is_declared_schema_field("sites[0].properties.soil_observation")
-    assert is_declared_schema_field(
-        "sites[0].properties.land_cover.paved.soil_field_capacity"
-    )
-    assert not is_declared_schema_field("sites[0].properties.not_a_field")
-    assert not is_declared_schema_field("sites[0].properties.soil_observation.smcap")
 
 
 @pytest.mark.parametrize("mode", ["public", "dev"])
@@ -218,13 +206,14 @@ def test_selector_without_observation_block_follows_schema_version(
 
 
 def test_misspelt_child_of_unsampled_optional_block_is_reported(tmp_path):
-    from supy.data_model.validation.pipeline.structure_checks import find_extra_parameters
+    from supy.data_model.validation.pipeline.structure_checks import (
+        find_extra_parameters_from_schema,
+    )
 
-    standard = yaml.safe_load(SAMPLE.read_text(encoding="utf-8"))
     cfg = _current_canonical()
-    assert find_extra_parameters(deepcopy(cfg), deepcopy(standard)) == []
+    assert find_extra_parameters_from_schema(cfg) == []
     cfg["sites"][0]["properties"]["soil_observation"]["bogus"] = 1
-    extras = find_extra_parameters(cfg, standard)
+    extras = find_extra_parameters_from_schema(cfg)
     assert extras == ["sites[0].properties.soil_observation.bogus"]
     issues, _ = _validate(cfg, tmp_path)
     assert {(i.code, i.yaml_path) for i in issues if i.severity == "ERROR"} == {

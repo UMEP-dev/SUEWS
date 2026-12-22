@@ -18,7 +18,6 @@ from supy.cmd.validate_config import cli as validate_cli
 from supy.data_model.validation import (
     ValidationEngine,
     ValidationReport,
-    build_recheck_dependency_graph,
     resolve_rule_execution_order,
     validate_config,
 )
@@ -154,10 +153,6 @@ def test_land_cover_and_initial_state_temperatures_reads_metadata_and_acyclic_gr
     # The STEBBS reads of initial_state_temperatures are witnessed by public
     # behaviour in test_validator_rule_catalogue.py
     # (test_stebbs_reads_drive_initial_state_temperature_suggestions).
-
-    recheck_graph = build_recheck_dependency_graph(catalogue)
-    assert "land_cover" in recheck_graph.get("soilstore_initialisation", ())
-    assert "land_cover" in recheck_graph.get("initial_state_temperatures", ())
 
     execution_order = resolve_rule_execution_order(catalogue)
     assert len(execution_order) == len(catalogue)

@@ -279,42 +279,6 @@ def test_check_reading_an_invalid_field_is_skipped(
 
 
 @pytest.mark.parametrize(
-    ("loc", "expected"),
-    [
-        (
-            (
-                "sites",
-                0,
-                "properties",
-                "land_cover",
-                "paved",
-                "sfr",
-                "RefValue[float]",
-                "value",
-            ),
-            "sites[0].properties.land_cover.paved.sfr",
-        ),
-        (
-            ("sites", 0, "properties", "land_cover", "paved", "sfr", "float"),
-            "sites[0].properties.land_cover.paved.sfr",
-        ),
-        (("model", "control", "tstep", "RefValue[int]"), "model.control.tstep"),
-        (
-            ("sites", 1, "properties", "irrigation", "daywat", "monday"),
-            "sites[1].properties.irrigation.daywat.monday",
-        ),
-        ((), None),
-    ],
-)
-def test_field_path_from_pydantic_location(loc, expected) -> None:
-    from supy.data_model.validation.engine_contract import (  # ruff: ignore[import-outside-top-level]
-        field_path_from_loc,
-    )
-
-    assert field_path_from_loc(loc) == expected
-
-
-@pytest.mark.parametrize(
     ("reads", "invalid", "expected"),
     [
         # Wildcards match any site and any surface.

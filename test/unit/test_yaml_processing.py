@@ -1,6 +1,5 @@
 """Tests of the YAML validation helpers: the structure, science and model checks."""
 
-import os
 import tempfile
 import unittest
 from copy import deepcopy
@@ -15,12 +14,11 @@ pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID", "C-MIGRATE")]
 from supy import validate_config
 from supy.data_model.validation.pipeline.structure_checks import (
     PHYSICS_OPTIONS,
-    _is_default_backed_control_path,
     _normalise_phase_a_compatibility,
     create_clean_missing_param_annotation,
     create_uptodate_yaml_with_missing_params,
-    find_extra_parameters,
-    find_missing_parameters,
+    find_extra_parameters_from_schema,
+    find_missing_parameters_from_schema,
     get_null_placeholder,
     is_physics_option,
 )
@@ -43,109 +41,6 @@ class TestUptodateYaml(unittest.TestCase):
         with cls.standard_file.open(encoding="utf-8") as f:
             cls.standard_data = yaml.safe_load(f)
 
-        # Create test data scenarios
-        cls.create_test_scenarios()
-
-    @classmethod
-    def create_test_scenarios(cls):
-        """Create various test YAML scenarios."""
-
-        # Scenario 1: Missing physics parameter (URGENT)
-        cls.missing_physics_yaml = {
-            "name": "test config",
-            "model": {
-                "control": {"tstep": 300},
-                "physics": {
-                    "emissions": {"value": 2},
-                    # net_radiation missing - URGENT!
-                    "storage_heat": {"value": 1},
-                },
-            },
-            "sites": [{"name": "test", "gridiv": 1}],
-        }
-
-        # Scenario 2: Missing optional parameter
-        cls.missing_optional_yaml = {
-            "name": "test config",
-            "model": {
-                "control": {"tstep": 300},
-                "physics": {
-                    "net_radiation": {"value": 3},
-                    "emissions": {"value": 2},
-                },
-            },
-            "sites": [
-                {
-                    "name": "test",
-                    "gridiv": 1,
-                    "properties": {
-                        "irrigation": {
-                            "wuprofm_24hr": {
-                                # holiday parameter missing (optional)
-                                "working_day": {"1": -999.0}
-                            }
-                        }
-                    },
-                }
-            ],
-        }
-
-        # Scenario 3: Renamed parameters
-        renamed_yaml_content = """
-name: test config
-model:
-  control:
-    tstep: 300
-  physics:
-    netradiationmethod:
-      value: 3
-    emissionsmethod:
-      value: 2
-    diagmethod:  # OLD NAME - should be roughness_sublayer
-      value: 2
-    cp:  # OLD NAME - should be rho_cp
-      value: 1005
-sites:
-- name: test
-  gridiv: 1
-"""
-        cls.renamed_yaml_content = renamed_yaml_content.strip()
-        cls.renamed_yaml_data = yaml.safe_load(renamed_yaml_content)
-
-        # Scenario 4: NOT IN STANDARD parameters
-        cls.extra_params_yaml = {
-            "name": "test config",
-            "model": {
-                "control": {
-                    "tstep": 300,
-                    "custom_param": "hello",  # NOT IN STANDARD
-                },
-                "physics": {"net_radiation": {"value": 3}},
-            },
-            "sites": [
-                {
-                    "name": "test",
-                    "gridiv": 1,
-                    "properties": {
-                        "extra_property": {"test": 123}  # NOT IN STANDARD
-                    },
-                }
-            ],
-        }
-
-        # Scenario 5: Complete minimal YAML (no missing parameters)
-        cls.complete_yaml = {
-            "name": "complete config",
-            "model": cls.standard_data["model"].copy(),
-            "sites": [
-                {
-                    "name": "test",
-                    "gridiv": 1,
-                    "properties": cls.standard_data["sites"][0]["properties"].copy(),
-                }
-            ],
-        }
-
     def test_physics_option_classification(self):
         """Test that physics options are correctly identified as URGENT."""
         # Test known physics options
@@ -162,152 +57,19 @@ sites:
         for physics_param in PHYSICS_OPTIONS:
             self.assertTrue(is_physics_option(f"model.physics.{physics_param}"))
 
-    def test_stebbs_toggle_omission_not_flagged_critical(self):
-        """gh#1456 regression: omitting stebbs.enabled is fine.
+    def test_missing_physics_options_are_critical(self):
+        """A missing option is reported, except one with a safe default (gh#1456)."""
+        data = deepcopy(self.standard_data)
+        physics = data["model"]["physics"]
+        del physics["net_radiation"], physics["stebbs"]["enabled"]
+        del data["sites"][0]["properties"]["lat"]
 
-        ``enabled`` (default false) carries a safe model default. A user who
-        provides a nested ``stebbs`` block but leaves the master toggle out
-        must NOT have it flagged as a missing critical physics parameter. This
-        keeps Phase A consistent with Phase B (physics_rules.py), which
-        deliberately requires only the relocated leaves
-        (capacitance / setpoint / same_*), not the toggle.
-        """
-        # The toggle key is a recognised physics-option path...
-        self.assertTrue(is_physics_option("model.physics.stebbs.enabled"))
-        # ...but it is treated as default-backed, so omission is not required.
-        self.assertTrue(
-            _is_default_backed_control_path("model.physics.stebbs.enabled")
+        missing = find_missing_parameters_from_schema(data)
+
+        self.assertEqual(
+            {path: is_physics for path, _, is_physics in missing},
+            {"model.physics.net_radiation": True, "sites[0].properties.lat": False},
         )
-
-        # A nested stebbs block that omits enabled but provides the
-        # relocated leaves.
-        user_yaml = {
-            "name": "test config",
-            "model": {
-                "control": {"tstep": 300},
-                "physics": {
-                    **{
-                        param: {"value": 1}
-                        for param in (
-                            "net_radiation",
-                            "emissions",
-                            "storage_heat",
-                            "ohm_inc_qf",
-                            "roughness_length_momentum",
-                            "roughness_length_heat",
-                            "stability",
-                            "soil_moisture",
-                            "water_use",
-                            "roughness_sublayer",
-                            "frontal_area_index",
-                            "roughness_sublayer_level",
-                            "surface_conductance",
-                            "snow_use",
-                        )
-                    },
-                    "stebbs": {
-                        # enabled deliberately omitted.
-                        "capacitance": {"value": 1},
-                        "setpoint": {"value": 0},
-                        "same_albedo_wall": {"value": 1},
-                        "same_albedo_roof": {"value": 1},
-                        "same_emissivity_wall": {"value": 1},
-                        "same_emissivity_roof": {"value": 1},
-                    },
-                },
-            },
-            "sites": [{"name": "test", "gridiv": 1}],
-        }
-
-        missing_params = find_missing_parameters(user_yaml, self.standard_data)
-        missing_paths = {path for path, _, _ in missing_params}
-        self.assertNotIn(
-            "model.physics.stebbs.enabled",
-            missing_paths,
-            "stebbs.enabled is default-backed; omitting it must not be flagged",
-        )
-
-        # Sanity: a genuinely missing required physics option IS still flagged
-        # critical (so the fix does not blanket-suppress physics detection).
-        user_yaml_missing_netrad = {
-            "name": "test config",
-            "model": {
-                "control": {"tstep": 300},
-                "physics": {
-                    "emissions": {"value": 2},
-                    # net_radiation deliberately absent.
-                    "storage_heat": {"value": 1},
-                },
-            },
-            "sites": [{"name": "test", "gridiv": 1}],
-        }
-        missing2 = find_missing_parameters(
-            user_yaml_missing_netrad, self.standard_data
-        )
-        critical2 = {
-            path for path, _, is_physics in missing2 if is_physics
-        }
-        self.assertIn(
-            "model.physics.net_radiation",
-            critical2,
-            "a genuinely missing required physics option must stay critical",
-        )
-
-    def test_missing_parameter_detection_physics(self):
-        """Test detection of missing URGENT physics parameters."""
-        missing_params = find_missing_parameters(
-            self.missing_physics_yaml, self.standard_data
-        )
-
-        # Filter for physics parameters
-        physics_missing = [
-            (path, val, is_physics)
-            for path, val, is_physics in missing_params
-            if is_physics
-        ]
-
-        # Should find net_radiation as missing and URGENT
-        physics_paths = [path for path, _, _ in physics_missing]
-        self.assertIn("model.physics.net_radiation", physics_paths)
-
-        # Verify it's marked as physics (URGENT)
-        netradiationmethod_entry = next(
-            (
-                item
-                for item in missing_params
-                if item[0] == "model.physics.net_radiation"
-            ),
-            None,
-        )
-        self.assertIsNotNone(netradiationmethod_entry)
-        self.assertTrue(
-            netradiationmethod_entry[2],
-            "net_radiation should be marked as physics/URGENT",
-        )
-
-    def test_missing_parameter_detection_optional(self):
-        """Test detection of missing optional parameters."""
-        missing_params = find_missing_parameters(
-            self.missing_optional_yaml, self.standard_data
-        )
-
-        # Filter for non-physics parameters
-        optional_missing = [
-            (path, val, is_physics)
-            for path, val, is_physics in missing_params
-            if not is_physics
-        ]
-
-        # Should find many missing optional parameters
-        self.assertGreater(
-            len(optional_missing), 0, "Should find missing optional parameters"
-        )
-
-        # All should be marked as non-physics (optional)
-        for _, _, is_physics in optional_missing:
-            self.assertFalse(
-                is_physics, "Optional parameters should not be marked as physics"
-            )
 
     def test_older_spellings_are_extra_and_not_renamed(self):
         """The pre-check reports older spellings as keys not in the schema.
@@ -321,12 +83,13 @@ sites:
         physics = data["model"]["physics"]
         physics["diagmethod"] = physics.pop("roughness_sublayer")
 
-        extra_paths = set(find_extra_parameters(data, self.standard_data))
-        missing_paths = {
-            path for path, _, _ in find_missing_parameters(data, self.standard_data)
-        }
-        self.assertIn("model.physics.diagmethod", extra_paths)
-        self.assertIn("model.physics.roughness_sublayer", missing_paths)
+        self.assertEqual(
+            find_extra_parameters_from_schema(data), ["model.physics.diagmethod"]
+        )
+        self.assertEqual(
+            [path for path, _, _ in find_missing_parameters_from_schema(data)],
+            ["model.physics.roughness_sublayer"],
+        )
 
         normalised = _normalise_phase_a_compatibility(data)
         self.assertIn("diagmethod", normalised["model"]["physics"])
@@ -346,21 +109,14 @@ sites:
         self.assertEqual(normalised_physics["stebbs"]["capacitance"], "default")
 
     def test_extra_parameter_detection(self):
-        """Test detection of NOT IN STANDARD parameters."""
-        extra_params = find_extra_parameters(self.extra_params_yaml, self.standard_data)
+        """Keys that the data model does not know are reported by path."""
+        data = deepcopy(self.standard_data)
+        data["model"]["control"]["custom_param"] = "hello"
+        data["sites"][0]["properties"]["extra_property"] = {"test": 123}
 
-        # Should find the extra parameters
-        self.assertIn("model.control.custom_param", extra_params)
-        self.assertIn("sites[0].properties.extra_property", extra_params)
-
-        # Should not find standard parameters as extra
-        standard_paths = [
-            path
-            for path in extra_params
-            if "tstep" in path or "net_radiation" in path
-        ]
         self.assertEqual(
-            len(standard_paths), 0, "Standard parameters should not be marked as extra"
+            find_extra_parameters_from_schema(data),
+            ["model.control.custom_param", "sites[0].properties.extra_property"],
         )
 
     def test_null_placeholder_generation(self):
@@ -402,32 +158,6 @@ sites:
 
         # Should not contain inline comments in clean output
         self.assertNotIn("#RENAMED IN STANDARD", result)
-
-    def test_no_missing_parameters_scenario(self):
-        """Test behavior when no parameters are missing."""
-        # Use complete YAML with all required parameters
-        missing_params = find_missing_parameters(self.complete_yaml, self.standard_data)
-
-        # Should find many missing parameters since complete_yaml is minimal
-        # but test that the function handles complete scenarios
-
-        # Test with truly complete standard data
-        minimal_standard = {
-            "name": "standard",
-            "model": {"control": {"tstep": 300}},
-            "sites": [{"name": "test", "gridiv": 1}],
-        }
-
-        minimal_user = {
-            "name": "user",
-            "model": {"control": {"tstep": 300}},
-            "sites": [{"name": "test", "gridiv": 1}],
-        }
-
-        missing = find_missing_parameters(minimal_user, minimal_standard)
-        self.assertEqual(
-            len(missing), 0, "Should find no missing parameters in complete match"
-        )
 
 
 def _older_control_keys(data):
@@ -541,7 +271,6 @@ from datetime import datetime
 import pytest
 
 from supy.data_model.validation.core.yaml_helpers import (
-    _nullify_biogenic_in_props,
     get_mean_annual_air_temperature,
     get_mean_monthly_air_temperature,
     get_monthly_air_temperature_diffmax,
@@ -569,127 +298,28 @@ def test_phase_b_adjust_model_dependent_nullification_reports_changes():
     assert co2["nested"]["x"]["value"] is None
 
 
-def test_nullify_biogenic_in_props_nullifies_values_and_lists():
-    """Ensure _nullify_biogenic_in_props nullifies scalar and list 'value' entries."""
-    props = {
-        "land_cover": {
-            "dectr": {
-                "alpha_bioco2": {"value": 0.8},
-                "beta_bioco2": {"value": [1.0, 2.0, 3.0]},
-                "theta_bioco2": 42.0,  # scalar -> should become None
-                "unrelated_param": {"value": 2.5},
-            }
-        }
+def test_phase_b_disabled_co2_clears_biogenic_parameters():
+    """With CO2 off, only the biogenic values of the vegetated surfaces are cleared."""
+    land_cover = {
+        "dectr": {"alpha_bio_co2": {"value": 0.8}, "beta_bio_co2": {"value": [1.0, 2.0]}},
+        "evetr": {"theta_bio_co2": 42.0, "sfr": {"value": 0.1}},
+        "grass": {"resp_a": 0.5, "resp_b": {"value": 0.7}, "beta_bio_co2": None},
+        "paved": {"sfr": 0.4},
+    }
+    data = {
+        "model": {"physics": {"emissions": 0}},
+        "sites": [{"properties": {"land_cover": land_cover}}],
     }
 
-    changed = _nullify_biogenic_in_props(props)
-    assert changed is True
+    updated, (adjustment,) = adjust_model_dependent_nullification(data)
 
-    dectr = props["land_cover"]["dectr"]
-
-    # dict-with-value -> value set to None
-    assert isinstance(dectr["alpha_bioco2"], dict)
-    assert dectr["alpha_bioco2"]["value"] is None
-
-    # list -> replaced with list-of-None of same length
-    assert isinstance(dectr["beta_bioco2"], dict)
-    assert dectr["beta_bioco2"]["value"] == [None, None, None]
-
-    # scalar -> replaced with None
-    assert dectr["theta_bioco2"] is None
-
-    # unrelated param not in the target list remains unchanged
-    assert dectr["unrelated_param"]["value"] == 2.5
-
-
-def test_nullify_biogenic_in_props_handles_current_bio_co2_names():
-    """Current YAML spellings should be nullified as well as legacy columns."""
-    props = {
-        "land_cover": {
-            "dectr": {
-                "alpha_bio_co2": {"value": 0.8},
-                "beta_bio_co2": {"value": [1.0, 2.0]},
-                "theta_bio_co2": 42.0,
-            }
-        }
+    assert updated["sites"][0]["properties"]["land_cover"] == {
+        "dectr": {"alpha_bio_co2": {"value": None}, "beta_bio_co2": {"value": [None, None]}},
+        "evetr": {"theta_bio_co2": None, "sfr": {"value": 0.1}},
+        "grass": {"resp_a": None, "resp_b": {"value": None}, "beta_bio_co2": None},
+        "paved": {"sfr": 0.4},
     }
-
-    changed = _nullify_biogenic_in_props(props)
-    assert changed is True
-
-    dectr = props["land_cover"]["dectr"]
-    assert dectr["alpha_bio_co2"]["value"] is None
-    assert dectr["beta_bio_co2"]["value"] == [None, None]
-    assert dectr["theta_bio_co2"] is None
-
-
-def test_nullify_biogenic_in_props_handles_grass_and_evetr():
-    """Ensure helper nullifies biogenic params for multiple vegetation surfaces."""
-    props = {
-        "land_cover": {
-            "grass": {
-                "alpha_bioco2": {"value": 0.4},
-                "beta_bioco2": {"value": [1.0, 2.0]},
-                "unrelated": {"value": 9.9},
-            },
-            "evetr": {
-                "theta_bioco2": {"value": 3.1},
-                "beta_bioco2": 5.6,
-            },
-        }
-    }
-
-    changed = _nullify_biogenic_in_props(props)
-    assert changed is True
-
-    grass = props["land_cover"]["grass"]
-    assert grass["alpha_bioco2"]["value"] is None
-    assert grass["beta_bioco2"]["value"] == [None, None]
-    assert grass["unrelated"]["value"] == 9.9
-
-    evetr = props["land_cover"]["evetr"]
-    assert evetr["theta_bioco2"]["value"] is None
-    assert evetr["beta_bioco2"] is None
-
-
-def test_nullify_biogenic_in_props_handles_resp_params():
-    props = {
-        "land_cover": {
-            "evetr": {
-                "resp_a": {"value": 0.4},
-                "resp_b": {"value": [0.1, 0.2, 0.3]},
-                "unrelated": {"value": 1.0},
-            }
-        }
-    }
-
-    changed = _nullify_biogenic_in_props(props)
-    assert changed is True
-
-    evetr = props["land_cover"]["evetr"]
-    assert evetr["resp_a"]["value"] is None
-    assert evetr["resp_b"]["value"] == [None, None, None]
-    assert evetr["unrelated"]["value"] == 1.0
-
-
-def test_nullify_biogenic_in_props_resp_params_scalar_and_missing_value_key():
-    props = {
-        "land_cover": {
-            "grass": {
-                "resp_a": 0.5,  # scalar should become None
-                "resp_b": {"value": 0.7},
-                "other_param": {"value": 2.2},
-            }
-        }
-    }
-
-    changed = _nullify_biogenic_in_props(props)
-    assert changed is True
-
-    grass = props["land_cover"]["grass"]
-    assert grass["resp_a"] is None
-    assert grass["resp_b"]["value"] is None
-    assert grass["other_param"]["value"] == 2.2
+    assert "on dectr, evetr, grass" in adjustment.reason
 
 
 def test_get_mean_monthly_air_temperature_with_cru_data(cru_data_available):
@@ -939,11 +569,13 @@ class TestPrecheckRefValueHandling:
 # ============================================================================
 
 import shutil
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-from supy.data_model.validation.catalogue.rules_core import RulesRegistry
+from supy.data_model.validation.catalogue.rules_core import (
+    RulesRegistry,
+    ValidationContext,
+)
 from supy.data_model.validation.pipeline import (
-    consistency_checks as phase_c_reports,
     science_checks as science_check,
     structure_checks as uptodate_yaml,
 )
@@ -1200,7 +832,7 @@ class TestPhaseBScienceCheck(TestProcessorFixtures):
         physics = {param: {"value": 1} for param in physics_options}
         physics["stebbs"] = {param: {"value": 1} for param in stebbs_options}
         valid_yaml = {"model": {"physics": physics}}
-        context = science_check.ValidationContext(yaml_data=valid_yaml)
+        context = ValidationContext(yaml_data=valid_yaml)
         # Function returns list of ValidationResult objects, empty list means success
         results = registry["physics_params"](context)
 
@@ -1222,7 +854,7 @@ class TestPhaseBScienceCheck(TestProcessorFixtures):
             }
         }
 
-        context = science_check.ValidationContext(yaml_data=incomplete_yaml)
+        context = ValidationContext(yaml_data=incomplete_yaml)
         
         # Function returns ValidationResult objects, not raises exceptions
         results = registry["physics_params"](context)
@@ -1270,7 +902,7 @@ class TestPhaseBScienceCheck(TestProcessorFixtures):
                 }
             }
         }
-        context = science_check.ValidationContext(yaml_data=null_yaml)
+        context = ValidationContext(yaml_data=null_yaml)
 
         # Function returns ValidationResult objects, not raises exceptions
         results = registry["physics_params"](context)
@@ -1307,7 +939,7 @@ class TestPhaseBScienceCheck(TestProcessorFixtures):
             ]
         }
 
-        context = science_check.ValidationContext(yaml_data=valid_fractions)
+        context = ValidationContext(yaml_data=valid_fractions)
 
         result = registry["land_cover"](context)
         assert isinstance(result, list)  # Returns list of ValidationResult objects
@@ -1329,7 +961,7 @@ class TestPhaseBScienceCheck(TestProcessorFixtures):
                 }
             ]
         }
-        context = science_check.ValidationContext(yaml_data=invalid_coords)
+        context = ValidationContext(yaml_data=invalid_coords)
 
         results = registry["geographic"](context)
         assert len(results) > 0
@@ -1784,71 +1416,6 @@ class TestPhaseCPydanticValidation(TestProcessorFixtures):
         except ValidationError as e:
             error_messages = str(e).lower()
             assert len(error_messages) > 0
-
-
-class TestPhaseCReporting(TestProcessorFixtures):
-    """Test suite for Phase C (Pydantic reporting) functionality."""
-
-    def test_pydantic_error_report_generation(self, temp_directory):
-        """Test generation of Pydantic validation error reports."""
-        mock_error = MagicMock()
-        mock_error.errors.return_value = [
-            {
-                "type": "missing",
-                "loc": ("model", "physics", "net_radiation"),
-                "msg": "Field required",
-                "input": None,
-            }
-        ]
-
-        output_file = os.path.join(temp_directory, "test_report.txt")
-
-        result = phase_c_reports.generate_phase_c_report(
-            validation_error=mock_error,
-            input_yaml_file="test_config.yml",
-            output_report_file=output_file,
-            mode="public",
-        )
-
-        assert result is None
-        assert os.path.exists(output_file), "Report file should be created"
-
-        with open(output_file, encoding="utf-8") as f:
-            report_content = f.read()
-
-        assert "# SUEWS Validation Report" in report_content
-        assert "ACTION NEEDED" in report_content
-        assert "net_radiation" in report_content
-
-    def test_report_consolidation_with_previous_phases(self, temp_directory):
-        """Test report consolidation with Phase A and B information."""
-        phase_a_report = os.path.join(temp_directory, "reportA_test.txt")
-        with open(phase_a_report, "w", encoding="utf-8") as f:
-            f.write("# SUEWS - Phase A Report\n")
-            f.write("## ACTION NEEDED\n")
-            f.write("- Found (1) missing parameter: gsmodel\n")
-            f.write("## NO ACTION NEEDED\n")
-            f.write("- diagmethod changed to rslmethod\n")
-
-        mock_error = MagicMock()
-        mock_error.errors.return_value = []
-
-        output_file = os.path.join(temp_directory, "test_report.txt")
-
-        result = phase_c_reports.generate_phase_c_report(
-            validation_error=mock_error,
-            input_yaml_file="test_config.yml",
-            output_report_file=output_file,
-            mode="public",
-            phase_a_report_file=phase_a_report,
-        )
-
-        assert result is None
-
-        with open(output_file, encoding="utf-8") as f:
-            report_content = f.read()
-
-        assert "# SUEWS Validation Report" in report_content
 
 
 if __name__ == "__main__":

@@ -4431,7 +4431,9 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
 _HANDLERS["2026.6.dev24", "2026.6.dev24"] = _HANDLERS[
     CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
 ]
-_HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _migrate_2026_6_dev24_to_2026_6_dev25
+_HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _with_dev25_delta(
+    _HANDLERS["2026.6.dev24", "2026.6.dev24"]
+)
 
 _NARP_TRANS_SITE_DROP_REASON = (
     "never read by the model: the kernel only used it for NARP longwave "

@@ -317,7 +317,14 @@ def test_review_advised_renders_absorbed_land_cover_fix_when_value_matches_sum()
         message="Auto-corrected paved.sfr from 0.999900 to 0.999950",
         yaml_path="sites[0].properties.land_cover.paved.sfr",
         rule_id="land_cover_fraction_fix",
-        suggested_value="0.999950",
+        suggested_value=0.99995,
+        changes=(
+            {
+                "yaml_path": "sites[0].properties.land_cover.paved.sfr",
+                "action": "set",
+                "suggested_value": 0.99995,
+            },
+        ),
     )
     phase_b = PhaseReport(phase="B", issues=[warning, suggestion])
     merge_phase_findings([phase_b])

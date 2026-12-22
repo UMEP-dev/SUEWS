@@ -1534,17 +1534,6 @@ def _spelling_clash_issues(
     ]
 
 
-def read_without_spelling_clashes(
-    document: Any, *, first_phase: str
-) -> tuple[Any, list[Issue]]:
-    """Return the ranked reading and all issues found before conversion."""
-    document = _capture_mapping(document)
-    clashes = _scan_entry(document)
-    ranked = _ranked_copy(document, clashes)
-    entry = PreparedEntry(clashes=clashes, invalid=ranked.invalid)
-    return ranked.document, entry.entry_issues(first_phase)
-
-
 def _phase_a_forcing_check(
     working: Any,
     *,
@@ -2586,46 +2575,6 @@ def _prepend_rule_evaluations(
         *records,
         *(list(existing) if isinstance(existing, list) else []),
     ]
-
-
-def _is_run_ready_completed(
-    *,
-    forcing_norm: str,
-    source_path: Path | None,
-    phases: list[PhaseReport],
-    working_data: Any = None,
-    restart_checked: bool = False,
-    backend_checked: bool = False,
-) -> bool:
-    """Return True only when all four runtime-readiness checks have completed.
-
-    ``run_ready`` requires explicit completion evidence for forcing, period,
-    restart, and backend checks (#2348 Tree 2). Because ``ValidationEngine``
-    validates configuration and forcing without executing restart or backend
-    readiness checks (which belong to the simulation runtime), pure config
-    validation retains ``config_runnable`` until runtime readiness checks pass.
-    """
-    if not (restart_checked and backend_checked):
-        return False
-    if forcing_norm != "on" or source_path is None:
-        return False
-    phases_ran = {p.phase for p in phases}
-    if not {"A", "B", "C"}.issubset(phases_ran):
-        return False
-    for phase_rep in phases:
-        if phase_rep.phase != "A":
-            continue
-        for issue in phase_rep.issues:
-            if (
-                phase_a.RUNTIME_FORCING_WARNING in issue.message
-                or issue.code == "forcing.runtime_warning"
-            ):
-                return False
-    if isinstance(working_data, Mapping) and phase_a.forcing_file_is_runtime(
-        working_data
-    ):
-        return False
-    return True
 
 
 def _record_producer_batch(

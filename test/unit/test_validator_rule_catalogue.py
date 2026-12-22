@@ -37,7 +37,6 @@ from supy.data_model.validation import (
     RuleApplicability,
     RuleMetadata,
     ValidationReport,
-    build_recheck_dependency_graph,
     decide_rule_applicability,
     resolve_rule_execution_order,
 )
@@ -111,6 +110,11 @@ def _short_forcing_lines() -> list[str]:
 def _sample_dict_template() -> dict[str, Any]:
     text = _sample_data_files()["sample_config.yml"].decode("utf-8")
     return yaml.load(text, Loader=_YAML_LOADER)
+
+
+def _codes_of(meta: RuleMetadata) -> frozenset[str]:
+    """The problem codes a rule names, and those that any rule may report."""
+    return frozenset(meta.codes) | SHARED_EXECUTION_CODES
 
 
 def _load_sample_dict() -> dict[str, Any]:
@@ -2703,7 +2707,7 @@ def _assert_rule_reporting_contract(
             issue.category,
             catalogue[issue.rule_id].category,
         )
-        allowed = catalogue[issue.rule_id].effective_codes
+        allowed = _codes_of(catalogue[issue.rule_id])
         assert issue.code in allowed, (
             rule_id,
             issue.rule_id,
@@ -2723,7 +2727,7 @@ def _assert_rule_reporting_contract(
             for e in report.errors
         )
     if severity == "SUGGESTION":
-        assert all(i.suggested_value is not None for i in hits)
+        assert all(i.action_kind == "tool_apply" for i in hits)
         assert all(not i.applied_fix for i in hits)
 
     record = _evaluation(report, rule_id)
@@ -2850,9 +2854,9 @@ def test_every_diagnostic_rule_reports_and_stays_absent_on_clean_route(
     for finding in obs.findings:
         assert finding.severity != "PASS", (rule_id, finding)
         assert finding.rule_id in catalogue, (rule_id, finding)
-        allowed = catalogue[finding.rule_id].effective_codes
+        allowed = _codes_of(catalogue[finding.rule_id])
         assert finding.code in allowed, (rule_id, finding, sorted(allowed))
-    assert spec.code in meta.effective_codes, (rule_id, spec.code, sorted(meta.effective_codes))
+    assert spec.code in _codes_of(meta), (rule_id, spec.code, sorted(_codes_of(meta)))
 
     if spec.yaml_path is not None:
         assert spec.yaml_path in {f.yaml_path for f in hits}, (rule_id, hits)
@@ -3110,7 +3114,7 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
     sugg_issue = shipped_sugg.to_issue()
     assert sugg_issue.rule_id == "land_cover_fraction_fix"
     assert sugg_issue.rule_id in catalogue
-    assert sugg_issue.code in catalogue[sugg_issue.rule_id].effective_codes
+    assert sugg_issue.code in _codes_of(catalogue[sugg_issue.rule_id])
     _updated, shipped_adjs = sc_mod.apply_science_suggestions(
         drifted, [shipped_sugg], "2012-01-01", 2012, errors=[]
     )
@@ -3118,7 +3122,7 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
     adj_issue = sc_mod._adjustment_to_issue(shipped_adjs[0])
     assert adj_issue.rule_id == "land_cover_fraction_fix"
     assert adj_issue.rule_id in catalogue
-    assert adj_issue.code in catalogue[adj_issue.rule_id].effective_codes
+    assert adj_issue.code in _codes_of(catalogue[adj_issue.rule_id])
 
     snapshot_path = (
         repo_root / "test" / "fixtures" / "validator_parity" / "snapshot.json"
@@ -3134,7 +3138,7 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
                 rid, code, sev = obj["rule_id"], obj["code"], obj["severity"]
                 assert rid in catalogue, (loc, rid, code)
                 assert sev != "PASS", (loc, rid, code)
-                assert code in catalogue[rid].effective_codes, (loc, rid, code)
+                assert code in _codes_of(catalogue[rid]), (loc, rid, code)
                 assert obj.get("category") == catalogue[rid].category, (
                     loc,
                     rid,
@@ -3278,31 +3282,6 @@ def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
     assert _stebbs_suggestions(on_without_outdoor) == stebbs_keys - {
         "stebbs.temperature_air_outdoor_initial"
     }
-
-    catalogue = RulesRegistry.catalogue()
-    recheck = build_recheck_dependency_graph(catalogue)
-    stebbs_writers = sorted(
-        rid
-        for rid, meta in catalogue.items()
-        if rid != "initial_state_temperatures"
-        and any(w.startswith("sites.*.properties.stebbs") for w in meta.writes)
-    )
-    assert stebbs_writers
-    for writer in stebbs_writers:
-        assert "initial_state_temperatures" in recheck.get(writer, ()), writer
-
-    for written_path in ("model.physics.stebbs", "sites.*.properties.stebbs"):
-        probe = RuleMetadata(
-            rule_id="probe_stebbs_writer",
-            fix="unique",
-            writes=(written_path,),
-        )
-        recheck_with_probe = build_recheck_dependency_graph(
-            {**catalogue, probe.rule_id: probe}
-        )
-        assert "initial_state_temperatures" in recheck_with_probe.get(
-            probe.rule_id, ()
-        ), written_path
 
 
 def test_catalogue_lives_under_validation_catalogue_without_phase_metadata_or_modules() -> (

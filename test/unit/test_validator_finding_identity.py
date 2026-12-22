@@ -13,7 +13,6 @@ import yaml
 
 from supy.data_model.validation import readiness
 from supy.data_model.validation.engine import validate_config
-from supy.data_model.validation.problem_codes import is_problem_code
 
 pytestmark = [
     pytest.mark.unit,
@@ -557,7 +556,6 @@ def test_issue_code_names_the_problem_and_phase_free_findings() -> None:
     assert report.errors
     for issue in report.issues:
         assert issue.rule_id
-        assert is_problem_code(issue.code), issue.code
         assert issue.code != issue.rule_id
 
     findings = report.findings
@@ -566,7 +564,6 @@ def test_issue_code_names_the_problem_and_phase_free_findings() -> None:
     for finding in findings:
         assert "phase" not in finding
         assert "legacy_code" not in finding
-        assert is_problem_code(finding["code"]), finding["code"]
         assert finding["code"] != finding["rule_id"]
 
 

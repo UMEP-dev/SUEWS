@@ -23,7 +23,6 @@ from supy.data_model.validation import (
     RuleMetadata,
     blocking_for_profile,
     build_experimental_feature_issues,
-    build_recheck_dependency_graph,
     build_rule_dependency_graph,
     compute_config_verdict,
     compute_rule_verdict,
@@ -44,7 +43,6 @@ from supy.data_model.validation.pipeline.patches import (
     plan_surface_temperature_patches,
 )
 from supy.data_model.validation.pipeline.structure_checks import (
-    find_missing_parameters,
     find_missing_parameters_from_schema,
 )
 from supy.data_model.validation.pipeline.science_checks import (
@@ -157,7 +155,7 @@ def test_rule_catalogue_metadata_and_dependency_graph() -> None:
     assert catalogue["schema_completeness"].level == "config_runnable"
 
     # Dependency graph resolves deterministically without cycles on the REAL catalogue.
-    graph = RulesRegistry.dependency_graph()
+    graph = build_rule_dependency_graph(catalogue)
     assert "option_dependencies" in graph
     assert "physics_params" in graph["option_dependencies"]
 
@@ -165,10 +163,6 @@ def test_rule_catalogue_metadata_and_dependency_graph() -> None:
     assert set(full_order) == set(catalogue.keys())
     assert full_order.index("physics_params") < full_order.index("option_dependencies")
     assert full_order.index("land_cover") < full_order.index("land_cover_fraction_fix")
-
-    # Recheck graph stays cleanly separated from execution ordering.
-    recheck_graph = build_recheck_dependency_graph(catalogue)
-    assert "land_cover" in recheck_graph["land_cover_fraction_fix"]
 
     # Read-after-write dependency inference + cycle rejection.
     r_write = RuleMetadata(
@@ -767,9 +761,6 @@ def test_every_check_skips_an_unread_ohm_inc_qf(
 
     missing_schema = find_missing_parameters_from_schema(data)
     assert not any(path == "model.physics.ohm_inc_qf" for path, _, _ in missing_schema)
-
-    missing_legacy = find_missing_parameters(deepcopy(data), _load_sample_dict())
-    assert not any(path == "model.physics.ohm_inc_qf" for path, _, _ in missing_legacy)
 
     phase_c_issues = collect_critical_physics_issues(data, check_missing=True)
     assert not any(i.yaml_path == "model.physics.ohm_inc_qf" for i in phase_c_issues)
@@ -2899,12 +2890,6 @@ def test_dependency_and_recheck_graphs_match_wildcard_and_concrete_field_paths()
     assert order.index("writer_all_sfr") < order.index("reader_paved_sfr")
     assert order.index("writer_all_sfr") < order.index("reader_site0_paved_sfr")
 
-    recheck_graph = build_recheck_dependency_graph(cat)
-    assert set(recheck_graph["writer_all_sfr"]) == {
-        "reader_paved_sfr",
-        "reader_site0_paved_sfr",
-    }
-
 
 def test_dependency_graph_rejects_unknown_prerequisites_and_allows_valid_subset_parents(
     monkeypatch: pytest.MonkeyPatch,
@@ -3042,18 +3027,6 @@ def test_builtin_catalogue_footprints_overlap_indexed_wildcard_and_compact_site_
     assert "custom_indexed_writer" not in exec_graph["custom_site1_reader"]
     assert "custom_wildcard_writer" in exec_graph["custom_site1_reader"]
     assert "custom_compact_writer" in exec_graph["custom_site1_reader"]
-
-    recheck_graph = build_recheck_dependency_graph(base_cat)
-    for writer_id in (
-        "custom_indexed_writer",
-        "custom_wildcard_writer",
-        "custom_compact_writer",
-    ):
-        assert "land_cover" in recheck_graph[writer_id]
-        assert "land_cover_sum_kernel" in recheck_graph[writer_id]
-    assert "veg_albedo" in recheck_graph["custom_init_writer"]
-    assert "vertical_layer_dimensions" in recheck_graph["custom_init_writer"]
-    assert "custom_site1_reader" not in recheck_graph["custom_indexed_writer"]
 
 
 def test_run_validation_does_not_mutate_retained_rule_results_across_profiles(

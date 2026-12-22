@@ -18,7 +18,7 @@ This module contains:
   ``(message, fix)`` pair emitted in annotated-YAML feedback. These are
   consumed by ``SUEWSConfig._iter_critical_null_site_param_issues``.
 - ``RSL_VARIABLE_BLDGS_REQUIRED`` and the ``DYOHM_BUILDING_*`` constants,
-  which ``SUEWSConfig._validate_rsl`` and ``SUEWSConfig._validate_storage``
+  which ``SUEWSConfig._rsl_findings`` and ``SUEWSConfig._validate_storage``
   consume for their physics-dependent checks.
 - ``CO2_POINT_SOURCE_REQUIRED`` and the ``CO2_POINT_SOURCE_METHOD_*``
   constants, the CO2 point source demanded whenever the emissions method adds
@@ -257,7 +257,7 @@ DECIDUOUS_REQUIRED_PROVIDED_FAI: RequirementTable = {
 }
 
 
-# Physics-dependent requirements checked by SUEWSConfig._validate_rsl: when
+# Physics-dependent requirements checked by SUEWSConfig._rsl_findings: when
 # model.physics.roughness_sublayer is explicitly 2 (VARIABLE), a site with
 # buildings must give these BldgsProperties fields.
 RSL_VARIABLE_BLDGS_REQUIRED: tuple[str, ...] = ("faibldg",)
@@ -268,8 +268,8 @@ DYOHM_BUILDING_METHODS: tuple[int, ...] = (6, 8)
 DYOHM_BUILDING_LAYERS_REQUIRED: tuple[str, ...] = ("dz", "k", "rho_cp")
 
 # SPARTACUS storage-heat compatibility (gh#1834), checked by both
-# SUEWSConfig._validate_spartacus_storage_heat_method_dependency and the
-# Phase B rule validate_spartacus_dependencies. Observed storage heat
+# SUEWSConfig._spartacus_storage_heat_findings and the rule
+# function validate_spartacus_dependencies. Observed storage heat
 # (method 0) is never accepted with SPARTACUS. Where any building fraction
 # exceeds the tolerance, storage heat must resolve roof and wall facets:
 # EHC (5) or STEBBS (7); DyOHM (6) drives building surface temperatures to
@@ -655,7 +655,7 @@ _VEGETATION_PRESENT = (
 )
 _LAI_MODELLED = _option("laimethod", (1,))
 _PROVIDED_FAI = _option("frontal_area_index", (0,))
-# _validate_rsl runs only when the option is set explicitly, and VARIABLE is
+# _rsl_findings runs only when the option is set explicitly, and VARIABLE is
 # also the default, so the condition says "set explicitly".
 _RSL_VARIABLE = (
     "``model.physics.roughness_sublayer`` is set explicitly to "

@@ -184,7 +184,6 @@ __all__ = [
     "decide_rule_applicability",
     "display_switch_path",
     "extract_source_slice",
-    "gating_switches_for_catalogue",
     "inspect_switches",
     "thaw_for_source_view",
 ]
@@ -1133,27 +1132,3 @@ def decide_catalogue_applicability(
             invalid_out=invalid_fields,
         )
     return decisions, invalid_fields
-
-
-def gating_switches_for_catalogue(
-    catalogue: Mapping[str, RuleMetadata],
-) -> frozenset[str]:
-    """Return every canonical switch pattern that gates or feeds applicability in *catalogue*."""
-    graph = compile_activation_graph()
-    switches: set[str] = set()
-    for meta in catalogue.values():
-        for path in meta.read_when_paths:
-            switches.update(_sources_of(graph.condition(path)))
-        if meta.rule_id == "vertical_layer_dimensions":
-            switches.update(
-                _sources_of(graph.condition("sites.*.properties.spartacus"))
-            )
-        switches.update(meta.switch_paths)
-    # Remove any non-switch site fraction/capacity if ever present, keeping
-    # switches (model.physics.* and sites.*.properties.irrigation.daywat.*).
-    return frozenset(
-        sw
-        for sw in switches
-        if sw.startswith("model.physics.")
-        or sw.startswith("sites.*.properties.irrigation.daywat.")
-    )

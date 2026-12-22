@@ -311,12 +311,30 @@ def test_declared_read_when_paths_valid_in_activation_graph() -> None:
 
 def test_gating_switches_table_matches_catalogue() -> None:
     """Our parametrised switch table covers 100% of switches gating rules in the catalogue."""
-    from supy.data_model.validation import (  # ruff: ignore[import-outside-top-level]
-        gating_switches_for_catalogue,
+    graph = compile_activation_graph()
+    catalogue = RulesRegistry.catalogue()
+    read_paths = {
+        # ``vertical_layer_dimensions`` starts from the SPARTACUS block itself.
+        "sites.*.properties.spartacus",
+        *(path for meta in catalogue.values() for path in meta.read_when_paths),
+    }
+    switches = {path for meta in catalogue.values() for path in meta.switch_paths}
+    switches.update(
+        source
+        for path in read_paths
+        for conjunction in graph.condition(path)
+        for atom in conjunction
+        for source in atom.paths
     )
-
-    discovered = gating_switches_for_catalogue(RulesRegistry.catalogue())
-    assert discovered == frozenset(_EXPECTED_GATING_SWITCH_DEPENDENTS)
+    discovered = {
+        switch
+        for switch in switches
+        if switch.startswith((
+            "model.physics.",
+            "sites.*.properties.irrigation.daywat.",
+        ))
+    }
+    assert discovered == set(_EXPECTED_GATING_SWITCH_DEPENDENTS)
 
 
 def test_stebbs_enabled_maybe_in_dev_mode_verdict_and_single_error() -> None:

@@ -8,7 +8,7 @@ Existing ECMWF licence notices (`LICENSE`, `NOTICE`) and Robin Hogan's attributi
 - **Vendored fork commit:** `Urban-Meteorology-Reading/spartacus-surface` commit `5c3a997b7abc8840434a709216409c91498125a1` (2021-08-03, "Merging origin/master@c21fcea5 into master@ebbe7471"), previously pinned as a Git submodule at `SUEWS-SourceCode/ext_lib/spartacus-surface` in SUEWS commit `bdbbfaef52`.
 - **SUEWS vendoring commit:** `71f853044d07477fe875bce5ffeee0dbedc2614a` (`71f853044d`, 2023-02-19, "update source code folders"), which copied all 81 vendored files verbatim from `5c3a997b7abc8840434a709216409c91498125a1` (omitting only `lib/.gitignore`).
 - **ECMWF upstream ancestor and pre-vendoring fork delta:** `ecmwf/spartacus-surface` commit `c5a6e78daaab632d4b3b7721e1d2069ec5a3402e` (2021-07-09, `ChangeLog` version `0.7.2`, merge-base with `ecmwf/spartacus-surface` `master`). Prior to vendoring into SUEWS, the Reading fork commit `5c3a997b7abc8840434a709216409c91498125a1` already diverged from `c5a6e78daaab632d4b3b7721e1d2069ec5a3402e` across 13 files (including fork-side edits under `doc/`, `radsurf/`, and `test/`, and the removal of `test/simple/test_overhang_in.nc`). Those pre-vendoring Reading-fork differences are part of the imported `71f853044d` snapshot rather than post-vendoring SUEWS commits.
-- **Reproducing the post-vendoring SUEWS delta:** run `git diff --stat 71f853044d..HEAD -- src/suews/ext_lib/spartacus-surface/`. Excluding this file (`SUEWS_PATCHES.md`), 24 vendored files carry post-vendoring SUEWS modifications across seven changes (`13e8c75ba4`, `31e4d8bb1b`, `a0bc551e61`, `f7c14cb19a`, `45750a0e06`, `76d4c4ac2e`, and the change for issue #3110).
+- **Reproducing the post-vendoring SUEWS delta:** run `git diff --stat 71f853044d..HEAD -- src/suews/ext_lib/spartacus-surface/`. Excluding this file (`SUEWS_PATCHES.md`), 24 vendored files carry post-vendoring SUEWS modifications across eight changes (`13e8c75ba4`, `31e4d8bb1b`, `a0bc551e61`, `f7c14cb19a`, `45750a0e06`, `76d4c4ac2e`, and the changes for issues #3068 and #3110).
 
 ## Modified files summary
 
@@ -26,7 +26,7 @@ Existing ECMWF licence notices (`LICENSE`, `NOTICE`) and Robin Hogan's attributi
 | `radsurf/radsurf_config.F90` | #2075 | Validate stream and vegetation-region counts; return after `radiation_abort` |
 | `radsurf/radsurf_forest_sw.F90` | #1570 | Fix `spread` dimension order in shortwave absorption terms |
 | `radsurf/radsurf_interface.F90` | #2075 | Propagate `radiation_error()` after urban SW/LW solver calls |
-| `radsurf/radsurf_overlap.F90` | #2075, issue #3110 | Return after `radiation_abort` when building fraction increases with height; share clear air between both vegetation regions where crowns overhang roofs |
+| `radsurf/radsurf_overlap.F90` | #2075, issues #3068 and #3110 | Return after `radiation_abort` when building fraction increases with height; accept a decrease of the open area that is only rounding; share clear air between both vegetation regions where crowns overhang roofs |
 | `radsurf/radsurf_save.F90` | #2075 | Propagate `radiation_error()` across NetCDF output routines |
 | `radsurf/radsurf_simple_spectrum.F90` | #1570, #1854, #2075 | Guard canopy emission on urban/flat tiles; return after `radiation_abort` |
 | `radsurf/radsurf_urban_lw.F90` | #1570, #2075, #2208 | Store optional layer-top/base LW diagnostics; propagate `radiation_error()`; reset `norm_perim_air_veg` per layer |
@@ -125,6 +125,17 @@ All 6 modified files under `src/suews/ext_lib/spartacus-surface/` are listed bel
 
 Regression coverage in `test/physics/test_spartacus_non_urban.py` verifies flat-tile longwave emission against the CODATA 2018 `5.670374419e-8` W m-2 K-4 value within `1e-10` W m-2.
 Because `radtool/radiation_constants.F90` and `radtool/Makefile` depend directly on `src/suews/src/suews_ctrl_const.f95` (`module_ctrl_const_physconst`), building `spartacus-surface` outside the SUEWS source tree would require restoring a local `StefanBoltzmann` parameter and removing the `suews_ctrl_const.o` rule; upstream `ecmwf/spartacus-surface` could adopt the CODATA 2018 value directly as a standalone parameter.
+
+### Issue #3068 (2026-12): rounding in the check that buildings do not widen with height
+
+`calc_overlap_matrices_urban` finds the exposed roof between two layers as the difference of two sums over the clear and vegetated regions, and stopped the run when the difference was below exactly zero.
+Two layers with the same building fraction and different vegetation fractions can give sums that differ in the last digit, so a valid canopy stopped with "Building fraction cannot increase with height".
+
+- `radsurf/radsurf_overlap.F90`: stop only below `-10*epsilon(1.0_jprb)`, and set a smaller negative difference to zero (no exposed roof).
+
+Results do not change for canopies that ran before: a difference of zero or above passes through unchanged.
+Regression coverage in `test/physics/test_spartacus_equal_building_layers.py`.
+The change is independent of SUEWS and should be offered upstream.
 
 ### Issue #3110 (2026-12): clear air below crowns that overhang roofs
 

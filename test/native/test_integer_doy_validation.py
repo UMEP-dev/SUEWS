@@ -11,8 +11,8 @@ malformed strings must be rejected across:
 2. Public configuration loading and updates (``SUEWSConfig.from_yaml``,
    ``SUEWSConfig(**mapping)``, ``SUEWSSimulation.update_config``,
    ``SUEWSConfig.validate_for_engine``).
-3. Validation pipeline Phase B (both ``phase_b`` and ``phase_b_rules.other_rules``)
-   and Phase C (``collect_phase_c_issues``).
+3. The irrigation and geography rules (``catalogue.other_rules``) and the final
+   consistency checks (``validate_phase_c``).
 4. Schema upgrader (``upgrade_yaml``), which normalises legacy whole-number
    floats (``86.0 -> 86``) and rejects fractional/invalid DOYs with a clear
    migration hint before writing output.
@@ -48,13 +48,12 @@ from supy.data_model.core.human_activity import (
 )
 from supy.data_model.core.type import RefValue
 from supy.data_model.validation.core.yaml_helpers import DLSCheck
-from supy.data_model.validation.pipeline import science_checks as phase_b
 from supy.data_model.validation.pipeline.document import apply_patches_in_place
 from supy.data_model.validation.pipeline.patches import plan_seasonal_patches
 from supy.data_model.validation.catalogue import (
     other_rules as phase_b_other_rules,
 )
-from supy.data_model.validation.pipeline.consistency_checks import collect_phase_c_issues
+from supy.data_model.validation.pipeline.consistency_checks import validate_phase_c
 from supy.util.converter.yaml_upgrade import (
     SoilMigrationContext,
     YamlUpgradeError,
@@ -518,16 +517,12 @@ def test_validate_for_engine_catches_live_mutated_invalid_doys(
 
 
 @pytest.mark.parametrize(
-    "validate_fn",
-    [phase_b.validate_irrigation_doy, phase_b_other_rules.validate_irrigation_doy],
-)
-@pytest.mark.parametrize(
     "bad_val", [20.5, 100.1, True, False, float("nan"), "20.5", "abc"]
 )
-def test_phase_b_validate_irrigation_doy_rejects_non_integer(
-    validate_fn, bad_val
-) -> None:
-    results = validate_fn(bad_val, 250, 51.5, 2023, "test_site")
+def test_phase_b_validate_irrigation_doy_rejects_non_integer(bad_val) -> None:
+    results = phase_b_other_rules.validate_irrigation_doy(
+        bad_val, 250, 51.5, 2023, "test_site"
+    )
     errors = [r for r in results if r.status == "ERROR"]
     assert errors
     assert any("integer day of year" in r.message.lower() for r in errors)
@@ -561,17 +556,14 @@ def test_phase_b_geography_rejects_fractional_and_out_of_range_dls(
         ]
     }
     ctx = SimpleNamespace(yaml_data=yaml_data)
-    res_b = phase_b.validate_geographic_parameters(yaml_data)
-    res_rule = phase_b_other_rules.validate_geographic_parameters(ctx)
-    for res in (res_b, res_rule):
-        errors = [r for r in res if r.status == "ERROR"]
-        passes = [r for r in res if r.status == "PASS"]
-        assert not passes
-        assert any(
-            r.parameter == f"anthropogenic_emissions.{bad_field}"
-            and expected_phrase in r.message.lower()
-            for r in errors
-        )
+    results = phase_b_other_rules.validate_geographic_parameters(ctx)
+    assert not [r for r in results if r.status == "PASS"]
+    assert any(
+        r.parameter == f"anthropogenic_emissions.{bad_field}"
+        and expected_phrase in r.message.lower()
+        for r in results
+        if r.status == "ERROR"
+    )
 
 
 def test_phase_c_reports_fractional_doy_issue(
@@ -583,8 +575,7 @@ def test_phase_c_reports_fractional_doy_issue(
     yaml_path = tmp_path / "phase_c_bad_doy.yml"
     yaml_path.write_text(yaml.safe_dump(bad_cfg, sort_keys=False), encoding="utf-8")
 
-    issues = collect_phase_c_issues(str(yaml_path))
-    assert issues
+    issues = [i for i in validate_phase_c(str(yaml_path)).issues if i.severity == "ERROR"]
     assert any(
         "ie_start" in (issue.yaml_path or "")
         and "integer day of year" in issue.message.lower()

@@ -175,10 +175,10 @@ def test_profile_kernel_preserves_input():
     day = {str(i): "1" for i in range(1, 145)}
     day["01"] = day.pop("1")
     profile = {"holiday": day, "working_day": day}
-    assert checks.check_active_profile(profile, "profile") == []
+    assert checks.check_active_profile_findings(profile, "profile") == []
     assert "01" in day
     day["144"] = float("inf")
-    assert len(checks.check_active_profile(profile, "profile")) == 2
+    assert len(checks.check_active_profile_findings(profile, "profile")) == 2
     assert checks.check_ten_minute_keys({"145": 0}, "profile")[1]
 
 
@@ -186,9 +186,10 @@ def test_wwr_and_capacitance_kernel():
     stebbs = dict.fromkeys(checks.STEBBS_REQUIRED_PARAMS, 0)
     arch = dict.fromkeys(checks.ARCHETYPE_INPUTS, 1)
     arch["thickness_wall"] = None
-    assert not checks.check_stebbs_required(stebbs, arch, setpoint=0, capacitance=0)
-    errors = checks.check_stebbs_required(stebbs, arch, setpoint=0, capacitance=2)
-    assert "thickness_wall" in errors[0]
+    findings = checks.check_stebbs_required_findings
+    assert not findings(stebbs, arch, setpoint=0, capacitance=0)
+    _, _, message, _ = findings(stebbs, arch, setpoint=0, capacitance=2)[0]
+    assert "thickness_wall" in message
 
 
 def test_scheduled_profile_is_consumed_only_when_selected(document):

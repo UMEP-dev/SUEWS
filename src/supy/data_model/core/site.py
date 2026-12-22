@@ -111,11 +111,7 @@ from .read_when import (
 )
 from ..._env import logger_supy
 from ...constants import C2K
-from ..validation.core.utils import (
-    warn_missing_params,
-    check_missing_params,
-    validate_only_when_complete,
-)
+from ..validation.core.utils import check_missing_params
 from ..validation.required_fields import stebbs_shading_requirements
 from .surface import (
     _water_distribution_fields,
@@ -148,53 +144,6 @@ from pytz import timezone
 from pytz.exceptions import AmbiguousTimeError, NonExistentTimeError
 import pytz
 import warnings
-
-
-class VegetationParams(DataModelBase):
-    """Vegetation phenology parameters."""
-
-    model_config = ConfigDict(title="Vegetation Parameters")
-
-    porosity_id: FlexibleRefValue(int) = Field(
-        description="Initial porosity for deciduous trees",
-        json_schema_extra={"unit": "1", "display_name": "Initial Porosity"},
-    )
-    gdd_id: FlexibleRefValue(int) = Field(
-        description="Growing degree days ID",
-        json_schema_extra={
-            "unit": "K d",
-            "display_name": "Initial Growing Degree Days",
-        },
-    )
-    sdd_id: FlexibleRefValue(int) = Field(
-        description="Senescence degree days ID",
-        json_schema_extra={
-            "unit": "K d",
-            "display_name": "Initial Senescence Degree Days",
-        },
-    )
-    lai: Dict[str, Union[FlexibleRefValue(float), List[FlexibleRefValue(float)]]] = (
-        Field(
-            description="Leaf area index parameters",
-            json_schema_extra={"unit": "m2 m-2"},
-        )
-    )
-    ie_a: FlexibleRefValue(float) = Field(
-        description="Irrigation efficiency coefficient a",
-        json_schema_extra={
-            "unit": "1",
-            "display_name": "Automatic Irrigation Coefficient",
-        },
-    )
-    ie_m: FlexibleRefValue(float) = Field(
-        description="Irrigation efficiency coefficient m",
-        json_schema_extra={
-            "unit": "1",
-            "display_name": "Manual Irrigation Coefficient",
-        },
-    )
-
-    ref: Optional[Reference] = None
 
 
 class Conductance(DataModelBase):

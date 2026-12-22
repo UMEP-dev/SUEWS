@@ -2109,7 +2109,7 @@ def test_dev21_to_dev22_migrates_and_phase_a_normalises_cross_facet_keys(
     from supy.data_model.configuration.migration import SchemaMigrator
     from supy.data_model.core import SUEWSConfig
     from supy.data_model.validation.pipeline.structure_checks import (
-        find_extra_parameters,
+        find_extra_parameters_from_schema,
     )
 
     sample_path = REPO_ROOT / "src" / "supy" / "sample_data" / "sample_config.yml"
@@ -2123,7 +2123,7 @@ def test_dev21_to_dev22_migrates_and_phase_a_normalises_cross_facet_keys(
         "roof_albedo_dir_mult_fact"
     ] = {"value": 1.35}
 
-    assert not find_extra_parameters(deepcopy(legacy_cfg), deepcopy(standard_cfg))
+    assert not find_extra_parameters_from_schema(legacy_cfg)
 
     # A dict labelled dev21 is converted on load (gh#2690); the converter's
     # dev22 step drops the keys and says so in the load notice.

@@ -33,7 +33,6 @@ from ..pipeline.document import unwrap_entry
 from ..problem_codes import CHECK_PASSED
 from ..read_conditions import absent_field_code, compile_activation_graph
 from ..required_fields import (
-    BUILDING_PRESENT_SFR_TOL,
     DYOHM_BUILDING_LAYERS_REQUIRED,
     DYOHM_BUILDING_METHODS,
     RSL_VARIABLE_BLDGS_REQUIRED,
@@ -81,15 +80,6 @@ from .rules_core import (
 def _stebbs_enabled_flag(physics: Mapping) -> bool:
     """Return True when STEBBS is enabled, without reading ``parameter_source``."""
     return read_stebbs_master(physics).code in (1, 2)
-
-
-def _are_buildings_present(
-    yaml_data: Mapping, sfr_fraction_tol: float = BUILDING_PRESENT_SFR_TOL
-) -> bool | None:
-    """Return True if any site has ``land_cover.bldgs.sfr > sfr_fraction_tol``."""
-    return TypedConfigView.from_mapping(yaml_data).any_buildings_present(
-        tol=sfr_fraction_tol
-    )
 
 
 def validate_spartacus_dependencies(
@@ -309,11 +299,6 @@ def validate_rslmethod_dependency(rslmethod, stabilitymethod):
         parameter="rslmethod-stabilitymethod",
         message="rslmethod-stabilitymethod constraints satisfied",
     )
-
-
-def validate_storageheatmethod_dependency(storageheatmethod, ohmincqf):
-    """Validate the legacy StorageHeatMethod-OhmIncQf pair."""
-    return validate_storageheatmethod_dependencies(storageheatmethod, ohmincqf)[0]
 
 
 def validate_storageheatmethod_dependencies(
@@ -570,75 +555,6 @@ def validate_rcmethod_stebbs_dependency(rcmethod, stebbsmethod):
             message="RC/capacitance-STEBBS compatibility validated",
         )
     ]
-
-
-def validate_smdmethod_dependency(smdmethod, yaml_data):
-    """
-    Validate the dependency between SMDMethod and the presence of soil_observation configuration in site properties.
-
-    Parameters
-    ----------
-    smdmethod : int
-        The value of the SMDMethod parameter. If set to a truthy value (typically 1, indicating observed soil moisture), additional validation is performed.
-    yaml_data : dict
-        The parsed YAML configuration data containing site definitions and their properties.
-
-    Returns
-    -------
-    list of ValidationResult
-        A list of validation results. Returns an error if SMDMethod is set to observed and any site is missing the required 'soil_observation' block; otherwise, returns a pass result if validation succeeds. Returns an empty list if SMDMethod is modelled (0 or None).
-
-    Notes
-    -----
-    - If SMDMethod is set to observed, each site must include a 'soil_observation' block in its properties.
-    - The 'soil_observation' block should contain: layer_depth and optional layer_top, soil_not_rocks and bulk_density.
-    - If any site is missing this block, an error is returned with a suggested fix.
-    """
-    results = []
-
-    smdmethod = _method_code(smdmethod, "soil_moisture")
-    if smdmethod:  # Truthy check: skips None and 0 (modelled), validates 1+ (observed)
-        sites = yaml_data.get("sites", [])
-        sites_missing_soil_obs = []
-        for site in sites:
-            site_name = site.get("name", "Unknown")
-            properties = site.get("properties", {})
-            soil_obs = properties.get("soil_observation")
-            if soil_obs is None:
-                sites_missing_soil_obs.append(site_name)
-
-        if sites_missing_soil_obs:
-            results.append(
-                ValidationResult(
-                    status="ERROR",
-                    category="MODEL_OPTIONS",
-                    code=absent_field_code("soil_observation"),
-                    parameter="smdmethod-soil_observation",
-                    path="model.physics.soil_moisture",
-                    message=(
-                        f"SMDMethod is set to {smdmethod} (observed soil moisture), "
-                        f"but site(s) {sites_missing_soil_obs} are missing the required "
-                        "'soil_observation' configuration block."
-                    ),
-                    suggested_value=(
-                        "Add 'soil_observation' block to site properties with: "
-                        "layer_depth and optional layer_top, soil_not_rocks and bulk_density"
-                    ),
-                )
-            )
-        else:
-            results.append(
-                ValidationResult(
-                    status="PASS",
-                    category="MODEL_OPTIONS",
-                    code=CHECK_PASSED,
-                    parameter="smdmethod-soil_observation",
-                    message="SMDMethod-soil_observation configuration validated",
-                )
-            )
-    # When SMDMethod=0 (modelled), no validation needed - skip adding PASS result
-    # to reduce noise in validation output.
-    return results
 
 
 def _locate_displaced_ohm_error(results, written_paths):

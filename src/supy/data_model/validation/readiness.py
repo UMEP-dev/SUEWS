@@ -933,45 +933,6 @@ def _evaluate_config_restart_readiness(
     return restart_issues, rec
 
 
-def engine_contract_issues_alongside_errors(
-    raw_data: Any = _RAW_MISSING,
-    *,
-    source_path: Path | None,
-    reported_messages: Iterable[str] = (),
-    reported_keys: Iterable[tuple[str, str]] = (),
-    _entry_prepared: bool = False,
-    invalid_paths: Iterable[str] = (),
-    reported_rule_ids: Iterable[str] = (),
-    profile: str = "public",
-) -> list[Issue]:
-    """Check the configuration-only engine contract when other checks failed.
-
-    Used when validation collects every issue: an error elsewhere (a missing
-    forcing file, an invalid field) must not hide an independent engine
-    contract error. Each engine-contract check whose inputs are valid runs
-    and reports; one that reads a field found invalid is reported as skipped,
-    naming that field (gh#2670). When the configuration builds,
-    ``SUEWSConfig.validate_for_engine()`` runs as well. Run-period, restart
-    and backend readiness are not judged here, since they presuppose a clean
-    configuration.
-
-    Findings already reported under the same ``(path, code)`` key
-    (*reported_keys*) are dropped rather than repeated. See
-    :func:`engine_contract_alongside_errors_with_records` for the other
-    arguments.
-    """
-    issues, _ = engine_contract_alongside_errors_with_records(
-        raw_data,
-        source_path=source_path,
-        reported_messages=reported_messages,
-        reported_keys=reported_keys,
-        invalid_paths=invalid_paths,
-        reported_rule_ids=reported_rule_ids,
-        profile=profile,
-    )
-    return issues
-
-
 def engine_contract_alongside_errors_with_records(
     raw_data: Any,
     *,

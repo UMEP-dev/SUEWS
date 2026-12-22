@@ -21,7 +21,7 @@ import pytest
 import yaml
 
 from supy.cmd.suews_cli import cli as suews_cli
-from supy.data_model.validation.pipeline import science_checks as phase_b
+from supy.data_model.validation.catalogue import ValidationContext, other_rules
 
 pytestmark = [
     pytest.mark.unit,
@@ -341,10 +341,18 @@ def test_continue_on_error_preserves_placeholder_artefact(
     assert net_rad_val is None
 
 
-def test_validate_geographic_parameters_wrapper_respects_model_year(
+def _geography_errors(payload: dict[str, Any]) -> list[Any]:
+    """Return the errors the geography rule gives for *payload*."""
+    results = other_rules.validate_geographic_parameters(
+        ValidationContext(yaml_data=payload)
+    )
+    return [r for r in results if r.status == "ERROR"]
+
+
+def test_geography_rule_takes_the_last_day_from_the_start_year(
     tmp_path: Path,
 ) -> None:
-    """phase_b.validate_geographic_parameters preserves leap/non-leap year DOY bounds."""
+    """Day 366 is refused in a common year, and accepted in a leap or unknown one."""
     config_path = _copy_sample_case(tmp_path)
     base_payload = _load_yaml(config_path)
 
@@ -353,32 +361,21 @@ def test_validate_geographic_parameters_wrapper_respects_model_year(
     non_leap["sites"][0]["properties"]["anthropogenic_emissions"]["startdls"] = {
         "value": 366
     }
-    non_leap_errors = [
-        r for r in phase_b.validate_geographic_parameters(non_leap) if r.status == "ERROR"
-    ]
-    assert any("startdls" in r.parameter for r in non_leap_errors)
+    assert any("startdls" in r.parameter for r in _geography_errors(non_leap))
 
     leap = _load_yaml(config_path)
     leap["model"]["control"]["start_time"] = "2024-01-01"
     leap["sites"][0]["properties"]["anthropogenic_emissions"]["startdls"] = {
         "value": 366
     }
-    leap_errors = [
-        r for r in phase_b.validate_geographic_parameters(leap) if r.status == "ERROR"
-    ]
-    assert not any("startdls" in r.parameter for r in leap_errors)
+    assert not any("startdls" in r.parameter for r in _geography_errors(leap))
 
     invalid_start = base_payload
     invalid_start["model"]["control"]["start_time"] = "not-a-date"
     invalid_start["sites"][0]["properties"]["anthropogenic_emissions"]["startdls"] = {
         "value": 366
     }
-    invalid_start_errors = [
-        r
-        for r in phase_b.validate_geographic_parameters(invalid_start)
-        if r.status == "ERROR"
-    ]
-    assert not any("startdls" in r.parameter for r in invalid_start_errors)
+    assert not any("startdls" in r.parameter for r in _geography_errors(invalid_start))
 
 
 def _installed_suews_command() -> list[str]:
@@ -490,19 +487,15 @@ def test_installed_cli_outer_boundary_json_exit_and_transactional_publication(
     assert ".suews-validate-" not in fail_report
 
 
-def test_phase_b_compatibility_wrappers_unwrap_refvalue_gridiv(
+def test_rule_results_carry_the_number_of_a_wrapped_gridiv(
     tmp_path: Path,
 ) -> None:
-    """Compatibility wrappers unwrap RefValue gridiv so ValidationResult.to_dict() succeeds."""
+    """``gridiv: {value: 42}`` is reported as 42, and the result can be serialised."""
     config_path = _copy_sample_case(tmp_path)
     geo_payload = _load_yaml(config_path)
     geo_payload["sites"][0]["gridiv"] = {"value": 42}
     geo_payload["sites"][0]["properties"]["lat"] = {"value": 999.0}
-    geo_results = [
-        r
-        for r in phase_b.validate_geographic_parameters(geo_payload)
-        if r.status == "ERROR"
-    ]
+    geo_results = _geography_errors(geo_payload)
     assert geo_results
     assert geo_results[0].site_gridid == 42
     assert geo_results[0].to_dict()["site_gridid"] == 42
@@ -511,7 +504,9 @@ def test_phase_b_compatibility_wrappers_unwrap_refvalue_gridiv(
     alb_payload["sites"][0]["gridiv"] = {"value": 42}
     alb_payload["sites"][0]["properties"]["land_cover"]["grass"]["sfr"] = {"value": 0.2}
     alb_payload["sites"][0]["initial_states"]["grass"]["alb_id"] = {"value": None}
-    alb_results = phase_b.check_missing_vegetation_albedo(alb_payload)
+    alb_results = other_rules.check_missing_vegetation_albedo(
+        ValidationContext(yaml_data=alb_payload)
+    )
     assert alb_results
     assert alb_results[0].site_gridid == 42
     assert alb_results[0].to_dict()["site_gridid"] == 42

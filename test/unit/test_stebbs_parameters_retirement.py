@@ -420,7 +420,7 @@ def test_all_eight_stebbs_checks_apply_whenever_stebbs_enabled(
         c7["model"]["physics"]["stebbs"]["same_albedo_wall"] = "enabled"
         assert detect_wwr_same_surface_contradictions(c7)
 
-    # 8. _validate_spartacus_building_height (nested enabled config)
+    # 8. SPARTACUS building height (nested enabled config)
     if isinstance(stebbs_block, dict):
         c8 = deepcopy(cfg)
         c8["model"]["physics"]["storage_heat"] = "stebbs"

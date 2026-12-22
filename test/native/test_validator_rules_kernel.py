@@ -583,7 +583,8 @@ def test_rules_kernel_hardening_nan_gridid_shading_and_typed_view() -> None:
         }
     )
     view = TypedConfigView.from_mapping(ctx.yaml_data)
-    assert dict(view.sites[0].surface_fractions()) == {"bldgs": 0.6, "paved": 0.4}
+    assert view.sites[0].surface_sfr("bldgs") == 0.6
+    assert view.sites[0].surface_sfr("paved") == 0.4
     adv = check_spartacus_lowest_layer_advisories(view.sites[0], sfr_tol=1e-4)
     assert adv and adv[0].site_gridid == 42
     # Must serialise cleanly via ValidationResult.to_dict() (no MappingProxyType pickle error).

@@ -15,7 +15,6 @@ from datetime import datetime, timedelta
 import pytz
 
 from ....constants import SEC_PER_HOUR
-from ...core._yaml_io import load_user_yaml
 from ...core.field_errors import InvalidFieldValue
 from ...core.field_names import folded_leaves, raw_reader_renames, raw_reader_reverse_names, spellings_of
 from ...core.physics_families import (
@@ -23,10 +22,6 @@ from ...core.physics_families import (
     coerce_nested_to_flat,
     read_renamed_key,
     unwrap_read_entry,
-)
-from ...core.profile import (
-    normalise_hourly_profile_keys_in_raw_config,
-    normalise_ten_minute_profile_keys_in_raw_config,
 )
 
 # Use tzfpy instead of timezonefinder for Windows compatibility
@@ -101,26 +96,6 @@ except ImportError:
     trv_supy_module = MockTraversable()
 
 
-def load_user_yaml_normalised(path: str) -> Any:
-    """Load a user YAML file with canonical profile keys.
-
-    Older field spellings are not renamed: the validator reads a document at
-    the current schema, and the loader refuses older spellings in it, so the
-    checks report them as the loader does (gh#2671).
-
-    Args:
-        path: Path to the user YAML file.
-
-    Returns:
-        The parsed YAML with hourly and ten-minute profile keys made canonical.
-    """
-    with open(path, "r", encoding="utf-8") as f:
-        data = load_user_yaml(f)
-    data, _ = normalise_hourly_profile_keys_in_raw_config(data)
-    data, _ = normalise_ten_minute_profile_keys_in_raw_config(data)
-    return data
-
-
 def get_value_safe(param_dict, param_key, default=None):
     """Safely extract value from RefValue or plain format.
 
@@ -171,29 +146,6 @@ def is_ref_only(entry) -> bool:
         and bool(entry)
         and all(key == "ref" for key in entry)
     )
-
-
-def set_ref_or_bare(container: dict, key: str, new_value) -> None:
-    """Update ``container[key]`` while preserving RefValue metadata or bare format.
-
-    - Existing ``dict`` entries (e.g. ``{"value": old, "ref": ...}``) have their
-      ``"value"`` field updated in place so ``"ref"`` metadata is preserved.
-    - Existing non-mapping entries (bare scalars, lists, or ``None``) remain bare.
-    - Absent keys are inserted as ``{"value": new_value}``.
-    """
-    from ..pipeline.document import _assert_no_aliased_containers  # ruff: ignore[import-outside-top-level]
-
-    _assert_no_aliased_containers(container)
-    if key in container:
-        existing = container[key]
-        if isinstance(existing, dict):
-            existing["value"] = new_value
-        elif isinstance(existing, Mapping):
-            container[key] = {**existing, "value": new_value}
-        else:
-            container[key] = new_value
-    else:
-        container[key] = {"value": new_value}
 
 
 _STEBBS_REFVALUE_KEYS = frozenset({"value", "ref"})
@@ -335,19 +287,6 @@ def _parse_stebbs_enabled_value(raw):
         "model.physics.stebbs.enabled expects a boolean value.",
         code=boolean_value_code(raw, "model.physics.stebbs.enabled"),
     )
-
-
-def _fold_stebbs_public_keys(stebbs_block):
-    """Return ``stebbs_block`` with its public key spellings under the internal ones.
-
-    Kept as a thin pass-through over ``STEBBS_PUBLIC_KEY_ALIASES`` (now empty
-    after ``parameters`` / ``parameter_source`` retirement in gh#2694).
-    """
-    folded = dict(stebbs_block)
-    for public_key, internal_key in STEBBS_PUBLIC_KEY_ALIASES.items():
-        if public_key in folded and internal_key not in folded:
-            folded[internal_key] = folded.pop(public_key)
-    return folded
 
 
 @dataclass(frozen=True, slots=True)
@@ -506,35 +445,6 @@ def unwrap_value(val):
         val = val.value
 
     return val
-
-
-def unwrap_nested_value(x: Any) -> Any:
-    """Unwrap RefValue-like objects or {"value": ...} dicts recursively.
-
-    Handles dicts with a "value" key nested within other dicts or objects
-    that have a "value" attribute, recursively unwrapping up to 10 levels deep.
-
-    Args:
-        x (Any): The value to unwrap. Can be a dict with a "value" key,
-            an object with a "value" attribute, or any other type.
-
-    Returns:
-        Any: The unwrapped value, or None if input is None.
-    """
-    cur = x
-    for _ in range(10):
-        if cur is None:
-            return None
-        # dict YAML form
-        if isinstance(cur, Mapping) and "value" in cur:
-            cur = cur["value"]
-            continue
-        # RefValue-like form
-        if hasattr(cur, "value"):
-            cur = cur.value
-            continue
-        break
-    return cur
 
 
 @dataclass(frozen=True)
@@ -809,206 +719,6 @@ class DLSCheck(BaseModel):
     def compute_dst_transitions(self):
         schedule = self.inspect_dst_schedule()
         return schedule.start, schedule.end, schedule.utc_offset_hours
-
-
-def nullify_co2_block_recursive(block: Any) -> None:
-    """
-    In-place canonical nullifier for CO2 / RefValue / DayProfile-like YAML blocks.
-
-    Behaviour:
-    - If a dict looks like a RefValue leaf (contains "value"), set "value" to None.
-      If the value is a list, replace it with a list of the same length of None.
-    - If a dict contains day-profile keys ("working_day" and/or "holiday"), preserve
-      the inner structure but nullify its contents:
-        - dict -> keep keys, set each value to None
-        - list -> list of same length of None
-        - otherwise -> set to None
-    - Recurse into nested dicts and lists; scalar leaves are replaced with None.
-    - Robust to empty/missing keys and arbitrary shapes.
-    """
-    from ..pipeline.document import _assert_no_aliased_containers  # ruff: ignore[import-outside-top-level]
-
-    _assert_no_aliased_containers(block)
-    _nullify_co2_children(block)
-
-
-def _nullify_co2_children(block: Any) -> None:
-    if isinstance(block, dict):
-        # Ref-only placeholder ({"ref": ...}): already value-less; leave its
-        # metadata intact rather than nullifying ref.desc / ref.DOI (gh#2297).
-        if is_ref_only(block):
-            return
-        # Handle RefValue leaf ({"value": ...})
-        if "value" in block:
-            val = block["value"]
-            if isinstance(val, list):
-                block["value"] = [None] * len(val)
-            else:
-                block["value"] = None
-            return
-
-        # Handle DayProfile / HourlyProfile style dicts by preserving shape but nulling contents
-        def _nullify_profile_field(field):
-            if field in block:
-                v = block[field]
-                if isinstance(v, dict):
-                    # Keep keys, set each inner value to None (preserve shape)
-                    for k in list(v.keys()):
-                        v[k] = None
-                    block[field] = v
-                elif isinstance(v, list):
-                    block[field] = [None] * len(v)
-                else:
-                    block[field] = None
-
-        if "working_day" in block or "holiday" in block:
-            _nullify_profile_field("working_day")
-            _nullify_profile_field("holiday")
-            return
-
-        # Recurse into dict entries; scalar leaves -> None
-        for k, v in list(block.items()):
-            if isinstance(v, (dict, list)):
-                _nullify_co2_children(v)
-            else:
-                block[k] = None
-
-    elif isinstance(block, list):
-        for i, item in enumerate(block):
-            if isinstance(item, (dict, list)):
-                _nullify_co2_children(item)
-            else:
-                block[i] = None
-
-
-def collect_nullified_paths(before: Any, after: Any, path: str = "") -> List[str]:
-    """
-    Return list of dot/list-index paths that were non-null in `before` and
-    became null/empty in `after`.
-
-    Recognises RefValue leaves ({"value": ...}) and DayProfile keys
-    ("working_day", "holiday") and handles dicts, lists and scalars.
-    """
-    paths: List[str] = []
-
-    def _p(base: str, key: str) -> str:
-        return f"{base}.{key}" if base else key
-
-    def _is_null(value: Any) -> bool:
-        # A list-valued RefValue is nullified element-wise ([None, None, ...]).
-        if isinstance(value, list):
-            return bool(value) and all(item in (None, "") for item in value)
-        return value in (None, "")
-
-    # Dict vs Dict
-    if isinstance(before, dict) and isinstance(after, dict):
-        # RefValue leaf detection
-        if "value" in before and "value" in after:
-            if not _is_null(before.get("value")) and _is_null(after.get("value")):
-                paths.append(path or "value")
-            return paths
-
-        # Day/profile keys
-        if ("working_day" in before or "holiday" in before) and (
-            ("working_day" in after) or ("holiday" in after)
-        ):
-            if before.get("working_day") not in (None, "") and after.get(
-                "working_day"
-            ) in (None, ""):
-                paths.append(_p(path, "working_day"))
-            if before.get("holiday") not in (None, "") and after.get("holiday") in (
-                None,
-                "",
-            ):
-                paths.append(_p(path, "holiday"))
-            return paths
-
-        # Preserve mapping order: set iteration made report text vary with
-        # PYTHONHASHSEED. New keys still follow the original input's keys.
-        for k in dict.fromkeys([*before, *after]):
-            b = before.get(k)
-            a = after.get(k)
-            if b in (None, "") and a in (None, ""):
-                continue
-            new_path = _p(path, k)
-            if a in (None, "") and b not in (None, ""):
-                paths.append(new_path)
-                continue
-            paths.extend(collect_nullified_paths(b, a, new_path))
-        return paths
-
-    # List vs List
-    if isinstance(before, list) and isinstance(after, list):
-        for i, (b_item, a_item) in enumerate(zip(before, after)):
-            item_path = f"{path}[{i}]" if path else f"[{i}]"
-            if a_item in (None, "") and b_item not in (None, ""):
-                paths.append(item_path)
-            else:
-                paths.extend(collect_nullified_paths(b_item, a_item, item_path))
-        if len(before) > len(after):
-            for i in range(len(after), len(before)):
-                if before[i] not in (None, ""):
-                    paths.append(f"{path}[{i}]")
-        return paths
-
-    # Scalar comparison
-    if before not in (None, "") and after in (None, ""):
-        paths.append(path or "")
-    return paths
-
-
-def _nullify_biogenic_in_props(props: dict) -> bool:
-    """Nullify biogenic CO2 params under properties.land_cover for selected surfaces."""
-    from ..pipeline.document import _assert_no_aliased_containers  # ruff: ignore[import-outside-top-level]
-
-    _assert_no_aliased_containers(props)
-    if not isinstance(props, dict):
-        return False
-    land_cover = props.get("land_cover") or {}
-    if not isinstance(land_cover, dict):
-        return False
-
-    params = (
-        *spellings_of("VegetatedSurfaceProperties", "alpha_bio_co2"),
-        "alpha_enh_bioco2",
-        *spellings_of("VegetatedSurfaceProperties", "beta_bio_co2"),
-        "beta_enh_bioco2",
-        "min_res_bioco2",
-        *spellings_of("VegetatedSurfaceProperties", "theta_bio_co2"),
-        "resp_a",
-        "resp_b",
-    )
-    surfaces = ("dectr", "evetr", "grass")
-
-    changed = False
-    for surface in surfaces:
-        surface_props = land_cover.get(surface)
-        if not isinstance(surface_props, dict):
-            continue
-
-        surface_changed = False
-        for param in params:
-            # Reads RefValue dicts and bare values alike; ref-only placeholders
-            # and nulls have no value to clear, so they are left as written.
-            current = get_ref_or_bare(surface_props, param)
-            if current is None:
-                continue
-            if isinstance(current, list):
-                if all(item is None for item in current):
-                    continue
-                cleared = [None] * len(current)
-            else:
-                cleared = None
-            set_ref_or_bare(surface_props, param, cleared)
-            surface_changed = True
-
-        if surface_changed:
-            land_cover[surface] = surface_props
-            changed = True
-
-    if changed:
-        props["land_cover"] = land_cover
-    return changed
 
 
 def get_mean_monthly_air_temperature(

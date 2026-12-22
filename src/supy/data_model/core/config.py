@@ -35,7 +35,6 @@ from pydantic import (
 import numpy as np
 import pandas as pd
 import yaml
-import ast
 import calendar
 import csv
 import os
@@ -45,7 +44,7 @@ import warnings
 from ..configuration import CURRENT_SCHEMA_VERSION
 from ..configuration.frozen_schema import plain_mapping_data
 from ._yaml_io import (
-    GraphError, check_graph, check_renderable_int_values, copy_admitted_data, detached_copy, load_user_yaml,
+    GraphError, check_renderable_int_values, copy_admitted_data, detached_copy, load_user_yaml,
 )
 from .model import (
     DEPRECATED_STEBBS_SWITCHES,
@@ -595,66 +594,14 @@ def _check_snapshot_label(label):
     raise ValueError(f"Expected current schema_version {CURRENT_SCHEMA_VERSION}, got {rendered}")
 
 
-def convert_to_current_schema(
-    config_data: Any, where: str = "configuration"
-) -> tuple[Any, Optional[str], Optional[str]]:
-    """Bring a configuration mapping to the current schema, as every reader must.
-
-    The one decision on what a mapping means, shared by the loader and the
-    validator (gh#2671). The converter decides (``to_current_schema``): a
-    mapping labelled with an older ``schema_version`` is converted, and the
-    returned notice names the label, with any converter advice that needs
-    the user's attention; an unlabelled one is left to
-    ``_unlabelled_yaml_to_current``; a current one is returned unchanged.
-
-    Parameters
-    ----------
-    config_data : Any
-        A configuration as parsed from YAML. A non-mapping is returned as is.
-    where : str, default "configuration"
-        How messages name the input, for example its path.
-
-    Returns
-    -------
-    tuple
-        ``(document, source_label, notice)``: the current-schema document,
-        the label it was converted from (``None`` when nothing was
-        converted) and the notice to show the user (``None`` likewise).
-
-    Raises
-    ------
-    ValueError
-        If the label is one the converter cannot read (newer or unknown), or
-        the document cannot be converted on its own (observed soil moisture).
-    YamlUpgradeError
-        If a recursive or excessive alias prevents reading the document.
-    """
-    from ...util.converter.yaml_upgrade import to_current_schema
-
-    return _convert_mapping(config_data, where, to_current_schema, capture=True)
-
-
 def _convert_ranked_to_current(config_data, where):
     from ...util.converter.yaml_upgrade import _to_current_schema_unchecked  # ruff: ignore[import-outside-top-level]
 
     return _convert_mapping(config_data, where, _to_current_schema_unchecked)
 
 
-def _convert_mapping(config_data, where, convert, *, capture: bool = False):
-    from ...util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
-        _ALIAS_EXPANSION_LIMIT,
-        YamlGraphError,
-        YamlUpgradeError,
-    )
-
-    if capture:
-        try:
-            if isinstance(config_data, Mapping):
-                config_data = detached_copy(config_data, limit=_ALIAS_EXPANSION_LIMIT)
-            elif not isinstance(config_data, BaseModel) or isinstance(config_data, SUEWSConfig):
-                check_graph(config_data, _ALIAS_EXPANSION_LIMIT)
-        except GraphError as exc:
-            raise YamlGraphError(str(exc)) from exc
+def _convert_mapping(config_data, where, convert):
+    from ...util.converter.yaml_upgrade import YamlUpgradeError  # ruff: ignore[import-outside-top-level]
 
     if not isinstance(config_data, Mapping):
         return config_data, None, None
@@ -1689,14 +1636,6 @@ class SUEWSConfig(DataModelBase):
     # Class-level constant for STEBBS validation parameters
     STEBBS_REQUIRED_PARAMS: ClassVar[List[str]] = stebbs_checks.STEBBS_REQUIRED_PARAMS
     ARCHETYPE_REQUIRED_PARAMS: ClassVar[List[str]] = stebbs_checks.ARCHETYPE_REQUIRED_PARAMS
-
-    # Sort the filtered columns numerically
-    @staticmethod
-    def sort_key(col):
-        try:
-            return (col[0], ast.literal_eval(col[1]))
-        except ValueError:
-            return (col[0], col[1])
 
     @model_validator(mode="after")
     def validate_parameter_completeness(self) -> "SUEWSConfig":
@@ -4119,10 +4058,6 @@ class SUEWSConfig(DataModelBase):
             for v in violations
         ]
 
-    def _validate_rsl(self, site: Site, site_index: int) -> List[str]:
-        """Validate RSL (Roughness Sublayer) method requirements for a site."""
-        return [f.message for f in self._rsl_findings(site, site_index)]
-
     def _needs_storage_validation(self) -> bool:
         """
         Determine if DyOHM storage-heat method is explicitly enabled.
@@ -4585,12 +4520,6 @@ class SUEWSConfig(DataModelBase):
             )
         ]
 
-    def _validate_spartacus_building_height(self, site: Site, site_index: int) -> List[str]:
-        """Check that building heights do not exceed the SPARTACUS domain top."""
-        return [
-            f.message for f in self._spartacus_building_height_findings(site, site_index)
-        ]
-
     def _spartacus_sfr_findings(
         self, site: Site, site_index: int
     ) -> list[RuleFinding]:
@@ -4605,10 +4534,6 @@ class SUEWSConfig(DataModelBase):
             for f in layer_checks.fractions(_layer_site(site, site_index))
         ]
 
-    def _validate_spartacus_sfr(self, site: Site, site_index: int) -> list:
-        """Validate SPARTACUS surface-fraction bounds for a site."""
-        return [f.message for f in self._spartacus_sfr_findings(site, site_index)]
-
     def _spartacus_veg_dimensions_findings(
         self, site: Site, site_index: int
     ) -> list[RuleFinding]:
@@ -4621,12 +4546,6 @@ class SUEWSConfig(DataModelBase):
                 site_index=site_index,
             )
             for f in layer_checks.canopy(_layer_site(site, site_index))
-        ]
-
-    def _validate_spartacus_veg_dimensions(self, site: Site, site_index: int) -> list:
-        """Validate that veg_scale and veg_frac are zero above the tree canopy layer."""
-        return [
-            f.message for f in self._spartacus_veg_dimensions_findings(site, site_index)
         ]
 
     def _spartacus_storage_heat_findings(
@@ -4678,14 +4597,6 @@ class SUEWSConfig(DataModelBase):
             for v in violations
         ]
 
-    def _validate_spartacus_storage_heat_method_dependency(
-        self, site: Site, site_index: int
-    ) -> list[str]:
-        """Validate storage heat method dependencies when SPARTACUS is employed."""
-        return [
-            f.message for f in self._spartacus_storage_heat_findings(site, site_index)
-        ]
-
     def _stebbs_qf_coupling_findings(self) -> list[RuleFinding]:
         from ..validation.rules.hard_invariants import check_stebbs_qf_coupling
 
@@ -4706,10 +4617,6 @@ class SUEWSConfig(DataModelBase):
             )
             for v in violations
         ]
-
-    def _validate_stebbs_qf_coupling(self) -> list[str]:
-        """Require coupled STEBBS for STEBBS anthropogenic heat (``emissions == 7``)."""
-        return [f.message for f in self._stebbs_qf_coupling_findings()]
 
     def _collect_conditional_findings(self) -> list[RuleFinding]:
         """Run conditional, method-specific validations and return structured findings."""
@@ -6767,14 +6674,6 @@ class SUEWSConfig(DataModelBase):
                     issues.append(issue)
         return issues
 
-    def _check_zero_soil_depth_params(self) -> list[str]:
-        """Return error texts for zero ``soil_depth`` on active positive-capacity surfaces."""
-        return [
-            issue["error_text"]
-            for issue in self._iter_zero_soil_depth_issues()
-            if issue["error_text"]
-        ]
-
     def validate_soil_depths(self) -> None:
         """Validate ``soil_depth`` across all sites and non-water surfaces.
 
@@ -6900,14 +6799,6 @@ class SUEWSConfig(DataModelBase):
                 if issue is not None:
                     issues.append(issue)
         return issues
-
-    def _check_active_veg_lai_max_params(self) -> list[str]:
-        """Return error texts for non-positive or non-finite ``lai_max`` on active vegetation."""
-        return [
-            issue["error_text"]
-            for issue in self._iter_active_veg_lai_max_issues()
-            if issue["error_text"]
-        ]
 
     def validate_active_veg_lai_max(self) -> None:
         """Validate ``lai_max > 0`` across all active vegetated surfaces.
@@ -8788,19 +8679,6 @@ class SUEWSConfig(DataModelBase):
                 probe._validate_soil_observation()
             logger_supy.info("Optional validation disabled; mandatory soil observation checks retained.")
             return cls.model_construct(**config_data)
-
-    def create_multi_index_columns(self, columns_file: str) -> pd.MultiIndex:
-        """Create MultiIndex from df_state_columns.txt"""
-        with open(columns_file, "r", encoding="utf-8") as f:
-            lines = f.readlines()
-
-        tuples = []
-        for line in lines:
-            col_name, indices = line.strip().split(",", 1)
-            str_indices = f"{indices}" if indices != "0" else "0"
-            tuples.append((col_name, str_indices))
-
-        return pd.MultiIndex.from_tuples(tuples)
 
     def to_df_state(
         self, use_conditional_validation: bool = False, strict: bool = False

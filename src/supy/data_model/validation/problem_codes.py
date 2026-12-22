@@ -7,19 +7,15 @@ the field, the validation stage, the action taken or the rule; the intended
 contract is that the same problem carries the same code across routes (tracked
 by cross-route tests).
 
-This module holds the frozen ``PROBLEM_CODES`` table, the form every code
-takes, and the codes the validator itself branches on. It imports nothing from
-the validator, so any module can use it.
+This module holds the frozen ``PROBLEM_CODES`` table and the codes the
+validator itself branches on. It imports nothing from the validator, so any
+module can use it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-import re
 from types import MappingProxyType
-
-#: The form of a problem code: two lowercase ASCII segments.
-PROBLEM_CODE_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 
 #: A field read in every configuration (its schema entry declares no
 #: ``read_when`` condition) is absent or null.
@@ -399,11 +395,6 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
 LAYER_LENGTH = "length"
 LAYER_LIMIT = "limit"
 LAYER_INPUT = "input"
-
-
-def is_problem_code(code: object) -> bool:
-    """Whether *code* has the form of a problem code."""
-    return isinstance(code, str) and PROBLEM_CODE_RE.fullmatch(code) is not None
 
 
 def is_known_problem_code(code: object) -> bool:

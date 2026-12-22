@@ -247,10 +247,6 @@ class ForcingRegistry(BaseModel):
                 break
         return self._lookup(normalised, "file_aliases", self.case_sensitive_headers)
 
-    def by_accessor_name(self, name: str) -> ForcingVariable | None:
-        """Return the variable matching a canonical name or accessor alias."""
-        return self._lookup(name, "accessor_aliases", False)
-
     @property
     def legacy_variables(self) -> tuple[ForcingVariable, ...]:
         """Return external legacy columns in their compatibility order."""

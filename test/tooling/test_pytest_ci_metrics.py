@@ -7,6 +7,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1592,7 +1594,7 @@ def test_merged_serial_pass_matches_one_pass_over_the_same_selection(
 
 @pytest.mark.e2e
 def test_a_merged_lane_document_reads_cleanly_in_its_consumers(
-    split_runs: dict[str, Any],
+    split_runs: dict[str, Any], tmp_path: Path
 ) -> None:
     """The lane's real readers take every record of a certified merged document.
 
@@ -1631,6 +1633,14 @@ def test_a_merged_lane_document_reads_cleanly_in_its_consumers(
     ((key, (shard,)),) = lanes.items()
     assert key == ("unit", "cp312", "manylinux", "x86_64")
     assert shard.outcomes == outcomes
+
+    nightly = runpy.run_path(str(PROJECT_ROOT / ".github/scripts/nightly_test_time.py"))
+    shutil.copytree(lane_dir, tmp_path / "ci-metrics-unit-cp312-manylinux-x86_64")
+    night, _ = nightly["read_night"](tmp_path)
+    (records,) = night["unit"]
+    assert {node: test["outcome"] for node, test in records.items()} == outcomes
+    assert set(nightly["compare_lane"]([records], [records]).tonight) == set(outcomes)
+    assert nightly["marker_rows"](night) == []
 
 
 @pytest.mark.e2e

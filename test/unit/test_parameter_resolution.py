@@ -61,7 +61,6 @@ from supy.data_model.validation.readiness import (
     clear_simulation_validation_cache,
     validate_simulation_config_catalogue,
 )
-from supy.data_model.validation.rules.readonly_model import ReadOnlyModelProxy
 from supy.suews_sim import SUEWSSimulation
 
 pytestmark = [
@@ -469,15 +468,6 @@ def test_distinguishes_omitted_null_authored_default_fix_and_derived() -> None:
         )
         == "derived"
     )
-
-
-def test_capture_provenance_from_readonly_proxy() -> None:
-    """Capturing provenance from a ReadOnlyModelProxy matches the live model."""
-    cfg = _load_sample_config()
-    proxy = ReadOnlyModelProxy(cfg)
-    prov_model = capture_provenance_from_model(cfg)
-    prov_proxy = capture_provenance_from_model(proxy)
-    assert prov_proxy.user_set_paths == prov_model.user_set_paths
 
 
 def test_factory_generated_defaults_not_attributed_to_user() -> None:
@@ -915,18 +905,16 @@ def test_update_config_does_not_promote_factory_defaults_or_metadata_edits() -> 
 
 
 def test_all_validator_input_routes_attach_resolution_report() -> None:
-    """YAML path, dict, _prepared_entry, live model, and proxy all attach reports."""
+    """YAML path, dict, _prepared_entry and live model all attach reports."""
     engine = ValidationEngine()
     sample_yaml = trv_supy_module / "sample_data" / "sample_config.yml"
     with as_file(sample_yaml) as path_cfg:
         raw_dict = yaml.safe_load(path_cfg.read_text(encoding="utf-8"))
         cfg = SUEWSConfig.from_yaml(str(path_cfg))
-        proxy = ReadOnlyModelProxy(cfg)
 
         rep_file = engine.validate(path_cfg, forcing="off", science_fixes="off")
         rep_dict = engine.validate(raw_dict, forcing="off", science_fixes="off")
         rep_model = engine.validate(cfg, forcing="off", science_fixes="off")
-        rep_proxy = engine.validate(proxy, forcing="off", science_fixes="off")
 
         prepared = _prepare_validation_entry(raw_dict, raw_dict, None, first_phase="A")
         rep_prepared, _ = engine._validate_in_memory(
@@ -950,7 +938,7 @@ def test_all_validator_input_routes_attach_resolution_report() -> None:
     }
     expected_defaults = rep_model.resolution_report.provenance.authored_default_paths
 
-    for rep in (rep_file, rep_dict, rep_model, rep_proxy, rep_prepared):
+    for rep in (rep_file, rep_dict, rep_model, rep_prepared):
         assert rep.resolution_report is not None
         assert rep.resolution_report.status == "resolved"
         assert rep.resolution_report.derived == ()

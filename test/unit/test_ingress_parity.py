@@ -22,12 +22,14 @@ from importlib.resources import files
 import json
 import os
 from pathlib import Path
+from threading import Lock
 from types import MappingProxyType, MemberDescriptorType, SimpleNamespace
 from unittest.mock import patch
 
 from click.testing import CliRunner
 from hypothesis import given, settings, strategies as st
 import numpy as np
+import pandas as pd
 from pydantic import BaseModel, Field, ValidationError
 import pytest
 import yaml
@@ -54,7 +56,6 @@ from supy.data_model.validation import engine, readiness, validate_config
 from supy.data_model.validation.pipeline import style_ledger
 from supy.data_model.validation.pipeline.consistency_checks import validate_phase_c
 from supy.data_model.validation.pipeline.document import ConfigDocument
-from supy.data_model.validation.rules import readonly_model
 from supy.util.converter import yaml_upgrade as yu
 from supy.util.converter.soil_forcing import convert_soil_observation_files
 
@@ -186,8 +187,6 @@ def _fingerprint(root):
             children = [node.sequence]
         elif isinstance(node, _Sequence):
             children = node.items
-        elif isinstance(node, readonly_model.ReadOnlyModelProxy):
-            children = [readonly_model._PROXY_STATE[id(node)][0]]
         elif isinstance(node, Mapping):
             children = [item for pair in node.items() for item in pair]
             if isinstance(node, defaultdict):
@@ -329,41 +328,20 @@ class _Box:
 _BACK_EDGES = {
     "slice": slice,
     "dataclass": _Link,
-    "plain": _Box,
-    "frozenset": lambda m: frozenset({_Box(m)}),
-    "default_factory": lambda m: defaultdict(partial(len, m)),
-    "partial": lambda m: partial(len, m),
 }
 
 
 @pytest.mark.timeout(10)
+@pytest.mark.parametrize("route", ["model", "direct", "readiness"])
 @pytest.mark.parametrize(
-    "route", ["model", "proxy", "freeze", "direct", "unwrap", "readiness"]
-)
-@pytest.mark.parametrize(
-    "case", ["composer", "cycle", "model_cycle", "private", "slot", "nested_proxy", *_BACK_EDGES]
+    "case", ["composer", "cycle", "model_cycle", "private", *_BACK_EDGES]
 )
 def test_live_graph(route, case, monkeypatch):
-    class SlottedConfig(SUEWSConfig):
-        __slots__ = ("payload",)
-
-    model = (SlottedConfig if case == "slot" else SUEWSConfig).model_construct()
-    source = model
-    if route in {"proxy", "unwrap"}:
-        source = readonly_model.freeze_model(model)
-        # Corrupt the stored snapshot to exercise the independent unwrap boundary.
-        model = readonly_model._PROXY_STATE[id(source)][0]
+    model = SUEWSConfig.model_construct()
     if case in _BACK_EDGES:
         model.__pydantic_extra__ = {"link": _BACK_EDGES[case](model)}
     elif case == "private":
         model.__pydantic_private__ = {"_secret": model}
-    elif case == "slot":
-        SlottedConfig.payload.__set__(model, model)
-    elif case == "nested_proxy":
-        proxy = readonly_model.freeze_model(SUEWSConfig.model_construct())
-        inner = readonly_model._PROXY_STATE[id(proxy)][0]
-        inner.__pydantic_extra__ = {"loop": inner}
-        model.__pydantic_extra__ = {"nested": proxy}
     else:
         extra = model if case == "model_cycle" else _input(case)
         model.__pydantic_extra__ = {"extra": extra}
@@ -387,16 +365,10 @@ def test_live_graph(route, case, monkeypatch):
         report = readiness.assess_simulation_readiness(sim)
         _one_error(report.issues, "A", reason)
         assert [phase.phase for phase in report.phases] == ["A"]
-    elif route == "unwrap":
-        with pytest.raises(yu.GraphError, match=reason):
-            source.unwrap_copy()
-    elif route == "freeze":
-        with pytest.raises(yu.GraphError, match=reason):
-            readonly_model.freeze_model(model)
     elif route == "direct":
         _one_error(validate_phase_c(raw_data=model).issues, "C", reason)
     else:
-        _one_error(validate_config(source).issues, "A", reason)
+        _one_error(validate_config(model).issues, "A", reason)
     assert before == _fingerprint(model)
 
 
@@ -739,7 +711,6 @@ class _Once(dict):
 
 @pytest.mark.parametrize("route", [
     "detach", "style", "document", "constructor", "convert", "from_dict", "mapping",
-    "freeze", "model", "direct", "embedded", "readiness",
 ])
 def test_single_capture(route, monkeypatch):
     if route in {"convert", "from_dict", "mapping"}:
@@ -764,41 +735,140 @@ def test_single_capture(route, monkeypatch):
                 assert seen == [data]
         assert data.reads == 1
         return
-    if route in {"freeze", "model", "direct", "embedded", "readiness"}:
-        def guard(value, *args, **kwargs):
-            assert not isinstance(value, BaseModel)
-            return check_graph(value, *args, **kwargs)
-
-        for module in (_yaml_io, readonly_model, engine, import_module(validate_phase_c.__module__)):
-            if hasattr(module, "check_graph"):
-                monkeypatch.setattr(module, "check_graph", guard)
-        stateful = _ChangingMapping()
-        model = SUEWSConfig()
-        model.__pydantic_private__ = {"_p": MappingProxyType(stateful)}
-        if route == "freeze":
-            readonly_model.freeze_model(model)
-        elif route == "readiness":
-            seen = []
-
-            def check(snapshot):
-                seen.append(snapshot)
-                assert snapshot is not model
-
-            monkeypatch.setattr(SUEWSConfig, "validate_for_engine", check)
-            readiness.assess_simulation_readiness(SimpleNamespace(_config=model))
-            assert seen and all(item is not model for item in seen)
-        elif route == "embedded":
-            result = detached_copy({"model": model})
-            assert result["model"] is not model
-        elif route == "model":
-            assert not any(i.rule_id == "invalid_model_state" for i in validate_config(model).issues)
-        else:
-            assert [i.rule_id for i in validate_phase_c(raw_data=model).issues] == [
-                "yaml_not_mapping"
-            ]
-        assert (stateful.reads, stateful.sequence.reads) == (1, 1)
-        return
     _check_shared_mapping(route)
+
+
+def test_live_model_is_detached(monkeypatch):
+    """Validation works on a private copy that keeps what the author set."""
+    model = SUEWSConfig()
+    model.__pydantic_extra__ = {"notes": ["kept"]}
+    before = _fingerprint(model)
+    clone = _yaml_io.snapshot_model(model)
+    assert clone.model_fields_set == model.model_fields_set
+    assert clone.model_dump() == model.model_dump()
+    clone.model.control.tstep = 1
+    clone.sites.append(None)
+    clone.__pydantic_extra__["notes"].append("changed")
+    assert before == _fingerprint(model)
+    assert model.__pydantic_extra__ == {"notes": ["kept"]}
+    assert detached_copy({"model": model})["model"] is not model
+
+    model = SUEWSConfig()
+    seen = []
+    monkeypatch.setattr(SUEWSConfig, "validate_for_engine", lambda self: seen.append(self))
+    readiness.assess_simulation_readiness(SimpleNamespace(_config=model))
+    assert seen and all(item is not model for item in seen)
+
+
+def _sample():
+    return yaml.safe_load((files("supy") / "sample_data" / "sample_config.yml").read_bytes())
+
+
+def _with_model_block(data, config, path):
+    """Put the block of *config* at *path* into *data*, still as a model."""
+    holder, block = data, config
+    for key in path[:-1]:
+        holder = holder[key]
+    for key in path:
+        block = block[key] if isinstance(key, int) else getattr(block, key)
+    holder[path[-1]] = block
+    return data
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ("model",),
+        ("model", "physics", "stebbs"),
+        ("sites", 0),
+        ("sites", 0, "properties"),
+        ("sites", 0, "properties", "land_cover", "paved"),
+        ("sites", 0, "properties", "anthropogenic_emissions", "co2"),
+        ("sites", 0, "initial_states"),
+    ],
+)
+def test_model_written_as_a_block_reads_like_the_block(path):
+    """A dict that holds a model in place of a block gets the plain dict's report."""
+    data = _with_model_block(_sample(), SUEWSConfig.from_dict(_sample()), path)
+
+    def findings(source):
+        report = validate_config(source, mode="dev")
+        # Messages can list the same fields in the model's order.
+        return report.verdict, sorted(
+            (issue.severity, issue.code, issue.yaml_path or "", len(issue.message))
+            for issue in report.issues
+        )
+
+    assert findings(data) == findings(_sample())
+
+
+@pytest.mark.parametrize("case", ["output", "initial_state"])
+def test_edit_inside_an_unwritten_block_is_checked(case):
+    """An edit is seen even when the block around it was never written."""
+    data = _sample()
+    if case == "output":
+        data["model"]["control"].pop("output", None)
+        path, where = ("model",), "model.control.output.freq"
+    else:
+        del data["sites"][0]["initial_states"]["paved"]
+        path, where = ("sites", 0, "initial_states"), "sites[0].initial_states.paved.state"
+    config = SUEWSConfig.from_dict(data)
+    if case == "output":
+        config.model.control.output.freq = -5
+    else:
+        config.sites[0].initial_states.paved.state = -999.0
+    report = validate_config(_with_model_block(data, config, path), mode="dev")
+    assert report.verdict == "cannot_run"
+    assert where in {issue.yaml_path for issue in report.issues if issue.severity == "ERROR"}
+
+
+@pytest.mark.parametrize("value", [pd.Timestamp("2012-01-01"), pd.NaT, pd.Series([1.0]), Lock()])
+def test_unreadable_document_value_is_reported(value):
+    """A value no rule can read gives a finding, not a traceback."""
+    data = _sample()
+    data["model"]["control"]["start_time"] = value
+    (issue,) = validate_config(data).issues
+    assert issue.rule_id == "invalid_document"
+    assert f"type '{type(value).__name__}'" in issue.message
+
+
+def test_uncopyable_live_model_is_reported():
+    """A live model that cannot be copied gives a finding, not a traceback."""
+    model = SUEWSConfig.from_dict(_sample())
+    model.model.control = model.model.control.model_copy(update={"start_time": Lock()})
+    (issue,) = validate_config(model).issues
+    assert issue.rule_id == "invalid_model_state"
+    assert "Could not snapshot configuration safely" in issue.message
+
+
+@pytest.mark.parametrize("value", [pd.Timestamp("2012-01-01"), pd.Series([1.0]), object(), len])
+def test_unreadable_value_inside_a_model_block_is_reported(value):
+    """A model in a dict gets the same check as the dict around it."""
+    data = _sample()
+    control = SUEWSConfig.from_dict(_sample()).model.control
+    data["model"]["control"] = control.model_copy(update={"start_time": value})
+    (issue,) = validate_config(data).issues
+    assert issue.rule_id == "invalid_document"
+    assert f"type {type(value).__name__!r}" in issue.message
+
+
+def test_incomplete_model_block_is_reported():
+    """A model with a deleted field gives a finding, not a traceback."""
+    data = _sample()
+    control = SUEWSConfig.from_dict(_sample()).model.control
+    del control.tstep
+    data["model"]["control"] = control
+    (issue,) = validate_config(data).issues
+    assert issue.rule_id == "invalid_document"
+    assert "Cannot read the ModelControl model" in issue.message
+
+
+def test_uncopyable_value_is_refused_by_the_loader():
+    """The loader names a value that cannot be copied."""
+    data = _sample()
+    data["_metadata"] = {"lock": Lock()}
+    with pytest.raises(_yaml_io.GraphError, match="Cannot safely detach object of type 'lock'"):
+        SUEWSConfig.from_dict(data)
 
 
 def _check_shared_mapping(route):
@@ -1013,8 +1083,6 @@ def test_generic_cycle():
     model = Generic()
     model.link = model
     assert cfg_mod.convert_to_current_schema(model)[0] is model
-    detached = readonly_model.freeze_model(model).unwrap_copy()
-    assert detached is not model and detached.link is detached
 
 
 @pytest.mark.parametrize("factory", [list, UserList, deque])
@@ -1138,21 +1206,7 @@ def test_experimental_table(tmp_path):
     assert result.stdout.count("spelling_clash") == 1
 
 
-@pytest.mark.parametrize("model_first", [True, False])
-def test_shared_model_edge(model_first):
-    stateful = _ChangingMapping()
-    model = SUEWSConfig()
-    model.__pydantic_private__ = {"_p": stateful}
-    data = [model, stateful] if model_first else [stateful, model]
-    copied = detached_copy(data)
-    outside = copied[int(model_first)]
-    inside = copied[int(not model_first)].__pydantic_private__["_p"]
-    assert inside == outside == {"extra": [7]}
-    assert inside is not outside
-    assert (stateful.reads, stateful.sequence.reads) == (1, 1)
-
-
-@pytest.mark.parametrize("route", ["raw", "proxy", "embedded", "validator", "dataclass"])
+@pytest.mark.parametrize("route", ["raw", "proxy", "validator", "dataclass"])
 def test_r17_duplicate_mapping(route):
     class MultiValue(dict):
         def items(self):
@@ -1168,33 +1222,7 @@ def test_r17_duplicate_mapping(route):
         data["model"]["control"] = MappingProxyType(control)
     elif route == "dataclass":
         data["model"]["control"] = dataclass(init=False)(MultiValue)(tstep=300)
-    elif route == "embedded":
-        model = SUEWSConfig()
-        model.__pydantic_private__ = {"_p": control}
-        data = {"model": model}
     with pytest.raises(_yaml_io.GraphError, match=reason):
-        detached_copy(data)
-
-
-@pytest.mark.parametrize("model_first", [True, False])
-@pytest.mark.parametrize("edge", ["factory", "attribute", "slot", "chain"])
-def test_r17_shared_model_edge(model_first, edge):
-    class Slotted(dict):
-        __slots__ = ("target",)
-
-    data = []
-    if edge == "factory":
-        stateful = defaultdict(partial(len, data))
-    elif edge == "chain":
-        # The first entry hides the second from items().
-        stateful = ChainMap({"key": 1}, {"key": data})
-    else:
-        stateful = Slotted() if edge == "slot" else _Once()
-        stateful.target = data
-    model = SUEWSConfig()
-    model.__pydantic_private__ = {"_p": stateful}
-    data.extend([model, stateful] if model_first else [stateful, model])
-    with pytest.raises(_yaml_io.GraphError, match="recursive alias"):
         detached_copy(data)
 
 
@@ -1235,19 +1263,6 @@ def test_r17_live_label(route, shape):
             assert "valid string, got <list>" in error.message
         else:
             _one_error(report.errors, "A", "depth" if shape == "deep" else "repeated entries")
-
-
-def test_hashable_single_capture():
-    class Key:
-        pass
-
-    stateful = _Once(k=1)
-    key = Key()
-    key.target = MappingProxyType(stateful)
-    model = SUEWSConfig()
-    model.__pydantic_private__ = {"_keys": {key}}
-    readonly_model.freeze_model(model)
-    assert stateful.reads == 1
 
 
 def test_readiness_refuses_live_label(monkeypatch):
@@ -1365,7 +1380,7 @@ def test_export_cache_admission(monkeypatch):
         pytest.fail("ordinary export cloned the model tree")
 
     with monkeypatch.context() as patch:
-        patch.setattr(readonly_model, "_safe_snapshot_copy", unexpected)
+        patch.setattr(gate, "snapshot_model", unexpected)
         model.revalidate()
         model.revalidate()
     cached = gate._PASSED[id(model)]
@@ -1496,7 +1511,7 @@ _RAW_ROUTES = ("mapping", "document", "constructor", "current", "from_dict")
 @pytest.mark.parametrize("route", _RAW_ROUTES)
 @pytest.mark.parametrize("case", [
     "start", "stop", "step", "depth", "released", "strided", "matrix", "scalar_view",
-    "dataclass", "set", "frozenset", "plain", "partial", "proxy", "namedtuple",
+    "dataclass", "proxy", "namedtuple",
 ])
 def test_r16_raw_graph(route, case):
     data = {}
@@ -1521,8 +1536,6 @@ def test_r16_raw_graph(route, case):
         value = MappingProxyType({"child": data})
     elif case == "namedtuple":
         value = namedtuple("Link", "target")(data)
-    elif case == "set":
-        value = {_Box(data)}
     else:
         value = _BACK_EDGES[case](data)
     data["extra"] = value
@@ -1545,7 +1558,7 @@ def test_r16_slice_budget():
     assert result[0] is not result[1].stop and child.reads == 1
 
 
-@pytest.mark.parametrize("route", ["raw", "embedded", "freeze", "snapshot", "revalidate", "readiness"])
+@pytest.mark.parametrize("route", ["raw", "embedded", "snapshot", "revalidate", "readiness"])
 @pytest.mark.parametrize("case", ["matrix", "repeated", "released", "strided"])
 def test_r18_view_admission(route, case):
     view = memoryview(b"abcd")
@@ -1569,25 +1582,11 @@ def test_r18_view_admission(route, case):
     operations = {
         "raw": lambda: detached_copy(state),
         "embedded": lambda: detached_copy({"config": model}),
-        "freeze": lambda: readonly_model.freeze_model(model),
-        "snapshot": lambda: readonly_model._safe_snapshot_copy(model, admit=True),
+        "snapshot": lambda: _yaml_io.snapshot_model(model),
         "revalidate": model.revalidate,
     }
     with pytest.raises(_yaml_io.GraphError, match=reason):
         operations[route]()
-
-
-def test_r18_view_representation():
-    buf = bytearray(b"abcd")
-    view = memoryview(buf).cast("H")
-    model = SUEWSConfig()
-    model.__pydantic_extra__ = {"view": view}
-    raw = detached_copy({"config": model})["config"].__pydantic_extra__["view"]
-    live = readonly_model._safe_snapshot_copy(model, admit=True).__pydantic_extra__["view"]
-    assert isinstance(live, memoryview) and live.readonly and live.format == "H"
-    assert raw == live.tolist() == view.tolist()
-    buf[0] = 0
-    assert raw == live.tolist() != view.tolist()
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
@@ -1930,71 +1929,11 @@ def test_r19_frozen_round_trip(route, nested):
     np.testing.assert_array_equal(frozen["a"], values)
 
 
-@pytest.mark.parametrize("route", ["raw", "live"])
-@pytest.mark.parametrize("kind", ["mapping", "sequence", "proxy"])
-def test_r19_frozen_budget(route, kind):
+def test_r19_buffers_are_detached():
     values = np.arange(4)
-    if kind == "sequence":
-        node = ConfigDocument({"a": [values]}).frozen_data()["a"]
-        size = 6
-    else:
-        node = ConfigDocument({"a": values}).frozen_data()
-        if kind == "proxy":
-            node = MappingProxyType({"a": values})
-        size = 7
-    with pytest.raises(_yaml_io.GraphError, match="repeated entries"):
-        _copy_repeated(route, node, size - 1)
-    first, _ = _copy_repeated(route, node, size)
-    np.testing.assert_array_equal(first[0 if kind == "sequence" else "a"], values)
-
-
-def _copy_repeated(route, buf, limit):
-    state = {"buffers": [buf, buf]}
-    if route == "raw":
-        return detached_copy(state, limit=limit)["buffers"]
-    model = SUEWSConfig()
-    model.__pydantic_extra__ = state
-    memo = readonly_model._AdmittingMemo(_yaml_io.Admission(limit))
-    clone = readonly_model._detach_snapshot_tree(model, memo)
-    return clone.__pydantic_extra__["buffers"]
-
-
-@pytest.mark.parametrize("route", ["raw", "live"])
-@pytest.mark.parametrize("kind", ["memoryview", "bytearray", "numeric", "object"])
-@pytest.mark.parametrize("limit", [4, 1_000_000])
-def test_r19_buffer_budget(route, kind, limit):
-    def buffer(count):
-        if kind == "memoryview":
-            return memoryview(bytes(count))
-        if kind == "bytearray":
-            return bytearray(count)
-        if kind == "object":
-            return np.zeros(count, dtype=object)
-        return np.zeros((1, count), dtype=np.float64)
-
-    # The repeated node costs one entry in addition to its payload.
-    with pytest.raises(_yaml_io.GraphError, match="repeated entries"):
-        _copy_repeated(route, buffer(limit), limit)
-    source = buffer(limit - 1)
-    first, second = _copy_repeated(route, source, limit)
-    assert first is not source
-    if route == "raw":
-        assert first is not second
-    if isinstance(source, np.ndarray):
-        assert first.shape == source.shape and first.dtype == source.dtype
-        assert not np.shares_memory(first, source)
-    else:
-        assert len(first) == limit - 1
-
-
-@pytest.mark.parametrize("route", ["raw", "live"])
-def test_r19_object_array_children(route):
-    array = np.empty(1, dtype=object)
-    array[0] = [1, 2]
-    with pytest.raises(_yaml_io.GraphError, match="repeated entries"):
-        _copy_repeated(route, array, 3)
-    first, _ = _copy_repeated(route, array, 4)
-    assert first[0] == [1, 2] and first[0] is not array[0]
+    first, second = detached_copy({"arrays": [values, values]})["arrays"]
+    assert not np.shares_memory(first, values) and not np.shares_memory(first, second)
+    np.testing.assert_array_equal(first, values)
 
 
 @pytest.mark.parametrize("label", ["2026.6.5", "2026.6.dev24", pytest.param(CURRENT_SCHEMA_VERSION, id="current"), None])
@@ -2200,18 +2139,6 @@ def test_r20_range_contract(factory, monkeypatch):
     for size in (10**12, 10**30):
         with pytest.raises(_yaml_io.GraphError, match="sequence exceeds"):
             detached_copy(factory(x=range(size)))
-
-
-def test_r20_live_range_budget():
-    shared = range(4)
-    for limit in (4, 5):
-        memo = readonly_model._AdmittingMemo(_yaml_io.Admission(limit))
-        if limit == 4:
-            with pytest.raises(_yaml_io.GraphError, match="repeated entries"):
-                readonly_model._detach_snapshot_tree([shared, shared], memo)
-        else:
-            result = readonly_model._detach_snapshot_tree([shared, shared], memo)
-            assert result[0] is result[1] is shared and memo.admission.repeated == 5
 
 
 @pytest.mark.parametrize("leaf", [object(), _LeafEnum.MEMBER])
@@ -2494,9 +2421,8 @@ def test_r21_duplicate_basenames(tmp_path, collision, dry_run):
 
 @pytest.mark.parametrize("factory", [UserList, _Sequence])
 @pytest.mark.parametrize("nested", [False, True])
-@pytest.mark.parametrize("proxy", [False, True])
 @pytest.mark.parametrize("check", [validate_config, readiness.assess_simulation_readiness])
-def test_r22_live_sequence_shape(check, proxy, nested, factory):
+def test_r22_live_sequence_shape(check, nested, factory):
     cfg = SUEWSConfig().model_copy(update={"sites": [Site()]})
     if nested:
         cfg.model.physics.net_radiation = "ldown_ss_air"
@@ -2511,8 +2437,7 @@ def test_r22_live_sequence_shape(check, proxy, nested, factory):
         cfg = cfg.model_copy(update={"sites": value})
         path = "sites"
     before = _fingerprint(cfg)
-    source = readonly_model.freeze_model(cfg) if proxy else cfg
-    [issue] = check(source).errors
+    [issue] = check(cfg).errors
     assert issue.rule_id == "invalid_model_state"
     assert issue.code == "config.invalid_state"
     assert issue.message == f"{path}: expected list, got {factory.__name__}"

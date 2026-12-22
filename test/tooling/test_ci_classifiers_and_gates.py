@@ -411,6 +411,47 @@ def test_detect_changes_decide_step_wires_pyproject_outputs(tmp_path: Path) -> N
         assert _parse_github_output(gh_out) == expected
 
 
+def test_each_path_filter_is_passed_on_under_its_own_name() -> None:
+    """A filter reaches the build decision and the outputs of the job unswapped."""
+    wf = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    detect = wf["jobs"]["detect-changes"]
+    decide = next(s for s in detect["steps"] if s.get("id") == "decide")
+    results = {k: v for k, v in decide["env"].items() if k.startswith("FILTER_")}
+    outputs = {k: v for k, v in detect["outputs"].items() if "steps.filter." in v}
+
+    assert results["FILTER_TESTS"] and outputs["tests-files"] and outputs["ci-changed"]
+    assert results == {
+        name: f"${{{{ steps.filter.outputs.{name.removeprefix('FILTER_').lower()} }}}}"
+        for name in results
+    }
+    assert outputs == {
+        name: "${{ steps.filter.outputs."
+        f"{name.removesuffix('-changed').replace('-', '_')} }}}}"
+        for name in outputs
+    }
+
+
+def test_a_pull_request_that_leaves_draft_is_tested_again() -> None:
+    """It then needs more tests than as a draft; a new label alone starts no run."""
+    wf = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    triggers = wf[True] if True in wf else wf["on"]
+
+    assert set(triggers["pull_request"]["types"]) == {
+        "opened",
+        "synchronize",
+        "reopened",
+        "ready_for_review",
+    }
+
+
 # ---- path-filters.yml tests ----
 
 
@@ -1154,7 +1195,6 @@ def test_consolidated_producers_wired_into_build_workflow_and_metrics_graph() ->
         s for s in pr_gate["steps"] if s.get("name") == "Check build results"
     )
     assert pr_gate_step["env"]["EVENT_NAME"] == "${{ github.event_name }}"
-    report_needs = set(caller["jobs"]["report_scheduled_run"]["needs"])
 
     for job_id, (
         display_name,
@@ -1180,7 +1220,6 @@ def test_consolidated_producers_wired_into_build_workflow_and_metrics_graph() ->
             assert pr_gate_step["env"][changed_env] == (
                 f"${{{{ needs.detect-changes.outputs.{output_key} }}}}"
             )
-        assert job_id not in report_needs
         assert f"{display_name} / *" in declared_needs
         assert f"{display_name} / *" in declared_needs["PR build validation"]
 
@@ -2136,9 +2175,13 @@ def test_determine_matrix_schema2_draft_tag_dispatch_and_ci_tiers_parity(
     scheduled = _gate(OS_COMPAT_BUILDPLAT='[["windows-2025", "win", "AMD64"]]')
     assert scheduled.returncode == 0, scheduled.stdout + scheduled.stderr
     assert "[OK] os_compat: success" in scheduled.stdout
-    assert _gate(
-        OS_COMPAT_BUILDPLAT='[["windows-2025", "win", "AMD64"]]', OS_COMPAT_RESULT="failure"
-    ).returncode == 1
+    assert (
+        _gate(
+            OS_COMPAT_BUILDPLAT='[["windows-2025", "win", "AMD64"]]',
+            OS_COMPAT_RESULT="failure",
+        ).returncode
+        == 1
+    )
     assert _gate(OS_COMPAT_BUILDPLAT="not json").returncode == 1
     # With the built platforms, "none scheduled" holds only when nothing
     # non-Linux was built: a Linux + Windows build whose os_compat list came
@@ -2147,7 +2190,10 @@ def test_determine_matrix_schema2_draft_tag_dispatch_and_ci_tiers_parity(
     assert all(p[1] == "manylinux" for p in json.loads(linux_only))
     linux_none = _gate(OS_COMPAT_BUILDPLAT="[]", BUILT_PLATFORMS=linux_only)
     assert linux_none.returncode == 0, linux_none.stdout + linux_none.stderr
-    assert "[OK] os_compat: none scheduled (no non-Linux platform built)" in linux_none.stdout
+    assert (
+        "[OK] os_compat: none scheduled (no non-Linux platform built)"
+        in linux_none.stdout
+    )
     windows = '["windows-2025", "win", "AMD64"]'
     linux_windows = json.dumps(json.loads(linux_only) + [json.loads(windows)])
     lost = _gate(OS_COMPAT_BUILDPLAT="[]", BUILT_PLATFORMS=linux_windows)
@@ -2229,7 +2275,9 @@ def test_windows_merge_group_os_compat_keeps_non_smoke_witness(
         "${{ github.event_name == 'merge_group' && matrix.buildplat[1] == 'win' "
         "&& 'smoke' || needs.determine_matrix.outputs.test_tier }}"
     )
-    assert bw_with["lane_test_tier"] == "${{ needs.determine_matrix.outputs.test_tier }}"
+    assert (
+        bw_with["lane_test_tier"] == "${{ needs.determine_matrix.outputs.test_tier }}"
+    )
     for lane_job_id in ("native_tests", "os_compat_tests", "abi3_smoke_tests"):
         assert (
             wheels["jobs"][lane_job_id]["with"]["test_tier"]
@@ -2245,16 +2293,12 @@ def test_windows_merge_group_os_compat_keeps_non_smoke_witness(
         },
     )
     assert mq_out["test_tier"] == "physics-full"
-    assert ["windows-2025", "win", "AMD64"] in json.loads(
-        mq_out["os_compat_buildplat"]
-    )
+    assert ["windows-2025", "win", "AMD64"] in json.loads(mq_out["os_compat_buildplat"])
 
     # Execute the reusable workflow's real layout step for the Windows merge_group cell:
     # TIER='smoke' (wheel physics override) and LANE_TIER='physics-full'.
     layout_step = next(
-        s
-        for s in wheels["jobs"]["layout"]["steps"]
-        if s.get("id") == "layout"
+        s for s in wheels["jobs"]["layout"]["steps"] if s.get("id") == "layout"
     )
     gh_out = tmp_path / "layout_out.txt"
     gh_out.write_text("", encoding="utf-8")
@@ -2360,590 +2404,3 @@ def test_windows_merge_group_os_compat_keeps_non_smoke_witness(
         check=False,
     )
     assert witness not in collect_smoke.stdout
-
-
-def test_gate_g6_promotes_pr_guards_and_keeps_nightly_advisory_and_fork_safe() -> None:
-    """Gate G6 blocks pr-gate on cost_markers_pr and test_duration_guard while keeping nightly advisory and fork PRs safe."""
-    wf = yaml.safe_load(
-        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
-            encoding="utf-8"
-        )
-    )
-    jobs = wf["jobs"]
-
-    # 1. Nightly cost_markers stays advisory (continue-on-error: true) and outside pr-gate.
-    nightly_cost = jobs["cost_markers"]
-    assert nightly_cost["continue-on-error"] is True
-    assert "cost_markers" not in jobs["pr-gate"]["needs"]
-    assert "cost_markers" in jobs["report_scheduled_run"]["needs"]
-
-    # 2. PR guards run without job-level or check-step continue-on-error and wire into pr-gate.
-    pr_gate = jobs["pr-gate"]
-    pr_gate_step = next(
-        s for s in pr_gate["steps"] if s.get("name") == "Check build results"
-    )
-    for job_id, check_step_name, comment_step_name, fork_step_name, env_var in (
-        (
-            "cost_markers_pr",
-            "Check the cost markers of the changed test files",
-            "Add the result to the CI summary comment",
-            "Explain why a fork PR gets no comment",
-            "COST_MARKERS_PR_RESULT",
-        ),
-        (
-            "test_duration_guard",
-            "Check runner-normalised test durations against baseline",
-            "Add the duration-guard result to the CI summary comment",
-            "Explain why a fork PR gets no duration-guard comment",
-            "DURATION_GUARD_RESULT",
-        ),
-    ):
-        job = jobs[job_id]
-        assert not job.get("continue-on-error", False), job_id
-        assert job_id in pr_gate["needs"], job_id
-        assert pr_gate_step["env"][env_var] == f"${{{{ needs.{job_id}.result }}}}"
-        assert job_id not in jobs["report_scheduled_run"]["needs"], job_id
-
-        check_step = next(s for s in job["steps"] if s.get("name") == check_step_name)
-        assert not check_step.get("continue-on-error", False), job_id
-        assert "${{" not in check_step["run"], job_id
-
-        # Artifact downloads stay resilient when a subset of lanes did not run.
-        download_steps = [
-            s
-            for s in job["steps"]
-            if str(s.get("uses", "")).startswith("actions/download-artifact@")
-        ]
-        assert len(download_steps) == 4, job_id
-        for dl in download_steps:
-            assert dl.get("continue-on-error") is True, (job_id, dl.get("name"))
-
-        # Sticky-comment updates and fork notices run on failure as well as success,
-        # and fork PRs never fail on read-only comment permissions.
-        comment_step = next(
-            s for s in job["steps"] if s.get("name") == comment_step_name
-        )
-        assert comment_step.get("continue-on-error") is True, job_id
-        assert "success() || failure()" in comment_step["if"], job_id
-        assert (
-            "github.event.pull_request.head.repo.full_name == github.repository"
-            in comment_step["if"]
-        ), job_id
-
-        fork_step = next(s for s in job["steps"] if s.get("name") == fork_step_name)
-        assert "success() || failure()" in fork_step["if"], job_id
-        assert (
-            "github.event.pull_request.head.repo.full_name != github.repository"
-            in fork_step["if"]
-        ), job_id
-
-    # 3. Job dependency graph remains acyclic with sticky-comment serialisation preserved.
-    assert "post-ci-summary" in jobs["cost_markers_pr"]["needs"]
-    assert "cost_markers_pr" in jobs["test_duration_guard"]["needs"]
-    visited: dict[str, int] = {}
-
-    def _visit(node: str) -> None:
-        state = visited.get(node, 0)
-        assert state != 1, f"circular job dependency involving {node}"
-        if state == 2:
-            return
-        visited[node] = 1
-        raw_needs = jobs[node].get("needs", [])
-        deps = [raw_needs] if isinstance(raw_needs, str) else list(raw_needs)
-        for dep in deps:
-            _visit(dep)
-        visited[node] = 2
-
-    for job_id in jobs:
-        _visit(job_id)
-
-
-def test_filter_content_changed_tests_skips_pure_renames_and_fails_closed(
-    tmp_path: Path,
-) -> None:
-    """filter_content_changed_tests drops R100/D entries and falls back on bad base."""
-    script_path = (
-        REPO_ROOT / ".github" / "scripts" / "filter_content_changed_tests.py"
-    )
-    spec = importlib.util.spec_from_file_location(
-        "filter_content_changed_tests", script_path
-    )
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    repo = tmp_path / "repo"
-    (repo / "test" / "core").mkdir(parents=True)
-    (repo / "test" / "unit").mkdir(parents=True)
-
-    def _git(*args: str) -> str:
-        return subprocess.check_output(
-            ["git", *args], cwd=repo, text=True, stderr=subprocess.STDOUT
-        ).strip()
-
-    _git("init", "-b", "master")
-    _git("config", "user.name", "Test")
-    _git("config", "user.email", "test@example.com")
-
-    (repo / "test" / "core" / "test_pure_move.py").write_text(
-        "def test_a():\n    assert 1 == 1\n", encoding="utf-8"
-    )
-    (repo / "test" / "core" / "test_edited_move.py").write_text(
-        "def test_b():\n    assert 1 == 1\n", encoding="utf-8"
-    )
-    (repo / "test" / "core" / "test_deleted.py").write_text(
-        "def test_c():\n    assert True\n", encoding="utf-8"
-    )
-    (repo / "test" / "core" / "test_modified.py").write_text(
-        "def test_d():\n    assert True\n", encoding="utf-8"
-    )
-    _git("add", ".")
-    _git("commit", "-m", "base")
-    base_sha = _git("rev-parse", "HEAD")
-
-    _git("mv", "test/core/test_pure_move.py", "test/unit/test_pure_move.py")
-    _git("mv", "test/core/test_edited_move.py", "test/unit/test_edited_move.py")
-    (repo / "test" / "unit" / "test_edited_move.py").write_text(
-        "def test_b():\n    assert 1 + 1 == 2\n", encoding="utf-8"
-    )
-    _git("rm", "test/core/test_deleted.py")
-    (repo / "test" / "core" / "test_modified.py").write_text(
-        "def test_d():\n    assert 2 == 2\n", encoding="utf-8"
-    )
-    (repo / "test" / "unit" / "test_added.py").write_text(
-        "def test_e():\n    assert True\n", encoding="utf-8"
-    )
-    expected_changed = [
-        "test/core/test_modified.py",
-        "test/unit/test_added.py",
-        "test/unit/test_edited_move.py",
-    ]
-    fallback_items = [
-        "test/unit/test_pure_move.py",
-        "test/unit/test_edited_move.py",
-        "test/core/test_modified.py",
-        "test/unit/test_added.py",
-    ]
-    if sys.platform != "win32":
-        quoted_name = 'test_"quoted".py'
-        (repo / "test" / "unit" / quoted_name).write_text(
-            "def test_q():\n    assert True\n", encoding="utf-8"
-        )
-        expected_changed.append(f"test/unit/{quoted_name}")
-        fallback_items.append(f"test/unit/{quoted_name}")
-    _git("add", ".")
-    _git("commit", "-m", "move and edit")
-
-    fallback_json = json.dumps(fallback_items)
-    filtered = mod.filter_content_changed_tests(
-        base_sha, fallback_json, repo_root=repo
-    )
-    assert filtered == sorted(expected_changed)
-    assert "test/unit/test_pure_move.py" not in filtered
-
-    # Pure-rename-only commit yields an empty content-changed list
-    pure_base = _git("rev-parse", "HEAD")
-    _git("mv", "test/unit/test_added.py", "test/unit/test_added_renamed.py")
-    _git("commit", "-m", "pure rename only")
-    assert (
-        mod.filter_content_changed_tests(
-            pure_base,
-            json.dumps(["test/unit/test_added_renamed.py"]),
-            repo_root=repo,
-        )
-        == []
-    )
-
-    # Missing, option-shaped, or unreachable BASE_SHA must fail closed to raw TESTS_FILES
-    expected_fallback = sorted(json.loads(fallback_json))
-    for bad_base in (
-        "",
-        "--no-renames",
-        "0000000000000000000000000000000000000000",
-    ):
-        assert (
-            mod.filter_content_changed_tests(bad_base, fallback_json, repo_root=repo)
-            == expected_fallback
-        )
-
-
-def test_gate_g6_consumes_content_changed_tests_output() -> None:
-    """detect-changes exports tests-content-files and Gate G6 jobs consume it."""
-    wf = yaml.safe_load(
-        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
-            encoding="utf-8"
-        )
-    )
-    detect = wf["jobs"]["detect-changes"]
-    assert detect["outputs"]["tests-files"] == "${{ steps.filter.outputs.tests_files }}"
-    assert detect["outputs"]["tests-content-files"] == (
-        "${{ steps.classify-tests.outputs.tests_content_files || steps.filter.outputs.tests_files }}"
-    )
-    classify_step = next(
-        s for s in detect["steps"] if s.get("id") == "classify-tests"
-    )
-    assert (
-        classify_step["if"]
-        == "steps.filter.outputs.tests == 'true' && github.event_name == 'pull_request'"
-    )
-    assert "${{" not in classify_step["run"]
-    assert classify_step["env"]["BASE_SHA"] == "${{ github.event.pull_request.base.sha }}"
-    expected_g6_expr = (
-        "${{ needs.detect-changes.outputs.tests-content-files || "
-        "needs.detect-changes.outputs.tests-files || '[]' }}"
-    )
-    for job_id in ("cost_markers_pr", "test_duration_guard"):
-        check_step = next(
-            s
-            for s in wf["jobs"][job_id]["steps"]
-            if s.get("name")
-            in (
-                "Check the cost markers of the changed test files",
-                "Check runner-normalised test durations against baseline",
-            )
-        )
-        assert check_step["env"]["TESTS_FILES"] == expected_g6_expr
-
-    # Build matrix and test lanes remain wired to raw tests-changed / tests-files, not tests-content-files
-    decide = next(s for s in detect["steps"] if s.get("id") == "decide")
-    assert decide["env"]["FILTER_TESTS"] == "${{ steps.filter.outputs.tests }}"
-    for step in wf["jobs"]["determine_matrix"]["steps"]:
-        for val in step.get("env", {}).values():
-            assert "tests-content-files" not in str(val)
-
-
-def _load_filter_content_changed_tests():
-    script_path = (
-        REPO_ROOT / ".github" / "scripts" / "filter_content_changed_tests.py"
-    )
-    spec = importlib.util.spec_from_file_location(
-        "filter_content_changed_tests", script_path
-    )
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return script_path, mod
-
-
-def _git_in(cwd: Path, *args: str) -> str:
-    return subprocess.check_output(
-        ["git", *args], cwd=cwd, text=True, stderr=subprocess.STDOUT
-    ).strip()
-
-
-def _create_stale_base_fixture_repo(repo: Path) -> dict[str, str]:
-    """Build a test repo with B1 -> B2 (master) and PR1 branched from stale B1."""
-    (repo / "test" / "core").mkdir(parents=True)
-    (repo / "test" / "unit").mkdir(parents=True)
-    (repo / "test" / "physics").mkdir(parents=True)
-    _git_in(repo, "init", "-b", "master")
-    _git_in(repo, "config", "user.name", "Test")
-    _git_in(repo, "config", "user.email", "test@example.com")
-
-    (repo / "test" / "unit" / "test_master_existing.py").write_text(
-        "def test_m1():\n    assert True\n", encoding="utf-8"
-    )
-    (repo / "test" / "core" / "test_pr_pure_move.py").write_text(
-        "def test_move():\n    assert 1 == 1\n", encoding="utf-8"
-    )
-    (repo / "test" / "unit" / "test_shared_on_master.py").write_text(
-        "def test_shared():\n    assert 1 == 1\n", encoding="utf-8"
-    )
-    _git_in(repo, "add", ".")
-    _git_in(repo, "commit", "-m", "B1 base")
-    b1_sha = _git_in(repo, "rev-parse", "HEAD")
-
-    # PR1 branches from stale B1, adds one test and performs one pure R100 move.
-    _git_in(repo, "checkout", "-b", "pr1", b1_sha)
-    (repo / "test" / "physics" / "test_pr_added.py").write_text(
-        "def test_pr():\n    assert True\n", encoding="utf-8"
-    )
-    _git_in(
-        repo,
-        "mv",
-        "test/core/test_pr_pure_move.py",
-        "test/unit/test_pr_pure_move.py",
-    )
-    _git_in(repo, "add", ".")
-    _git_in(repo, "commit", "-m", "pr1 changes")
-    pr1_head = _git_in(repo, "rev-parse", "HEAD")
-
-    # Master advances to B2 with unrelated test changes.
-    _git_in(repo, "checkout", "master")
-    (repo / "test" / "unit" / "test_master_added.py").write_text(
-        "def test_m2():\n    assert True\n", encoding="utf-8"
-    )
-    (repo / "test" / "unit" / "test_master_existing.py").write_text(
-        "def test_m1():\n    assert 1 + 1 == 2\n", encoding="utf-8"
-    )
-    (repo / "test" / "unit" / "test_shared_on_master.py").write_text(
-        "def test_shared():\n    assert 2 == 2\n", encoding="utf-8"
-    )
-    _git_in(repo, "add", ".")
-    _git_in(repo, "commit", "-m", "B2 master advance")
-    b2_sha = _git_in(repo, "rev-parse", "HEAD")
-
-    # GitHub synthetic pull_request merge commit: HEAD^1 = B2, HEAD^2 = pr1_head.
-    _git_in(repo, "checkout", "--detach", b2_sha)
-    _git_in(repo, "merge", "--no-ff", "-m", "synthetic merge pr1", pr1_head)
-    synth1_sha = _git_in(repo, "rev-parse", "HEAD")
-    return {
-        "b1_sha": b1_sha,
-        "b2_sha": b2_sha,
-        "pr1_head": pr1_head,
-        "synth1_sha": synth1_sha,
-    }
-
-
-def test_classify_tests_workflow_passes_pr_head_and_checkout_depth() -> None:
-    """detect-changes fetches immediate parents and passes PR_HEAD_SHA to classify-tests."""
-    wf = yaml.safe_load(
-        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
-            encoding="utf-8"
-        )
-    )
-    detect = wf["jobs"]["detect-changes"]
-    checkout_step = next(
-        s for s in detect["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")
-    )
-    assert checkout_step["with"]["fetch-depth"] == 2
-    classify_step = next(
-        s for s in detect["steps"] if s.get("id") == "classify-tests"
-    )
-    assert classify_step["env"]["EVENT_NAME"] == "${{ github.event_name }}"
-    assert classify_step["env"]["PR_HEAD_SHA"] == "${{ github.event.pull_request.head.sha }}"
-    assert "${{" not in classify_step["run"]
-
-
-def test_filter_content_changed_tests_excludes_master_changes_on_stale_base_merge(
-    tmp_path: Path,
-) -> None:
-    """Stale base_sha behind a synthetic merge HEAD^1 excludes unrelated master tests."""
-    script_path, mod = _load_filter_content_changed_tests()
-    repo = tmp_path / "repo"
-    shas = _create_stale_base_fixture_repo(repo)
-    pr1_tests_files = json.dumps([
-        "test/physics/test_pr_added.py",
-        "test/core/test_pr_pure_move.py",
-        "test/unit/test_pr_pure_move.py",
-    ])
-
-    # Even without pr_head_sha, TESTS_FILES intersection prevents master leakage.
-    assert mod.filter_content_changed_tests(
-        shas["b1_sha"],
-        pr1_tests_files,
-        repo_root=repo,
-    ) == ["test/physics/test_pr_added.py"]
-
-    # With PR_HEAD_SHA + pull_request, HEAD^1 resolves to B2 and excludes master + R100.
-    assert mod.filter_content_changed_tests(
-        shas["b1_sha"],
-        pr1_tests_files,
-        pr_head_sha=shas["pr1_head"],
-        event_name="pull_request",
-        repo_root=repo,
-    ) == ["test/physics/test_pr_added.py"]
-
-    # CLI entry point (main) writes only the PR's changed test file to GITHUB_OUTPUT.
-    gh_out = tmp_path / "github_output"
-    gh_out.write_text("", encoding="utf-8")
-    cli_proc = subprocess.run(
-        [sys.executable, str(script_path)],
-        cwd=repo,
-        env={
-            **os.environ,
-            "BASE_SHA": shas["b1_sha"],
-            "PR_HEAD_SHA": shas["pr1_head"],
-            "EVENT_NAME": "pull_request",
-            "TESTS_FILES": pr1_tests_files,
-            "GITHUB_OUTPUT": str(gh_out),
-        },
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    assert 'tests_content_files (1): ["test/physics/test_pr_added.py"]' in cli_proc.stdout
-    assert _parse_github_output(gh_out)["tests_content_files"] == (
-        '["test/physics/test_pr_added.py"]'
-    )
-
-
-def test_filter_content_changed_tests_shallow_and_master_edited_rename(
-    tmp_path: Path,
-) -> None:
-    """Shallow depth=1 merge checkouts and master-edited R100 renames resolve HEAD^1."""
-    _, mod = _load_filter_content_changed_tests()
-    repo = tmp_path / "repo"
-    shas = _create_stale_base_fixture_repo(repo)
-    pr1_tests_files = json.dumps([
-        "test/physics/test_pr_added.py",
-        "test/core/test_pr_pure_move.py",
-        "test/unit/test_pr_pure_move.py",
-    ])
-
-    # Shallow depth=1 clone where rev-parse HEAD^1 fails still resolves HEAD^1 via cat-file.
-    shallow = tmp_path / "shallow"
-    shallow.mkdir()
-    _git_in(shallow, "init")
-    _git_in(shallow, "remote", "add", "origin", repo.as_uri())
-    _git_in(shallow, "fetch", "--depth=1", "origin", shas["synth1_sha"])
-    _git_in(shallow, "checkout", "--force", "FETCH_HEAD")
-    _git_in(shallow, "fetch", "--depth=1", "origin", shas["b2_sha"])
-    assert mod.filter_content_changed_tests(
-        shas["b1_sha"],
-        pr1_tests_files,
-        pr_head_sha=shas["pr1_head"],
-        event_name="pull_request",
-        repo_root=shallow,
-    ) == ["test/physics/test_pr_added.py"]
-
-    # Master edits a file between stale B1 and B2; PR purely renames it on top of B2.
-    _git_in(repo, "checkout", "-b", "pr2", shas["b2_sha"])
-    _git_in(
-        repo,
-        "mv",
-        "test/unit/test_shared_on_master.py",
-        "test/unit/test_shared_renamed.py",
-    )
-    (repo / "test" / "physics").mkdir(parents=True, exist_ok=True)
-    (repo / "test" / "physics" / "test_pr2.py").write_text(
-        "def test_pr2():\n    assert True\n", encoding="utf-8"
-    )
-    _git_in(repo, "add", ".")
-    _git_in(repo, "commit", "-m", "pr2 pure rename of master-edited file")
-    pr2_head = _git_in(repo, "rev-parse", "HEAD")
-    _git_in(repo, "checkout", "--detach", shas["b2_sha"])
-    _git_in(repo, "merge", "--no-ff", "-m", "synthetic merge pr2", pr2_head)
-
-    pr2_tests_files = json.dumps([
-        "test/physics/test_pr2.py",
-        "test/unit/test_shared_on_master.py",
-        "test/unit/test_shared_renamed.py",
-    ])
-    assert mod.filter_content_changed_tests(
-        shas["b1_sha"],
-        pr2_tests_files,
-        pr_head_sha=pr2_head,
-        event_name="pull_request",
-        repo_root=repo,
-    ) == ["test/physics/test_pr2.py"]
-
-
-def test_filter_content_changed_tests_preserves_non_synthetic_and_merge_group(
-    tmp_path: Path,
-) -> None:
-    """Non-synthetic merge tips and merge_group batches do not substitute HEAD^1."""
-    _, mod = _load_filter_content_changed_tests()
-    repo = tmp_path / "repo"
-    shas = _create_stale_base_fixture_repo(repo)
-
-    # Non-synthetic merge tip (HEAD == pr_head_sha): HEAD^1 is not master.
-    _git_in(repo, "checkout", "-b", "pr3", shas["b1_sha"])
-    (repo / "test" / "physics").mkdir(parents=True, exist_ok=True)
-    (repo / "test" / "physics" / "test_pr3.py").write_text(
-        "def test_pr3():\n    assert True\n", encoding="utf-8"
-    )
-    _git_in(repo, "add", ".")
-    _git_in(repo, "commit", "-m", "pr3 work")
-    _git_in(repo, "merge", "--no-ff", "-m", "merge master into pr3", shas["b2_sha"])
-    pr3_head = _git_in(repo, "rev-parse", "HEAD")
-    assert mod.filter_content_changed_tests(
-        shas["b1_sha"],
-        json.dumps(["test/physics/test_pr3.py"]),
-        pr_head_sha=pr3_head,
-        event_name="pull_request",
-        repo_root=repo,
-    ) == ["test/physics/test_pr3.py"]
-
-    # merge_group event never substitutes HEAD^1 on a multi-PR batch merge commit.
-    _git_in(repo, "checkout", "-b", "pr2", shas["b2_sha"])
-    (repo / "test" / "physics").mkdir(parents=True, exist_ok=True)
-    (repo / "test" / "physics" / "test_pr2.py").write_text(
-        "def test_pr2():\n    assert True\n", encoding="utf-8"
-    )
-    _git_in(repo, "add", ".")
-    _git_in(repo, "commit", "-m", "pr2")
-    pr2_head = _git_in(repo, "rev-parse", "HEAD")
-    _git_in(repo, "checkout", "--detach", shas["synth1_sha"])
-    _git_in(repo, "merge", "--no-ff", "-m", "batch pr2 onto pr1", pr2_head)
-    batch_tests_files = json.dumps([
-        "test/physics/test_pr_added.py",
-        "test/physics/test_pr2.py",
-    ])
-    assert mod.filter_content_changed_tests(
-        shas["b2_sha"],
-        batch_tests_files,
-        pr_head_sha=pr2_head,
-        event_name="merge_group",
-        repo_root=repo,
-    ) == ["test/physics/test_pr2.py", "test/physics/test_pr_added.py"]
-
-
-@pytest.mark.skipif(
-    sys.platform == "win32" or shutil.which("bash") is None,
-    reason="classify-tests step runs under bash on Linux CI",
-)
-def test_classify_tests_workflow_step_fetches_synthetic_first_parent_on_shallow_checkout(
-    tmp_path: Path,
-) -> None:
-    """Running the workflow's classify-tests shell step on depth=1 fetches HEAD^1 and excludes master."""
-    script_path, _ = _load_filter_content_changed_tests()
-    wf = yaml.safe_load(
-        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
-            encoding="utf-8"
-        )
-    )
-    classify_step = next(
-        s for s in wf["jobs"]["detect-changes"]["steps"] if s.get("id") == "classify-tests"
-    )
-
-    repo = tmp_path / "repo"
-    shas = _create_stale_base_fixture_repo(repo)
-    shallow = tmp_path / "shallow"
-    shallow.mkdir()
-    _git_in(shallow, "init")
-    _git_in(shallow, "remote", "add", "origin", repo.as_uri())
-    _git_in(shallow, "fetch", "--depth=1", "origin", shas["synth1_sha"])
-    _git_in(shallow, "checkout", "--force", "FETCH_HEAD")
-
-    # Stage the current PR's script into the shallow checkout without fetching b1/b2 beforehand.
-    target_script = shallow / ".github" / "scripts" / "filter_content_changed_tests.py"
-    target_script.parent.mkdir(parents=True, exist_ok=True)
-    target_script.write_text(script_path.read_text(encoding="utf-8"), encoding="utf-8")
-
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    py3_shim = bin_dir / "python3"
-    py3_shim.write_text(
-        f'#!/usr/bin/env bash\nexec "{sys.executable}" "$@"\n',
-        encoding="utf-8",
-    )
-    py3_shim.chmod(0o755)
-
-    gh_out = tmp_path / "github_output"
-    gh_out.write_text("", encoding="utf-8")
-    pr1_tests_files = json.dumps([
-        "test/physics/test_pr_added.py",
-        "test/core/test_pr_pure_move.py",
-        "test/unit/test_pr_pure_move.py",
-    ])
-    env = {
-        **os.environ,
-        "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
-        "EVENT_NAME": "pull_request",
-        "BASE_SHA": shas["b1_sha"],
-        "PR_HEAD_SHA": shas["pr1_head"],
-        "TESTS_FILES": pr1_tests_files,
-        "GITHUB_OUTPUT": str(gh_out),
-    }
-    subprocess.run(
-        ["bash", "-e", "-c", classify_step["run"]],
-        cwd=shallow,
-        env=env,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    assert _parse_github_output(gh_out)["tests_content_files"] == (
-        '["test/physics/test_pr_added.py"]'
-    )

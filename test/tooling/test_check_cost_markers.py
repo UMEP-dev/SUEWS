@@ -885,12 +885,10 @@ def test_a_required_axis_with_no_records_still_stops_the_check(
     assert "test/physics/test_y.py::test_inf: call-phase cpu_seconds is not finite (inf)" in out
 
 
-def test_require_axis_rejects_partial_lane_metrics_and_workflow_wires_both_axes(
+def test_require_axis_rejects_partial_lane_metrics(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Custom dispatches with only physics (or only api) metrics cannot report clean (#2284)."""
-    import yaml
-
     metrics_dir = tmp_path / "ci-metrics"
     physics_dir = metrics_dir / "physics"
     api_dir = metrics_dir / "api"
@@ -954,19 +952,6 @@ def test_require_axis_rejects_partial_lane_metrics_and_workflow_wires_both_axes(
     assert out_json.exists()
     payload = json.loads(out_json.read_text(encoding="utf-8"))
     assert (payload["ok"], payload["flagged"], payload["measured"]) == (True, 0, 2)
-
-    wf = yaml.safe_load(
-        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
-            encoding="utf-8"
-        )
-    )
-    check_step = next(
-        step
-        for step in wf["jobs"]["cost_markers"]["steps"]
-        if step.get("name") == "Check cost markers against measured CPU seconds"
-    )
-    for axis in ("tooling", "unit", "native", "physics"):
-        assert f"--require-axis {axis}" in check_step["run"]
 
 
 @pytest.mark.smoke

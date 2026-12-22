@@ -75,7 +75,6 @@ from supy.data_model.validation.pipeline.science_checks import (
 )
 from supy.data_model.validation.read_conditions import compile_activation_graph
 from supy.data_model.validation.rules import typed_view
-from supy.data_model.validation.rules.readonly_model import ReadOnlyEnumProxy
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -186,11 +185,7 @@ def _oracle(key, raw):
     """Ask the real field validators. Range failures follow successful coercion."""
     cls = _FIELDS[key]
     name = {"to_*": "to_paved", "setpoint_temperature": "working_day"}.get(key, key)
-    value = (
-        thaw_for_source_view(raw)
-        if type(raw).__name__ == "ReadOnlyModelProxy"
-        else deepcopy(raw)
-    )
+    value = thaw_for_source_view(raw) if isinstance(raw, MappingProxyType) else deepcopy(raw)
     data = {"layer_depth": 1} if cls is site.SoilObservationConfig else {}
     if cls is surface.ThermalLayers:
         value = [value]
@@ -523,11 +518,13 @@ def test_r8_observed_ldown_forcing_default(bad_control):
 
 
 def test_r8_thaw_isolates_mutable_reference_payload():
-    frozen = deep_freeze(RefValue(bytearray(b"a")))
-    thaw_copy(frozen)["value"][0] = ord("b")
-    assert thaw_copy(frozen)["value"] == bytearray(b"a")
-    thaw_for_source_view(frozen)["value"][0] = ord("c")
-    assert thaw_for_source_view(frozen)["value"] == bytearray(b"a")
+    buffer = bytearray(b"a")
+    frozen = deep_freeze(RefValue(buffer))
+    buffer[0] = ord("b")
+    for thaw in (thaw_copy, thaw_for_source_view):
+        assert thaw(frozen)["value"] == b"a"
+        thaw(RefValue(buffer))["value"][0] = ord("c")
+    assert buffer == b"b"
 
 
 @pytest.mark.parametrize("section", ["stebbs", "building_archetype"])
@@ -652,11 +649,10 @@ def test_r9_reference_array(thaw, nested):
 
 @pytest.mark.parametrize("thaw", [thaw_for_source_view, thaw_copy])
 def test_r9_reference_buffer(thaw):
-    frozen = deep_freeze(RefValue(memoryview(bytearray(b"abc"))))
-    first = thaw(frozen)["value"]
-    assert first.readonly and first.tobytes() == b"abc"
-    first.release()
-    assert thaw(frozen)["value"].tobytes() == b"abc"
+    buffer = bytearray(b"abc")
+    frozen = deep_freeze({"view": memoryview(buffer)})
+    buffer[0] = ord("z")
+    assert thaw(frozen)["view"] == b"abc"
 
 
 def _wwr_input(stebbs):
@@ -957,7 +953,7 @@ def test_r10_detachment(thaw, frozen):
     array = np.array([(3,)], dtype=[("x", "i4")])
     buf = memoryview(bytearray(b"abc"))
     original = [
-        RefValue(buf),
+        RefValue(bytearray(b"abc")),
         RefValue(array),
         RefValue([[1]]),
         Reference(desc="survey"),
@@ -967,7 +963,8 @@ def test_r10_detachment(thaw, frozen):
     ]
     source = _representation(original, frozen)
     first = thaw(source)
-    first[0]["value"].release()
+    if isinstance(first[0]["value"], bytearray):
+        first[0]["value"].clear()
     first[1]["value"].dtype.names = ("other",)
     first[2]["value"][0].clear()
     first[3]["desc"] = "edited"
@@ -978,7 +975,7 @@ def test_r10_detachment(thaw, frozen):
     first[6]["x"][0] = 9
     second = thaw(source)
     assert (
-        second[0]["value"].tobytes() == bytes(second[4]) == bytes(second[5]) == b"abc"
+        bytes(second[0]["value"]) == bytes(second[4]) == bytes(second[5]) == b"abc"
     )
     assert second[1]["value"].dtype.names == ("x",)
     assert second[2]["value"] == [[1]]
@@ -1307,14 +1304,12 @@ def test_r11_root(root):
     assert view.physics.rejected and view.control.rejected
 
 
-def test_r11_frozen_enum(monkeypatch):
+def test_r11_frozen_enum():
     clock = model.OutputTimestampReference.DAYLIGHT
     bare = deep_freeze(clock)
     wrapped = deep_freeze(RefValue(clock))
-    monkeypatch.setattr(clock, "_value_", "changed")
-    for item in (thaw_copy(bare), thaw_copy(wrapped)["value"]):
-        assert isinstance(item, ReadOnlyEnumProxy)
-        assert item.value == "daylight"
+    assert thaw_copy(bare) is clock
+    assert thaw_copy(wrapped)["value"] is clock
     assert thaw_for_source_view(wrapped)["value"] == "daylight"
     assert thaw_for_source_view(bare) == "daylight"
 

@@ -2,7 +2,7 @@
 
 This module captures which configuration fields a user explicitly authored
 (:class:`UserProvenance`) across plain YAML/dict documents and live
-``SUEWSConfig`` models (or ``ReadOnlyModelProxy`` views), using Pydantic
+``SUEWSConfig`` models, using Pydantic
 ``model_fields_set`` as the single source of truth on live models.
 
 It distinguishes:
@@ -439,7 +439,7 @@ def capture_provenance_from_document(
     raw_doc : Any
         Plain YAML-loaded mapping (or ``None`` / non-mapping, yielding empty
         provenance).
-    model : BaseModel or ReadOnlyModelProxy, optional
+    model : BaseModel, optional
         Validated configuration model built from *raw_doc* used to enrich
         ``authored_default_paths`` against schema defaults.
     admission : str, optional
@@ -704,8 +704,7 @@ def enrich_provenance_with_model_defaults(
     ensuring YAML/dict document provenance classifies authored defaults
     identically to :func:`capture_provenance_from_model`.
     """
-    unwrapped = _unwrap_readonly_proxy(model)
-    if not isinstance(unwrapped, BaseModel):
+    if not isinstance(model, BaseModel):
         return provenance
     candidates = (
         provenance.user_set_paths
@@ -717,7 +716,7 @@ def enrich_provenance_with_model_defaults(
     empty_model_seqs: set[str] = set()
     for path in candidates:
         found, live_val, default_val = _lookup_path_value_and_default(
-            unwrapped, path, provenance.container_paths
+            model, path, provenance.container_paths
         )
         if (
             found
@@ -743,7 +742,7 @@ def enrich_provenance_with_model_defaults(
     for path in provenance.metadata_only_paths:
         if not path.endswith(".ref"):
             found, live_val, _ = _lookup_path_value_and_default(
-                unwrapped, path, provenance.container_paths
+                model, path, provenance.container_paths
             )
             if (
                 found
@@ -762,7 +761,7 @@ def enrich_provenance_with_model_defaults(
     added_null_leaves: set[str] = set()
     for path in provenance.explicit_null_paths:
         found, live_val, _ = _lookup_path_value_and_default(
-            unwrapped, path, provenance.container_paths
+            model, path, provenance.container_paths
         )
         is_null_profile = (
             found
@@ -1104,20 +1103,6 @@ def _walk_model_node(
     return found_any
 
 
-def _unwrap_readonly_proxy(config: Any) -> Any:
-    """Return an unwrapped ``BaseModel`` if *config* is a ``ReadOnlyModelProxy``."""
-    if isinstance(config, BaseModel):
-        return config
-    from ..validation.rules.readonly_model import (  # ruff: ignore[import-outside-top-level]
-        ReadOnlyModelProxy,
-        _unwrap_model_for_validation,
-    )
-
-    if isinstance(config, ReadOnlyModelProxy):
-        return _unwrap_model_for_validation(config)
-    return config
-
-
 def _path_is_patched(field_path: str, patched_paths: AbstractSet[str]) -> bool:
     """Return True when *field_path* or any descendant was patched by an update."""
     dot_prefix = f"{field_path}."
@@ -1261,21 +1246,20 @@ def restore_unset_containers_after_merge(
 
 
 def capture_provenance_from_model(
-    config: BaseModel | Any,
+    model: BaseModel | Any,
 ) -> UserProvenance:
-    """Capture leaf-level authorship from a live ``SUEWSConfig`` or proxy.
+    """Capture leaf-level authorship from a live ``SUEWSConfig``.
 
     Parameters
     ----------
-    config : BaseModel or ReadOnlyModelProxy
-        Live configuration model (or read-only proxy). Never mutated.
+    model : BaseModel
+        Live configuration model. Never mutated.
 
     Returns
     -------
     UserProvenance
         Leaf-level authorship snapshot using canonical ``#2871`` paths.
     """
-    model = _unwrap_readonly_proxy(config)
     if not isinstance(model, BaseModel):
         return UserProvenance()
     adm = exit_gate.admission(model)

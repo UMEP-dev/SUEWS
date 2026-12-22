@@ -17,16 +17,9 @@
 // describes the matrix that actually runs. The draft/ready flag from the event
 // payload is shown for context only; it does not drive the matrix description.
 //
-// Testable pieces (describeTier, describeMatrix, buildBody, costMarkerSection,
-// withCostMarkerSection) are attached to the exported function; see
-// post-ci-summary.test.js (run: node --test .github/scripts/post-ci-summary.test.js).
-//
-// postCostMarkers is a second entry point, called by the PR cost-marker job
-// after the builds: it adds the cost-marker result for the test files the PR
-// adds or changes to this same comment, as a section between two markers, and
-// removes that section when there is nothing to say. Each push rewrites the
-// comment from buildBody first, so a section never outlives the run it
-// describes.
+// Testable pieces (describeTier, describeMatrix, buildBody) are attached to the
+// exported function; see post-ci-summary.test.js
+// (run: node --test .github/scripts/post-ci-summary.test.js).
 
 // Keep in sync with the test_tier values emitted by determine-matrix.sh and
 // the tier -> pytest expression map in build-wheels-reusable.yml / ci_tiers.py.
@@ -380,16 +373,9 @@ function buildBody(env, { isDraft, owner, repo }) {
 
 const MARKER = '<!-- ci-build-plan -->';
 const SUMMARY_BOT_LOGIN = 'github-actions[bot]';
-const COST_START = '<!-- cost-markers:start -->';
-const COST_END = '<!-- cost-markers:end -->';
-const COST_BLOCK = new RegExp(`\\n*${COST_START}[\\s\\S]*?${COST_END}\\n*`);
-const DURATION_START = '<!-- duration-guard:start -->';
-const DURATION_END = '<!-- duration-guard:end -->';
-const DURATION_BLOCK = new RegExp(`\\n*${DURATION_START}[\\s\\S]*?${DURATION_END}\\n*`);
 const LANE_START = '<!-- schema2-lanes:start -->';
 const LANE_END = '<!-- schema2-lanes:end -->';
 const LANE_BLOCK = new RegExp(`\\n*${LANE_START}[\\s\\S]*?${LANE_END}\\n*`);
-const COST_LIST_LIMIT = 15;
 
 // Neutralise HTML comment delimiters so untrusted data can never forge or
 // terminate the sticky comment's marker blocks.
@@ -403,12 +389,6 @@ function neutraliseHtmlComments(text) {
   return out;
 }
 
-// Node ids come from the PR's own test run, so keep them inside one code span
-// and strip HTML comment markers that could split the sticky comment block.
-function codeSpan(text) {
-  return '`' + neutraliseHtmlComments(String(text).replace(/[`\r\n]/g, "'")) + '`';
-}
-
 // Sanitise untrusted inline text before placing it in Markdown prose.
 function sanitiseInlineText(text) {
   const printable = String(text)
@@ -419,96 +399,6 @@ function sanitiseInlineText(text) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/([\\`*_[\]~|])/g, '\\$1');
-}
-
-function plural(n, word) {
-  return `${n} ${word}${n === 1 ? '' : 's'}`;
-}
-
-// The cost-marker section for a report written by
-// `scripts/lint/check_cost_markers.py --test-file ... --json`. Empty when the
-// changed files hold neither a measured test nor an unusable timing record
-// (nothing to say); one line when every measured test agrees with its marker
-// and no record is unusable; otherwise a short list of the disagreements and of
-// the records the check could not judge, each of which blocks merge (#2730).
-function costMarkerSection(report, { testTier } = {}) {
-  if (!report) return '';
-  const unusable = Array.isArray(report.unusable_records) ? report.unusable_records : [];
-  const measured = Number(report.measured) || 0;
-  if (!measured && unusable.length === 0) return '';
-  const files = (report.restricted_to || []).length;
-  const fileScope = plural(files, 'changed test file');
-  const scope = `${plural(measured, 'measured test')} in ${fileScope}`;
-  const where = `Linux cp312${testTier ? `, \`${testTier}\` tier` : ''}; tests the tier does not run are not measured`;
-  // Heaviest first, so a capped list still shows the worst offenders.
-  const findings = [...(report.findings || [])].sort((a, b) => b.cpu_seconds - a.cpu_seconds);
-  const markersAgree = !report.flagged || findings.length === 0;
-  if (markersAgree && unusable.length === 0) {
-    const verb = measured === 1 ? 'agrees with its' : 'agree with their';
-    return `**Cost markers:** the ${scope} ${verb} measured CPU seconds (${where}).`;
-  }
-  const lines = [];
-  if (!markersAgree) {
-    lines.push(
-      `**Cost markers** (blocks merge): ${report.flagged} of the ${scope} ` +
-        `carry a cost marker that disagrees with their measured CPU seconds (${where}):`,
-      '',
-    );
-    for (const f of findings.slice(0, COST_LIST_LIMIT)) {
-      const cpu = Number(f.cpu_seconds).toFixed(1);
-      lines.push(`- ${codeSpan(f.node_id)}: ${cpu} CPU-s, ${f.current || 'no cost marker'} -> ${f.wanted}`);
-    }
-    if (findings.length > COST_LIST_LIMIT) {
-      lines.push(`- _...and ${findings.length - COST_LIST_LIMIT} more_`);
-    }
-    lines.push(
-      '',
-      'Fix the marker, not the threshold: see "Importance and cost" in `.claude/rules/tests/patterns.md`. ' +
-        'A test that is slow for a reason other than CPU states it as `pytest.mark.slow(reason="...")`.',
-    );
-  }
-  if (unusable.length > 0) {
-    if (lines.length > 0) lines.push('');
-    const one = unusable.length === 1;
-    const phase = sanitiseInlineText(report.phase || 'call');
-    lines.push(
-      `**Cost markers** (blocks merge): ${plural(unusable.length, 'per-test record')} in ${fileScope} ` +
-        `${one ? 'has' : 'have'} no usable ${phase}-phase time and ${one ? 'was' : 'were'} not judged` +
-        `${markersAgree ? ` (${where})` : ''}:`,
-      '',
-    );
-    for (const r of unusable.slice(0, COST_LIST_LIMIT)) {
-      lines.push(`- ${codeSpan(r.node_id)}: ${sanitiseInlineText(r.reason)}`);
-    }
-    if (unusable.length > COST_LIST_LIMIT) {
-      lines.push(`- _...and ${unusable.length - COST_LIST_LIMIT} more_`);
-    }
-    lines.push('');
-    if (markersAgree) {
-      lines.push(
-        measured
-          ? `No marker among the ${scope} disagrees with its measured CPU seconds.`
-          : `No test in ${fileScope} was judged.`,
-      );
-    }
-    lines.push(
-      'An unusable record is a fault in the metrics artefact, not in a cost marker: rerun the job, and if the ' +
-        'record stays unusable, check the metrics plugin (`scripts/suews/pytest_ci_metrics.py`).',
-    );
-  }
-  return lines.join('\n');
-}
-
-// Replace (or drop, for an empty section) the cost-marker block in a summary
-// comment body, placing it just above the footer rule. Idempotent.
-function withCostMarkerSection(body, section) {
-  const base = body.replace(COST_BLOCK, '\n\n');
-  if (!section) return base;
-  const safeSection = neutraliseHtmlComments(section);
-  const block = `${COST_START}\n${safeSection}\n${COST_END}`;
-  const footer = base.lastIndexOf('\n---\n');
-  if (footer === -1) return `${base.trimEnd()}\n\n${block}\n`;
-  return `${base.slice(0, footer).trimEnd()}\n\n${block}\n${base.slice(footer)}`;
 }
 
 function isSummaryBotComment(comment) {
@@ -545,290 +435,6 @@ async function findSummaryComment(github, context) {
   return undefined;
 }
 
-async function postCostMarkers({ github, context, core, report, testTier }) {
-  const existing = await findSummaryComment(github, context);
-  if (!existing) {
-    core.info('No CI summary comment on this PR; nothing to add the cost markers to.');
-    return;
-  }
-  const body = withCostMarkerSection(existing.body, costMarkerSection(report, { testTier }));
-  if (body === existing.body) {
-    core.info('Cost-marker section unchanged.');
-    return;
-  }
-  await github.rest.issues.updateComment({
-    owner: context.repo.owner,
-    repo: context.repo.repo,
-    comment_id: existing.id,
-    body: body
-  });
-}
-
-function formatSignedPercent(deltaPercent) {
-  const n = Number(deltaPercent);
-  const clamped = Math.abs(n) < 0.05 ? 0 : n;
-  return `${clamped >= 0 ? '+' : ''}${clamped.toFixed(1)}%`;
-}
-
-const INCOMPLETE_LANE_STATUSES = new Set(['missing', 'unavailable']);
-
-function finiteInt(value) {
-  return Number.isInteger(value) ? value : null;
-}
-
-function finiteNumber(value) {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
-// Render an incomplete-lane reason from trusted reason_code + numeric fields
-// so PR-controlled filenames never enter the sticky PR comment unsanitised.
-function formatIncompleteLaneReason(lane) {
-  const d = lane && typeof lane.reason_details === 'object' && lane.reason_details !== null
-    ? lane.reason_details
-    : {};
-  switch (lane && lane.reason_code) {
-    case 'no_artefacts':
-      return 'no metrics artefacts found for lane';
-    case 'incomplete_session_exit_code': {
-      const code = finiteInt(d.exit_code);
-      return code === null
-        ? 'incomplete pytest session'
-        : `incomplete session (pytest exit_code=${code})`;
-    }
-    case 'incomplete_session_outcomes': {
-      const rec = finiteInt(d.recorded_outcome_count);
-      const col = finiteInt(d.collected_count);
-      return rec === null || col === null
-        ? 'incomplete pytest session'
-        : `incomplete session (${rec}/${col} collected tests recorded)`;
-    }
-    case 'mixed_sharded_and_unsharded':
-      return 'mixed sharded and unsharded artefacts in lane';
-    case 'invalid_shard_id': {
-      const n = finiteInt(d.invalid_count);
-      return n === null
-        ? 'invalid shard identifier'
-        : `invalid shard identifier in ${plural(n, 'artefact')}`;
-    }
-    case 'duplicate_shard_id': {
-      const arts = finiteInt(d.artefact_count);
-      const distinct = finiteInt(d.distinct_count);
-      const total = finiteInt(d.expected_total);
-      if (arts !== null && distinct !== null && total !== null) {
-        return `duplicate shard identifier(s) (found ${arts} artefacts for ${distinct} distinct of ${total})`;
-      }
-      return 'duplicate shard identifier(s)';
-    }
-    case 'inconsistent_shard_totals': {
-      const totals = Array.isArray(d.totals)
-        ? d.totals.filter(Number.isInteger)
-        : [];
-      return totals.length > 0
-        ? `inconsistent shard totals (${totals.join(', ')})`
-        : 'inconsistent shard totals';
-    }
-    case 'missing_shards': {
-      const total = finiteInt(d.expected_total);
-      const present = finiteInt(d.present_count);
-      const missingCount = finiteInt(d.missing_count);
-      const sample = Array.isArray(d.missing_shards)
-        ? d.missing_shards.filter(Number.isInteger)
-        : [];
-      if (total !== null && present !== null && sample.length > 0) {
-        const extra = missingCount !== null && missingCount > sample.length
-          ? `, ... (+${missingCount - sample.length} more)`
-          : '';
-        return `incomplete shard set: missing shard(s) ${sample.join(', ')}${extra} of ${total} (found ${present}/${total})`;
-      }
-      if (total !== null && present !== null) {
-        return `incomplete shard set (found ${present}/${total})`;
-      }
-      return 'incomplete shard set';
-    }
-    case 'invalid_measurements': {
-      const n = finiteInt(d.artefact_count);
-      return n === null
-        ? 'invalid or non-finite CPU measurements'
-        : `invalid or non-finite CPU measurements in ${plural(n, 'artefact')}`;
-    }
-    case 'low_coverage': {
-      const measured = finiteInt(d.measured_count);
-      const baselineCount = finiteInt(d.baseline_measured_count);
-      const pct = finiteNumber(d.min_coverage_percent);
-      if (measured !== null && baselineCount !== null && pct !== null) {
-        return `incomplete lane coverage: ${measured} measured tests is below ${pct}% of baseline (${baselineCount})`;
-      }
-      return 'incomplete lane coverage';
-    }
-    case 'insufficient_references': {
-      const n = finiteInt(d.artefact_count);
-      const req = finiteInt(d.min_reference_matches);
-      if (n !== null && req !== null) {
-        return `too few unchanged reference matches in ${plural(n, 'artefact')} (need at least ${req})`;
-      }
-      return 'too few unchanged reference matches';
-    }
-    case 'no_measured_tests': {
-      const tier = typeof d.tier === 'string' && d.tier ? sanitiseInlineText(d.tier) : null;
-      return tier
-        ? `no measured tests in \`${tier}\` tier witness artefact`
-        : 'no measured tests in tier witness artefact';
-    }
-    case 'invalid_session_metadata':
-      return 'malformed pytest session metadata';
-    case 'invalid_baseline':
-      return 'invalid or non-finite baseline values';
-    default:
-      return lane && lane.reason ? sanitiseInlineText(lane.reason) : '';
-  }
-}
-
-// Render a skipped-lane reason from trusted reason_code + numeric fields.
-// `check_test_duration.py --tier physics-core` reports the physics lane as
-// `skipped` (`tier_subset`) because that tier runs only a smoke witness; this
-// guard runs only on pull requests, so the full physics-lane comparison
-// happens on physics-full pull requests (the merge queue runs full physics
-// tests but no duration comparison).
-function formatSkippedLaneReason(lane) {
-  const d = lane && typeof lane.reason_details === 'object' && lane.reason_details !== null
-    ? lane.reason_details
-    : {};
-  if (lane && lane.reason_code === 'tier_subset') {
-    const measured = finiteInt(d.measured_count);
-    const tier = typeof d.tier === 'string' && d.tier ? sanitiseInlineText(d.tier) : null;
-    const runs = measured === null ? 'a witness subset' : plural(measured, 'witness test');
-    const prefix = tier ? `\`${tier}\` tier runs ${runs}` : `tier runs ${runs}`;
-    return `${prefix}; full lane comparison runs only on physics-full pull requests`;
-  }
-  return 'not compared at this tier';
-}
-
-// The duration-guard section for a report written by
-// `scripts/lint/check_test_duration.py --json`. Empty only when there is no
-// report or no lanes; one line when comparison completed cleanly; otherwise an
-// advisory list that explicitly distinguishes incomplete comparisons from
-// completed clean runs.
-function durationGuardSection(report, { testTier, bypassed = false } = {}) {
-  const tierLabel = testTier ? sanitiseInlineText(testTier) : 'standard';
-  if (bypassed) {
-    return `**Test duration guard** (Linux cp312, \`${tierLabel}\` tier): skipped via \`0-ci:duration-guard-ok\`.`;
-  }
-  if (!report || !report.lanes) return '';
-  const laneEntries = Object.values(report.lanes);
-  if (laneEntries.length === 0) return '';
-  const evaluated = laneEntries.filter(
-    l => finiteNumber(l.scaled_total_seconds) !== null && finiteNumber(l.delta_percent) !== null
-  );
-  const incomplete = laneEntries.filter(l => INCOMPLETE_LANE_STATUSES.has(l.status));
-  const skipped = laneEntries.filter(l => l.status === 'skipped');
-  const regressed = evaluated.filter(l => l.regressed);
-  const cleanEvaluated = evaluated.filter(l => !l.regressed);
-  const warnings = [...(report.marker_warnings || [])].sort(
-    (a, b) => b.scaled_cpu_seconds - a.scaled_cpu_seconds
-  );
-
-  const rawThreshold = finiteNumber(report.max_regression) ?? 0.1;
-  const thresholdPct = Math.round(rawThreshold * 100);
-  // A lane judged against the base commit's merge-queue run (#2828) holds
-  // that run's total in baseline_total_seconds, so name what each lane was
-  // compared with whenever it was not the committed baseline.
-  const againstBaseRun = l => l.comparison === 'base-run';
-  const allBaseRun = evaluated.length > 0 && evaluated.every(againstBaseRun);
-  const mixedReferences = !allBaseRun && evaluated.some(againstBaseRun);
-  const reference = allBaseRun
-    ? "the base commit's run"
-    : mixedReferences ? "each lane's reference" : 'baseline';
-  const laneReference = l =>
-    mixedReferences ? (againstBaseRun(l) ? ' vs base run' : ' vs baseline') : '';
-  const laneParts = evaluated.map(
-    l => `${sanitiseInlineText(l.lane)} ${formatSignedPercent(l.delta_percent)}${laneReference(l)}`
-  );
-
-  const skippedLine = lane =>
-    `${sanitiseInlineText(lane.lane)} skipped (${formatSkippedLaneReason(lane)})`;
-
-  if (regressed.length === 0 && warnings.length === 0 && incomplete.length === 0 && evaluated.length > 0) {
-    const skippedNote = skipped.length > 0
-      ? ` Not compared: ${skipped.map(skippedLine).join('; ')}.`
-      : '';
-    return (
-      `**Test duration guard** (Linux cp312, \`${tierLabel}\` tier): within +${thresholdPct}% of ${reference} ` +
-      `(${laneParts.join(', ')}; runner-normalised).${skippedNote}`
-    );
-  }
-
-  const qualifier = incomplete.length > 0
-    ? 'comparison incomplete; blocks merge'
-    : 'blocks merge';
-  const lines = [
-    `**Test duration guard** (${qualifier}; Linux cp312, \`${tierLabel}\` tier):`,
-    '',
-  ];
-  for (const lane of regressed) {
-    const pct = formatSignedPercent(lane.delta_percent);
-    const scaled = Number(lane.scaled_total_seconds).toFixed(1);
-    const base = Number(lane.baseline_total_seconds).toFixed(1);
-    const laneName = sanitiseInlineText(lane.lane);
-    const factorSummary = sanitiseInlineText(lane.factor_summary || 'n/a');
-    lines.push(
-      `- **${laneName}** lane: ${pct} normalised call CPU-s (${scaled} s vs ${base} s ${againstBaseRun(lane) ? 'base run' : 'baseline'}, ` +
-        `threshold +${thresholdPct}%; runner ${factorSummary})`
-    );
-  }
-  for (const lane of incomplete) {
-    const laneName = sanitiseInlineText(lane.lane);
-    const status = sanitiseInlineText(lane.status);
-    const reasonText = formatIncompleteLaneReason(lane);
-    const reason = reasonText ? ` (${reasonText})` : '';
-    lines.push(`- **${laneName}** lane: ${status}${reason}`);
-  }
-  for (const lane of skipped) {
-    const laneName = sanitiseInlineText(lane.lane);
-    lines.push(`- **${laneName}** lane: skipped (${formatSkippedLaneReason(lane)})`);
-  }
-  if ((incomplete.length > 0 || skipped.length > 0) && cleanEvaluated.length > 0) {
-    const cleanParts = cleanEvaluated.map(
-      l =>
-        `${sanitiseInlineText(l.lane)} ${formatSignedPercent(l.delta_percent)}` +
-        // No headline names the reference here, so once any lane used the
-        // base run, every completed lane says what it was judged against.
-        (allBaseRun || mixedReferences ? (againstBaseRun(l) ? ' vs base run' : ' vs baseline') : '')
-    );
-    lines.push(`- Completed lane(s) within +${thresholdPct}%: ${cleanParts.join(', ')}`);
-  }
-  for (const w of warnings.slice(0, COST_LIST_LIMIT)) {
-    const scaled = Number(w.scaled_cpu_seconds).toFixed(1);
-    const raw = Number(w.raw_cpu_seconds).toFixed(1);
-    const factor = Number(w.runner_factor).toFixed(2);
-    const current = w.current ? sanitiseInlineText(w.current) : 'no cost marker';
-    const wanted = sanitiseInlineText(w.wanted);
-    lines.push(
-      `- ${codeSpan(w.node_id)}: ${scaled} normalised CPU-s (raw ${raw} s, runner ${factor}x), ` +
-        `${current} -> ${wanted}`
-    );
-  }
-  if (warnings.length > COST_LIST_LIMIT) {
-    lines.push(`- _...and ${warnings.length - COST_LIST_LIMIT} more_`);
-  }
-  lines.push(
-    '',
-    'See the "Test duration guard (Linux cp312)" job summary for details and `.claude/rules/tests/patterns.md` for cost-marker thresholds.',
-  );
-  return lines.join('\n');
-}
-
-// Replace (or drop, for an empty section) the duration-guard block in a
-// summary comment body, placing it just above the footer rule. Idempotent.
-function withDurationGuardSection(body, section) {
-  const base = body.replace(DURATION_BLOCK, '\n\n');
-  if (!section) return base;
-  const safeSection = neutraliseHtmlComments(section);
-  const block = `${DURATION_START}\n${safeSection}\n${DURATION_END}`;
-  const footer = base.lastIndexOf('\n---\n');
-  if (footer === -1) return `${base.trimEnd()}\n\n${block}\n`;
-  return `${base.slice(0, footer).trimEnd()}\n\n${block}\n${base.slice(footer)}`;
-}
-
 // Replace (or drop, for an empty section) the Schema 2 lane-status block in a
 // summary comment body, placing it just above the footer rule. Idempotent.
 function withLaneStatusSection(body, section) {
@@ -839,25 +445,6 @@ function withLaneStatusSection(body, section) {
   const footer = base.lastIndexOf('\n---\n');
   if (footer === -1) return `${base.trimEnd()}\n\n${block}\n`;
   return `${base.slice(0, footer).trimEnd()}\n\n${block}\n${base.slice(footer)}`;
-}
-
-async function postDurationGuard({ github, context, core, report, testTier, bypassed = false }) {
-  const existing = await findSummaryComment(github, context);
-  if (!existing) {
-    core.info('No CI summary comment on this PR; nothing to add the duration guard to.');
-    return;
-  }
-  const body = withDurationGuardSection(existing.body, durationGuardSection(report, { testTier, bypassed }));
-  if (body === existing.body) {
-    core.info('Duration-guard section unchanged.');
-    return;
-  }
-  await github.rest.issues.updateComment({
-    owner: context.repo.owner,
-    repo: context.repo.repo,
-    comment_id: existing.id,
-    body: body
-  });
 }
 
 module.exports = async ({ github, context }) => {
@@ -899,10 +486,3 @@ module.exports.SCHEMA_V2_LANES = SCHEMA_V2_LANES;
 module.exports.resolveAxisSchema = resolveAxisSchema;
 module.exports.laneStatusSection = laneStatusSection;
 module.exports.withLaneStatusSection = withLaneStatusSection;
-module.exports.costMarkerSection = costMarkerSection;
-module.exports.withCostMarkerSection = withCostMarkerSection;
-module.exports.postCostMarkers = postCostMarkers;
-module.exports.durationGuardSection = durationGuardSection;
-module.exports.formatSkippedLaneReason = formatSkippedLaneReason;
-module.exports.withDurationGuardSection = withDurationGuardSection;
-module.exports.postDurationGuard = postDurationGuard;

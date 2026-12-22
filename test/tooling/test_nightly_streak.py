@@ -50,7 +50,7 @@ def test_recording_job_failure_does_not_break_the_streak() -> None:
         _run(2, "success"),
         [
             _job("Tolerance spread cp312-manylinux x86_64", "failure"),
-            _job("Cost-marker drift (Linux cp312 CPU seconds)", "failure"),
+            _job("Cost-marker drift and test time (Linux cp312 CPU seconds)", "failure"),
             _job("RSS growth (Linux cp312)", "failure"),
         ],
     )
@@ -58,7 +58,7 @@ def test_recording_job_failure_does_not_break_the_streak() -> None:
     assert record["alert_expected"] is False
     assert record["gating_failures"] == []
     assert record["recording_failures"] == [
-        "Cost-marker drift (Linux cp312 CPU seconds)",
+        "Cost-marker drift and test time (Linux cp312 CPU seconds)",
         "RSS growth (Linux cp312)",
         "Tolerance spread cp312-manylinux x86_64",
     ]

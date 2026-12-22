@@ -7,7 +7,7 @@ name: Fortran sNaN nightly pilot
 # Deliberately isolated from `build-publish_to_pypi.yml` and shipped `release` /
 # `checked` wheels:
 # - Never uploads or publishes any wheel.
-# - Never reddens `report_scheduled_run` or `pr-gate`.
+# - Never reddens `pr-gate`.
 # - Surfaces NaN / non-finite propagation from uninitialised local real variables
 #   (such as `#2105` MomentumRoughnessMethod=5) cleanly in the job summary and
 #   report artefact without arming hardware FPE traps.

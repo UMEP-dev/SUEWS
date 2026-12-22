@@ -87,7 +87,7 @@ Forcing height above computed roughness
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``forcing_height_above_computed_roughness``
 
-*Applies when:* roughness_length_momentum is variable (2), macdonald (3) or lambdap_dependent (4).
+*Applies when:* roughness_length_momentum is variable, macdonald or lambdap_dependent.
 
 Keep ``z`` above the computed displacement height by more than the roughness length.
 
@@ -120,7 +120,7 @@ Forcing height above roughness
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``forcing_height_above_roughness``
 
-*Applies when:* roughness_length_momentum is fixed (1).
+*Applies when:* roughness_length_momentum is fixed.
 
 Keep ``z`` above ``zdm_in`` by more than the roughness length ``z0m_in``.
 
@@ -153,7 +153,7 @@ Validate the forcing height against building and effective RSL canopy height.
 For each site with buildings, the forcing height ``z`` must be a finite
 number strictly above the mean building height ``bldgh`` (``z <= 0`` or
 ``z <= bldgh`` is an error). When the roughness sublayer (RSL) branch is
-active (``roughness_sublayer`` is 1 or auto-selected under 2), ``z`` must
+active (``roughness_sublayer`` is ``HF08``, or ``variable`` selects it), ``z`` must
 also strictly exceed the porosity-weighted effective canopy height
 ``zH_RSL`` combining buildings and trees (matching kernel error 119).
 The canopy height changes with the leaves of deciduous trees, so it is the
@@ -171,7 +171,7 @@ schemes are active), give warnings.
 - Sites without buildings (``bldgs.sfr <= 0``) get no building-height
   checks, because there is no building height to scale ``z`` against.
   When the RSL branch is active they must still satisfy ``z > zH_RSL``;
-  under forced RSL (``roughness_sublayer`` is 1) ``zH_RSL`` is at least
+  under forced RSL (``roughness_sublayer: HF08``) ``zH_RSL`` is at least
   2 m even with no buildings or trees.
 - Sites with no ``z`` are skipped; a missing ``bldgh`` or building
   ``sfr`` is reported as a warning.
@@ -279,7 +279,7 @@ Traffic rate basis
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``traffic_rate_basis``
 
-*Applies when:* emissions is a detailed method (4-6, 14-16, 24-26, 34-36 or 44-46).
+*Applies when:* emissions has co2.anthropogenic set to detailed.
 
 Require a traffic-rate basis of 1 (per area) or 2 (per capita).
 
@@ -487,11 +487,11 @@ Irrigation season window
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``irrigation``
 
-*Applies when:* active modelled irrigation (water_use == 0 and any daywat == 1).
+*Applies when:* active modelled irrigation (water_use: modelled and any daywat == 1).
 
 Validate the irrigation window for sites with modelled irrigation.
 
-Applies only where irrigation is modelled (``water_use`` is 0 and
+Applies only where irrigation is modelled (``water_use: modelled`` and
 irrigation is enabled on at least one day of the week through
 ``daywat``). The start and end days of the irrigation season,
 ``ie_start`` and ``ie_end``, are either both null (no irrigation
@@ -545,7 +545,7 @@ Water use weekdays
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``irrigation_weekday_flags``
 
-*Applies when:* modelled water use (water_use == 0).
+*Applies when:* modelled water use (water_use: modelled).
 
 Check every supplied weekday flag when water use is modelled.
 

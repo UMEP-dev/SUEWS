@@ -94,6 +94,8 @@ from __future__ import annotations
 
 import struct
 
+from ..core.physics_written import WRITTEN_FORMS, option_text
+
 # (message, fix) keyed by field name.
 RequirementTable = dict[str, tuple[str, str]]
 
@@ -641,54 +643,41 @@ DRAINAGE_REQUIRED_EQUATIONS: tuple[int, ...] = (1, 2, 3)
 DRAINAGE_COEFFICIENTS_REQUIRED: tuple[str, ...] = ("drain_coef_1", "drain_coef_2")
 
 
-def _option(path: str, codes: tuple[int, ...], names: tuple[str, ...]) -> str:
-    """Name a physics option and the codes that trigger a requirement."""
-    choices = " or ".join(
-        f"``{code}`` ({name})" for code, name in zip(codes, names)
-    )
-    return f"``{path}`` is {choices}"
+def _option(field: str, codes: tuple[int, ...]) -> str:
+    """Name a physics option and the choices that trigger a requirement."""
+    choices = " or ".join(f"``{option_text(field, code)}``" for code in codes)
+    return f"``model.physics.{field}`` is {choices}"
 
 
 _VEGETATION_PRESENT = (
     "a vegetated surface using these parameters is present "
     "(``sfr`` above zero for ``grass``, ``dectr`` or ``evetr``)"
 )
-_LAI_MODELLED = _option("model.physics.laimethod", (1,), ("MODELLED",))
-_PROVIDED_FAI = _option("model.physics.frontal_area_index", (0,), ("OBSERVED",))
+_LAI_MODELLED = _option("laimethod", (1,))
+_PROVIDED_FAI = _option("frontal_area_index", (0,))
 # _validate_rsl runs only when the option is set explicitly, and VARIABLE is
 # also the default, so the condition says "set explicitly".
 _RSL_VARIABLE = (
-    "``model.physics.roughness_sublayer`` is set explicitly to ``2`` (VARIABLE)"
+    "``model.physics.roughness_sublayer`` is set explicitly to "
+    f"``{option_text('roughness_sublayer', 2)}``"
 )
-_DYOHM_BUILDING = _option(
-    "model.physics.storage_heat", DYOHM_BUILDING_METHODS, ("DyOHM", "DyOHM_BUILDING")
-)
-_SNOW_ENABLED = _option("model.physics.snow_use", (1,), ("ENABLED",))
+_DYOHM_BUILDING = _option("storage_heat", DYOHM_BUILDING_METHODS)
+_SNOW_ENABLED = _option("snow_use", (1,))
 _FACETS_RESOLVED = (
-    _option("model.physics.storage_heat", (EHC_STORAGE_HEAT_METHOD,), ("EHC",))
-    + " and ``model.physics.net_radiation`` selects SPARTACUS (a code above "
-    "``1000``), so EHC resolves the roof and wall facets"
+    _option("storage_heat", (EHC_STORAGE_HEAT_METHOD,))
+    + " and ``model.physics.net_radiation`` selects ``spartacus``, so EHC "
+    "resolves the roof and wall facets"
 )
 _OHM_LAND_COVER_STORAGE_HEAT = _option(
-    "model.physics.storage_heat",
-    OHM_COEF_STORAGE_HEAT_METHODS,
-    ("OHM_WITHOUT_QF", "DyOHM", "STEBBS", "DyOHM_BUILDING"),
+    "storage_heat", OHM_COEF_STORAGE_HEAT_METHODS
 )
-_OHM_SNOW_STORAGE_HEAT = _option(
-    "model.physics.storage_heat",
-    SNOW_OHM_STORAGE_HEAT_METHODS,
-    ("OHM_WITHOUT_QF", "DyOHM", "STEBBS", "DyOHM_BUILDING"),
-)
+_OHM_SNOW_STORAGE_HEAT = _option("storage_heat", SNOW_OHM_STORAGE_HEAT_METHODS)
 _MODELLED_IRRIGATION = (
-    "modelled irrigation is active (``model.physics.water_use`` is ``0`` / "
+    "modelled irrigation is active (``model.physics.water_use`` is "
     "``modelled`` and at least one weekday in ``irrigation.daywat`` is ``1.0``)"
 )
 _OBSERVED_WATER_USE = (
-    "water use is observed (``model.physics.water_use`` is ``1`` / ``observed``)"
-)
-_CO2_METHODS = (
-    "``model.physics.emissions`` is a CO2 method "
-    "(``11``-``16``, ``21``-``26``, ``31``-``36`` or ``41``-``46``)"
+    "water use is observed (``model.physics.water_use`` is ``observed``)"
 )
 _HANDOFF_OMISSION_NOTE = (
     "(explicit null is rejected at load; omission is rejected at "
@@ -697,8 +686,8 @@ _HANDOFF_OMISSION_NOTE = (
 )
 _OHM_COEF_CONDITION = (
     "used on ``land_cover.<surface>.ohm_coef`` (all seven surfaces and all "
-    "four seasons, regardless of ``sfr``; ``bldgs`` is not read under ``7``, "
-    "where STEBBS supplies the building storage heat) with "
+    "four seasons, regardless of ``sfr``; ``bldgs`` is not read under "
+    "``stebbs``, where STEBBS supplies the building storage heat) with "
     f"{_OHM_LAND_COVER_STORAGE_HEAT} "
     f"{_HANDOFF_OMISSION_NOTE}, or on ``snow.ohm_coef.winter_wet`` when "
     f"{_SNOW_ENABLED} and {_OHM_SNOW_STORAGE_HEAT} (rejected at load and "
@@ -733,7 +722,7 @@ _NON_VEGETATED_LAND_PRESENT = (
     "a non-vegetated land surface using these parameters is present "
     "(``sfr`` above zero for ``paved``, ``bldgs`` or ``bsoil``)"
 )
-_SOIL_OBSERVED = _option("model.physics.soil_moisture", (1,), ("OBSERVED",))
+_SOIL_OBSERVED = _option("soil_moisture", (1,))
 
 
 def _soil_conditions(present: str) -> dict[str, str]:
@@ -746,9 +735,16 @@ def _soil_conditions(present: str) -> dict[str, str]:
 
 def _biogenic_family_clause(families: tuple[int, ...]) -> str:
     """Describe the biogenic CO2 emissions methods for *families*."""
-    ranges = [f"``{family}1``-``{family}6``" for family in families]
-    listed = " or ".join(filter(None, (", ".join(ranges[:-1]), ranges[-1])))
-    return f"``model.physics.emissions`` is a biogenic CO2 method ({listed})"
+    names = [
+        f"``{WRITTEN_FORMS['emissions'][family * 10 + 1]['co2']['biogenic']}``"
+        for family in families
+    ]
+    listed = " or ".join(filter(None, (", ".join(names[:-1]), names[-1])))
+    return f"``model.physics.emissions`` has ``co2.biogenic`` set to {listed}"
+
+
+_CO2_METHODS = _biogenic_family_clause((1, 2, 3, 4))
+_DETAILED_EMISSIONS = "``co2.anthropogenic`` set to ``detailed``"
 
 
 def _biogenic_respiration_present(surface: str | None = None, label: str = "") -> str:
@@ -938,28 +934,24 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
     "CO2Params": {
         **dict.fromkeys(
             CO2_POINT_SOURCE_REQUIRED,
-            "``model.physics.emissions`` is a biogenic CO2 method (``11``-``16``, "
-            "``21``-``26``, ``31``-``36`` or ``41``-``46``); give ``0`` for a site "
-            "without a point source. Methods ``0``-``6`` do not use it",
+            f"{_CO2_METHODS}; give ``0`` for a site without a point source. It is "
+            "not used without a biogenic method",
         ),
         **dict.fromkeys(
             CO2_ONLY_SCALARS,
             f"{_CO2_METHODS} {_HANDOFF_OMISSION_NOTE}",
         ),
         CO2_VEHICLE_ENERGY_SCALAR: (
-            f"{_CO2_METHODS} or a statistical heat method (units digit "
-            "``4``-``6``, i.e. ``4``-``6``, ``14``-``16``, ``24``-``26``, "
-            f"``34``-``36`` or ``44``-``46``) {_HANDOFF_OMISSION_NOTE}"
+            f"{_CO2_METHODS}, or {_DETAILED_EMISSIONS} {_HANDOFF_OMISSION_NOTE}"
         ),
         CO2_TRAFFIC_TYPE_SCALAR: (
-            "a statistical heat method (units digit ``4``-``6``, i.e. "
-            "``4``-``6``, ``14``-``16``, ``24``-``26``, ``34``-``36`` or "
-            f"``44``-``46``) {_HANDOFF_OMISSION_NOTE}"
+            f"``model.physics.emissions`` has {_DETAILED_EMISSIONS} "
+            f"{_HANDOFF_OMISSION_NOTE}"
         ),
         **dict.fromkeys(
             HEAT_METABOLISM_SCALARS,
             "``model.physics.emissions`` models anthropogenic heat (any "
-            f"method except ``0`` / observed and ``7`` / STEBBS) "
+            "method except ``observed`` and ``stebbs``) "
             f"{_HANDOFF_OMISSION_NOTE}",
         ),
     },
@@ -970,22 +962,20 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
     "SiteProperties": {
         **dict.fromkeys(
             ("lat", "lng", "alt", "timezone", "surfacearea", "z"),
-            "every site in ``sites[*]`` (no default site values; gh#2856)",
+            "every site in ``sites[*]`` (no default site values)",
         ),
         "z0m_in": (
-            "``model.physics.roughness_length_momentum`` is ``1`` (fixed) or "
-            "``model.physics.roughness_sublayer`` is not ``1`` (non-HF08; "
-            "gh#2856)"
+            "``model.physics.roughness_length_momentum`` is ``fixed`` or "
+            "``model.physics.roughness_sublayer`` is not ``HF08``"
         ),
         "zdm_in": (
-            "``model.physics.roughness_length_momentum`` is ``1`` (fixed) or "
-            "``model.physics.roughness_sublayer`` is not ``1`` (non-HF08; "
-            "gh#2856)"
+            "``model.physics.roughness_length_momentum`` is ``fixed`` or "
+            "``model.physics.roughness_sublayer`` is not ``HF08``"
         ),
-        "pipecapacity": f"{_NON_WATER_PRESENT} (gh#2856)",
+        "pipecapacity": _NON_WATER_PRESENT,
         "runofftowater": (
             f"{_NON_WATER_PRESENT} and open water is present "
-            "(``land_cover.water.sfr > 1e-7``; gh#2856)"
+            "(``land_cover.water.sfr > 1e-7``)"
         ),
     },
 }

@@ -273,10 +273,7 @@ class Conductance(DataModelBase):
                         "has positive surface fraction (sfr > 0)."
                     ),
                     inactive_note=(
-                        "Public YAML accepts only surface_conductance in "
-                        "{1 (J11), 2 (W16)}; retired legacy Fortran codes 3 and 4 "
-                        "mapped to the J11 and W16 humidity forms respectively, and "
-                        "other codes raise ErrorHint(71)."
+                        "surface_conductance accepts only J11 and W16."
                     ),
                 )
             ),
@@ -336,10 +333,7 @@ class Conductance(DataModelBase):
                         "has positive surface fraction (sfr > 0)."
                     ),
                     inactive_note=(
-                        "Public YAML accepts only surface_conductance in "
-                        "{1 (J11), 2 (W16)}; retired legacy Fortran codes 3 and 4 "
-                        "mapped to the J11 and W16 humidity forms respectively, and "
-                        "other codes raise ErrorHint(71)."
+                        "surface_conductance accepts only J11 and W16."
                     ),
                 )
             ),
@@ -2664,7 +2658,7 @@ class ArchetypeProperties(DataModelBase):
     )
     profile_setpoint_temperature_heating_air: Optional[HeatingSetpointProfile] = Field(
         default_factory=HeatingSetpointProfile,
-        description="10-minute profile of heating setpoints temperature when Setpointmethod equals to 2 [degC]",
+        description="10-minute profile of heating setpoint temperature with ``setpoint: scheduled`` [degC]",
         json_schema_extra={
             "unit": "degC",
             "display_name": "Heating setpoint temperature profile",
@@ -2672,7 +2666,7 @@ class ArchetypeProperties(DataModelBase):
     )
     profile_setpoint_temperature_cooling_air: Optional[CoolingSetpointProfile] = Field(
         default_factory=CoolingSetpointProfile,
-        description="10-minute profile of cooling setpoints temperature when Setpointmethod equals to 2 [degC]",
+        description="10-minute profile of cooling setpoint temperature with ``setpoint: scheduled`` [degC]",
         json_schema_extra={
             "unit": "degC",
             "display_name": "Cooling setpoint temperature profile",
@@ -4888,7 +4882,7 @@ class SiteProperties(DataModelBase):
     )
     soil_observation: Optional[SoilObservationConfig] = Field(
         default=None,
-        description="Soil moisture observation metadata (required if SMDMethod > 0)",
+        description="Soil moisture observation metadata (required when soil_moisture is observed)",
         json_schema_extra={"read_when": read_when(is_in(SOIL_MOISTURE, "observed"))},
     )
     land_cover: LandCover = Field(

@@ -50,25 +50,25 @@ jointly required. Selector definitions are in :ref:`modelphysics`.
 
    * - Active when
      - Valid forcing alternative
-   * - ``net_radiation`` in [0]
+   * - ``net_radiation: observed``
      - ``qn``
-   * - ``net_radiation`` in [1, 11, 100, 1001]
+   * - ``net_radiation`` with ``ldown: observed``
      - ``ldown``
-   * - ``net_radiation`` in [2, 12, 200, 1002]
+   * - ``net_radiation`` with ``ldown: cloud``
      - (``kdown`` + ``fcld``)
-   * - ``net_radiation`` in [3, 13, 300, 1003]
+   * - ``net_radiation`` with ``ldown: air``
      - ``kdown``
-   * - ``storage_heat`` in [0]
+   * - ``storage_heat: observed``
      - ``qs``
-   * - ``emissions`` in [0]
+   * - ``emissions: observed``
      - ``qf``
-   * - ``soil_moisture`` in [1]
+   * - ``soil_moisture: observed``
      - ``sm``
-   * - ``laimethod`` in [0]
+   * - ``laimethod: observed``
      - ``lai`` OR (``lai_evetr`` + ``lai_dectr`` + ``lai_grass``)
-   * - ``water_use`` in [1]
+   * - ``water_use: observed``
      - ``Wuh`` OR (``wuh_paved`` + ``wuh_bldgs`` + ``wuh_evetr`` + ``wuh_dectr`` + ``wuh_grass`` + ``wuh_bsoil`` + ``wuh_water``)
-   * - ``snow_use`` in [1] and ``net_radiation`` in [0]
+   * - ``snow_use: enabled`` and ``net_radiation: observed``
      - ``snow``
 
 Timestamp columns

@@ -14,6 +14,7 @@ import pytest
 from supy.data_model.configuration.publisher import generate_json_schema
 from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.field_names import spellings_of
 from supy.data_model.core.human_activity import CO2Params
 from supy.data_model.core.hydro import StorageDrainParams, WaterDistribution
 from supy.data_model.core.model import ModelControl, OutputControl
@@ -27,6 +28,7 @@ from supy.data_model.core.physics_orthogonal import (
     coerce_orthogonal_to_flat,
     fold_storage_heat_ohm_inc_qf,
 )
+from supy.data_model.core.physics_written import WRITTEN_FORMS
 from supy.data_model.core.site import (
     Conductance,
     DectrProperties,
@@ -95,22 +97,132 @@ def test_public_physics_options_show_experimental_spartacus(tmp_path: Path) -> N
     options = radiation.split(":Options:", 1)[1].split(":Legacy name:", 1)[0]
     option_lines = {
         match.group(1): match.group(2)
-        for match in re.finditer(r"\| ``(\d+)`` (.+)", options)
+        for match in re.finditer(r"\| ``(.+?)`` = (.+)", options)
     }
 
-    assert set(option_lines) == {"0", "1", "2", "3", "1001", "1002", "1003"}
-    for code, narp_option in (("1001", "1"), ("1002", "2"), ("1003", "3")):
-        assert "**(experimental)**" in option_lines[code]
-        assert f"as in option {narp_option}" in option_lines[code]
-    assert "``ldown``" in option_lines["1001"]
-    assert "``fcld``" in option_lines["1002"]
-    assert "``Tair``" in option_lines["1003"]
-    assert "``RH``" in option_lines["1003"]
+    sources = ("observed", "cloud", "air")
+    spartacus = {name: f"{{spartacus: {{ldown: {name}}}}}" for name in sources}
+    assert set(option_lines) == {
+        "observed",
+        *(f"{{narp: {{ldown: {name}}}}}" for name in sources),
+        *spartacus.values(),
+    }
+    for name in sources:
+        assert "**(experimental)**" in option_lines[spartacus[name]]
+        assert f"as for NARP with ``ldown: {name}``" in option_lines[spartacus[name]]
+    assert "``ldown``" in option_lines[spartacus["observed"]]
+    assert "``fcld``" in option_lines[spartacus["cloud"]]
+    assert "``Tair``" in option_lines[spartacus["air"]]
+    assert "``RH``" in option_lines[spartacus["air"]]
     assert "scientifically validated" not in radiation
 
     interactions = radiation.split(".. admonition:: Method Interactions", 1)[1]
-    assert "STEBBS" in interactions and "EHC" in interactions
+    assert "``storage_heat: stebbs``" in interactions
+    assert "``storage_heat: ehc``" in interactions
     assert "``ldown``" not in interactions and "``fcld``" not in interactions
+
+
+@pytest.mark.parametrize("model", ["modelphysics", "stebbsphysics"])
+def test_physics_options_are_listed_by_name(tmp_path: Path, model: str) -> None:
+    """No physics option or default is shown by its integer code."""
+    module = _load_generator_module()
+    data = module.ModelDocExtractor().extract_all_models()
+    module.RSTGenerator(data).generate_all_rst(tmp_path, style="hybrid")
+    page = (tmp_path / f"{model}.rst").read_text(encoding="utf-8")
+    options = re.findall(r"^ +\| ``(.+?)``", page, flags=re.MULTILINE)
+    named_defaults = re.findall(r":Default: ``.+?`` \(\w+\)", page)
+    assert options
+    assert not [option for option in options if option.isdigit()]
+    assert not named_defaults
+
+
+# Ways a text can name a physics option by its integer code: the key with a
+# number, the name with its number in brackets, or the number of a "method".
+_OPTION_KEYS = "|".join(
+    # ``snow`` is also a plain word: "Snow [6]".
+    sorted(
+        {key for field in WRITTEN_FORMS for key in spellings_of(None, field)} - {"snow"}
+    )
+)
+_OPTION_WORDS = "|".join(
+    sorted(
+        {
+            word
+            for forms in WRITTEN_FORMS.values()
+            for form in forms.values()
+            for word in ([form] if isinstance(form, str) else form)
+        }
+        | {"ldown", "method"}
+    )
+)
+NUMBERED_OPTION = re.compile(
+    rf"\b(?:{_OPTION_KEYS})\b`*"
+    r"(?:\s*[=!<>:]=?|\s+(?:is|not|in|to|set|explicitly|equals?)\b)*[\s`\[{(]*"
+    r"(?:value: )?\d"
+    rf"|\b(?:{_OPTION_WORDS})`* \(`*\d+(?:[-, ]+\d+)*`*\)"
+    r"|\b(?:method|option)s?(?:\s+(?:is|not|equals?|set|to))*[\s`]*[=!]*\s*\d"
+    r"|\b(?:method|option|selector) codes?\b|\bcodes? (?:ending in|\d\b|\d+-)"
+    r"|\bvalues \d{3,4}--",
+    flags=re.IGNORECASE,
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "stability: 3",
+        "``stability: {value: 3}``",
+        "``storage_heat`` is ``6``",
+        "``roughness_sublayer`` 2",
+        "model.physics.emissions != 0",
+        "net_radiation > 1000",
+        "``net_radiation`` in [1, 11]",
+        "snow with ``snow_use`` not 0",
+        "gs_model=1",
+        "``capacitance`` set to 1",
+        "EHC (5)",
+        "variable (2), macdonald (3)",
+        "Method 8 applies DyOHM",
+        "Setpointmethod equals to 2",
+        "Use option 3",
+        "codes ending in 2 or 5",
+        "codes 11-16",
+        "Values 1001--1003",
+    ],
+)
+def test_numbered_option_pattern_finds_a_code(text: str) -> None:
+    assert NUMBERED_OPTION.search(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "``stability: CN98``",
+        "``storage_heat`` is ``ehc``",
+        "``HF08`` is the Harman and Finnigan (2007, 2008) scheme",
+        "sfr > 0",
+        "Code 201 x Multiplier; Codes 801, 802; Code 55",
+        "between 0.1 and 0.68",
+    ],
+)
+def test_numbered_option_pattern_leaves_other_text(text: str) -> None:
+    assert not NUMBERED_OPTION.search(text)
+
+
+def test_generated_pages_name_no_option_by_its_code(tmp_path: Path) -> None:
+    """The reference and the rulebook never tell an option by its code."""
+    module = _load_generator_module()
+    data = module.ModelDocExtractor().extract_all_models()
+    module.RSTGenerator(data).generate_all_rst(tmp_path, style="hybrid")
+    rulebook = PROJECT_ROOT / "docs/source/inputs/yaml/rulebook"
+    pages = [*tmp_path.rglob("*.rst"), *rulebook.glob("*.rst")]
+    assert len(pages) > 50
+    found = [
+        f"{page.name}: {match.group()}"
+        for page in pages
+        for match in NUMBERED_OPTION.finditer(page.read_text(encoding="utf-8"))
+    ]
+    assert not found
 
 
 def test_modelphysics_selector_guide_lists_registered_edge_tokens() -> None:
@@ -118,7 +230,7 @@ def test_modelphysics_selector_guide_lists_registered_edge_tokens() -> None:
 
     guide = "\n".join(module.RSTGenerator._format_modelphysics_selector_guide())
 
-    assert "``not_used2``" in guide
+    assert "not_used" not in guide
     assert "``MOST``; ``HF08``; ``variable``" in guide
     assert "nested ``narp``; nested ``spartacus``" in guide
     assert resolve_scalar_name("stability", "not_used2") == 1
@@ -1486,8 +1598,8 @@ def test_selector_dependent_examples_keep_their_method_context() -> None:
         2,
         1,
     ]
-    assert "gs_model=1" in g_q_base_rendered
-    assert "gs_model=2" in g_q_base_rendered
+    assert "``surface_conductance: J11``" in g_q_base_rendered
+    assert "``surface_conductance: W16``" in g_q_base_rendered
     assert "``0.2163`` kg |g^-1|" in g_q_base_rendered
     assert "``0.13`` (dimensionless)" in g_q_base_rendered
     assert "model-dependent" not in g_q_base_rendered

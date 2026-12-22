@@ -69,6 +69,7 @@ from .type import (
     site_non_water_active,
     site_rsl_may_run,
     site_runoff_to_water_active,
+    unusable_layers_left_out,
 )
 from .unit_metadata import (
     ConditionalUnitCase,
@@ -5738,7 +5739,14 @@ class SiteProperties(DataModelBase):
         conductance_obj = (
             self.conductance if self.conductance is not None else Conductance()
         )
-        if self.vertical_layers is not None:
+        layers = self.vertical_layers
+        if (
+            layers is not None
+            and unusable_layers_left_out()
+            and layers.is_unread_and_unexportable()
+        ):
+            layers = None
+        if layers is not None:
             sub_items = (
                 self.lumps,
                 spartacus_obj,
@@ -5747,7 +5755,7 @@ class SiteProperties(DataModelBase):
                 self.anthropogenic_emissions,
                 snow_obj,
                 self.land_cover,
-                self.vertical_layers,
+                layers,
                 stebbs_obj,
                 archetype_obj,
             )

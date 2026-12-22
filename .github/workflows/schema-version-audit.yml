@@ -1,10 +1,10 @@
 name: Schema version audit
 
-# Enforce that PRs changing the YAML-owned Pydantic models or the shipped
-# sample_config also bump `CURRENT_SCHEMA_VERSION` in
-# `src/supy/data_model/configuration/version.py`. Maintainers can label a PR
-# with `0-ci:schema-audit-ok` to bypass the check when the diff is genuinely
-# cosmetic. Forcing and output contracts have an independent audit.
+# Enforce that a PR which changes the YAML configuration schema also bumps
+# `CURRENT_SCHEMA_VERSION` in `src/supy/data_model/configuration/version.py`;
+# `scripts/lint/check_schema_version_bump.py` says what counts as a change.
+# Maintainers can label a PR with `0-ci:schema-audit-ok` when no bump is needed.
+# Forcing and output contracts have an independent audit.
 
 on:
   # Run unconditionally so a required check succeeds for unrelated PRs and so
@@ -105,6 +105,20 @@ jobs:
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
         with:
           python-version: '3.12'
+
+      - name: Set up uv
+        if: steps.bypass.outputs.bypass != 'true'
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+
+      # The audit imports SuPy's data model from source, which needs SuPy's
+      # dependencies but no compiled extension.
+      - name: Install SuPy's dependencies
+        if: steps.bypass.outputs.bypass != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/security/export_pyproject_requirements.py > "$RUNNER_TEMP/requirements.txt"
+          uv pip install --python "$(command -v python)" -r "$RUNNER_TEMP/requirements.txt"
 
       - name: Resolve comparison base
         id: base

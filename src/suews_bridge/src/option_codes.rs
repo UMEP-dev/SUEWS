@@ -484,11 +484,6 @@ pub const fn emissions_uses_bioco2(code: i32, scheme: BioCo2) -> bool {
     emissions_is_packed(code) && emissions_biogenic(code) == scheme.as_i32()
 }
 
-/// Every code the kernel accepts: the two whole codes and the packed ones.
-pub const fn emissions_is_valid(code: i32) -> bool {
-    code == EMISSIONS_OBSERVED || code == EMISSIONS_STEBBS || emissions_is_packed(code)
-}
-
 // contract: C-BIND, C-SCHEMA
 #[cfg(test)]
 mod tests {
@@ -633,11 +628,6 @@ mod tests {
         for code in -300..=300 {
             let sub = code % 10;
             assert_eq!(emissions_is_packed(code), packed.contains(&code), "{code}");
-            assert_eq!(
-                emissions_is_valid(code),
-                (0..=7).contains(&code) || ((11..=46).contains(&code) && (1..=6).contains(&sub)),
-                "{code}"
-            );
             assert_eq!(emissions_has_co2(code), code >= 11, "{code}");
             assert_eq!(
                 emissions_qf_detailed(code),

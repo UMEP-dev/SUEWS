@@ -674,6 +674,17 @@ def _forced_rsl(*, canopy: bool) -> Mutation:
     return _mutate
 
 
+def _trees_above_buildings(data: dict[str, Any]) -> None:
+    """Compute the roughness (#3040) of tall trees, with z just above the roofs."""
+    _physics(data)["roughness_length_momentum"] = "variable"
+    props = _props(data)
+    props["z"] = {"value": 23.0}
+    cover = props["land_cover"]
+    cover["paved"]["sfr"] = {"value": 0.05}
+    cover["dectr"]["sfr"] = {"value": 0.4}
+    cover["dectr"]["height_deciduous_tree"] = {"value": 60.0}
+
+
 def _detailed_traffic(basis: float) -> Mutation:
     """Select detailed emissions (#2998) with traffic-rate basis *basis*."""
 
@@ -850,6 +861,20 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _set(("roughness_length_momentum",), "macdonald", _physics),
             cacheable=True,
         ),
+    ),
+    # A case of its own for the rule of #3040, whose examples run in
+    # test_validator_kernel_stop_rules.py. The verdict is recorded as observed.
+    "forcing_height_above_computed_roughness": RuleCaseSpec(
+        reports=_run_in_memory(_trees_above_buildings),
+        severity="ERROR",
+        code="forcing.height_below_canopy",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.z",
+        applies_quiet=_run_in_memory(
+            _set(("roughness_length_momentum",), "macdonald", _physics),
+            cacheable=True,
+        ),
+        not_applicable=_QUIET_DEFAULT,
     ),
     "forced_rsl_canopy": RuleCaseSpec(
         reports=_run_in_memory(_forced_rsl(canopy=False)),

@@ -30,60 +30,41 @@ model:
       DOI: 10.1016/j.uclim.2016.05.001
   physics:
     net_radiation:
-      value: 3
+      narp:
+        ldown: air
     kdown_split_method:
-      value: 2
-    sw_dn_direct_frac: 0.45
+      constant:
+        sw_dn_direct_frac: 0.45
     emissions:
-      value: 2
+      heat: J11
     storage_heat:
-      value: 1
-    ohm_inc_qf:
-      value: 0
-    ehc_surface_coupling:
-      value: 1
-    control_ehc_stability:
-      value: 0
+      ohm:
+        include_qf: false
+    ehc_surface_coupling: implicit
+    control_ehc_stability: 'off'
     control_ehc_initial_profile: true
     resistance_ehc_indoor_roof: 0.1
     resistance_ehc_indoor_wall: 0.13
-    roughness_length_momentum:
-      value: 1
-    roughness_length_heat:
-      value: 2
-    stability:
-      value: 3
-    soil_moisture:
-      value: 0
-    water_use:
-      value: 0
-    laimethod:
-      value: 1
+    roughness_length_momentum: fixed
+    roughness_length_heat: K09
+    stability: CN98
+    soil_moisture: modelled
+    water_use: modelled
+    laimethod: modelled
     evapmethod: 2
-    roughness_sublayer:
-      value: 2
-    frontal_area_index:
-      value: 0
-    roughness_sublayer_level:
-      value: 1
-    surface_conductance:
-      value: 2
-    snow_use:
-      value: 0
+    roughness_sublayer: variable
+    frontal_area_index: observed
+    roughness_sublayer_level: basic
+    surface_conductance: W16
+    snow_use: disabled
     stebbs:
       enabled: false
-      capacitance:
-        value: 0
-      setpoint:
-        value: 0
-      same_albedo_wall:
-        value: 0
-      same_albedo_roof:
-        value: 0
-      same_emissivity_wall:
-        value: 0
-      same_emissivity_roof:
-        value: 0
+      capacitance: default
+      setpoint: constant
+      same_albedo_wall: disabled
+      same_albedo_roof: disabled
+      same_emissivity_wall: disabled
+      same_emissivity_roof: disabled
     ref:
       desc: Ward et al. (2016) model physics choices represented by the sample configuration
       ID: W16

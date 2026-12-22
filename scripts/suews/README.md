@@ -44,13 +44,11 @@ no failed tests) or 1 (with a failed test or a collection error recorded) or 5
 (having collected nothing); every inventory node has a record with a terminal outcome
 and a logged teardown; the records' outcomes add up to `result.outcomes`;
 `phases` holds exactly `collection`, `session` and `tests`; there is no
-top-level `kind` (the lint readers skip a document whose top-level `kind` is
-one of the sidecar values they recognise; the validator refuses any `kind`);
-and every field that `check_core_guard.py`, `check_cost_markers.py`,
-`check_test_duration.py` and the step summary read is present with the type
-they expect, counts being non-negative integers (never `true` or `1.0`) and
-durations finite numbers. Each check in `validate_lane_document` names the
-consumer function that reads its field.
+top-level `kind`, which marks a sidecar file; and every field that
+`check_core_guard.py`, `.github/scripts/nightly_test_time.py` and the step
+summary read is present with the type they expect, counts being non-negative
+integers (never `true` or `1.0`) and durations finite numbers. Each check in
+`validate_lane_document` names what reads its field.
 
 Certification and the merge below guard against accidental incompleteness of
 the two pytest passes the source-lane step runs in a fresh runner: a pass that
@@ -272,21 +270,22 @@ This manual same-job result is the acceptance evidence. Ordinary PR runs and
 unrelated historical runs cannot establish the overhead bound because GitHub
 host load is uncontrolled.
 
-## Api-lane shards
+## Lane shards
 
 **Plugin**: `pytest_shard.py`
 
-On pull requests the Windows cp312 api cell runs as two jobs. Each loads this
-plugin and keeps only the tests whose node id hashes (SHA-256) to its shard;
-the shards are disjoint and together cover every selected test, on every
-platform and xdist worker. Without `--suews-shard` the plugin does nothing.
+A lane that takes too long for one job runs as several (`ci_test_layout.py` and
+the workflows say which). Each job loads this plugin and keeps only the tests
+whose node id hashes (SHA-256) to its shard; the shards are disjoint and
+together cover every selected test, on every platform and xdist worker. Without
+`--suews-shard` the plugin does nothing.
 
 ```bash
-python -m pytest -p scripts.suews.pytest_shard --suews-shard 1/2 test -m "api and (core or not slow) and not qgis"
+python -m pytest -p scripts.suews.pytest_shard --suews-shard 1/4 test -m "unit and (core or not slow) and not qgis"
 ```
 
 The split is by node id rather than by file because `test/native/test_stream_chunk.py`
-alone was 37% of the Windows api lane's test wall time (run 44997671456); a
+alone was 37% of the Windows lane's test wall time (run 44997671456); a
 file-level split left one shard at 1.35 times an even half, the node-id split
 at 1.02 to 1.03 across three pull-request runs.
 

@@ -141,11 +141,10 @@ fn engine_cli_2145_rejects_missing_and_null_active_drainage_coefficients() {
 }
 
 #[test]
-fn engine_cli_2945_rejects_unusable_net_radiation_method() {
+fn engine_cli_2914_rejects_a_number_that_names_no_net_radiation_option() {
     let mut root: Value = serde_yaml::from_str(SAMPLE_YAML).expect("parse sample_resolved.yml");
-    // Flat numeric code, as hand-written engine YAML gives it. The Python data
-    // model would reject 10 (no incoming longwave source in its last digit);
-    // the engine does not validate it, so the kernel's RadMethod guard must.
+    // 10 has no incoming longwave source in its last digit. The reader stops
+    // before the kernel's own guard, which sim.rs exercises.
     root["model"]["physics"]["net_radiation"] = Value::from(10_i64);
 
     // RadMethod runs in the first timestep, so unlike the YAML guards above
@@ -173,7 +172,8 @@ fn engine_cli_2945_rejects_unusable_net_radiation_method() {
         "suews-engine run must reject net_radiation = 10"
     );
     assert!(
-        stderr.contains("(code 100)") && stderr.contains("NetRadiationMethod value not usable"),
-        "expected fatal code 100 from RadMethod (#2945), got stderr: {stderr}"
+        stderr.contains("model.physics.net_radiation")
+            && stderr.contains("got 10, which is not one of its options"),
+        "expected the reader's refusal, got stderr: {stderr}"
     );
 }

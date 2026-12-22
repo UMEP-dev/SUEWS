@@ -33,6 +33,15 @@ fn config_with_selector(fixture: &str, selector: &str, raw_value: Option<&str>) 
     root
 }
 
+/// Whether an error names the selector. A boolean that stands for a code gets
+/// the refusal of codes, which gives the path without backquotes.
+fn names_selector(error: &str, selector: &str) -> bool {
+    error.contains(&format!("`model.physics.{selector}`"))
+        || ["true", "false"]
+            .iter()
+            .any(|shown| error.contains(&format!("model.physics.{selector}: {shown} -> ")))
+}
+
 fn invalid_numeric_or_missing_values() -> Vec<Option<&'static str>> {
     vec![
         None,
@@ -65,7 +74,6 @@ fn aerodynamic_selectors_required_by_value_string_and_path_readers() {
     let path = dir.path().join("resolved.yml");
     for fixture in FIXTURES {
         for selector in SELECTORS {
-            let expected_path = format!("`model.physics.{selector}`");
             for bad in invalid_numeric_or_missing_values() {
                 let mut root = config_with_selector(fixture, selector, bad);
                 let text = serde_yaml::to_string(&root).unwrap();
@@ -76,7 +84,7 @@ fn aerodynamic_selectors_required_by_value_string_and_path_readers() {
                     load_run_config(&path).unwrap_err(),
                 ] {
                     assert!(
-                        error.contains(&expected_path),
+                        names_selector(&error, selector),
                         "{selector} {bad:?}: {error}"
                     );
                 }
@@ -104,20 +112,20 @@ fn aerodynamic_selectors_asymmetric_valid_alternatives_reach_proper_receivers() 
     let path = dir.path().join("resolved.yml");
     fs::write(dir.path().join("forcing.txt"), "").unwrap();
 
-    let cases: [(&str, [&str; 4], [i32; 4]); 5] = [
+    let cases: [(&str, [&str; 4], [i32; 4]); 4] = [
         (
-            "bare_integers_asymmetric",
-            ["3", "4", "0", "2"],
-            [3, 4, 0, 2],
-        ),
-        (
-            "wrapped_integers_asymmetric",
-            ["{value: 4}", "{value: 1}", "{value: 1}", "{value: 0}"],
+            "wrapped_names_asymmetric",
+            [
+                "{value: lambdap_dependent}",
+                "{value: B82}",
+                "{value: HF08}",
+                "{value: none}",
+            ],
             [4, 1, 1, 0],
         ),
         (
-            "integral_floats_and_most_level_basic",
-            ["2.0", "{value: 3.0}", "0.0", "{value: 1.0}"],
+            "names_and_most_level_basic",
+            ["variable", "VG00", "most", "basic"],
             [2, 3, 0, 1],
         ),
         (
@@ -170,6 +178,20 @@ fn aerodynamic_selectors_asymmetric_valid_alternatives_reach_proper_receivers() 
 }
 
 #[test]
+fn aerodynamic_selectors_given_as_codes_are_refused() {
+    for raw in ["2", "{value: 2}", "2.0", "{value: 2.0}"] {
+        for selector in SELECTORS {
+            let mut root = config_with_selector(FIXTURES[0], selector, Some(raw));
+            let error = load_run_config_from_value(&mut root).unwrap_err();
+            assert!(
+                error.contains(&format!("model.physics.{selector}: 2")),
+                "{selector} {raw}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn aerodynamic_selectors_preserve_existing_legacy_and_intermediate_aliases() {
     let aliases = [
         (
@@ -179,6 +201,7 @@ fn aerodynamic_selectors_preserve_existing_legacy_and_intermediate_aliases() {
                 "rsl_method",
                 "rsl_level",
             ],
+            ["macdonald", "K07", "most", "detailed"],
             [3, 4, 0, 2],
         ),
         (
@@ -188,18 +211,19 @@ fn aerodynamic_selectors_preserve_existing_legacy_and_intermediate_aliases() {
                 "rslmethod",
                 "rsllevel",
             ],
+            ["lambdap_dependent", "B82", "HF08", "none"],
             [4, 1, 1, 0],
         ),
     ];
 
-    for (keys, [exp_mom, exp_heat, exp_rsl, exp_lvl]) in aliases {
+    for (keys, names, [exp_mom, exp_heat, exp_rsl, exp_lvl]) in aliases {
         let mut root: Value = serde_yaml::from_str(FIXTURES[0]).unwrap();
         let physics = root["model"]["physics"].as_mapping_mut().unwrap();
         for canonical in SELECTORS {
             physics.remove(canonical);
         }
-        for (alias, val) in keys.iter().zip([exp_mom, exp_heat, exp_rsl, exp_lvl]) {
-            physics.insert((*alias).into(), Value::from(val));
+        for (alias, name) in keys.iter().zip(names) {
+            physics.insert((*alias).into(), name.into());
         }
         let loaded = load_run_config_from_value(&mut root).unwrap();
         assert_eq!(loaded.config.rough_len_mom_method, exp_mom);
@@ -245,7 +269,6 @@ fn engine_binary_rejects_invalid_aerodynamic_selectors_before_output() {
 
     for fixture in FIXTURES {
         for selector in SELECTORS {
-            let expected_path = format!("`model.physics.{selector}`");
             for bad in representative_invalid {
                 let root = config_with_selector(fixture, selector, bad);
                 fs::write(&path, serde_yaml::to_string(&root).unwrap()).unwrap();
@@ -260,7 +283,7 @@ fn engine_binary_rejects_invalid_aerodynamic_selectors_before_output() {
                     "{selector} {bad:?}: engine accepted invalid input"
                 );
                 assert!(
-                    stderr.contains(&expected_path),
+                    names_selector(&stderr, selector),
                     "{selector} {bad:?}: {stderr}"
                 );
                 assert!(

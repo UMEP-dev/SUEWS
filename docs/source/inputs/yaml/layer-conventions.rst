@@ -5,8 +5,7 @@
 Vertical and Material Layer Conventions
 =======================================
 
-SUEWS (Surface Urban Energy and Water Balance Scheme) uses the word *layer*
-for two independent coordinates: vertical position
+SUEWS uses the word *layer* for two independent coordinates: vertical position
 above ground and position from the exposed surface inward. Keeping these
 coordinates separate is important when defining roof and wall properties and
 when choosing a storage-heat or radiation method.
@@ -35,11 +34,16 @@ identifies the facet's position between the ground and maximum building height.
 
 For SPARTACUS-Surface radiation, ``veg_frac`` and ``veg_scale`` must both
 be zero in layers starting at or above the tallest tree crown.
-The default NARP sample is not a SPARTACUS reference configuration:
-changing the radiation selector alone fails this vegetation-layer check.
-The targeted regression tests apply explicit, test-local geometry changes
-to exercise validation and a short simulation; those changes do not establish
-observational validity for the resulting configuration.
+The default NARP sample is not a SPARTACUS reference configuration.
+Changing the radiation selector alone fails validation, because SPARTACUS with
+buildings also needs a storage-heat method that resolves roofs and walls:
+``storage_heat: ehc``, or ``storage_heat: stebbs`` with
+``model.physics.stebbs.enabled: true``. STEBBS is still in development, so a
+configuration that uses it passes only ``suews validate --mode dev``. With
+``net_radiation: {spartacus: {ldown: air}}``, ``storage_heat: ehc`` and
+``ohm_inc_qf: exclude``, the sample configuration passes validation and
+completes a short regression run. This does not
+establish observational validity for the resulting configuration.
 
 **Material layers** (``thermal_layers`` in YAML) are five layers ordered from
 the exposed surface inward. The same index in ``dz``, ``k``, and ``rho_cp``
@@ -164,10 +168,11 @@ not use them.
        with a positive fraction, buildings and water included, is lumped into
        one plan-area slab from its own ``thermal_layers``; roof and wall
        layers are not used.
-     - With SPARTACUS, provide complete five-entry ``dz``, ``k``, and
-       ``rho_cp`` arrays for all roof and wall facets and for the non-building
-       land covers, water included. Otherwise, provide them in
-       ``thermal_layers`` for every land cover with a positive fraction.
+     - Provide complete five-entry ``dz``, ``k``, and ``rho_cp`` arrays in
+       ``thermal_layers`` for every land cover. Validation requires them for
+       buildings under SPARTACUS and for covers with zero fraction too, although
+       the calculation does not use those. With SPARTACUS, also provide them
+       for all roof and wall facets.
    * - DyOHM for all surfaces (``6``)
      - Only the outermost material layer, index ``0``, affects the dynamic OHM
        coefficients. Buildings use ``land_cover.bldgs.thermal_layers``; each
@@ -213,7 +218,8 @@ of the roof and wall facets:
        vertical layer.
    * - ``roof_albedo_dir_mult_fact``
      - Roof only
-     - Used by SPARTACUS-Surface to derive direct-beam roof albedo. Declared
+     - Used by SPARTACUS-Surface to derive direct-beam roof albedo, only when
+       ``properties.spartacus.use_sw_direct_albedo`` is on (default off). Declared
        only on ``roofs[*]`` (``RoofLayer``); legacy copies on ``walls[*]`` are
        deprecated and stripped on load with a ``DeprecationWarning``.
    * - ``wall_specular_frac``

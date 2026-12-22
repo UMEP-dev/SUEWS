@@ -27,22 +27,17 @@
 kernel:
   14:  # negative roughness length, displacement height or z - zd
     stops: 3
-    refused_by: [data_model, forcing_height_above_roughness, forcing_height]
+    refused_by: [data_model, forcing_height_above_roughness, forcing_height_above_computed_roughness, forcing_height]
     known_gap: >-
-      With a roughness length method other than fixed, and without the RSL
-      profile, z may lie below a displacement height that comes from trees.
-      The first rule covers fixed roughness only, and forcing_height then
-      compares z with the building height only. With method 4, the displacement
-      height itself is negative where buildings and trees cover about 1 % of
-      the site or less.
+      With roughness method 4, the displacement height itself is negative,
+      whatever z is, where the plan area index is about 0.011 or less. Trees
+      count by one minus their porosity, so a site with up to about 11 % of
+      deciduous trees can get there when the leaves fall. A run continued
+      from a saved state starts from the porosity of that state, which no
+      check compares with z.
   17:  # z - zd not above the roughness length
     stops: 1
-    refused_by: [forcing_height_above_roughness, forcing_height]
-    known_gap: >-
-      With a roughness length method other than fixed, z may lie above the
-      displacement height by less than the roughness length: under trees, as
-      for code 14, and with z just above the roofs of a site that buildings
-      cover completely (method 4).
+    refused_by: [forcing_height_above_roughness, forcing_height_above_computed_roughness, forcing_height]
   21:  # missing or NaN net radiation passed to OHM
     stops: 2
     refused_by: [forcing_check]
@@ -59,15 +54,19 @@ kernel:
     not_reachable: Code 14 stops the same configurations earlier in the step.
   62:  # soil store below zero or above capacity
     stops: 3
-    refused_by: [data_model]
+    refused_by: [data_model, land_cover]
     not_reachable: >-
-      The initial soil store cannot be negative, and without snow the water
-      balance moves any excess over the capacity to runoff before the total is
-      checked.
+      The initial soil store cannot be negative, and the water balance moves
+      any excess over the capacity to runoff before the total is checked. With
+      snow on it does not on paved and building surfaces, where the check
+      refuses the excess.
     known_gap: >-
-      With snow on, an initial soil store above the capacity is not moved to
-      runoff on paved and building surfaces. A negative soil_store_capacity
-      also passes the check.
+      With snow on, a vegetated or bare soil surface that starts fully snow
+      covered (snowfrac 1) also keeps an initial soil store above the capacity.
+      A run continued from a saved state starts from the soil stores of that
+      state, which no check compares with the capacities, so with snow on it
+      can stop where the configuration has a smaller capacity than the run
+      that saved the state.
   71:  # unknown conductance model
     stops: 1
     refused_by: [data_model]
@@ -152,10 +151,10 @@ kernel:
       run.
   115:  # buffer sizes disagree at the C interface
     stops: 17
-    not_reachable: The bridge sizes both sides from the same configuration.
-    known_gap: >-
-      A run that continues from a saved state with another number of vertical
-      layers, where restart_readiness does not compare the two.
+    refused_by: [restart_readiness]
+    not_reachable: >-
+      The bridge sizes both sides from the same configuration, or from a saved
+      state with the same number of vertical layers.
   116:  # EHC layers, initial temperatures, indoor resistance or stability control
     stops: 11
     refused_by: [data_model, thermal_layers_positive, ehc_facet_inputs_present]
@@ -178,10 +177,6 @@ kernel:
   119:  # forcing height inside the canopy of the RSL scheme
     stops: 2
     refused_by: [forcing_height]
-    known_gap: >-
-      The rule uses the initial porosity of deciduous trees. Where they are
-      taller than the buildings, the canopy height of the scheme grows as their
-      leaves come out, and can pass z during the run.
   120:  # STEBBS anthropogenic heat without its required schemes
     stops: 2
     refused_by: [option_dependencies]
@@ -222,6 +217,9 @@ bridge:
   validate_checkpoint_stebbs_state:
     stops: 2
     refused_by: [restart_readiness]
+  validate_checkpoint_layer_count:
+    stops: 1
+    refused_by: [restart_readiness]
   validate_dyohm_material_inputs:
     stops: 5
     refused_by: [option_dependencies, dyohm_storage_inputs, thermal_layers_positive]
@@ -244,11 +242,10 @@ bridge:
     not_reachable: Needs an output table larger than memory.
   run_simulation_into:
     stops: 6
-    refused_by: [forcing_check]
+    refused_by: [data_model, forcing_check]
     not_reachable: >-
       Apart from missing observed heat emissions, which the forcing check
-      refuses, these repeat the checks of the two prepare functions or compare
-      buffers that the bridge itself allocates.
-    known_gap: >-
-      vertical_layers with nlayer 0 passes the check. SuPy stops on it when it
-      prepares the run, before this function sees it.
+      refuses, and nlayer 0 where a scheme reads the layers, these repeat the
+      checks of the two prepare functions or compare buffers that the bridge
+      itself allocates. Where no scheme reads the layers, an nlayer that cannot
+      be used is not passed on and the run has one layer.

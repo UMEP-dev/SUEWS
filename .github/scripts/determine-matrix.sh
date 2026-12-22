@@ -1,25 +1,22 @@
 #!/usr/bin/env bash
-# Determine the cibuildwheel build matrix based on trigger type and change detection.
+# Decide what build-publish_to_pypi.yml builds and tests, from the trigger type
+# and the changed paths.
 #
-# Called from build-publish_to_pypi.yml determine_matrix job.
-# Writes buildplat, api_buildplat, python, api_python, bookend_python, test_tier to GITHUB_OUTPUT.
-#
-# "python" is the cibuildwheel build matrix (the abi3 floor derived from
-# pyproject's requires-python — emits one abi3 wheel per platform). Physics
-# tests run during the build step on the build Python only, since they're
-# binary-determined (gh#1300).
-# "api_python" is the cross-version matrix used by test-api-cross-python;
-# the api marker covers the Python wrapper surface (pandas/numpy/pydantic,
-# CLI, SUEWSSimulation) and needs full (platform x Python) coverage
-# (BOOKEND for PRs, the abi3 floor for merge queue, ALL for nightly/tag).
-# "api_buildplat" is the platform matrix consumed by test-api-cross-python
-# (the wheel-build job keeps plain "buildplat"). Identical to "buildplat" on
-# every branch except the merge queue, where it is Linux only (Windows builds
-# and runs smoke tests there, without an api lane), and the nightly schedule,
-# the "full" manual dispatch and tag releases, where it drops macos-15-intel
-# (see NIGHTLY_API_PLATFORMS below) --
-# macOS Intel wheels are still built and run their build-step tests; only
-# api-test coverage on that runner class is dropped for those triggers.
+# Called from its determine_matrix job. Writes to GITHUB_OUTPUT:
+#   buildplat            -- the platforms that build a wheel. The physics tests
+#                           run in the build step, because their results depend
+#                           on the binary only (gh#1300).
+#   python               -- the Python a wheel is built on: the abi3 floor from
+#                           pyproject's requires-python. One abi3 wheel per
+#                           platform serves every later Python.
+#   test_tier            -- which tests of each lane run (scripts/suews/ci_tiers.py)
+#   physics_full_trigger -- why the physics lane runs in full, or "none"
+#   source_lanes, source_python -- the lanes that need no wheel; Linux only
+#   native_buildplat, native_python -- the lane that needs the compiled extension
+#   os_compat_buildplat  -- the lane for what differs by operating system
+#   abi3_smoke_buildplat, abi3_smoke_python -- the installed wheel on Pythons
+#                           other than the one it was built on
+#   bookend_python       -- the oldest and the newest tested Python
 #
 # Required environment variables:
 #   EVENT_NAME           -- github.event_name
@@ -31,8 +28,6 @@
 #   BUILD_CHANGED        -- detect-changes output
 #   CI_CHANGED           -- detect-changes output (merge queue keeps its Linux
 #                           and Windows build when CI or build tooling changed)
-#   TESTS_CHANGED        -- detect-changes output (ready PRs touching tests run
-#                           standard so newly added/edited non-smoke tests run)
 #   INPUT_MATRIX_CONFIG  -- inputs.matrix_config (dispatch only)
 #   INPUT_PLAT_LINUX     -- inputs.plat_linux (dispatch/custom only)
 #   INPUT_PLAT_MACOS_INTEL -- inputs.plat_macos_intel
@@ -47,36 +42,16 @@
 #                           (Linux, macOS arm64, Windows); without it every PR
 #                           builds and tests on Linux only. Defaults to false.
 #   PHYSICS_CHANGE       -- "true" if the PR carries 0-physics:change or
-#                           0-numerics:change (gh#1576). On a ready PR or in the
-#                           merge queue this forces the physics-full tier so the
-#                           full -m physics suite (incl. slow) runs as a required
-#                           check before merge, not only in the nightly. Defaults
-#                           to false.
-#   GITHUB_REF           -- github.ref (e.g. refs/tags/v2025a1)
+#                           0-numerics:change (gh#1576). It forces the
+#                           physics-full tier, so that the full -m physics suite
+#                           (incl. slow) runs as a required check before merge.
+#                           Defaults to false.
 #   PR_PYPROJECT         -- path to the built ref's pyproject.toml (data only;
 #                           the requires-python floor source of truth). The
 #                           caller sparse-checks it from github.sha; defaults
 #                           to ./pyproject.toml.
-#   GATE_AXIS_SCHEMA     -- optional axis schema selector (unset/empty/1 = active
-#                           Schema 1 default; 2 = Schema 2 multi-axis topology,
-#                           #2349 W1-3b/W1-6; any other value fails closed).
 
 set -euo pipefail
-
-# Resolve and validate axis schema before emitting any outputs.
-GATE_AXIS_SCHEMA="${GATE_AXIS_SCHEMA:-}"
-case "${GATE_AXIS_SCHEMA}" in
-  ""|1)
-    AXIS_SCHEMA=1
-    ;;
-  2)
-    AXIS_SCHEMA=2
-    ;;
-  *)
-    echo "::error::determine-matrix: invalid GATE_AXIS_SCHEMA='${GATE_AXIS_SCHEMA}' (expected '1' or '2')" >&2
-    exit 1
-    ;;
-esac
 
 # Defaults for vars that may be empty outside their event context
 IS_DRAFT="${IS_DRAFT:-false}"
@@ -86,37 +61,26 @@ INPUT_TEST_TIER="${INPUT_TEST_TIER:-all}"
 INPUT_LOWEST_DIRECT_DEPS="${INPUT_LOWEST_DIRECT_DEPS:-false}"
 PHYSICS_CHANGE="${PHYSICS_CHANGE:-false}"
 CI_CHANGED="${CI_CHANGED:-false}"
-TESTS_CHANGED="${TESTS_CHANGED:-false}"
-GITHUB_REF="${GITHUB_REF:-}"
 
 # Platform presets
 FULL_PLATFORMS='[["ubuntu-latest", "manylinux", "x86_64"], ["macos-15-intel", "macosx", "x86_64"], ["macos-15", "macosx", "arm64"], ["windows-2025", "win", "AMD64"]]'
 PR_PLATFORMS='[["ubuntu-latest", "manylinux", "x86_64"], ["macos-15", "macosx", "arm64"], ["windows-2025", "win", "AMD64"]]'
 MINIMAL_PLATFORMS='[["ubuntu-latest", "manylinux", "x86_64"]]'
-# Merge queue: Linux runs the full queue tier; Windows builds its wheel and
-# runs only the smoke tier (the caller sets that per platform) and no api
-# lane; macOS is not in the queue. The nightly and tag releases keep the full
-# matrix, so platform-specific defects surface there; the nightly tracking
-# issue names the PRs merged since the last green night (#2241).
+# Merge queue: Linux runs the full queue tier; the build step on Windows runs
+# only the smoke tier (the caller sets that per platform), beside the native and
+# os_compat lanes; macOS is not in the queue. The nightly and tag releases keep
+# the full matrix, so platform-specific defects surface there; the nightly
+# tracking issue names the PRs merged since the last green night (#2241).
 MERGE_QUEUE_PLATFORMS='[["ubuntu-latest", "manylinux", "x86_64"], ["windows-2025", "win", "AMD64"]]'
 
-# Api-test preset for the nightly schedule, the "full" manual dispatch and tag
-# releases: FULL_PLATFORMS minus macos-15-intel (the name dates from when only
-# the nightly used it). Run
-# 28990965739 (9 Jul 2026) showed the nightly `api cross-CPython` job on
-# macos-15-intel waiting ~3h54m for a scarce macOS Intel runner while every
-# other job finished within a few minutes -- wall clock 4h39m for a run that
-# should take well under an hour. macOS Intel wheels are still built and run
-# their build-step tests (see FULL_PLATFORMS above); only the api-test
-# coverage on that platform is dropped, since it is a declining platform
-# already excluded from PR/merge-queue via PR_PLATFORMS. Dispatched run
-# 43734399764 (15 Nov 2026, matrix "full") lost two of its four macOS Intel
-# api lanes to the 45-minute job timeout and the other two took 35 and 45
-# minutes; the cancelled lanes failed build_wheels and skipped every job that
-# needs it, so the full dispatch uses this preset too, and so do tag
-# releases, which ran the same api lanes and whose publish jobs need
-# build_wheels in the same way. See api_buildplat below.
-NIGHTLY_API_PLATFORMS='[["ubuntu-latest", "manylinux", "x86_64"], ["macos-15", "macosx", "arm64"], ["windows-2025", "win", "AMD64"]]'
+# FULL_PLATFORMS minus macos-15-intel, for the abi3_smoke lane of the nightly
+# schedule, the "full" manual dispatch and tag releases. Those runners are scarce
+# and slow: run 28990965739 (9 Jul 2026) waited ~3h54m for one while every other
+# job finished within minutes, and in run 43734399764 (15 Nov 2026) two of four
+# lanes hit the 45-minute job timeout there, which fails build_wheels and skips
+# every job that needs it, the publish jobs included. macOS Intel wheels are
+# still built and run their build-step, native and os_compat tests.
+ABI3_SMOKE_PLATFORMS='[["ubuntu-latest", "manylinux", "x86_64"], ["macos-15", "macosx", "arm64"], ["windows-2025", "win", "AMD64"]]'
 
 # Python version policy.
 #
@@ -146,7 +110,7 @@ BUILD_PYTHON="[\"${BUILD_FLOOR}\"]"
 BOOKEND_PYTHON="$(python3 "${CLAMP}" --pyproject "${PR_PYPROJECT}" --bookend "${PYTHON_CANDIDATES}")"
 ALL_PYTHON="$(python3 "${CLAMP}" --pyproject "${PR_PYPROJECT}" --clamp "${PYTHON_CANDIDATES}")"
 
-# Schema 2 helper: return a JSON list of CPython tags excluding the abi3 build
+# Return a JSON list of CPython tags excluding the abi3 build
 # floor (preserving order and deduplicating) for the installed-wheel abi3_smoke lane.
 exclude_floor_python() {
   python3 -c '
@@ -163,7 +127,7 @@ print(json.dumps(out))
 ' "${BUILD_FLOOR}" "$1"
 }
 
-# Schema 2 helper: drop the Linux (manylinux) entry from a platform JSON list.
+# Drop the Linux (manylinux) entry from a platform JSON list.
 # The os_compat slice exists for behaviour that differs by operating system
 # (paths, encodings, permissions, process spawning). On Linux every os_compat
 # test is already selected in its primary lane (tooling, unit or native) on
@@ -183,17 +147,16 @@ print(json.dumps([p for p in json.loads(sys.argv[1]) if p[1] != "manylinux"]))
 ' "$1"
 }
 
-# Multiplatform needed when compiled extension might change
+# The compiled extension might change
 NEEDS_MULTIPLATFORM=false
 if [[ "${FORTRAN_CHANGED}" == "true" ]] || [[ "${RUST_CHANGED}" == "true" ]] || [[ "${BUILD_CHANGED}" == "true" ]]; then
   NEEDS_MULTIPLATFORM=true
 fi
 
-API_PYTHON="$BOOKEND_PYTHON"
-NATIVE_BUILDPLAT="$MINIMAL_PLATFORMS"
-ABI3_SMOKE_BUILDPLAT="$MINIMAL_PLATFORMS"
-OS_COMPAT_BUILDPLAT="$MINIMAL_PLATFORMS"
-FULL_PHYSICS=false
+# The Pythons the installed wheel is tried on, before the build Python is taken
+# out: the bookends for PRs, none for the merge queue, all for nightly, tag and
+# full dispatch.
+SMOKE_PYTHON="$BOOKEND_PYTHON"
 PHYSICS_FULL_TRIGGER=none
 
 # Pull requests build and test on Linux only. The 0-ci:full-matrix label opts a
@@ -207,167 +170,101 @@ if [[ "${FULL_MATRIX}" == "true" ]]; then
   PR_MATRIX_NOTE="0-ci:full-matrix label - reduced platforms"
 fi
 
-if [[ "${EVENT_NAME}" == "pull_request" ]] && [[ "${IS_DRAFT}" == "true" ]] && [[ "${AXIS_SCHEMA}" -eq 1 ]]; then
-  if [[ "${FORTRAN_CHANGED}" == "true" ]] || [[ "${RUST_CHANGED}" == "true" ]]; then
-    echo "Draft PR with fortran/rust changes - ${PR_MATRIX_NOTE}, core tests"
-    echo "test_tier=core" >> "$GITHUB_OUTPUT"
-  elif [[ "${BUILD_CHANGED}" == "true" ]]; then
-    echo "Draft PR with build-system changes - ${PR_MATRIX_NOTE}, cfg tests"
-    echo "test_tier=cfg" >> "$GITHUB_OUTPUT"
+if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+  # The full physics suite (incl. slow) runs on four automatic triggers (#2349),
+  # with no exemption for drafts. Two are here: fortran/rust/build changes, and
+  # the 0-physics:change and 0-numerics:change labels. Any other PR runs
+  # physics-core: the smoke tests and the exact sample-output test.
+  PR_KIND="Ready PR"
+  if [[ "${IS_DRAFT}" == "true" ]]; then
+    PR_KIND="Draft PR"
+  fi
+  if [[ "$NEEDS_MULTIPLATFORM" == "true" ]]; then
+    TIER=physics-full
+    PHYSICS_FULL_TRIGGER=compiled_or_build_change
+    echo "${PR_KIND} with fortran/rust/build changes - ${PR_MATRIX_NOTE}, full physics (physics-full)"
   else
-    echo "Draft PR with python/util/ci/tests changes - ${PR_MATRIX_NOTE}, smoke tests"
-    echo "test_tier=smoke" >> "$GITHUB_OUTPUT"
+    TIER=physics-core
+    echo "${PR_KIND} without fortran/rust/build changes - ${PR_MATRIX_NOTE}, physics-core"
   fi
   echo "buildplat=$PR_MATRIX_PLATFORMS" >> "$GITHUB_OUTPUT"
-  echo "api_buildplat=$PR_MATRIX_PLATFORMS" >> "$GITHUB_OUTPUT"
-  echo "python=$BUILD_PYTHON" >> "$GITHUB_OUTPUT"
-
-elif [[ "${EVENT_NAME}" == "pull_request" ]]; then
-  # Schema 1: every ready PR runs standard (gh#2094: never silently deselect
-  # newly added or edited non-smoke unit/API tests), on Linux unless
-  # 0-ci:full-matrix is set.
-  # Schema 2 (#2349): applies the four automatic full-physics triggers across
-  # all pull requests (draft and ready) with no draft exemption:
-  # fortran/rust/build changes and 0-physics:change/0-numerics:change both
-  # select physics-full (full `-m physics`, incl. slow), while other
-  # wheel-building Python PRs select physics-core (smoke + exact sample-output
-  # witness) and tooling/unit/native keep their full suites.
-  if [[ "${AXIS_SCHEMA}" -eq 2 ]]; then
-    PR_KIND="Ready PR"
-    if [[ "${IS_DRAFT}" == "true" ]]; then
-      PR_KIND="Draft PR"
-    fi
-    if [[ "$NEEDS_MULTIPLATFORM" == "true" ]]; then
-      TIER=physics-full
-      FULL_PHYSICS=true
-      PHYSICS_FULL_TRIGGER=compiled_or_build_change
-      echo "${PR_KIND} (schema 2) with fortran/rust/build changes - ${PR_MATRIX_NOTE}, full physics (physics-full)"
-    else
-      TIER=physics-core
-      FULL_PHYSICS=false
-      PHYSICS_FULL_TRIGGER=none
-      if [[ "${PYTHON_CHANGED}" == "true" ]] || [[ "${UTIL_CHANGED}" == "true" ]]; then
-        echo "${PR_KIND} (schema 2) with python/util changes - ${PR_MATRIX_NOTE}, physics-core"
-      elif [[ "${TESTS_CHANGED}" == "true" ]]; then
-        echo "${PR_KIND} (schema 2) with tests changes - ${PR_MATRIX_NOTE}, physics-core"
-      elif [[ "${CI_CHANGED}" == "true" ]]; then
-        echo "${PR_KIND} (schema 2) with ci-only changes - ${PR_MATRIX_NOTE}, physics-core"
-      else
-        echo "${PR_KIND} (schema 2) with tests/other changes - ${PR_MATRIX_NOTE}, physics-core"
-      fi
-    fi
-  else
-    TIER=standard
-    if [[ "$NEEDS_MULTIPLATFORM" == "true" ]]; then
-      echo "Ready PR with fortran/build changes - ${PR_MATRIX_NOTE}, standard tests"
-    elif [[ "${PYTHON_CHANGED}" == "true" ]] || [[ "${UTIL_CHANGED}" == "true" ]]; then
-      echo "Ready PR with python/util changes - ${PR_MATRIX_NOTE}, standard tests"
-    elif [[ "${TESTS_CHANGED}" == "true" ]]; then
-      echo "Ready PR with tests changes - ${PR_MATRIX_NOTE}, standard tests"
-    elif [[ "${CI_CHANGED}" == "true" ]]; then
-      echo "Ready PR with ci-only changes - ${PR_MATRIX_NOTE}, standard tests"
-    else
-      echo "Ready PR with tests/other changes - ${PR_MATRIX_NOTE}, standard tests"
-    fi
-  fi
-  echo "buildplat=$PR_MATRIX_PLATFORMS" >> "$GITHUB_OUTPUT"
-  echo "api_buildplat=$PR_MATRIX_PLATFORMS" >> "$GITHUB_OUTPUT"
   NATIVE_BUILDPLAT="$PR_MATRIX_PLATFORMS"
   ABI3_SMOKE_BUILDPLAT="$PR_MATRIX_PLATFORMS"
   OS_COMPAT_BUILDPLAT="$PR_MATRIX_PLATFORMS"
   # gh#1576: a physics- or numerics-change PR runs the full physics tier (incl. slow)
-  # so an output shift surfaces here rather than in the nightly. Only the physics axis
-  # widens; the api axis stays as standard (see test-api-cross-python EXPR map).
+  # so an output shift surfaces here rather than in the nightly.
   if [[ "${PHYSICS_CHANGE}" == "true" ]]; then
     echo "Physics/numerics-change PR (0-physics:change or 0-numerics:change) - forcing full physics tier (incl. slow)"
     TIER=physics-full
-    FULL_PHYSICS=true
     PHYSICS_FULL_TRIGGER=classification_label
   fi
   echo "python=$BUILD_PYTHON" >> "$GITHUB_OUTPUT"
   echo "test_tier=$TIER" >> "$GITHUB_OUTPUT"
 
 elif [[ "${EVENT_NAME}" == "merge_group" ]]; then
-  # gh#1576: in Schema 1, the merge queue runs `standard` (slow excluded) unless
-  # the queued PR carries 0-physics:change or 0-numerics:change.
-  # Under Schema 2 (#2349), the merge queue is one of the four automatic
-  # full-physics triggers and always selects `physics-full` (full `-m physics`,
-  # incl. slow).
-  MERGE_TIER=standard
-  if [[ "${AXIS_SCHEMA}" -eq 2 ]]; then
-    MERGE_TIER=physics-full
-  fi
+  # The merge queue is the third automatic trigger of the full physics suite
+  # (#2349); the nightly is the fourth. The label only changes the reason given,
+  # and widens the platforms as a code change does.
+  MERGE_TIER=physics-full
   MERGE_PLATFORMS="$MERGE_QUEUE_PLATFORMS"
-  MERGE_API_PLATFORMS="$MINIMAL_PLATFORMS"
-  FULL_PHYSICS=true
   PHYSICS_FULL_TRIGGER=merge_group
   if [[ "${PHYSICS_CHANGE}" == "true" ]]; then
     echo "Merge queue validation - physics/numerics-change PR, full physics tier (incl. slow)"
-    MERGE_TIER=physics-full
     PHYSICS_FULL_TRIGGER=classification_label
   elif [[ "$NEEDS_MULTIPLATFORM" == "true" ]] || [[ "${CI_CHANGED}" == "true" ]] || \
        [[ "${PYTHON_CHANGED}" == "true" ]] || [[ "${UTIL_CHANGED}" == "true" ]]; then
-    echo "Merge queue validation - Linux standard tests and api lane, Windows wheel build with smoke tests"
+    echo "Merge queue validation - full physics on Linux, smoke tests in the Windows wheel build"
   else
-    # Only tests (or other non-package files) changed across the queued group,
-    # so every wheel is byte-for-byte what master already validated. One Linux build is enough to run the new tests; the
-    # nightly still covers them on every platform.
-    echo "Merge queue validation - tests-only change, minimal platform, standard tests"
+    # Only tests (or other non-package files) changed across the queued group, so
+    # every wheel is byte-for-byte what master already validated. One Linux build
+    # is enough to run the new tests; the nightly still covers them on every
+    # platform.
+    echo "Merge queue validation - tests-only change, Linux only, full physics"
     MERGE_PLATFORMS="$MINIMAL_PLATFORMS"
   fi
   echo "buildplat=$MERGE_PLATFORMS" >> "$GITHUB_OUTPUT"
-  echo "api_buildplat=$MERGE_API_PLATFORMS" >> "$GITHUB_OUTPUT"
   echo "python=$BUILD_PYTHON" >> "$GITHUB_OUTPUT"
   echo "test_tier=$MERGE_TIER" >> "$GITHUB_OUTPUT"
-  # Ready-PR CI already exercises the API suite on both Python bookends. The
-  # queue's job is to validate the combined tree, so repeat it only on the
-  # abi3 floor, on Linux.
-  API_PYTHON="$BUILD_PYTHON"
+  # The PR's own CI has tried the installed wheel on the newest Python. The
+  # queue's job is to validate the combined tree, so it runs no abi3_smoke lane.
+  SMOKE_PYTHON="$BUILD_PYTHON"
   NATIVE_BUILDPLAT="$MERGE_PLATFORMS"
   ABI3_SMOKE_BUILDPLAT="[]"
   OS_COMPAT_BUILDPLAT="$MERGE_PLATFORMS"
 
 elif [[ "${EVENT_NAME}" == "schedule" ]]; then
-  echo "Nightly - full matrix, all tests (api tests skip macos-15-intel; see NIGHTLY_API_PLATFORMS)"
+  echo "Nightly - full matrix, all tests (abi3_smoke skips macos-15-intel; see ABI3_SMOKE_PLATFORMS)"
   echo "buildplat=$FULL_PLATFORMS" >> "$GITHUB_OUTPUT"
-  echo "api_buildplat=$NIGHTLY_API_PLATFORMS" >> "$GITHUB_OUTPUT"
   echo "python=$BUILD_PYTHON" >> "$GITHUB_OUTPUT"
   echo "test_tier=all" >> "$GITHUB_OUTPUT"
-  API_PYTHON="$ALL_PYTHON"
+  SMOKE_PYTHON="$ALL_PYTHON"
   NATIVE_BUILDPLAT="$FULL_PLATFORMS"
-  ABI3_SMOKE_BUILDPLAT="$NIGHTLY_API_PLATFORMS"
+  ABI3_SMOKE_BUILDPLAT="$ABI3_SMOKE_PLATFORMS"
   OS_COMPAT_BUILDPLAT="$FULL_PLATFORMS"
-  FULL_PHYSICS=true
   PHYSICS_FULL_TRIGGER=schedule
 
 elif [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
-  if [[ "${AXIS_SCHEMA}" -eq 2 ]]; then
-    case "${INPUT_TEST_TIER}" in
-      smoke|core|cfg|physics-core|standard|physics-full|all)
-        ;;
-      *)
-        echo "::error::determine-matrix: invalid INPUT_TEST_TIER='${INPUT_TEST_TIER}' for schema 2 (expected smoke|core|cfg|physics-core|standard|physics-full|all)" >&2
-        exit 1
-        ;;
-    esac
-  fi
+  case "${INPUT_TEST_TIER}" in
+    smoke|core|cfg|physics-core|standard|physics-full|all)
+      ;;
+    *)
+      echo "::error::determine-matrix: invalid INPUT_TEST_TIER='${INPUT_TEST_TIER}' (expected smoke|core|cfg|physics-core|standard|physics-full|all)" >&2
+      exit 1
+      ;;
+  esac
   case "${INPUT_MATRIX_CONFIG}" in
     full)
       echo "Manual dispatch: full matrix"
       echo "buildplat=$FULL_PLATFORMS" >> "$GITHUB_OUTPUT"
-      # As nightly: build the macOS Intel wheel, skip its api lanes, whose
-      # three cells run past the job timeout on that runner class.
-      echo "api_buildplat=$NIGHTLY_API_PLATFORMS" >> "$GITHUB_OUTPUT"
       echo "python=$BUILD_PYTHON" >> "$GITHUB_OUTPUT"
-      API_PYTHON="$ALL_PYTHON"
+      SMOKE_PYTHON="$ALL_PYTHON"
       NATIVE_BUILDPLAT="$FULL_PLATFORMS"
-      ABI3_SMOKE_BUILDPLAT="$NIGHTLY_API_PLATFORMS"
+      ABI3_SMOKE_BUILDPLAT="$ABI3_SMOKE_PLATFORMS"
       OS_COMPAT_BUILDPLAT="$FULL_PLATFORMS"
       ;;
     pr)
       echo "Manual dispatch: PR-style reduced matrix"
       echo "buildplat=$PR_PLATFORMS" >> "$GITHUB_OUTPUT"
-      echo "api_buildplat=$PR_PLATFORMS" >> "$GITHUB_OUTPUT"
       echo "python=$BUILD_PYTHON" >> "$GITHUB_OUTPUT"
       NATIVE_BUILDPLAT="$PR_PLATFORMS"
       ABI3_SMOKE_BUILDPLAT="$PR_PLATFORMS"
@@ -376,7 +273,6 @@ elif [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
     minimal)
       echo "Manual dispatch: minimal matrix"
       echo "buildplat=$MINIMAL_PLATFORMS" >> "$GITHUB_OUTPUT"
-      echo "api_buildplat=$MINIMAL_PLATFORMS" >> "$GITHUB_OUTPUT"
       echo "python=$BUILD_PYTHON" >> "$GITHUB_OUTPUT"
       NATIVE_BUILDPLAT="$MINIMAL_PLATFORMS"
       ABI3_SMOKE_BUILDPLAT="$MINIMAL_PLATFORMS"
@@ -384,7 +280,7 @@ elif [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
       ;;
     custom)
       echo "Manual dispatch: custom platform matrix"
-      echo "  Build is always cp312-abi3; py3X toggles select the api cross-CPython matrix"
+      echo "  Build is always cp312-abi3; py3X toggles select the Pythons of the abi3_smoke lane"
 
       PLATFORMS="["
       [[ "${INPUT_PLAT_LINUX}" == "true" ]] && PLATFORMS+='["ubuntu-latest", "manylinux", "x86_64"],'
@@ -412,83 +308,57 @@ elif [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
       TEST_PYS="${TEST_PYS%,}]"
 
       if [[ "$TEST_PYS" == "[]" ]]; then
-        echo "::error::Custom matrix requires at least one Python version for api tests"
+        echo "::error::Custom matrix requires at least one Python version"
         exit 1
       fi
 
       echo "buildplat=$PLATFORMS" >> "$GITHUB_OUTPUT"
-      echo "api_buildplat=$PLATFORMS" >> "$GITHUB_OUTPUT"
       echo "python=$BUILD_PYTHON" >> "$GITHUB_OUTPUT"
-      API_PYTHON="$TEST_PYS"
+      SMOKE_PYTHON="$TEST_PYS"
       NATIVE_BUILDPLAT="$PLATFORMS"
       ABI3_SMOKE_BUILDPLAT="$PLATFORMS"
       OS_COMPAT_BUILDPLAT="$PLATFORMS"
       ;;
     *)
-      if [[ "${AXIS_SCHEMA}" -eq 2 ]]; then
-        echo "::error::determine-matrix: invalid INPUT_MATRIX_CONFIG='${INPUT_MATRIX_CONFIG}' for schema 2 (expected full|pr|minimal|custom)" >&2
-        exit 1
-      fi
+      echo "::error::determine-matrix: invalid INPUT_MATRIX_CONFIG='${INPUT_MATRIX_CONFIG}' (expected full|pr|minimal|custom)" >&2
+      exit 1
       ;;
   esac
   echo "test_tier=${INPUT_TEST_TIER}" >> "$GITHUB_OUTPUT"
-  case "${INPUT_TEST_TIER}" in
-    physics-full|all)
-      FULL_PHYSICS=true
-      PHYSICS_FULL_TRIGGER=workflow_dispatch
-      ;;
-    *)
-      FULL_PHYSICS=false
-      PHYSICS_FULL_TRIGGER=none
-      ;;
-  esac
+  if [[ "${INPUT_TEST_TIER}" == "physics-full" ]] || [[ "${INPUT_TEST_TIER}" == "all" ]]; then
+    PHYSICS_FULL_TRIGGER=workflow_dispatch
+  fi
 
 else
-  # Tag pushes - full build matrix for releases. The api tests skip
-  # macos-15-intel as nightly and the full dispatch do: its api lanes run past
-  # the job timeout, and a cancelled lane would fail build_wheels and block
-  # the publish jobs. The macOS Intel wheel is still built and runs its
-  # build-step tests.
-  echo "Tag release - full matrix, all tests (api tests skip macos-15-intel)"
+  # Tag pushes - full build matrix for releases.
+  echo "Tag release - full matrix, all tests (abi3_smoke skips macos-15-intel; see ABI3_SMOKE_PLATFORMS)"
   echo "buildplat=$FULL_PLATFORMS" >> "$GITHUB_OUTPUT"
-  echo "api_buildplat=$NIGHTLY_API_PLATFORMS" >> "$GITHUB_OUTPUT"
   echo "python=$BUILD_PYTHON" >> "$GITHUB_OUTPUT"
   echo "test_tier=all" >> "$GITHUB_OUTPUT"
-  API_PYTHON="$ALL_PYTHON"
+  SMOKE_PYTHON="$ALL_PYTHON"
   NATIVE_BUILDPLAT="$FULL_PLATFORMS"
-  ABI3_SMOKE_BUILDPLAT="$NIGHTLY_API_PLATFORMS"
+  ABI3_SMOKE_BUILDPLAT="$ABI3_SMOKE_PLATFORMS"
   OS_COMPAT_BUILDPLAT="$FULL_PLATFORMS"
-  FULL_PHYSICS=true
   PHYSICS_FULL_TRIGGER=tag_release
 fi
 
-# Cross-version api-test matrix (gh#1300): BOOKEND for PRs, the abi3 floor for
-# merge queue, and ALL for nightly/tag/dispatch-full. The same single abi3 wheel is
-# installed into each Python version and exercised with
-# `-m "api and <tier>"` by test-api-cross-python-reusable.yml.
-echo "api_python=$API_PYTHON" >> "$GITHUB_OUTPUT"
-
 # The two CPython bookends (floor and newest after the requires-python clamp),
 # independent of the trigger. The nightly tolerance-spread job runs on exactly
-# these two so its artefacts stay comparable night to night, whereas
-# api_python widens to ALL on schedule.
+# these two so its artefacts stay comparable night to night.
 echo "bookend_python=$BOOKEND_PYTHON" >> "$GITHUB_OUTPUT"
 
-if [[ "${AXIS_SCHEMA}" -eq 2 ]]; then
-  ABI3_SMOKE_PYTHON="$(exclude_floor_python "${API_PYTHON}")"
-  if [[ "${ABI3_SMOKE_PYTHON}" == "[]" ]]; then
-    ABI3_SMOKE_BUILDPLAT="[]"
-  fi
-  echo "gate_axis_schema=2" >> "$GITHUB_OUTPUT"
-  echo 'source_lanes=["tooling","unit"]' >> "$GITHUB_OUTPUT"
-  echo "source_buildplat=$MINIMAL_PLATFORMS" >> "$GITHUB_OUTPUT"
-  echo "source_python=$BUILD_PYTHON" >> "$GITHUB_OUTPUT"
-  echo "native_python=$BUILD_PYTHON" >> "$GITHUB_OUTPUT"
-  echo "native_buildplat=$NATIVE_BUILDPLAT" >> "$GITHUB_OUTPUT"
-  echo "abi3_smoke_python=$ABI3_SMOKE_PYTHON" >> "$GITHUB_OUTPUT"
-  echo "abi3_smoke_buildplat=$ABI3_SMOKE_BUILDPLAT" >> "$GITHUB_OUTPUT"
-  OS_COMPAT_BUILDPLAT="$(drop_linux_platform "${OS_COMPAT_BUILDPLAT}")"
-  echo "os_compat_buildplat=$OS_COMPAT_BUILDPLAT" >> "$GITHUB_OUTPUT"
-  echo "full_physics=$FULL_PHYSICS" >> "$GITHUB_OUTPUT"
-  echo "physics_full_trigger=$PHYSICS_FULL_TRIGGER" >> "$GITHUB_OUTPUT"
+echo 'source_lanes=["tooling","unit"]' >> "$GITHUB_OUTPUT"
+echo "source_python=$BUILD_PYTHON" >> "$GITHUB_OUTPUT"
+echo "native_python=$BUILD_PYTHON" >> "$GITHUB_OUTPUT"
+echo "native_buildplat=$NATIVE_BUILDPLAT" >> "$GITHUB_OUTPUT"
+# The wheel's own Python is tested by the other lanes. With no other Python left
+# there is no abi3_smoke lane, so its platform list is empty too.
+ABI3_SMOKE_PYTHON="$(exclude_floor_python "${SMOKE_PYTHON}")"
+if [[ "${ABI3_SMOKE_PYTHON}" == "[]" ]]; then
+  ABI3_SMOKE_BUILDPLAT="[]"
 fi
+echo "abi3_smoke_python=$ABI3_SMOKE_PYTHON" >> "$GITHUB_OUTPUT"
+echo "abi3_smoke_buildplat=$ABI3_SMOKE_BUILDPLAT" >> "$GITHUB_OUTPUT"
+OS_COMPAT_BUILDPLAT="$(drop_linux_platform "${OS_COMPAT_BUILDPLAT}")"
+echo "os_compat_buildplat=$OS_COMPAT_BUILDPLAT" >> "$GITHUB_OUTPUT"
+echo "physics_full_trigger=$PHYSICS_FULL_TRIGGER" >> "$GITHUB_OUTPUT"

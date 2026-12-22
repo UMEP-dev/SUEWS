@@ -767,6 +767,9 @@ _RSL_METHOD_CONTEXT: ContextVar[int | None] = ContextVar(
 _STORAGE_HEAT_CODE_CONTEXT: ContextVar[int | None] = ContextVar(
     "_STORAGE_HEAT_CODE_CONTEXT", default=None
 )
+_LEAVE_OUT_UNUSABLE_LAYERS: ContextVar[bool] = ContextVar(
+    "_LEAVE_OUT_UNUSABLE_LAYERS", default=False
+)
 
 _EHC_IMPLICIT_STEBBS_TEMP_FIELDS: frozenset[str] = frozenset(
     {"temperature_air_indoor_initial"}
@@ -993,6 +996,21 @@ def storage_heat_code_context(sh_code: int | None) -> Generator[None, None, None
         _STORAGE_HEAT_CODE_CONTEXT.reset(token)
 
 
+@contextmanager
+def leave_out_unusable_layers() -> Generator[None, None, None]:
+    """Export ``vertical_layers`` no scheme reads and ``df_state`` cannot hold as absent."""
+    token = _LEAVE_OUT_UNUSABLE_LAYERS.set(True)
+    try:
+        yield
+    finally:
+        _LEAVE_OUT_UNUSABLE_LAYERS.reset(token)
+
+
+def unusable_layers_left_out() -> bool:
+    """Return whether :func:`leave_out_unusable_layers` is in force."""
+    return _LEAVE_OUT_UNUSABLE_LAYERS.get()
+
+
 def is_lambda_c_active(sh_code: int | None) -> bool:
     """Return True when ``lambda_c`` is consumed (``storage_heat in {6, 8}`` or unresolved)."""
     return sh_code is None or sh_code in (6, 8)
@@ -1109,10 +1127,13 @@ def _unwrap_selector_raw(value: Any) -> Any:
 
 
 def resolve_snow_use_code(value: Any) -> int | None:
-    """Resolve a raw ``snow_use`` selector to 0 or 1; ``None`` if unknown or malformed."""
+    """Resolve a raw ``snow_use`` selector to 0 or 1; ``None`` if unknown or malformed.
+
+    YAML reads ``snow: on`` as true, which the model takes as enabled.
+    """
     raw = _unwrap_selector_raw(value)
     if isinstance(raw, bool):
-        return None
+        return int(raw)
     if isinstance(raw, str):
         text = raw.strip().lower()
         try:

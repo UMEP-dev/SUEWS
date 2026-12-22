@@ -55,6 +55,11 @@ The generator uses `SUEWSConfig.from_dict` (as in the sample-output check) and t
 Commit the generated files in `test/fixtures/bridge/` separately from code changes.
 `make test` checks them byte for byte against an in-memory regeneration and names
 this command if either fixture is stale.
+
+After adding or renaming a physics option, also run
+`python scripts/suews/gen_written_options.py`. It writes the table of written
+option names that the Rust reader embeds, and the refusal cases shared by the
+Rust and Python readers; the same test names it when they are stale.
 Rust tests start from these resolved fixtures and change only the construct under test (a legacy spelling, a family form, a removed or malformed key), so a required read added later does not fail them on an unrelated key.
 
 ## The eight steps

@@ -304,9 +304,9 @@ Mitigate by:
 
 `build-publish_to_pypi.yml` runs the `4+1` dependency-axis topology under
 `GATE_AXIS_SCHEMA: '2'` (#2349), with canonical per-lane marker expressions in
-`scripts/suews/ci_tiers.py` (`--schema 2`), mirrored inline for the wheel-build
+`scripts/suews/ci_tiers.py`, mirrored inline for the wheel-build
 physics step in `.github/actions/build-suews/action.yml` and checked for parity
-by `test/tooling/test_core_guard.py`. [fact: git grep -n "GATE_AXIS_SCHEMA: '2'" .github/workflows/build-publish_to_pypi.yml && git grep -n 'SCHEMA_V2_AXES = ("tooling", "unit", "native", "physics")' scripts/suews/ci_tiers.py && git grep -n "inputs.test_tier == 'physics-core'" .github/actions/build-suews/action.yml]
+by `test/tooling/test_core_guard.py`. [fact: git grep -n "GATE_AXIS_SCHEMA: '2'" .github/workflows/build-publish_to_pypi.yml && git grep -n '^AXES = ("tooling", "unit", "native", "physics")' scripts/suews/ci_tiers.py && git grep -n "inputs.test_tier == 'physics-core'" .github/actions/build-suews/action.yml]
 
 - **One required check.** Every axis reports through the existing required
   check `PR build validation`; no required check is added or renamed. [decision: software maintainer, 2026-11-26] [fact: git grep -n "name: PR build validation" .github/workflows/build-publish_to_pypi.yml]
@@ -360,9 +360,9 @@ by `test/tooling/test_core_guard.py`. [fact: git grep -n "GATE_AXIS_SCHEMA: '2'"
 
 Test tiers control which pytest markers run in each lane under
 `GATE_AXIS_SCHEMA=2`. Markers are declared in `pyproject.toml`; per-lane marker
-expressions live in `scripts/suews/ci_tiers.py` (`--schema 2`) and are consumed
+expressions live in `scripts/suews/ci_tiers.py` and are consumed
 by `test-source-lane-reusable.yml`, `test-wheel-lane-reusable.yml`,
-`build-wheels-reusable.yml`, and `.github/actions/build-suews/action.yml`. [fact: git grep -n "ci_tiers.py --schema 2" .github/workflows/test-source-lane-reusable.yml .github/workflows/test-wheel-lane-reusable.yml]
+`build-wheels-reusable.yml`, and `.github/actions/build-suews/action.yml`. [fact: git grep -n 'ci_tiers.py "$LANE" "$TIER"' .github/workflows/test-source-lane-reusable.yml .github/workflows/test-wheel-lane-reusable.yml]
 
 The `<lane>` expressions below apply to the four primary axes (`tooling`,
 `unit`, `native`, `physics`) and `os_compat`; the `abi3_smoke` lane always runs
@@ -426,7 +426,7 @@ same automatic trigger rules with no draft exemption: [fact: git grep -n "PR_KIN
   the `0-ci:full-matrix` label opts the PR into `PR_PLATFORMS` (3: Linux
   x86_64, macOS ARM64, Windows AMD64). [fact: git grep -n 'PR_MATRIX_PLATFORMS="$MINIMAL_PLATFORMS"' .github/scripts/determine-matrix.sh && git grep -n 'PR_MATRIX_PLATFORMS="$PR_PLATFORMS"' .github/scripts/determine-matrix.sh]
 - `fortran`, `rust`, or `build`-system changes: test tier **physics-full**
-  (`full_physics=true`, `physics_full_trigger=compiled_or_build_change`). [fact: git grep -n "PHYSICS_FULL_TRIGGER=compiled_or_build_change" .github/scripts/determine-matrix.sh]
+  (`physics_full_trigger=compiled_or_build_change`). [fact: git grep -n "PHYSICS_FULL_TRIGGER=compiled_or_build_change" .github/scripts/determine-matrix.sh]
 - `python`, `util`, `tests`, or `ci` changes: test tier **physics-core**
   (`tooling`, `unit`, and `native` run their full ready suites, and so does
   `os_compat` where the matrix has a non-Linux platform;
@@ -476,12 +476,12 @@ on the same platforms less Linux (the `os_compat` entry above) (`cp312`); `abi3_
 
 **`macos-15-intel` trim for `abi3_smoke` (runs 28990965739 and 43734399764):**
 on the nightly schedule, `full` manual dispatch, and tag releases,
-`abi3_smoke_buildplat` uses `NIGHTLY_API_PLATFORMS` (`FULL_PLATFORMS` minus
+`abi3_smoke_buildplat` uses `ABI3_SMOKE_PLATFORMS` (`FULL_PLATFORMS` minus
 `macos-15-intel`). This avoids `macos-15-intel` runner scarcity and timeouts
 that previously stalled or cancelled runs before publish jobs could execute.
 Wheel builds, `physics` and `native` still run on all four `FULL_PLATFORMS`,
 and `os_compat` on the three non-Linux ones (both including macOS Intel), so Intel wheels keep shipping with
-full single-Python OS and physics coverage. [fact: git grep -n 'ABI3_SMOKE_BUILDPLAT="$NIGHTLY_API_PLATFORMS"' .github/scripts/determine-matrix.sh && git grep -n 'NATIVE_BUILDPLAT="$FULL_PLATFORMS"' .github/scripts/determine-matrix.sh]
+full single-Python OS and physics coverage. [fact: git grep -n 'ABI3_SMOKE_BUILDPLAT="$ABI3_SMOKE_PLATFORMS"' .github/scripts/determine-matrix.sh && git grep -n 'NATIVE_BUILDPLAT="$FULL_PLATFORMS"' .github/scripts/determine-matrix.sh]
 
 ### Manual dispatch (`workflow_dispatch`)
 
@@ -584,7 +584,7 @@ One further nightly-only behaviour is documented in its own section above:
 the build cache, which the nightly restores nothing from but still saves,
 under "Build Caches" (the `macos-15-intel` trim for `abi3_smoke` applies to
 nightly, full manual dispatch, and tag releases alike, under "Test Tier
-Assignment by Event"). [fact: git grep -n 'ABI3_SMOKE_BUILDPLAT="$NIGHTLY_API_PLATFORMS"' .github/scripts/determine-matrix.sh]
+Assignment by Event"). [fact: git grep -n 'ABI3_SMOKE_BUILDPLAT="$ABI3_SMOKE_PLATFORMS"' .github/scripts/determine-matrix.sh]
 
 ### What may redden the nightly
 

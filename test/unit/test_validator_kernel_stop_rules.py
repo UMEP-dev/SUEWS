@@ -505,6 +505,28 @@ _LAYER_CASES = _params(
 )
 
 
+def _cover(site: str = _SITE, **fractions: Any) -> dict[str, Any]:
+    """Give a site exactly these land covers, on roughness that suits a low canopy."""
+    names = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+    return {
+        f"{site}zdm_in.value": 0.2,
+        f"{site}z0m_in.value": 0.05,
+        **{
+            f"{site}land_cover.{name}.sfr.value": fractions.get(name, 0.0)
+            for name in names
+        },
+    }
+
+
+def _porosity(initial: float, low: float, high: float) -> dict[str, float]:
+    dectr = _SITE + "land_cover.dectr."
+    return {
+        "sites[0].initial_states.dectr.porosity_id.value": initial,
+        f"{dectr}porosity_min_deciduous.value": low,
+        f"{dectr}porosity_max_deciduous.value": high,
+    }
+
+
 _Z = _SITE + "z"
 _ZDM = _SITE + "zdm_in"
 _Z0M = _SITE + "z0m_in"
@@ -558,6 +580,321 @@ _HEIGHT_CASES = _params(
     ),
 )
 
+_MOMENTUM = "model.physics.roughness_length_momentum"
+_LAND = _SITE + "land_cover."
+
+# Few low buildings among many tall trees: the mean height of the buildings
+# alone says little about the displacement height.
+_TALL_EVERGREENS = {
+    **_cover(paved=0.11, bldgs=0.1, evetr=0.6, grass=0.19),
+    f"{_LAND}bldgs.bldgh.value": 5.0,
+    f"{_LAND}evetr.height_evergreen_tree.value": 25.0,
+    "model.physics.roughness_sublayer": "most",
+    f"{_Z}.value": 6.0,
+}
+_TALL_DECIDUOUS = {
+    **_cover(paved=0.2, bldgs=0.1, dectr=0.7),
+    f"{_LAND}bldgs.bldgh.value": 3.0,
+    f"{_LAND}dectr.height_deciduous_tree.value": 30.0,
+    **_porosity(0.6, 0.1, 0.6),
+    "model.physics.roughness_sublayer": "most",
+    _MOMENTUM: "variable",
+    f"{_Z}.value": 9.0,
+}
+# The RSL branch is chosen from these fractions and frontal areas.
+_RSL_DECIDUOUS = {
+    **_cover(paved=0.4, bldgs=0.3, dectr=0.3),
+    f"{_LAND}bldgs.bldgh.value": 5.0,
+    f"{_LAND}bldgs.faibldg.value": 0.2,
+    f"{_LAND}dectr.height_deciduous_tree.value": 25.0,
+    **_porosity(0.6, 0.1, 0.6),
+    "model.physics.roughness_sublayer": "variable",
+    f"{_Z}.value": 11.5,
+}
+
+_EVERGREEN_HALF = {
+    **_cover(paved=0.2, bldgs=0.1, evetr=0.5, grass=0.2),
+    f"{_LAND}bldgs.bldgh.value": 4.0,
+    f"{_LAND}evetr.height_evergreen_tree.value": 20.0,
+    "model.physics.roughness_sublayer": "most",
+    _MOMENTUM: "variable",
+}
+_MACDONALD = {
+    **_cover(paved=0.1, bldgs=0.4, evetr=0.5),
+    f"{_LAND}bldgs.bldgh.value": 6.0,
+    f"{_LAND}bldgs.faibldg.value": 0.1,
+    f"{_LAND}evetr.height_evergreen_tree.value": 30.0,
+    f"{_LAND}evetr.fai_evergreen_tree.value": 0.05,
+    _SITE + "surfacearea.value": 100.0,
+    "model.physics.roughness_sublayer": "most",
+    _MOMENTUM: "macdonald",
+}
+_POROSITY_ID = "sites[0].initial_states.dectr.porosity_id"
+
+
+def _leaf_area(low: float, high: float, initial: float) -> dict[str, float]:
+    """Return the limits and the initial value of the deciduous leaf area."""
+    return {
+        f"{_LAND}dectr.lai.lai_min.value": low,
+        f"{_LAND}dectr.lai.lai_max.value": high,
+        "sites[0].initial_states.dectr.lai_id.value": initial,
+    }
+
+
+_DEFAULT_POROSITY = {
+    path: value
+    for path, value in _TALL_DECIDUOUS.items()
+    if not path.startswith(_POROSITY_ID)
+}
+
+_COMPUTED_HEIGHT_CASES = _params(
+    "forcing_height_above_computed_roughness",
+    # Issue examples (#3040).
+    Case("sample-is-fixed", {}, status="not_applicable"),
+    Case(
+        "sample-macdonald-ignores-zdm-in",
+        {_MOMENTUM: "macdonald", f"{_ZDM}.value": 39.5},
+    ),
+    Case(
+        "sample-variable-ignores-zdm-in", {_MOMENTUM: "variable", f"{_ZDM}.value": 39.5}
+    ),
+    Case("variable-below-computed", {**_TALL_EVERGREENS, _MOMENTUM: "variable"}, (_Z,)),
+    Case(
+        "lambdap-below-computed",
+        {**_TALL_EVERGREENS, _MOMENTUM: "lambdap_dependent"},
+        (_Z,),
+    ),
+    Case("macdonald-lower-heights", {**_TALL_EVERGREENS, _MOMENTUM: "macdonald"}),
+    Case(
+        "variable-high-enough",
+        {**_TALL_EVERGREENS, _MOMENTUM: "variable", f"{_Z}.value": 14.0},
+    ),
+    Case("too-low-in-leaf", _TALL_DECIDUOUS, (_Z,)),
+    Case("high-enough-in-leaf", {**_TALL_DECIDUOUS, f"{_Z}.value": 16.0}),
+    Case(
+        "porosity-hardly-changes",
+        {**_TALL_DECIDUOUS, **_porosity(0.6, 0.55, 0.6)},
+    ),
+    # Issue examples (#3046): constant leaf area, so the porosity never moves.
+    Case("constant-leaf-area", {**_TALL_DECIDUOUS, **_leaf_area(4.0, 4.0, 4.0)}),
+    Case(
+        "constant-leaf-area-dense-from-the-start",
+        {**_TALL_DECIDUOUS, **_leaf_area(4.0, 4.0, 4.0), _POROSITY_ID + ".value": 0.1},
+        (_Z,),
+    ),
+    # Independent counter-examples to #3046.
+    Case(
+        "leaf-area-limits-swapped",
+        {
+            **_TALL_DECIDUOUS,
+            f"{_LAND}dectr.lai.lai_min": 5.0,
+            f"{_LAND}dectr.lai.lai_max": 4.0,
+            "sites[0].initial_states.dectr.lai_id": 4.0,
+        },
+    ),
+    Case(
+        "leaf-area-hardly-changes",
+        {
+            **_TALL_DECIDUOUS,
+            **_leaf_area(4.0, 4.001, 4.0),
+            f"{_LAND}evetr.lai.lai_min.value": 4.0,
+            f"{_LAND}evetr.lai.lai_max.value": 4.0,
+        },
+        (_Z,),
+    ),
+    Case(
+        "constant-leaf-area-kept-below-the-start",
+        {**_TALL_DECIDUOUS, **_leaf_area(4.0, 4.0, 4.0), **_porosity(0.6, 0.1, 0.12)},
+        (_Z,),
+    ),
+    Case(
+        "constant-leaf-area-kept-above-the-start",
+        {**_TALL_DECIDUOUS, **_leaf_area(4.0, 4.0, 4.0), **_porosity(0.1, 0.55, 0.6)},
+        (_Z,),
+    ),
+    # Independent counter-examples; z lies close to the height it must exceed.
+    Case(
+        "evergreens-just-above-uncovered-trees-ignored",
+        {
+            **_EVERGREEN_HALF,
+            f"{_Z}.value": 5.8,
+            f"{_LAND}dectr.height_deciduous_tree.value": 500.0,
+            f"{_LAND}dectr.fai_deciduous_tree.value": 99.0,
+        },
+    ),
+    Case("evergreens-just-below", {**_EVERGREEN_HALF, f"{_Z}.value": 5.73}, (_Z,)),
+    Case(
+        "lambdap-plain-scalars",
+        {
+            _MOMENTUM: "lambdap_dependent",
+            "model.physics.roughness_sublayer": "most",
+            **{
+                path.removesuffix(".value"): value
+                for path, value in {
+                    **_cover(paved=0.05, bldgs=0.1, dectr=0.85),
+                    f"{_LAND}bldgs.bldgh.value": 3.0,
+                    f"{_LAND}dectr.height_deciduous_tree.value": 20.0,
+                    **_porosity(0.7, 0.2, 0.7),
+                    f"{_Z}.value": 13.2,
+                }.items()
+            },
+        },
+        (_Z,),
+    ),
+    Case(
+        "modelled-frontal-area-uses-surfacearea",
+        {
+            **_MACDONALD,
+            "model.physics.frontal_area_index": "modelled",
+            f"{_Z}.value": 9.9,
+        },
+        (_Z,),
+    ),
+    Case(
+        "observed-frontal-area-just-above",
+        {
+            **_MACDONALD,
+            "model.physics.frontal_area_index": "observed",
+            f"{_Z}.value": 8.82,
+        },
+    ),
+    Case(
+        "null-height-of-uncovered-trees",
+        {
+            **_TALL_DECIDUOUS,
+            f"{_LAND}evetr.height_evergreen_tree.value": None,
+            f"{_Z}.value": 6.9,
+        },
+        (_Z,),
+    ),
+    Case(
+        "starts-at-lowest-porosity",
+        {**_TALL_DECIDUOUS, **_porosity(0.1, 0.1, 0.6), f"{_Z}.value": 15.2},
+        (_Z,),
+    ),
+    Case(
+        "default-porosity-at-the-start",
+        {**_DEFAULT_POROSITY, f"{_Z}.value": 13.0},
+        (_Z,),
+        remove=(_POROSITY_ID,),
+    ),
+    Case(
+        "default-porosity-in-leaf",
+        {**_DEFAULT_POROSITY, f"{_Z}.value": 14.5},
+        (_Z,),
+        remove=(_POROSITY_ID,),
+    ),
+    Case(
+        "second-site-in-leaf",
+        {
+            **{
+                path.replace("sites[0]", "sites[1]"): value
+                for path, value in _TALL_DECIDUOUS.items()
+            },
+            **_SITE_2,
+        },
+        ("sites[1].properties.z",),
+    ),
+    # Beyond both: the method does not read the frontal areas.
+    Case(
+        "null-frontal-area-not-read",
+        {
+            **_TALL_DECIDUOUS,
+            f"{_LAND}bldgs.faibldg.value": None,
+            f"{_Z}.value": 6.9,
+        },
+        (_Z,),
+    ),
+)
+
+_DENSE = {
+    **_RSL_DECIDUOUS,
+    **_cover(paved=0.05, bldgs=0.25, dectr=0.7),
+    f"{_LAND}bldgs.bldgh.value": 4.0,
+    f"{_LAND}bldgs.faibldg.value": 0.3,
+    f"{_LAND}dectr.height_deciduous_tree.value": 20.0,
+    f"{_Z}.value": 14.3,
+}
+
+_SWITCH = {
+    **_RSL_DECIDUOUS,
+    **_cover(paved=0.794, evetr=0.1, dectr=0.106),
+    f"{_LAND}evetr.height_evergreen_tree.value": 30.0,
+    f"{_LAND}dectr.height_deciduous_tree.value": 3.0,
+    **_porosity(0.9, 0.1, 0.9),
+}
+
+_CANOPY_HEIGHT_CASES = _params(
+    "forcing_height",
+    # Issue examples (#3040).
+    Case("rsl-canopy-in-leaf", _RSL_DECIDUOUS, (_Z,)),
+    Case("rsl-canopy-cleared", {**_RSL_DECIDUOUS, f"{_Z}.value": 14.6}),
+    Case(
+        "rsl-canopy-at-the-start",
+        {**_RSL_DECIDUOUS, **_porosity(0.1, 0.1, 0.6)},
+        (_Z,),
+    ),
+    # Independent counter-examples.
+    Case(
+        "canopy-rises-as-low-trees-thin",
+        {
+            **_RSL_DECIDUOUS,
+            **_cover(paved=0.2, bldgs=0.1, evetr=0.3, dectr=0.4),
+            f"{_LAND}evetr.height_evergreen_tree.value": 25.0,
+            f"{_LAND}dectr.height_deciduous_tree.value": 5.0,
+            **_porosity(0.2, 0.1, 0.9),
+            f"{_Z}.value": 14.0,
+        },
+        (_Z,),
+    ),
+    Case(
+        "rsl-only-in-leaf",
+        {
+            **_RSL_DECIDUOUS,
+            **_cover(paved=0.65, bldgs=0.05, dectr=0.3),
+            f"{_LAND}bldgs.bldgh.value": 3.0,
+            f"{_LAND}dectr.height_deciduous_tree.value": 20.0,
+            **_porosity(0.9, 0.1, 0.9),
+            f"{_Z}.value": 8.0,
+        },
+        (_Z,),
+    ),
+    Case("rsl-not-in-dense-leaf", _DENSE),
+    # Independent counter-examples to #3046.
+    Case(
+        "constant-leaf-area-on-one-site",
+        {
+            **_RSL_DECIDUOUS,
+            **{
+                path.replace("sites[0]", "sites[1]"): value
+                for path, value in _RSL_DECIDUOUS.items()
+            },
+            **_SITE_2,
+            **_leaf_area(4.0, 4.0, 4.0),
+        },
+        ("sites[1].properties.z",),
+    ),
+    Case(
+        "constant-leaf-area-dense-canopy",
+        {
+            **_RSL_DECIDUOUS,
+            **_leaf_area(4.0, 4.0, 4.0),
+            f"{_POROSITY_ID}.value": 0.1,
+        },
+        (_Z,),
+    ),
+    # Beyond both: the canopy is highest where the RSL profile switches on, at a
+    # plan area index of 0.1; z lies just below and just above 21.36 m.
+    Case("rsl-switches-on-below", {**_SWITCH, f"{_Z}.value": 21.3}, (_Z,)),
+    Case("rsl-switches-on-above", {**_SWITCH, f"{_Z}.value": 21.4}),
+    # Beyond both: the RSL profile is active only between the limits.
+    Case(
+        "rsl-only-between-limits",
+        {**_DENSE, **_porosity(0.9, 0.1, 0.9), f"{_Z}.value": 13.5},
+        (_Z,),
+    ),
+)
+
 _STABILITY = "model.physics.stability"
 _RSL = "model.physics.roughness_sublayer"
 
@@ -592,28 +929,6 @@ _PAIRING_CASES = _params(
         (_STABILITY,),
     ),
 )
-
-
-def _cover(site: str = _SITE, **fractions: Any) -> dict[str, Any]:
-    """Give a site exactly these land covers, on roughness that suits a low canopy."""
-    names = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
-    return {
-        f"{site}zdm_in.value": 0.2,
-        f"{site}z0m_in.value": 0.05,
-        **{
-            f"{site}land_cover.{name}.sfr.value": fractions.get(name, 0.0)
-            for name in names
-        },
-    }
-
-
-def _porosity(initial: float, low: float, high: float) -> dict[str, float]:
-    dectr = _SITE + "land_cover.dectr."
-    return {
-        "sites[0].initial_states.dectr.porosity_id.value": initial,
-        f"{dectr}porosity_min_deciduous.value": low,
-        f"{dectr}porosity_max_deciduous.value": high,
-    }
 
 
 _NO_CANOPY = _cover(paved=0.5, grass=0.5)
@@ -704,6 +1019,8 @@ _CANOPY_CASES = _params(
         *_LAI_CASES,
         *_LAYER_CASES,
         *_HEIGHT_CASES,
+        *_COMPUTED_HEIGHT_CASES,
+        *_CANOPY_HEIGHT_CASES,
         *_PAIRING_CASES,
         *_CANOPY_CASES,
     ],
@@ -762,6 +1079,39 @@ def test_messages_name_the_facts_the_issues_ask_for() -> None:
     assert "2.16 for grass" in message
 
 
+@pytest.mark.parametrize(
+    ("rule_id", "edits", "facts"),
+    [
+        pytest.param(
+            "forcing_height_above_computed_roughness",
+            _TALL_DECIDUOUS,
+            ("(9)", "displacement height (13.44 m)", "roughness length (1.921 m)")
+            + ("must exceed 15.37", "deciduous trees reaches 0.1"),
+            id="roughness",
+        ),
+        pytest.param(
+            "forcing_height",
+            _RSL_DECIDUOUS,
+            ("z=11.5", "zH_RSL=14.47", "deciduous trees reaches 0.1"),
+            id="rsl-canopy",
+        ),
+    ],
+)
+def test_message_says_when_the_trees_make_z_too_low(
+    rule_id: str, edits: dict[str, Any], facts: tuple[str, ...]
+) -> None:
+    """The heights of #3040, and that they are reached as the leaves change."""
+    report = supy.validate_config(_edited(edits), mode="public", forcing="off")
+    (message,) = [i.message for i in report.errors if i.rule_id == rule_id]
+    for fact in facts:
+        assert fact in message
+
+    start = {**edits, **_porosity(0.1, 0.1, 0.6)}
+    report = supy.validate_config(_edited(start), mode="public", forcing="off")
+    (message,) = [i.message for i in report.errors if i.rule_id == rule_id]
+    assert "porosity" not in message
+
+
 def test_messages_name_the_heights_and_the_missing_canopy() -> None:
     """The three values of #2995, and the site and the ways out of #2901."""
     heights = supy.validate_config(
@@ -785,3 +1135,287 @@ def test_messages_name_the_heights_and_the_missing_canopy() -> None:
     assert canopy["sites"][0]["name"] in message
     assert "plan area index 0" in message
     assert "roughness_sublayer: variable or most" in message
+
+
+_CAPACITY = _LAND + "{}.soil_store_capacity"
+_STORE = "sites[0].initial_states.{}.soilstore"
+_SNOW_ON = {"model.physics.snow": "enabled"}
+
+
+def _soil_params(*cases: Case) -> list[Any]:
+    return [pytest.param(case, id=case.name) for case in cases]
+
+
+@pytest.mark.parametrize(
+    "case",
+    _soil_params(
+        # Issue examples (#3046), part 1.
+        Case(
+            "no-soil-store",
+            {
+                f"{_CAPACITY.format('grass')}.value": 0.0,
+                f"{_STORE.format('grass')}.value": 0.0,
+            },
+        ),
+        Case("negative-without-cover", {f"{_CAPACITY.format('bsoil')}.value": -10.0}),
+        Case("negative-on-water", {f"{_CAPACITY.format('water')}.value": -10.0}),
+        *(
+            Case(
+                f"negative-{surface}",
+                {f"{_CAPACITY.format(surface)}.value": -10.0},
+                (_CAPACITY.format(surface),),
+            )
+            for surface in ("paved", "bldgs", "dectr", "grass")
+        ),
+        Case(
+            "just-below-zero",
+            {f"{_CAPACITY.format('grass')}.value": -0.001},
+            (_CAPACITY.format("grass"),),
+        ),
+        # Part 2.
+        Case(
+            "snow-store-equals-capacity",
+            {**_SNOW_ON, f"{_STORE.format('paved')}.value": 150.0},
+            mode="dev",
+        ),
+        Case(
+            "snow-grass-above-capacity",
+            {**_SNOW_ON, f"{_STORE.format('grass')}.value": 200.0},
+            mode="dev",
+        ),
+        *(
+            Case(
+                f"snow-{surface}-above-capacity",
+                {**_SNOW_ON, f"{_STORE.format(surface)}.value": 200.0},
+                (_STORE.format(surface),),
+                "dev",
+            )
+            for surface in ("paved", "bldgs")
+        ),
+        Case(
+            "snow-default-store-above-capacity",
+            {**_SNOW_ON, f"{_CAPACITY.format('paved')}.value": 100.0},
+            (_STORE.format("paved"),),
+            "dev",
+            remove=(_STORE.format("paved"),),
+        ),
+        # YAML reads ``snow: on`` as true, and the model takes it as enabled.
+        Case(
+            "snow-written-as-on",
+            {"model.physics.snow": True, f"{_STORE.format('paved')}.value": 200.0},
+            (_STORE.format("paved"),),
+            "dev",
+        ),
+        Case("no-snow-above-capacity", {f"{_STORE.format('paved')}.value": 200.0}),
+        # Independent counter-examples.
+        Case(
+            "negative-plain-value-tiny-cover",
+            {
+                f"{_LAND}paved.sfr.value": 0.4299,
+                f"{_LAND}evetr.sfr.value": 0.0001,
+                _CAPACITY.format("evetr"): -10.0,
+            },
+            (_CAPACITY.format("evetr"),),
+        ),
+        Case(
+            "negative-on-two-sites",
+            {
+                **_SITE_2,
+                f"{_CAPACITY.format('bsoil')}.value": -10.0,
+                "sites[1].properties.land_cover.grass.sfr.value": 0.0,
+                "sites[1].properties.land_cover.grass.soil_store_capacity.value": -10.0,
+                "sites[1].properties.land_cover.bsoil.sfr.value": 0.03,
+                "sites[1].properties.land_cover.bsoil.soil_store_capacity.value": -10.0,
+            },
+            ("sites[1].properties.land_cover.bsoil.soil_store_capacity",),
+        ),
+        Case(
+            "snow-negative-capacity",
+            {**_SNOW_ON, f"{_CAPACITY.format('paved')}.value": -10.0},
+            (_CAPACITY.format("paved"), _STORE.format("paved")),
+            "dev",
+        ),
+        Case(
+            "snow-plain-equal-other-surfaces-above",
+            {
+                **_SNOW_ON,
+                _CAPACITY.format("bldgs"): 120.0,
+                _STORE.format("bldgs"): 120.0,
+                f"{_CAPACITY.format('dectr')}.value": 100.0,
+                f"{_STORE.format('water')}.value": 200.0,
+            },
+            mode="dev",
+        ),
+        Case(
+            "snow-default-store-equals-one-capacity",
+            {**_SNOW_ON, f"{_CAPACITY.format('bldgs')}.value": 149.0},
+            (_STORE.format("bldgs"),),
+            "dev",
+            remove=(_STORE.format("paved"), _STORE.format("bldgs")),
+        ),
+        Case(
+            "snow-without-cover-and-second-site",
+            {
+                **_SITE_2,
+                **_SNOW_ON,
+                f"{_LAND}paved.sfr.value": 0.0,
+                f"{_LAND}grass.sfr.value": 0.46,
+                f"{_STORE.format('paved')}.value": 200.0,
+                "sites[1].initial_states.bldgs.soilstore.value": 150.5,
+            },
+            ("sites[1].initial_states.bldgs.soilstore",),
+            "dev",
+        ),
+        Case(
+            "snow-off-in-a-wrapper",
+            {
+                "model.physics.snow": {"value": "disabled"},
+                f"{_CAPACITY.format('bldgs')}.value": 100.0,
+                f"{_STORE.format('paved')}.value": 200.0,
+            },
+        ),
+    ),
+)
+def test_soil_store_examples(case: Case) -> None:
+    """The soil store errors of #3046, each on the field to change."""
+    report = supy.validate_config(
+        _edited(case.edits, case.remove),
+        mode=case.mode,
+        forcing="off",
+        science_fixes="suggest",
+    )
+    errors = [i for i in report.errors if "soil" in i.yaml_path]
+
+    assert {i.yaml_path for i in errors} == set(case.paths), errors
+    assert all(i.rule_id == "land_cover" for i in errors)
+    assert (report.verdict == "cannot_run") is bool(case.paths)
+
+
+def test_soil_store_messages_name_the_values() -> None:
+    """The capacity and its smallest value; the store and its capacity."""
+    capacity = supy.validate_config(
+        _edited({f"{_CAPACITY.format('grass')}.value": -0.001}), forcing="off"
+    )
+    (issue,) = capacity.errors
+    assert "soil_store_capacity=-0.001 mm" in issue.message
+    assert "smallest value is 0 mm" in issue.message
+
+    store = supy.validate_config(
+        _edited({**_SNOW_ON, f"{_STORE.format('paved')}.value": 200.0}),
+        mode="dev",
+        forcing="off",
+    )
+    (issue,) = store.errors
+    assert "200 mm" in issue.message
+    assert "soil_store_capacity=150 mm" in issue.message
+
+
+def test_soil_store_nulls_are_left_to_their_checks() -> None:
+    """A null capacity or store is reported as missing, never compared."""
+    report = supy.validate_config(
+        _edited({
+            **_SNOW_ON,
+            f"{_CAPACITY.format('paved')}.value": 100.0,
+            f"{_STORE.format('paved')}.value": None,
+            f"{_CAPACITY.format('bldgs')}.value": None,
+            f"{_STORE.format('bldgs')}.value": 200.0,
+        }),
+        mode="dev",
+        forcing="off",
+    )
+    assert {(i.code, i.yaml_path) for i in report.errors} == {
+        ("field.missing", _STORE.format("paved")),
+        ("field.missing", _CAPACITY.format("bldgs")),
+    }
+
+
+def test_snow_soil_store_can_be_lowered_on_request() -> None:
+    """The error offers the capacity, and applying the fixes sets it (#3046)."""
+    excess = _edited({
+        **_SNOW_ON,
+        f"{_STORE.format('paved')}.value": 200.0,
+        f"{_STORE.format('grass')}.value": 200.0,
+    })
+    suggested = supy.validate_config(excess, mode="dev", forcing="off")
+    (issue,) = suggested.errors
+    assert float(issue.suggested_value) == 150.0
+
+    applied = supy.validate_config(
+        excess, mode="dev", forcing="off", science_fixes="apply"
+    )
+    assert applied.is_valid, applied.errors
+    fixed = {i.yaml_path for i in applied.issues if i.severity == "APPLIED_FIX"}
+    assert {_STORE.format("paved"), _STORE.format("grass")} <= fixed
+
+
+_VL = _SITE + "vertical_layers"
+_UNUSABLE_LAYERS = {
+    "nlayer-zero": {f"{_VL}.nlayer": 0},
+    "nlayer-negative": {f"{_VL}.nlayer": -1},
+    "nlayer-not-the-array-length": {f"{_VL}.nlayer": 2},
+    "nlayer-above-the-limit": {f"{_VL}.nlayer": 16},
+    "nlayer-null": {f"{_VL}.nlayer": None},
+    # Its arrays would not fit in memory.
+    "nlayer-huge": {f"{_VL}.nlayer": 10**12},
+    "ndepth-not-five": {f"{_VL}.ndepth": 4},
+    "height-too-long": {f"{_VL}.height": [0, 1, 2, 3, 4, 5]},
+    # Independent counter-example: unusable in several ways, on both sites.
+    "both-sites": {
+        **_SITE_2,
+        f"{_VL}.nlayer": None,
+        f"{_VL}.ndepth": 4,
+        f"{_VL}.height": [35.0, 0.0],
+        f"{_VL}.building_frac": [],
+        f"{_VL}.roofs": [],
+        "sites[1].properties.vertical_layers.nlayer": -1,
+        "sites[1].properties.vertical_layers.height": [0, 1, 2, 3, 4, 5],
+    },
+}
+
+
+@pytest.mark.parametrize("name", _UNUSABLE_LAYERS)
+def test_unread_layer_block_loads_and_is_kept(name: str, tmp_path) -> None:
+    """A block no scheme reads passes, loads for a run and is written back (#3046).
+
+    An explicit export still refuses what ``df_state`` cannot represent.
+    """
+    document = _edited(_UNUSABLE_LAYERS[name])
+    given = copy.deepcopy(document)
+    assert supy.validate_config(document, forcing="off").is_valid
+
+    config = supy.SUEWSSimulation(document).config
+
+    config.to_yaml(str(tmp_path / "kept.yml"))
+    kept = yaml.safe_load((tmp_path / "kept.yml").read_text(encoding="utf-8"))
+    for path in _UNUSABLE_LAYERS[name]:
+        site, _, field = path.partition(".properties.vertical_layers.")
+        if field:
+            index = int(site[len("sites[") : -1])
+            blocks = [
+                doc["sites"][index]["properties"]["vertical_layers"]
+                for doc in (given, kept)
+            ]
+            assert blocks[1].get(field) == blocks[0][field], path
+    # The blocks of the configuration still answer to it, not to a copy.
+    assert config.sites[0].properties.snow._parent_config_ref.get() is config
+    if name != "nlayer-huge":
+        with pytest.raises(ValueError, match="Cannot export vertical_layers"):
+            config.to_df_state()
+
+
+@pytest.mark.parametrize(
+    "scheme",
+    [
+        pytest.param(_storage("ehc"), id="ehc"),
+        pytest.param({"model.physics.net_radiation": "ldown_ss_air"}, id="spartacus"),
+    ],
+)
+@pytest.mark.parametrize("nlayer", [0, 2, None])
+def test_layer_block_a_scheme_reads_is_still_checked(
+    scheme: dict[str, Any], nlayer: int | None
+) -> None:
+    """One scheme that reads the layers is enough to keep the block enforced."""
+    report = supy.validate_config(
+        _edited({**scheme, f"{_VL}.nlayer": nlayer}), mode="dev", forcing="off"
+    )
+    assert any(i.yaml_path.startswith(_VL) for i in report.errors), report.errors

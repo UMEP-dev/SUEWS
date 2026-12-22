@@ -31,7 +31,7 @@ The registered sources are:
 | M | `test/unit/known_mutation_gaps.json` | Mutation record; anchor/mutation slices reported separately |
 | J1, J2, J3 | `src/suews_bridge/tests/yaml_jacobian.rs` | Dead key, clobbered layer or non-unit delta pair |
 | J0-multi, J0-nan | Same Rust file | Reviewed multi-owner or non-finite slot (currently empty) |
-| O | `scripts/suews/gen_capi_field_observer.py` | Canonical excluded component; generated aggregate copies checked but not counted again |
+| O | `scripts/suews/gen_capi_field_observer.py` | Excluded component |
 | N | `scripts/lint/fortran_snan_expected_failures.json` | Expected failing JUnit node |
 | X1 | `test/physics/test_option_sweep.py` | `OPTION_VALUES_XFAIL` entry |
 | X | Python files under `test/` and `benchmark/` | Other xfail source site, identified by file, scope and ordinal |
@@ -49,27 +49,18 @@ Legacy docstring ignores in `.ruff.toml` are outside this test-defect inventory.
 Environment-dependent skips are not exhaustively inventoried.
 The Rust reader supports literal string/pair arrays and fails on unsupported
 syntax; it is not a full Rust parser.
-The Python reader rejects direct, aliased and local-helper mutations of
-registered constants and their constant dependencies, as well as unsupported
-escapes (passing mutable constants to unresolved or external callables,
-returning or yielding them, storing them on attributes or class bodies, or
-dynamic namespace execution such as `globals()`, `locals()`, `vars()`, `exec()`
-and `eval()`), while permitting read-only operations and read-only local
-helpers.
-Because it is static and single-file, it does not detect mutations performed
-by another module after import or through dynamic introspection such as
-`sys.modules` or `.__dict__`.
-The suppression scan detects calls named `xfail`, bare `pytest.mark.xfail`
-markers, `unittest.expectedFailure` decorator and call registrations (including
-scoped `unittest`, `unittest.case`, and `expectedFailure` import forms and
-simple assignment aliases) and Rust ignore attributes.
-Within a single lexical scope, `unittest.expectedFailure` alias tracking is
-conservative and flow-insensitive (once a name in a scope is bound to
-`unittest`, `unittest.case`, or `expectedFailure`, later reassignment or
-deletion in that same scope does not suppress detection, while parameter,
-comprehension-target, and inner-scope local bindings shadow outer aliases); it
-does not resolve arbitrary dynamic Python aliases (such as `getattr`, container
-indirection, or cross-module re-exports) or Rust macros.
+The Python reader evaluates literals, other constants of the same file and set
+unions.
+It refuses a constant that the file writes to more than once, so that every
+entry stands in the definition.
+Writes are assignments to the constant or one of its items, and calls of the
+usual methods that change it.
+A change made another way is not noticed: under another name, from another file,
+through what a call returns, or by a later import or function of the same name.
+The suppression scan finds `xfail` and `unittest.expectedFailure`, however they
+are imported, and Rust ignore attributes.
+It does not resolve names built at run time, such as with `getattr`, a marker
+given as a string, such as `add_marker("xfail")`, or Rust macros.
 
 The closing rule is detection only, as decided by Ting Sun on 21 November 2026.
 The separate `Recorded test debt` workflow splits owner auditing into two
@@ -88,7 +79,7 @@ categories on pull requests and daily on the default branch:
 `rationale_issues`.
 Closed active owners, as well as missing, pull-request, redirected, transferred,
 or unverifiable owners of either kind, fail that workflow and appear in its job
-summary.
+summary; a server error is retried three times first.
 It has read permissions only, does not reopen issues, and is not connected to
 an existing required check.
 A `pull_request` run executes the PR's own workflow definition, so its owner

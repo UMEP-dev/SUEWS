@@ -90,7 +90,7 @@ For parallel work across multiple issues or PRs, prefer `git worktree` rather th
   - Structural schema changes require a schema version bump and migration handler per `.claude/rules/python/schema-versioning.md`.
 
 - **`test/` (Pytest suite)**:
-  - Every `test/**/*.py` file must live under `test/` and declare `pytestmark = pytest.mark.api` or `pytestmark = pytest.mark.physics`.
+  - Every test file lives in the folder of its lane (`test/tooling/`, `test/unit/`, `test/native/` or `test/physics/`) and declares that lane, for example `pytestmark = pytest.mark.unit` (see `.claude/rules/tests/patterns.md`).
   - Access packaged `sample_data` via `importlib.resources.files("supy")` or `trv_supy_module` (never `Path(sp.__file__).parent`).
 
 - **`docs/` (Sphinx user documentation)**:

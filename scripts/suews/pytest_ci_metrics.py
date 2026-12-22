@@ -20,9 +20,9 @@ it. The values travel to the controller as attributes on the phase
 
 ``environment.hardware`` is also additive to schema version 2. It names the
 processor model, the logical CPU count and, on Linux, the machine vendor and
-product the firmware reports, so a duration consumer can compare a run with
-earlier runs on the same kind of hardware: hosted runners of one label differ in
-how much each kind of test slows down, not only in overall speed. Each value is
+product the firmware reports, so that whoever compares two runs can tell whether
+they had the same kind of hardware: hosted runners of one label differ in how
+much each kind of test slows down, not only in overall speed. Each value is
 ``None`` when the platform does not expose it.
 
 The plugin also certifies what it wrote, additively to schema version 2. It
@@ -1150,8 +1150,8 @@ def _marker_reasons(item: pytest.Item) -> dict[str, str]:
     """Collect ``reason=`` keyword arguments from the cost markers on an item.
 
     ``pytest.mark.slow(reason="...")`` is how a test states that it stays out
-    of routine PR runs for a cause other than CPU cost; the cost-marker check
-    reads the reason from the artefact instead of the source.
+    of routine PR runs for a cause other than CPU cost; the nightly test-time
+    report reads the reason from the artefact instead of the source.
     """
     reasons: dict[str, str] = {}
     for marker in item.iter_markers():
@@ -1293,20 +1293,18 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 # input and on the merged document, revalidating structure and consistency at
 # merge time. Every field is listed with the consumer that reads it, so a
 # certified document does not send those consumers, for the fields listed
-# here, to a missing key or a value of the wrong type. The consumers do not call it themselves; their own readers stay
-# as they are.
+# here, to a missing key or a value of the wrong type. Of the consumers only
+# coverage_shards.py calls it itself, before it reads a shard's document; the
+# nightly test-time report reads `certification` instead.
 
 # Exit statuses of a session that ran its whole selection: tests passed (0),
 # some failed (1), or none were selected (5, with nothing collected). 2 to 4
 # (interrupted, internal error, usage error) never certify.
-# The 0 and 1 mirror scripts/lint/check_test_duration.py `_COMPLETE_EXIT_CODES`
-# (read by `_check_session_completeness`).
 # Pytest's exit status when a run selected no tests.
 NO_TESTS_COLLECTED = int(pytest.ExitCode.NO_TESTS_COLLECTED)
 COMPLETE_EXIT_CODES = (0, 1, NO_TESTS_COLLECTED)
-# Per-test timing keys: scripts/lint/check_cost_markers.py `PHASES`, any of
-# which `--phase` selects (read by `load_tests` and `_parse_strict_baseline_record`,
-# and by scripts/lint/check_test_duration.py `load_artefacts`).
+# Per-test timing keys: .github/scripts/nightly_test_time.py reads `call` and
+# `total`.
 RECORD_PHASES = (*TEST_PHASES, "total")
 # Session phases: `summary_lines` reads each, and the merge adds each. A lane
 # document carries exactly these, so the validator and the merge share one rule
@@ -1393,30 +1391,28 @@ def _record_reasons(record: Any) -> list[str]:
         return ["not-object"]
     labels = []
     # node_id: scripts/suews/check_core_guard.py `load_lanes`,
-    # scripts/lint/check_cost_markers.py `load_tests`,
-    # scripts/lint/check_test_duration.py `load_artefacts`.
+    # .github/scripts/nightly_test_time.py `read_night`,
+    # scripts/suews/coverage_shards.py.
     if not isinstance(record.get("node_id"), str) or not record["node_id"]:
         labels.append("node_id")
     # outcome: check_core_guard.py `load_lanes` (absent reads as "missing"),
-    # check_cost_markers.py `load_tests`, check_test_duration.py
-    # `_session_metadata` (counts outcomes it knows).
+    # nightly_test_time.py `marker_rows`.
     if record.get("outcome") not in OUTCOME_NAMES:
         labels.append("outcome")
-    # cpu_seconds, wall_seconds: check_cost_markers.py `load_tests` (float of the
-    # `--phase` key), check_test_duration.py `load_artefacts` (`_parse_nonneg_finite`).
+    # cpu_seconds: nightly_test_time.py `seconds`. wall_seconds is recorded
+    # beside it for a person who looks into one test.
     for name in ("cpu_seconds", "wall_seconds"):
         phases = record.get(name)
         if not isinstance(phases, dict) or not all(
             _is_seconds(phases.get(phase)) for phase in RECORD_PHASES
         ):
             labels.append(name)
-    # markers: check_cost_markers.py `load_tests`, check_test_duration.py
-    # `load_artefacts` (a list of names).
+    # markers: nightly_test_time.py `marker_advice` (a list of names).
     markers = record.get("markers")
     if not isinstance(markers, list) or not all(_is_text(m) for m in markers):
         labels.append("markers")
-    # marker_reasons: check_cost_markers.py `load_tests`, check_test_duration.py
-    # `load_artefacts` (a mapping of marker name to reason).
+    # marker_reasons: nightly_test_time.py `marker_advice` (a mapping of marker
+    # name to reason).
     reasons = record.get("marker_reasons")
     if not isinstance(reasons, dict) or not all(
         _is_text(key) and _is_text(text) for key, text in reasons.items()
@@ -1427,8 +1423,8 @@ def _record_reasons(record: Any) -> list[str]:
 
 def _result_reasons(document: dict[str, Any], reasons: _Reasons) -> None:
     """Check ``result``: how the session ended and its outcome counts."""
-    # exit_code: check_test_duration.py `_session_metadata` and
-    # `_check_session_completeness`; the merge's `_combined_exit_code`.
+    # exit_code: scripts/suews/coverage_shards.py, for a coverage shard; the
+    # merge's `_combined_exit_code`.
     exit_code = reasons.field(
         document,
         "result.exit_code",
@@ -1440,8 +1436,7 @@ def _result_reasons(document: dict[str, Any], reasons: _Reasons) -> None:
         reasons.append(
             f"exit status 5 (no tests) beside {node_count!r} collected tests"
         )
-    # outcomes: check_test_duration.py `_session_metadata` (non-negative ints);
-    # the merge adds them; the exact key set is what
+    # outcomes: the merge adds them; the exact key set is what
     # scripts/suews/compare_scheduler_runs.py `_validate_result` expects too.
     outcomes = reasons.field(
         document,
@@ -1559,9 +1554,10 @@ def _summary_reasons(document: dict[str, Any], reasons: _Reasons) -> None:
         reasons.field(
             document, f"phases.{phase}.duration_seconds", _is_seconds, "seconds"
         )
-    # node_count: check_test_duration.py `_session_metadata`; `summary_lines`.
+    # node_count: `summary_lines`; coverage_shards.py.
     reasons.field(document, "inventory.node_count", _is_count, "a non-negative int")
-    # node_id_sha256: `summary_lines` (coverage fingerprint); the merge.
+    # node_id_sha256: `summary_lines` (coverage fingerprint); the merge;
+    # coverage_shards.py.
     reasons.field(document, "inventory.node_id_sha256", _is_text, "str")
     # effective_worker_count, worker_finish_skew_seconds, workers[].peak_rss_bytes:
     # `summary_lines` and `_max_worker_peak`; xdist and the worker count: the
@@ -1731,20 +1727,20 @@ def validate_lane_document(document: Any) -> list[str]:
     if not isinstance(document, dict):
         return ["not a JSON object"]
     reasons = _Reasons()
-    # A top-level `kind` marks a sidecar, not a pytest document: the lane's
-    # readers skip it (check_cost_markers.py `_pytest_payload` and
-    # `_is_known_ci_sidecar`, the latter also through check_test_duration.py
-    # `load_artefacts`), so a lane document must not carry one.
+    # A top-level `kind` marks a sidecar, such as the wheel job's combined record
+    # or the test inventory, so a lane document must not carry one.
     if "kind" in document:
         reasons.append(
-            f"a top-level kind ({document['kind']!r:.60}) marks a sidecar the "
-            "lane's readers skip"
+            f"a top-level kind ({document['kind']!r:.60}) marks a sidecar, not a "
+            "lane document"
         )
-    # schema_version: check_cost_markers.py `_pytest_payload` (raises on any
-    # other version), also through check_test_duration.py `load_artefacts`.
+    # schema_version: scripts/suews/compare_scheduler_runs.py `_read_metrics` refuses
+    # any other version.
     reasons.field(
         document, "schema_version", lambda v: v == SCHEMA_VERSION, str(SCHEMA_VERSION)
     )
+    # generated_at: .github/scripts/nightly_test_time.py `read_night`.
+    reasons.field(document, "generated_at", _is_text, "str")
     _result_reasons(document, reasons)
     _summary_reasons(document, reasons)
     _tests_reasons(document, reasons)

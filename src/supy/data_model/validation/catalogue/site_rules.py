@@ -22,6 +22,7 @@ from pydantic import TypeAdapter, ValidationError
 from ...core.field_names import spellings_of
 from ...core.physics_families import flatten_physics_in_config
 from ...core.type import (
+    POROSITY_EVETR,
     SITE_AIR_TEMPERATURE_FIELDS,
     is_lambda_c_active,
     is_roughness_in_active,
@@ -46,13 +47,16 @@ from ..required_fields import (
     LAND_COVER_SURFACES,
     WATER_USE_MODELLED,
 )
+from ..rules.advisory import estimate_building_fai
 from ..rules.hard_invariants import (
+    ROUGHNESS_ELEMENT_FIELDS,
     check_dls_doy_pair,
     is_modelled_irrigation_active,
     resolve_water_use_code,
 )
 from ..rules.site_kernels import (
     CONDUCTANCE_CRITICAL_PARAMS,
+    CROWN_FRONTAL_RATIO,
     FIELD_MISSING,
     FIELD_NO_VALUE,
     check_dls_schedule_mismatch,
@@ -62,8 +66,10 @@ from ..rules.site_kernels import (
     check_roughness_length_order,
     check_site_required_fields,
     check_site_scheme_scalars,
+    computed_roughness_heights,
     conductance_missing_message,
     find_missing_conductance_params,
+    forcing_height_margin,
     scalar_value_code,
     site_missing_properties_message,
     site_required_field_names,
@@ -71,6 +77,7 @@ from ..rules.site_kernels import (
     site_scheme_scalar_code,
 )
 from ..rules.typed_view import SiteView, TypedConfigView, as_float, surface_fraction
+from .physics_rules import initial_dectr_porosity, seasonal_dectr_porosities
 from .rules_core import RulesRegistry, ValidationContext, ValidationResult
 
 _FLOAT = TypeAdapter(float)
@@ -485,8 +492,8 @@ def validate_forcing_height_above_roughness(
     -----
     - The margin is the kernel's: ``z - zdm_in`` must exceed ``z0m_in`` times
       ``exp(0.001)``.
-    - Roughness methods that compute the two heights from morphology are not
-      checked.
+    - Roughness methods that compute the two heights have a check of their
+      own, ``forcing_height_above_computed_roughness``.
     - A missing, null or non-numeric ``z``, ``zdm_in`` or ``z0m_in`` is left to
       its own checks.
     """
@@ -501,6 +508,162 @@ def validate_forcing_height_above_roughness(
         finding = check_forcing_height_gap(z, zdm, z0m, site.model_name)
         if finding is not None:
             results.append(_error(site, "z", "value.wrong_order", finding))
+    return results
+
+
+def _computed_roughness(
+    site: SiteView, method: int, fai_modelled: bool, porosity_dectr: float
+) -> tuple[float, float] | None:
+    """Return the heights the model computes; ``None`` when an input has no value."""
+    fractions = {name: site.surface_sfr(name) for name in LAND_COVER_SURFACES}
+    if any(value is None for value in fractions.values()):
+        return None
+    # Only the MacDonald method (3) reads the frontal areas.
+    fai_modelled = fai_modelled and method == 3
+    fai_observed = method == 3 and not fai_modelled
+    inputs: dict[str, tuple[float, float]] = {}
+    for name, height_field, fai_field, _ in ROUGHNESS_ELEMENT_FIELDS:
+        if fractions[name] <= 0.0:
+            inputs[name] = (0.0, 0.0)
+            continue
+        surface = site.model_surface(name) or {}
+        height = as_float(site.surface_field(name, surface, height_field))
+        fai = (
+            as_float(site.surface_field(name, surface, fai_field))
+            if fai_observed
+            else 0.0
+        )
+        if height is None or fai is None:
+            return None
+        inputs[name] = (height, fai)
+    heights = {name: height for name, (height, _) in inputs.items()}
+    if fai_modelled:
+        area = as_float(site.scalar(site.properties, "surfacearea"))
+        if area is None or area <= 0.0:
+            return None
+        frontal = {
+            "bldgs": estimate_building_fai(heights["bldgs"], fractions["bldgs"], area),
+            "evetr": CROWN_FRONTAL_RATIO * fractions["evetr"],
+            "dectr": CROWN_FRONTAL_RATIO * fractions["dectr"],
+        }
+    else:
+        frontal = {name: fai for name, (_, fai) in inputs.items()}
+    solidity = {
+        "bldgs": 1.0,
+        "evetr": 1.0 - POROSITY_EVETR,
+        "dectr": 1.0 - porosity_dectr,
+    }
+    return computed_roughness_heights(method, fractions, heights, frontal, solidity)
+
+
+def _check_computed_roughness(
+    site: SiteView, z: float, method: int, fai_modelled: bool
+) -> ValidationResult | None:
+    """Compare ``z`` with the highest limit over the porosity the trees can reach."""
+    initial = initial_dectr_porosity(site)
+    needed = [
+        (heights[0] + forcing_height_margin(heights[1]), porosity, *heights)
+        for porosity in (initial, *seasonal_dectr_porosities(site))
+        if (heights := _computed_roughness(site, method, fai_modelled, porosity))
+        is not None
+    ]
+    if not needed:
+        return None
+    limit, porosity, zdm, z0m = max(needed, key=lambda item: item[0])
+    if z > limit:
+        return None
+    season = (
+        ""
+        if porosity == initial
+        else f" once the porosity of the deciduous trees reaches {porosity:.2g}"
+    )
+    return _error(
+        site,
+        "z",
+        "forcing.height_below_canopy",
+        f"{site.model_name}: forcing height z ({z:g}) must lie above the displacement "
+        f"height ({zdm:.4g} m) by more than the roughness length ({z0m:.4g} m), which "
+        f"the model computes from the buildings and trees of the site{season}; z must "
+        f"exceed {math.ceil(limit * 100.0) / 100.0:g}",
+    )
+
+
+def _roughness_is_computed(view: TypedConfigView) -> bool:
+    return resolve_roughness_mom_code(_flat_physics(view)) in {2, 3, 4}
+
+
+@RulesRegistry.add_rule(
+    "forcing_height_above_computed_roughness",
+    category="SITE",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        "model.physics.roughness_length_momentum",
+        "model.physics.frontal_area_index",
+        "sites.*.properties.z",
+        "sites.*.properties.surfacearea",
+        "sites.*.properties.land_cover",
+        "sites.*.initial_states.dectr.porosity_id",
+        *_SITE_IDENTITY_READS,
+    ),
+    depends_on=("land_cover",),
+    switch_paths=("model.physics.roughness_length_momentum",),
+    when=_roughness_is_computed,
+    when_description=(
+        "roughness_length_momentum is variable (2), macdonald (3) or "
+        "lambdap_dependent (4)"
+    ),
+    level="config_runnable",
+    codes=("forcing.height_below_canopy",),
+)
+def validate_forcing_height_above_computed_roughness(
+    context: ValidationContext,
+) -> list[ValidationResult]:
+    """Keep ``z`` above the computed displacement height by more than the roughness length.
+
+    The model computes the two heights from the land cover, the heights and
+    frontal areas of buildings and trees, and the porosity of the trees. The
+    porosity of deciduous trees changes with their leaves, so ``z`` must be high
+    enough for every porosity they can reach during a run, whatever the season
+    of the run. Other porosities than the initial one count only where the
+    porosity can change, that is, where ``lai_max`` is greater than ``lai_min``.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        At most one result per site.
+
+    Notes
+    -----
+    - The margin is the kernel's: ``z`` minus the displacement height must
+      exceed the roughness length times ``exp(0.001)``.
+    - A missing, null or non-numeric input is left to its own checks.
+    - Where ``lai_max`` is not greater than ``lai_min``, the run still keeps the
+      initial porosity within its two limits, so an initial porosity outside
+      them is judged both as given and as kept.
+    - With ``lambdap_dependent`` the computed displacement height is negative,
+      and the run stops whatever ``z`` is, where buildings and trees cover very
+      little of the site: a plan area index of about 0.011 or less, with trees
+      counted by one minus their porosity. This is not checked.
+    """
+    view = _view(context)
+    method = resolve_roughness_mom_code(_flat_physics(view))
+    fai_modelled = view.physics.code("frontal_area_index", 0) == 1
+    results: list[ValidationResult] = []
+    for site in view.sites:
+        props = _properties(site)
+        z = as_float(_field_value(props, "site", "z")) if props else None
+        if z is None:
+            continue
+        finding = _check_computed_roughness(site, z, method, fai_modelled)
+        if finding is not None:
+            results.append(finding)
     return results
 
 

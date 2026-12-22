@@ -81,10 +81,12 @@ recommendation instead of spending the review on an unreviewable diff:
   (`python test/fixtures/sample_short/make_sample_short.py`). Note that
   `test/fixtures/release_configs/<tag>.yml` and `_PACKAGE_TO_SCHEMA` mappings
   apply **only to formal release tags** (never `.devN` bumps). CI gate
-  `.github/workflows/schema-version-audit.yml` runs the automated check on
-  `src/supy/data_model/core/` + `sample_config.yml`; if the PR carries the
-  `0-ci:schema-audit-ok` bypass label, verify from the diff yourself that the
-  reason is genuinely cosmetic before approving.
+  `.github/workflows/schema-version-audit.yml` compares the exported schemas; it
+  does not see a loader, validator or converter that now refuses a file or reads
+  it differently, so look for those in the diff. If the PR carries the
+  `0-ci:schema-audit-ok` bypass label, verify yourself that the rule exempts the
+  schema change from a bump before approving or, where the gate could not compare
+  the trees, that the schema did not change.
 - **Physics and numerical change audit**: If the diff touches physics source (`suews_phys_*.f95`, `src/suews/ext_lib/**`, Rust physics backend), moves a reference fixture (`test/fixtures/data_test/sample_output_2012-*.csv` and its `provenance.json` sidecar, `test/fixtures/data_test/stebbs_test/sample_output_stebbs.csv`, `test/fixtures/w16_most.csv`), or changes a physics-affecting data-model default, apply `.claude/rules/physics-change-evidence.md`. Classify the diff first (never remove or downgrade an existing classification label automatically; preserve existing labels on conflict and flag for a maintainer): for a formulation/default change or any output-moving change that fails any `0-numerics:change` condition (including any shift at or above `0.5%` scale-relative (`max_i |new_i - ref_i| / max_i |ref_i|`) or `0.5 W m-2` absolute flux difference, any change to an identically-zero reference variable, any `NaN`/finite mismatch, or a reference-lane build-environment update), require `0-physics:change`, `## Scientific evidence` (quantities + mechanism, before/after comparison with baseline/head SHAs, sign/magnitude reasoning including regressions/costs and known limits, and figure/data-licensing hygiene when figures are attached -- a bare "outputs changed" is `[blocking]`), domain-owner sign-off (`MAINTAINERS.md`), same-PR fixture refresh, and green `physics-full` CI; for a round-off-only constant precision, unit conversion, or floating-point representation change with no formulation change and all shifts strictly below `0.5%` scale-relative and `0.5 W m-2` absolute flux difference across all non-`NaN` rows (`Lob` is judged by `zL` and `L_MOD_RSL` by `zeta = (z_30 - zd_RSL) / L_MOD_RSL`, or aligned `zL` where absent, using the same `< 0.5%` scale-relative criterion, failing closed to `L` directly if neither is available, with `Lob` / `L_MOD_RSL` still refreshed and reported for information; resistances such as `RA`, `RAsnow`, `RB`, `RS`, and `RSS_*` carry no exemption), accept `0-numerics:change` with same-PR fixture refresh, a per-variable max absolute and scale-relative change table in the PR body, and green `physics-full` CI (no `## Scientific evidence` or domain-owner sign-off required; applying `0-numerics:change` to a formulation, build-environment, or above-threshold change, or applying both labels simultaneously, is `[blocking]`).
 - **Build**: `src/supy/meson.build` (`src_f95_all`, `py.install_sources`),
   `src/suews/Makefile`, and `src/suews/Makefile.deps` (`python scripts/suews/gen_fortran_deps.py`)
@@ -130,10 +132,9 @@ cannot move. Every non-green check gets a diagnosis and a named remedy in the dr
    closing/reopening, or pushing a fix onto a PR you do not own are author or
    maintainer actions. Name them; do not do them.
 
-Two gates (`schema-version-audit`, `knowledge-pack-audit`) read their bypass label
-from the static event payload, so a label added after the run started leaves the
-gate red and `gh run rerun` replays the stale payload. Push a commit or
-close/reopen instead.
+One gate (`knowledge-pack-audit`) reads its bypass label from the static event
+payload, so a label added after the run started leaves the gate red and
+`gh run rerun` replays the stale payload. Push a commit or close/reopen instead.
 
 Gate-by-gate remedies, the required-vs-blocking distinction, the
 green/near-green/red vocabulary (Part C of `triage-pr`'s rubric, plus its one

@@ -31,9 +31,9 @@ from supy.data_model.validation.catalogue import (
     other_rules,
 )
 from supy.data_model.validation.core import yaml_helpers
+from supy.data_model.validation.normalise import normalise_config
 from supy.data_model.validation.pipeline import (
     document,
-    patch_normaliser,
     patches as planner_reads,
     science_checks,
 )
@@ -41,22 +41,12 @@ from supy.data_model.validation.pipeline.consistency_checks import (
     collect_critical_physics_issues,
 )
 from supy.data_model.validation.pipeline.document import (
-    ConfigDocument,
     ConfigPatch,
-    apply_nullify_tree_at_path,
-    apply_nullify_tree_at_tokens,
     apply_patches_in_place,
     deep_freeze,
-    delete_path,
     nullify_tree_in_place,
     parse_path_tokens,
     thaw_copy,
-    write_path,
-    write_scalar,
-)
-from supy.data_model.validation.pipeline.patch_normaliser import (
-    invert_patches,
-    normalise_patches,
 )
 from supy.data_model.validation.pipeline.patches import (
     collect_nullifiable_paths,
@@ -653,6 +643,11 @@ def test_r9_reference_buffer(thaw):
     frozen = deep_freeze({"view": memoryview(buffer)})
     buffer[0] = ord("z")
     assert thaw(frozen)["view"] == b"abc"
+
+
+def _clear(data, path="clear"):
+    """Clear the block at ``path`` through the route every planner's patch takes."""
+    return apply_patches_in_place(data, [ConfigPatch(path, "nullify_tree")])
 
 
 def _wwr_input(stebbs):
@@ -1852,21 +1847,7 @@ def test_r13_sequence():
         == ["x.value[0]", "x.value[1]"]
     )
     assert direct == expected
-    assert [
-        patch.path
-        for patch in normalise_patches(
-            [ConfigPatch("x", "nullify_tree")], raw, expand_nullify_tree=True
-        )
-    ] == collect_nullifiable_paths(raw)
-    for expand in (False, True):
-        replay = deepcopy(raw)
-        apply_patches_in_place(
-            replay,
-            normalise_patches(
-                [ConfigPatch("x", "nullify_tree")], raw, expand_nullify_tree=expand
-            ),
-        )
-        assert replay == expected
+    assert _clear(raw, "x") == expected
 
 
 def test_r13_refs():
@@ -2007,13 +1988,7 @@ def test_r13_stale(action, key, value, field):
     patches = (
         ()
         if action == "fallback"
-        else (
-            ConfigPatch(
-                "display",
-                action,
-                path_tokens=("sites", 0, "properties", "building_archetype"),
-            ),
-        )
+        else (ConfigPatch("sites[0].properties.building_archetype", action),)
     )
     item = ScienceSuggestion(
         parameter="building_archetype." + field,
@@ -2158,15 +2133,11 @@ def test_r14_replay(rule):
     assert result == expected
 
 
-@pytest.mark.parametrize("normalise", [True, False])
-def test_r14_document(normalise):
+def test_r14_document():
     entry = {"ohm": {"value": 1, "ref": {"desc": "survey"}}, "ref": {"typo": 1}}
     data = {"model": {"physics": {"storage_heat": entry}}}
-    doc = ConfigDocument.from_dict(data, normalise=normalise, flatten_physics=True)
-    assert doc.data == data
-    assert list(inspect_switches(doc.data).switch_errors) == [
-        "model.physics.storage_heat"
-    ]
+    assert normalise_config(data).data == data
+    assert list(inspect_switches(data).switch_errors) == ["model.physics.storage_heat"]
 
 
 @pytest.mark.parametrize(
@@ -2312,7 +2283,7 @@ def test_r14_replay_constraints(mutation):
         change = (
             {"action": "delete"}
             if mutation == "action"
-            else {"path_tokens": ("sites", 0, "initial_states")}
+            else {"path": "sites[0].initial_states"}
         )
         item.patches = (replace(item.patches[0], **change),)
     before = deepcopy(data)
@@ -2427,21 +2398,6 @@ def test_r15_archetype_replay(field):
     _r15_reject_only_stale(data, item)
 
 
-@pytest.mark.parametrize("normalise", [True, False])
-@pytest.mark.parametrize(
-    "parameter", ["initial_states.paved.soilstore", "anthropogenic_emissions.co2"]
-)
-def test_r15_document_replay(parameter, normalise):
-    data = _r15_sites()
-    item = _r15_choice(data, parameter)
-    doc = ConfigDocument.from_dict(data, normalise=False)
-    assert doc.apply_patches(item.patches, normalise=normalise).data != data
-    doc.data["sites"].reverse()
-    with pytest.raises(ValueError, match="Stale"):
-        doc.apply_patches(item.patches, normalise=normalise)
-
-
-@pytest.mark.parametrize("route", ["dict", "text", "file"])
 @pytest.mark.parametrize("reverse", [True, False])
 @pytest.mark.parametrize(
     "public,canonical,invalid",
@@ -2450,23 +2406,13 @@ def test_r15_document_replay(parameter, normalise):
         ("leaf_area_index", "laimethod", {"value": 1, "ref": 3}),
     ],
 )
-def test_r15_clashes(route, reverse, public, canonical, invalid, tmp_path):
+def test_r15_clashes(reverse, public, canonical, invalid):
     pairs = [(public, "enabled"), (canonical, invalid)]
     data = {"model": {"physics": dict(reversed(pairs) if reverse else pairs)}}
-    text = yaml.safe_dump(data, sort_keys=False)
+    before = deepcopy(data)
     with pytest.raises(SpellingClashError, match=public):
-        if route == "dict":
-            ConfigDocument.from_dict(data, normalise=True)
-        elif route == "text":
-            ConfigDocument.from_text(text, normalise=True)
-        else:
-            path = tmp_path / "input.yml"
-            path.write_text(text, encoding="utf-8")
-            ConfigDocument.from_file(path, normalise=True)
-    if route != "dict":
-        with pytest.raises(SpellingClashError, match=public):
-            ConfigDocument.from_yaml(text if route == "text" else path, normalise=True)
-    assert ConfigDocument(data).data == data
+        normalise_config(data)
+    assert data == before
 
 
 @pytest.mark.parametrize(
@@ -2534,21 +2480,11 @@ def test_r15_expanded_group_preflight():
     data = _r15_sites()
     soil = _r15_choice(data, "initial_states.paved.soilstore")
     co2 = _r15_choice(data, "anthropogenic_emissions.co2")
-    patches = normalise_patches([*soil.patches, *co2.patches], data)
-    assert len(patches) == 3
     data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"]["x"] = True
     before = deepcopy(data)
     with pytest.raises(ValueError, match="Stale"):
-        apply_patches_in_place(data, patches)
+        apply_patches_in_place(data, [*soil.patches, *co2.patches])
     assert data == before
-
-
-def test_r15_document_rechecks_capacity():
-    data = _r15_sites()
-    item = _r15_choice(data, "initial_states.paved.soilstore")
-    data["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = 90
-    with pytest.raises(ValueError, match="Stale"):
-        ConfigDocument(data).apply_patches(item.patches)
 
 
 def test_r15_readable_family_under_legacy_key():
@@ -2559,19 +2495,14 @@ def test_r15_readable_family_under_legacy_key():
     assert collect_critical_physics_issues(data) == []
 
 
-@pytest.mark.parametrize("route", ["dict", "in_place", "document", "normalised"])
-def test_r15_standalone_plan_replay(route):
+@pytest.mark.parametrize("in_place", [False, True])
+def test_r15_standalone_plan_replay(in_place):
     data = _r15_sites()
     plan = planner_reads.plan_soilstore_initialisation_patches(data)
-    if route == "normalised":
-        plan = plan.normalised(data)
     data["sites"][1]["initial_states"]["paved"]["soilstore"] = 25
     before = deepcopy(data)
     with pytest.raises(ValueError, match="Stale"):
-        if route == "document":
-            plan.apply_to_document(ConfigDocument(data))
-        else:
-            plan.apply_to_dict(data, in_place=route == "in_place")
+        plan.apply_to_dict(data, in_place=in_place)
     assert data == before
 
 
@@ -2622,8 +2553,7 @@ def test_r16_alias(route):
         else:
             plan.apply_to_dict(data)
     # Explicitly detaching the input remains supported.
-    detached = ConfigDocument.from_dict(data, normalise=False).data
-    result = plan.apply_to_dict(detached)
+    result = plan.apply_to_dict(thaw_copy(data))
     left, right = [s["initial_states"]["paved"]["soilstore"] for s in result["sites"]]
     assert left == {"value": 100} and right == {"value": 150}
     assert left is not right and right is not shared
@@ -2633,9 +2563,7 @@ def test_r16_alias(route):
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-@pytest.mark.parametrize(
-    "route", ["raw", "normalise", "document", "expanded", "selected"]
-)
+@pytest.mark.parametrize("route", ["raw", "selected"])
 def test_r16_batch(route, reverse):
     data = _r15_sites()
     before = deepcopy(data)
@@ -2657,17 +2585,9 @@ def test_r16_batch(route, reverse):
         apply_patches_in_place(expected, [switch, *soil.patches])
         assert updated == expected
     else:
-        group = cleanup.patches
-        if route == "expanded":
-            group = normalise_patches(group, data)
-        batch = [*group, switch] if reverse else [switch, *group]
+        batch = [switch, *cleanup.patches]
         with pytest.raises(ValueError, match="Stale"):
-            if route == "normalise":
-                normalise_patches(batch, data)
-            elif route == "document":
-                ConfigDocument(data).apply_patches(batch)
-            else:
-                apply_patches_in_place(data, batch)
+            apply_patches_in_place(data, batch[::-1] if reverse else batch)
     assert data == before
 
 
@@ -2683,7 +2603,7 @@ def test_r16_transient_write(action):
             [
                 ConfigPatch(path, action, 99 if action == "set" else None),
                 *item.patches,
-                ConfigPatch(path, "set", 10, replace_raw=True),
+                ConfigPatch(path, "set", 10),
             ],
         )
     assert data == before
@@ -2741,32 +2661,24 @@ def test_r16_identity(change):
 
 
 @pytest.mark.parametrize("wrapped", [False, True])
-@pytest.mark.parametrize("route", ["direct", "tokens", "plan", "document", "signature"])
+@pytest.mark.parametrize("route", ["direct", "patch", "signature"])
 def test_r16_tuple(route, wrapped):
     values = (RefValue(2, ref={"desc": "survey"}), 3)
     raw = {"x": {"value": values} if wrapped else values}
     cleared = [{"value": None, "ref": {"desc": "survey"}}, None]
     expected = {"x": {"value": cleared} if wrapped else cleared}
     paths = [f"{'x.value' if wrapped else 'x'}[{i}]" for i in range(2)]
-    patch = ConfigPatch("x", "nullify_tree")
     if route == "signature":
         assert collect_nullifiable_paths(raw) == paths
-        _, targets = planner_reads.science_input_signature(raw, None, [patch])
+        _, targets = planner_reads.science_input_signature(
+            raw, None, [ConfigPatch("x", "nullify_tree")]
+        )
         assert targets[0][1] == tuple(tuple(parse_path_tokens(p)) for p in paths)
         return
     if route == "direct":
         assert nullify_tree_in_place(raw) == paths
-    elif route == "tokens":
-        assert apply_nullify_tree_at_tokens(raw, ("x",))
     else:
-        plan = planner_reads.PatchPlan(patches=[patch]).normalised(
-            raw, expand_nullify_tree=True
-        )
-        assert [p.path for p in plan.patches] == paths
-        if route == "document":
-            raw = ConfigDocument(raw).apply_patches(plan.patches).data
-        else:
-            apply_patches_in_place(raw, plan.patches)
+        _clear(raw, "x")
     assert raw == expected
 
 
@@ -2817,7 +2729,7 @@ def test_r16_wall_selector(reverse):
     data = _r15_sites()
     item = _r15_choice(data, "building_archetype.emissivity_wall_external")
     path = "model.physics.stebbs.same_emissivity_wall"
-    change = ConfigPatch(path, "set", 1, default_wrapped=False)
+    change = ConfigPatch(path, "set", 1)
     custom = ScienceSuggestion(path, patches=(change,), suggested_value=1, code="value.invalid")
     selected = [item, custom] if reverse else [custom, item]
     batch = [p for choice in selected for p in choice.patches]
@@ -2844,11 +2756,10 @@ def test_r16_wrapper_replacement():
 
 def test_r16_native_tuple_wrapper():
     raw = {"x": RefValue((RefValue(2, ref={"desc": "survey"}), 3))}
-    expected = {"x": {"value": [{"value": None, "ref": {"desc": "survey"}}, None]}}
-    patch = ConfigPatch("x", "nullify_tree")
     assert collect_nullifiable_paths(raw) == ["x.value[0]", "x.value[1]"]
-    for batch in ([patch], normalise_patches([patch], raw)):
-        assert apply_patches_in_place(deepcopy(raw), batch) == expected
+    assert _clear(raw, "x") == {
+        "x": {"value": [{"value": None, "ref": {"desc": "survey"}}, None]}
+    }
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -2944,7 +2855,7 @@ def test_r17_refused_switch_alias(monkeypatch, public, canonical, rule):
             RulesRegistry.catalogue()[rule], raw, inspection=inspection
         )
         assert decision.value == "unknown" and decision.blocked_by == (written,)
-        normal = ConfigDocument.from_dict(raw).data["model"]["physics"]
+        normal = normalise_config(raw).data["model"]["physics"]
         if canonical == "snow_use":
             assert (
                 inspection.src_view["model"]["physics"][canonical]
@@ -3031,22 +2942,20 @@ def test_r17_valid_siblings_of_refused_switch():
     }
     inspection = inspect_switches(data)
     assert list(inspection.switch_errors) == ["model.physics.emissions"]
-    normal = ConfigDocument.from_dict(data).data["model"]["physics"]
+    normal = normalise_config(data).data["model"]["physics"]
     assert normal["snow_use"]["value"] == 1
     assert normal["storage_heat"]["value"] == normal["ohm_inc_qf"]["value"] == 1
 
 
-@pytest.mark.parametrize("route", ["tree", "tokens", "path"])
+@pytest.mark.parametrize("route", ["tree", "patch"])
 def test_r18_direct_nullification_alias(route):
     shared = {"x": 1}
     root = {"keep": shared, "clear": (shared,)}
     with pytest.raises(ValueError, match="aliased"):
         if route == "tree":
-            nullify_tree_in_place(root, skip_keys=frozenset({"keep"}))
-        elif route == "tokens":
-            apply_nullify_tree_at_tokens(root, ("clear", 0))
+            nullify_tree_in_place(root)
         else:
-            apply_nullify_tree_at_path(root, "clear[0]")
+            _clear(root, "clear[0]")
     assert root["keep"] == {"x": 1}
     assert isinstance(root["clear"], tuple)
     assert root["clear"][0] is root["keep"]
@@ -3096,7 +3005,7 @@ def test_r18_stale_replay_in_both_orders(path, value, reverse):
         value = deepcopy(data["sites"][0]["properties"])
     before = deepcopy(data)
     item = _r15_choice(data, "initial_states.paved.soilstore")
-    edit = ConfigPatch(path, "set", value, replace_raw=True)
+    edit = ConfigPatch(path, "set", value)
     batch = [edit, *item.patches] if reverse else [*item.patches, edit]
     with pytest.raises(ValueError, match="Stale"):
         apply_patches_in_place(data, batch)
@@ -3104,11 +3013,7 @@ def test_r18_stale_replay_in_both_orders(path, value, reverse):
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-@pytest.mark.parametrize(
-    "route",
-    ["path", "tokens", "tree", "batch", "normalise", "copy", "document",
-     "document_normalise", "write", "delete", "scalar", "co2"],
-)
+@pytest.mark.parametrize("route", ["tree", "batch", "copy", "delete", "co2"])
 def test_r19_shared_reference_payload(route, reverse):
     held = RefValue([7])
     data = {"keep": held, "clear": held.value}
@@ -3116,28 +3021,14 @@ def test_r19_shared_reference_payload(route, reverse):
         data = dict(reversed(data.items()))
     patches = [ConfigPatch("first", "set", 2), ConfigPatch("clear", "nullify_tree")]
     actions = {
-        "path": lambda: apply_nullify_tree_at_path(data, "clear"),
-        "tokens": lambda: apply_nullify_tree_at_tokens(data, ("clear",)),
         "tree": lambda: nullify_tree_in_place(data),
         "batch": lambda: apply_patches_in_place(data, patches),
-        "normalise": lambda: normalise_patches(patches, data),
         "copy": lambda: planner_reads.PatchPlan(patches).apply_to_dict(data),
-        "write": lambda: write_path(data, "clear[0]", 2),
-        "delete": lambda: delete_path(data, "clear"),
-        "scalar": lambda: write_scalar(data, "clear", 2),
+        "delete": lambda: apply_patches_in_place(data, [ConfigPatch("clear", "delete")]),
         "co2": lambda: yaml_helpers.nullify_co2_block_recursive(data),
     }
-    if route in {"document", "document_normalise"}:
-        # ConfigDocument works on its own detached copy, so the caller's
-        # aliasing does not reach the patched document.
-        patched = ConfigDocument(data).apply_patches(patches)
-        assert patched.data["clear"] == [None]
-        assert document.unwrap_entry(patched.data["keep"]) == [7]
-        if route == "document_normalise":
-            ConfigDocument(data).normalise_patches(patches)
-    else:
-        with pytest.raises(ValueError, match="aliased"):
-            actions[route]()
+    with pytest.raises(ValueError, match="aliased"):
+        actions[route]()
     assert set(data) == {"keep", "clear"}
     assert data["keep"] is held and data["clear"] is held.value
     assert held.value == [7]
@@ -3164,7 +3055,7 @@ def test_r19_indirect_alias(wrap):
     target = [7]
     data = {"clear": target, "keep": wrap(target)}
     with pytest.raises(ValueError, match="aliased"):
-        apply_nullify_tree_at_path(data, "clear")
+        _clear(data)
     assert data["clear"] is target and target == [7]
 
 
@@ -3177,7 +3068,7 @@ def test_r19_shared_object(factory):
     shared = factory()
     data = {"a": shared, "b": shared, "clear": [7]}
     with pytest.raises(ValueError, match="aliased"):
-        apply_nullify_tree_at_path(data, "clear")
+        _clear(data)
     assert data["a"] is data["b"] is shared and data["clear"] == [7]
 
 
@@ -3186,7 +3077,7 @@ def test_r19_shared_ref_and_cycle():
     for peer in (RefValue.model_construct(value=2, ref=held.ref), held.ref):
         data = {"x": held, "y": peer}
         with pytest.raises(ValueError, match="aliased"):
-            normalise_patches([ConfigPatch("x", "set", 3)], data)
+            apply_patches_in_place(data, [ConfigPatch("x", "set", 3)])
     cycle = RefValue([])
     cycle.value.append(cycle)
     with pytest.raises(ValueError, match="cyclic"):
@@ -3199,125 +3090,22 @@ def test_r19_tuple_science_replay(in_place):
     data["sites"] = tuple(data["sites"])
     paved = data["sites"][0]["initial_states"]["paved"]
     paved["tsfc"] = 12
-    plan = planner_reads.plan_soilstore_initialisation_patches(data).normalised(data)
+    plan = planner_reads.plan_soilstore_initialisation_patches(data)
     paved["tsfc"] = 19
-    expected = deepcopy(data)
-    updated = plan.apply_to_dict(data, in_place=in_place)
-    assert updated["sites"][0]["initial_states"]["paved"]["soilstore"] == 100
-    updated["sites"][1]["extra"] = expected["sites"][1]["extra"] = "later"
-    apply_patches_in_place(updated, plan.invert())
-    assert isinstance(updated["sites"], tuple)
-    assert updated == expected
-
-
-@pytest.mark.parametrize("subset", [slice(None), slice(1, 2), slice(0, 1)])
-def test_r19_tuple_slices(subset):
-    data = {"t": ((10, 20), {"values": (30, 40)})}
-    batch = normalise_patches(
-        [ConfigPatch("t[0][0]", "set", 99), ConfigPatch("t[1].values[0]", "set", 98)],
-        data,
-    )
-    assert [p.tuple_ancestors for p in batch] == [
-        (("t",), ("t", 0)), (("t",), ("t", 1, "values")),
-    ]
-    chosen = batch[subset]
-    apply_patches_in_place(data, chosen)
-    if batch[0] in chosen:
-        data["t"][0][1] = 21
-    if batch[1] in chosen:
-        data["t"][1]["values"][1] = 41
-    apply_patches_in_place(data, invert_patches(chosen))
-    assert data == {"t": ((10, 21 if batch[0] in chosen else 20),
-                          {"values": (30, 41 if batch[1] in chosen else 40)})}
-
-
-@pytest.mark.parametrize("action", ["set", "delete", "nullify_tree"])
-def test_r19_tuple_rollback(action):
-    data = {"t": ({"x": {"value": 2, "ref": {"desc": "a"}}, "n": None}, 7)}
-    raw = [ConfigPatch("t[0].x", action)]
-    if action == "set":
-        raw = [ConfigPatch(f"t[0].{k}.y", "set", 3) for k in ("n", "new")]
-    batch = normalise_patches(raw, data)
-    expected = deepcopy(data)
-    apply_patches_in_place(data, batch)
-    data["t"][0]["other"] = expected["t"][0]["other"] = 5
-    apply_patches_in_place(data, invert_patches(batch))
-    assert data == expected
-
-
-@pytest.mark.parametrize("drift", [[], "invalid", {}, None])
-def test_r19_tuple_drift_is_atomic(drift):
-    data = {"t": (10, 20), "other": 0}
-    batch = normalise_patches(
-        [ConfigPatch("t[1]", "set", 99), ConfigPatch("other", "set", 1)], data
-    )
-    apply_patches_in_place(data, batch)
-    data["t"] = drift
-    with pytest.raises(ValueError):
-        apply_patches_in_place(data, invert_patches(batch))
-    assert data == {"t": drift, "other": 1}
-
-
-def test_r19_absent_delete_does_not_own_later_entry():
-    data = {"t": ({},)}
-    batch = normalise_patches([ConfigPatch("t[0].x", "delete")], data)
-    apply_patches_in_place(data, batch)
-    data["t"][0]["x"] = 3
-    apply_patches_in_place(data, invert_patches(batch))
-    assert data == {"t": ({"x": 3},)}
+    before = deepcopy(data)
+    expected = {**deepcopy(data), "sites": list(deepcopy(data["sites"]))}
+    for row in expected["sites"]:
+        row["initial_states"]["paved"]["soilstore"] = 100
+    assert plan.apply_to_dict(data, in_place=in_place) == expected
+    assert data == (expected if in_place else before)
 
 
 def test_r19_proxy_backing_alias():
     target = {"x": 7}
     data = {"keep": MappingProxyType(target), "clear": target}
     with pytest.raises(ValueError, match="aliased"):
-        apply_nullify_tree_at_path(data, "clear")
+        _clear(data)
     assert data["keep"]["x"] == 7
-
-
-def test_r19_same_tuple_inverted_in_parts():
-    data = {"t": (1, 2, 3)}
-    batch = normalise_patches(
-        [ConfigPatch("t[0]", "set", 10), ConfigPatch("t[1]", "set", 20)], data
-    )
-    apply_patches_in_place(data, batch)
-    data["t"][2] = 30
-    apply_patches_in_place(data, invert_patches(batch[1:]))
-    assert data["t"] == (10, 2, 30)
-    apply_patches_in_place(data, invert_patches(batch[:1]))
-    assert data["t"] == (1, 2, 30)
-
-
-@pytest.mark.parametrize("initial", [{}, {"new": None}, {"new": {"value": None, "ref": {"desc": "x"}}}])
-@pytest.mark.parametrize("suffix,keep", [("y", True), ("b.y", True), ("b.y", False)])
-def test_r20_prune_created_chain(initial, suffix, keep):
-    data = {"t": (deepcopy(initial),)}
-    wrapped = isinstance(initial.get("new"), dict)
-    path = "t[0].new.value" if wrapped else "t[0].new"
-    patch = ConfigPatch(f"{path}.{suffix}", "set", 3, default_wrapped=False)
-    plan = planner_reads.PatchPlan([patch]).normalised(data)
-    plan.apply_to_dict(data, in_place=True)
-    branch = data["t"][0]["new"]
-    if keep:
-        (branch["value"] if wrapped else branch)["keep"] = 5
-    expected = deepcopy(initial)
-    if keep:
-        if wrapped:
-            expected["new"]["value"] = {"keep": 5}
-        else:
-            expected["new"] = {"keep": 5}
-    apply_patches_in_place(data, plan.invert())
-    assert data == {"t": (expected,)}
-
-
-def test_r20_inner_sibling_survives_normalised_inverse():
-    data = {"a": None}
-    batch = normalise_patches([ConfigPatch("a.b.y", "set", 3)], data)
-    apply_patches_in_place(data, batch)
-    data["a"]["b"]["keep"] = 5
-    inverse = normalise_patches(invert_patches(batch), data)
-    apply_patches_in_place(data, inverse)
-    assert data == {"a": {"b": {"keep": 5}}}
 
 
 class _BackingMapping(Mapping):
@@ -3365,8 +3153,7 @@ class _BackingSet(Set):
 
 @pytest.mark.parametrize("wrapper", [ChainMap, _BackingMapping, _BackingSequence, _BackingSet])
 @pytest.mark.parametrize("reverse", [False, True])
-@pytest.mark.parametrize("route", ["path", "batch", "normalise"])
-def test_r20_wrapper_alias(wrapper, reverse, route):
+def test_r20_wrapper_alias(wrapper, reverse):
     shared = [7] if wrapper is _BackingSequence else {"x": 7}
     original = deepcopy(shared)
     held = wrapper(shared)
@@ -3375,12 +3162,7 @@ def test_r20_wrapper_alias(wrapper, reverse, route):
         data = dict(reversed(data.items()))
     batch = [ConfigPatch("first", "set", 2), ConfigPatch("clear", "nullify_tree")]
     with pytest.raises(ValueError, match="aliased"):
-        if route == "path":
-            apply_nullify_tree_at_path(data, "clear")
-        elif route == "batch":
-            apply_patches_in_place(data, batch)
-        else:
-            normalise_patches(batch, data)
+        apply_patches_in_place(data, batch)
     assert set(data) == {"clear", "keep"} and data["keep"] is held
     assert data["clear"] is shared and shared == original
 
@@ -3388,8 +3170,7 @@ def test_r20_wrapper_alias(wrapper, reverse, route):
 @pytest.mark.parametrize("wrapper", [ChainMap, _BackingMapping, _BackingSequence, _BackingSet])
 def test_r20_distinct_wrapper(wrapper):
     backing = [[1]] if wrapper is _BackingSequence else {"a": [1]}
-    data = {"clear": {"x": 7}, "keep": wrapper(backing)}
-    assert apply_nullify_tree_at_path(data, "clear")
+    data = _clear({"clear": {"x": 7}, "keep": wrapper(backing)})
     assert data["clear"] == {"x": None}
     assert backing == ([[1]] if wrapper is _BackingSequence else {"a": [1]})
 
@@ -3430,7 +3211,7 @@ def test_r20_local_suffix_site_reads(size):
     rows = Rows({"gridiv": i, "x": 0, "y": 0} for i in range(size))
     prefix = {"sites": rows}
     groups = [
-        [ConfigPatch(f"sites[{i}].{key}", "set", 1, replace_raw=True)]
+        [ConfigPatch(f"sites[{i}].{key}", "set", 1)]
         for i in range(size) for key in ("x", "y")
     ]
     suffixes = planner_reads._local_suffixes(groups, size)
@@ -3438,7 +3219,7 @@ def test_r20_local_suffix_site_reads(size):
     visits = 0
     for i in range(size):
         rows.visits = 0
-        staged = planner_reads._stage_suffix(prefix, groups, suffixes, 2 * i, None, final)
+        staged = planner_reads._stage_suffix(prefix, groups, suffixes, 2 * i, final)
         visits += rows.visits
         sites = planner_reads._iter_sites(staged)
         assert len(sites) == size and sites[i] == {"gridiv": i, "x": 0, "y": 1}
@@ -3477,20 +3258,14 @@ def test_r21_reject_mutation_hooks_before_batch(kind, action):
     assert branch == ({"x": 1} if kind is _LockedDict else [1])
 
 
-@pytest.mark.parametrize("route", ["batch", "tree", "tokens", "path", "delete"])
+@pytest.mark.parametrize("route", ["batch", "tree"])
 def test_r21_reject_detached_root(route):
     target = UserDict({"x": 1})
     with pytest.raises(TypeError):
         if route == "tree":
             nullify_tree_in_place(target)
-        elif route == "batch":
-            apply_patches_in_place(target, [ConfigPatch("x", "set", 2)])
-        elif route == "delete":
-            delete_path(target, "x")
-        elif route == "tokens":
-            apply_nullify_tree_at_tokens(target, ("x",))
         else:
-            apply_nullify_tree_at_path(target, "x")
+            apply_patches_in_place(target, [ConfigPatch("x", "set", 2)])
     assert target == {"x": 1}
 
 
@@ -3500,10 +3275,12 @@ def test_r21_nested_mapping_updates_caller():
     assert target == {"child": {"x": None}}
 
 
-@pytest.mark.parametrize("route", ["batch", "tree", "tokens", "path"])
-def test_r21_live_write_failure_restores_nested_objects(monkeypatch, route):
+@pytest.mark.parametrize("in_tuple", [False, True])
+@pytest.mark.parametrize("route", ["batch", "tree"])
+def test_r21_live_write_failure_restores_nested_objects(monkeypatch, route, in_tuple):
     branch = OrderedDict(x=1, y=2)
-    target = {"child": branch}
+    child = (branch,) if in_tuple else branch
+    target = {"child": child}
     write = document._write_tokens
 
     def fail_after_write(root, tokens, *args, **kwargs):
@@ -3516,42 +3293,31 @@ def test_r21_live_write_failure_restores_nested_objects(monkeypatch, route):
     with pytest.raises(RuntimeError, match="live error"):
         if route == "tree":
             nullify_tree_in_place(target)
-        elif route == "tokens":
-            apply_nullify_tree_at_tokens(target, ("child",))
-        elif route == "path":
-            apply_nullify_tree_at_path(target, "child")
         else:
-            apply_patches_in_place(target, [ConfigPatch("child", "nullify_tree")])
-    assert target["child"] is branch
+            _clear(target, "child")
+    assert target["child"] is child
     assert list(branch.items()) == [("x", 1), ("y", 2)]
 
 
-@pytest.mark.parametrize("route", ["direct", "normalise", "selected"])
 @pytest.mark.parametrize(
-    "hint", [{"original_style": "bare"}, {"original_ref": {"ID": "spoof"}}]
+    "parameter,change",
+    [
+        ("initial_states.paved.soilstore", {"new_value": 90}),
+        ("initial_states.paved.soilstore", {"action": "nullify_tree"}),
+        (
+            "initial_states.paved.soilstore",
+            {"path": "sites[1].initial_states.paved.soilstore"},
+        ),
+        ("anthropogenic_emissions.co2", {"skip_keys": ("x",)}),
+    ],
 )
-def test_r21_bind_forward_metadata(route, hint):
+def test_r21_bind_forward_metadata(parameter, change):
     data = _r15_sites()
-    data["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": 150}
-    item = _r15_choice(data, "initial_states.paved.soilstore")
     before = deepcopy(data)
-    (patch,) = item.patches
-    changed = replace(patch, had_original=None, **hint)
-    if route == "selected":
-        errors = []
-        updated, applied = apply_science_suggestions(
-            data, [replace(item, patches=(changed,))], None, None, errors
-        )
-        assert errors and not applied and updated == before
-    else:
-        with pytest.raises(ValueError, match="Stale science patch"):
-            if route == "direct":
-                apply_patches_in_place(data, [changed])
-            else:
-                normalise_patches([changed], data)
+    item = _r15_choice(data, parameter)
+    with pytest.raises(ValueError, match="Stale science patch"):
+        apply_patches_in_place(data, [replace(p, **change) for p in item.patches])
     assert data == before
-    apply_patches_in_place(data, normalise_patches(item.patches, data))
-    assert data["sites"][0]["initial_states"]["paved"]["soilstore"] == {"value": 100}
 
 
 @pytest.mark.parametrize(
@@ -3834,7 +3600,7 @@ def test_r22_dataclass_dict_alias(reverse):
     if reverse:
         data = dict(reversed(data.items()))
     with pytest.raises(ValueError, match="aliased"):
-        apply_nullify_tree_at_path(data, "clear")
+        _clear(data)
     assert bag["saved"] is data["clear"] is shared and shared == {"x": 7}
 
 
@@ -3869,11 +3635,10 @@ def test_r22_disjoint_collection_storage(kind, alias):
     data = {"keep": bag, "clear": {"x": 7}}
     if alias:
         with pytest.raises(ValueError, match="aliased"):
-            apply_nullify_tree_at_path(data, "clear")
+            _clear(data)
         assert data["clear"] == {"x": 7}
     else:
-        assert apply_nullify_tree_at_path(data, "clear")
-        assert data["clear"] == {"x": None}
+        assert _clear(data)["clear"] == {"x": None}
         assert second == {"c": 2}
     assert first == {"a": 1}
 
@@ -3899,7 +3664,7 @@ def test_r22_filtered_rollback(monkeypatch, kind, failure):
     data = {"rows": rows, "x": branch}
     if failure == "syntax":
         with pytest.raises(ValueError, match="Malformed"):
-            delete_path(data, "bad[")
+            apply_patches_in_place(data, [ConfigPatch("bad[", "delete")])
     elif failure == "preflight":
         with pytest.raises(TypeError, match="Unsupported iteration hooks"):
             apply_patches_in_place(data, [ConfigPatch("x.a", "set", 2)])
@@ -3932,48 +3697,6 @@ def test_r22_filtered_rollback(monkeypatch, kind, failure):
         assert list(base.items(rows)) == [("a", 1), ("b", 0), ("c", 2)]
 
 
-@pytest.mark.parametrize("order", ["first", "last", "whole"])
-@pytest.mark.parametrize("missing,nested", [(False, False), (True, False), (False, True)])
-@pytest.mark.parametrize("keep", [False, True])
-def test_r22_sibling_inversion(order, missing, nested, keep):
-    original = {"t": ({} if missing else {"a": None},)}
-    data = deepcopy(original)
-    other = "t[0].a.sub.y" if nested else "t[0].a.y"
-    batch = normalise_patches(
-        [ConfigPatch("t[0].a.x", "set", 1), ConfigPatch(other, "set", 2)], data
-    )
-    apply_patches_in_place(data, batch)
-    if keep:
-        data["t"][0]["a"]["keep"] = 99
-    parts = [batch[:1], batch[1:]]
-    if order == "last":
-        parts.reverse()
-    elif order == "whole":
-        parts = [batch]
-    for part in parts:
-        apply_patches_in_place(data, invert_patches(part))
-        assert isinstance(data["t"], tuple)
-    assert data == ({"t": ({"a": {"keep": 99}},)} if keep else original)
-
-
-@pytest.mark.parametrize("action", ["set", "delete"])
-def test_r22_ancestor_replacement(action):
-    data = {"t": ({"a": None},)}
-    batch = normalise_patches(
-        [
-            ConfigPatch("t[0].a.x", "set", 1),
-            ConfigPatch("t[0].a", action, {"fresh": 2}),
-            ConfigPatch("t[0].a.y", "set", 3),
-        ],
-        data,
-    )
-    assert batch[0].created_ancestor == (("t", 0, "a"), True)
-    assert batch[2].created_ancestor == (None if action == "set" else (("t", 0, "a"), False))
-    apply_patches_in_place(data, batch)
-    apply_patches_in_place(data, invert_patches(batch))
-    assert data == {"t": ({"a": None},)}
-
-
 @pytest.mark.parametrize(
     "hook", ["__getitem__", "__iter__", "__len__", "__contains__", "get", "items", "keys", "values"]
 )
@@ -3983,7 +3706,7 @@ def test_r22_reject_incompatible_reads(hook):
 
     branch = type("Custom", (dict,), {hook: unexpected_read})(x=1)
     with pytest.raises(TypeError, match="hooks"):
-        apply_nullify_tree_at_path({"target": branch}, "target")
+        _clear({"clear": branch})
     assert list(dict.items(branch)) == [("x", 1)]
 
 
@@ -4016,43 +3739,14 @@ def test_r22_wall_candidate_rows(path, expected):
             return super().__getitem__(index)
 
     data = {"sites": Rows({"gridiv": idx} for idx in range(3))}
-    patch = ConfigPatch(path, "delete", path_tokens=() if not path else None)
+    patch = ConfigPatch(path, "delete")
     item = ScienceSuggestion(parameter="x", patches=(patch,), code="value.invalid")
     hits = list(planner_reads._unsafe_wall_targets(data, [item]))
     assert visited == expected
     assert {idx for idx, _, _ in hits} == set(expected)
 
 
-@pytest.mark.parametrize("coalesce", [False, True])
-@pytest.mark.parametrize("raw", [False, True])
-@pytest.mark.parametrize("deep", [False, True])
-@pytest.mark.parametrize("nested", [False, True])
-@pytest.mark.parametrize("was_none", [False, True])
-def test_r23_explicit_branch_owns_its_children(coalesce, raw, deep, nested, was_none):
-    root = {"a": None} if was_none else {}
-    original = {"t": (root,)} if nested else root
-    path = "t[0].a" if nested else "a"
-    leaf = "deep.y" if deep else "y"
-    batch = normalise_patches(
-        [
-            ConfigPatch(f"{path}.x", "set", 1),
-            ConfigPatch(f"{path}.x", "delete"),
-            ConfigPatch(f"{path}.sub", "set", {}, replace_raw=raw, default_wrapped=raw),
-            ConfigPatch(f"{path}.sub.{leaf}", "set", 2),
-        ],
-        original,
-        coalesce=coalesce,
-    )
-    written = apply_patches_in_place(deepcopy(original), batch)
-    undo = invert_patches(batch[-1:])
-    assert undo[0].repack_tuples == ((("t",),) if nested else ())
-    partial = apply_patches_in_place(deepcopy(written), undo)
-    expected = {"a": {"sub": {}}}
-    assert partial == ({"t": (expected,)} if nested else expected)
-    assert apply_patches_in_place(written, invert_patches(batch)) == original
-
-
-@pytest.mark.parametrize("operation", ["batch", "prepare", "thaw", "write", "delete", "clear"])
+@pytest.mark.parametrize("operation", ["batch", "prepare", "thaw", "clear"])
 def test_r23_filtered_tuple_is_never_opened(operation):
     class Filtered(tuple):
         def __iter__(self):
@@ -4064,8 +3758,6 @@ def test_r23_filtered_tuple_is_never_opened(operation):
         "batch": lambda: apply_patches_in_place(data, [ConfigPatch("t[0]", "set", 9)]),
         "prepare": lambda: document._prepare_working_dict(data),
         "thaw": lambda: thaw_copy(data),
-        "write": lambda: write_path(data, "t[0]", 9),
-        "delete": lambda: delete_path(data, "t"),
         "clear": lambda: nullify_tree_in_place(data),
     }
     with pytest.raises(TypeError, match="Unsupported tuple hooks on Filtered"):
@@ -4079,12 +3771,12 @@ def test_r23_tuple_hooks_rejected_before_access(hook):
         raise AssertionError("tuple hook invoked")
 
     row = type("Custom", (tuple,), {hook: unexpected})((1, 0, 2))
-    with pytest.raises(TypeError, match="tuple hooks"):
-        write_path({"t": row}, "t[0]", 9)
+    for use in (_clear, document._assert_no_aliased_containers):
+        with pytest.raises(TypeError, match="tuple hooks"):
+            use({"clear": row})
 
 
-@pytest.mark.parametrize("tokens", [False, True])
-def test_r23_failed_write_restores_live_tuple(tokens):
+def test_r23_failed_write_restores_live_tuple():
     class FilteredDict(dict):
         def items(self):
             return [(k, v) for k, v in super().items() if v]
@@ -4093,24 +3785,26 @@ def test_r23_failed_write_restores_live_tuple(tokens):
     original = (row,)
     data = {"t": original}
     with pytest.raises(TypeError, match="iteration hooks"):
-        if tokens:
-            document.write_tokens(data, ("t", 0, "x"), 2)
-        else:
-            write_path(data, "t[0].x", 2)
+        apply_patches_in_place(data, [ConfigPatch("t[0].x", "set", 2)])
     assert type(data["t"]) is tuple and data["t"] is original
     assert data["t"][0] is row and list(dict.items(row)) == [("x", 1)]
 
 
+def test_frozen_views_can_be_made_again_and_again():
+    # The content of a view is kept by its address, which the next view may get.
+    for n in range(50):
+        assert len(deep_freeze({"x": np.zeros(n)})["x"]) == n
+
+
 def test_r23_namedtuple_and_frozen_tuple_reads():
-    triple = namedtuple("Triple", "a b c")
-    data = {"t": triple(1, 0, 2)}
-    assert write_path(data, "t[0]", 9)
-    assert data["t"] == [9, 0, 2]
+    edit = [ConfigPatch("t[0]", "set", 9)]
+    data = {"t": namedtuple("Triple", "a b c")(1, 0, 2)}
+    assert document._prepare_working_dict(data) == {"t": (1, 0, 2)}
+    assert apply_patches_in_place(data, edit) == {"t": [9, 0, 2]}
     frozen = deep_freeze([np.array([1, 0, 2])])
     for copied in (document._copy_payload(frozen), thaw_copy(frozen)):
         np.testing.assert_array_equal(copied[0], [1, 0, 2])
-    data = {"t": frozen}
-    assert write_path(data, "t[0]", 9)
+    assert apply_patches_in_place({"t": frozen}, edit) == {"t": [9]}
     np.testing.assert_array_equal(frozen[0], [1, 0, 2])
 
 
@@ -4216,7 +3910,7 @@ def test_r23_suffix_matches_full_replay(case):
         ]
     elif case == "replace":
         groups.extend([
-            [ConfigPatch("sites[0]", "set", {"gridiv": 2}, replace_raw=True)],
+            [ConfigPatch("sites[0]", "set", {"gridiv": 2})],
             [ConfigPatch("sites[0].name", "set", "changed")],
         ])
     identities = planner_reads.SiteIdentityIndex(data)
@@ -4254,9 +3948,7 @@ def test_r23_omitting_resize_cannot_create_a_new_site():
     assert data == {"sites": [{}]}
 
 
-@pytest.mark.parametrize(
-    "route", ["collect", "selected", "pipeline", "document", "normalise", "in_place"]
-)
+@pytest.mark.parametrize("route", ["collect", "selected", "pipeline", "in_place"])
 def test_r24_filtered_emissions(route):
     class FilteredDict(dict):
         def items(self):
@@ -4269,29 +3961,15 @@ def test_r24_filtered_emissions(route):
     }
     item = _r15_choice(data, "anthropogenic_emissions.co2")
     data["model"]["physics"] = FilteredDict(emissions=11)
-    if route == "document":
-        # ConfigDocument detaches the payload on construction, so the patch
-        # applies to its own copy and never reaches the caller's FilteredDict.
-        doc = ConfigDocument(data)
-        patched = doc.apply_patches(item.patches)
-        site_props = patched.data["sites"][0]["properties"]
-        assert site_props["anthropogenic_emissions"]["co2"] == {
-            "emission_co2_point_source": None
-        }
-    else:
-        with pytest.raises(
-            TypeError, match="Unsupported iteration hooks on FilteredDict"
-        ):
-            if route == "collect":
-                collect_science_suggestions(data, None, None)
-            elif route == "selected":
-                apply_science_suggestions(data, [item], None, None)
-            elif route == "pipeline":
-                science_checks.run_scientific_adjustment_pipeline(data, None, None)
-            elif route == "normalise":
-                normalise_patches(item.patches, data)
-            else:
-                apply_patches_in_place(data, item.patches)
+    with pytest.raises(TypeError, match="Unsupported iteration hooks on FilteredDict"):
+        if route == "collect":
+            collect_science_suggestions(data, None, None)
+        elif route == "selected":
+            apply_science_suggestions(data, [item], None, None)
+        elif route == "pipeline":
+            science_checks.run_scientific_adjustment_pipeline(data, None, None)
+        else:
+            apply_patches_in_place(data, item.patches)
     assert data["model"]["physics"]["emissions"] == 11
     assert co2 == {"emission_co2_point_source": 7}
 
@@ -4318,58 +3996,28 @@ def _r24_soil_sites(count):
     ]}
 
 
-@pytest.mark.parametrize(
-    "entry,expected",
-    [
-        (150, 100),
-        ({"value": 150}, {"value": 100}),
-        (
-            {"value": 150, "ref": {"desc": "survey"}},
-            {"value": 100, "ref": {"desc": "survey"}},
-        ),
-    ],
-)
-def test_r24_deleted_soilstore_style(entry, expected):
-    data = _r24_soil_sites(1)
-    data["sites"][0]["initial_states"]["paved"]["soilstore"] = entry
-    path = "sites[0].initial_states.paved.soilstore"
-    doc = ConfigDocument(data).apply_patches([ConfigPatch(path, "delete")])
-    plan = planner_reads.plan_soilstore_initialisation_patches(doc.data)
-    assert len(plan.patches) == 1 and plan.patches[0].had_original is False
-    updated = doc.apply_patches(plan.patches, normalise=True)
-    assert updated.data["sites"][0]["initial_states"]["paved"]["soilstore"] == expected
-    assert "soilstore" not in doc.data["sites"][0]["initial_states"]["paved"]
-    doc.data["sites"][0]["properties"]["land_cover"]["paved"]["soilstorecap"] = 80
-    with pytest.raises(ValueError, match="Stale science patch group"):
-        doc.apply_patches(plan.patches, normalise=True)
-
-
-@pytest.mark.parametrize("route", ["document", "mapping"])
-def test_r24_replay_site_visits(monkeypatch, route):
+def test_r24_replay_site_visits(monkeypatch):
     counts = [0, 0]
 
     def counted(func, index):
         def visit(target, *args, **kwargs):
-            data = target.data if isinstance(target, ConfigDocument) else target
-            counts[index] += len(data.get("sites", ()))
+            counts[index] += len(target.get("sites", ()))
             return func(target, *args, **kwargs)
 
         return visit
 
-    for module in (document, patch_normaliser, planner_reads):
-        names = ("_prepare_working_dict", "_assert_no_aliased_containers")
+    names = ("_prepare_working_dict", "_assert_no_aliased_containers")
+    for module in (document, planner_reads):
         for index, name in enumerate(names):
-            monkeypatch.setattr(module, name, counted(getattr(module, name), index))
+            if hasattr(module, name):
+                monkeypatch.setattr(module, name, counted(getattr(module, name), index))
 
     def measure(size):
         data = _r24_soil_sites(size)
         plan = planner_reads.plan_soilstore_initialisation_patches(data)
         assert len(plan.patches) == size
         counts[:] = [0, 0]
-        if route == "document":
-            updated = ConfigDocument(data).apply_patches(plan.patches, normalise=True).data
-        else:
-            updated = apply_patches_in_place(data, normalise_patches(plan.patches, data))
+        updated = apply_patches_in_place(data, plan.patches)
         assert all(
             row["initial_states"]["paved"]["soilstore"] == 100 for row in updated["sites"]
         )
@@ -4397,25 +4045,17 @@ def test_r24_invalid_timestep_and_negative_frequency():
     )
 
 
-@pytest.mark.parametrize("route", ["write", "invert", "index"])
-def test_r24_userdict_tuple_sibling(route):
+@pytest.mark.parametrize(
+    "path,expected",
+    [
+        ("block.x", {"x": 9, "keep": (1, 2)}),
+        ("block.keep[0]", {"x": 1, "keep": [9, 2]}),
+    ],
+)
+def test_r24_userdict_tuple_sibling(path, expected):
     block = UserDict({"x": 1, "keep": (1, 2)})
-    data = {"block": block}
-    if route == "index":
-        assert write_path(data, "block.keep[0]", 9)
-        assert data == {"block": {"x": 1, "keep": [9, 2]}}
-    else:
-        if route == "write":
-            assert write_path(data, "block.x", 2)
-        else:
-            patches = normalise_patches([ConfigPatch("block.x", "set", 2)], data)
-            apply_patches_in_place(data, patches)
-        assert data == {"block": {"x": 2, "keep": (1, 2)}}
-        assert type(data["block"]["keep"]) is tuple
-        if route == "invert":
-            apply_patches_in_place(data, invert_patches(patches))
-            assert data == {"block": {"x": 1, "keep": (1, 2)}}
-            assert type(data["block"]["keep"]) is tuple
+    data = apply_patches_in_place({"block": block}, [ConfigPatch(path, "set", 9)])
+    assert data == {"block": expected}
     assert type(data["block"]) is dict
     assert block == {"x": 1, "keep": (1, 2)}
 
@@ -4442,23 +4082,6 @@ def test_r24_replay_and_conflicts_use_the_written_copy(monkeypatch):
     assert len(seen) == 2 and all(state is updated for state in seen)
     assert data["sites"][0]["initial_states"]["paved"]["soilstore"] == 150
     assert updated["sites"][0]["initial_states"]["paved"]["soilstore"] == 100
-
-
-def test_r25_partial_undo_preserves_explicit_null_branch():
-    data = {}
-    patches = normalise_patches(
-        [
-            ConfigPatch("a.sub", "set", None, replace_raw=True),
-            ConfigPatch("a.sub.y", "set", 2),
-        ],
-        data,
-    )
-    apply_patches_in_place(data, patches)
-    assert data == {"a": {"sub": {"y": {"value": 2}}}}
-    apply_patches_in_place(data, invert_patches([patches[1]]))
-    assert data == {"a": {"sub": None}}
-    apply_patches_in_place(data, invert_patches([patches[0]]))
-    assert data == {}
 
 
 def test_r25_selected_science_suggestion_preserves_tuple_input(monkeypatch):

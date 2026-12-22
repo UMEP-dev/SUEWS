@@ -7,8 +7,8 @@ mapping:
 
 - ``--science-fixes suggest`` runs once with **zero** ``deepcopy`` calls.
 - ``--science-fixes apply`` runs once and applies the exact same patch list in
-  a single pass via :class:`ConfigDocument`, preserving bare scalars,
-  ``RefValue`` wrappers, and ``ref`` metadata uniformly.
+  a single pass, preserving bare scalars, ``RefValue`` wrappers, and ``ref``
+  metadata uniformly.
 """
 
 from __future__ import annotations
@@ -57,15 +57,13 @@ from ..rules.typed_view import (
 )
 from .document import (
     _PATH_SEQUENCES,
-    ConfigDocument,
     ConfigPatch,
-    MappingKey,
     _apply_verified_patches_in_place,
     _assert_no_aliased_containers,
+    _collect_nullifiable_token_entries,
     _copy_document_value,
     _copy_payload,
     _prepare_working_dict,
-    _resolve_patch_write_metadata,
     _SequenceOverlay,
     apply_patches_in_place,
     nullify_tree_in_place,
@@ -76,19 +74,12 @@ from .document import (
     unwrap_entry,
 )
 from .patch_normaliser import (
-    PatchConflict,
-    _collect_nullifiable_token_entries,
-    _normalise_group_for_replay,
     _resolve_patch_tokens,
     _strict_equal,
     _strict_hashable_key,
     _tokens_overlap,
     collect_nullifiable_values,
-    detect_patch_conflicts,
-    invert_patches,
-    normalise_owned_patches,
 )
-from .style_ledger import StyleLedger
 
 SURFACE_TYPES: tuple[str, ...] = (
     "paved",
@@ -189,21 +180,11 @@ class PlannedAdjustment:
 
 def science_write_signature(patch: ConfigPatch) -> tuple:
     """Canonical target and forward write, independent of the display text."""
-    style, ref, has_ref = (
-        _resolve_patch_write_metadata(patch) if patch.action == "set" else (None, None, None)
-    )
     return (
         _resolve_patch_tokens(patch),
         patch.action,
         frozenset(patch.skip_keys),
         _copy_payload(patch.new_value),
-        patch.replace_raw,
-        patch.repack_tuples,
-        patch.prune_ancestor,
-        patch.default_wrapped,
-        style,
-        _copy_payload(ref),
-        has_ref,
     )
 
 
@@ -337,10 +318,7 @@ class ScienceReplay:
     writes: tuple
     inputs: tuple
 
-    def matches(
-        self, data, fresh, group, *, planned_identity=None, identities=None,
-        style_ledger: StyleLedger | None = None,
-    ):
+    def matches(self, data, fresh, group, *, planned_identity=None, identities=None):
         """Check both the fresh plan and the selected patches against the original."""
         if fresh is None or not _strict_equal(self.key, science_group_key(fresh)):
             return False
@@ -359,14 +337,7 @@ class ScienceReplay:
         )
         if self.inputs[0] is None or not _strict_equal(expected, inputs):
             return False
-        selected = tuple(map(science_write_signature, group))
-        if _strict_equal(self.writes, selected):
-            return True
-        # Normalisation also records explicit write styles on scalar sets.
-        if not all(p.path_tokens is not None for p in group):
-            return False
-        expanded = _normalise_group_for_replay(fresh.patches, data, style_ledger)
-        return _strict_equal(selected, tuple(map(science_write_signature, expanded)))
+        return _strict_equal(self.writes, tuple(map(science_write_signature, group)))
 
 
 def science_group_key(item):
@@ -395,10 +366,7 @@ def _wall_targets(item):
         return
 
     for tokens in paths:
-        malformed = getattr(item, "patches", ()) and any(
-            not isinstance(t, (int, str, MappingKey)) or isinstance(t, bool) for t in tokens
-        )
-        if malformed or not tokens or tokens == ("sites",):
+        if tokens == ("sites",):
             yield None, ()
         elif tokens[0] == "sites":
             index = tokens[1]
@@ -461,7 +429,7 @@ def _local_write_site(patch):
     if len(tokens) < 3 or tokens[0] != "sites":
         return None
     index = tokens[1]
-    if type(index) is not int or index < 0:
+    if type(index) is not int:
         return None
     if any(_tokens_overlap(tokens[2:], path) for path in _SITE_IDENTITY_PATHS):
         return None
@@ -471,10 +439,10 @@ def _local_write_site(patch):
 def _pinned_write_site(patch, site_count):
     """Identity edits stay local to a row even when they change its peers."""
     tokens = _resolve_patch_tokens(patch)
-    if len(tokens) < 2 or tokens[0] != "sites" or ("sites",) in patch.repack_tuples:
+    if len(tokens) < 2 or tokens[0] != "sites":
         return None
     index = tokens[1]
-    return index if type(index) is int and 0 <= index < site_count else None
+    return index if type(index) is int and index < site_count else None
 
 
 def _local_suffixes(groups, site_count):
@@ -495,7 +463,7 @@ def _local_suffixes(groups, site_count):
     return suffixes
 
 
-def _stage_site_tail(prefix, groups, suffixes, start, style_ledger):
+def _stage_site_tail(prefix, groups, suffixes, start):
     """Build final peers once and retain each new row for advancing the prefix.
 
     A pinned group can only mutate its own row. Detach that row before each
@@ -507,14 +475,12 @@ def _stage_site_tail(prefix, groups, suffixes, start, style_ledger):
     for i in range(start, len(groups)):
         site, _ = suffixes[i]
         rows[site] = _copy_payload(rows[site])
-        _apply_verified_patches_in_place(
-            final_state, groups[i], style_ledger=style_ledger, alias_checked=True
-        )
+        _apply_verified_patches_in_place(final_state, groups[i], alias_checked=True)
         versions[i] = rows[site]
     return final_state, versions
 
 
-def _stage_suffix(prefix, groups, suffixes, i, style_ledger, final_state):
+def _stage_suffix(prefix, groups, suffixes, i, final_state):
     """Use completed peer rows and replay only later writes on the omitted row."""
     if suffixes[i] is None:
         others = _prepare_working_dict(prefix)
@@ -528,9 +494,7 @@ def _stage_suffix(prefix, groups, suffixes, i, style_ledger, final_state):
         while later is not None:
             suffix.extend(groups[later])
             _, later = suffixes[later]
-    return _apply_verified_patches_in_place(
-        others, suffix, style_ledger=style_ledger, alias_checked=True
-    )
+    return _apply_verified_patches_in_place(others, suffix, alias_checked=True)
 
 
 def _identity_changes(group):
@@ -538,17 +502,14 @@ def _identity_changes(group):
     changed = set()
     for patch in group:
         tokens = _resolve_patch_tokens(patch)
-        if (
-            len(tokens) < 2 or tokens[0] != "sites"
-            or type(tokens[1]) is not int or tokens[1] < 0
-        ):
+        if len(tokens) < 2 or tokens[0] != "sites" or type(tokens[1]) is not int:
             return None
         if _local_write_site(patch) is None:
             changed.add(tokens[1])
     return changed
 
 
-def _project_timezones(prefix, groups, identities, style_ledger):
+def _project_timezones(prefix, groups, identities):
     # Timezone is both an identity field and a planned output. Project only
     # the verified seasonal correction for this site, never an unbound edit.
     # All peers still have to replan on the actual staged state.
@@ -562,14 +523,12 @@ def _project_timezones(prefix, groups, identities, style_ledger):
             rows = prefix["sites"]
             overlay = _SequenceOverlay(rows, {index: _copy_payload(rows[index])})
             target = {**prefix, "sites": overlay}
-            _apply_verified_patches_in_place(
-                target, group, style_ledger=style_ledger, alias_checked=True
-            )
+            _apply_verified_patches_in_place(target, group, alias_checked=True)
             projected[index] = pos, identities.identity(index, _site_key(target, index))
     return projected
 
 
-def _staged_replay_states(data, groups, *, identities, style_ledger=None):
+def _staged_replay_states(data, groups, *, identities):
     """Yield the state before each group and with every other write applied.
 
     Keep groups atomic. Starting the second check from the prefix preserves
@@ -580,7 +539,7 @@ def _staged_replay_states(data, groups, *, identities, style_ledger=None):
         return
     prefix = _prepare_working_dict(data)
     identities = identities.fork()
-    projected = _project_timezones(prefix, groups, identities, style_ledger)
+    projected = _project_timezones(prefix, groups, identities)
     site_count = len(prefix["sites"]) if isinstance(prefix.get("sites"), list) else 0
     suffixes = _local_suffixes(groups, site_count)
     final_state = other_index = previous = None
@@ -597,12 +556,10 @@ def _staged_replay_states(data, groups, *, identities, style_ledger=None):
         changed = _identity_changes(group)
         if i + 1 < len(groups):
             if suffixes[i] is not None and final_state is None:
-                final_state, versions = _stage_site_tail(
-                    prefix, groups, suffixes, i, style_ledger
-                )
+                final_state, versions = _stage_site_tail(prefix, groups, suffixes, i)
                 other_index = SiteIdentityIndex(final_state)
                 previous = set()
-            others = _stage_suffix(prefix, groups, suffixes, i, style_ledger, final_state)
+            others = _stage_suffix(prefix, groups, suffixes, i, final_state)
             # As with the prefix, consumers inspect this index before advancing.
             # Moving the omission restores the previous row and changes at most
             # one more row. Forking every bucket here would cost O(sites) per step.
@@ -615,9 +572,7 @@ def _staged_replay_states(data, groups, *, identities, style_ledger=None):
         if i in versions:
             prefix["sites"][suffixes[i][0]] = versions.pop(i)
         else:
-            _apply_verified_patches_in_place(
-                prefix, group, style_ledger=style_ledger, alias_checked=True
-            )
+            _apply_verified_patches_in_place(prefix, group, alias_checked=True)
         identities = identities.refresh(prefix, changed)
         if changed is None:
             # A global write can replace the entire sites list.
@@ -650,7 +605,7 @@ def _replay_scope(state, group):
     return _ReplayScope(state, index, sites[index])
 
 
-def verify_science_replay(data, patches, *, style_ledger: StyleLedger | None = None):
+def verify_science_replay(data, patches):
     """Reject an entire direct batch before any guarded write can go stale."""
     groups = [list(group) for _, group in groupby(patches, key=lambda p: p.replay)]
 
@@ -676,8 +631,7 @@ def verify_science_replay(data, patches, *, style_ledger: StyleLedger | None = N
             )
         if (
             not replay.matches(
-                state, fresh, group, planned_identity=identity, identities=identities,
-                style_ledger=style_ledger,
+                state, fresh, group, planned_identity=identity, identities=identities
             )
             or next(_unsafe_wall_targets(state, [fresh]), None) is not None
         ):
@@ -687,7 +641,7 @@ def verify_science_replay(data, patches, *, style_ledger: StyleLedger | None = N
     for group in groups:
         check(data, group, identities)
     for i, state, identity, index in _staged_replay_states(
-        data, groups, identities=identities, style_ledger=style_ledger
+        data, groups, identities=identities
     ):
         check(state, groups[i], index, identity)
 
@@ -725,36 +679,6 @@ def _guard_science_plan(planner):
     return guarded
 
 
-def _patches_equal(left: ConfigPatch, right: ConfigPatch) -> bool:
-    """Compare two :class:`ConfigPatch` instances safely even with NumPy array payloads."""
-    return (
-        left.path == right.path
-        and left.action == right.action
-        and left.reason == right.reason
-        and left.parameter == right.parameter
-        and left.site_index == right.site_index
-        and left.site_gridid == right.site_gridid
-        and left.source == right.source
-        and left.skip_keys == right.skip_keys
-        and left.default_wrapped == right.default_wrapped
-        and left.had_original == right.had_original
-        and left.original_style == right.original_style
-        and left.original_ref == right.original_ref
-        and left.path_tokens == right.path_tokens
-        and left.replace_raw == right.replace_raw
-        and left.created_ancestor == right.created_ancestor
-        and left.tuple_ancestors == right.tuple_ancestors
-        and left.repack_tuples == right.repack_tuples
-        and left.prune_ancestor == right.prune_ancestor
-        and left.write_style == right.write_style
-        and left.write_ref == right.write_ref
-        and left.write_has_ref == right.write_has_ref
-        and _strict_equal(left.new_value, right.new_value)
-        and _strict_equal(left.old_value, right.old_value)
-        and _strict_equal(left.original_raw, right.original_raw)
-    )
-
-
 @dataclass
 class PatchPlan:
     """Ordered collection of pure patches and their human-readable adjustment records."""
@@ -763,10 +687,8 @@ class PatchPlan:
     adjustments: list[PlannedAdjustment] = field(default_factory=list)
     _bound_patch_count: int = field(default=0, repr=False, compare=False)
 
-    def record(self, adjustment: PlannedAdjustment, *patches: ConfigPatch) -> None:
-        """Append *patches* (if provided) and bind all pending patches to *adjustment*."""
-        if patches:
-            self.patches.extend(patches)
+    def record(self, adjustment: PlannedAdjustment) -> None:
+        """Bind all pending patches to *adjustment*."""
         if not adjustment.patches:
             adjustment.patches = tuple(self.patches[self._bound_patch_count :])
         self._bound_patch_count = len(self.patches)
@@ -777,106 +699,6 @@ class PatchPlan:
         self.patches.extend(other.patches)
         self.adjustments.extend(other.adjustments)
         self._bound_patch_count = len(self.patches)
-
-    def apply_to_document(self, doc: ConfigDocument) -> ConfigDocument:
-        """Return a new :class:`ConfigDocument` with all patches applied once."""
-        return doc.apply_patches(self.patches)
-
-    def normalised(
-        self,
-        target: ConfigDocument | Mapping[str, Any],
-        *,
-        expand_nullify_tree: bool = True,
-        drop_noops: bool = True,
-        coalesce: bool = True,
-    ) -> PatchPlan:
-        """Return a new :class:`PatchPlan` whose patches are normalised against *target*.
-
-        Every patch in the returned plan carries its verified original value
-        (``old_value``), ``had_original``, ``original_style``, and frozen
-        ``original_ref`` metadata, and each surviving :class:`PlannedAdjustment`
-        is reconciled against the surviving normalised patches in the plan.
-        """
-        owner_by_pos: list[int | None] = [None] * len(self.patches)
-        claimed: set[int] = set()
-        for adj_idx, adj in enumerate(self.adjustments):
-            for adj_patch in adj.patches:
-                matched_pos: int | None = None
-                for pos, plan_patch in enumerate(self.patches):
-                    if pos not in claimed and plan_patch is adj_patch:
-                        matched_pos = pos
-                        break
-                if matched_pos is None:
-                    for pos, plan_patch in enumerate(self.patches):
-                        if pos not in claimed and _patches_equal(plan_patch, adj_patch):
-                            matched_pos = pos
-                            break
-                if matched_pos is not None:
-                    owner_by_pos[matched_pos] = adj_idx
-                    claimed.add(matched_pos)
-
-        owned_norm = normalise_owned_patches(
-            list(zip(owner_by_pos, self.patches)),
-            target,
-            expand_nullify_tree=expand_nullify_tree,
-            drop_noops=drop_noops,
-            coalesce=coalesce,
-        )
-        norm_patches = [patch for _, patch in owned_norm]
-        by_owner: dict[int, list[ConfigPatch]] = {}
-        for owner_idx, patch in owned_norm:
-            if owner_idx is not None:
-                by_owner.setdefault(owner_idx, []).append(patch)
-
-        norm_adjustments: list[PlannedAdjustment] = []
-        for adj_idx, adj in enumerate(self.adjustments):
-            surviving = by_owner.get(adj_idx)
-            if not surviving:
-                continue
-            single_set_match = (
-                len(adj.patches) == 1
-                and len(surviving) == 1
-                and adj.patches[0].path == surviving[0].path
-                and surviving[0].action == "set"
-            )
-            adj_old = surviving[0].old_value if single_set_match else adj.old_value
-            adj_new = (
-                surviving[0].new_value
-                if single_set_match
-                and not _strict_equal(surviving[0].new_value, adj.patches[0].new_value)
-                else adj.new_value
-            )
-            norm_adjustments.append(
-                PlannedAdjustment(
-                    parameter=adj.parameter,
-                    site_index=adj.site_index,
-                    site_gridid=adj.site_gridid,
-                    old_value=adj_old,
-                    new_value=adj_new,
-                    reason=adj.reason,
-                    patches=tuple(surviving),
-                    physics=adj.physics,
-                    destructive=adj.destructive,
-                    rule_id=adj.rule_id,
-                    code=adj.code,
-                    fix_kind=adj.fix_kind,
-                )
-            )
-        return PatchPlan(
-            patches=norm_patches,
-            adjustments=norm_adjustments,
-            _bound_patch_count=len(norm_patches),
-        )
-
-    def detect_conflicts(
-        self, target: ConfigDocument | Mapping[str, Any] | None = None
-    ) -> list[PatchConflict]:
-        """Return any conflicting overlapping patches within this plan."""
-        return detect_patch_conflicts(self.patches, target=target)
-
-    def invert(self) -> list[ConfigPatch]:
-        """Return the inverse patch list that undoes this normalised plan."""
-        return invert_patches(self.patches)
 
     def apply_to_dict(
         self, yaml_data: Mapping[str, Any], *, in_place: bool = False
@@ -898,17 +720,9 @@ def collect_nullifiable_paths(
     *,
     prefix: str = "",
     skip_keys: frozenset[str] = frozenset(),
-    skip_at_root_only: bool = True,
 ) -> list[str]:
     """Display the same ordered paths that patch expansion will write."""
-    return list(
-        collect_nullifiable_values(
-            node,
-            prefix=prefix,
-            skip_keys=skip_keys,
-            skip_at_root_only=skip_at_root_only,
-        )
-    )
+    return list(collect_nullifiable_values(node, prefix=prefix, skip_keys=skip_keys))
 
 
 def get_season_from_doy(doy: int, lat: float) -> str:
@@ -1394,7 +1208,6 @@ def _plan_disabled_stebbs_patches(
                 block,
                 prefix=block_name,
                 skip_keys=skip_keys,
-                skip_at_root_only=True,
             )
             if not nullifiable:
                 continue
@@ -1402,7 +1215,6 @@ def _plan_disabled_stebbs_patches(
                 block,
                 prefix="",
                 skip_keys=skip_keys,
-                skip_at_root_only=True,
             )
             plan.patches.append(
                 ConfigPatch(

@@ -44,7 +44,6 @@ from supy.data_model.core.config import (
 from supy.data_model.validation import engine
 from supy.data_model.validation.engine import validate_config
 from supy.data_model.validation.pipeline.document import deep_freeze
-from supy.data_model.validation.pipeline.style_ledger import StyleLedger
 from supy.util.converter import convert_to_yaml, yaml_upgrade
 from supy.util.converter.soil_forcing import (
     CONFLICT as SOIL_CONTRACT_CONFLICT,
@@ -1487,7 +1486,7 @@ def _r9_anchor_chain(kind):
         pytest.param(_yaml_io.load_user_yaml, id="load_user_yaml"),
         yaml_upgrade.load_yaml_bounded, upgrade_yaml, SUEWSConfig.from_yaml,
         read_yaml_file, migrate_config_file, check_migration_needed,
-        "dry run", "full run", validate_config_against_schema, StyleLedger.from_yaml_text,
+        "dry run", "full run", validate_config_against_schema,
         update_yaml_schema_version,
     ],
 )
@@ -1517,10 +1516,7 @@ def test_r9_before_yaml_construction(tmp_path, monkeypatch, capsys, kind, route)
     with pytest.raises((ValueError, YamlUpgradeError, ClickException), match=message):
         if route is upgrade_yaml:
             route(path, tmp_path / "output.yml")
-        elif route in {
-            yaml_upgrade.load_yaml_bounded, StyleLedger.from_yaml_text,
-            _yaml_io.load_user_yaml,
-        }:
+        elif route in {yaml_upgrade.load_yaml_bounded, _yaml_io.load_user_yaml}:
             route(text)
         else:
             route(path)

@@ -229,7 +229,6 @@ py.install_sources(
             'data_model/validation/pipeline/renderers.py',
             'data_model/validation/pipeline/report_schema.py',
             'data_model/validation/pipeline/report_writer.py',
-            'data_model/validation/pipeline/style_ledger.py',
             'data_model/validation/pipeline/yaml_annotator.py',
         ],
         [

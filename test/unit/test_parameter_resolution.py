@@ -1112,6 +1112,28 @@ def test_phase_b_applied_fixes_tracked_separately_from_user_set_paths() -> None:
     )
 
 
+def test_each_value_cleared_with_its_block_counts_as_an_applied_fix() -> None:
+    """A block that is switched off records every value it loses, not the block."""
+    raw = _load_sample_dict()
+    co2 = "sites[0].properties.anthropogenic_emissions.co2"
+    raw["sites"][0]["properties"]["anthropogenic_emissions"]["co2"] = {
+        "emission_co2_point_source": {"value": 1.5, "ref": {"desc": "a survey"}},
+        "emission_factor_co2_vehicle": {"working_day": 0.2, "holiday": 0.3},
+        "fraction_fossil_fuel_heating": None,
+    }
+
+    report = ValidationEngine().validate(raw, forcing="off", science_fixes="apply")
+
+    assert report.resolution_report is not None
+    assert report.resolution_report.provenance is not None
+    applied = report.resolution_report.provenance.applied_fix_paths
+    assert {path for path in applied if path.startswith(co2)} == {
+        f"{co2}.emission_co2_point_source",
+        f"{co2}.emission_factor_co2_vehicle.working_day",
+        f"{co2}.emission_factor_co2_vehicle.holiday",
+    }
+
+
 def test_phase_b_fix_towards_and_away_from_default_preserves_authored_default() -> None:
     """Phase B fixes towards a schema default do not forge authored_default."""
     from supy.data_model.core.state import SurfaceInitialState  # ruff: ignore[import-outside-top-level]

@@ -1,4 +1,4 @@
-"""Unit tests for ConfigDocument, pure TextReportRenderer, and single-pass Phase C."""
+"""The text report, and the schema-drift hint of the full model check."""
 
 from __future__ import annotations
 
@@ -6,29 +6,12 @@ from importlib.resources import files
 import json
 from pathlib import Path
 import subprocess
-from types import MappingProxyType
 
 from conftest import resolve_suews_cli_command
 import pytest
 import yaml
 
 from supy.data_model.core.config import SUEWSConfig
-from supy.data_model.validation.pipeline.document import (
-    ConfigDocument,
-    ConfigPatch,
-    delete_path,
-    format_pydantic_loc,
-    is_ref_only,
-    is_ref_wrapper,
-    nullify_tree_in_place,
-    parse_path_tokens,
-    read_path,
-    read_scalar,
-    site_gridid_map,
-    unwrap_entry,
-    write_path,
-    write_scalar,
-)
 from supy.data_model.validation.pipeline.consistency_checks import validate_phase_c
 from supy.data_model.validation.pipeline.renderers import render_text_report
 from supy.data_model.validation.pipeline.report_schema import (
@@ -55,120 +38,6 @@ def _copy_sample_case(dst: Path) -> Path:
         if item.is_file():
             (dst / item.name).write_bytes(item.read_bytes())
     return dst / "sample_config.yml"
-
-
-def test_document_ref_and_bare_scalar_helpers() -> None:
-    """RefValue, bare, ref-only, and frozen MappingProxyType values are handled uniformly."""
-    ref_entry = {"value": 0.4, "ref": {"desc": "survey"}}
-    ref_only = {"ref": {"desc": "placeholder"}}
-    frozen = MappingProxyType({"value": 0.6, "ref": {"ID": "F1"}})
-
-    assert is_ref_wrapper(ref_entry)
-    assert not is_ref_wrapper(ref_only)
-    assert is_ref_only(ref_only)
-    assert not is_ref_only(ref_entry)
-
-    assert unwrap_entry(ref_entry) == 0.4
-    assert unwrap_entry(ref_only, default=-1) == -1
-    assert unwrap_entry({}, default=-1) == -1
-    assert unwrap_entry(0.25) == 0.25
-
-    container = {"bare": 0.2, "wrapped": dict(ref_entry), "frozen": frozen}
-    assert read_scalar(container, "bare") == 0.2
-    assert read_scalar(container, "wrapped") == 0.4
-    assert read_scalar(container, "frozen") == 0.6
-    assert read_scalar(container, "missing", 99) == 99
-
-    write_scalar(container, "bare", 0.3)
-    write_scalar(container, "wrapped", 0.5)
-    write_scalar(container, "frozen", 0.7)
-    write_scalar(container, "new_wrapped", 1.0)
-    write_scalar(container, "new_bare", 2.0, default_wrapped=False)
-
-    assert container["bare"] == 0.3
-    assert container["wrapped"] == {"value": 0.5, "ref": {"desc": "survey"}}
-    assert container["frozen"] == {"value": 0.7, "ref": {"ID": "F1"}}
-    assert container["new_wrapped"] == {"value": 1.0}
-    assert container["new_bare"] == 2.0
-
-
-def test_document_path_and_patch_application_preserves_style() -> None:
-    """ConfigDocument.apply_patches mutates a clone and preserves bare vs RefValue style."""
-    original = {
-        "sites": [
-            {
-                "gridiv": {"value": 42},
-                "properties": {
-                    "land_cover": {
-                        "paved": {"sfr": {"value": 0.5, "ref": {"desc": "GIS"}}},
-                        "bldgs": {"sfr": 0.5},
-                    },
-                    "stebbs": {
-                        "alpha": {"value": 1.0, "ref": {"ID": "S1"}},
-                        "beta": 2.0,
-                        "ref_only": {"ref": {"desc": "keep me"}},
-                        "keep_key": 9.9,
-                    },
-                },
-                "initial_states": {"snowalb": {"value": 0.5}},
-            }
-        ]
-    }
-    doc = ConfigDocument.from_dict(original, normalise=False)
-    assert doc.gridid_map() == {0: 42}
-    # A site is named by its position, never by its gridid (gh#2871).
-    assert format_pydantic_loc(("sites", 0, "properties", "lat")) == (
-        "sites[0].properties.lat"
-    )
-    assert doc.read("sites[0].properties.land_cover.paved.sfr") == 0.5
-    assert read_path(doc.data, "sites[0].properties.land_cover.bldgs.sfr") == 0.5
-
-    patches = [
-        ConfigPatch(
-            path="sites[0].properties.land_cover.paved.sfr",
-            action="set",
-            new_value=0.6,
-        ),
-        ConfigPatch(
-            path="sites[0].properties.land_cover.bldgs.sfr",
-            action="set",
-            new_value=0.4,
-        ),
-        ConfigPatch(
-            path="sites[0].initial_states.snowalb",
-            action="delete",
-        ),
-        ConfigPatch(
-            path="sites[0].properties.stebbs",
-            action="nullify_tree",
-            skip_keys=("keep_key",),
-        ),
-    ]
-    patched = doc.apply_patches(patches)
-
-    # Original document is untouched.
-    assert doc.read("sites[0].properties.land_cover.paved.sfr") == 0.5
-    assert "snowalb" in doc.data["sites"][0]["initial_states"]
-
-    # Patched document preserved RefValue metadata, bare floats, ref-only, and skip_keys.
-    assert patched.data["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] == {
-        "value": 0.6,
-        "ref": {"desc": "GIS"},
-    }
-    assert patched.data["sites"][0]["properties"]["land_cover"]["bldgs"]["sfr"] == 0.4
-    assert "snowalb" not in patched.data["sites"][0]["initial_states"]
-    stebbs = patched.data["sites"][0]["properties"]["stebbs"]
-    assert stebbs["alpha"] == {"value": None, "ref": {"ID": "S1"}}
-    assert stebbs["beta"] is None
-    assert stebbs["ref_only"] == {"ref": {"desc": "keep me"}}
-    assert stebbs["keep_key"] == 9.9
-
-    # Standalone helpers round-trip cleanly too.
-    assert write_path(patched.data, "sites[0].properties.lat", 51.5)
-    assert read_path(patched.data, "sites[0].properties.lat") == 51.5
-    assert delete_path(patched.data, "sites[0].properties.lat")
-    assert read_path(patched.data, "sites[0].properties.lat") is None
-    assert site_gridid_map(patched.data) == {0: 42}
 
 
 def test_render_text_report_emits_all_sections_without_stage_names() -> None:
@@ -256,72 +125,6 @@ def test_render_text_report_emits_all_sections_without_stage_names() -> None:
     assert "## INFO" in text
     assert "schema_version found missing" in text
     assert text.isascii()
-
-
-def test_document_hardening_ref_metadata_immutability_and_path_validation() -> None:
-    """Indexed ref-only writes, wrapped-list/section refs, caller values, and frozen dicts."""
-    # Indexed write preserves ref-only metadata.
-    indexed = {"items": [{"ref": {"source": "measurement"}}]}
-    assert write_path(indexed, "items[0]", 2)
-    assert indexed == {"items": [{"ref": {"source": "measurement"}, "value": 2}]}
-
-    # Caller-owned mutable patch values are never mutated by subsequent patches.
-    payload = [1, 2]
-    doc = ConfigDocument.from_dict({}, normalise=False)
-    patched = doc.apply_patches(
-        [
-            ConfigPatch("x", "set", payload, default_wrapped=False),
-            ConfigPatch("x", "nullify_tree"),
-        ]
-    )
-    assert payload == [1, 2]
-    assert patched.data["x"] == [None, None]
-
-    # Nullifying wrapped lists and section-level ref blocks preserves all ref metadata.
-    tree = {
-        "ref": {"desc": "section provenance"},
-        "wrapped_list": {
-            "value": [
-                {"value": 1, "ref": {"source": "obs"}},
-                {"ref": {"source": "placeholder"}},
-            ],
-            "ref": {"source": "array"},
-        },
-    }
-    nullify_tree_in_place(tree)
-    assert tree["ref"] == {"desc": "section provenance"}
-    assert tree["wrapped_list"]["ref"] == {"source": "array"}
-    assert tree["wrapped_list"]["value"] == [
-        {"value": None, "ref": {"source": "obs"}},
-        {"ref": {"source": "placeholder"}},
-    ]
-
-    # ConfigDocument.from_dict thaws nested MappingProxyType and read() returns subtrees.
-    frozen_doc = ConfigDocument.from_dict(
-        {"model": MappingProxyType({"physics": MappingProxyType({"snow_use": 0})})},
-        normalise=False,
-    )
-    assert frozen_doc.read("model.physics") == {"snow_use": 0}
-
-    # Malformed paths raise ValueError; failed write_path creates no partial parents.
-    with pytest.raises(ValueError, match="Malformed YAML path"):
-        parse_path_tokens("a..b")
-    with pytest.raises(ValueError, match="Malformed YAML path"):
-        parse_path_tokens("a[0")
-    partial: dict = {}
-    assert write_path(partial, "a.b[0]", 1) is False
-    assert partial == {}
-
-    # Failed patch targets and unsupported actions raise ValueError.
-    with pytest.raises(ValueError, match="Failed to apply 'set'"):
-        frozen_doc.apply_patches([ConfigPatch("sites[99].x", "set", 1)])
-    with pytest.raises(ValueError, match="Unsupported patch action"):
-        frozen_doc.apply_patches([ConfigPatch("model.physics", "bogus")])  # type: ignore[arg-type]
-
-    # Non-RefValue mappings carrying a 'value' key alongside other keys stay intact.
-    non_ref = {"value": 1, "units": "K"}
-    assert not is_ref_wrapper(non_ref)
-    assert unwrap_entry(non_ref) == non_ref
 
 
 def _installed_suews_validate_cmd() -> list[str]:

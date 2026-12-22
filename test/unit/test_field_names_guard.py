@@ -52,8 +52,6 @@ from supy.data_model.core.type import resolve_rsl_code
 import supy.data_model.doc_utils as docs_mod
 from supy.data_model.validation import engine, readiness, validate_config
 from supy.data_model.validation.core.yaml_helpers import get_value_safe
-from supy.data_model.validation.pipeline import style_ledger
-from supy.data_model.validation.pipeline.document import ConfigDocument
 from supy.data_model.validation.rules.typed_view import PhysicsView
 from supy.suews_checkpoint import CURRENT_CHECKPOINT_SCHEMA_VERSION, SUEWSCheckpoint
 from supy.util.converter import yaml_upgrade as yu
@@ -2297,25 +2295,6 @@ def test_pr2a_r8_merge_limit(tmp_path, monkeypatch):
     assert not target.exists()
 
 
-@pytest.mark.parametrize("text", ["a: &a [*a]", _merge_graph(), "a: " + "[" * 140 + "]" * 140])
-def test_pr2a_r8_document_text(text):
-    with pytest.raises(ValueError, match=r"recursive alias|repeated entries|depth"):
-        ConfigDocument.from_text(text)
-
-
-@pytest.mark.parametrize("method", ["from_dict", "from_mapping"])
-def test_pr2a_r8_document_mapping(method):
-    capture = getattr(ConfigDocument, method)
-    with pytest.raises(ValueError, match="depth"):
-        capture({"deep": _deep_cycle()})
-    cycle = []
-    cycle.append(cycle)
-    with pytest.raises(ValueError, match="recursive alias"):
-        capture({"a": cycle})
-    with pytest.raises(ValueError, match="repeated entries"):
-        capture({"a": [[0] * 1000] * 1001})
-
-
 @pytest.mark.parametrize("parent", [{"ohm": {"value": 1}}, {"ohm": {"value": 1, "ref": {"desc": "test"}}}])
 def test_pr2a_r8_ohm_numeric(parent):
     control = _load_sample()
@@ -2491,20 +2470,6 @@ def test_pr2a_r9_excess_boundary():
     assert cfg_mod.load_user_yaml("a: [&s x, *s]", limit=1) == {"a": ["x", "x"]}
     with pytest.raises(ValueError, match="repeated entries"):
         cfg_mod.load_user_yaml("a: [&s x, *s, *s]", limit=1)
-
-
-@pytest.mark.parametrize("text", ["a: &a [*a]", _merge_graph(), "a: " + "[" * 1100 + "]" * 1100])
-@pytest.mark.parametrize("direct", [True, False])
-def test_pr2a_r9_style_preflight(text, direct, monkeypatch):
-    def unexpected_walk(*args):
-        pytest.fail("unsafe graph reached style collection")
-
-    monkeypatch.setattr(style_ledger, "_walk_yaml_node", unexpected_walk)
-    with pytest.raises(ValueError, match=r"recursive alias|depth|repeated entries"):
-        if direct:
-            style_ledger.StyleLedger.from_yaml_text(text)
-        else:
-            ConfigDocument.from_mapping({}, raw_text=text)
 
 
 @pytest.mark.parametrize("label", [None, CURRENT_SCHEMA_VERSION, "2026.5", "2026.6.dev24"])

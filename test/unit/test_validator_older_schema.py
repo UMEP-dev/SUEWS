@@ -1,0 +1,255 @@
+"""The older-schema check on the one producer (``structural_schema``, gh#2874).
+
+``validate(path, ValidationOptions(structural_schema=...))`` checks the file
+as written against an older saved JSON Schema, as ``suews validate --dry-run
+--schema-version`` and ``validate_single_file`` do for a version that is not
+the current one.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from click.testing import CliRunner
+import jsonschema
+import pytest
+
+from supy.cmd.validate_config import cli
+from supy.data_model.configuration import publisher
+from supy.data_model.validation import ValidationOptions, validate
+from supy.data_model.validation.older_schema import schema_for_version
+
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.cfg,
+    pytest.mark.contract("C-VALID", "C-ERROR"),
+]
+
+_SCHEMA = {
+    "type": "object",
+    "required": ["model"],
+    "additionalProperties": False,
+    "properties": {
+        "model": {"type": "object"},
+        "sites": {"type": "array", "items": {"type": "object"}},
+    },
+}
+
+
+@pytest.fixture(autouse=True)
+def _fresh_schema_cache():
+    schema_for_version.cache_clear()
+    yield
+    schema_for_version.cache_clear()
+
+
+def _write(path: Path, text: str) -> Path:
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _record(report) -> dict:
+    (record,) = [
+        rec for rec in report.rule_evaluations
+        if rec["rule_id"] == "older_schema_validation"
+    ]
+    return record
+
+
+def _check(path, schema=_SCHEMA, **options):
+    return validate(path, ValidationOptions(structural_schema=schema, **options))
+
+
+# --- caller errors ------------------------------------------------------------
+
+
+def test_the_check_needs_a_file_path():
+    with pytest.raises(ValueError, match="file path"):
+        validate({"model": {}}, ValidationOptions(structural_schema=_SCHEMA))
+
+
+def test_the_check_cannot_render_a_document(tmp_path):
+    path = _write(tmp_path / "cfg.yml", "model: {}\n")
+    with pytest.raises(ValueError, match="render_document"):
+        _check(path, render_document=True)
+
+
+def test_the_schema_is_a_mapping_or_a_version(tmp_path):
+    path = _write(tmp_path / "cfg.yml", "model: {}\n")
+    with pytest.raises(TypeError, match="structural_schema"):
+        _check(path, schema=3)
+
+
+# --- the record -----------------------------------------------------------------
+
+
+def test_a_clean_file_completes_with_no_finding(tmp_path):
+    report = _check(_write(tmp_path / "cfg.yml", "model: {}\n"))
+
+    assert report.issues == []
+    assert _record(report) == {
+        "rule_id": "older_schema_validation",
+        "status": "completed",
+        "verdict": None,
+        "blocks": False,
+        "issue_count": 0,
+        "error": None,
+    }
+    assert report.verdict == "partial"
+
+
+def test_a_structure_that_fails_needs_input(tmp_path):
+    report = _check(_write(tmp_path / "cfg.yml", "other: 1\nsites: [1]\n"))
+
+    found = {
+        (issue.code, issue.yaml_path, issue._envelope_error)
+        for issue in report.issues
+    }
+    assert found == {
+        ("field.missing", None, "MISSING_REQUIRED_FIELD"),
+        ("field.unknown", None, "INVALID_VALUE"),
+        ("value.wrong_type", "sites[0]", "TYPE_ERROR"),
+    }
+    assert {issue.rule_id for issue in report.issues} == {"older_schema_validation"}
+    record = _record(report)
+    assert (record["status"], record["verdict"], record["blocks"]) == (
+        "completed",
+        "needs_input",
+        True,
+    )
+    assert record["issue_count"] == 3
+    assert report.verdict == "cannot_run"
+
+
+def test_forcing_and_checkpoint_are_not_checked(tmp_path):
+    report = _check(_write(tmp_path / "cfg.yml", "model: {}\n"), forcing="on")
+
+    forcing = [r for r in report.rule_evaluations if r["rule_id"] == "forcing_data"]
+    assert [(r["status"], r.get("reason")) for r in forcing] == [
+        ("not_applicable", "disabled")
+    ]
+
+
+def test_an_internal_failure_keeps_the_findings_before_it(tmp_path, monkeypatch):
+    real = jsonschema.Draft7Validator.iter_errors
+
+    def one_then_fail(self, instance, *args, **kwargs):
+        yield next(iter(real(self, instance, *args, **kwargs)))
+        raise RuntimeError("validator broke")
+
+    monkeypatch.setattr(jsonschema.Draft7Validator, "iter_errors", one_then_fail)
+
+    report = _check(_write(tmp_path / "cfg.yml", "other: 1\n"))
+
+    assert [issue.code for issue in report.issues] == [
+        "field.missing",
+        "validator.internal_error",
+    ]
+    assert report.issues[-1].message == "validator broke"
+    assert report.issues[-1].rule_id == "older_schema_validation"
+    record = _record(report)
+    assert (record["status"], record["verdict"], record["issue_count"]) == (
+        "incomplete",
+        "incomplete",
+        2,
+    )
+    assert record["error"] == "validator broke"
+    assert report.verdict == "incomplete"
+
+
+def test_a_file_that_cannot_be_parsed_blocks_the_check(tmp_path):
+    report = _check(_write(tmp_path / "cfg.yml", "a: [1, 2\n"))
+
+    assert [issue.code for issue in report.issues] == ["document.yaml_syntax"]
+    record = _record(report)
+    assert (record["status"], record["reason"]) == ("blocked", "parse_failed")
+    assert report.verdict == "cannot_run"
+
+
+def test_a_duplicated_key_stays_pathless(tmp_path):
+    report = _check(_write(tmp_path / "cfg.yml", "model: {}\nmodel: {}\n"))
+
+    (issue,) = report.issues
+    assert issue.code == "document.yaml_syntax"
+    assert issue.yaml_path is None
+
+
+def test_a_very_long_numeric_site_key_is_an_ordinary_finding(tmp_path):
+    """A key past Python's integer digit limit is kept as written."""
+    key = "1" * 5000
+    schema = {
+        "type": "object",
+        "properties": {
+            "sites": {"type": "object", "additionalProperties": {"type": "string"}}
+        },
+    }
+    # A key this long is written as an explicit (``? key``) mapping key.
+    text = f"sites:\n  ? '{key}'\n  : 1\n"
+    report = _check(_write(tmp_path / "cfg.yml", text), schema=schema)
+
+    (issue,) = report.issues
+    assert issue.code == "value.wrong_type"
+    assert issue.yaml_path == f"sites.{key}"
+
+
+# --- schema generation ------------------------------------------------------------
+
+
+def test_a_version_is_generated_once(tmp_path, monkeypatch):
+    calls = []
+
+    def generate(version=None, include_internal=False):
+        calls.append(version)
+        return _SCHEMA
+
+    monkeypatch.setattr(publisher, "generate_json_schema", generate)
+    first = _check(_write(tmp_path / "a.yml", "model: {}\n"), schema="2000.1")
+    second = _check(_write(tmp_path / "b.yml", "other: 1\n"), schema="2000.1")
+
+    assert calls == ["2000.1"]
+    assert first.issues == []
+    assert {issue.code for issue in second.issues} == {"field.missing", "field.unknown"}
+
+
+def test_a_failed_generation_is_reported_on_each_file(tmp_path, monkeypatch):
+    calls = []
+
+    def fail(version=None, include_internal=False):
+        calls.append(version)
+        raise KeyError("no such version")
+
+    monkeypatch.setattr(publisher, "generate_json_schema", fail)
+    reports = [
+        _check(_write(tmp_path / name, "model: {}\n"), schema="2000.1")
+        for name in ("a.yml", "b.yml")
+    ]
+
+    assert calls == ["2000.1", "2000.1"]
+    for report in reports:
+        (issue,) = report.issues
+        assert issue.code == "validator.internal_error"
+        assert issue.rule_id == "older_schema_validation"
+        assert "2000.1" in issue.message
+        assert _record(report)["status"] == "incomplete"
+        assert report.verdict == "incomplete"
+
+
+def test_the_dry_run_reports_a_failed_generation_on_each_file(tmp_path, monkeypatch):
+    def fail(version=None, include_internal=False):
+        raise KeyError("no such version")
+
+    monkeypatch.setattr(publisher, "generate_json_schema", fail)
+    paths = [_write(tmp_path / name, "model: {}\n") for name in ("a.yml", "b.yml")]
+
+    result = CliRunner().invoke(
+        cli,
+        ["--dry-run", "--schema-version", "2000.1", "--format", "json", *map(str, paths)],
+    )
+
+    assert result.exit_code == 1, result.output
+    payload = json.loads(result.stdout)
+    assert [(e["file"], e["code_name"], e["issue_code"]) for e in payload["errors"]] == [
+        (str(path), "VALIDATION_FAILED", "validator.internal_error") for path in paths
+    ]
+    assert [f["verdict"] for f in payload["data"]["files"]] == ["incomplete"] * 2

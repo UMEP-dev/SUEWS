@@ -914,17 +914,17 @@ def test_older_schema_errors_distinguish_schema_keywords(tmp_path) -> None:
     by_path = {f["yaml_path"]: f["code"] for f in findings}
 
     expected = {
-        "model -> physics -> net_radiation": "field.unknown",
-        "model -> physics -> storage_heat": "scheme.unknown_name",
-        "model -> physics -> emissions": "scheme.unknown_name",
-        "model -> physics -> water_use": "value.wrong_type",
-        "model -> physics -> snow_use": "value.wrong_type",
-        "model -> physics -> stability": "value.wrong_type",
-        "model -> physics -> surface_conductance": "value.wrong_type",
-        "model -> physics -> roughness_length_heat": "value.wrong_type",
-        "model -> physics -> roughness_sublayer": "scheme.unknown_name",
-        "model -> physics -> soil_moisture": "scheme.unknown_name",
-        "model -> physics -> roughness_length_momentum": "field.missing",
+        "model.physics.net_radiation": "field.unknown",
+        "model.physics.storage_heat": "scheme.unknown_name",
+        "model.physics.emissions": "scheme.unknown_name",
+        "model.physics.water_use": "value.wrong_type",
+        "model.physics.snow_use": "value.wrong_type",
+        "model.physics.stability": "value.wrong_type",
+        "model.physics.surface_conductance": "value.wrong_type",
+        "model.physics.roughness_length_heat": "value.wrong_type",
+        "model.physics.roughness_sublayer": "scheme.unknown_name",
+        "model.physics.soil_moisture": "scheme.unknown_name",
+        "model.physics.roughness_length_momentum": "field.missing",
         "sites": "value.out_of_range",
     }
     for yaml_path, code in expected.items():

@@ -3097,9 +3097,14 @@ class ValidationOptions:
     ----------
     mode, forcing, science_fixes, continue_on_error, checkpoint
         As the :func:`validate_config` parameters of the same names.
+    structural_schema : Mapping or str, optional
+        Check the file as written against an older saved JSON Schema instead
+        of running the engine's checks: the schema itself, or the schema
+        version to generate it for (once per version). Needs a file path;
+        forcing and checkpoint are not checked.
     render_document : bool
         Also render the updated YAML, so that the report can be published.
-        Needs a file path.
+        Needs a file path, and cannot be combined with *structural_schema*.
     """
 
     mode: str = "public"
@@ -3107,6 +3112,7 @@ class ValidationOptions:
     science_fixes: str = "suggest"
     continue_on_error: bool = True
     checkpoint: Any = None
+    structural_schema: Mapping[str, Any] | str | None = None
     render_document: bool = False
 
 
@@ -3154,10 +3160,12 @@ def validate(
     Raises
     ------
     ValueError
-        If an option is not one of its accepted values, or
-        ``render_document`` is set for a source that is not a file path.
+        If an option is not one of its accepted values, ``render_document``
+        or ``structural_schema`` is set for a source that is not a file
+        path, or both are set.
     TypeError
-        If *source* is of an unsupported type.
+        If *source* is of an unsupported type, or ``structural_schema`` is
+        neither a mapping nor a version string.
     """
     from ..core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
 
@@ -3173,9 +3181,28 @@ def validate(
         raise ValueError(
             "render_document=True requires a YAML file path (str or Path)."
         )
+    structural = options.structural_schema
+    if structural is not None:
+        if not isinstance(structural, (Mapping, str)):
+            raise TypeError(
+                "structural_schema must be a JSON Schema mapping or a schema "
+                f"version string, not {type(structural).__name__}."
+            )
+        if not is_path:
+            raise ValueError(
+                "structural_schema requires a YAML file path (str or Path)."
+            )
+        if options.render_document:
+            raise ValueError(
+                "structural_schema cannot be combined with render_document=True."
+            )
     context = _context if _context is not None else _RunContext()
     try:
         source_path = _source_path(source) if is_path else None
+        if structural is not None:
+            report = _structural_report(source_path, structural, mode_norm, fixes_norm)
+            report._source_path = source_path
+            return report
         report, document = ValidationEngine()._validate_in_memory(
             source,
             mode_norm=mode_norm,
@@ -3201,6 +3228,37 @@ def validate(
     report._render_requested = options.render_document
     report._document = document
     return report
+
+
+def _structural_report(
+    path: Path,
+    schema: Mapping[str, Any] | str,
+    mode_norm: str,
+    fixes_norm: str,
+) -> ValidationReport:
+    """Check the file at *path* against an older saved schema only."""
+    from . import older_schema  # ruff: ignore[import-outside-top-level]
+
+    generation_error = None
+    if isinstance(schema, str):
+        try:
+            schema = older_schema.schema_for_version(schema)
+        except Exception as exc:
+            logger_supy.debug("Schema generation failed", exc_info=True)
+            generation_error = (
+                f"Could not generate the JSON Schema for version {schema}: "
+                f"{type(exc).__name__}: {exc}"
+            )
+            schema = None
+    return ValidationReport(
+        phases=[
+            older_schema.structural_phase(
+                path, schema, generation_error=generation_error
+            )
+        ],
+        _render_mode=mode_norm,
+        _render_science_fixes=fixes_norm,
+    )
 
 
 def _internal_error_report(

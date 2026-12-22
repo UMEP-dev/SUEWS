@@ -947,13 +947,15 @@ def test_older_schema_graph(tmp_path):
     )
     assert result.exit_code == 1
     errors = json.loads(result.stdout)["errors"]
+    # A refused document names no field (gh#2874); the file is the entry's own.
     assert [(i["issue_code"], i["schema_path"], i["code_name"]) for i in errors] == [
         (
             "document.invalid",
-            str(path),
+            None,
             "VALIDATION_FAILED",
         )
     ]
+    assert errors[0]["file"] == str(path)
     assert "recursive alias" in errors[0]["message"]
 
 

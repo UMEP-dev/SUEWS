@@ -1673,9 +1673,11 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     "older_schema_validation": RuleMetadata(
         rule_id="older_schema_validation",
         description=(
-            "Reports structural JSON Schema errors (or an unexpected validation "
-            "error) when checking a file explicitly against a saved older schema "
-            "version via the CLI."
+            "Reports structural JSON Schema errors when checking a file "
+            "explicitly against a saved older schema version. A schema that "
+            "cannot be generated for that version, or an unexpected error in "
+            "the check, is reported as an internal error and leaves the check "
+            "incomplete, keeping the errors found before it."
         ),
         category="PIPELINE",
         blocking_class="invariant",

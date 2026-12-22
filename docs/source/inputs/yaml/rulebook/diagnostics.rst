@@ -177,7 +177,7 @@ Schema version
      - What it reports
      - Level
    * - :ref:`Errors against an older schema <validation-rule-older-schema-validation>`
-     - Reports structural JSON Schema errors (or an unexpected validation error) when checking a file explicitly against a saved older schema version via the CLI.
+     - Reports structural JSON Schema errors when checking a file explicitly against a saved older schema version.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Unsupported schema version <validation-rule-schema-version>`
      - Reports when the configuration declares a ``schema_version`` (or legacy version metadata) that the validator cannot read or convert.
@@ -197,8 +197,10 @@ Errors against an older schema
 
 *Applies when:* validating against a saved older JSON Schema.
 
-Reports structural JSON Schema errors (or an unexpected validation error) when
-checking a file explicitly against a saved older schema version via the CLI.
+Reports structural JSON Schema errors when checking a file explicitly against a
+saved older schema version. A schema that cannot be generated for that version,
+or an unexpected error in the check, is reported as an internal error and
+leaves the check incomplete, keeping the errors found before it.
 
 .. container:: rulebook-refs
 

@@ -60,7 +60,7 @@ def _rule_section(combined: str, rule_id: str) -> str:
 def test_rulebook_is_catalogue_derived_and_current() -> None:
     """Keep the tracked rulebook pages equal to the live catalogue projection."""
     pages = docs.render_rulebook()
-    assert len(pages) == 8
+    assert len(pages) == 9
     assert REFERENCE in pages
     for path, content in pages.items():
         assert path.is_file(), (

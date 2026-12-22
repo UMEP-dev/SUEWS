@@ -59,6 +59,7 @@ from supy.data_model.validation.pipeline import (
     patches,
     structure_checks,
 )
+from supy.data_model.validation.pipeline.report_schema import public_yaml_path
 from supy.data_model.validation.read_conditions import (
     ActivationGraph,
     _sources_of,
@@ -512,6 +513,24 @@ def _run_registered_rules(
                 with recorder.running(meta.rule_id):
                     meta.when(context.view)
             RulesRegistry.rules[meta.rule_id](context)
+
+
+def reported(data: dict) -> set[tuple[str, str, str]]:
+    """Return the rule, the schema path and the code of every registered finding."""
+    context = _plain_context(data)
+    found = set()
+    for meta in _applying_rules(context):
+        for result in RulesRegistry.rules[meta.rule_id](context):
+            path = public_yaml_path(
+                result.path or result.parameter, site_index=result.site_index
+            )
+            if result.status != "PASS" and path:
+                found.add((
+                    meta.rule_id,
+                    re.sub(r"\[\d+\]|\.\d+(?=\.|$)", ".*", path),
+                    result.code,
+                ))
+    return found
 
 
 # --- checks run outside the registry ----------------------------------------

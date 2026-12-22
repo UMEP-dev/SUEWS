@@ -44,7 +44,9 @@ def test_whole_file_checks_are_the_only_ones_that_name_no_field():
 @pytest.mark.parametrize("check", sorted(DECLARED))
 def test_declared_paths_are_schema_fields(check):
     """A path under a renamed or removed field must not stay declared."""
-    assert not DECLARED[check] - schema_fields() - schema_blocks()
+    meta = CATALOGUE[check]
+    judged = {*meta.judges_alone, *meta.judges_together, *meta.judges_on_load}
+    assert not (DECLARED[check] | judged) - schema_fields() - schema_blocks()
 
 
 def test_every_check_with_a_declaration_runs(observed):

@@ -187,7 +187,7 @@ forcing checks are enabled and ``forcing_data`` passed.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`forcing.run_period`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.forcing.file <forcingcontrol.file>`, :input:option:`model.control.end_time <modelcontrol.end_time>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.control.tstep <modelcontrol.tstep>`, :input:option:`model.physics <model.physics>` (7 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>` (7 settings), :input:option:`model.control.forcing.file <forcingcontrol.file>`, :input:option:`model.control.end_time <modelcontrol.end_time>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.control.tstep <modelcontrol.tstep>`
 
 .. _validation-rule-forcing-data:
 
@@ -212,7 +212,7 @@ reason ``deferred_input``).
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`forcing.invalid`, :term:`forcing.runtime_warning`, :term:`forcing.timestep_mismatch`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.forcing.file <forcingcontrol.file>`, :input:option:`model.control.end_time <modelcontrol.end_time>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.control.tstep <modelcontrol.tstep>`, :input:option:`model.physics <model.physics>` (7 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>` (7 settings), :input:option:`model.control.forcing.file <forcingcontrol.file>`, :input:option:`model.control.end_time <modelcontrol.end_time>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.control.tstep <modelcontrol.tstep>`
 
 .. _validation-rule-output-frequency-timestep:
 
@@ -267,7 +267,7 @@ Report zero offsets and missing daylight-saving dates together.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`output.timestamp_reference`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.output.timestamp_reference <outputcontrol.timestamp_reference>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].properties.timezone <siteproperties.timezone>`, :input:option:`sites[*].properties.anthropogenic_emissions.startdls <anthropogenicemissions.startdls>`, :input:option:`sites[*].properties.anthropogenic_emissions.enddls <anthropogenicemissions.enddls>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`model.control.output.timestamp_reference <outputcontrol.timestamp_reference>`, :input:option:`sites[*].properties.timezone <siteproperties.timezone>`, :input:option:`sites[*].properties.anthropogenic_emissions.startdls <anthropogenicemissions.startdls>`, :input:option:`sites[*].properties.anthropogenic_emissions.enddls <anthropogenicemissions.enddls>`
 
 .. _validation-rule-restart-readiness:
 
@@ -333,7 +333,7 @@ Warn when provisional output groups are requested without opt-in.
 ``model.physics``
 -----------------
 
-.. list-table:: model.physics (7 rules)
+.. list-table:: model.physics (8 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -355,6 +355,9 @@ Warn when provisional output groups are requested without opt-in.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Required physics options <validation-rule-physics-params>`
      - Validate that the required physics options are present and set.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`
+     - Refuse the MacDonald method where it gives a roughness length of zero.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Experimental schemes in use <validation-rule-experimental-features>`
      - Checks whether ``model.physics`` enables an experimental scheme (STEBBS, or snow with ``snow_use: enabled``).
@@ -387,7 +390,7 @@ buildings and trees, so it has no value where that index is zero.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`scheme.incompatible`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].initial_states.dectr.porosity_id <initialstatedectr.porosity_id>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].initial_states.dectr.porosity_id <initialstatedectr.porosity_id>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`
 
 .. _validation-rule-option-dependencies:
 
@@ -420,7 +423,7 @@ that need supporting inputs.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`scheme.incompatible`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>` (8 settings), :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`model.physics <model.physics>` (8 settings)
 
 .. _validation-rule-critical-physics-nulls:
 
@@ -496,6 +499,36 @@ and reports each one that is missing or null.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`scheme.section_empty`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>` (17 settings)
+
+.. _validation-rule-macdonald-roughness-length:
+
+Roughness length of the MacDonald method
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``macdonald_roughness_length``
+
+*Applies when:* roughness_length_momentum is macdonald.
+
+Refuse the MacDonald method where it gives a roughness length of zero.
+
+The method lowers the roughness length towards zero as the plan area of
+buildings and trees, less the porosity of the trees, nears the whole site,
+or as the frontal area index nears zero. Paved, grass, bare
+soil and water surfaces add their own roughness; without them nothing is
+left, and the wind profile has no value.
+
+- The porosity of deciduous trees changes with their leaves. The roughness
+  length is judged at the porosity they start with and at both limits they
+  can reach.
+- A missing, null or non-numeric input is left to its own checks.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`scheme.incompatible`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.frontal_area_index <modelphysics.frontal_area_index>`, :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`sites[*].initial_states.dectr.porosity_id <initialstatedectr.porosity_id>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (17 settings), :input:option:`sites[*].properties.surfacearea <siteproperties.surfacearea>`
 
 .. _validation-rule-experimental-features:
 

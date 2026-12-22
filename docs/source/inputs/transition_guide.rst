@@ -361,13 +361,12 @@ for a wrong name lists the valid ones.
      suews schema migrate site.yml
      suews validate --dry-run site.migrated.yml
 
-- **Files that already say** ``2026.6.dev33`` **or later**: a code is refused,
+- **Files that already have the installed schema version**: a code is refused,
   both bare (``stability: 3``) and as ``stability: {value: 3}``. The message
   on loading lists every code that has a name, with the name to write instead.
-  The same two commands rewrite all of them at once. For a file that already has
-  the installed schema version, ``suews schema migrate`` writes a copy only if
-  there is something to rewrite, such as a code or a day of year given as
-  ``86.0``; otherwise validate the original.
+  The same two commands rewrite all of them at once. ``suews schema migrate``
+  writes a copy of such a file only if there is something to rewrite, such as a
+  code or a day of year given as ``86.0``; otherwise validate the original.
 - **Files with no** ``schema_version``: codes are refused as well. Name the
   release or schema that wrote the file with ``--from`` (see
   :ref:`yaml_unsigned_release_configs`):
@@ -492,8 +491,8 @@ original file and run the command again:
 
 To repeat an earlier run that relied on the old values, give them explicitly:
 ``lat`` 51.5, ``lng`` -0.13, ``alt`` 40 m, ``timezone`` 0, ``surfacearea``
-10000 |m^2|, ``z`` 10 m, ``z0m_in`` 1 m, ``zdm_in`` 5 m, ``pipecapacity`` 100 and
-``runofftowater`` 0. Some sites cannot use a ``z`` of 10 m: ``suews validate``
+10000 |m^2|, ``z`` 10 m, ``z0m_in`` 1 m, ``zdm_in`` 5 m, ``pipecapacity`` 100
+and ``runofftowater`` 0. Some sites cannot use a ``z`` of 10 m: ``suews validate``
 and ``suews run`` refuse it, for example, where the mean building height is 10 m
 or more, or where ``zdm_in`` is close to 10 m or above. Give the real height of
 the forcing data there; the results then differ from the earlier run.

@@ -711,6 +711,12 @@ def _macdonald_on_buildings_only(data: dict[str, Any]) -> None:
             surface["sfr"] = {"value": 1.0 if name == "bldgs" else 0.0}
 
 
+def _macdonald_with_sparse_crowns(data: dict[str, Any]) -> None:
+    """Give the trees of the sample a frontal area that suits their cover (#3089)."""
+    _physics(data)["roughness_length_momentum"] = "macdonald"
+    _props(data)["land_cover"]["dectr"]["fai_deciduous_tree"] = {"value": 0.05}
+
+
 def _detailed_traffic(basis: float) -> Mutation:
     """Select detailed emissions (#2998) with traffic-rate basis *basis*."""
 
@@ -926,6 +932,17 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _set(("roughness_length_momentum",), "macdonald", _physics),
             cacheable=True,
         ),
+        not_applicable=_QUIET_DEFAULT,
+    ),
+    "macdonald_tree_frontal_area": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("roughness_length_momentum",), "macdonald", _physics)
+        ),
+        severity="WARNING",
+        code="land_cover.frontal_area",
+        verdict="config_runnable",
+        yaml_path="sites[0].properties.land_cover.dectr.fai_deciduous_tree",
+        applies_quiet=_run_in_memory(_macdonald_with_sparse_crowns, cacheable=True),
         not_applicable=_QUIET_DEFAULT,
     ),
     "forced_rsl_canopy": RuleCaseSpec(

@@ -763,7 +763,8 @@ CONTAINS
                   z0m_zh = 0.1*Zh
                   zdm_zh = 0.7*Zh
                CASE (Z0M_MACDONALD) !MacDonald 1998
-                  zdm_zh = (1 + 4.43**(-sfr_surf(BldgSurf))*(sfr_surf(BldgSurf) - 1))*Zh
+                  ! the plan area index holds the trees as well, less their porosity (Kent et al. 2017, #3089)
+                  zdm_zh = (1 + 4.43**(-PAI)*(PAI - 1))*Zh
                   ! #1615: z0m must use the zdm_zh computed above, not the persistent `zdm`
                   ! state (which still holds the previous timestep's PAI-blended value here)
                   z0m_zh = ((1 - zdm_zh/Zh)*EXP(-(0.5*1.0*1.2/0.4**2*(1 - zdm_zh/Zh)*FAI)**(-0.5)))*Zh
@@ -794,9 +795,10 @@ CONTAINS
                   FAIDecTree_use = -999.0D0
                   RETURN
                END SELECT
-               IF (RoughLenMomMethod == Z0M_LAMBDAP_DEPENDENT) THEN
-                  ! #3077: the curves refer to the total surface area and start at zero, so they need no
-                  ! weighting by PAI; the roughness of the ground between the elements adds to them
+               IF (RoughLenMomMethod == Z0M_LAMBDAP_DEPENDENT .OR. RoughLenMomMethod == Z0M_MACDONALD) THEN
+                  ! #3077, #3089: both use areas relative to the total surface, so they need no weighting
+                  ! by PAI; the roughness of the ground between the elements adds to them. MacDonald starts
+                  ! at zero only if FAI falls with the plan area (rule `macdonald_tree_frontal_area`)
                   z0m = z0m_zh + z0m_zh0*non_rough_fraction
                   zdm = zdm_zh
                ELSEIF (non_rough_fraction > eps_fp) THEN

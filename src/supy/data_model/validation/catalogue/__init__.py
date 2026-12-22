@@ -83,6 +83,7 @@ DEFAULT_RULE_ORDER = (
     "forcing_height_above_roughness",
     "forcing_height_above_computed_roughness",
     "macdonald_roughness_length",
+    "macdonald_tree_frontal_area",
     "site_scheme_scalars_present",
     "dls_schedule_mismatch",
     "irrigation_engine_inputs_present",

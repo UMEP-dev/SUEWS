@@ -268,6 +268,9 @@ _SMOOTH_ROUGHNESS_LENGTH: Mapping[str, float] = {
 }
 #: Frontal to plan area of a tree crown: ``fai_coef_tree_crown`` in the kernel.
 CROWN_FRONTAL_RATIO = 2.0 * 0.65 / (math.pi * 0.25)
+#: A given frontal area index of trees may be this many times the one above. That
+#: one has crowns 1.3 times as tall as wide, so the limit lies at 3.9 times.
+TREE_FRONTAL_AREA_FACTOR = 3.0
 
 
 def computed_roughness_heights(
@@ -311,10 +314,9 @@ def computed_roughness_heights(
     zh = sum(heights[name] * area for name, area in plan.items()) / pai
 
     if method == 2:
-        zdm, z0m = 0.7 * zh, 0.1 * zh
-    elif method == 3:
-        built = fractions["bldgs"]
-        relative = 1.0 + 4.43 ** (-built) * (built - 1.0)
+        return 0.7 * zh * pai, 0.1 * zh * pai + smooth
+    if method == 3:
+        relative = 1.0 + 4.43 ** (-pai) * (pai - 1.0)
         fai = max(
             sum(
                 frontal_area_index[name] * solidity[name]
@@ -325,7 +327,7 @@ def computed_roughness_heights(
         )
         drag = 0.5 * 1.2 / 0.4**2 * (1.0 - relative) * fai
         zdm = relative * zh
-        z0m = (1.0 - relative) * math.exp(-(drag**-0.5)) * zh if drag > 0.0 else 0.0
+        added = (1.0 - relative) * math.exp(-(drag**-0.5)) if drag > 0.0 else 0.0
     else:
 
         def sigmoid(value: float) -> float:
@@ -341,9 +343,8 @@ def computed_roughness_heights(
             * (1.0 - drawn) ** 2
             * (0.302 + 0.589 * math.exp(-(((drawn - 0.347) / 0.209) ** 2)))
         )
-        # The curves refer to the total surface area: no weighting by ``pai``.
-        return zdm, zh * added + smooth
-    return zdm * pai, z0m * pai + smooth
+    # Both methods use areas relative to the total surface: no weighting by ``pai``.
+    return zdm, zh * added + smooth
 
 
 # ---------------------------------------------------------------------------

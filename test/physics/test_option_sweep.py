@@ -1290,8 +1290,8 @@ def test_observed_qn_finiteness_guard_respects_snow_use(sample_sweep_base, tmp_p
         df_no_snow,
         expected_grids=(1,),
         expected_timestamps=df_forcing.index,
-        net_radiation=0,
-        snow_use=0,
+        net_radiation="observed",
+        snow_use="disabled",
         forcing=df_forcing,
     )
     with pytest.raises(AssertionError, match="non-finite"):
@@ -1299,8 +1299,8 @@ def test_observed_qn_finiteness_guard_respects_snow_use(sample_sweep_base, tmp_p
             df_no_snow,
             expected_grids=(1,),
             expected_timestamps=df_forcing.index,
-            net_radiation=0,
-            snow_use=1,
+            net_radiation="observed",
+            snow_use="enabled",
             forcing=df_forcing,
         )
 
@@ -1308,8 +1308,8 @@ def test_observed_qn_finiteness_guard_respects_snow_use(sample_sweep_base, tmp_p
         df_snow,
         expected_grids=(1,),
         expected_timestamps=df_forcing.index,
-        net_radiation=0,
-        snow_use=1,
+        net_radiation="observed",
+        snow_use="enabled",
         forcing=df_forcing,
     )
     with pytest.raises(AssertionError, match="declared absent actually hold values"):
@@ -1317,8 +1317,8 @@ def test_observed_qn_finiteness_guard_respects_snow_use(sample_sweep_base, tmp_p
             df_snow,
             expected_grids=(1,),
             expected_timestamps=df_forcing.index,
-            net_radiation=0,
-            snow_use=0,
+            net_radiation="observed",
+            snow_use="disabled",
             forcing=df_forcing,
         )
 

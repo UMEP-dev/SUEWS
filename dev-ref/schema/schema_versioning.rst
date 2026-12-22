@@ -179,8 +179,8 @@ the schema that shipped with it in the model-version registry,
    written form (the name table agreed on #2890) and keeps its ``ref``;
    ``ohm_inc_qf`` moves under ``storage_heat.ohm`` when OHM is selected. The
    reserved codes ``stability`` 0 and 1 and ``roughness_length_momentum`` 5
-   have no method behind them, so a file that gives one is refused and its
-   author chooses an option. Unlike earlier steps, ``suews convert`` also
+   have no method behind them, so the converter leaves them in place with a
+   warning, the loader refuses them, and the author chooses an option. Unlike earlier steps, ``suews convert`` also
    rewrites a file already labelled with this version, because the loader
    sends such a file there. Files labelled with an older version are still
    converted when they are loaded, so their codes keep working. Python

@@ -101,8 +101,8 @@ def test_shortwave_split_roundtrips_via_mapping_and_yaml(
     if validate:
         assert _method_code(restored.model.physics.kdown_split_method) == code
     else:
-        # The explicitly unchecked path preserves raw values without coercion.
-        assert restored.model["physics"]["kdown_split_method"] == selector
+        # The unchecked path keeps the raw model; saving writes the plain name.
+        assert restored.model["physics"]["kdown_split_method"] == name
 
 
 _SITE_SCALARS = {

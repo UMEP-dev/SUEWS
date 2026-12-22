@@ -27,7 +27,7 @@ def active():
         (files("supy") / "sample_data/sample_config.yml").read_text(encoding="utf-8")
     )
     data["model"]["physics"].update(
-        net_radiation=1003, storage_heat="ehc", ohm_inc_qf="exclude"
+        net_radiation={"spartacus": {"ldown": "air"}}, storage_heat="ehc", ohm_inc_qf="exclude"
     )
     return data
 
@@ -165,7 +165,7 @@ def test_temperature_entries_and_null_lists(active, bad):
     assert "roofs[0].temperature[0]" in finding.message
     data["sites"][0]["initial_states"]["roofs"][0]["temperature"] = None
     assert "must be a list" in _run(EHC, data)[0].message
-    data["model"]["physics"]["net_radiation"] = 3
+    data["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     assert not _run(EHC, data)
 
 

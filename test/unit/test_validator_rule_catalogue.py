@@ -262,7 +262,7 @@ def _daylight_nonzero_offset(data: dict[str, Any]) -> None:
 
 
 def _observed_ldown(data: dict[str, Any]) -> None:
-    _physics(data)["net_radiation"] = {"value": 1}
+    _physics(data)["net_radiation"] = {"narp": {"ldown": "observed"}}
 
 
 def _sample_ldown(data: dict[str, Any]) -> None:
@@ -271,12 +271,12 @@ def _sample_ldown(data: dict[str, Any]) -> None:
 
 
 def _vertical_layer_mismatch(data: dict[str, Any]) -> None:
-    _physics(data)["net_radiation"] = {"value": 1003}
+    _physics(data)["net_radiation"] = {"spartacus": {"ldown": "air"}}
     _props(data)["vertical_layers"]["nlayer"] = {"value": 5}
 
 
 def _enable_spartacus(data: dict[str, Any]) -> None:
-    _physics(data)["net_radiation"] = {"value": 1003}
+    _physics(data)["net_radiation"] = {"spartacus": {"ldown": "air"}}
 
 
 def _invalid_stream(data: dict[str, Any]) -> None:
@@ -318,7 +318,7 @@ def _ehc_null_stability_control(data: dict[str, Any]) -> None:
 
 
 def _active_irrigation_unpaired_end(data: dict[str, Any]) -> None:
-    _physics(data)["water_use"] = {"value": 0}
+    _physics(data)["water_use"] = {"value": "modelled"}
     irrigation = _props(data)["irrigation"]
     for day in irrigation["daywat"]:
         irrigation["daywat"][day] = 1.0
@@ -327,7 +327,7 @@ def _active_irrigation_unpaired_end(data: dict[str, Any]) -> None:
 
 
 def _active_irrigation_valid_window(data: dict[str, Any]) -> None:
-    _physics(data)["water_use"] = {"value": 0}
+    _physics(data)["water_use"] = {"value": "modelled"}
     irrigation = _props(data)["irrigation"]
     irrigation["daywat"]["monday"] = 1.0
     irrigation["ie_start"] = {"value": 152}
@@ -341,8 +341,8 @@ def _z0m_above_zdm(data: dict[str, Any]) -> None:
 
 def _roughness_inputs_unread(data: dict[str, Any]) -> None:
     """Variable momentum roughness with RST: ``z0m_in`` / ``zdm_in`` are not read."""
-    _physics(data)["roughness_length_momentum"] = {"value": 2}
-    _physics(data)["roughness_sublayer"] = {"value": 1}
+    _physics(data)["roughness_length_momentum"] = {"value": "variable"}
+    _physics(data)["roughness_sublayer"] = {"value": "HF08"}
 
 
 def _dls_pair(start: int, end: int) -> Mutation:
@@ -355,7 +355,7 @@ def _dls_pair(start: int, end: int) -> Mutation:
 
 
 def _observed_water_use_without_internal_use(data: dict[str, Any]) -> None:
-    _physics(data)["water_use"] = {"value": 1}
+    _physics(data)["water_use"] = {"value": "observed"}
     _props(data)["irrigation"]["internalwateruse_h"] = {"value": None}
 
 
@@ -446,21 +446,21 @@ def _stebbs_capacitance_provided(data: dict[str, Any]) -> None:
 
 def _uniform_wall(data: dict[str, Any]) -> None:
     _enable_stebbs(data)
-    _physics(data)["stebbs"]["same_albedo_wall"] = 1
+    _physics(data)["stebbs"]["same_albedo_wall"] = "enabled"
     props = _props(data)
     props["building_archetype"]["reflectivity_wall_external"] = props["vertical_layers"]["walls"][0]["alb"]
 
 
 def _enable_stebbs_same_albedo_checked(data: dict[str, Any]) -> None:
     _enable_stebbs(data)
-    _physics(data)["stebbs"]["same_albedo_wall"] = {"value": 1}
-    _physics(data)["stebbs"]["same_albedo_roof"] = {"value": 1}
+    _physics(data)["stebbs"]["same_albedo_wall"] = {"value": "enabled"}
+    _physics(data)["stebbs"]["same_albedo_roof"] = {"value": "enabled"}
 
 
 def _enable_stebbs_same_emissivity_checked(data: dict[str, Any]) -> None:
     _enable_stebbs(data)
-    _physics(data)["stebbs"]["same_emissivity_wall"] = {"value": 1}
-    _physics(data)["stebbs"]["same_emissivity_roof"] = {"value": 1}
+    _physics(data)["stebbs"]["same_emissivity_wall"] = {"value": "enabled"}
+    _physics(data)["stebbs"]["same_emissivity_roof"] = {"value": "enabled"}
 
 
 def _non_binary_hot_water_profile(data: dict[str, Any]) -> None:

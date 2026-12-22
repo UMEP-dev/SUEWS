@@ -30,7 +30,6 @@ import supy.data_model.core.physics_written as written
 from supy.data_model.validation import validate_config
 from supy.suews_sim import SUEWSSimulation
 from supy.util.converter.yaml_upgrade import (
-    YamlUpgradeError,
     to_current_schema,
     upgrade_yaml,
 )
@@ -172,18 +171,24 @@ def test_converting_a_current_file_names_its_codes(sample, tmp_path):
         ("roughness_length_momentum", 5, "macdonald"),
     ],
 )
-def test_reserved_code_is_not_converted(label, field, code, name, tmp_path):
-    """A reserved code has no name: only the author can say what was meant."""
+def test_reserved_code_is_left_for_its_author(label, field, code, name, tmp_path, capsys):
+    """A reserved code has no name: the converter says so and the loader refuses it."""
     source = tmp_path / "reserved.yml"
     source.write_text(yaml.safe_dump(_document(field, code, label)), encoding="utf-8")
     target = tmp_path / "out.yml"
 
-    with pytest.raises(YamlUpgradeError, match=f"reserved code {code}") as error:
-        upgrade_yaml(source, target)
+    upgrade_yaml(source, target)
 
-    assert f"model.physics.{field}" in str(error.value)
-    assert name in str(error.value)
-    assert not target.exists()
+    warning = next(
+        line for line in capsys.readouterr().err.splitlines() if "WARNING" in line
+    )
+    assert f"model.physics.{field} is the reserved code {code}" in warning
+    assert name in warning
+    converted = yaml.safe_load(target.read_text(encoding="utf-8"))
+    assert converted["model"]["physics"][field] == code
+    report = validate_config(converted, mode="dev")
+    [issue] = [i for i in report.errors if i.yaml_path == f"model.physics.{field}"]
+    assert f"{field}={code}" in issue.message
 
 
 def test_no_ohm_choice_is_lost_when_the_two_options_fold():
@@ -233,6 +238,33 @@ def test_loader_names_every_code_at_once(sample):
     assert "model.physics.stebbs.setpoint: 2 -> `setpoint: scheduled`" in str(
         error.value
     )
+
+
+@pytest.mark.parametrize("key", ["include_qf", "ohm_inc_qf", "ohmincqf"])
+@pytest.mark.parametrize("value", [1, {"value": 1}], ids=["bare", "wrapped"])
+def test_loader_refuses_a_code_under_ohm(sample, key, value):
+    """Every spelling of the heat-release switch under ``ohm`` is checked."""
+    sample["model"]["physics"]["storage_heat"] = {"ohm": {key: value}}
+    sample["model"]["physics"].pop("ohm_inc_qf", None)
+    with pytest.raises(ValueError, match=rf"storage_heat\.ohm\.{key}: 1 -> "):
+        SUEWSConfig.from_dict(sample)
+
+
+def test_message_names_the_version_option_for_an_unlabelled_file(sample):
+    """``suews convert`` needs ``--from`` when the file has no schema version."""
+    sample.pop("schema_version", None)
+    _set(sample, "stability", 3)
+    with pytest.raises(ValueError, match="suews convert --from VERSION"):
+        SUEWSConfig.from_dict(sample)
+
+
+def test_unknown_name_under_an_older_key_is_reported_once(sample):
+    """The model check and the switch check give one finding, at the file's key."""
+    sample["model"]["physics"].pop("snow", None)
+    sample["model"]["physics"]["snow_use"] = "sometimes"
+    report = validate_config(sample, mode="dev", forcing="off")
+    paths = [i.yaml_path for i in report.errors if "snow" in (i.yaml_path or "")]
+    assert paths == ["model.physics.snow_use"]
 
 
 def test_validate_reports_each_code(sample):
@@ -308,6 +340,26 @@ def test_update_config_takes_names_and_refuses_codes():
 
 
 # -- The published JSON schema ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "accepted"),
+    [
+        ("storage_heat", {"ohm": {"include_qf": True}}, True),
+        ("storage_heat", {"ohm": {"include_qf": 1}}, False),
+        ("storage_heat", {"ohm": {"value": 1}}, False),
+        ("net_radiation", {"narp": {"ldown": "air"}}, True),
+        ("net_radiation", {"narp": {"value": 3}}, False),
+        ("snow", "enabled", True),
+        ("snow", 1, False),
+    ],
+)
+def test_json_schema_refuses_codes_under_a_family_tag(sample, field, value, accepted):
+    sample["model"]["physics"][field] = value
+    errors = list(jsonschema.Draft7Validator(generate_json_schema()).iter_errors(sample))
+    assert [list(e.path)[:3] for e in errors] == (
+        [] if accepted else [["model", "physics", field]]
+    )
 
 
 def test_json_schema_lists_names_and_refuses_codes(sample):

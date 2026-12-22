@@ -51,9 +51,9 @@ def test_2207_snow_ohm_error_reaches_suews_simulation_run(tmp_path: Path) -> Non
         {
             "model": {
                 "physics": {
-                    "net_radiation": 3,
-                    "snow_use": 1,
-                    "storage_heat": 1,
+                    "net_radiation": {"narp": {"ldown": "air"}},
+                    "snow_use": "enabled",
+                    "storage_heat": "ohm",
                 }
             }
         },
@@ -110,8 +110,8 @@ def test_2214_retired_experimental_ehc_env_vars_ignored_when_controls_enabled(
             {
                 "model": {
                     "physics": {
-                        "net_radiation": {"value": 3},
-                        "storage_heat": {"value": 5},
+                        "net_radiation": {"narp": {"ldown": "air"}},
+                        "storage_heat": {"value": "ehc"},
                         "ehc_surface_coupling": coupling,
                     }
                 }

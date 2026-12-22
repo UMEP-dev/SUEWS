@@ -60,11 +60,9 @@ _PARAMETERISE_FORMS = {
     "name": "parameterise",
     "wrapped_name": {"value": "parameterise"},
     "alias": "parameterize",
-    "code": 2,
-    "wrapped_code": {"value": 2},
     "enum": RCMethod.PARAMETERISE,
     "wrapped_enum": {"value": RCMethod.PARAMETERISE},
-    "ref_value_code": RefValue(value=2),
+    "ref_value_name": RefValue(value="parameterise"),
     "ref_value_enum": RefValue[RCMethod](value=RCMethod.PARAMETERISE),
 }
 

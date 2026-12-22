@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import supy as sp
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.physics,
@@ -31,8 +32,8 @@ def _run_short_ehc_with_surface_cp(rho_cp, surface_rho_cp=None):
     sim.update_config({
         "model": {
             "physics": {
-                "net_radiation": {"value": 3},
-                "storage_heat": {"value": 5},
+                "net_radiation": {"narp": {"ldown": "air"}},
+                "storage_heat": {"value": "ehc"},
                 "ehc_surface_coupling": "explicit",
             }
         },
@@ -65,6 +66,7 @@ def _with_vertical_layer_cp(layers, rho_cp):
 def _run_short_spartacus_ehc_with_building_cp(rho_cp):
     sim = sp.SUEWSSimulation.from_sample_data()
     cfg = sim.config.model_dump(exclude_none=True, mode="json")
+    respell_options(cfg)
     land_cover = cfg["sites"][0]["properties"]["land_cover"]
     vertical_layers = cfg["sites"][0]["properties"]["vertical_layers"]
     vertical_layers["roofs"] = _with_vertical_layer_cp(vertical_layers["roofs"], rho_cp)
@@ -73,8 +75,8 @@ def _run_short_spartacus_ehc_with_building_cp(rho_cp):
     vertical_layers["veg_frac"]["value"][0] = (
         land_cover["evetr"]["sfr"]["value"] + land_cover["dectr"]["sfr"]["value"]
     )
-    cfg["model"]["physics"]["net_radiation"] = {"value": 1003}
-    cfg["model"]["physics"]["storage_heat"] = {"value": 5}
+    cfg["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "air"}}
+    cfg["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     cfg["model"]["physics"]["ehc_surface_coupling"] = "explicit"
     for internal_key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):
         cfg.pop(internal_key, None)
@@ -116,14 +118,15 @@ def test_ehc_building_facets_evap_matches_qe(coupling):
     """Regression test for GH#1883: EHC building-facet Evap must match QE."""
     sim = sp.SUEWSSimulation.from_sample_data()
     cfg = sim.config.model_dump(exclude_none=True, mode="json")
+    respell_options(cfg)
     land_cover = cfg["sites"][0]["properties"]["land_cover"]
     vertical_layers = cfg["sites"][0]["properties"]["vertical_layers"]
     vertical_layers["building_frac"]["value"][0] = land_cover["bldgs"]["sfr"]["value"]
     vertical_layers["veg_frac"]["value"][0] = (
         land_cover["evetr"]["sfr"]["value"] + land_cover["dectr"]["sfr"]["value"]
     )
-    cfg["model"]["physics"]["net_radiation"] = {"value": 1003}
-    cfg["model"]["physics"]["storage_heat"] = {"value": 5}
+    cfg["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "air"}}
+    cfg["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     cfg["model"]["physics"]["ehc_surface_coupling"] = coupling
     for internal_key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):
         cfg.pop(internal_key, None)

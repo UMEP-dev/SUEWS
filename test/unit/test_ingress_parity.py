@@ -2361,8 +2361,8 @@ def test_r20_legacy_wrapped_boolean_is_valid(key):
 
 
 def test_r20_policy_stop_retains_displaced_error(tmp_path):
-    data = _displaced_config(1, "include_qf", "bogus")
-    data["model"]["physics"]["snow"] = 1
+    data = _displaced_config("ohm", "include_qf", "bogus")
+    data["model"]["physics"]["snow"] = "enabled"
     path = tmp_path / "in.yml"
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
     result = CliRunner().invoke(cli, ["--format", "json", "--stop-on-error", str(path)])
@@ -3203,7 +3203,7 @@ def test_r26_retired_parameter_comment(tmp_path):
     [updated] = tmp_path.glob("updated*.yml")
     rendered = updated.read_text(encoding="utf-8")
     stebbs = yaml.safe_load(rendered)["model"]["physics"]["stebbs"]
-    assert "parameters" not in stebbs and stebbs["capacitance"] == {"value": 1}
+    assert "parameters" not in stebbs and stebbs["capacitance"] == "provided"
     assert "Parameter source selected by survey" not in rendered
     assert "tstep: bad # keep this note" in rendered
 

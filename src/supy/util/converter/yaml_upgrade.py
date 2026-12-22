@@ -4822,15 +4822,14 @@ def _name_option_codes(cfg: dict) -> None:
 
     Numeric codes, and registered names other than the written form, become
     the written form of the option; a ``ref`` stays with it. A reserved code
-    has no method behind it and so no name: the file is refused, because only
-    its author can choose the option that was meant. A number that was never a
-    code is left for the loader to report.
+    has no method behind it and so no name. It stays, for the loader to
+    refuse, because only the author can choose the option that was meant; so
+    does a number that was never a code.
     """
-    reserved = reserved_option_codes(cfg)
-    if reserved:
-        raise YamlUpgradeError("; ".join(f"{item.path}: {item}" for item in reserved))
     for path in respell_options(cfg):
-        _log(f"[yaml-upgrade]   renamed option value of {path!r}")
+        _log(f"[yaml-upgrade]   wrote the option {path!r} by name")
+    for reserved in reserved_option_codes(cfg):
+        _log(f"[yaml-upgrade]   WARNING: {reserved}")
 
 
 def _with_named_options_delta(handler):
@@ -5854,9 +5853,8 @@ def upgrade_yaml(
 
     if source_schema == target_schema:
         _log(
-            f"[yaml-upgrade] No upgrade needed: YAML already at schema "
-            f"{target_schema}. Writing defensively cleaned copy to "
-            f"{output_path}."
+            f"[yaml-upgrade] YAML already at schema {target_schema}. Writing a "
+            f"cleaned copy, with every physics option by name, to {output_path}."
         )
 
     # The entry scan above already checked this document's spellings.

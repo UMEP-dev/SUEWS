@@ -16,6 +16,7 @@ import yaml
 
 from supy import SUEWSSimulation
 from supy.data_model import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -39,6 +40,7 @@ def _load_yaml(text: str) -> dict:
 def _engine_guards_base(sample_config_loaded):
     """Cache resolved YAML template and sample forcing lines for this module."""
     resolved_base = _load_yaml(_run_rust.config_to_engine_yaml(sample_config_loaded))
+    respell_options(resolved_base)
     # Establish positive baseline that the unmutated resolved dict passes SUEWSConfig.
     SUEWSConfig.from_dict(deepcopy(resolved_base))
     forcing_entry = resolved_base["model"]["control"]["forcing"]["file"]
@@ -91,6 +93,7 @@ def _prepare_engine_inputs(
         if override_emissions_raw is not None
         else emissions
     }
+    respell_options(resolved_doc)
     if config_mutator is not None:
         config_mutator(resolved_doc)
 
@@ -281,7 +284,7 @@ def test_engine_and_python_reject_invalid_emissions_selector(
     config_path, mutated_doc = _prepare_engine_inputs(
         _engine_guards_base,
         tmp_path,
-        emissions=2,
+        emissions={"heat": "J11"},
         config_mutator=mutator,
     )
 
@@ -398,7 +401,7 @@ def test_engine_rejects_invalid_observed_qf_for_emissions_zero(
     config_path, _ = _prepare_engine_inputs(
         _engine_guards_base,
         tmp_path,
-        emissions=0,
+        emissions="observed",
         forcing_rows=4,
         forcing_mutator=mutate_forcing,
     )
@@ -480,7 +483,7 @@ def test_engine_accepts_valid_observed_qf_for_emissions_zero(
     config_path, _ = _prepare_engine_inputs(
         _engine_guards_base,
         tmp_path,
-        emissions=0,
+        emissions="observed",
         forcing_rows=3,
         forcing_mutator=set_valid_qf,
     )
@@ -520,7 +523,7 @@ def test_engine_does_not_interpolate_sentinel_into_corrupted_floats(
     config_path, _ = _prepare_engine_inputs(
         _engine_guards_base,
         tmp_path,
-        emissions=2,
+        emissions={"heat": "J11"},
         forcing_rows=4,
         forcing_mutator=inject_fcld_sentinel,
     )

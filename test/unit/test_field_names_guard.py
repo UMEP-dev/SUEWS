@@ -1121,7 +1121,7 @@ def test_unified_pipelines_report_ledger_ranked_clashes(tmp_path: Path) -> None:
 def test_clash_suppresses_science_fixes(tmp_path: Path) -> None:
     """Science-fix publication retains raw values when a spelling clash exists."""
     base = _load_sample()
-    base["model"]["physics"].update(netradiationmethod=3, net_radiation=3)
+    base["model"]["physics"].update(netradiationmethod=3, net_radiation={"narp": {"ldown": "air"}})
     dir_b = tmp_path / "cli_b"
     dir_b.mkdir()
     path_b = dir_b / "clash_b.yml"
@@ -1541,7 +1541,7 @@ def test_malformed_cli(tmp_path):
 def test_unreadable_label(tmp_path, route):
     cfg = _load_sample()
     cfg["schema_version"] = "unreadable"
-    cfg["model"]["physics"].update(snow=0, snow_use=1)
+    cfg["model"]["physics"].update(snow="disabled", snow_use="enabled")
     path = _clash_path(tmp_path, cfg)
     if route == "engine":
         report, document = engine.validate_for_publication(path)
@@ -1569,7 +1569,7 @@ def test_unreadable_label(tmp_path, route):
 
 def test_clash_snapshot(tmp_path, monkeypatch):
     cfg = _load_sample()
-    cfg["model"]["physics"].update(snow=0, snow_use=1)
+    cfg["model"]["physics"].update(snow="disabled", snow_use="enabled")
     path = _clash_path(tmp_path, cfg)
     original = Path.read_text
     reads = []
@@ -2335,7 +2335,10 @@ def test_pr2a_r8_ohm_numeric(parent):
 
 def _check_ohm_control(cfg, ranked, control):
     validate = cfg_mod.ModelPhysics.model_validate
-    assert validate(ranked["model"]["physics"]) == validate(control["model"]["physics"])
+    # Validating reads options in place, so hand it copies: the reports are compared below.
+    assert validate(deepcopy(ranked["model"]["physics"])) == validate(
+        deepcopy(control["model"]["physics"])
+    )
     assert cfg_mod.SUEWSConfig.from_dict(ranked).model.physics == (
         cfg_mod.SUEWSConfig.from_dict(control).model.physics
     )

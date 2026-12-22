@@ -32,6 +32,7 @@ from .physics_orthogonal import (
     _EMISSIONS_HEAT_CODES,
     _NARP_CODES,
     _SPARTACUS_CODES,
+    _STORAGE_HEAT_QF_KEYS,
     _unwrap_enum_scalar,
     coerce_orthogonal_to_flat,
     fold_kdown_split_constant_direct_fraction,
@@ -327,8 +328,8 @@ def _numeric_codes(document: Any):
     """Yield ``(path, key, number, form)`` for each option given as a code.
 
     Only codes that have a written form the model accepts count. The model
-    check reports a reserved code, the code of a method no longer available
-    and a number that was never a code.
+    check reports a reserved code, the code of a method no longer available,
+    a number that was never a code and a code under the wrong family tag.
     """
     for path, block, fields, aliases in _option_blocks(document):
         for field, key in _fields_of(block, fields, aliases):
@@ -336,40 +337,53 @@ def _numeric_codes(document: Any):
             place, number = _written_number(field, entry)
             code = _as_code(number)
             form = WRITTEN_FORMS[field].get(code)
-            if form is not None and code not in _REFUSED_CODES.get(field, ()):
+            family = PHYSICS_FAMILIES.get(field, {}).get(place.removeprefix("."))
+            if (
+                form is not None
+                and code not in _REFUSED_CODES.get(field, ())
+                and (family is None or code in family)
+            ):
                 yield f"{path}.{key}{place}", key, number, form
-            if field != "storage_heat" or not isinstance(entry, Mapping):
+            ohm = entry.get("ohm") if isinstance(entry, Mapping) else None
+            if field != "storage_heat" or not isinstance(ohm, Mapping):
                 continue
-            ohm = entry.get("ohm")
-            number = ohm.get("include_qf") if isinstance(ohm, Mapping) else None
-            if _as_code(number) in {0, 1} and not isinstance(number, bool):
-                yield f"{path}.{key}.ohm.include_qf", "include_qf", number, number == 1
+            for qf_key in _STORAGE_HEAT_QF_KEYS:
+                number = ohm.get(qf_key)
+                if isinstance(number, Mapping):
+                    number = number.get("value")
+                code = _as_code(number)
+                if code in {0, 1} and not isinstance(number, bool):
+                    yield f"{path}.{key}.ohm.{qf_key}", "include_qf", number, code == 1
+
+
+def _convert_command(document: Any) -> str:
+    """Return the command that rewrites *document*; it needs a schema version."""
+    if isinstance(document, Mapping) and document.get("schema_version"):
+        return "`suews convert`"
+    return "`suews convert --from VERSION` (the file has no schema_version)"
 
 
 def find_numeric_option_codes(document: Any) -> list[InvalidFieldValue]:
     """List every physics option of *document* given as a numeric code."""
+    command = _convert_command(document)
     return [
         InvalidFieldValue(
             path,
             f"{key!r} is given as {_shown(number)}; option codes are no longer read. "
             f"Write the option by name, `{key}: {_flow(form)}`, or run "
-            "`suews convert` on the file to rewrite every code.",
+            f"{command} on the file to rewrite every code.",
             code=_UNKNOWN_NAME,
         )
         for path, key, number, form in _numeric_codes(document)
     ]
 
 
-def reserved_option_codes(document: Any) -> list[InvalidFieldValue]:
-    """List the reserved codes of *document*, which have no written form."""
+def reserved_option_codes(document: Any) -> list[str]:
+    """Describe each reserved code of *document*, which has no written form."""
     return [
-        InvalidFieldValue(
-            f"{path}.{key}",
-            f"{key!r} is given as the reserved code {code}, which has no method "
-            "behind it and so no name to convert to. Write one of: "
-            f"{', '.join(WRITTEN_FORMS[field].values())}.",
-            code=_UNKNOWN_NAME,
-        )
+        f"{path}.{key} is the reserved code {code}, which has no method behind it "
+        "and so no name to convert to; write one of: "
+        f"{', '.join(WRITTEN_FORMS[field].values())}"
         for path, block, fields, aliases in _option_blocks(document)
         for field, key in _fields_of(block, fields, aliases)
         if (code := _read(field, block[key])[0]) in UNNAMED_CODES.get(field, ())
@@ -388,6 +402,7 @@ def refuse_numeric_option_codes(document: Any) -> None:
     raise InvalidFieldValue(
         found[0][0],
         "Option codes are no longer read. Write each option by name as shown, or "
-        "run `suews convert` on the file to rewrite every code:\n" + "\n".join(lines),
+        f"run {_convert_command(document)} on the file to rewrite every code:\n"
+        + "\n".join(lines),
         code=_UNKNOWN_NAME,
     )

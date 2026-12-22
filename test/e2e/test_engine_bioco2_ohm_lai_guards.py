@@ -24,6 +24,7 @@ from supy.data_model.core.surface import (
     PavedProperties,
     WaterProperties,
 )
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 
@@ -95,6 +96,7 @@ def _prepare_resolved_run(
 
     cfg["model"]["physics"]["emissions"] = {"value": emissions}
     cfg["model"]["physics"]["storage_heat"] = {"value": storage_heat}
+    respell_options(cfg)
     if lai_method is not None:
         cfg["model"]["physics"]["leaf_area_index"] = (
             "observed" if lai_method == 0 else "modelled"
@@ -136,8 +138,8 @@ def test_data_model_emits_required_bioco2_ohm_lai_defaults(tmp_path: Path):
     sample_raw["model"]["control"]["output"]["dir"] = str(tmp_path)
     sample_raw["model"]["control"]["start_time"] = None
     sample_raw["model"]["control"]["end_time"] = None
-    sample_raw["model"]["physics"]["storage_heat"] = {"value": 1}
-    sample_raw["model"]["physics"]["emissions"] = {"value": 32}
+    sample_raw["model"]["physics"]["storage_heat"] = {"value": "ohm"}
+    sample_raw["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "bellucco_general"}}
 
     # Strip all defaulted OHM, BioCO2, and LAI keys from the source YAML
     # before constructing SUEWSConfig so this exercises actual default emission.
@@ -351,8 +353,8 @@ def test_engine_rejects_missing_respiration_at_fortran_f32_boundary(
 
     config_path = _prepare_resolved_run(
         tmp_path,
-        emissions=12,
-        storage_heat=1,
+        emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}},
+        storage_heat="ohm",
         mutator=mutate,
     )
     result = subprocess.run(
@@ -399,8 +401,8 @@ def test_engine_accepts_omitted_inactive_fields_across_daily_update(tmp_path: Pa
 
     config_path = _prepare_resolved_run(
         tmp_path,
-        emissions=2,
-        storage_heat=1,
+        emissions={"heat": "J11"},
+        storage_heat="ohm",
         lai_method=0,
         n_forcing_rows=48,
         forcing_lai=1.5,
@@ -498,8 +500,8 @@ def test_engine_accepts_omitted_ohm_under_observed_qs(tmp_path: Path):
 
     config_path = _prepare_resolved_run(
         tmp_path,
-        emissions=2,
-        storage_heat=0,
+        emissions={"heat": "J11"},
+        storage_heat="observed",
         n_forcing_rows=24,
         forcing_qs=0.0,
         mutator=mutate,
@@ -526,8 +528,8 @@ def test_engine_rejects_deleted_evetr_surface_block(tmp_path: Path):
 
     config_path = _prepare_resolved_run(
         tmp_path,
-        emissions=32,
-        storage_heat=0,
+        emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "bellucco_general"}},
+        storage_heat="observed",
         mutator=mutate,
     )
     result = subprocess.run(
@@ -569,8 +571,8 @@ def test_engine_rejects_unresolved_veg_sfr_with_omitted_bioco2(
 
     config_path = _prepare_resolved_run(
         tmp_path,
-        emissions=12,
-        storage_heat=1,
+        emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}},
+        storage_heat="ohm",
         mutator=mutate,
     )
     result = subprocess.run(
@@ -597,8 +599,8 @@ def test_engine_rejects_malformed_inactive_parent_blocks(tmp_path: Path):
 
     config_path = _prepare_resolved_run(
         tmp_path,
-        emissions=2,
-        storage_heat=0,
+        emissions={"heat": "J11"},
+        storage_heat="observed",
         mutator=mutate,
     )
     result = subprocess.run(

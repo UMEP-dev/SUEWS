@@ -20,7 +20,7 @@ def _run_flow(make_sim, flow, snow_use, tstep):
         {
             "sites": list_sites,
             "model": {
-                "physics": {"snow_use": snow_use},
+                "physics": {"snow_use": "enabled" if snow_use else "disabled"},
                 "control": {"tstep": tstep, "output": {"freq": tstep}},
             },
         },

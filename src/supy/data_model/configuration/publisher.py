@@ -26,7 +26,10 @@ from ..core._yaml_io import load_user_yaml
 from ..core.hydro import DRAINAGE_COEFFICIENT_REQUIREMENT
 from ..core.physics_families import (
     MODEL_PHYSICS_ENUM_FIELDS,
+    PHYSICS_FAMILIES,
+    PHYSICS_PUBLIC_KEY_ALIASES,
     STEBBS_PHYSICS_ENUM_FIELDS,
+    STEBBS_PUBLIC_KEY_ALIASES,
 )
 from ..core.physics_written import WRITTEN_FORMS
 from .version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
@@ -185,13 +188,15 @@ def _describe_named_physics_options(definitions: Dict[str, Any]) -> None:
     The models hold an option as an integer code, so their own schema lists
     integers, which a configuration may no longer give. ``enum`` lists the
     written forms for editors to offer; any other name or mapping is left to
-    the loader, which also reads aliases. A number is refused. The code
+    the loader, which also reads aliases. A number is refused, alone, as
+    ``value`` or under a family tag, which only ever took a code. An option
+    with a public spelling (``snow``) is described under both keys. The code
     definitions nothing refers to any more are dropped.
     """
     replaced = set()
-    for model, fields in (
-        ("ModelPhysics", MODEL_PHYSICS_ENUM_FIELDS),
-        ("StebbsPhysics", STEBBS_PHYSICS_ENUM_FIELDS),
+    for model, fields, aliases in (
+        ("ModelPhysics", MODEL_PHYSICS_ENUM_FIELDS, PHYSICS_PUBLIC_KEY_ALIASES),
+        ("StebbsPhysics", STEBBS_PHYSICS_ENUM_FIELDS, STEBBS_PUBLIC_KEY_ALIASES),
     ):
         properties = definitions.get(model, {}).get("properties", {})
         for field in fields:
@@ -207,12 +212,24 @@ def _describe_named_physics_options(definitions: Dict[str, Any]) -> None:
                 {"type": ["string", "boolean"]},
                 {
                     "type": "object",
-                    "properties": {"value": {"not": {"type": "number"}}},
+                    "properties": {
+                        "value": {"not": {"type": "number"}},
+                        **{
+                            family: {
+                                "not": {"required": ["value"]},
+                                "properties": {"include_qf": {"not": {"type": "number"}}},
+                            }
+                            for family in PHYSICS_FAMILIES.get(field, ())
+                        },
+                    },
                 },
                 *(option for option in entry["anyOf"] if option == {"type": "null"}),
             ]
             if entry.get("default") in forms:
                 entry["default"] = deepcopy(forms[entry["default"]])
+        for public, field in aliases.items():
+            if field in fields and field in properties:
+                properties.setdefault(public, deepcopy(properties[field]))
     kept = json.dumps({k: v for k, v in definitions.items() if k not in replaced})
     for name in replaced & definitions.keys():
         if f'"#/$defs/{name}"' not in kept:

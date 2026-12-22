@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from supy import SUEWSSimulation
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [pytest.mark.physics, pytest.mark.contract("C-RESPONSE")]
 
@@ -16,6 +17,7 @@ pytestmark = [pytest.mark.physics, pytest.mark.contract("C-RESPONSE")]
 def co2_run(sample_config_loaded, sample_data_loaded):
     """Public dict path, supplied coefficients, and one complete summer day."""
     base = sample_config_loaded.model_dump(mode="json")
+    respell_options(base)
     forcing = (
         sample_data_loaded[1].loc["2012-06-15 00:05:00":"2012-06-16 00:00:00"].copy()
     )
@@ -32,6 +34,7 @@ def co2_run(sample_config_loaded, sample_data_loaded):
     ):
         config = deepcopy(base)
         config["model"]["physics"]["emissions"] = {"value": method}
+        respell_options(config)
         config["model"]["control"]["start_time"] = "2012-06-15"
         config["model"]["control"]["end_time"] = "2012-06-15"
         land = config["sites"][0]["properties"]["land_cover"]
@@ -146,6 +149,7 @@ def test_absent_evergreen_local_coefficients_do_not_affect_grass(method, co2_run
 def two_type_run(sample_config_loaded, sample_data_loaded):
     """Public path: 70 % paved, 30 % of one vegetation type, one summer day."""
     base = sample_config_loaded.model_dump(mode="json")
+    respell_options(base)
     forcing = (
         sample_data_loaded[1].loc["2012-06-15 00:05:00":"2012-06-16 00:00:00"].copy()
     )

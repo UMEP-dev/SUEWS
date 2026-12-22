@@ -131,8 +131,11 @@ def validate_model_option_dependencies(yaml_data: dict) -> List[ValidationResult
             status="ERROR",
             category="MODEL_OPTIONS",
             parameter="storageheatmethod-ohmincqf",
-            message=f"StorageHeatMethod is set to {storageheatmethod} and OhmIncQf is set to {ohmincqf}. You should switch to OhmIncQf=0.",
-            suggested_value="Set OhmIncQf to 0"
+            message=(
+                "storage_heat is ohm and ohm_inc_qf is include. OHM needs QF "
+                "left out: use storage_heat: {ohm: {include_qf: false}}."
+            ),
+            suggested_value="Use storage_heat: {ohm: {include_qf: false}}."
         ))
 
     return results
@@ -444,7 +447,7 @@ Phase B generates comprehensive reports with two main sections:
 - Found (2) critical scientific parameter error(s):
 -- rslmethod-stabilitymethod: stability (2) cannot be used with roughness_sublayer (2): the roughness sublayer profile needs stability CN98 or BH71. Choose one of them, or roughness_sublayer: most.
    Location: model.physics.stability
--- storageheatmethod-ohmincqf: StorageHeatMethod is set to 1 and OhmIncQf is set to 1. You should switch to OhmIncQf=0.
+-- storageheatmethod-ohmincqf: storage_heat is ohm and ohm_inc_qf is include. OHM needs QF left out: use storage_heat: {ohm: {include_qf: false}}.
    Location: model.physics.ohmincqf
 
 ## NO ACTION NEEDED

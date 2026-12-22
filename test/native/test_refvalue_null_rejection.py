@@ -152,7 +152,7 @@ def test_min_res_bioco2_rejects_explicit_null_under_active_biogenic_co2(sample_d
     """Under emissions method 22, omitting ``min_res_bioco2`` gives 0.1 while null fails."""
     # ARRANGE: omit gives 0.1 default
     omitted = copy.deepcopy(sample_dict)
-    omitted["model"]["physics"]["emissions"] = {"value": 22}
+    omitted["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "bellucco_local"}}
     del omitted["sites"][0]["properties"]["land_cover"]["grass"]["min_res_bioco2"]
 
     # ACT
@@ -167,7 +167,7 @@ def test_min_res_bioco2_rejects_explicit_null_under_active_biogenic_co2(sample_d
     # ARRANGE / ACT / ASSERT: explicit null or {value: null} rejected when active
     for bad_val in (None, {"value": None}):
         bad = copy.deepcopy(sample_dict)
-        bad["model"]["physics"]["emissions"] = {"value": 22}
+        bad["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "bellucco_local"}}
         bad["sites"][0]["properties"]["land_cover"]["grass"]["min_res_bioco2"] = bad_val
         with pytest.raises(ValueError, match="min_res_bioco2"):
             SUEWSConfig.from_dict(bad)
@@ -177,7 +177,7 @@ def test_min_res_bioco2_allows_null_when_biogenic_co2_is_disabled(sample_dict):
     """Under non-biogenic emissions (method 2), inactive ``min_res_bioco2`` stays nullable."""
     # ARRANGE
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["emissions"] = {"value": 2}
+    data["model"]["physics"]["emissions"] = {"heat": "J11"}
     data["sites"][0]["properties"]["land_cover"]["grass"]["min_res_bioco2"] = {
         "value": None
     }
@@ -261,7 +261,7 @@ def test_create_clean_missing_param_annotation_keeps_critical_physics_block():
     # ARRANGE / ACT
     lines = create_clean_missing_param_annotation(
         "stebbs",
-        {"capacitance": {"value": 0}, "setpoint": {"value": 0}},
+        {"capacitance": {"value": "default"}, "setpoint": {"value": "constant"}},
         skip_null_rejected=False,
     )
 
@@ -353,7 +353,7 @@ def test_public_handoffs_reject_mutated_null_min_res_bioco2_when_active(
     """Mutating ``min_res_bioco2.value = None`` under active biogenic CO2 fails handoff."""
     # ARRANGE: Route 1 -- mutate before SUEWSSimulation(cfg)
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["emissions"] = {"value": 22}
+    data["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "bellucco_local"}}
     cfg = SUEWSConfig.from_dict(data)
     cfg.sites[0].properties.land_cover.grass.min_res_bioco2.value = None
 

@@ -346,7 +346,7 @@ def _run_activation_control(
     """Run the public-path baseline control for cases requiring comparative activation."""
     if case_name == "dyohm_observed_inputs":
         control_cfg = copy.deepcopy(cfg_dict)
-        control_cfg["model"]["physics"]["storage_heat"] = 1
+        control_cfg["model"]["physics"]["storage_heat"] = "ohm"
         control_path = case_dir / "ohm_control.yml"
         expected_error = "ordinary OHM"
     elif case_name == "irrigation_and_dls":

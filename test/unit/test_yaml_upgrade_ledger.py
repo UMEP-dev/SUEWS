@@ -397,7 +397,7 @@ def test_a_shared_anchor_is_detached_before_any_step(tmp_path):
     upgrade_yaml(source, target, from_ver="2026.6.5")
 
     out = yaml.safe_load(target.read_text(encoding="utf-8"))
-    assert out["model"]["physics"]["frontal_area_index"] == {"value": "observed"}
+    assert out["model"]["physics"]["frontal_area_index"] == "observed"
     assert out["model"]["control"]["forcing"]["file"] == {"value": "provided"}
 
 

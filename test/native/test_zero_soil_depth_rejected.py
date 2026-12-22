@@ -476,7 +476,7 @@ def _compact_legacy_zero_soil_depth_doc(
     physics: dict[str, dict] = (
         {"soil_moisture_deficit": {"value": 0}}
         if source_schema == "2026.6.dev8"
-        else {"soil_moisture": {"value": 0}}
+        else {"soil_moisture": {"value": "modelled"}}
     )
     sites = [_make_site("ZeroDepthSiteA", 1)]
     if second_site:
@@ -1110,7 +1110,7 @@ def test_validate_for_engine_aggregates_refvalue_null_and_zero_soil_depth(
     """Verify ``validate_for_engine()`` and ``to_df_state()`` run both guards."""
     # ARRANGE: active biogenic CO2 mutated to null min_res_bioco2
     data_co2 = copy.deepcopy(sample_dict)
-    data_co2["model"]["physics"]["emissions"] = {"value": 22}
+    data_co2["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "bellucco_local"}}
     cfg_co2 = SUEWSConfig.from_dict(data_co2)
     cfg_co2.sites[0].properties.land_cover.grass.min_res_bioco2.value = None
 

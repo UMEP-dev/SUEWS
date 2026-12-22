@@ -18,6 +18,7 @@ from __future__ import annotations
 from conftest import TIMESTEPS_PER_DAY
 import numpy as np
 import pytest
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [pytest.mark.physics, pytest.mark.contract("C-RESPONSE", "C-BALANCE")]
 
@@ -78,14 +79,16 @@ def _run_snow_narp_day(
     if ehc_surface_coupling is not None:
         physics["ehc_surface_coupling"] = ehc_surface_coupling
 
-    sim.update_config(
-        {
-            "sites": sites,
-            "model": {
-                "physics": physics,
-                "control": {"output": {"freq": 300}},
-            },
+    patch = {
+        "sites": sites,
+        "model": {
+            "physics": physics,
+            "control": {"output": {"freq": 300}},
         },
+    }
+    respell_options(patch)
+    sim.update_config(
+        patch,
         auto_load_forcing=False,
     )
     sim.update_forcing(forcing)
@@ -121,7 +124,7 @@ def snow_narp_results(short_sample_sim):
                 net_radiation=method,
                 tair_c=-5.0,
                 snowfrac=snowfrac,
-                storage_heat=1,
+                storage_heat="ohm",
             )
     for method in (3, *ITERATIVE_METHODS):
         cases[method, -5.0, 1.0, 5, 0.99, None] = _run_snow_narp_day(

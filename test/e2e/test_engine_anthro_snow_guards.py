@@ -15,6 +15,7 @@ from supy import SUEWSSimulation
 from supy.data_model import SUEWSConfig
 from supy.data_model.core.human_activity import AnthropogenicHeat
 from supy.data_model.core.site import SnowParams
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -82,6 +83,7 @@ def _anthro_snow_base(sample_config_loaded, sample_forcing_parsed):
     base_cfg.model.control.start_time = None
     base_cfg.model.control.end_time = None
     resolved_base = _load_yaml(_run_rust.config_to_engine_yaml(base_cfg))
+    respell_options(resolved_base)
     # Establish positive baseline that the unmutated resolved dict passes SUEWSConfig.
     SUEWSConfig.from_dict(deepcopy(resolved_base))
 
@@ -120,6 +122,7 @@ def _prepare_resolved_run(
     physics.pop("snow", None)
     physics["emissions"] = {"value": emissions}
     physics["snow_use"] = {"value": snow_use}
+    respell_options(resolved_doc)
     if mutator is not None:
         mutator(resolved_doc)
 
@@ -154,8 +157,8 @@ def test_data_model_emits_required_snow_and_anthro_heat_defaults(
     sample_raw["model"]["control"]["start_time"] = None
     sample_raw["model"]["control"]["end_time"] = None
     sample_raw["model"]["physics"].pop("snow", None)
-    sample_raw["model"]["physics"]["snow_use"] = {"value": 1}
-    sample_raw["model"]["physics"]["emissions"] = {"value": 3}
+    sample_raw["model"]["physics"]["snow_use"] = {"value": "enabled"}
+    sample_raw["model"]["physics"]["emissions"] = {"heat": "L11_UPDATED"}
 
     props = sample_raw["sites"][0]["properties"]
     for key in _SNOW_DEFAULT_KEYS:
@@ -462,8 +465,8 @@ def test_engine_accepts_omitted_inactive_snow_and_observed_anthro(
     config_path, _ = _prepare_resolved_run(
         _anthro_snow_base,
         tmp_path,
-        emissions=0,
-        snow_use=0,
+        emissions="observed",
+        snow_use="disabled",
         n_forcing_rows=24,
         forcing_qf=12.0,
         mutator=mutate,
@@ -490,8 +493,8 @@ def test_engine_snow_disabled_positive_initial_snowpack_matches_zero_control(
     ctrl_cfg, _ = _prepare_resolved_run(
         _anthro_snow_base,
         ctrl_dir,
-        emissions=2,
-        snow_use=0,
+        emissions={"heat": "J11"},
+        snow_use="disabled",
         n_forcing_rows=12,
     )
 
@@ -516,8 +519,8 @@ def test_engine_snow_disabled_positive_initial_snowpack_matches_zero_control(
     test_cfg, _ = _prepare_resolved_run(
         _anthro_snow_base,
         test_dir,
-        emissions=2,
-        snow_use=0,
+        emissions={"heat": "J11"},
+        snow_use="disabled",
         n_forcing_rows=12,
         mutator=mutate,
     )
@@ -576,7 +579,7 @@ def test_engine_inactive_anthro_omissions_preserve_output(
         _anthro_snow_base,
         ctrl_dir,
         emissions=emissions,
-        snow_use=0,
+        snow_use="disabled",
         n_forcing_rows=12,
     )
 
@@ -594,7 +597,7 @@ def test_engine_inactive_anthro_omissions_preserve_output(
         _anthro_snow_base,
         test_dir,
         emissions=emissions,
-        snow_use=0,
+        snow_use="disabled",
         n_forcing_rows=12,
         mutator=mutate,
     )
@@ -649,8 +652,8 @@ def test_engine_vegetated_snow_without_paved_or_bldgs_runs_without_inactive_limi
     ctrl_cfg, _ = _prepare_resolved_run(
         _anthro_snow_base,
         ctrl_dir,
-        emissions=2,
-        snow_use=1,
+        emissions={"heat": "J11"},
+        snow_use="enabled",
         n_forcing_rows=12,
         mutator=set_veg_snow,
     )
@@ -660,8 +663,8 @@ def test_engine_vegetated_snow_without_paved_or_bldgs_runs_without_inactive_limi
     test_cfg, _ = _prepare_resolved_run(
         _anthro_snow_base,
         test_dir,
-        emissions=2,
-        snow_use=1,
+        emissions={"heat": "J11"},
+        snow_use="enabled",
         n_forcing_rows=12,
         mutator=set_veg_snow_and_omit_inactive_limits,
     )
@@ -713,8 +716,8 @@ def test_engine_water_only_snow_omits_snow_profile_and_preserves_output(
     ctrl_cfg, _ = _prepare_resolved_run(
         _anthro_snow_base,
         ctrl_dir,
-        emissions=2,
-        snow_use=1,
+        emissions={"heat": "J11"},
+        snow_use="enabled",
         n_forcing_rows=12,
         mutator=set_water_only,
     )
@@ -724,8 +727,8 @@ def test_engine_water_only_snow_omits_snow_profile_and_preserves_output(
     test_cfg, _ = _prepare_resolved_run(
         _anthro_snow_base,
         test_dir,
-        emissions=2,
-        snow_use=1,
+        emissions={"heat": "J11"},
+        snow_use="enabled",
         n_forcing_rows=12,
         mutator=set_water_only_and_omit_inactive,
     )

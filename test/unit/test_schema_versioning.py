@@ -197,6 +197,13 @@ class TestSchemaVersioning:
     def test_schema_cli_explicit_older_schema_stays_schema_only(self):
         """Explicit old-target validation keeps the historical schema-only contract."""
         sparse_config = write_temp_sparse_schema_file("2026.5.dev5")
+        # The schemas of that time describe options by code only.
+        document = yaml.safe_load(sparse_config.read_text(encoding="utf-8"))
+        document["model"]["physics"] = {
+            "net_radiation": {"value": 3},
+            "storage_heat": {"value": 1},
+        }
+        sparse_config.write_text(yaml.safe_dump(document), encoding="utf-8")
 
         try:
             is_valid, errors = validate_file_against_schema(

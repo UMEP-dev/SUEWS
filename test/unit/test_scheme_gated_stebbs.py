@@ -74,12 +74,12 @@ def _enable_stebbs(data: dict) -> None:
     physics.pop("stebbs_method", None)
     physics["stebbs"] = {
         "enabled": True,
-        "capacitance": 0,
-        "setpoint": 0,
-        "same_albedo_wall": 0,
-        "same_albedo_roof": 0,
-        "same_emissivity_wall": 0,
-        "same_emissivity_roof": 0,
+        "capacitance": "default",
+        "setpoint": "constant",
+        "same_albedo_wall": "disabled",
+        "same_albedo_roof": "disabled",
+        "same_emissivity_wall": "disabled",
+        "same_emissivity_roof": "disabled",
     }
 
 
@@ -89,12 +89,12 @@ def _disable_stebbs(data: dict) -> None:
     physics.pop("stebbs_method", None)
     physics["stebbs"] = {
         "enabled": False,
-        "capacitance": 0,
-        "setpoint": 0,
-        "same_albedo_wall": 0,
-        "same_albedo_roof": 0,
-        "same_emissivity_wall": 0,
-        "same_emissivity_roof": 0,
+        "capacitance": "default",
+        "setpoint": "constant",
+        "same_albedo_wall": "disabled",
+        "same_albedo_roof": "disabled",
+        "same_emissivity_wall": "disabled",
+        "same_emissivity_roof": "disabled",
     }
 
 
@@ -247,9 +247,9 @@ def test_inactive_stebbs_resolves_valid_readable_names_and_skips_same_surface_ch
         "capacitance": "parameterise",
         "setpoint": {"value": "scheduled"},
         "same_albedo_wall": "enabled",
-        "same_albedo_roof": 1,
+        "same_albedo_roof": "enabled",
         "same_emissivity_wall": "enabled",
-        "same_emissivity_roof": 1,
+        "same_emissivity_roof": "enabled",
     }
     # Deliberately introduce mismatched wall/roof albedo & emissivity across layers
     # and against building_archetype -- must NOT fail while STEBBS is disabled.
@@ -279,7 +279,7 @@ def test_inactive_stebbs_resolves_valid_readable_names_and_skips_same_surface_ch
             "stebbsmethod",
         ),
         (
-            {"stebbs": "none", "rcmethod": {"value": "TBD"}, "same_albedo_wall": 1},
+            {"stebbs": "none", "rcmethod": {"value": "TBD"}, "same_albedo_wall": "enabled"},
             "rcmethod",
         ),
         ({"stebbs": {"value": 0}, "outer_cap_fraction": -999}, "outer_cap_fraction"),
@@ -1294,7 +1294,10 @@ def test_inactive_null_profile_survives_df_state_roundtrip_and_rejects_on_activa
 def test_boolean_explicit_ehc_coupling_consistent_across_constructors(
     sample_dict: dict,
 ) -> None:
-    """``ehc_surface_coupling=False`` is classified as explicit (0) by both ``SUEWSConfig`` and ``from_dict``."""
+    """``SUEWSConfig`` reads ``ehc_surface_coupling=False`` as ``from_dict`` reads ``explicit``.
+
+    A configuration may not write the boolean: it stands for code 0.
+    """
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
     data["model"]["physics"]["storage_heat"] = "ehc"
@@ -1302,7 +1305,10 @@ def test_boolean_explicit_ehc_coupling_consistent_across_constructors(
     data["sites"][0]["properties"]["stebbs"]["temperature_air_indoor_initial"] = "TBD"
 
     cfg_direct = SUEWSConfig(**copy.deepcopy(data))
-    cfg_from_dict = SUEWSConfig.from_dict(copy.deepcopy(data))
+    with pytest.raises(ValueError, match="ehc_surface_coupling: explicit"):
+        SUEWSConfig.from_dict(copy.deepcopy(data))
+    data["model"]["physics"]["ehc_surface_coupling"] = "explicit"
+    cfg_from_dict = SUEWSConfig.from_dict(data)
     assert cfg_direct.sites[0].properties.stebbs.temperature_air_indoor_initial == "TBD"
     assert (
         cfg_from_dict.sites[0].properties.stebbs.temperature_air_indoor_initial == "TBD"
@@ -1703,9 +1709,9 @@ def test_standalone_model_physics_to_df_state_rejects_invalid_active_subordinate
         physics.to_df_state(1)
 
 
-@pytest.mark.parametrize("setpoint_mode", [0, 1])
+@pytest.mark.parametrize("setpoint_mode", ["constant", "dependent"])
 def test_active_non_scheduled_setpoint_allows_nullified_setpoint_profile_slots(
-    sample_dict: dict, tmp_path: Path, setpoint_mode: int
+    sample_dict: dict, tmp_path: Path, setpoint_mode: str
 ) -> None:
     """Active STEBBS with ``setpoint`` 0/1 accepts Phase-B-nullified setpoint profile slots but rejects NaN/Inf."""
     null_day = {str(i): None for i in range(1, 145)}
@@ -1918,9 +1924,9 @@ def test_inactive_wrapped_null_profile_preserves_valid_reference(
         reloaded.validate_for_engine()
 
 
-@pytest.mark.parametrize("setpoint_mode", [0, 1])
+@pytest.mark.parametrize("setpoint_mode", ["constant", "dependent"])
 def test_active_non_scheduled_multi_site_partial_null_and_null_day_setpoint_df_state_roundtrip(
-    sample_dict: dict, setpoint_mode: int
+    sample_dict: dict, setpoint_mode: str
 ) -> None:
     """Multi-site partial-null and null-day unscheduled setpoint profiles survive ``df_state`` round-trips."""
     data = copy.deepcopy(sample_dict)

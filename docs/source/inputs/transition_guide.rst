@@ -517,8 +517,8 @@ Upgrading to Schema 2026.6.dev25
   ``model.physics.kdown_split_method.constant.sw_dn_direct_frac``. Earlier
   releases replaced the site value with the ``model.physics`` one whenever
   ``model.physics`` had a value, so converting an older file removes the site
-  copy (moving it to ``model.physics`` first if that had none) and the run
-  uses the same value as before.
+  copy (moving it to ``model.physics.sw_dn_direct_frac`` first if
+  ``model.physics`` had none) and the run uses the same value as before.
 
 A file labelled ``2026.6.dev24`` that still used older spellings the dev24
 loader accepted (for example ``netradiationmethod``) is converted on load as
@@ -1970,12 +1970,13 @@ fresh-run inputs, including when set to zero or legacy default placeholders:
 
 Older signed configurations containing legacy cold-start placeholders (numeric
 zeros for all fields, ``tair_av: 273.15``, or ``tstep_prev`` matching
-``model.control.tstep``) are migrated with an explicit removal message. Other
-supplied values, including nulls and malformed mappings, are rejected rather
-than silently discarded. Remove these fields if a cold start is intended; use
-a complete checkpoint if continuation is intended. Legacy ``DFState`` adapters
-retain zero/cold-start placeholders and reject non-placeholder continuation
-values.
+``model.control.tstep``) are migrated with an explicit removal message. The
+timer and atmospheric fields must hold plain numbers; there, ``{value: 0.0}`` is
+not read as a placeholder. Other supplied values, including nulls and malformed
+mappings, are rejected rather than silently discarded. Remove these fields if a
+cold start is intended; use a complete checkpoint if continuation is intended.
+Legacy ``DFState`` adapters retain zero/cold-start placeholders and reject
+non-placeholder continuation values.
 
 To write an upgraded configuration to the current installed schema:
 

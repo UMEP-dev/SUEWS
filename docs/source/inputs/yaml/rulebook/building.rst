@@ -56,10 +56,10 @@ Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites
      - Require uniform wall or roof layer values equal to the archetype.
      - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
    * - :ref:`Clear unused setpoint inputs <validation-rule-setpoint-cleanup>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
-     - When STEBBS is active, removes the setpoint inputs the selected ``model.physics.stebbs.setpoint`` option does not use: with ``setpoint`` 2 it proposes nulling the scalar ``setpoint_temperature_heating_air`` and ``setpoint_temperature_cooling_air``; with 0 or 1 it proposes nulling the corresponding ``profile_setpoint_temperature_*`` profiles.
+     - When STEBBS is active, removes the setpoint inputs the selected ``model.physics.stebbs.setpoint`` option does not use: with ``scheduled`` it proposes nulling the scalar ``setpoint_temperature_heating_air`` and ``setpoint_temperature_cooling_air``; with ``constant`` or ``dependent`` it proposes nulling the corresponding ``profile_setpoint_temperature_*`` profiles.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`External heat capacity fix <validation-rule-rcmethod-capacity-fix>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
-     - When STEBBS is active and ``model.physics.stebbs.capacitance`` is 0, proposes setting the archetype's external heat-capacity fractions of roof and wall, ``fraction_heat_capacity_roof_external`` and ``fraction_heat_capacity_wall_external``, to 0.5.
+     - When STEBBS is active and ``model.physics.stebbs.capacitance`` is ``default``, proposes setting the archetype's external heat-capacity fractions of roof and wall, ``fraction_heat_capacity_roof_external`` and ``fraction_heat_capacity_wall_external``, to 0.5.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Facet albedos not checked <validation-rule-same-albedo>`
      - Advise when facet albedos are not checked against the archetype.
@@ -137,7 +137,7 @@ depend on the STEBBS ``setpoint`` option.
 - With ``setpoint`` 0 or 1, ``setpoint_temperature_heating_air`` and
   ``setpoint_temperature_cooling_air`` must be set in each site's
   ``building_archetype``.
-- With ``setpoint`` 2, require heating and cooling profile mappings.
+- With ``setpoint: scheduled``, require heating and cooling profile mappings.
   The profile completeness rule checks their days and slots. Warn
   for finite heating values >= 30.0 degC and cooling values <= 15.0 degC.
 
@@ -380,10 +380,10 @@ Clear unused setpoint inputs
 *Applies when:* STEBBS active with unused setpoint scalars or profiles.
 
 When STEBBS is active, removes the setpoint inputs the selected
-``model.physics.stebbs.setpoint`` option does not use: with ``setpoint`` 2 it
+``model.physics.stebbs.setpoint`` option does not use: with ``scheduled`` it
 proposes nulling the scalar ``setpoint_temperature_heating_air`` and
-``setpoint_temperature_cooling_air``; with 0 or 1 it proposes nulling the
-corresponding ``profile_setpoint_temperature_*`` profiles.
+``setpoint_temperature_cooling_air``; with ``constant`` or ``dependent`` it
+proposes nulling the corresponding ``profile_setpoint_temperature_*`` profiles.
 
 .. container:: rulebook-refs
 
@@ -402,11 +402,11 @@ External heat capacity fix
 
    :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`  Rule ID: ``rcmethod_capacity_fix``
 
-*Applies when:* STEBBS active and capacitance == 0.
+*Applies when:* STEBBS active and capacitance is default.
 
-When STEBBS is active and ``model.physics.stebbs.capacitance`` is 0, proposes
-setting the archetype's external heat-capacity fractions of roof and wall,
-``fraction_heat_capacity_roof_external`` and
+When STEBBS is active and ``model.physics.stebbs.capacitance`` is ``default``,
+proposes setting the archetype's external heat-capacity fractions of roof and
+wall, ``fraction_heat_capacity_roof_external`` and
 ``fraction_heat_capacity_wall_external``, to 0.5.
 
 .. container:: rulebook-refs
@@ -431,7 +431,7 @@ Facet albedos not checked
 Advise when facet albedos are not checked against the archetype.
 
 Applies when STEBBS is enabled. When ``same_albedo_wall`` (or
-``same_albedo_roof``) is 0, each site receives an advisory listing the
+``same_albedo_roof``) is ``disabled``, each site receives an advisory listing the
 vertical-layer wall (or roof) albedos and the archetype's external
 reflectivity, because their consistency is then not checked.
 
@@ -455,7 +455,7 @@ Facet emissivities not checked
 Advise when facet emissivities are not checked against the archetype.
 
 Applies when STEBBS is enabled. When ``same_emissivity_wall`` (or
-``same_emissivity_roof``) is 0, each site receives an advisory listing
+``same_emissivity_roof``) is ``disabled``, each site receives an advisory listing
 the vertical-layer wall (or roof) emissivities and the archetype's
 external emissivity, because their consistency is then not checked.
 

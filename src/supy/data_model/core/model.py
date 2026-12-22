@@ -239,9 +239,9 @@ class NetRadiationMethod(Enum):
     100: LDOWN_ZENITH - Zenith angle correction variant of method 1 (not recommended)
     200: LDOWN_CLOUD_ZENITH - Zenith angle correction variant of method 2 (not recommended)
     300: LDOWN_AIR_ZENITH - Zenith angle correction variant of method 3 (not recommended)
-    1001: LDOWN_SS_OBSERVED - SPARTACUS-Surface with observed incoming longwave radiation ``ldown`` read from the forcing file, as in option 1 (experimental)
-    1002: LDOWN_SS_CLOUD - SPARTACUS-Surface with incoming longwave radiation estimated by NARP using observed cloud fraction ``fcld``, air temperature ``Tair`` and relative humidity ``RH``, as in option 2. Observed ``ldown`` is not used (experimental)
-    1003: LDOWN_SS_AIR - SPARTACUS-Surface with incoming longwave radiation estimated by NARP using a modelled cloud fraction derived from observed air temperature ``Tair`` and relative humidity ``RH``, as in option 3. Observed ``ldown`` and ``fcld`` are not used (experimental)
+    1001: LDOWN_SS_OBSERVED - SPARTACUS-Surface with observed incoming longwave radiation ``ldown`` read from the forcing file, as for NARP with ``ldown: observed`` (experimental)
+    1002: LDOWN_SS_CLOUD - SPARTACUS-Surface with incoming longwave radiation estimated by NARP using observed cloud fraction ``fcld``, air temperature ``Tair`` and relative humidity ``RH``, as for NARP with ``ldown: cloud``. Observed ``ldown`` is not used (experimental)
+    1003: LDOWN_SS_AIR - SPARTACUS-Surface with incoming longwave radiation estimated by NARP using a modelled cloud fraction derived from observed air temperature ``Tair`` and relative humidity ``RH``, as for NARP with ``ldown: air``. Observed ``ldown`` and ``fcld`` are not used (experimental)
     """
 
     OBSERVED = 0
@@ -438,7 +438,7 @@ class HeatRoughnessMethod(Enum):
     2: KAWAI - Kawai et al. (2009) formulation
     3: VOOGT_GRIMMOND - Voogt and Grimmond (2000) formulation
     4: KANDA - Kanda et al. (2007) formulation
-    5: ADAPTIVE - Adaptively using z0m based on pervious coverage: if fully pervious, use method 1; otherwise, use method 2
+    5: ADAPTIVE - Adaptively using z0m based on pervious coverage: if fully pervious, use B82; otherwise, use K09
     """
 
     BRUTSAERT = 1  # z0h = z0m/10

@@ -95,17 +95,23 @@ def test_public_physics_options_show_experimental_spartacus(tmp_path: Path) -> N
     options = radiation.split(":Options:", 1)[1].split(":Legacy name:", 1)[0]
     option_lines = {
         match.group(1): match.group(2)
-        for match in re.finditer(r"\| ``(\d+)`` (.+)", options)
+        for match in re.finditer(r"\| ``(.+?)`` = (.+)", options)
     }
 
-    assert set(option_lines) == {"0", "1", "2", "3", "1001", "1002", "1003"}
-    for code, narp_option in (("1001", "1"), ("1002", "2"), ("1003", "3")):
-        assert "**(experimental)**" in option_lines[code]
-        assert f"as in option {narp_option}" in option_lines[code]
-    assert "``ldown``" in option_lines["1001"]
-    assert "``fcld``" in option_lines["1002"]
-    assert "``Tair``" in option_lines["1003"]
-    assert "``RH``" in option_lines["1003"]
+    sources = ("observed", "cloud", "air")
+    spartacus = {name: f"{{spartacus: {{ldown: {name}}}}}" for name in sources}
+    assert set(option_lines) == {
+        "observed",
+        *(f"{{narp: {{ldown: {name}}}}}" for name in sources),
+        *spartacus.values(),
+    }
+    for name in sources:
+        assert "**(experimental)**" in option_lines[spartacus[name]]
+        assert f"as for NARP with ``ldown: {name}``" in option_lines[spartacus[name]]
+    assert "``ldown``" in option_lines[spartacus["observed"]]
+    assert "``fcld``" in option_lines[spartacus["cloud"]]
+    assert "``Tair``" in option_lines[spartacus["air"]]
+    assert "``RH``" in option_lines[spartacus["air"]]
     assert "scientifically validated" not in radiation
 
     interactions = radiation.split(".. admonition:: Method Interactions", 1)[1]
@@ -113,12 +119,26 @@ def test_public_physics_options_show_experimental_spartacus(tmp_path: Path) -> N
     assert "``ldown``" not in interactions and "``fcld``" not in interactions
 
 
+@pytest.mark.parametrize("model", ["modelphysics", "stebbsphysics"])
+def test_physics_options_are_listed_by_name(tmp_path: Path, model: str) -> None:
+    """No physics option or default is shown by its integer code."""
+    module = _load_generator_module()
+    data = module.ModelDocExtractor().extract_all_models()
+    module.RSTGenerator(data).generate_all_rst(tmp_path, style="hybrid")
+    page = (tmp_path / f"{model}.rst").read_text(encoding="utf-8")
+    options = re.findall(r"^ +\| ``(.+?)``", page, flags=re.MULTILINE)
+    named_defaults = re.findall(r":Default: ``.+?`` \(\w+\)", page)
+    assert options
+    assert not [option for option in options if option.isdigit()]
+    assert not named_defaults
+
+
 def test_modelphysics_selector_guide_lists_registered_edge_tokens() -> None:
     module = _load_generator_module()
 
     guide = "\n".join(module.RSTGenerator._format_modelphysics_selector_guide())
 
-    assert "``not_used2``" in guide
+    assert "not_used" not in guide
     assert "``MOST``; ``HF08``; ``variable``" in guide
     assert "nested ``narp``; nested ``spartacus``" in guide
     assert resolve_scalar_name("stability", "not_used2") == 1

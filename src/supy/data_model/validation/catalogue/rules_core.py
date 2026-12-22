@@ -1437,8 +1437,9 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     "rcmethod_capacity_fix": RuleMetadata(
         rule_id="rcmethod_capacity_fix",
         description=(
-            "When STEBBS is active and ``model.physics.stebbs.capacitance`` is 0, "
-            "proposes setting the archetype's external heat-capacity fractions of "
+            "When STEBBS is active and ``model.physics.stebbs.capacitance`` is "
+            "``default``, proposes setting the archetype's external heat-capacity "
+            "fractions of "
             "roof and wall, ``fraction_heat_capacity_roof_external`` and "
             "``fraction_heat_capacity_wall_external``, to 0.5."
         ),
@@ -1453,7 +1454,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         read_when_paths=("sites.*.properties.building_archetype",),
         switch_paths=("model.physics.stebbs.capacitance",),
         when=_when_stebbs_capacitance_default,
-        when_description="STEBBS active and capacitance == 0",
+        when_description="STEBBS active and capacitance is default",
         level="config_runnable",
         codes=("field.omitted", "field.unused_value", "validator.fix_oscillation"),
     ),
@@ -1490,10 +1491,10 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         description=(
             "When STEBBS is active, removes the setpoint inputs the selected "
             "``model.physics.stebbs.setpoint`` option does not use: with "
-            "``setpoint`` 2 it proposes nulling the scalar "
+            "``scheduled`` it proposes nulling the scalar "
             "``setpoint_temperature_heating_air`` and "
-            "``setpoint_temperature_cooling_air``; with 0 or 1 it proposes nulling "
-            "the corresponding ``profile_setpoint_temperature_*`` profiles."
+            "``setpoint_temperature_cooling_air``; with ``constant`` or "
+            "``dependent`` it proposes nulling the corresponding ``profile_setpoint_temperature_*`` profiles."
         ),
         category="MODEL_OPTIONS",
         blocking_class="advisory",

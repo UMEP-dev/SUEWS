@@ -735,8 +735,9 @@ def validate_site_scheme_scalars_present(
     -----
     - ``lambda_c``, ``n_buildings``, ``h_std`` and the two air temperatures
       take their model defaults when omitted.
-    - For storage heat methods 6 and 8, ``dyohm_storage_inputs`` checks
-      ``lambda_c`` and requires a strictly positive value.
+    - For ``storage_heat`` ``dyohm`` and ``dyohm_building``,
+      ``dyohm_storage_inputs`` checks ``lambda_c`` and requires a strictly
+      positive value.
     - Missing or null ``z0m_in``, ``zdm_in``, ``pipecapacity`` or
       ``runofftowater`` values are reported by ``site_required_scheme_fields``.
     """

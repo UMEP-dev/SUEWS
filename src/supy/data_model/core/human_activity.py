@@ -1897,12 +1897,12 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
                     },
                     activation_note=(
                         "Used only when model.physics.emissions selects a detailed "
-                        "anthropogenic branch (codes 4-6, 14-16, 24-26, 34-36, "
-                        "44-46); codes 4-6 still include traffic heat QF_traff "
+                        "anthropogenic branch (co2.anthropogenic: detailed); without "
+                        "a biogenic method it still includes traffic heat QF_traff "
                         "while zeroing Fc_anthro in the driver."
                     ),
                     inactive_note=(
-                        "Ignored when model.physics.emissions is 0 or ends in 1-3; "
+                        "Ignored by every other emissions method; "
                         "inside detailed emissions branches, any type_traffic_rate "
                         "other than 1 or 2 (including unset/0) raises Fortran "
                         "ErrorHint(75)."

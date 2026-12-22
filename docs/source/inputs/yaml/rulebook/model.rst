@@ -355,8 +355,9 @@ Validate the consistency of interdependent physics options.
 Checks combinations of physics options that cannot be used together, or
 that need supporting inputs.
 
-- Stability method 2 cannot be combined with a roughness-sublayer profile
-  (``roughness_sublayer`` 1 or 2); use stability 3 or 4, or MOST.
+- ``stability: hoegstrom`` cannot be combined with a roughness-sublayer
+  profile (``roughness_sublayer`` ``HF08`` or ``variable``); use ``CN98`` or
+  ``BH71``, or ``MOST``.
 - The storage-heat method must be compatible with the option that adds
   anthropogenic heat to the OHM calculation.
 - The soil-moisture method must be consistent with the soil
@@ -364,7 +365,7 @@ that need supporting inputs.
 - SPARTACUS radiation cannot be combined with observed storage heat
   and, where buildings are present, needs a facet-resolved storage-heat
   method (EHC or STEBBS).
-- STEBBS anthropogenic heat (emissions method 7) needs STEBBS storage
+- STEBBS anthropogenic heat (``emissions: stebbs``) needs STEBBS storage
   heat, an enabled STEBBS model and SPARTACUS radiation.
 
 .. container:: rulebook-refs

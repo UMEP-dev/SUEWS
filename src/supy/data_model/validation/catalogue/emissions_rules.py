@@ -288,9 +288,7 @@ def _detailed_emissions(view):
     reads=(*_SITES, _SWITCH, f"sites.*.properties.{_TRAFFIC_BASIS}"),
     switch_paths=(_SWITCH,),
     when=_detailed_emissions,
-    when_description=(
-        "emissions is a detailed method (4-6, 14-16, 24-26, 34-36 or 44-46)"
-    ),
+    when_description="emissions has co2.anthropogenic set to detailed",
     codes=("value.not_allowed",),
 )
 def validate_traffic_rate_basis(context):

@@ -21,6 +21,12 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 try:
     from supy.data_model.core.field_names import bridge_columns
+    from supy.data_model.core.physics_families import (
+        MODEL_PHYSICS_ENUM_FIELDS,
+        REFUSED_CODES,
+        STEBBS_PHYSICS_ENUM_FIELDS,
+    )
+    from supy.data_model.core.physics_written import WRITTEN_FORMS, option_text
     from supy.data_model.core.unit_metadata import resolve_conditional_unit_case
     from supy.data_model.doc_utils import ModelDocExtractor
 except ImportError:
@@ -28,6 +34,12 @@ except ImportError:
     SRC_PATH = PROJECT_ROOT / "src"
     sys.path.insert(0, str(SRC_PATH))
     from supy.data_model.core.field_names import bridge_columns
+    from supy.data_model.core.physics_families import (
+        MODEL_PHYSICS_ENUM_FIELDS,
+        REFUSED_CODES,
+        STEBBS_PHYSICS_ENUM_FIELDS,
+    )
+    from supy.data_model.core.physics_written import WRITTEN_FORMS, option_text
     from supy.data_model.core.unit_metadata import resolve_conditional_unit_case
     from supy.data_model.doc_utils import ModelDocExtractor
 
@@ -117,6 +129,37 @@ def _condition_lines(relationships: dict) -> list[str]:
         )
         lines.append("")
     return lines
+
+
+# The options a configuration file gives by name, by the model declaring them.
+PHYSICS_OPTIONS = {
+    "ModelPhysics": MODEL_PHYSICS_ENUM_FIELDS,
+    "StebbsPhysics": STEBBS_PHYSICS_ENUM_FIELDS,
+}
+
+
+def _written_options(field_doc: dict[str, Any], model_name: str) -> list[dict]:
+    """Give each physics option its written form, leaving out refused ones."""
+    field = field_doc["name"]
+    if field not in PHYSICS_OPTIONS.get(model_name, ()):
+        return field_doc["options"]
+    readable = WRITTEN_FORMS[field].keys() - set(REFUSED_CODES.get(field, ()))
+    return [
+        {**option, "written": option_text(field, int(option["value"]))}
+        for option in field_doc["options"]
+        if int(option["value"]) in readable
+    ]
+
+
+def _written_default(field_doc: dict[str, Any], model_name: str) -> str | None:
+    """Return the written form of a physics option's default, if it has one."""
+    field = field_doc.get("name", "")
+    default = field_doc.get("default")
+    if isinstance(default, dict):
+        default = default.get("value")
+    if field not in PHYSICS_OPTIONS.get(model_name, ()) or default is None:
+        return None
+    return option_text(field, default)
 
 
 class RSTGenerator:
@@ -433,17 +476,14 @@ class RSTGenerator:
             "     - Choices",
             "     - Notes",
             "   * - :input:option:`roughness_length_momentum`",
-            "     - ``fixed``; ``variable``; ``macdonald`` / ``M98``; ``lambdap_dependent`` / ``GO99``; ``alternative``",
-            "     - Momentum roughness-length method. ``alternative`` (code 5) "
-            "has no implemented formulation and is rejected at validation.",
+            "     - ``fixed``; ``variable``; ``macdonald`` / ``M98``; ``lambdap_dependent`` / ``GO99``",
+            "     - Momentum roughness-length method.",
             "   * - :input:option:`roughness_length_heat`",
             "     - ``brutsaert`` / ``B82``; ``kawai`` / ``K09``; ``voogt_grimmond`` / ``VG00``; ``kanda`` / ``K07``; ``adaptive``",
             "     - Heat roughness-length method.",
             "   * - :input:option:`stability`",
-            "     - ``not_used``; ``not_used2``; ``hoegstrom``; ``CN98``; ``BH71``",
-            "     - Atmospheric stability correction method. ``not_used`` and "
-            "``not_used2`` (codes 0 and 1) are reserved and rejected at "
-            "validation.",
+            "     - ``hoegstrom``; ``CN98``; ``BH71``",
+            "     - Atmospheric stability correction method.",
             "   * - :input:option:`roughness_sublayer`",
             "     - ``MOST``; ``HF08``; ``variable``",
             "     - Roughness sublayer treatment. ``HF08`` is the Harman and "
@@ -680,6 +720,7 @@ class RSTGenerator:
     ) -> list[str]:
         """Format structured conditional-unit metadata as an RST ``:Unit:`` field."""
         selector = conditional_unit["selector"]
+        option = selector.removeprefix("model.physics.")
         cases = conditional_unit.get("cases", {})
         lines = [f"   :Unit: Depends on ``{selector}``:", ""]
 
@@ -715,7 +756,12 @@ class RSTGenerator:
             if note := case.get("note"):
                 detail_parts.append(note)
             detail = " ".join(detail_parts)
-            lines.append(f"      - ``{code}`` ({label}): {unit_display}. {detail}")
+            choice = (
+                f"``{option_text(option, int(code))}``"
+                if option in WRITTEN_FORMS
+                else f"``{code}`` ({label})"
+            )
+            lines.append(f"      - {choice}: {unit_display}. {detail}")
 
         if activation_note := conditional_unit.get("activation_note"):
             lines.extend(["", f"      *Active:* {activation_note}"])
@@ -852,7 +898,7 @@ class RSTGenerator:
                 lines.append("")
 
             lines.append("   :Options:")
-            for opt in field_doc["options"]:
+            for opt in _written_options(field_doc, model_name):
                 opt_str = self._format_option(opt)
                 lines.append(f"      | {opt_str}")
             lines.append("")
@@ -966,6 +1012,8 @@ class RSTGenerator:
         # Apply formatting to description
         desc = self._format_option_description(desc)
 
+        if "written" in option:
+            return f"``{option['written']}`` = {desc}"
         return f"``{value}`` ({name}) = {desc}"
 
     @staticmethod
@@ -1065,6 +1113,9 @@ class RSTGenerator:
         if status is not None:
             lines.append(f"   :{STATUS_LABEL}: {status}")
         default_label, default_value = cls._format_default(field_doc)
+        written = _written_default(field_doc, model_name)
+        if written is not None:
+            default_value = f"``{written}``"
         if default_label is not None and default_value is not None:
             lines.append(f"   :{default_label}: {default_value}")
         return lines

@@ -1022,17 +1022,19 @@ def test_message_strings_are_frozen() -> None:
 def test_required_when_returns_condition_or_empty() -> None:
     """The generator lookup answers for known fields and declines otherwise."""
     # ARRANGE / ACT / ASSERT
-    assert "``model.physics.laimethod`` is ``1`` (MODELLED)" in required_when(
+    assert "``model.physics.laimethod`` is ``modelled``" in required_when(
         "LAIParams", "base_temperature_senescence"
     )
     assert required_when("BldgsProperties", "bldgh").startswith(
         "buildings are present"
     )
     # store_cap (derived) and store_max (unread fallback) are not in DOC_REQUIRED_WHEN;
-    # type_traffic_rate is enforced under detailed emissions (units digit 4-6).
+    # type_traffic_rate is enforced under detailed emissions.
     assert not required_when("StorageDrainParams", "store_cap")
     assert not required_when("StorageDrainParams", "store_max")
-    assert "units digit ``4``-``6``" in required_when("CO2Params", "type_traffic_rate")
+    assert "``co2.anthropogenic`` set to ``detailed``" in required_when(
+        "CO2Params", "type_traffic_rate"
+    )
     assert not required_when("LAIParams", "not_a_field")
 
 

@@ -178,7 +178,7 @@ Canopy for the forced RSL profile
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``forced_rsl_canopy``
 
-*Applies when:* roughness_sublayer is 1 (HF08, the forced RSL profile).
+*Applies when:* roughness_sublayer is HF08 (the forced RSL profile).
 
 Refuse the forced RSL profile on a site with no buildings or trees.
 
@@ -600,8 +600,9 @@ infinite anywhere.
 
 - ``lambda_c``, ``n_buildings``, ``h_std`` and the two air temperatures
   take their model defaults when omitted.
-- For storage heat methods 6 and 8, ``dyohm_storage_inputs`` checks
-  ``lambda_c`` and requires a strictly positive value.
+- For ``storage_heat`` ``dyohm`` and ``dyohm_building``,
+  ``dyohm_storage_inputs`` checks ``lambda_c`` and requires a strictly
+  positive value.
 - Missing or null ``z0m_in``, ``zdm_in``, ``pipecapacity`` or
   ``runofftowater`` values are reported by ``site_required_scheme_fields``.
 

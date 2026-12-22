@@ -273,10 +273,7 @@ class Conductance(DataModelBase):
                         "has positive surface fraction (sfr > 0)."
                     ),
                     inactive_note=(
-                        "Public YAML accepts only surface_conductance in "
-                        "{1 (J11), 2 (W16)}; retired legacy Fortran codes 3 and 4 "
-                        "mapped to the J11 and W16 humidity forms respectively, and "
-                        "other codes raise ErrorHint(71)."
+                        "surface_conductance accepts only J11 and W16."
                     ),
                 )
             ),
@@ -336,10 +333,7 @@ class Conductance(DataModelBase):
                         "has positive surface fraction (sfr > 0)."
                     ),
                     inactive_note=(
-                        "Public YAML accepts only surface_conductance in "
-                        "{1 (J11), 2 (W16)}; retired legacy Fortran codes 3 and 4 "
-                        "mapped to the J11 and W16 humidity forms respectively, and "
-                        "other codes raise ErrorHint(71)."
+                        "surface_conductance accepts only J11 and W16."
                     ),
                 )
             ),
@@ -4888,7 +4882,7 @@ class SiteProperties(DataModelBase):
     )
     soil_observation: Optional[SoilObservationConfig] = Field(
         default=None,
-        description="Soil moisture observation metadata (required if SMDMethod > 0)",
+        description="Soil moisture observation metadata (required when soil_moisture is observed)",
         json_schema_extra={"read_when": read_when(is_in(SOIL_MOISTURE, "observed"))},
     )
     land_cover: LandCover = Field(

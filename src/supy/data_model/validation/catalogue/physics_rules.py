@@ -691,8 +691,9 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
 
     Notes
     -----
-    - Stability method 2 cannot be combined with a roughness-sublayer profile
-      (``roughness_sublayer`` 1 or 2); use stability 3 or 4, or MOST.
+    - ``stability: hoegstrom`` cannot be combined with a roughness-sublayer
+      profile (``roughness_sublayer`` ``HF08`` or ``variable``); use ``CN98`` or
+      ``BH71``, or ``MOST``.
     - The storage-heat method must be compatible with the option that adds
       anthropogenic heat to the OHM calculation.
     - The soil-moisture method must be consistent with the soil
@@ -700,7 +701,7 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
     - SPARTACUS radiation cannot be combined with observed storage heat
       and, where buildings are present, needs a facet-resolved storage-heat
       method (EHC or STEBBS).
-    - STEBBS anthropogenic heat (emissions method 7) needs STEBBS storage
+    - STEBBS anthropogenic heat (``emissions: stebbs``) needs STEBBS storage
       heat, an enabled STEBBS model and SPARTACUS radiation.
     """
 
@@ -1319,7 +1320,7 @@ def validate_model_option_same_albedo(context) -> List[ValidationResult]:
     """Advise when facet albedos are not checked against the archetype.
 
     Applies when STEBBS is enabled. When ``same_albedo_wall`` (or
-    ``same_albedo_roof``) is 0, each site receives an advisory listing the
+    ``same_albedo_roof``) is ``disabled``, each site receives an advisory listing the
     vertical-layer wall (or roof) albedos and the archetype's external
     reflectivity, because their consistency is then not checked.
 
@@ -1385,7 +1386,7 @@ def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
     """Advise when facet emissivities are not checked against the archetype.
 
     Applies when STEBBS is enabled. When ``same_emissivity_wall`` (or
-    ``same_emissivity_roof``) is 0, each site receives an advisory listing
+    ``same_emissivity_roof``) is ``disabled``, each site receives an advisory listing
     the vertical-layer wall (or roof) emissivities and the archetype's
     external emissivity, because their consistency is then not checked.
 
@@ -1582,7 +1583,7 @@ def _effective_rsl_canopy_height(
     ),
     switch_paths=("model.physics.roughness_sublayer",),
     when=lambda view: view.physics.code("roughness_sublayer", 2) == 1,
-    when_description="roughness_sublayer is 1 (HF08, the forced RSL profile)",
+    when_description="roughness_sublayer is HF08 (the forced RSL profile)",
     level="config_runnable",
     codes=("scheme.incompatible",),
 )
@@ -1705,7 +1706,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     For each site with buildings, the forcing height ``z`` must be a finite
     number strictly above the mean building height ``bldgh`` (``z <= 0`` or
     ``z <= bldgh`` is an error). When the roughness sublayer (RSL) branch is
-    active (``roughness_sublayer`` is 1 or auto-selected under 2), ``z`` must
+    active (``roughness_sublayer`` is ``HF08``, or ``variable`` selects it), ``z`` must
     also strictly exceed the porosity-weighted effective canopy height
     ``zH_RSL`` combining buildings and trees (matching kernel error 119).
     The canopy height changes with the leaves of deciduous trees, so it is the
@@ -1736,7 +1737,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     - Sites without buildings (``bldgs.sfr <= 0``) get no building-height
       checks, because there is no building height to scale ``z`` against.
       When the RSL branch is active they must still satisfy ``z > zH_RSL``;
-      under forced RSL (``roughness_sublayer`` is 1) ``zH_RSL`` is at least
+      under forced RSL (``roughness_sublayer: HF08``) ``zH_RSL`` is at least
       2 m even with no buildings or trees.
     - Sites with no ``z`` are skipped; a missing ``bldgh`` or building
       ``sfr`` is reported as a warning.

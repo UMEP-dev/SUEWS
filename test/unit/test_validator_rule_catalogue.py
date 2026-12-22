@@ -2060,39 +2060,6 @@ def _diag_cleanup_warning(with_warning: bool) -> DiagnosticRunner:
     return _run
 
 
-def _diag_temporary_cleanup_failed(with_warning: bool) -> DiagnosticRunner:
-    def _run(_tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
-        cmd_mod = import_module("supy.cmd.validate_config")
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            cmd_mod._render_pipeline_result(
-                [],
-                None,
-                None,
-                out_format="json",
-                cleanup_warning="could not remove temp dir" if with_warning else None,
-            )
-        payload = json.loads(buf.getvalue())
-        assert payload["status"] == ("warning" if with_warning else "success"), payload
-        assert payload["errors"] == [], payload
-        raw_warnings = payload["warnings"]
-        assert len(raw_warnings) == (1 if with_warning else 0), raw_warnings
-        findings = tuple(
-            DiagnosticFinding(
-                rule_id=item["rule_id"],
-                severity="WARNING",
-                code=item["code"],
-                yaml_path=item.get("path"),
-            )
-            for item in raw_warnings
-        )
-        return DiagnosticObservation(
-            findings=findings, report_verdict=payload["data"]["verdict"]
-        )
-
-    return _run
-
-
 def _diag_internal_error(fault: bool) -> DiagnosticRunner:
     """The unchanged sample, with a fault injected into the science checks."""
 
@@ -2350,14 +2317,6 @@ DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
         severity="WARNING",
         code="validator.cleanup_warning",
         verdict="config_runnable",
-        allow_pathless=True,
-    ),
-    "temporary_cleanup_failed": DiagnosticCaseSpec(
-        reports=_diag_temporary_cleanup_failed(with_warning=True),
-        clean=_diag_temporary_cleanup_failed(with_warning=False),
-        severity="WARNING",
-        code="validator.cleanup_warning",
-        verdict="partial",
         allow_pathless=True,
     ),
     # --- Internal error ------------------------------------------------------

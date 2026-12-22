@@ -1979,20 +1979,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         kind="diagnostic",
         codes=("validator.cleanup_warning",),
     ),
-    "temporary_cleanup_failed": RuleMetadata(
-        rule_id="temporary_cleanup_failed",
-        description=(
-            "Emits a non-blocking warning in the CLI JSON envelope when outputs "
-            "were published but removing the temporary working directory failed."
-        ),
-        category="PIPELINE",
-        blocking_class="advisory",
-        fix="none",
-        when_description="CLI fails to remove temporary working files",
-        level="config_runnable",
-        kind="diagnostic",
-        codes=("validator.cleanup_warning",),
-    ),
     "pipeline_exception": RuleMetadata(
         rule_id="pipeline_exception",
         description=(

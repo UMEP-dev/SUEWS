@@ -608,7 +608,7 @@ inside the fix-recheck loop. Emits only the shared execution code
 Validator internals
 -------------------
 
-.. list-table:: Validator internals (4 diagnostics)
+.. list-table:: Validator internals (3 diagnostics)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -619,9 +619,6 @@ Validator internals
    * - :ref:`Unexpected validator error <validation-rule-pipeline-exception>`
      - When a check fails unexpectedly inside the validator, the report says validation could not finish and gives the error.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Temporary files left after output <validation-rule-temporary-cleanup-failed>`
-     - Emits a non-blocking warning in the CLI JSON envelope when outputs were published but removing the temporary working directory failed.
-     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Temporary files not removed <validation-rule-cleanup-warning>`
      - Emits a non-blocking warning when the validator cannot remove its temporary working directory after publishing outputs.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
@@ -646,24 +643,6 @@ validation could not finish and gives the error.
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`validator.internal_error`
-
-.. _validation-rule-temporary-cleanup-failed:
-
-Temporary files left after output
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. container:: rulebook-meta
-
-   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``temporary_cleanup_failed``
-
-*Applies when:* CLI fails to remove temporary working files.
-
-Emits a non-blocking warning in the CLI JSON envelope when outputs were
-published but removing the temporary working directory failed.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`validator.cleanup_warning`
 
 .. _validation-rule-cleanup-warning:
 

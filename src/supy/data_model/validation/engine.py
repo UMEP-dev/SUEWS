@@ -3333,12 +3333,12 @@ def validate_for_publication(
     The report is the one :func:`validate_config` returns for the same
     arguments, except that an internal error is raised; the document is what ``suews validate`` writes as
     ``updated_<name>.yml`` (``None`` when no check produced one). Nothing is
-    written: :func:`~supy.data_model.validation.pipeline.orchestrator.publish_validation_outputs`
-    writes the files, and ``suews validate --dry-run`` reports the same
-    report without writing them.
+    written. ``suews validate`` itself now uses :func:`validate` with
+    ``render_document=True`` and
+    :func:`~supy.data_model.validation.pipeline.orchestrator.publish`.
 
-    *source_text* is the file's text when the caller has already read it
-    (the command does, once, at entry); the file is then not opened again.
+    *source_text* is the file's text when the caller has already read it;
+    the file is then not opened again.
     An error while rendering the document is raised too.
     """
     report, document = ValidationEngine()._validate_in_memory(

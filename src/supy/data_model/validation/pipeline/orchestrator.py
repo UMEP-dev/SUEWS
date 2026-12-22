@@ -248,58 +248,6 @@ class ABCOutputError(OSError):
         self.evidence_dir = evidence_dir
 
 
-def publish_validation_outputs(
-    user_yaml_file: str | Path,
-    phases: Sequence[PhaseReport],
-    document: str | None,
-    document_phases: Sequence[str] = (),
-    *,
-    mode: str = "public",
-    science_fixes: str = "suggest",
-) -> ABCPipelineResult:
-    """Write the outputs of an in-memory validation run beside the input, once.
-
-    Publishes ``report_<stem>.txt``, its JSON sidecar and, when *document* is
-    given, ``updated_<name>.yml``. A stale ``updated_<name>.yml`` is removed
-    when there is no document to publish. The three files are replaced as one
-    set: if any replacement fails, earlier files are restored.
-
-    Parameters
-    ----------
-    user_yaml_file : str or pathlib.Path
-        The configuration that was validated.
-    phases : sequence of PhaseReport
-        The run's phase reports. Their output paths are set to the published
-        files.
-    document : str or None
-        The updated YAML text, or ``None``.
-    document_phases : sequence of str
-        The phases that produced a document; their reports name the published
-        YAML.
-    mode, science_fixes : str
-        Rendering options for the text report.
-
-    Returns
-    -------
-    ABCPipelineResult
-        The phases and the published paths. ``evidence_dir`` is set only when
-        publication fails and the private workspace is kept.
-
-    Raises
-    ------
-    ABCOutputError
-        If writing or publishing a file fails.
-    """
-    return _write_outputs(
-        Path(user_yaml_file),
-        ValidationReport(phases=list(phases)),
-        document,
-        document_phases,
-        mode=mode,
-        science_fixes=science_fixes,
-    )
-
-
 def _write_outputs(
     user_path: Path,
     validation_report: ValidationReport,
@@ -309,7 +257,21 @@ def _write_outputs(
     mode: str,
     science_fixes: str,
 ) -> ABCPipelineResult:
-    """Stage and replace the output files; see :func:`publish_validation_outputs`."""
+    """Write the outputs of *validation_report* beside *user_path*, once.
+
+    Publishes ``report_<stem>.txt``, its JSON sidecar and, when *document*
+    is given, ``updated_<name>.yml``; a stale ``updated_<name>.yml`` is
+    removed when there is no document. The three files are replaced as one
+    set: if any replacement fails, earlier files are restored. The phases
+    of *document_phases* name the published YAML. :func:`publish` is the
+    caller.
+
+    Raises
+    ------
+    ABCOutputError
+        If writing or publishing a file fails; ``evidence_dir`` names the
+        kept workspace.
+    """
     from .renderers import render_text_report
 
     final_yaml = user_path.parent / f"updated_{user_path.name}"

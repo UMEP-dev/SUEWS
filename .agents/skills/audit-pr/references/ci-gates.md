@@ -265,8 +265,9 @@ workflow's `on:` / `paths:` rather than assuming.
 - **`Check pytest marker axis`** (`check_test_markers` in `build-publish_to_pypi.yml`)
   - Enforces six standalone static lints (`needs:` of `PR build validation`):
     `scripts/lint/check_test_markers.py` (each test file names one axis and lies
-    in its directory; a parametrised test that starts a simulation itself is
-    listed in `scripts/lint/parametrised_simulation_baseline.json`),
+    in its directory, or in `test/e2e/` when it is marked `e2e` as a whole; a
+    parametrised test that starts a simulation itself is listed in
+    `scripts/lint/parametrised_simulation_baseline.json`),
     `scripts/lint/check_packaged_data_paths.py` (no `<module>.__file__` data
     access), `scripts/lint/check_saved_fortran_locals.py` (no implicit/explicit
     Fortran `SAVE` locals), `scripts/lint/check_fortran_literals.py` and
@@ -281,8 +282,11 @@ workflow's `on:` / `paths:` rather than assuming.
     replace a new constant literal with a named `PARAMETER` in
     `suews_ctrl_const.f95` (Fortran; `.claude/rules/fortran/conventions.md`) or
     the constant from `supy.constants` (Python), or read a new YAML field with a
-    `require_*` reader (Rust; `.claude/rules/rust/bridge-contract.md`). Lower the
-    baseline with `--write-baseline` when a count drops.
+    `require_*` reader (Rust; `.claude/rules/rust/bridge-contract.md`). When a
+    count drops, lower its baseline with `--write-baseline` (the Fortran-literal,
+    Python-literal and Rust-reader lints). The list of parametrised simulations is
+    edited by hand: take out a test that no longer starts one, and add a test only
+    with the reason in the pull request.
 - **`Physics-change label`** (`check_physics_label` in `build-publish_to_pypi.yml`)
   - Enforces `.claude/rules/physics-change-evidence.md` (`needs:` of `PR build validation`):
     fails if stored reference outputs (`test/fixtures/data_test/sample_output_2012-*.csv`,

@@ -602,7 +602,8 @@ The recording jobs -- `tolerance_spread`, `cost_markers`, `rss_growth`,
 `python_coverage` and `python_coverage_combine` -- carry `continue-on-error: true`, so a failing
 recording job still leaves the run `success` and never opens the issue: a wide
 spread, a drifted marker, growing memory use or lower coverage is information to
-act on, not a red night. For the two coverage jobs: [fact: git grep -n -A 6 "^  python_coverage:" .github/workflows/build-wheels-reusable.yml | grep "continue-on-error: true" && git grep -n -A 6 "^  python_coverage_combine:" .github/workflows/build-wheels-reusable.yml | grep "continue-on-error: true"]
+act on, not a red night. For `rss_growth`: [fact: git grep -n -A 6 "^  rss_growth:" .github/workflows/build-publish_to_pypi.yml | grep "continue-on-error: true"]
+For the two coverage jobs: [fact: git grep -n -A 6 "^  python_coverage:" .github/workflows/build-wheels-reusable.yml | grep "continue-on-error: true" && git grep -n -A 6 "^  python_coverage_combine:" .github/workflows/build-wheels-reusable.yml | grep "continue-on-error: true"]
 A recording job that
 is cancelled or times out does turn the run red, and the report lists it marked
 "recording job", so the cure is to fix its runtime or timeout, not to ignore

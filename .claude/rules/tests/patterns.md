@@ -143,9 +143,10 @@ Two orthogonal markers compose with any primary axis: [decision: software mainta
   marker, or limits the number of such tests. #2349 asked for the limit, #2450
   added both checks, and #3051 removed them: no CI job selects by the marker,
   neither check failed a run between 1 and 21 December 2026, and the nightly
-  report shows the time that tests take. Overturn this for the marker if a CI
-  job starts to select by it, and for the limit under the condition set for the
-  nightly report (`.claude/rules/ci/conventions.md`, "Test Tier Definitions"). [decision: software maintainer, 2026-12-22]
+  report shows the time that tests take. [decision: software maintainer, 2026-12-22] [fact: ! git grep -nE "(^|[^/[:alnum:]_])e2e([^[:alnum:]_]|$)" -- scripts/suews/ci_tiers.py .github]
+  What would bring a check back: for the marker, a CI job that starts to select
+  by it; for the limit, the condition set for the nightly report
+  (`.claude/rules/ci/conventions.md`, "Test Tier Definitions"). [procedure: Principle 2]
 
 When two primary axes fit a file, pick the more expensive one (`native` over
 `unit`, `physics` over `native`); do not declare two primary axes on one file. [decision: software maintainer, 2026-11-26]

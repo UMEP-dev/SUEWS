@@ -270,20 +270,7 @@ See **[testing/TESTING_GUIDELINES.md](testing/TESTING_GUIDELINES.md)** and [`.cl
 
 ### 6.1 Test File Organisation
 
-All Python tests MUST live under `test/` and declare a module-level nature marker (`pytestmark = pytest.mark.api` or `pytestmark = pytest.mark.physics`):
-```text
-test/
-|-- core/           # Core model contracts, sample output, exact reference gate
-|-- data_model/     # Pydantic schema, validators, YAML converters
-|-- physics/        # Scientific and option-sweep validation
-|-- io_tests/       # Input/output and resampling contracts
-|-- cmd/            # CLI entry points (suews run/convert/validate/schema)
-|-- mcp/            # MCP server and packaging manifests
-|-- docs/           # Documentation sanity checks
-|-- knowledge/      # Source-evidence knowledge pack
-|-- umep/           # UMEP/QGIS compatibility contracts
-`-- fixtures/       # Vendored test fixtures and reference outputs
-```
+All Python tests MUST live under `test/` and name exactly one axis at module level (`pytestmark = pytest.mark.tooling`, `unit`, `native` or `physics`), in the directory of that axis. The directory tree is in [testing/TESTING_GUIDELINES.md](testing/TESTING_GUIDELINES.md#3-test-file-organisation), section 3, and what each axis means in section 4.
 
 ### 6.2 Running Tests
 
@@ -291,10 +278,10 @@ test/
 # Fast critical-path validation before every commit (~30-60 s)
 make test-smoke
 
-# Everyday development suite (core, data_model, physics, io_tests; excludes slow & peripheral dirs)
+# Everyday development suite (tooling, unit, native, physics, e2e; leaves out slow and qgis tests)
 make test
 
-# Complete test suite including slow tests and peripheral surfaces (cmd, mcp, docs, knowledge, umep)
+# Complete test suite, including slow tests and the UMEP/QGIS tests
 make test-all
 
 # UMEP/QGIS compatibility suite (targets Windows + Python 3.12; skips elsewhere)
@@ -423,5 +410,5 @@ In Claude Code or Codex sessions, invoke `/lint-code` to run `ruff`, `fprettify 
 ### 9.3 CI Enforcement
 
 General `ruff check`, `ruff format`, and `fprettify` runs are local checks: `make format` runs `ruff format` and `fprettify`, and `/lint-code` also runs `ruff check`. No CI workflow runs them over the whole tree. CI enforces the following:
-- On pull requests only: the encoding audit (`.github/workflows/encoding-audit.yml`: `ruff check --preview --select PLW1514` plus `scripts/lint/check_pathlib_encoding.py`), the Rust clippy gate (`.github/workflows/rust-clippy.yml`), and the schema-version audit (`.github/workflows/schema-version-audit.yml`, running `scripts/lint/check_schema_version_bump.py`).
+- On pull requests and in the merge queue: the encoding audit (`.github/workflows/encoding-audit.yml`: `ruff check --preview --select PLW1514` plus `scripts/lint/check_pathlib_encoding.py`), the Rust clippy gate (`.github/workflows/rust-clippy.yml`), and the schema-version audit (`.github/workflows/schema-version-audit.yml`, running `scripts/lint/check_schema_version_bump.py`).
 - On pull requests and in the merge queue: the `check_test_markers` job in `.github/workflows/build-publish_to_pypi.yml`, which runs `scripts/lint/check_test_markers.py`, `check_packaged_data_paths.py`, `check_saved_fortran_locals.py`, `check_fortran_literals.py`, `check_python_literals.py`, and `check_rust_optional_reads.py`.

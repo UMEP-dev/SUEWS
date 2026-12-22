@@ -56,9 +56,6 @@ def test_inactive_stebbs_relaxed_config_matches_baseline_bit_identically(
     base_dict = control_sim.config.model_dump(mode="json", round_trip=True)
 
     # Case 1: Nested disabled STEBBS with placeholder switches & relaxed properties/archetype.
-    # Keep temperature_air_annual_mean unchanged here because yaml_config.rs still reads it
-    # to initialise deep_soil_temperature for the diagnostic Ts_*_dyohm columns even when
-    # STEBBS is off; all pure-STEBBS parameters and building_archetype fields are relaxed.
     relaxed_nested = copy.deepcopy(base_dict)
     relaxed_nested["model"]["physics"]["stebbs"] = {
         "enabled": False,
@@ -89,9 +86,8 @@ def test_inactive_stebbs_relaxed_config_matches_baseline_bit_identically(
     # Case 2: Null STEBBS & building_archetype blocks under a disabled nested stebbs
     # block with placeholder switches (the loader no longer reads the flat
     # stebbsmethod/rcmethod/setpointmethod spellings; ``suews convert`` folds them).
-    # When properties.stebbs is absent (or temperature_air_annual_mean is non-numeric),
-    # deep_soil_temperature falls back to the Fortran/Rust default (0.0 degC), which affects
-    # only the diagnostic Ts_*_dyohm columns; every other column remains bit-identical.
+    # properties.temperature_air_annual_mean still supplies the deep-soil temperature of
+    # the diagnostic Ts_*_dyohm columns, so every column remains bit-identical.
     relaxed_flat = copy.deepcopy(base_dict)
     relaxed_flat["model"]["physics"]["stebbs"] = {
         "enabled": False,
@@ -101,23 +97,24 @@ def test_inactive_stebbs_relaxed_config_matches_baseline_bit_identically(
     relaxed_flat["sites"][0]["properties"]["stebbs"] = None
     relaxed_flat["sites"][0]["properties"]["building_archetype"] = None
     flat_out = _run_variant(relaxed_flat, df_forcing)
+    pd.testing.assert_frame_equal(flat_out, baseline_out, check_exact=True)
+
+    # A placeholder temperature_air_annual_mean leaves the deep-soil temperature at the
+    # Fortran/Rust default (0.0 degC), which affects only the diagnostic Ts_*_dyohm
+    # columns; every other column remains bit-identical.
+    relaxed_placeholder_tair = copy.deepcopy(relaxed_nested)
+    relaxed_placeholder_tair["sites"][0]["properties"][
+        "temperature_air_annual_mean"
+    ] = "TBD"
+    placeholder_tair_out = _run_variant(relaxed_placeholder_tair, df_forcing)
     non_dyohm_cols = [
         col for col in baseline_out.columns if not str(col[1]).endswith("_dyohm")
     ]
     pd.testing.assert_frame_equal(
-        flat_out[non_dyohm_cols],
+        placeholder_tair_out[non_dyohm_cols],
         baseline_out[non_dyohm_cols],
         check_exact=True,
     )
-
-    # Also verify placeholder temperature_air_annual_mean runs cleanly and matches the
-    # zero-deep-soil-temperature run (flat_out) bit-identically across all columns.
-    relaxed_placeholder_tair = copy.deepcopy(relaxed_nested)
-    relaxed_placeholder_tair["sites"][0]["properties"]["stebbs"][
-        "temperature_air_annual_mean"
-    ] = "TBD"
-    placeholder_tair_out = _run_variant(relaxed_placeholder_tair, df_forcing)
-    pd.testing.assert_frame_equal(placeholder_tair_out, flat_out, check_exact=True)
 
 
 def test_active_constant_setpoint_nullified_profiles_run_bit_identically(

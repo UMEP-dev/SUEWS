@@ -1343,9 +1343,16 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "sites.*.properties.lat",
             "sites.*.properties.lng",
             "sites.*.properties.stebbs",
+            "sites.*.properties.temperature_air_annual_mean",
+            "sites.*.properties.temperature_air_month_mean_diffmax",
             "sites.*.initial_states",
         ),
-        writes=("sites.*.initial_states", "sites.*.properties.stebbs"),
+        writes=(
+            "sites.*.initial_states",
+            "sites.*.properties.stebbs",
+            "sites.*.properties.temperature_air_annual_mean",
+            "sites.*.properties.temperature_air_month_mean_diffmax",
+        ),
         depends_on=("geographic",),
         switch_paths=("model.physics.stebbs.enabled",),
         when_description="start_date and site coordinates available",
@@ -1552,13 +1559,15 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     "read_error": RuleMetadata(
         rule_id="read_error",
         description=(
-            "Reports when an existing configuration file cannot be read from "
-            "disk or decoded as UTF-8 text."
+            "The configuration must be a readable UTF-8 file whose name ends "
+            "in ``.yml`` or ``.yaml``."
         ),
         category="PIPELINE",
         blocking_class="invariant",
         fix="none",
-        when_description="configuration file cannot be read or decoded",
+        when_description=(
+            "the configuration is given as a path and something exists there"
+        ),
         level="config_runnable",
         kind="diagnostic",
         codes=("document.unreadable",),
@@ -1960,14 +1969,13 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     "cleanup_warning": RuleMetadata(
         rule_id="cleanup_warning",
         description=(
-            "Emits a non-blocking warning when the staged validation engine "
-            "cannot remove its temporary working directory after publishing "
-            "outputs."
+            "Emits a non-blocking warning when the validator cannot remove its "
+            "temporary working directory after publishing outputs."
         ),
         category="PIPELINE",
         blocking_class="advisory",
         fix="none",
-        when_description="staged engine cannot remove temporary working files",
+        when_description="the temporary working files cannot be removed",
         level="config_runnable",
         kind="diagnostic",
         codes=("validator.cleanup_warning",),
@@ -1985,62 +1993,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         level="config_runnable",
         kind="diagnostic",
         codes=("validator.cleanup_warning",),
-    ),
-    "pipeline_exception": RuleMetadata(
-        rule_id="pipeline_exception",
-        description=(
-            "Reports an unexpected internal exception raised inside a staged "
-            "pipeline runner."
-        ),
-        category="PIPELINE",
-        blocking_class="invariant",
-        fix="none",
-        when_description="a staged pipeline runner raises an unhandled exception",
-        level="config_runnable",
-        kind="diagnostic",
-        codes=("validator.internal_error",),
-    ),
-    "missing_yaml": RuleMetadata(
-        rule_id="missing_yaml",
-        description=(
-            "Reports when a staged pipeline runner finishes without errors yet "
-            "fails to write its expected updated YAML output file."
-        ),
-        category="PIPELINE",
-        blocking_class="invariant",
-        fix="none",
-        when_description="staged pipeline runner omits expected YAML output",
-        level="config_runnable",
-        kind="diagnostic",
-        codes=("validator.internal_error",),
-    ),
-    "malformed_yaml_header": RuleMetadata(
-        rule_id="malformed_yaml_header",
-        description=(
-            "Reports when the updated YAML file produced by the staged "
-            "structure runner is missing its expected header marker."
-        ),
-        category="PIPELINE",
-        blocking_class="invariant",
-        fix="none",
-        when_description="staged updated YAML output lacks expected header",
-        level="config_runnable",
-        kind="diagnostic",
-        codes=("validator.internal_error",),
-    ),
-    "missing_report": RuleMetadata(
-        rule_id="missing_report",
-        description=(
-            "Reports when a staged pipeline runner finishes without errors yet "
-            "fails to write its expected text report file."
-        ),
-        category="PIPELINE",
-        blocking_class="invariant",
-        fix="none",
-        when_description="staged pipeline runner omits expected text report",
-        level="config_runnable",
-        kind="diagnostic",
-        codes=("validator.internal_error",),
     ),
 })
 

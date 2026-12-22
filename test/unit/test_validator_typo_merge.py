@@ -19,7 +19,6 @@ from supy.data_model.validation.engine import validate_config
 from supy.data_model.validation.pipeline.consistency_checks import (
     pydantic_problem_code,
 )
-from supy.data_model.validation.pipeline.orchestrator import run_pipeline
 from supy.data_model.validation.pipeline.renderers import render_text_report
 from supy.data_model.validation.pipeline.report_schema import (
     SEVERITY_ERROR,
@@ -917,67 +916,6 @@ def test_r1_review_regressions_unicode_typo_ascii_output(tmp_path: Path) -> None
     assert cli_uni.stdout.isascii(), cli_uni.stdout
 
 
-@pytest.mark.parametrize("variant", ("typo", "explicit_null", "unrelated"))
-@pytest.mark.parametrize("cont", (True, False))
-def test_r1_review_regressions_staged_orchestrator_parity(
-    tmp_path: Path, variant: str, cont: bool
-) -> None:
-    """Verify staged orchestrator matches engine for typo, null, and unrelated unknown."""
-    doc = _sample_dict()
-    props = doc["sites"][0]["properties"]
-    if variant == "typo":
-        props["latt"] = {"value": 51.51}
-        del props["lat"]
-    elif variant == "explicit_null":
-        props["lat"] = None
-        props["latt"] = {"value": 51.51}
-    else:
-        props["completely_unrelated_key"] = 1
-        del props["lat"]
-
-    run_dir = tmp_path / f"staged_{variant}_{cont}"
-    run_dir.mkdir()
-    cfg_path = run_dir / "cfg.yml"
-    cfg_path.write_text(
-        yaml.safe_dump(doc, sort_keys=False), encoding="utf-8"
-    )
-    eng = validate_config(
-        cfg_path,
-        mode="public",
-        forcing="off",
-        science_fixes="suggest",
-        continue_on_error=cont,
-    )
-    staged = run_pipeline(
-        str(cfg_path),
-        mode="public",
-        forcing="off",
-        science_fixes="suggest",
-        continue_on_error=cont,
-    )
-    staged_report = ValidationReport(phases=staged.phases)
-    assert staged_report.findings == eng.findings, (variant, cont)
-    assert staged_report.verdict == eng.verdict, (variant, cont)
-    eng_evals = {
-        r["rule_id"]: (r.get("status"), r.get("verdict"), r.get("issue_count"))
-        for r in eng.to_dict()["rule_evaluations"]
-    }
-    staged_evals = {
-        r["rule_id"]: (r.get("status"), r.get("verdict"), r.get("issue_count"))
-        for r in staged_report.to_dict()["rule_evaluations"]
-    }
-    # run_pipeline leaves policy (experimental_features) to the caller
-    # and does not append alongside engine-contract checks on error;
-    # every rule evaluated by both routes must match exactly.
-    shared_keys = set(staged_evals) & set(eng_evals)
-    assert shared_keys, (variant, cont)
-    assert set(staged_evals) <= set(eng_evals), (variant, cont)
-    assert {k: eng_evals[k] for k in shared_keys} == staged_evals, (
-        variant,
-        cont,
-    )
-
-
 def test_r3_live_snow_profile_ownership_and_structural_path() -> None:
     """Live absent snow_profile_24hr is owned by snow_block_present, not hourly_profile_complete."""
     doc_snow_prof = _sample_dict()
@@ -1017,36 +955,26 @@ def test_r3_live_snow_profile_ownership_and_structural_path() -> None:
 
 
 @pytest.mark.parametrize(("label", "null_val"), (("bare", None), ("wrapped", {"value": None})))
-def test_r3_null_physics_alias_staged_parity(
-    tmp_path: Path, label: str, null_val: object
+def test_null_physics_alias_is_not_merged_with_a_misspelt_key(
+    label: str, null_val: object
 ) -> None:
-    """Explicit-null physics alias (snow: null) alongside snow_usee never merges in staged route."""
+    """Explicit-null physics alias (snow: null) alongside snow_usee never merges."""
     doc = _sample_dict()
     doc["model"]["physics"]["snow"] = null_val
     doc["model"]["physics"]["snow_usee"] = "disabled"
-    run_dir = tmp_path / f"null_alias_{label}"
-    run_dir.mkdir()
-    cfg_path = run_dir / "cfg.yml"
-    cfg_path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
 
-    eng = validate_config(
-        cfg_path,
+    report = validate_config(
+        doc,
         mode="public",
         forcing="off",
         science_fixes="suggest",
         continue_on_error=True,
     )
-    staged = run_pipeline(
-        str(cfg_path),
-        mode="public",
-        forcing="off",
-        science_fixes="suggest",
-        continue_on_error=True,
-    )
-    staged_report = ValidationReport(phases=staged.phases)
-    assert staged_report.findings == eng.findings, label
-    assert staged_report.verdict == eng.verdict, label
+    assert any(
+        i.yaml_path == "model.physics.snow_usee" and i.code == "field.unknown"
+        for i in report.issues
+    ), (label, report.issues)
     assert not any(
         i.suggested_value and "Rename 'snow_usee'" in str(i.suggested_value)
-        for i in staged_report.issues
-    ), staged_report.issues
+        for i in report.issues
+    ), (label, report.issues)

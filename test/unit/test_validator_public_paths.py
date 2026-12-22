@@ -194,6 +194,9 @@ def test_every_reported_path_resolves_in_the_document(
         ("lat", None, None),
         ("", 0, None),
         (None, None, None),
+        # More digits than Python converts to an integer (4300 by default).
+        (f"sites.{'1' * 5000}.properties.lat", None, None),
+        (f"sites.{'1' * 5000}.properties.lat", 0, "sites[0].properties.lat"),
     ],
 )
 def test_public_yaml_path_form(
@@ -220,6 +223,7 @@ def test_public_yaml_path_form(
         ("lat", 0, "lat"),
         # The site is still written in the one form.
         ("sites.0.properties.my-key", None, "sites[0].properties.my-key"),
+        (f"sites.{'1' * 5000}.lat", None, f"sites.{'1' * 5000}.lat"),
         ("", None, None),
         (None, None, None),
     ],

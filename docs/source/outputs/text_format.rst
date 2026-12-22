@@ -95,18 +95,24 @@ controlled by ``groups`` in the output block of your YAML configuration:
            - DailyState
            - snow  # if snow module enabled
 
-``freq`` is in seconds. Allowed values, default groups, and provisional-group
-rules are defined in the generated :ref:`OutputControl reference <outputcontrol>`,
-and every group and variable is documented in :doc:`variables/index`.
+``freq`` is in seconds. For text output and streamed Parquet output, ``SUEWS``
+and ``DailyState`` are saved by default; ``snow``, ``RSL``, ``BL``, ``ESTM``,
+and ``debug`` can be added to ``groups``. The deprecated non-streaming Parquet
+output ignores ``groups`` and holds every group the model writes. Allowed
+values, default groups, and provisional-group rules are defined in the
+generated :ref:`OutputControl reference <outputcontrol>`, and every group and
+variable is documented in :doc:`variables/index`.
 
-For groups classified as provisional in :ref:`OutputControl <outputcontrol>`,
-variable definitions may change between releases: naming one in ``groups``
-stops the save with an error unless ``include_provisional: true`` is also set
-in the output block, in which case the save proceeds with a warning.
+``BEERS``, ``EHC``, ``NHood``, ``SPARTACUS``, and ``STEBBS`` are classified as
+provisional in :ref:`OutputControl <outputcontrol>`: their variable definitions
+may change between releases. For text and streamed Parquet output, naming one in
+``groups`` stops the save with an error unless ``include_provisional: true`` is
+also set in the output block, in which case the save proceeds with a warning.
 
-A group whose rows hold no data at all over the saved period is not written:
-for example, ``snow`` with the snow module disabled, or ``ESTM``, writes no
-file even when it is listed in ``groups``.
+In text output, a group whose rows hold no data at all over the saved period is
+not written: for example, ``snow`` with the snow module disabled, or ``BL`` and
+``ESTM``, which the current version does not calculate, write no file even when
+listed in ``groups``.
 
 
 Group Details
@@ -128,6 +134,15 @@ lists, units, and descriptions.
    - **Ts**: Grid-scale surface temperature: the aerodynamic surface temperature diagnosed from QH (with EHC, the area-weighted solved surface temperature); not a radiometric temperature. Replaces the retired ``Tsurf`` column removed in output contract ``4.0.0``
    - **Ts_[Surface]**: Surface-specific temperatures (e.g., Ts_Paved, Ts_Bldgs)
 
+   .. note::
+
+      With ordinary OHM (storage heat method 1), the ``SUEWS`` group retains all
+      seven ``Ts_*_dyohm`` columns, but their values are missing because OHM skips
+      the DyOHM temperature calculation. The kernel and text files use ``-999``,
+      SuPy DataFrames use ``NaN``, and Parquet files use null. Surface
+      temperatures remain available in the columns without the ``_dyohm`` suffix,
+      such as ``Ts_Paved`` and ``Ts_Bldgs``.
+
 .. _output-dailystate:
 
 **DailyState** - ``{site}{grid}_YYYY_DailyState.txt``
@@ -137,8 +152,7 @@ lists, units, and descriptions.
    - Vegetation parameters
    - One file per grid and year, like the other groups
 
-   Water outputs ``P_day`` and the daily water use ``WU_<veg>_total``, ``WU_<veg>_auto`` and ``WU_<veg>_manual`` (``<veg>`` is ``EveTr``, ``DecTr`` or ``Grass``) are daily totals in ``mm`` with ``time: sum``.
-   The numbered ``WU_EveTr1-3``, ``WU_DecTr1-3`` and ``WU_Grass1-3`` columns (1 total, 2 automatic, 3 manual) carry the same values and are deprecated; they will be removed in a future release.
+   Water outputs ``Rain_daily`` and the daily water use ``WU_<veg>_total``, ``WU_<veg>_auto`` and ``WU_<veg>_manual`` (``<veg>`` is ``EveTr``, ``DecTr`` or ``Grass``) are daily totals in ``mm`` with ``time: sum``.
    The model sums are written unchanged, including a partial first day; a run that ends part-way through a day writes no row for that day.
    Coverage is recorded as information in ``daily_coverage_s`` in text sidecars and ``supy_output_daily_coverage_s`` in Parquet attrs; it never divides the totals.
    Requests for ``m`` or ``kg m-2`` convert the amounts; rate units are rejected.
@@ -202,16 +216,16 @@ lists, units, and descriptions.
    The group defines, for reference:
 
    *Temperature Layers (5 layers each):*
-      - **Twall1-5**: Wall temperatures (outer to inner layer)
-      - **Troof1-5**: Roof temperatures (outer to inner layer)
-      - **Tground1-5**: Ground temperatures (uppermost to deepest layer)
-      - **Tibld1-5**: Internal building element temperatures
+      - **TWALL1-5**: Wall temperatures (outer to inner layer)
+      - **TROOF1-5**: Roof temperatures (outer to inner layer)
+      - **TGROUND1-5**: Ground temperatures (uppermost to deepest layer)
+      - **TiBLD1-5**: Internal building element temperatures
 
    *Key Variables:*
-      - **Tabld**: Indoor air temperature
-      - **QSnet**: Storage heat flux, the sum of the wall, roof, ground and
-        internal-element fluxes (excludes the outdoor-air term QSair)
-      - **QSwall/QSroof/QSground**: Component-specific storage fluxes
+      - **TaBLD**: Indoor air temperature
+      - **QS**: Storage heat flux, the sum of the wall, roof, ground and
+        internal-element fluxes (excludes the outdoor-air term **QSAir**)
+      - **QSWall/QSRoof/QSGround/QSIBld**: Component-specific storage fluxes
 
 .. _output-spartacus:
 

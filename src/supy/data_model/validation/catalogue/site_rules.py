@@ -22,11 +22,15 @@ from pydantic import TypeAdapter, ValidationError
 from ...core.field_names import spellings_of
 from ...core.physics_families import flatten_physics_in_config
 from ...core.type import (
+    SITE_AIR_TEMPERATURE_FIELDS,
     is_lambda_c_active,
     is_roughness_in_active,
+    resolve_ehc_coupling_code,
     resolve_roughness_mom_code,
     resolve_rsl_code,
+    resolve_stebbs_method_code,
     resolve_storage_heat_code,
+    site_air_temperature_fields_read,
     site_non_water_active,
     site_rsl_may_run,
     site_runoff_to_water_active,
@@ -107,6 +111,7 @@ class _SchemeActivity:
     rsl_code: int | None
     roughness_in_active: bool
     lambda_c_active: bool
+    air_temperatures_read: frozenset[str]
 
 
 def _scheme_activity(view: TypedConfigView) -> _SchemeActivity:
@@ -120,6 +125,13 @@ def _scheme_activity(view: TypedConfigView) -> _SchemeActivity:
             resolve_roughness_mom_code(physics), rsl_code
         ),
         lambda_c_active=is_lambda_c_active(sh_code),
+        # An unusable STEBBS switch or EHC coupling is reported by its own check
+        # and counts as off here, so no temperature is refused on a guess.
+        air_temperatures_read=site_air_temperature_fields_read(
+            sh_code,
+            stebbs_on=bool(resolve_stebbs_method_code(physics)),
+            ehc_implicit=bool(resolve_ehc_coupling_code(physics)),
+        ),
     )
 
 
@@ -190,6 +202,9 @@ def _field_state(props: Mapping[str, Any], name: str) -> str | None:
 #: Marker for a value the model field's own type check refuses.
 _UNCOERCIBLE = object()
 
+#: Site scalars whose model field refuses a boolean before coercing it.
+_NO_BOOL_SCALARS = frozenset({"lambda_c", *SITE_AIR_TEMPERATURE_FIELDS})
+
 
 def _model_float(raw: Any) -> Any:
     """Coerce as a float model field does, keeping NaN and infinity."""
@@ -222,7 +237,7 @@ def _field_value(block: Mapping[str, Any], owner: str, name: str, *, integer=Fal
     """
     if name not in block:
         return _default(owner, name)
-    if name == "lambda_c" and isinstance(unwrap_entry(block[name]), bool):
+    if name in _NO_BOOL_SCALARS and isinstance(unwrap_entry(block[name]), bool):
         return _UNCOERCIBLE  # SiteProperties rejects booleans before coercion.
     return _model_int(block[name]) if integer else _model_float(block[name])
 
@@ -436,6 +451,8 @@ def validate_roughness_length_order(
         "model.physics.storage_heat",
         "model.physics.roughness_length_momentum",
         "model.physics.roughness_sublayer",
+        "model.physics.ehc_surface_coupling",
+        "model.physics.stebbs",
         "sites.*.properties.land_cover",
         *(
             f"sites.*.properties.{name}"
@@ -447,6 +464,7 @@ def validate_roughness_length_order(
                 "runofftowater",
                 "n_buildings",
                 "h_std",
+                *SITE_AIR_TEMPERATURE_FIELDS,
             )
         ),
         *_SITE_IDENTITY_READS,
@@ -474,9 +492,12 @@ def validate_site_scheme_scalars_present(
     ``z0m_in`` and ``zdm_in`` (read with fixed momentum roughness or a
     roughness sublayer method other than HF08), ``lambda_c`` (DyOHM storage
     heat), ``pipecapacity`` and ``runofftowater`` (non-water surfaces and their
-    drainage to open water) and ``n_buildings`` and ``h_std`` (where the
-    roughness sublayer can run) must be finite numbers within range where they
-    are read, and must not be NaN or infinite anywhere.
+    drainage to open water), ``n_buildings`` and ``h_std`` (where the
+    roughness sublayer can run), ``temperature_air_annual_mean`` (STEBBS, or
+    any storage heat method other than OHM and building-only DyOHM) and
+    ``temperature_air_month_mean_diffmax`` (STEBBS or implicit EHC) must be
+    finite numbers within range where they are read, and must not be NaN or
+    infinite anywhere.
 
     Parameters
     ----------
@@ -491,8 +512,8 @@ def validate_site_scheme_scalars_present(
 
     Notes
     -----
-    - ``lambda_c``, ``n_buildings`` and ``h_std`` take their model defaults
-      when omitted.
+    - ``lambda_c``, ``n_buildings``, ``h_std`` and the two air temperatures
+      take their model defaults when omitted.
     - For storage heat methods 6 and 8, ``dyohm_storage_inputs`` checks
       ``lambda_c`` and requires a strictly positive value.
     - Missing or null ``z0m_in``, ``zdm_in``, ``pipecapacity`` or
@@ -509,6 +530,7 @@ def validate_site_scheme_scalars_present(
         active = site_scheme_scalar_activity(
             roughness_in_active=activity.roughness_in_active,
             lambda_c_active=activity.lambda_c_active,
+            air_temperatures_read=activity.air_temperatures_read,
             non_water_active=site_non_water_active(land_cover),
             runoff_to_water_active=site_runoff_to_water_active(land_cover),
             rsl_may_run=site_rsl_may_run(activity.rsl_code, land_cover),

@@ -43,7 +43,6 @@ from supy.data_model.core.config import (
 )
 from supy.data_model.validation import engine
 from supy.data_model.validation.engine import validate_config
-from supy.data_model.validation.pipeline import orchestrator
 from supy.data_model.validation.pipeline.document import deep_freeze
 from supy.data_model.validation.pipeline.style_ledger import StyleLedger
 from supy.util.converter import convert_to_yaml, yaml_upgrade
@@ -1282,7 +1281,7 @@ def test_r7_mapping_proxies(route, top_level):
     assert document["model"]["physics"] is physics
 
 
-@pytest.mark.parametrize("label", [None, CURRENT_SCHEMA_VERSION])
+@pytest.mark.parametrize("label", [None, pytest.param(CURRENT_SCHEMA_VERSION, id="current")])
 def test_r7_proxy_fast_path(label):
     original = {"schema_version": label, "model": {"physics": {}}}
     result = to_current_schema(_frozen(original)).document
@@ -1488,9 +1487,8 @@ def _r9_anchor_chain(kind):
         pytest.param(_yaml_io.load_user_yaml, id="load_user_yaml"),
         yaml_upgrade.load_yaml_bounded, upgrade_yaml, SUEWSConfig.from_yaml,
         read_yaml_file, migrate_config_file, check_migration_needed,
-        "validate", "staged", "orchestrator", validate_config_against_schema, StyleLedger.from_yaml_text,
-        update_yaml_schema_version, orchestrator._run_phase_a,
-        orchestrator._run_phase_b, orchestrator._run_phase_c,
+        "dry run", "full run", validate_config_against_schema, StyleLedger.from_yaml_text,
+        update_yaml_schema_version,
     ],
 )
 def test_r9_before_yaml_construction(tmp_path, monkeypatch, capsys, kind, route):
@@ -1505,32 +1503,13 @@ def test_r9_before_yaml_construction(tmp_path, monkeypatch, capsys, kind, route)
     if hasattr(yaml, "CSafeLoader"):
         monkeypatch.setattr(yaml.CSafeLoader, "construct_document", unexpected_construction)
     message = "aliases expand" if kind == "wide merge" else "nesting depth"
-    output = str(tmp_path / "output.yml")
-    report = str(tmp_path / "report.txt")
-    phases = {
-        orchestrator._run_phase_a: (str(path), None, output, report),
-        orchestrator._run_phase_b: (str(path), str(path), None, output, report, None),
-        orchestrator._run_phase_c: (str(path), output, report),
-    }
-    if route in phases:
-        result = route(*phases[route], silent=True)
-        assert result.has_errors
-        assert any(message in issue.message for issue in result.issues)
-        return
-    if route == "orchestrator":
-        conversion = orchestrator._convert_staged_input(
-            str(path), orchestrator._PHASE_A_MISSING, first_phase="A"
-        )
-        assert conversion.error is not None
-        assert any(message in issue.message for issue in conversion.error.issues)
-        return
     if route is update_yaml_schema_version:
         assert not route(path, auto_current=True)
         assert message in capsys.readouterr().out
         assert path.read_text(encoding="utf-8") == text
         return
-    if route in {"validate", "staged"}:
-        args = ["--dry-run"] if route == "validate" else []
+    if route in {"dry run", "full run"}:
+        args = ["--dry-run"] if route == "dry run" else []
         result = CliRunner().invoke(cli, ["validate", *args, "--format", "json", str(path)])
         assert result.exit_code != 0
         assert message in result.output

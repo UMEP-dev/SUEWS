@@ -334,9 +334,8 @@ def _depth_over_damping(layers, w_sec):
 
 def _expected_deep_temperature(site, times):
     props = site["properties"]
-    stebbs = props["stebbs"]
-    t_mean = float(_v(stebbs["temperature_air_annual_mean"]))
-    t_amp = 0.5 * float(_v(stebbs["temperature_air_month_mean_diffmax"]))
+    t_mean = float(_v(props["temperature_air_annual_mean"]))
+    t_amp = 0.5 * float(_v(props["temperature_air_month_mean_diffmax"]))
     t0 = 15.0 + (0.5 * 365.25 if float(_v(props["lat"])) < 0 else 0.0)
     w_day = 2 * np.pi / 365.25
     w_sec = w_day / 86400.0

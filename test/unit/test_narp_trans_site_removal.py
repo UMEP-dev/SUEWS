@@ -263,7 +263,7 @@ def test_schema_exports_keep_narp_trans_site_before_dev26_only(
     assert any("narp_trans_site" in err.message for err in current_errors)
 
 
-@pytest.mark.parametrize("label", [None, CURRENT_SCHEMA_VERSION])
+@pytest.mark.parametrize("label", [None, pytest.param(CURRENT_SCHEMA_VERSION, id="current")])
 def test_strict_loader_rejects_retired_key_without_an_older_label(label) -> None:
     cfg = _load_sample_raw()
     if label is None:

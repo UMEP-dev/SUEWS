@@ -1369,6 +1369,14 @@ class SUEWSSimulation:
                 max_workers=max_workers,
                 initial_state_json_by_grid=initial_state_json_by_grid,
             )
+            if initial_state_json_by_grid:
+                df_output = with_daily_coverage(
+                    df_output,
+                    tstep_cfg,
+                    initial_grid_states=self._continued_grid_states(
+                        df_forcing_slice.index[0], tstep_cfg
+                    ),
+                )
         else:
             list_path_streamed, df_output, dict_state_json, kernel_warnings = (
                 self._run_streamed(
@@ -1894,6 +1902,7 @@ class SUEWSSimulation:
             .groupby(level=0)
             .sum()
         )
+        continued_states = self._continued_grid_states(df_forcing.index[0], tstep_s)
         # _save_supy sets the logger level; preserve the caller's level.
         log_level = logger_supy.level
         folder = Path(settings["output_path"]).resolve()
@@ -1925,7 +1934,12 @@ class SUEWSSimulation:
                 ),
                 keep_groups=list_keep,
             ):
-                df_chunk = with_daily_coverage(df_chunk, tstep_s, daily_steps=daily_steps)
+                df_chunk = with_daily_coverage(
+                    df_chunk,
+                    tstep_s,
+                    daily_steps=daily_steps,
+                    initial_grid_states=continued_states,
+                )
                 kernel_warnings.extend(warnings_chunk)
                 dict_state_json = dict_state_chunk
                 if is_parquet:
@@ -2202,6 +2216,19 @@ class SUEWSSimulation:
         self._run_site_grids = ()
         self._streamed_paths = None
         return self
+
+    def _continued_grid_states(self, first_timestamp, tstep_s: int):
+        """Return the checkpoint states when this run follows straight on, else None.
+
+        ``check_continuity=False`` lets the forcing start anywhere. The steps
+        in the checkpoint then belong to another day and must not count
+        towards the first day covered here (gh#2814).
+        """
+        checkpoint = self._checkpoint
+        if checkpoint is None or checkpoint.last_timestamp is None:
+            return None
+        expected = pd.Timestamp(checkpoint.last_timestamp) + pd.Timedelta(seconds=int(tstep_s))
+        return checkpoint.grid_states if first_timestamp == expected else None
 
     def _validate_continuation_forcing(self, df_forcing: pd.DataFrame) -> None:
         """Require continuation forcing to start one timestep after the checkpoint.

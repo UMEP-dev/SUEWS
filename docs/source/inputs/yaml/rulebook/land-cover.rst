@@ -556,12 +556,15 @@ Refuse scheme-gated site scalars the engine cannot use.
 ``z0m_in`` and ``zdm_in`` (read with fixed momentum roughness or a
 roughness sublayer method other than HF08), ``lambda_c`` (DyOHM storage
 heat), ``pipecapacity`` and ``runofftowater`` (non-water surfaces and their
-drainage to open water) and ``n_buildings`` and ``h_std`` (where the
-roughness sublayer can run) must be finite numbers within range where they
-are read, and must not be NaN or infinite anywhere.
+drainage to open water), ``n_buildings`` and ``h_std`` (where the
+roughness sublayer can run), ``temperature_air_annual_mean`` (STEBBS, or
+any storage heat method other than OHM and building-only DyOHM) and
+``temperature_air_month_mean_diffmax`` (STEBBS or implicit EHC) must be
+finite numbers within range where they are read, and must not be NaN or
+infinite anywhere.
 
-- ``lambda_c``, ``n_buildings`` and ``h_std`` take their model defaults
-  when omitted.
+- ``lambda_c``, ``n_buildings``, ``h_std`` and the two air temperatures
+  take their model defaults when omitted.
 - For storage heat methods 6 and 8, ``dyohm_storage_inputs`` checks
   ``lambda_c`` and requires a strictly positive value.
 - Missing or null ``z0m_in``, ``zdm_in``, ``pipecapacity`` or
@@ -571,7 +574,7 @@ are read, and must not be NaN or infinite anywhere.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`, :input:option:`sites[*].properties.lambda_c <siteproperties.lambda_c>`, :input:option:`sites[*].properties.pipecapacity <siteproperties.pipecapacity>`, :input:option:`sites[*].properties.runofftowater <siteproperties.runofftowater>`, :input:option:`sites[*].properties.n_buildings <siteproperties.n_buildings>`, :input:option:`sites[*].properties.h_std <siteproperties.h_std>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`, :input:option:`sites[*].properties.lambda_c <siteproperties.lambda_c>`, :input:option:`sites[*].properties.pipecapacity <siteproperties.pipecapacity>`, :input:option:`sites[*].properties.runofftowater <siteproperties.runofftowater>`, :input:option:`sites[*].properties.n_buildings <siteproperties.n_buildings>`, :input:option:`sites[*].properties.h_std <siteproperties.h_std>`, :input:option:`sites[*].properties.temperature_air_annual_mean <siteproperties.temperature_air_annual_mean>`, :input:option:`sites[*].properties.temperature_air_month_mean_diffmax <siteproperties.temperature_air_month_mean_diffmax>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`
 
 .. _validation-rule-water-distribution-routing:
 

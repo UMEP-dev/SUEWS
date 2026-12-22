@@ -24,6 +24,7 @@ import yaml
 from supy.cmd.suews_cli import cli
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.type import SITE_AIR_TEMPERATURE_FIELDS
 from supy.util.converter.yaml_upgrade import upgrade_yaml
 
 pytestmark = [
@@ -120,10 +121,10 @@ def test_unknown_key_refused_at_every_mapping_node():
 
 
 def test_unknown_key_refused_in_wrapped_stebbs_field():
-    """A key inside the computed ``deep_soil_temperature`` is refused too."""
+    """A key beside a STEBBS field's ``value`` is refused too."""
     data = _sample()
     stebbs = data["sites"][0]["properties"]["stebbs"]
-    stebbs["deep_soil_temperature"] = {PROBE_KEY: 123}
+    stebbs["depth_ground"] = {"value": 2.0, PROBE_KEY: 123}
 
     with pytest.raises(ValueError, match=PROBE_KEY):
         SUEWSConfig.from_dict(data)
@@ -386,6 +387,10 @@ def _with_loader_era_spellings(doc: dict, pick: int = 0) -> tuple[dict, list[str
     """Put an older spelling in place of every name that has one, at every node."""
     by_new = _older_spellings_by_name()
     doc = copy.deepcopy(doc)
+    # These two sat under ``stebbs`` until 2026.6.dev32 (#2932).
+    props = doc["sites"][0]["properties"]
+    for name in SITE_AIR_TEMPERATURE_FIELDS:
+        props["stebbs"][name] = props.pop(name)
     done: list[str] = []
 
     def walk(node, parent, path):

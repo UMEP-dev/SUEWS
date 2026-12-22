@@ -12,29 +12,42 @@ from .variables import (
 )
 
 
+_DEGREE_DAY_TEMPERATURE = (
+    "Use forcing air temperature at cold start and when the roughness sublayer "
+    "is disabled. Otherwise use the preceding step's T2 (basic) or T_10 (detailed)."
+)
+
 # LAST selects the sparse daily record; it does not describe the operation
 # already performed by update_DailyState_Day/update_HDD/update_WaterUse.
-# Water totals use SUM so resampling across days combines their amounts.
+# Water and temperature-departure totals use SUM across days.
 # Explicit CF methods below describe those kernel-produced daily statistics.
 DAILYSTATE_VARIABLES = [
     # Heating/Cooling Degree Days
     OutputVariable(
-        name="HDD1_h",
+        name="HDD_daily",
         units_metadata="temperature: difference",
-        cell_methods="time: mean",
-        unit="degC",
-        description="Heating degree days: daily mean of the amount by which air temperature falls below the heating base temperature; air temperature is the forcing air temperature, or T2 when roughness_sublayer_level is basic, or the RSL profile temperature T_10 when it is detailed",
-        aggregation=AggregationMethod.LAST,
+        cell_methods="time: sum",
+        unit="K d",
+        description=(
+            "Daily heating degree days. Sum max(heating base temperature - air "
+            "temperature, 0) times the step duration in days. An inactive heating "
+            "term is missing. " + _DEGREE_DAY_TEMPERATURE
+        ),
+        aggregation=AggregationMethod.SUM,
         group=OutputGroup.DAILYSTATE,
         level=OutputLevel.DEFAULT,
     ),
     OutputVariable(
-        name="HDD2_c",
+        name="CDD_daily",
         units_metadata="temperature: difference",
-        cell_methods="time: mean",
-        unit="degC",
-        description="Cooling degree days: daily mean of the amount by which air temperature exceeds the cooling base temperature; air temperature is the forcing air temperature, or T2 when roughness_sublayer_level is basic, or the RSL profile temperature T_10 when it is detailed",
-        aggregation=AggregationMethod.LAST,
+        cell_methods="time: sum",
+        unit="K d",
+        description=(
+            "Daily cooling degree days. Sum max(air temperature - cooling base "
+            "temperature, 0) times the step duration in days. An inactive cooling "
+            "term is missing. " + _DEGREE_DAY_TEMPERATURE
+        ),
+        aggregation=AggregationMethod.SUM,
         group=OutputGroup.DAILYSTATE,
         level=OutputLevel.DEFAULT,
     ),

@@ -557,3 +557,7 @@ StebbsPhysics	2026.6.dev28	retire	parameters			never read by the model: the kern
 SurfaceProperties	2026.6.dev30	retire	ch_anohm			read only by AnOHM (storage-heat method 3), retired with it (#2907)	#2907	schema 2026.6.dev30	
 SurfaceProperties	2026.6.dev30	retire	rho_cp_anohm			read only by AnOHM (storage-heat method 3), retired with it (#2907)	#2907	schema 2026.6.dev30	
 SurfaceProperties	2026.6.dev30	retire	k_anohm			read only by AnOHM (storage-heat method 3), retired with it (#2907)	#2907	schema 2026.6.dev30	
+StebbsProperties	2026.6.dev32	retire	temperature_air_annual_mean			moved to properties: the site's outdoor climate, read by EHC, DyOHM and STEBBS (#2932)	#2932	schema 2026.6.dev32	
+StebbsProperties	2026.6.dev32	retire	temperature_air_month_mean_diffmax			moved to properties: the site's outdoor climate, read by EHC, DyOHM and STEBBS (#2932)	#2932	schema 2026.6.dev32	
+SiteProperties	2026.6.dev32	add		temperature_air_annual_mean		moved to properties: the site's outdoor climate, read by EHC, DyOHM and STEBBS (#2932)	#2932	schema 2026.6.dev32	
+SiteProperties	2026.6.dev32	add		temperature_air_month_mean_diffmax		moved to properties: the site's outdoor climate, read by EHC, DyOHM and STEBBS (#2932)	#2932	schema 2026.6.dev32	

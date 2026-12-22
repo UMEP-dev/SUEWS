@@ -2,14 +2,13 @@
 
 Covers unchanged inputs, annotation changes, sparse/missing inputs, legacy soil
 conversion, duplicate-key handling, and malformed-input error paths across the
-public CLI, ``run_phase_a``, ``annotate_missing_parameters``, and
-``SUEWSConfig.from_yaml``.
+public CLI and ``SUEWSConfig.from_yaml``.
 """
 
 from __future__ import annotations
 
 import copy
-from importlib.resources import as_file, files
+from importlib.resources import files
 import json
 from pathlib import Path
 
@@ -23,7 +22,6 @@ from supy.cmd.validate_config import _experimental_features_restriction_with_dat
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core._yaml_io import safe_dump_yaml, safe_load_yaml  # ruff: ignore[import-private-name]
 from supy.data_model.validation import validate_config
-from supy.data_model.validation.pipeline.structure_checks import annotate_missing_parameters
 
 pytestmark = [
     pytest.mark.unit,
@@ -136,61 +134,29 @@ def test_safe_load_yaml_matches_safe_loader_on_edge_cases(snippet: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("customise", [False, True], ids=["unchanged", "custom"])
-def test_cli_phase_a_shared_parse_matches_direct_phase_a(
-    sample_yaml_dict: dict,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    customise: bool,
+def test_published_yaml_loads_as_the_same_model_as_its_source(
+    sample_yaml_dict: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Public CLI shared parse matches an independent direct Phase A run."""
+    """The YAML that ``suews validate`` publishes keeps every customised value."""
     payload = copy.deepcopy(sample_yaml_dict)
-    if customise:
-        payload["sites"][0]["gridiv"] = 19
-        cover = payload["sites"][0]["properties"]["land_cover"]
-        cover["bldgs"]["bldgh"] = {"value": 21.0}
-        cover["paved"]["emis"] = {"value": 0.89}
+    payload["sites"][0]["gridiv"] = 19
+    cover = payload["sites"][0]["properties"]["land_cover"]
+    cover["bldgs"]["bldgh"] = {"value": 21.0}
+    cover["paved"]["emis"] = {"value": 0.89}
+    source = (tmp_path / "input.yml").resolve()
+    source.write_text(
+        safe_dump_yaml(payload, default_flow_style=False, sort_keys=False),
+        encoding="utf-8",
+    )
 
-    cli_dir = tmp_path / "cli"
-    direct_dir = tmp_path / "direct"
-    cli_dir.mkdir()
-    direct_dir.mkdir()
-
-    yaml_text = safe_dump_yaml(payload, default_flow_style=False, sort_keys=False)
-    cli_source = (cli_dir / "input.yml").resolve()
-    cli_source.write_text(yaml_text, encoding="utf-8")
-    direct_source = (direct_dir / "input.yml").resolve()
-    direct_source.write_text(yaml_text, encoding="utf-8")
-
-    exit_code, envelope = _invoke_phase_a_cli(cli_dir, monkeypatch, cli_source)
+    exit_code, envelope = _invoke_phase_a_cli(tmp_path, monkeypatch, source)
     assert exit_code == 0, envelope
     assert envelope["status"] in {"success", "warning"}
-    cli_updated = Path(envelope["data"]["updated_yaml"]).resolve()
-    cli_report = Path(envelope["data"]["report_file"]).resolve()
-    assert cli_updated.is_file()
-    assert cli_report.is_file()
-
-    direct_updated = direct_dir / "updatedA_input.yml"
-    direct_report = direct_dir / "report_input.txt"
-    with as_file(_SAMPLE_RESOURCE) as standard_path:
-        direct_phase_report = annotate_missing_parameters(
-            user_file=str(direct_source),
-            standard_file=str(standard_path),
-            uptodate_file=str(direct_updated),
-            report_file=str(direct_report),
-            mode="public",
-            phase="A",
-            nlayer=3,
-            forcing="off",
-        )
-
-    assert not direct_phase_report.has_errors
+    assert Path(envelope["data"]["report_file"]).is_file()
+    updated = Path(envelope["data"]["updated_yaml"]).resolve()
     assert _canonical_engine_dict(
-        SUEWSConfig.from_yaml(str(cli_updated))
-    ) == _canonical_engine_dict(SUEWSConfig.from_yaml(str(direct_updated)))
-    assert _canonical_engine_dict(
-        SUEWSConfig.from_yaml(str(cli_updated))
-    ) == _canonical_engine_dict(SUEWSConfig.from_yaml(str(cli_source)))
+        SUEWSConfig.from_yaml(str(updated))
+    ) == _canonical_engine_dict(SUEWSConfig.from_yaml(str(source)))
 
 
 def test_experimental_restriction_helper_does_not_mutate_parsed_dict(
@@ -371,21 +337,14 @@ def test_cli_phase_a_sparse_omitted_defaults_roundtrip(
     ) == _canonical_engine_dict(SUEWSConfig.from_dict(copy.deepcopy(sparse)))
 
 
-def test_cli_phase_a_handles_empty_yaml_without_sentinel_confusion(
+def test_cli_phase_a_refuses_a_file_that_holds_only_a_comment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An empty YAML parses to None and matches direct Phase A byte-for-byte."""
-    cli_dir = tmp_path / "cli"
-    direct_dir = tmp_path / "direct"
-    cli_dir.mkdir()
-    direct_dir.mkdir()
+    """An empty YAML parses to None and is refused as not a mapping."""
+    source = (tmp_path / "empty.yml").resolve()
+    source.write_text("# comment only\n", encoding="utf-8")
 
-    empty_cli = (cli_dir / "empty.yml").resolve()
-    empty_cli.write_text("# comment only\n", encoding="utf-8")
-    empty_direct = (direct_dir / "empty.yml").resolve()
-    empty_direct.write_text("# comment only\n", encoding="utf-8")
-
-    exit_code, envelope = _invoke_phase_a_cli(cli_dir, monkeypatch, empty_cli)
+    exit_code, envelope = _invoke_phase_a_cli(tmp_path, monkeypatch, source)
     assert exit_code == 1, envelope
     assert envelope["status"] == "error"
     issues = envelope["data"]["validation_report"]["findings"]
@@ -393,40 +352,6 @@ def test_cli_phase_a_handles_empty_yaml_without_sentinel_confusion(
         issue["rule_id"] == "yaml_not_mapping" and "NoneType" in issue["message"]
         for issue in issues
     ), issues
-
-    direct_updated = direct_dir / "updatedA_empty.yml"
-    direct_report = direct_dir / "report_empty.txt"
-    with as_file(_SAMPLE_RESOURCE) as standard_path:
-        direct_phase_report = annotate_missing_parameters(
-            user_file=str(empty_direct),
-            standard_file=str(standard_path),
-            uptodate_file=str(direct_updated),
-            report_file=str(direct_report),
-            mode="public",
-            phase="A",
-            detect_nlayer=True,
-            forcing="off",
-        )
-
-    assert not direct_phase_report.has_errors
-    assert direct_updated.is_file()
-    assert direct_report.is_file()
-
-
-def test_direct_phase_a_missing_file_returns_file_not_found(tmp_path: Path) -> None:
-    """Missing input file produces A.PIPELINE.FILE_NOT_FOUND without crashing."""
-    missing = tmp_path / "does_not_exist.yml"
-    with as_file(_SAMPLE_RESOURCE) as standard_path:
-        report = annotate_missing_parameters(
-            user_file=str(missing),
-            standard_file=str(standard_path),
-            uptodate_file=str(tmp_path / "out.yml"),
-            report_file=str(tmp_path / "report.txt"),
-            forcing="off",
-        )
-    assert report.has_errors
-    assert report.issues[0].rule_id == "file_not_found"
-    assert report.issues[0].code == "document.not_found"
 
 
 # ---------------------------------------------------------------------------
@@ -440,8 +365,8 @@ def test_cli_phase_a_refuses_older_labelled_observed_soil_at_the_entry(
     """Older-labelled observed soil stops at the entry, as the loader stops it.
 
     The converter converts observed soil moisture only together with its
-    forcing, so the staged route reports the converter's refusal once and
-    checks nothing else (gh#2671); the source file is left as written.
+    forcing, so the command reports the converter's refusal once and checks
+    nothing else (gh#2671); the source file is left as written.
     """
     legacy_text = (_SOIL_FIXTURES / "legacy_method1.yml").read_text(encoding="utf-8")
     source = (tmp_path / "legacy_soil.yml").resolve()
@@ -581,7 +506,7 @@ def test_older_stebbs_master_spellings_are_extra_keys_not_restricted_features(
 
 
 # ---------------------------------------------------------------------------
-# 7. Malformed-input error paths (public CLI, dev CLI, direct Phase A, loader)
+# 7. Malformed-input error paths (public CLI, dev CLI, Python API, loader)
 # ---------------------------------------------------------------------------
 
 
@@ -608,26 +533,13 @@ def test_malformed_yaml_error_paths_across_cli_phase_a_and_loader(
     }
     assert "yaml_parse_error" in dev_rule_ids
 
-    # 3. Direct validate_config and annotate_missing_parameters report yaml_parse_error
-    with as_file(_SAMPLE_RESOURCE) as standard_path:
-        direct_run = validate_config(str(bad), mode="dev", forcing="off")
-        direct_ann = annotate_missing_parameters(
-            user_file=str(bad),
-            standard_file=str(standard_path),
-            uptodate_file=str(tmp_path / "direct_ann_out.yml"),
-            report_file=str(tmp_path / "direct_ann_report.txt"),
-            mode="dev",
-            phase="A",
-            forcing="off",
-        )
+    # 3. Direct validate_config reports yaml_parse_error
+    direct_run = validate_config(str(bad), mode="dev", forcing="off")
     assert direct_run.has_errors
     assert any(
         i.rule_id == "yaml_parse_error" and i.code == "document.yaml_syntax"
         for i in direct_run.issues
     )
-    assert direct_ann.has_errors
-    assert direct_ann.issues[0].rule_id == "yaml_parse_error"
-    assert direct_ann.issues[0].code == "document.yaml_syntax"
 
     # 4. SUEWSConfig.from_yaml raises yaml.YAMLError
     with pytest.raises(yaml.YAMLError):

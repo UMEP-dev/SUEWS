@@ -1720,7 +1720,7 @@ def find_critical_physics_nulls(
 ) -> list[tuple[str, str]]:
     """Return the critical physics switches that are missing or null.
 
-    ``ohm_inc_qf`` is checked only while OHM computes storage heat, and the
+    ``ohm_inc_qf`` is checked only while storage heat reads it, and the
     STEBBS switches only while STEBBS is active; an inactive switch is never
     read by the kernel.
 
@@ -1769,9 +1769,9 @@ def check_physics_scheme_fields(
 ) -> list[InvariantViolation]:
     """Refuse scheme-gated physics fields that are null or non-finite.
 
-    A field read by its active scheme (``ohm_inc_qf`` under OHM, the EHC
-    controls and indoor resistances under EHC) cannot be null; any field,
-    read or not, cannot hold a non-finite number.
+    A field read by its active scheme (``ohm_inc_qf`` under OHM and DyOHM for
+    buildings, the EHC controls and indoor resistances under EHC) cannot be
+    null; any field, read or not, cannot hold a non-finite number.
 
     Parameters
     ----------

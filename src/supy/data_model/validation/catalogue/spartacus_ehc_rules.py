@@ -238,12 +238,11 @@ def validate_heights_agree(context):
       out when the tree is above the whole domain (``spartacus_geometry``
       reports that). Trees below the vegetated layers are reported by
       ``spartacus_geometry``.
-    - Where the check of a single field refuses one of these values (a wrong
-      type, a null it does not allow or a number outside its range, such as a
-      null in ``building_frac`` or a ``bldgh`` of -999), the whole rule waits
-      for that site until the value is corrected. An error found across fields
-      (such as arrays of mismatched length) leaves out only the comparison
-      that needs the value.
+    - Where a field holds a value it never allows (a wrong type, a null or a
+      number, such as a null in ``building_frac`` or a ``bldgh`` of -999), the
+      whole rule waits for that site until the value is corrected. An error
+      that depends on other fields or on the scheme (such as arrays of
+      mismatched length) does not hold the rule back.
     - An omitted ``vertical_layers`` array or ``archetype_height`` is compared
       at its schema default, and the message says so.
     """

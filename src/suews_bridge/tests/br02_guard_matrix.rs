@@ -80,7 +80,7 @@ fn anthro_snow_retired_leaf_cases_are_rejected_with_canonical_paths() {
     {
         let mut root: Value = serde_yaml::from_str(SAMPLE_YAML).unwrap();
         *get_path_mut(&mut root, &["model", "physics", "emissions"]) =
-            serde_yaml::from_str("{value: 0}").unwrap();
+            serde_yaml::from_str("observed").unwrap();
         let baset = get_path_mut(
             first_site_mut(&mut root),
             &[
@@ -105,7 +105,7 @@ fn anthro_snow_retired_leaf_cases_are_rejected_with_canonical_paths() {
     {
         let mut root: Value = serde_yaml::from_str(SAMPLE_YAML).unwrap();
         *get_path_mut(&mut root, &["model", "physics", "emissions"]) =
-            serde_yaml::from_str("{value: 1}").unwrap();
+            serde_yaml::from_str("{heat: L11}").unwrap();
         let slope = get_path_mut(
             first_site_mut(&mut root),
             &[
@@ -131,7 +131,7 @@ fn anthro_snow_retired_leaf_cases_are_rejected_with_canonical_paths() {
     {
         let mut root: Value = serde_yaml::from_str(SAMPLE_YAML).unwrap();
         *get_path_mut(&mut root, &["model", "physics", "emissions"]) =
-            serde_yaml::from_str("{value: 15}").unwrap();
+            serde_yaml::from_str("{heat: J11, co2: {anthropogenic: detailed, biogenic: rectangular}}").unwrap();
         let co2 = get_path_mut(
             first_site_mut(&mut root),
             &["properties", "anthropogenic_emissions", "co2"],
@@ -174,7 +174,7 @@ fn anthro_snow_retired_leaf_cases_are_rejected_with_canonical_paths() {
     {
         let mut root: Value = serde_yaml::from_str(SAMPLE_YAML).unwrap();
         *get_path_mut(&mut root, &["model", "physics", "emissions"]) =
-            serde_yaml::from_str("{value: 4}").unwrap();
+            serde_yaml::from_str("{heat: L11, co2: {anthropogenic: detailed}}").unwrap();
         let co2 = get_path_mut(
             first_site_mut(&mut root),
             &["properties", "anthropogenic_emissions", "co2"],
@@ -236,7 +236,7 @@ fn landcover_and_sitescalar_retired_leaf_cases_are_rejected() {
 fn irrigation_retired_leaf_matrix_cases_are_rejected() {
     let mut base: Value = serde_yaml::from_str(SAMPLE_YAML).unwrap();
     *get_path_mut(&mut base, &["model", "physics", "water_use"]) =
-        serde_yaml::from_str("{value: 0}").unwrap();
+        serde_yaml::from_str("modelled").unwrap();
     for day in [
         "monday",
         "tuesday",
@@ -309,7 +309,7 @@ fn spartacus_ehc_and_state_retired_leaf_cases_are_rejected() {
     {
         let mut root: Value = serde_yaml::from_str(STEBBS_YAML).unwrap();
         *get_path_mut(&mut root, &["model", "physics", "storage_heat"]) =
-            serde_yaml::from_str("{value: 5}").unwrap();
+            serde_yaml::from_str("ehc").unwrap();
         let spartacus = get_path_mut(first_site_mut(&mut root), &["properties", "spartacus"]);
         set_key(spartacus, "n_stream_sw_urban", "1.5");
         let err = load_run_config_from_value(&mut root)
@@ -324,7 +324,7 @@ fn spartacus_ehc_and_state_retired_leaf_cases_are_rejected() {
     {
         let mut root: Value = serde_yaml::from_str(STEBBS_YAML).unwrap();
         *get_path_mut(&mut root, &["model", "physics", "storage_heat"]) =
-            serde_yaml::from_str("{value: 5}").unwrap();
+            serde_yaml::from_str("ehc").unwrap();
         let walls = get_path_mut(
             first_site_mut(&mut root),
             &["properties", "vertical_layers", "walls"],

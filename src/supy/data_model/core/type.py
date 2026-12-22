@@ -940,8 +940,17 @@ def resolve_rsl_code(physics: Any) -> int | None:
 
 
 def is_ohm_active_for_storage_heat(sh_code: int | None) -> bool:
-    """Return True when ``ohm_inc_qf`` is consumed (all codes except 0=Observed, 5=EHC)."""
+    """Return True when OHM coefficients are read (all codes except 0=Observed, 5=EHC)."""
     return sh_code is None or sh_code not in (0, 5)
+
+
+def is_ohm_inc_qf_read(sh_code: int | None) -> bool:
+    """Return True when storage heat reads ``ohm_inc_qf`` (1=OHM, 8=DyOHM for buildings).
+
+    DyOHM and STEBBS take the net all-wave radiation of each surface, to which
+    the kernel never adds the anthropogenic heat flux.
+    """
+    return sh_code is None or sh_code in (1, 8)
 
 
 def is_spartacus_active_for_net_radiation(nrad_code: int | None) -> bool:
@@ -1923,7 +1932,7 @@ class _SchemeActiveGuard:
                 coupling = resolve_ehc_coupling_code(physics)
                 return coupling is None or coupling != 0
             if self._scheme == "ohm":
-                return is_ohm_active_for_storage_heat(resolve_storage_heat_code(physics))
+                return is_ohm_inc_qf_read(resolve_storage_heat_code(physics))
             if self._scheme == "spartacus":
                 return is_spartacus_active_for_net_radiation(
                     resolve_net_radiation_code(physics)
@@ -1971,7 +1980,7 @@ class _SchemeActiveGuard:
                 )
                 return enabled_bool is not False
             if self._scheme == "ohm":
-                return is_ohm_active_for_storage_heat(resolve_storage_heat_code(owner))
+                return is_ohm_inc_qf_read(resolve_storage_heat_code(owner))
             if self._scheme == "ehc":
                 sh_code = resolve_storage_heat_code(owner)
                 return sh_code is None or sh_code == 5

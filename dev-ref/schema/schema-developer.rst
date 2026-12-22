@@ -239,20 +239,23 @@ Two automated gates defend the invariant that a schema bump lands
 with everything it needs:
 
 **CI workflow: schema-version-audit**
-   ``.github/workflows/schema-version-audit.yml`` runs on every PR and
-   fast-skips when no YAML-owned model under ``src/supy/data_model/core/``
-   or shipped sample configuration changed. It invokes
-   ``scripts/lint/check_schema_version_bump.py``, which fails if
-   either (a) the YAML configuration shape changed but
-   ``CURRENT_SCHEMA_VERSION`` did not, or (b)
+   ``.github/workflows/schema-version-audit.yml`` runs on every PR. It
+   invokes ``scripts/lint/check_schema_version_bump.py``, which exports the
+   configuration schema from the base and from the PR, compares the two and
+   fails if either (a) they differ in a field, type, option, default, unit or
+   limit but ``CURRENT_SCHEMA_VERSION`` did not move, or (b)
    ``CURRENT_SCHEMA_VERSION`` moved but neither
    ``dev-ref/schema/schema_versioning.rst`` nor
-   ``docs/source/inputs/transition_guide.rst`` was touched.
+   ``docs/source/inputs/transition_guide.rst`` was touched. The failure
+   lists each YAML path that differs. A change that leaves the schema alone
+   but alters how a file is read or run does not show here; the reviewer
+   decides whether it needs a bump.
 
 **Bypass label: 0-ci:schema-audit-ok**
-   For genuinely cosmetic diffs (docstring edits, comment
-   reformatting, non-structural ``sample_config.yml`` tweaks) a
-   maintainer can attach the ``0-ci:schema-audit-ok`` label to the PR.
+   When a schema change needs no bump (an optional field whose default
+   leaves existing files as they were, a limit that only rules out
+   impossible values) a maintainer can attach the
+   ``0-ci:schema-audit-ok`` label to the PR.
    The workflow reads labels before running and short-circuits when
    the label is present. Contributors should **not** add the label
    themselves -- the failure message is the prompt to open a review

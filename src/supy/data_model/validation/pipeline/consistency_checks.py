@@ -25,7 +25,7 @@ from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
 from ...core.physics_families import read_physics_key, read_renamed_key
 from ...core.type import (
     is_non_finite_value,
-    is_ohm_active_for_storage_heat,
+    is_ohm_inc_qf_read,
 )
 from ..applicability import canonical_switch_path
 from ..catalogue.rules_core import (
@@ -110,7 +110,7 @@ def critical_physics_findings(
         stebbs_block = {}
 
     sh_code = read_selector(physics_dict, "storage_heat", 1)
-    ohm_active = sh_code is not None and is_ohm_active_for_storage_heat(sh_code)
+    ohm_active = sh_code is not None and is_ohm_inc_qf_read(sh_code)
     stebbs_active = stebbs_requires_switches(physics_dict)
 
     entries: dict[str, Any] = {}

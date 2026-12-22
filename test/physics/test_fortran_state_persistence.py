@@ -18,6 +18,7 @@ import pytest
 
 from supy import SUEWSSimulation
 from supy._run_rust import (  # noqa: PLC2701 - test the native boundary directly.
+    _engine_document,
     _prepare_forcing_block,
 )
 
@@ -74,7 +75,7 @@ def native_run_payload():
         / "sample_config.yml"
     )
     simulation = SUEWSSimulation(str(path_config))
-    dict_config_a = simulation.config.model_dump(exclude_none=True, mode="json")
+    dict_config_a = _engine_document(simulation.config)
     dict_config_b = deepcopy(dict_config_a)
 
     # A large albedo contrast ensures A and B cannot be aliases whose identical

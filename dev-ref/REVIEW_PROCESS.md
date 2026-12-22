@@ -116,7 +116,7 @@ PRs enter the GitHub merge queue (always human-gated; never pushed directly to `
 
 For PRs authored or reviewed with coding agents:
 1. Agents follow `.claude/rules/autonomous-workflow.md`: merging/enqueuing, closing issues, force-pushing unowned branches, and posting onto third-party PRs are **always human-gated**.
-2. `0-physics:change` PRs always require human domain-owner / maintainer sign-off, and neither `0-physics:change` nor `0-numerics:change` has a cosmetic bypass label.
+2. `0-physics:change` PRs always require human domain-owner / maintainer sign-off, and neither `0-physics:change` nor `0-numerics:change` has a bypass label.
 3. Verify physical mechanisms and numerical evidence directly rather than trusting plausible prose.
 
 ## Physics Module Labels (`2-module:*`)

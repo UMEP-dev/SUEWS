@@ -491,6 +491,7 @@ def test_same_findings_in_every_mode(mode: str, science_fixes: str) -> None:
         (_LAYERS + "height", [0.0, None, 24.0, 35.0], "blocked"),
         (_LAYERS + "veg_frac", [0.02, None, 0.0], "blocked"),
         (_COVER + "dectr.sfr", -0.1, "blocked"),
+        (_COVER + "evetr.sfr", -0.1, "blocked"),
         (_BLDGH, -999.0, "blocked"),
         (_ARCHETYPE, 0.0, "blocked"),
         # Refused, but by a check across fields, or not read by this rule.

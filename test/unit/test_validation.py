@@ -2922,7 +2922,7 @@ def test_phase_b_ohmincqf_include_requires_ohm_like_storage(registry):
     ]
     assert len(storage_results) == 1
     assert storage_results[0].status == "PASS"
-    assert "does not use OHM" in storage_results[0].message
+    assert "does not read it" in storage_results[0].message
 
 
 def test_phase_b_rcmethod_requires_stebbs_enabled(registry):

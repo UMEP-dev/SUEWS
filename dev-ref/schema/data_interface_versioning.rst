@@ -401,9 +401,9 @@ listed in the generated :ref:`api_command_line` reference.
 YAML audit boundary
 -------------------
 
-``schema-version-audit`` watches the Pydantic models that own the public YAML
-shape under ``src/supy/data_model/core/`` and the shipped sample
-configuration. Contract definitions under ``data_model/forcing/`` and
-``data_model/output/`` are outside that boundary, while YAML-owned
-``ForcingControl`` and ``OutputControl`` remain inside it. Contract-only changes
-therefore do not spuriously require a YAML configuration schema bump.
+``schema-version-audit`` compares the schema of the public YAML configuration,
+which the Pydantic models under ``src/supy/data_model/core/`` define. Contract
+definitions under ``data_model/forcing/`` and ``data_model/output/`` are outside
+that boundary, while YAML-owned ``ForcingControl`` and ``OutputControl`` remain
+inside it. Contract-only changes therefore do not spuriously require a YAML
+configuration schema bump.

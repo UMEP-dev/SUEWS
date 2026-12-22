@@ -38,6 +38,7 @@ from supy.data_model.configuration import (
     migrate_config_file,
 )
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 from supy.data_model.validation.required_fields import (
     NON_WATER_SURFACES,
     SOIL_REQUIRED,
@@ -699,9 +700,9 @@ def test_rust_bridge_rejects_missing_soil_param_on_programmatic_config() -> None
         run_suews_rust(cfg, forcing_slice, grid_id=cfg.sites[0].gridiv)
 
     # ACT / ASSERT 2: raw engine YAML without paved.soil_depth is still rejected by Rust
-    raw_yaml = yaml.safe_dump(
-        cfg.model_dump(exclude_none=True, mode="json"), sort_keys=False
-    )
+    document = cfg.model_dump(exclude_none=True, mode="json")
+    respell_options(document)
+    raw_yaml = yaml.safe_dump(document, sort_keys=False)
     forcing_block = _prepare_forcing_block(
         forcing_slice,
         soil_moisture_method=int(cfg.model.physics.soil_moisture.value.value),

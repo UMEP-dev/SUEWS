@@ -36,10 +36,12 @@ For SPARTACUS-Surface radiation, ``veg_frac`` and ``veg_scale`` must both
 be zero in layers starting at or above the tallest tree crown.
 The default NARP sample is not a SPARTACUS reference configuration.
 Changing the radiation selector alone fails validation, because SPARTACUS with
-buildings also needs a storage-heat method that resolves roofs and walls: EHC
-(``5``) or STEBBS (``7``, with ``model.physics.stebbs.enabled: true``). With ``net_radiation`` ``1003`` and EHC, the sample's
-geometry passes validation and a short regression run; this does not establish
-observational validity for the resulting configuration.
+buildings also needs a storage-heat method that resolves roofs and walls:
+``storage_heat: ehc``, or ``storage_heat: stebbs`` with
+``model.physics.stebbs.enabled: true``. With
+``net_radiation: {spartacus: {ldown: air}}`` and ``storage_heat: ehc``, the
+sample configuration loads and completes a short regression run. This does not
+establish observational validity for the resulting configuration.
 
 **Material layers** (``thermal_layers`` in YAML) are five layers ordered from
 the exposed surface inward. The same index in ``dz``, ``k``, and ``rho_cp``

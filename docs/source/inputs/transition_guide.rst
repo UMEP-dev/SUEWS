@@ -341,9 +341,9 @@ and units are unchanged. ``temperature_air_indoor_initial`` stays under
 
 - **Migration**: ``suews schema migrate`` moves both fields together with any
   ``ref``. If a file gives a field in both places with different values, the
-  migration stops; remove the value you do not want and run it again. A file
-  that has no ``schema_version`` or already says ``2026.6.dev32`` is not
-  converted when it is loaded, so move the fields yourself.
+  migration stops; remove the value you do not want and run it again. This step
+  does not move the fields in a file that has no ``schema_version`` or already
+  says ``2026.6.dev32``, so move them yourself there.
 - **Smaller configurations**: DyOHM, and EHC with explicit coupling, no longer
   need a ``properties.stebbs`` block when STEBBS is off.
 
@@ -388,9 +388,9 @@ storage-heat method are unchanged.
   ``model.physics.storage_heat`` to ``3``, ``anohm`` or ``s17`` is refused, and
   ``suews schema migrate`` and ``suews convert`` do not write an upgraded file
   for it, because the replacement is a modelling choice. In your original file,
-  select OHM (``1``), EHC (``5``) or DyOHM (``6``). OHM also needs
-  ``model.physics.ohm_inc_qf`` set to ``0``; see :ref:`layer_conventions`
-  for the material inputs that EHC and DyOHM need.
+  select OHM (``1``), EHC (``5``) or DyOHM (``6``); see :ref:`layer_conventions`
+  for the material inputs that EHC and DyOHM need. OHM must also leave out the
+  anthropogenic heat flux: write ``storage_heat: {ohm: {include_qf: false}}``.
 - **Removed parameters**: the land-cover fields ``ch_anohm``, ``rho_cp_anohm``
   and ``k_anohm``, which only AnOHM read, are gone. Both commands drop them from
   every land cover and log each removal.
@@ -1666,8 +1666,8 @@ Family-tagged form:
    model:
      physics:
        net_radiation:
-         narp:
-           value: 3
+         spartacus:
+           value: 1001
 
 Equivalent flat form -- the canonical internal representation, and
 what ``SUEWSConfig.to_yaml`` emits:
@@ -1677,7 +1677,7 @@ what ``SUEWSConfig.to_yaml`` emits:
    model:
      physics:
        net_radiation:
-         value: 3
+         value: 1001
 
 The family tag is a validation gate. Submitting a code that does
 not belong to the declared family raises a ``ValueError``
@@ -1687,8 +1687,9 @@ pointing at the correct family. For example, ``{narp: {value:
 Accept-only widening -- no schema version bump. Every previously
 valid YAML continues to validate and round-trips byte-identically.
 Writing in the nested form is optional and serves as in-file
-documentation of intent. ``SUEWSConfig.to_yaml`` always writes the
-flat form; ``suews schema migrate`` keeps the form your file uses.
+documentation of intent; YAMLs that round-trip through
+``suews schema migrate`` or ``SUEWSConfig.to_yaml`` are always
+emitted in the flat form.
 
 The Rust CLI (``suews run``) accepts the same two shapes via the
 bridge-side normaliser in ``src/suews_bridge/src/field_renames.rs``.
@@ -1709,8 +1710,8 @@ schemes are ``forcing`` (no ``ldown`` or ``variant``), ``narp``
 (``ldown`` of ``observed``, ``cloud``, or ``air``; optional
 ``variant`` of ``standard``, ``surface``, or ``zenith``), and
 ``spartacus`` (``ldown`` of ``observed``, ``cloud``, or ``air``). On a site
-with buildings, SPARTACUS is accepted only with ``storage_heat`` ``5`` (EHC) or
-``7`` (STEBBS), however ``net_radiation`` is written.
+with buildings, SPARTACUS is accepted only with ``storage_heat: ehc`` or
+``storage_heat: stebbs``.
 As with the family-tagged form, the orthogonal form is accept-only:
 round-tripping emits the flat numeric form. Human-readable method
 aliases beyond this explicit decomposition remain out of scope.

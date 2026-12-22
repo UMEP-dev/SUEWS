@@ -269,7 +269,7 @@ When reviewing a PR that touches physics source, physics-affecting defaults, or 
 
 ## CI gate (gh#1576)
 
-General event, lane, and merge-queue selection under `GATE_AXIS_SCHEMA=2`
+General event, lane, and merge-queue selection
 (including which triggers select `physics-core`, `physics-full`, or `all`, and
 the Windows merge-queue `smoke` physics split) is defined once in
 `.claude/rules/ci/conventions.md` ("Multi-Axis CI Topology", "Test Tier
@@ -340,7 +340,7 @@ selection.) The `physics and slow and not core` set holds two entries:
   not `core` on purpose: #2100 asks for this restart verification to stay out of
   `standard` and `physics-core`, so it runs whenever CI selects full `-m physics`
   and not on Python-only PRs that remain at `physics-core` (see
-  `.claude/rules/ci/conventions.md`, "Multi-Axis CI Topology"). [decision: software maintainer, 2026-11-22; aligned with GATE_AXIS_SCHEMA=2 decision, 2026-11-26]
+  `.claude/rules/ci/conventions.md`, "Multi-Axis CI Topology"). [decision: software maintainer, 2026-11-22; aligned with the four axes, 2026-11-26]
 - `test/physics/test_ehc_reference.py::test_default_ehc_matches_committed_reference[ehc_facets]`:
   the full-year SPARTACUS-facet implicit EHC exact reference (~280-310 CPU-s).
   It is `slow` and not `core` on purpose under #2349 (`W1-5a`): the fast

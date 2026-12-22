@@ -1317,7 +1317,7 @@ def validate_irrigation_doy(
     when=lambda view: daywat_flags_read(
         resolve_water_use_code(view.physics.read("water_use", 0))
     ),
-    when_description="modelled water use (water_use == 0)",
+    when_description="modelled water use (water_use: modelled)",
     level="config_runnable",
     codes=("value.not_allowed",),
 )
@@ -1345,7 +1345,7 @@ def validate_irrigation_weekday_flags(context) -> list[ValidationResult]:
     ),
     depends_on=("geographic",),
     read_when_paths=("sites.*.properties.irrigation.ie_start",),
-    when_description="active modelled irrigation (water_use == 0 and any daywat == 1)",
+    when_description="active modelled irrigation (water_use: modelled and any daywat == 1)",
     level="config_runnable",
     codes=(
         "field.missing",
@@ -1360,7 +1360,7 @@ def validate_irrigation_weekday_flags(context) -> list[ValidationResult]:
 def validate_irrigation_parameters(context) -> List[ValidationResult]:
     """Validate the irrigation window for sites with modelled irrigation.
 
-    Applies only where irrigation is modelled (``water_use`` is 0 and
+    Applies only where irrigation is modelled (``water_use: modelled`` and
     irrigation is enabled on at least one day of the week through
     ``daywat``). The start and end days of the irrigation season,
     ``ie_start`` and ``ie_end``, are either both null (no irrigation
@@ -1924,7 +1924,7 @@ def validate_output_daylight(context: ValidationContext) -> list[ValidationResul
     reads=("model.physics.net_radiation", "model.control.forcing.file"),
     switch_paths=("model.physics.net_radiation",),
     when=lambda view: view.physics.code("net_radiation") == 1,
-    when_description="net_radiation uses observed Ldown (1)",
+    when_description="net_radiation is {narp: {ldown: observed}}",
     codes=("forcing.sample_lacks_ldown",),
 )
 def validate_observed_ldown(context: ValidationContext) -> list[ValidationResult]:

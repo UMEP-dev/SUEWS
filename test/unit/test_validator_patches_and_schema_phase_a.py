@@ -36,7 +36,10 @@ from supy.data_model.validation.pipeline import (
     science_checks as phase_b,
     structure_checks as phase_a,
 )
-from supy.data_model.validation.pipeline.document import ConfigDocument
+from supy.data_model.validation.pipeline.document import (
+    ConfigPatch,
+    apply_patches_in_place,
+)
 from supy.data_model.validation.pipeline.patches import (
     plan_land_cover_fraction_patches,
     plan_model_dependent_nullification_patches,
@@ -153,8 +156,8 @@ def test_apply_mode_single_pass_preserves_bare_refvalue_and_ref_metadata(
     }
 
 
-def test_plan_patches_are_pure_and_apply_via_config_document() -> None:
-    """Pure patch planners leave input untouched and apply cleanly via ConfigDocument."""
+def test_plan_patches_are_pure_and_apply_together() -> None:
+    """The planners leave their input untouched, and their patches apply in one batch."""
     cfg = {
         "model": {
             "physics": {
@@ -209,8 +212,8 @@ def test_plan_patches_are_pure_and_apply_via_config_document() -> None:
     all_patches = [p for plan in plans for p in plan.patches]
     assert all_patches
 
-    doc = ConfigDocument.from_dict(cfg, normalise=False).apply_patches(all_patches)
-    arch = doc.data["sites"][0]["properties"]["building_archetype"]
+    props = apply_patches_in_place(deepcopy(cfg), all_patches)["sites"][0]["properties"]
+    arch = props["building_archetype"]
     assert arch["fraction_heat_capacity_wall_external"] == {
         "value": 0.5,
         "ref": {"ID": "w"},
@@ -220,9 +223,7 @@ def test_plan_patches_are_pure_and_apply_via_config_document() -> None:
         "working_day": {"1": None},
         "holiday": {"1": None},
     }
-    assert doc.data["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] == pytest.approx(
-        0.6
-    )
+    assert props["land_cover"]["paved"]["sfr"] == pytest.approx(0.6)
 
 
 def test_updated_yaml_pads_only_critical_missing_physics(tmp_path: Path) -> None:
@@ -623,7 +624,6 @@ def test_patch_plan_apply_to_dict_copies_once_and_preserves_input(
 ) -> None:
     """PatchPlan.apply_to_dict performs a single working copy without mutating the caller's dict."""
     from supy.data_model.validation.pipeline import patches as patches_mod
-    from supy.data_model.validation.pipeline.document import ConfigPatch
 
     copy_calls = 0
     real_prepare = patches_mod._prepare_working_dict
@@ -660,44 +660,7 @@ def test_patch_plan_apply_to_dict_copies_once_and_preserves_input(
     assert out["sites"][0]["properties"]["lat"] == {"value": 52.0}
     assert source == snapshot
 
-    # Delete patch parity between apply_to_dict and apply_to_document:
-    from supy.data_model.validation.pipeline.document import ConfigDocument
-
-    # 1. Missing parent raises ValueError in both entry points.
-    missing_parent = patches_mod.PatchPlan(
-        patches=[ConfigPatch(path="missing.child", action="delete")]
-    )
-    with pytest.raises(ValueError, match="parent container not found"):
-        missing_parent.apply_to_dict({})
-    with pytest.raises(ValueError, match="parent container not found"):
-        missing_parent.apply_to_document(ConfigDocument({}))
-
-    # 2. Unsupported non-mapping target (list index) raises ValueError in both.
-    list_target = patches_mod.PatchPlan(
-        patches=[ConfigPatch(path="sites[0]", action="delete")]
-    )
-    with pytest.raises(ValueError, match="mapping key"):
-        list_target.apply_to_dict(source)
-    with pytest.raises(ValueError, match="mapping key"):
-        list_target.apply_to_document(ConfigDocument(deepcopy(source)))
-
-    # 3. Missing leaf under an existing mapping parent is idempotent in both.
-    missing_leaf = patches_mod.PatchPlan(
-        patches=[ConfigPatch(path="sites[0].properties.absent", action="delete")]
-    )
-    assert missing_leaf.apply_to_dict(source) == snapshot
-    assert missing_leaf.apply_to_document(ConfigDocument(deepcopy(source))).data == snapshot
-
-    # 4. Existing leaf is deleted identically in both.
-    existing_leaf = patches_mod.PatchPlan(
-        patches=[ConfigPatch(path="sites[0].properties.lat", action="delete")]
-    )
-    assert existing_leaf.apply_to_dict(source) == {"sites": [{"properties": {}}]}
-    assert existing_leaf.apply_to_document(ConfigDocument(deepcopy(source))).data == {
-        "sites": [{"properties": {}}]
-    }
-
-    # 5. Selective apply_science_suggestions also performs a single working copy.
+    # Selective apply_science_suggestions also performs a single working copy.
     from supy.data_model.validation.pipeline import science_checks as phase_b_mod
 
     pb_copy_calls = 0

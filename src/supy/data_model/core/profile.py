@@ -471,7 +471,8 @@ class DayProfile(DataModelBase):
     The field defaults (``working_day=1.0``, ``holiday=0.0``) are asymmetric
     compatibility placeholders, not calibrated site parameters. Omitting a
     ``DayProfile`` field or omitting either key falls back to these values;
-    under active modelled emissions (``model.physics.emissions != 0``),
+    under active modelled emissions (``model.physics.emissions`` other than
+    ``observed`` or ``stebbs``),
     ``SUEWSConfig.from_yaml`` and ``SUEWSConfig.from_dict`` emit a
     ``UserWarning`` when active ``AnthropogenicHeat`` fields rely on them.
 

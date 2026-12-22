@@ -155,12 +155,12 @@ Building frontal area for RSL
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``rsl_building_frontal_area``
 
-*Applies when:* roughness_sublayer set to the variable RSL method (2).
+*Applies when:* roughness_sublayer is variable.
 
 Require the building frontal area index under the variable RSL method.
 
-The variable roughness-sublayer method (``roughness_sublayer`` 2) reads
-the building frontal area index of every site with buildings, so each
+The variable roughness-sublayer method (``roughness_sublayer: variable``)
+reads the building frontal area index of every site with buildings, so each
 site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``.
 
 .. container:: rulebook-refs
@@ -178,7 +178,7 @@ Canopy for the forced RSL profile
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``forced_rsl_canopy``
 
-*Applies when:* roughness_sublayer is 1 (HF08, the forced RSL profile).
+*Applies when:* roughness_sublayer is HF08 (the forced RSL profile).
 
 Refuse the forced RSL profile on a site with no buildings or trees.
 
@@ -308,13 +308,14 @@ DyOHM building inputs
 
 Require the building inputs of building DyOHM storage heat.
 
-Building DyOHM (``storage_heat`` 6 or 8) computes its coefficients from
-the building thermal layers and the building surface-to-plan-area ratio,
-so every site needs a ``land_cover.bldgs`` block whose
-``thermal_layers`` ``dz``, ``k`` and ``rho_cp`` are non-empty lists of
-finite numbers, and a ``properties.lambda_c`` above 0.
+Building DyOHM (the ``storage_heat`` options ``dyohm`` and
+``dyohm_building``) computes its coefficients from the building thermal
+layers and the building surface-to-plan-area ratio, so every site needs a
+``land_cover.bldgs`` block whose ``thermal_layers`` ``dz``, ``k`` and
+``rho_cp`` are non-empty lists of finite numbers, and a
+``properties.lambda_c`` above 0.
 
-- The STEBBS storage-heat method (7) reads none of these inputs; its
+- The STEBBS storage-heat method (``stebbs``) reads none of these inputs; its
   SPARTACUS-Surface requirement is checked by ``option_dependencies``.
 - An omitted ``lambda_c`` takes the schema default of 0, which building
   DyOHM refuses.
@@ -428,7 +429,7 @@ Observed soil moisture coverage
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``soil_observation_consistency``
 
-*Applies when:* soil_moisture == observed (1).
+*Applies when:* soil_moisture is observed.
 
 Check that observed soil moisture describes every contributing soil store.
 
@@ -600,8 +601,9 @@ infinite anywhere.
 
 - ``lambda_c``, ``n_buildings``, ``h_std`` and the two air temperatures
   take their model defaults when omitted.
-- For storage heat methods 6 and 8, ``dyohm_storage_inputs`` checks
-  ``lambda_c`` and requires a strictly positive value.
+- For ``storage_heat`` ``dyohm`` and ``dyohm_building``,
+  ``dyohm_storage_inputs`` checks ``lambda_c`` and requires a strictly
+  positive value.
 - Missing or null ``z0m_in``, ``zdm_in``, ``pipecapacity`` or
   ``runofftowater`` values are reported by ``site_required_scheme_fields``.
 

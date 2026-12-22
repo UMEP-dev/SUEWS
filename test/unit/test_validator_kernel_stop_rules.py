@@ -641,6 +641,17 @@ def _leaf_area(low: float, high: float, initial: float) -> dict[str, float]:
     }
 
 
+# Low deciduous trees under tall evergreens: the limit is about 8.4 m with the
+# trees bare or in full leaf, and 11.8 m between the two (#3077).
+_MIXED_TREES = {
+    **_cover(evetr=0.15, dectr=0.45, grass=0.4),
+    f"{_LAND}evetr.height_evergreen_tree.value": 35.0,
+    f"{_LAND}dectr.height_deciduous_tree.value": 3.0,
+    **_porosity(0.9, 0.1, 0.9),
+    "model.physics.roughness_sublayer": "most",
+    _MOMENTUM: "lambdap_dependent",
+}
+
 _DEFAULT_POROSITY = {
     path: value
     for path, value in _TALL_DECIDUOUS.items()
@@ -668,6 +679,20 @@ _COMPUTED_HEIGHT_CASES = _params(
     Case(
         "variable-high-enough",
         {**_TALL_EVERGREENS, _MOMENTUM: "variable", f"{_Z}.value": 14.0},
+    ),
+    Case("too-low-partly-in-leaf", {**_MIXED_TREES, f"{_Z}.value": 10.0}, (_Z,)),
+    Case("high-enough-partly-in-leaf", {**_MIXED_TREES, f"{_Z}.value": 12.0}),
+    # Less than 1 mm below the limit, which lies between two steps of a coarse search.
+    Case(
+        "just-too-low-partly-in-leaf",
+        {
+            **_MIXED_TREES,
+            **_cover(evetr=0.1, dectr=0.63, grass=0.27),
+            f"{_LAND}evetr.height_evergreen_tree.value": 37.9,
+            f"{_LAND}dectr.height_deciduous_tree.value": 5.1,
+            f"{_Z}.value": 10.2245,
+        },
+        (_Z,),
     ),
     Case("too-low-in-leaf", _TALL_DECIDUOUS, (_Z,)),
     Case("high-enough-in-leaf", {**_TALL_DECIDUOUS, f"{_Z}.value": 16.0}),

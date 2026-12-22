@@ -2918,12 +2918,6 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
     }
     allowed_adjustment_forwarders = frozenset({
         (
-            "src/supy/data_model/validation/pipeline/patches.py",
-            "normalised",
-            "PlannedAdjustment",
-            "adj.rule_id",
-        ),
-        (
             "src/supy/data_model/validation/pipeline/science_checks.py",
             "_adjustment_to_suggestion",
             "ScienceSuggestion",

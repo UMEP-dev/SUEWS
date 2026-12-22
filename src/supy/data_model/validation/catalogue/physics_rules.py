@@ -691,8 +691,9 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
 
     Notes
     -----
-    - Stability method 2 cannot be combined with a roughness-sublayer profile
-      (``roughness_sublayer`` 1 or 2); use stability 3 or 4, or MOST.
+    - ``stability: hoegstrom`` cannot be combined with a roughness-sublayer
+      profile (``roughness_sublayer`` ``HF08`` or ``variable``); use ``CN98`` or
+      ``BH71``, or ``MOST``.
     - The storage-heat method must be compatible with the option that adds
       anthropogenic heat to the OHM calculation.
     - The soil-moisture method must be consistent with the soil
@@ -700,7 +701,7 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
     - SPARTACUS radiation cannot be combined with observed storage heat
       and, where buildings are present, needs a facet-resolved storage-heat
       method (EHC or STEBBS).
-    - STEBBS anthropogenic heat (emissions method 7) needs STEBBS storage
+    - STEBBS anthropogenic heat (``emissions: stebbs``) needs STEBBS storage
       heat, an enabled STEBBS model and SPARTACUS radiation.
     """
 
@@ -816,7 +817,7 @@ def _when_rsl_variable(view: TypedConfigView) -> bool:
     depends_on=("physics_params",),
     switch_paths=("model.physics.roughness_sublayer",),
     when=_when_rsl_variable,
-    when_description="roughness_sublayer set to the variable RSL method (2)",
+    when_description="roughness_sublayer is variable",
     level="config_runnable",
     codes=(
         "field.missing",
@@ -826,8 +827,8 @@ def _when_rsl_variable(view: TypedConfigView) -> bool:
 def validate_rsl_building_frontal_area(context) -> list[ValidationResult]:
     """Require the building frontal area index under the variable RSL method.
 
-    The variable roughness-sublayer method (``roughness_sublayer`` 2) reads
-    the building frontal area index of every site with buildings, so each
+    The variable roughness-sublayer method (``roughness_sublayer: variable``)
+    reads the building frontal area index of every site with buildings, so each
     site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``.
 
     Parameters
@@ -905,11 +906,12 @@ def _when_building_dyohm(view: TypedConfigView) -> bool:
 def validate_dyohm_storage_inputs(context) -> list[ValidationResult]:
     """Require the building inputs of building DyOHM storage heat.
 
-    Building DyOHM (``storage_heat`` 6 or 8) computes its coefficients from
-    the building thermal layers and the building surface-to-plan-area ratio,
-    so every site needs a ``land_cover.bldgs`` block whose
-    ``thermal_layers`` ``dz``, ``k`` and ``rho_cp`` are non-empty lists of
-    finite numbers, and a ``properties.lambda_c`` above 0.
+    Building DyOHM (the ``storage_heat`` options ``dyohm`` and
+    ``dyohm_building``) computes its coefficients from the building thermal
+    layers and the building surface-to-plan-area ratio, so every site needs a
+    ``land_cover.bldgs`` block whose ``thermal_layers`` ``dz``, ``k`` and
+    ``rho_cp`` are non-empty lists of finite numbers, and a
+    ``properties.lambda_c`` above 0.
 
     Parameters
     ----------
@@ -925,7 +927,7 @@ def validate_dyohm_storage_inputs(context) -> list[ValidationResult]:
 
     Notes
     -----
-    - The STEBBS storage-heat method (7) reads none of these inputs; its
+    - The STEBBS storage-heat method (``stebbs``) reads none of these inputs; its
       SPARTACUS-Surface requirement is checked by ``option_dependencies``.
     - An omitted ``lambda_c`` takes the schema default of 0, which building
       DyOHM refuses.
@@ -1198,9 +1200,9 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
 def validate_model_option_rcmethod(context) -> List[ValidationResult]:
     """Validate building-material inputs for the STEBBS capacitance option.
 
-    Applies when STEBBS is enabled. With ``capacitance`` set to 1, the outer
+    Applies when STEBBS is enabled. With ``capacitance: provided``, the outer
     heat-capacity fraction of the roof and of the wall must be provided and
-    lie strictly between 0 and 1. With ``capacitance`` set to 2, the outer
+    lie strictly between 0 and 1. With ``capacitance: parameterise``, the outer
     layer thickness, conductivity, density and specific heat capacity of the
     roof and wall must be provided and non-null, and the values that will be
     used are listed for review.
@@ -1319,7 +1321,7 @@ def validate_model_option_same_albedo(context) -> List[ValidationResult]:
     """Advise when facet albedos are not checked against the archetype.
 
     Applies when STEBBS is enabled. When ``same_albedo_wall`` (or
-    ``same_albedo_roof``) is 0, each site receives an advisory listing the
+    ``same_albedo_roof``) is ``disabled``, each site receives an advisory listing the
     vertical-layer wall (or roof) albedos and the archetype's external
     reflectivity, because their consistency is then not checked.
 
@@ -1385,7 +1387,7 @@ def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
     """Advise when facet emissivities are not checked against the archetype.
 
     Applies when STEBBS is enabled. When ``same_emissivity_wall`` (or
-    ``same_emissivity_roof``) is 0, each site receives an advisory listing
+    ``same_emissivity_roof``) is ``disabled``, each site receives an advisory listing
     the vertical-layer wall (or roof) emissivities and the archetype's
     external emissivity, because their consistency is then not checked.
 
@@ -1582,7 +1584,7 @@ def _effective_rsl_canopy_height(
     ),
     switch_paths=("model.physics.roughness_sublayer",),
     when=lambda view: view.physics.code("roughness_sublayer", 2) == 1,
-    when_description="roughness_sublayer is 1 (HF08, the forced RSL profile)",
+    when_description="roughness_sublayer is HF08 (the forced RSL profile)",
     level="config_runnable",
     codes=("scheme.incompatible",),
 )
@@ -1705,7 +1707,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     For each site with buildings, the forcing height ``z`` must be a finite
     number strictly above the mean building height ``bldgh`` (``z <= 0`` or
     ``z <= bldgh`` is an error). When the roughness sublayer (RSL) branch is
-    active (``roughness_sublayer`` is 1 or auto-selected under 2), ``z`` must
+    active (``roughness_sublayer`` is ``HF08``, or ``variable`` selects it), ``z`` must
     also strictly exceed the porosity-weighted effective canopy height
     ``zH_RSL`` combining buildings and trees (matching kernel error 119).
     The canopy height changes with the leaves of deciduous trees, so it is the
@@ -1736,7 +1738,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     - Sites without buildings (``bldgs.sfr <= 0``) get no building-height
       checks, because there is no building height to scale ``z`` against.
       When the RSL branch is active they must still satisfy ``z > zH_RSL``;
-      under forced RSL (``roughness_sublayer`` is 1) ``zH_RSL`` is at least
+      under forced RSL (``roughness_sublayer: HF08``) ``zH_RSL`` is at least
       2 m even with no buildings or trees.
     - Sites with no ``z`` are skipped; a missing ``bldgh`` or building
       ``sfr`` is reported as a warning.

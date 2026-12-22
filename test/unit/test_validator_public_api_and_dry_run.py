@@ -35,7 +35,6 @@ from supy.data_model.validation import (
     ValidationReport,
     validate_config,
 )
-from supy.data_model.validation.pipeline.document import ConfigDocument, ConfigPatch
 
 pytestmark = [
     pytest.mark.unit,
@@ -376,11 +375,7 @@ def test_round2_parity_staged_policy_legacy_phase_b_frozen_tuples_and_norm_error
     )
     assert rep_legacy_b.has_errors
 
-    # 3. Recursively frozen mappings AND tuples thaw cleanly for patches and full apply.
-    frozen_doc = ConfigDocument.from_dict({"sites": ({"gridiv": 1},)}, normalise=False)
-    patched_frozen = frozen_doc.apply_patches([ConfigPatch("sites[0].gridiv", "set", 2)])
-    assert patched_frozen.read("sites[0].gridiv") == 2
-
+    # 3. Recursively frozen mappings and tuples thaw cleanly for a full apply.
     frozen_sample = _freeze(_load_sample_dict())
     rep_frozen = supy.validate_config(
         frozen_sample,

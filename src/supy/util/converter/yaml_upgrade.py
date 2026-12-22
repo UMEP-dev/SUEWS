@@ -30,6 +30,7 @@ import yaml
 
 from ...constants import C2K
 from ...data_model.configuration import CURRENT_SCHEMA_VERSION
+from ...data_model.configuration.departures import Departure, closest_departures
 from ...data_model.configuration.frozen_schema import (
     FrozenSchemaError,
     _is_unquoted_number,
@@ -4922,6 +4923,27 @@ class YamlUpgradeError(RuntimeError):
     """Raised when a YAML cannot be upgraded (no handler, missing signature, ...)."""
 
 
+class NoReleaseFitsError(YamlUpgradeError):
+    """No candidate release fits a document; says where it departs from the closest."""
+
+    # A file this far from every candidate was written by another release.
+    LISTED = 50
+
+    def __init__(self, reason: str, release: str, departures: list[Departure]):
+        self.departures = departures[: self.LISTED]
+        count = len(departures)
+        places = "1 place" if count == 1 else f"{count} places"
+        if count > self.LISTED:
+            places += f" (the first {self.LISTED} are listed)"
+        advice = (
+            f"The file differs from the closest release, {release}, in {places}. "
+            "If that release wrote the file, correct what is named"
+        )
+        self.summary = f"{reason} {advice}."
+        listed = "".join(f"\n- {departure}" for departure in self.departures)
+        super().__init__(f"{reason}\n{advice}:{listed}")
+
+
 class YamlGraphError(GraphError, YamlUpgradeError):
     """Graph refusal at a converter boundary."""
 
@@ -5250,17 +5272,23 @@ def _valid_hdd_wrapper(raw: object) -> bool:
     return True
 
 
-def _source_matches(document: dict, label: str | None) -> list[str]:
-    """Retry a failed match with bare HDD lists, leaving frozen forms intact."""
-    matches = matching_releases(document, label)
-    if matches:
-        return matches
+def _with_bare_hdd_lists(document: dict) -> dict | None:
+    """Copy a document with its wrapped HDD lists unwrapped; None without any."""
     probe = None
     for index, _, raw, items in _hdd_lists(document):
         if _valid_hdd_wrapper(raw):
             if probe is None:
                 probe = _detached(document)
             probe["sites"][index]["initial_states"]["hdd_id"] = items
+    return probe
+
+
+def _source_matches(document: dict, label: str | None) -> list[str]:
+    """Retry a failed match with bare HDD lists, leaving frozen forms intact."""
+    matches = matching_releases(document, label)
+    if matches:
+        return matches
+    probe = _with_bare_hdd_lists(document)
     return matching_releases(probe, label) if probe is not None else matches
 
 
@@ -5335,7 +5363,7 @@ def resolve_document_schema(
         description = "no label" if label is None else f"label {label!r}"
         outcome = "no release fits" if not matches else f"several releases fit: {', '.join(matches)}"
         reason = f"Cannot resolve configuration with {description}: {outcome}."
-    raise YamlUpgradeError(
+    reason = (
         f"{reason} Candidates: {', '.join(candidates)}. "
         "Select the source with 'suews convert -f <release tag>' or "
         "'suews schema migrate --from <release tag>'. In the "
@@ -5344,6 +5372,13 @@ def resolve_document_schema(
         "convert_soil_observation_files(), or as from_version= to "
         "SchemaMigrator.migrate()."
     )
+    if matches:
+        raise YamlUpgradeError(reason)
+    try:
+        closest = closest_departures(_with_bare_hdd_lists(cfg) or cfg, candidates)
+    except FrozenSchemaError as exc:
+        raise YamlUpgradeError(f"Cannot resolve configuration shape: {exc}") from exc
+    raise NoReleaseFitsError(reason, *closest)
 
 
 @dataclass

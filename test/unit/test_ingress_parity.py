@@ -53,9 +53,9 @@ from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.physics_orthogonal import SpellingClashError
 from supy.data_model.core.site import Site
 from supy.data_model.validation import engine, readiness, validate_config
-from supy.data_model.validation.pipeline import style_ledger
+from supy.data_model.validation.normalise import normalise_config
 from supy.data_model.validation.pipeline.consistency_checks import validate_phase_c
-from supy.data_model.validation.pipeline.document import ConfigDocument
+from supy.data_model.validation.pipeline.document import deep_freeze
 from supy.util.converter import yaml_upgrade as yu
 from supy.util.converter.soil_forcing import convert_soil_observation_files
 
@@ -82,8 +82,6 @@ _GRAPH = {
 _TEXT = (
     "load",
     "bounded",
-    "style_text",
-    "document_text",
     "path",
     "path_write",
     "direct_path",
@@ -95,10 +93,6 @@ _TEXT = (
     "dev_table",
 )
 _MAPPING = (
-    "style",
-    "fallback",
-    "document",
-    "constructor",
     "mapping",
     "direct",
     "from_dict",
@@ -224,25 +218,15 @@ def _forbid_work(monkeypatch):
         (yu, "_run_migration"),
         (cfg_mod, "_soil_contract_conflicts"),
         (field_names, "nodes"),
-        (style_ledger, "_walk_python_data"),
-        (style_ledger, "_walk_yaml_node"),
         (yaml.SafeLoader, "construct_document"),
     ):
         monkeypatch.setattr(module, name, unexpected)
 
 
 def _call(route, data, path, target, text):
-    ledger = style_ledger.StyleLedger
     routes = {
         "load": lambda: cfg_mod.load_user_yaml(text),
         "bounded": lambda: yu.load_yaml_bounded(text),
-        "standalone": lambda: ledger.from_yaml_text(text),
-        "style_text": lambda: ledger.from_yaml_text(text, data={}),
-        "style": lambda: ledger.from_mapping(data),
-        "fallback": lambda: ledger.from_yaml_text("[", data=data),
-        "document_text": lambda: ConfigDocument.from_text(text),
-        "document": lambda: ConfigDocument.from_dict(data),
-        "constructor": lambda: ConfigDocument(data, style_ledger=ledger.empty()),
         "from_dict": lambda: SUEWSConfig.from_dict(data),
         "from_yaml": lambda: SUEWSConfig.from_yaml(path),
         "convert": lambda: cfg_mod.convert_to_current_schema(data)[0],
@@ -458,41 +442,6 @@ def _admitted_input(case, site_count=12):
     return data
 
 
-def _assert_capture(route, case, call, text, before):
-    result = call()
-    if route in {"style", "style_text", "fallback"}:
-        paths = {"schema_version"}
-        if case == "clash":
-            paths.update({
-                "model",
-                "model.control",
-                "model.control.output",
-                "model.control.output.dir",
-                "model.control.output_file",
-                "model.control.output_file.path",
-            })
-        elif case != "label":
-            paths.add("sites")
-            if case == "independent":
-                for i in range(len(before["sites"])):
-                    paths.update({
-                        f"sites[{i}]",
-                        f"sites[{i}].gridiv",
-                        f"sites[{i}].properties",
-                        *(
-                            f"sites[{i}].properties.{key}"
-                            for key in _INDEPENDENT_SITE_SCALARS
-                        ),
-                    })
-        assert set(result.paths()) == paths
-    elif route in {"document", "constructor", "document_text"}:
-        assert result.data == (
-            yaml.safe_load(text) if route == "document_text" else before
-        )
-    else:
-        assert result == yaml.safe_load(text)
-
-
 def _assert_cli(route, case, call, monkeypatch):
     rendered = []
     if route.endswith("table"):
@@ -550,7 +499,6 @@ def test_admitted_inputs(route, case, tmp_path, monkeypatch):
         "from_yaml",
         "from_dict",
         "upgrade",
-        "style",
         pytest.param("path", marks=pytest.mark.medium),
     ],
 )
@@ -570,17 +518,8 @@ def _check_admitted_input(route, case, tmp_path, monkeypatch, *, site_count):
     def call():
         return _call(route, source, path, target, text)
 
-    if route in {
-        "style",
-        "style_text",
-        "fallback",
-        "document",
-        "constructor",
-        "document_text",
-        "load",
-        "bounded",
-    }:
-        _assert_capture(route, case, call, text, before)
+    if route in {"load", "bounded"}:
+        assert call() == yaml.safe_load(text)
     elif route in {
         "convert",
         "current",
@@ -652,7 +591,7 @@ class _Sequence(Sequence):
 
 
 @pytest.mark.parametrize("factory", [UserList, deque, _Sequence])
-@pytest.mark.parametrize("route", ["check", "detach", "style"])
+@pytest.mark.parametrize("route", ["check", "detach"])
 def test_sequence_cycle(route, factory, monkeypatch):
     loop = factory()
     loop.append(loop)
@@ -660,7 +599,6 @@ def test_sequence_cycle(route, factory, monkeypatch):
     calls = {
         "check": check_graph,
         "detach": lambda data: detached_copy(data, copy_leaf=copy.deepcopy),
-        "style": style_ledger.StyleLedger.from_mapping,
     }
     with pytest.raises(yu.GraphError, match="recursive alias"):
         calls[route]({"extra": loop})
@@ -711,33 +649,28 @@ class _Once(dict):
         return super().items()
 
 
-@pytest.mark.parametrize("route", [
-    "detach", "style", "document", "constructor", "convert", "from_dict", "mapping",
-])
+@pytest.mark.parametrize("route", ["convert", "from_dict", "mapping"])
 def test_single_capture(route, monkeypatch):
-    if route in {"convert", "from_dict", "mapping"}:
-        data = _Once(_admitted_input("clash"))
-        refusal = cfg_mod._conversion_refusal
-        seen = []
+    data = _Once(_admitted_input("clash"))
+    refusal = cfg_mod._conversion_refusal
+    seen = []
 
-        def record(where, captured, exc):
-            assert type(captured) is dict and captured is not data
-            seen.append(captured)
-            return refusal(where, captured, exc)
+    def record(where, captured, exc):
+        assert type(captured) is dict and captured is not data
+        seen.append(captured)
+        return refusal(where, captured, exc)
 
-        monkeypatch.setattr(cfg_mod, "_conversion_refusal", record)
-        if route == "mapping":
-            assert [i.rule_id for i in validate_config(data).issues].count(
-                "spelling_clash"
-            ) == 1
-        else:
-            with pytest.raises(ValueError, match="output_file"):
-                _call(route, data, None, None, "")
-            if route == "convert":
-                assert seen == [data]
-        assert data.reads == 1
-        return
-    _check_shared_mapping(route)
+    monkeypatch.setattr(cfg_mod, "_conversion_refusal", record)
+    if route == "mapping":
+        assert [i.rule_id for i in validate_config(data).issues].count(
+            "spelling_clash"
+        ) == 1
+    else:
+        with pytest.raises(ValueError, match="output_file"):
+            _call(route, data, None, None, "")
+        if route == "convert":
+            assert seen == [data]
+    assert data.reads == 1
 
 
 def test_live_model_is_detached(monkeypatch):
@@ -873,25 +806,11 @@ def test_uncopyable_value_is_refused_by_the_loader():
         SUEWSConfig.from_dict(data)
 
 
-def _check_shared_mapping(route):
+def test_shared_mapping_is_read_once():
     source = _ChangingMapping()
-    data = {"a": source, "b": source}
-    if route == "style":
-        assert style_ledger.StyleLedger.from_mapping(data).paths() == (
-            "a",
-            "a.extra",
-            "b",
-            "b.extra",
-        )
-    else:
-        if route == "detach":
-            result = detached_copy(data)
-        elif route == "constructor":
-            result = ConfigDocument(data).data
-        else:
-            result = ConfigDocument.from_dict(data).data
-        assert result == {"a": {"extra": [7]}, "b": {"extra": [7]}}
-        assert result["a"]["extra"] is not result["b"]["extra"]
+    result = detached_copy({"a": source, "b": source})
+    assert result == {"a": {"extra": [7]}, "b": {"extra": [7]}}
+    assert result["a"]["extra"] is not result["b"]["extra"]
     assert (source.reads, source.sequence.reads) == (1, 1)
 
 
@@ -1099,7 +1018,7 @@ def test_conversion_root(factory):
 
 
 @pytest.mark.timeout(10)
-@pytest.mark.parametrize("route", ["load", "bounded", "style_text", "document_text", "path", "json"])
+@pytest.mark.parametrize("route", ["load", "bounded", "path", "json"])
 @pytest.mark.parametrize("kind", ["flat", "sequence", "nested"])
 def test_merge_depth(route, kind, tmp_path):
     text = ""
@@ -1140,13 +1059,12 @@ def test_merge_sibling():
         cfg_mod.load_user_yaml(text)
 
 
-@pytest.mark.parametrize("route", ["load", "style_text"])
-def test_constructed_duplicate(route):
+def test_constructed_duplicate():
     with pytest.raises(_yaml_io.DuplicateKeyError, match="duplicate key at name"):
-        _call(route, None, None, None, "name: first\n? !!str {=: name}\n: second")
+        cfg_mod.load_user_yaml("name: first\n? !!str {=: name}\n: second")
 
 
-@pytest.mark.parametrize("route", ["load", "standalone", "style_text", "document_text", "path", "json"])
+@pytest.mark.parametrize("route", ["load", "path", "json"])
 @pytest.mark.parametrize("value", [
     "!!bool invalid", '!!int ""', "!!timestamp invalid", "!!int invalid",
     "!!seq invalid", "!!map invalid", "!!binary a", "!!binary 'Y!Q=='",
@@ -1408,14 +1326,9 @@ def test_export_cache_admission(monkeypatch):
     ("name: !!omap [invalid]", 6),
 ])
 @pytest.mark.parametrize("route", [
-    "load", "bounded", "standalone", "style_text", "document_text", "from_yaml",
-    "path", "path_write", "json", "dev_json",
+    "load", "bounded", "from_yaml", "path", "path_write", "json", "dev_json",
 ])
-def test_incompatible_collection_tag(route, text, column, tmp_path, monkeypatch):
-    def forbidden(*args, **kwargs):
-        pytest.fail("invalid explicit tag reached style extraction")
-
-    monkeypatch.setattr(style_ledger, "_walk_yaml_node", forbidden)
+def test_incompatible_collection_tag(route, text, column, tmp_path):
     path = tmp_path / "in.yml"
     path.write_text(text, encoding="utf-8")
     if route in {"json", "dev_json"}:
@@ -1445,16 +1358,13 @@ def test_incompatible_collection_tag(route, text, column, tmp_path, monkeypatch)
     ("!!binary |\n  YWJj\n  ZA==\n", b"abcd"),
 ])
 def test_valid_explicit_tag(value, expected):
-    text = f"name: {value}"
-    assert cfg_mod.load_user_yaml(text) == {"name": expected}
-    style_ledger.StyleLedger.from_yaml_text(text)
+    assert cfg_mod.load_user_yaml(f"name: {value}") == {"name": expected}
 
 
 @pytest.mark.parametrize("value", ["Y!Q==", "YQ=", "YQ===", "YQ==YQ==", "YQ\u00a0=="])
-@pytest.mark.parametrize("route", ["load", "style_text", "document_text"])
-def test_strict_binary_tag(route, value):
+def test_strict_binary_tag(value):
     with pytest.raises(yaml.constructor.ConstructorError) as caught:
-        _call(route, None, None, None, f"name: !!binary '{value}'")
+        cfg_mod.load_user_yaml(f"name: !!binary '{value}'")
     assert caught.value.problem_mark.column == 6
 
 
@@ -1498,19 +1408,7 @@ def test_rejected_sibling_preserves_caches(kind, monkeypatch):
     assert not calls
 
 
-@pytest.mark.parametrize("factory", [set, bytearray])
-def test_direct_document_isolates_leaves(factory):
-    original = factory([1, 2])
-    document = ConfigDocument({"nested": [original]})
-    stored = document.data["nested"][0]
-    assert stored == original and stored is not original
-    original.clear()
-    assert stored == factory([1, 2])
-    stored.clear()
-    assert original == factory()
-
-
-_RAW_ROUTES = ("mapping", "document", "constructor", "current", "from_dict")
+_RAW_ROUTES = ("mapping", "current", "from_dict")
 
 
 @pytest.mark.parametrize("route", _RAW_ROUTES)
@@ -1742,13 +1640,6 @@ def test_r17_compound_key_alias():
     }
 
 
-def test_r18_compound_key_styles():
-    ledger = style_ledger.StyleLedger.from_yaml_text(_COMPOUND_KEY_ALIAS)
-    assert ledger.paths() == ("name", "other", "other.name")
-    assert (ledger.source_line("name"), ledger.get("name").source_column) == (2, 3)
-    assert (ledger.source_line("other.name"), ledger.get("other.name").source_column) == (3, 17)
-
-
 @pytest.mark.parametrize("text", [
     *_BAD_YAML, "name: !!binary YR==", "name: !!timestamp 2020-01-01T13:01:01+01:65",
     "name: !!null {a: 2026-02-30}", "name: !!set {a: 2026-02-30}", "name: !!str {=: x}",
@@ -1900,13 +1791,13 @@ def test_r16_converter_yaml_diagnostic(text):
     assert "line 1, column" in str(caught.value)
 
 
-@pytest.mark.parametrize("route", ["copy", "dict", "normalise", "mapping", "validate"])
+@pytest.mark.parametrize("route", ["copy", "normalise", "validate"])
 @pytest.mark.parametrize("nested", [False, True])
 def test_r19_frozen_round_trip(route, nested):
     values = np.array([1.0, 2.0])
     payload = {"a": values, "items": [values, {"b": values}], "s": {1}, "buf": bytearray(b"x")}
     data = {"nested": [payload]} if nested else payload
-    frozen = ConfigDocument(data).frozen_data()
+    frozen = deep_freeze(data)
     if route == "validate":
         errors = validate_config(frozen).errors
         assert errors and [(i.code, i.yaml_path) for i in errors] == [
@@ -1919,10 +1810,8 @@ def test_r19_frozen_round_trip(route, nested):
         return
     if route == "copy":
         result = detached_copy(frozen)
-    elif route == "mapping":
-        result = ConfigDocument.from_mapping(frozen).data
     else:
-        result = ConfigDocument.from_dict(frozen, normalise=route == "normalise").data
+        result = normalise_config(frozen).data
     if nested:
         assert isinstance(result["nested"], list)
         result, frozen = result["nested"][0], frozen["nested"][0]
@@ -2131,10 +2020,8 @@ def test_r20_custom_limit_reaches_embedded_containers():
 def test_r20_range_contract(factory, monkeypatch):
     small = factory(x=range(4))
     assert detached_copy(small, limit=2) == {"x": [0, 1, 2, 3]}
-    assert ConfigDocument.from_dict(small).data == {"x": [0, 1, 2, 3]}
-    for copy_document in (detached_copy, ConfigDocument.from_dict):
-        with pytest.raises(_yaml_io.GraphError, match="key"):
-            copy_document(factory({range(4): 1}))
+    with pytest.raises(_yaml_io.GraphError, match="key"):
+        detached_copy(factory({range(4): 1}))
     original = _yaml_io._document_children
 
     def no_enumeration(node):
@@ -2161,16 +2048,6 @@ def test_r20_plain_tree_hot_path_untouched():
 
 
 _R20_YAML_ERRORS = ["? [a, b]\n: 1\n", "a: 1\na: 2\n", "a: !!int x", "a: !!set [1]", "a: *missing"]
-
-
-@pytest.mark.parametrize("text", _R20_YAML_ERRORS)
-def test_r20_style_ledger_construction_errors_propagate(text):
-    load = style_ledger.StyleLedger.from_yaml_text
-    with pytest.raises(yaml.YAMLError) as error:
-        load(text)
-    with pytest.raises(type(error.value)):
-        load(text, data={})
-    assert load("[", data={"a": 1}).entries == style_ledger.StyleLedger.from_mapping({"a": 1}).entries
 
 
 @pytest.mark.parametrize("text", [*_R20_YAML_ERRORS, "a: [", "a: &a [*a]"])
@@ -2333,7 +2210,7 @@ def test_r20_three_way_fold(value, target):
     assert _field_errors(errors, "model.control.tstep")
 
 
-@pytest.mark.parametrize("route", ["validate", "readiness", "simulation", "document"])
+@pytest.mark.parametrize("route", ["validate", "readiness", "simulation", "mapping"])
 @pytest.mark.parametrize("probe", [range, list, dict, set])
 def test_r21_length_overflow(route, probe):
     if probe is range:
@@ -2347,7 +2224,7 @@ def test_r21_length_overflow(route, probe):
 
     cfg = SUEWSConfig.model_construct()
     cfg.__pydantic_extra__ = {"probe": value}
-    if route == "document":
+    if route == "mapping":
         report = validate_config({"probe": value})
     elif route == "validate":
         report = validate_config(cfg)
@@ -2576,7 +2453,7 @@ def test_r22_graph_envelopes(tmp_path):
 
 
 @pytest.mark.parametrize("position", ["root", "nested", "model"])
-@pytest.mark.parametrize("route", ["validate", "readiness", "document", "current", "migrator"])
+@pytest.mark.parametrize("route", ["validate", "readiness", "current", "migrator"])
 def test_r22_proxy_length_overflow(position, route):
     class Oversized(dict):
         def __len__(self):
@@ -2673,10 +2550,9 @@ def test_r24_unrenderable_key(case, route):
     "x: !!value foo",
 ])
 def test_r24_value_tag_refusal(text, tmp_path):
-    for load in (yu.load_yaml_bounded, style_ledger.StyleLedger.from_yaml_text):
-        with pytest.raises(yaml.constructor.ConstructorError) as caught:
-            load(text)
-        assert caught.value.problem_mark.index == text.index("!!value")
+    with pytest.raises(yaml.constructor.ConstructorError) as caught:
+        yu.load_yaml_bounded(text)
+    assert caught.value.problem_mark.index == text.index("!!value")
     source = tmp_path / "bad.yml"
     source.write_text(text, encoding="utf-8")
     [issue] = validate_config(source).errors
@@ -2688,7 +2564,6 @@ def test_r24_value_tag_refusal(text, tmp_path):
 def test_r24_default_value_key(key):
     text = f"{key} : 300"
     assert yu.load_yaml_bounded(text) == {"=": 300}
-    assert style_ledger.StyleLedger.from_yaml_text(text).paths() == ("=",)
     assert yu.load_yaml_bounded(f"? !!str {{{key} : name}}\n: 300") == {"name": 300}
 
 
@@ -2756,12 +2631,9 @@ def _large_key_yaml(kind, nested):
 
 @pytest.mark.parametrize("kind", ["hex", "octal", "binary", "sexagesimal"])
 @pytest.mark.parametrize("nested", [False, True])
-@pytest.mark.parametrize("load", [
-    _yaml_io.load_user_yaml, style_ledger.StyleLedger.from_yaml_text, ConfigDocument.from_text,
-])
-def test_r25_yaml_key(load, kind, nested):
+def test_r25_yaml_key(kind, nested):
     with pytest.raises(_yaml_io.GraphError, match="mapping key"):
-        load(_large_key_yaml(kind, nested))
+        _yaml_io.load_user_yaml(_large_key_yaml(kind, nested))
 
 
 def test_r25_unhashable_yaml_key():
@@ -2977,8 +2849,7 @@ def test_r25_integer_value(target):
 
 @pytest.mark.parametrize("load", [
     SUEWSConfig.from_dict, cfg_mod.convert_to_current_schema, yu.to_current_schema,
-    ConfigDocument.from_dict,
-], ids=["model", "convert", "upgrade", "document"])
+], ids=["model", "convert", "upgrade"])
 @pytest.mark.parametrize("case", ["historic", "snow", "extra", "nested", "label_container"])
 def test_r25_integer_readers(load, case):
     huge = 10**5000
@@ -3045,8 +2916,8 @@ def _malformed_mappings():
 
 @pytest.mark.parametrize("load", [
     validate_config, _prepare_entry, SUEWSConfig.from_dict, cfg_mod.convert_to_current_schema,
-    yu.to_current_schema, ConfigDocument.from_dict,
-], ids=["validate", "entry", "model", "convert", "upgrade", "document"])
+    yu.to_current_schema,
+], ids=["validate", "entry", "model", "convert", "upgrade"])
 @pytest.mark.parametrize("data", tuple(_malformed_mappings()))
 def test_r25_totality(load, data):
     try:

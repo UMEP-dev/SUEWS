@@ -468,7 +468,7 @@ def _fixed_roughness(view: TypedConfigView) -> bool:
     ),
     switch_paths=("model.physics.roughness_length_momentum",),
     when=_fixed_roughness,
-    when_description="roughness_length_momentum is fixed (1)",
+    when_description="roughness_length_momentum is fixed",
     level="config_runnable",
     codes=("value.wrong_order",),
 )
@@ -559,17 +559,36 @@ def _computed_roughness(
 def _check_computed_roughness(
     site: SiteView, z: float, method: int, fai_modelled: bool
 ) -> ValidationResult | None:
-    """Compare ``z`` with the highest limit over the porosity the trees can reach."""
+    """Compare ``z`` with the highest limit over the porosity the trees can reach.
+
+    With ``lambdap_dependent`` the limit can peak inside that range, because low
+    deciduous trees in leaf add plan area but lower the mean height (#3077).
+    """
     initial = initial_dectr_porosity(site)
-    needed = [
-        (heights[0] + forcing_height_margin(heights[1]), porosity, *heights)
-        for porosity in (initial, *seasonal_dectr_porosities(site))
-        if (heights := _computed_roughness(site, method, fai_modelled, porosity))
-        is not None
-    ]
-    if not needed:
+
+    def needed(porosity: float) -> tuple[float, float, float, float] | None:
+        heights = _computed_roughness(site, method, fai_modelled, porosity)
+        if heights is None:
+            return None
+        return heights[0] + forcing_height_margin(heights[1]), porosity, *heights
+
+    candidates = [needed(initial)]
+    if reachable := seasonal_dectr_porosities(site):
+        lowest, highest = reachable
+        # Search the whole range, then twice more around the highest limit found.
+        for _ in range(3):
+            step = (highest - lowest) / 80
+            found = [needed(lowest + step * index) for index in range(80)]
+            found = [item for item in (*found, needed(highest)) if item is not None]
+            if not found:
+                break
+            candidates.append(max(found, key=lambda item: item[0]))
+            peak = candidates[-1][1]
+            lowest, highest = max(peak - step, lowest), min(peak + step, highest)
+    candidates = [item for item in candidates if item is not None]
+    if not candidates:
         return None
-    limit, porosity, zdm, z0m = max(needed, key=lambda item: item[0])
+    limit, porosity, zdm, z0m = max(candidates, key=lambda item: item[0])
     if z > limit:
         return None
     season = (
@@ -610,8 +629,7 @@ def _roughness_is_computed(view: TypedConfigView) -> bool:
     switch_paths=("model.physics.roughness_length_momentum",),
     when=_roughness_is_computed,
     when_description=(
-        "roughness_length_momentum is variable (2), macdonald (3) or "
-        "lambdap_dependent (4)"
+        "roughness_length_momentum is variable, macdonald or lambdap_dependent"
     ),
     level="config_runnable",
     codes=("forcing.height_below_canopy",),
@@ -735,8 +753,9 @@ def validate_site_scheme_scalars_present(
     -----
     - ``lambda_c``, ``n_buildings``, ``h_std`` and the two air temperatures
       take their model defaults when omitted.
-    - For storage heat methods 6 and 8, ``dyohm_storage_inputs`` checks
-      ``lambda_c`` and requires a strictly positive value.
+    - For ``storage_heat`` ``dyohm`` and ``dyohm_building``,
+      ``dyohm_storage_inputs`` checks ``lambda_c`` and requires a strictly
+      positive value.
     - Missing or null ``z0m_in``, ``zdm_in``, ``pipecapacity`` or
       ``runofftowater`` values are reported by ``site_required_scheme_fields``.
     """

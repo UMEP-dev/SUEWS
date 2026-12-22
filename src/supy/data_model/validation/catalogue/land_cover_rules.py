@@ -851,7 +851,7 @@ def _soil_observation_site(site) -> SoilObservationSite:
     depends_on=("option_dependencies",),
     switch_paths=("model.physics.soil_moisture",),
     when=_when_observed_soil_moisture,
-    when_description="soil_moisture == observed (1)",
+    when_description="soil_moisture is observed",
     level="config_runnable",
     codes=("soil_observation.inconsistent",),
 )

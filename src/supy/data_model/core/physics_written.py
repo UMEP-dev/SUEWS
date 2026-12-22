@@ -9,7 +9,7 @@ read; integer codes stay the internal representation.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 import math
 from numbers import Integral, Real
 from typing import Any
@@ -114,6 +114,51 @@ def _build_written_forms() -> dict[str, dict[int, Any]]:
 
 
 WRITTEN_FORMS: dict[str, dict[int, Any]] = _build_written_forms()
+
+
+def readable_forms(field: str) -> dict[int, Any]:
+    """Return the written forms of *field* that a configuration may use."""
+    refused = REFUSED_CODES.get(field, ())
+    return {
+        code: form for code, form in WRITTEN_FORMS[field].items() if code not in refused
+    }
+
+
+def _settings(form: Any, path: str) -> dict[str, Any]:
+    """Return each setting in the nested *form* by its dotted path."""
+    if not isinstance(form, Mapping):
+        return {}
+    found = {}
+    for key, value in form.items():
+        nested = _settings(value, f"{path}.{key}")
+        found.update(nested or {f"{path}.{key}": value})
+    return found
+
+
+def describe_options(field: str, codes: Iterable[int]) -> tuple[str, list[str]]:
+    """Return where a file gives the options *codes* of *field*, and their names.
+
+    One setting or one scheme that picks exactly these options stands for them:
+    ``emissions.co2.biogenic`` with ``rectangular``, ``net_radiation`` with
+    ``spartacus``. Otherwise every option is named.
+    """
+    wanted = set(codes)
+    forms = readable_forms(field)
+    for scheme, members in PHYSICS_FAMILIES.get(field, {}).items():
+        if members == wanted and all(
+            isinstance(forms.get(code), Mapping) and scheme in forms[code]
+            for code in members
+        ):
+            return field, [scheme]
+    groups: dict[str, dict[str, set[int]]] = {}
+    for code, form in forms.items():
+        for path, value in _settings(form, field).items():
+            groups.setdefault(path, {}).setdefault(value, set()).add(code)
+    for path, members in groups.items():
+        names = [name for name, chosen in members.items() if chosen <= wanted]
+        if set().union(*(members[name] for name in names)) == wanted:
+            return path, names
+    return field, [option_text(field, code) for code in sorted(wanted)]
 
 
 def _copy_form(form: Any) -> Any:
@@ -382,13 +427,9 @@ def _numeric_codes(document: Any):
             entry = block[key]
             place, number = _written_number(field, entry)
             code = _as_code(number)
-            form = WRITTEN_FORMS[field].get(code)
+            form = readable_forms(field).get(code)
             family = PHYSICS_FAMILIES.get(field, {}).get(place.removeprefix("."))
-            if (
-                form is not None
-                and code not in REFUSED_CODES.get(field, ())
-                and (family is None or code in family)
-            ):
+            if form is not None and (family is None or code in family):
                 yield f"{path}.{key}{place}", key, number, form
             for qf_key, number, code in _qf_codes(field, entry):
                 yield f"{path}.{key}.ohm.{qf_key}", "include_qf", number, code == 1

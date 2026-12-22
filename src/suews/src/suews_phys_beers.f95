@@ -41,7 +41,7 @@ CONTAINS
       USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_CLOCK, SUEWS_FORCING, SUEWS_SITE, &
                                PHENOLOGY_STATE, LC_PAVED_PRM, LC_BLDG_PRM, &
                                ROUGHNESS_STATE, HEAT_STATE, solar_State, &
-                               SUEWS_STATE, BldgSurf, STEBBS_STATE
+                               SUEWS_STATE, BldgSurf, PavSurf, STEBBS_STATE
 
       IMPLICIT NONE
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
@@ -175,12 +175,14 @@ CONTAINS
             )
             IF (sfr_surf(BldgSurf) > 0) THEN
                ! do BEERS calculation
-               PAI_canyon = sfr_surf(2)/SUM(sfr_surf(1:2))
 
-               ! normalise the building FAI by the paved + bldg surface fractions, 
+               ! Compute PAI considering only bldg and paved (impervious) surface types
+               PAI_canyon = sfr_surf(BldgSurf)/(sfr_surf(PavSurf) + sfr_surf(BldgSurf))
+
+               ! Normalise the building FAI by the paved + bldg surface fractions, 
                ! so that computed relative to impervious surfaces only, rather than the whole grid
-               ! (for consistency with PAI used in BEERS)
-               FAI_canyon = fai_bldg_use/SUM(sfr_surf(1:2))
+               ! (for consistency with PAI above)
+               FAI_canyon = fai_bldg_use/(sfr_surf(PavSurf) + sfr_surf(BldgSurf))
 
                ASSOCIATE ( &
                   emis_ground => pavedPrm%emis, &

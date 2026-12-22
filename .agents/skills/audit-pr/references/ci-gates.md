@@ -277,10 +277,12 @@ workflow's `on:` / `paths:` rather than assuming.
     Rust bridge equal `scripts/lint/rust_optional_reads_baseline.json`).
   - Author-fixable: add the missing pytest marker or move the file, take the output
     of a simulation from a shared fixture, switch to `importlib.resources`,
-    split declaration-initialised Fortran locals into executable assignments, or
+    split declaration-initialised Fortran locals into executable assignments,
     replace a new constant literal with a named `PARAMETER` in
-    `suews_ctrl_const.f95` (lower the baseline with `--write-baseline` when a
-    count drops; `.claude/rules/fortran/conventions.md`).
+    `suews_ctrl_const.f95` (Fortran; `.claude/rules/fortran/conventions.md`) or
+    the constant from `supy.constants` (Python), or read a new YAML field with a
+    `require_*` reader (Rust; `.claude/rules/rust/bridge-contract.md`). Lower the
+    baseline with `--write-baseline` when a count drops.
 - **`Physics-change label`** (`check_physics_label` in `build-publish_to_pypi.yml`)
   - Enforces `.claude/rules/physics-change-evidence.md` (`needs:` of `PR build validation`):
     fails if stored reference outputs (`test/fixtures/data_test/sample_output_2012-*.csv`,

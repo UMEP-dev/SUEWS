@@ -139,10 +139,13 @@ Two orthogonal markers compose with any primary axis: [decision: software mainta
   selection picks them (`.claude/rules/ci/conventions.md`, "Multi-Axis CI
   Topology").
 - `e2e` -- marks a test that starts a subprocess (the CLI entry points or the
-  `suews-engine` binary). No check looks for a missing `e2e` marker or limits
-  the number of such tests, although #2349 asked for both: no CI job selects by
-  the marker, and between 1 and 21 December 2026 neither check failed a run.
-  Overturn this if a CI job starts to select by the marker. [decision: software maintainer, 2026-12-22]
+  `suews-engine` binary). No check looks for a test that starts one without the
+  marker, or limits the number of such tests. #2349 asked for the limit, #2450
+  added both checks, and #3051 removed them: no CI job selects by the marker,
+  neither check failed a run between 1 and 21 December 2026, and the nightly
+  report shows the time that tests take. Overturn this for the marker if a CI
+  job starts to select by it, and for the limit under the condition set for the
+  nightly report (`.claude/rules/ci/conventions.md`, "Test Tier Definitions"). [decision: software maintainer, 2026-12-22]
 
 When two primary axes fit a file, pick the more expensive one (`native` over
 `unit`, `physics` over `native`); do not declare two primary axes on one file. [decision: software maintainer, 2026-11-26]
@@ -160,7 +163,9 @@ plugin-facing API contracts rather than model physics.
   enforce exactly one primary axis from
   `AXIS_MARKERS = frozenset({"tooling", "unit", "native", "physics"})` at
   module level, reject conflicting nested axis decorators, and reject any
-  re-introduced marker in `RETIRED_AXIS_MARKERS` (`api`). [fact: git grep -n 'AXIS_MARKERS.*frozenset({"tooling", "unit", "native", "physics"})' scripts/lint/check_test_markers.py && git grep -n 'RETIRED_AXIS_MARKERS.*frozenset({"api"})' scripts/lint/check_test_markers.py]
+  re-introduced marker in `RETIRED_AXIS_MARKERS` (`api`). It also rejects a
+  parametrised test that starts a simulation itself, unless
+  `scripts/lint/parametrised_simulation_baseline.json` lists it. [fact: git grep -n 'BASELINE = "scripts/lint/parametrised_simulation_baseline.json"' scripts/lint/check_test_markers.py] [fact: git grep -n 'AXIS_MARKERS.*frozenset({"tooling", "unit", "native", "physics"})' scripts/lint/check_test_markers.py && git grep -n 'RETIRED_AXIS_MARKERS.*frozenset({"api"})' scripts/lint/check_test_markers.py]
 - **Runtime collection hook (`test/conftest.py::pytest_collection_finish`):**
   on full-tree pytest runs, enforces primary-axis cardinality per collected
   item (every collected test carries exactly one marker in `AXIS_MARKERS` and

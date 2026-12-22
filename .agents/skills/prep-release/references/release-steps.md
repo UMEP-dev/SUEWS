@@ -256,7 +256,7 @@ git push origin "$VERSION"
 ## Step 11: Post-Release Verification
 
 Monitor (~20 min):
-- **GitHub Actions**: `build-publish_to_pypi.yml` (each platform's `cp312-abi3` wheel build and the test lanes behind it, `build_mcp`, and PyPI publish)
+- **GitHub Actions**: `build-publish_to_pypi.yml` (the `tooling` and `unit` lanes, each platform's `cp312-abi3` wheel build and the test lanes behind it, `build_mcp`, and PyPI publish)
 - **PyPI**: `supy==${VERSION}` appears (single `cp312-abi3` wheel per platform supporting `numpy>=1.22`; no separate `rc1` build)
 - **GitHub Release**: published automatically with `.github/releases/${VERSION}.md`
 - **Zenodo**: new version DOI minted

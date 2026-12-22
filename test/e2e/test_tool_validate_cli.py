@@ -273,30 +273,3 @@ def test_real_cli_judges_a_link_by_its_own_name(tmp_path: Path) -> None:
     assert [(e["code_name"], e["rule_id"]) for e in ghost["errors"]] == [
         ("FILE_READ_ERROR", "read_error")
     ], ghost["errors"]
-
-
-@pytest.mark.medium
-@_require_installed_cli
-@pytest.mark.skipif(sys.platform == "win32", reason="read permission cannot be removed")
-def test_counter_example_cx4_real_cli_reports_a_file_without_read_permission(
-    tmp_path: Path,
-) -> None:
-    """CX4 on the MCP tool: ``chmod 000 config.yml`` is read_error."""
-    from suews_mcp.tools import validate_config  # ruff: ignore[import-outside-top-level]
-
-    path = _write_config(tmp_path / "config.yml", _load_sample_config_dict())
-    path.chmod(0)
-    try:
-        try:
-            with open(path, "rb"):
-                pytest.skip("this account can read a file without read permission")
-        except PermissionError:
-            pass
-
-        envelope = validate_config(str(path), project_root=str(tmp_path))
-
-        assert [(e["code_name"], e["rule_id"]) for e in envelope["errors"]] == [
-            ("FILE_READ_ERROR", "read_error")
-        ], envelope["errors"]
-    finally:
-        path.chmod(0o644)

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 import pytest
 
@@ -193,3 +194,31 @@ def test_a_link_is_passed_on_under_its_own_name(
 
     assert [Path(cmd[-1]).name for cmd in calls] == ["named.yml", "ghost.yml"]
     assert any("outside the project root" in str(e) for e in refused["errors"])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="read permission cannot be removed")
+def test_counter_example_cx4_a_file_without_read_permission_is_left_to_the_command(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """CX4 on the MCP tool: ``chmod 000 config.yml`` reaches the command, which
+    reports it as ``read_error``; the tool does not refuse it."""
+    from suews_mcp.tools import validate_config  # ruff: ignore[import-outside-top-level]
+
+    config = tmp_path / "config.yml"
+    config.write_text("model: {}\n", encoding="utf-8")
+    config.chmod(0)
+    calls = _record_cli(monkeypatch)
+    try:
+        try:
+            config.read_bytes()
+        except PermissionError:
+            pass
+        else:
+            pytest.skip("this account can read a file without read permission")
+
+        result = validate_config("config.yml", project_root=str(tmp_path))
+    finally:
+        config.chmod(0o644)
+
+    assert result == {"status": "error"}  # The command's own envelope.
+    assert [cmd[-1] for cmd in calls] == [str(config)]

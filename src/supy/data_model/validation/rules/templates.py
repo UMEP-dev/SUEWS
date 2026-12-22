@@ -147,7 +147,7 @@ class Template:
         """Problem codes this template can report."""
         raise NotImplementedError
 
-    def requirement(self) -> str:
+    def requirements(self) -> tuple[str, ...]:
         """Return the words that follow "must be" in the rulebook."""
         raise NotImplementedError
 
@@ -178,7 +178,7 @@ class Within(Template):
         return _SCALAR_CODES
 
     @override
-    def requirement(self) -> str:
+    def requirements(self) -> tuple[str, ...]:
         if self.at_least is not None and self.at_most is not None:
             text = f"between {self.at_least:g} and {self.at_most:g}"
         else:
@@ -191,7 +191,7 @@ class Within(Template):
                 )
                 if limit is not None
             )
-        return f"{text} {self.unit}".rstrip()
+        return ("finite", f"{text} {self.unit}".rstrip())
 
     @override
     def faults(self, values, supplied):
@@ -225,8 +225,8 @@ class InOrder(Template):
         return (self.finding.code,)
 
     @override
-    def requirement(self) -> str:
-        return f"less than ``{self.below}``"
+    def requirements(self) -> tuple[str, ...]:
+        return (f"less than ``{self.below}``",)
 
     @override
     def faults(self, values, supplied):
@@ -255,8 +255,9 @@ class OneOf(Template):
         return (self.finding.code,)
 
     @override
-    def requirement(self) -> str:
-        return _join([f"{key} ({text})" for key, text in self.allowed.items()], "or")
+    def requirements(self) -> tuple[str, ...]:
+        meanings = [f"{key} ({text})" for key, text in self.allowed.items()]
+        return (_join(meanings, "or"),)
 
     @override
     def faults(self, values, supplied):
@@ -283,8 +284,8 @@ class Present(Template):
         return _ABSENT_CODES
 
     @override
-    def requirement(self) -> str:
-        return "set"
+    def requirements(self) -> tuple[str, ...]:
+        return ("set",)
 
     @override
     def faults(self, values, supplied):
@@ -331,12 +332,12 @@ class AddsUpTo(Template):
         return (*_SCALAR_CODES, self.all_zero.code, self.near.code, self.off.code)
 
     @override
-    def requirement(self) -> str:
+    def requirements(self) -> tuple[str, ...]:
         return (
             f"a number from 0 to {self.total:g}, and the values must add up to "
             f"{self.total:g}. A difference of up to {self.exact_within:g} passes, "
             f"one of up to {self.near_within:g} is a warning, and a larger one is "
-            "an error. The values cannot all be zero"
+            "an error. The values cannot all be zero",
         )
 
     def add(self, values: Mapping[str, float]) -> Total:
@@ -430,7 +431,10 @@ class Definition:
         return tuple(sorted({code for clause in self.clauses for code in clause.codes}))
 
     def report_path(self, name: str, facts: Mapping[str, Any]) -> str:
-        """Return the path a finding gives for *name*, below its site."""
+        """Return the path a finding gives for *name*, below its site.
+
+        A finding names a surface without its ``land_cover`` block.
+        """
         return self.fields[name].format(**facts).removeprefix("land_cover.")
 
     def statement(self) -> str:
@@ -442,12 +446,12 @@ class Definition:
         groups: dict[tuple[Any, str], list[str]] = {}
         for clause in self.clauses:
             key = (clause.when, clause.field)
-            groups.setdefault(key, []).append(clause.requirement())
+            groups.setdefault(key, []).extend(clause.requirements())
         sentences = []
         for (when, name), requirements in groups.items():
             condition = f"when {_quote(when.words(), when.field)}" if when else ""
             lead = ", ".join(part for part in (scope, condition) if part)
-            text = f"``{name}`` must be {' and '.join(requirements)}."
+            text = f"``{name}`` must be {_join(requirements, 'and')}."
             sentences.append(f"{lead[0].upper()}{lead[1:]}, {text}" if lead else text)
         return " ".join([*sentences, self.remark]).strip()
 

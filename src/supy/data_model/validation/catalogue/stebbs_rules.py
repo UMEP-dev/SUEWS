@@ -362,6 +362,7 @@ def check_internal_shading(context):
                     for name in inputs
                 },
             },
+            supplied=set(stebbs),
         )
 
 

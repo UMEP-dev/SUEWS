@@ -182,11 +182,11 @@ Internal window shading
 *Applies when:* STEBBS active.
 
 ``internal_shading`` must be 0 (disabled), 1 (always active) or 2 (controlled).
-When ``internal_shading`` is 1 or 2, ``reduction_factor_shading`` must be set
-and between 0 and 1. When ``internal_shading`` is 2,
-``temperature_threshold_shading`` must be set and above -273.15 degC. When
-``internal_shading`` is 2, ``radiation_threshold_shading`` must be set and at
-least 0 W m-2. An unset mode is not reported by this rule.
+When ``internal_shading`` is 1 or 2, ``reduction_factor_shading`` must be set,
+finite and between 0 and 1. When ``internal_shading`` is 2,
+``temperature_threshold_shading`` must be set, finite and above -273.15 degC.
+When ``internal_shading`` is 2, ``radiation_threshold_shading`` must be set,
+finite and at least 0 W m-2. An unset mode is not reported by this rule.
 
 .. container:: rulebook-refs
 

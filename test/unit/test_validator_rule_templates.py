@@ -12,7 +12,10 @@ import math
 import pytest
 
 from supy.data_model.validation.catalogue import RulesRegistry
-from supy.data_model.validation.catalogue.rules_core import Reading
+from supy.data_model.validation.catalogue.rules_core import (
+    Reading,
+    ValidationContext,
+)
 from supy.data_model.validation.rules.definitions import (
     INTERNAL_SHADING,
     LAND_COVER_SUM,
@@ -186,7 +189,7 @@ def test_statement_says_what_the_templates_require():
         remark="Null is left alone.",
     )
     assert rule.statement() == (
-        "When ``mode`` is 1 or 2, ``x`` must be set and at least 0 W m-2. "
+        "When ``mode`` is 1 or 2, ``x`` must be set, finite and at least 0 W m-2. "
         "Null is left alone."
     )
 
@@ -263,3 +266,21 @@ def test_a_reader_must_bind_exactly_the_names_of_the_definition(monkeypatch):
 
     with pytest.raises(ValueError, match="zdm_in"):
         read(None)
+
+
+def test_a_shading_input_under_its_old_name_is_still_reported_as_missing():
+    context = ValidationContext({
+        "model": {"physics": {"stebbs": {"enabled": True}}},
+        "sites": [
+            {
+                "properties": {
+                    "stebbs": {"internal_shading": 1, "ReductionFactorShading": 3}
+                }
+            }
+        ],
+    })
+    results = RulesRegistry().rules["internal_shading"](context)
+    assert [(result.code, result.path) for result in results] == [
+        ("field.needed_by_scheme", "stebbs.reduction_factor_shading"),
+        ("value.out_of_range", "stebbs.reduction_factor_shading"),
+    ]

@@ -355,6 +355,9 @@ class Reading:
     site_gridid: Any
     #: Each value by the name the definition gives its field.
     values: Mapping[str, Any]
+    #: The fields written under their current names, where an input the user
+    #: left out or wrote under an old name counts as missing.
+    supplied: Collection[str] | None = None
     #: Words for the messages, such as the site label and the surface.
     facts: Mapping[str, Any] = field(default_factory=dict)
     #: Put before the result's ``path`` by a rule that reports the full path.
@@ -2360,7 +2363,9 @@ class RulesRegistry:
 
         The decorated function only reads: it yields one :class:`Reading` for
         each place the rule applies. The registered rule judges them and
-        builds the results, so it is called like any other rule.
+        builds the results, all of them errors, so it is called like any other
+        rule. It binds one value to each field, so it does not serve
+        :class:`~..rules.templates.AddsUpTo`, whose values are bound by part.
 
         Parameters
         ----------
@@ -2399,7 +2404,10 @@ class RulesRegistry:
                     )
                     for reading in read(context)
                     for finding in judge(
-                        definition, checked_values(reading), **reading.facts
+                        definition,
+                        checked_values(reading),
+                        supplied=reading.supplied,
+                        **reading.facts,
                     )
                 ]
 

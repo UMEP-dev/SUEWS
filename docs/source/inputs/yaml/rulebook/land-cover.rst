@@ -56,7 +56,7 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - Check that observed soil moisture describes every contributing soil store.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`
-     - On each surface (``evetr``, ``dectr`` and ``grass``), when ``sfr`` is above 0, ``lai_max`` must be above 0 m2 m-2.
+     - On each surface (``evetr``, ``dectr`` and ``grass``), when ``sfr`` is above 0, ``lai_max`` must be finite and above 0 m2 m-2.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Positive minimum LAI <validation-rule-vegetation-lai-min-positive>`
      - Require LAI above zero where an LAI growth or senescence exponent is negative.
@@ -460,7 +460,7 @@ Positive maximum LAI
 *Applies when:* active vegetated surfaces (sfr > 0).
 
 On each surface (``evetr``, ``dectr`` and ``grass``), when ``sfr`` is above 0,
-``lai_max`` must be above 0 m2 m-2. A missing value is left to the
+``lai_max`` must be finite and above 0 m2 m-2. A missing value is left to the
 missing-parameter checks.
 
 .. container:: rulebook-refs

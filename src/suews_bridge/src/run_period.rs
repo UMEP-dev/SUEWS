@@ -652,30 +652,15 @@ pub fn require_model_timestep(forcing: &ForcingData, tstep: i32) -> Result<(), S
     else {
         return Ok(());
     };
-    let interval = (pair[1].as_nanos() - pair[0].as_nanos()) / NANOS_PER_SEC;
-    let model_step = i128::from(tstep);
-    let advice = if interval > model_step && interval % model_step == 0 {
-        format!(
-            "If rows are missing, fill them first. If the file is coarser than the model \
-             timestep, run the config with `suews run <config>`, which prepares forcing \
-             first, or write a prepared file with \
-             `SUEWSForcing.from_file(path, tstep_mod={tstep}).save(new_path)`."
-        )
-    } else if 0 < interval && interval < model_step {
-        "SuPy does not aggregate finer forcing either: choose a matching \
-         `model.control.tstep`, or aggregate the original data with the right rule for \
-         each variable first."
-            .to_string()
-    } else {
-        "Correct the forcing timestamps so that every row is one model timestep after the \
-         previous one."
-            .to_string()
-    };
     Err(format!(
-        "Forcing rows {} and {} are {interval} s apart, but `model.control.tstep` is \
-         {tstep} s. suews-engine reads forcing that is already at the model timestep and \
-         does not resample it. {advice}",
-        pair[0], pair[1],
+        "Forcing rows {} and {} are {} s apart, but `model.control.tstep` is {tstep} s. \
+         suews-engine reads forcing that is already at the model timestep and does not \
+         resample it. Run the config with `suews run <config>`: SuPy prepares the forcing, \
+         or says why it cannot. To write coarser forcing as a file for the engine, use \
+         `SUEWSForcing.from_file(path, tstep_mod={tstep}).save(new_path)`.",
+        pair[0],
+        pair[1],
+        (pair[1].as_nanos() - pair[0].as_nanos()) / NANOS_PER_SEC,
     ))
 }
 
@@ -781,45 +766,46 @@ mod tests {
     #[cfg(feature = "physics")]
     #[test]
     fn forcing_at_any_other_step_is_refused() {
-        // (rows, first pair that differs, its interval in seconds, what to do)
-        for (times, pair, seconds, advice) in [
+        // (rows, first pair that differs, its interval in seconds)
+        for (times, pair, seconds) in [
             // Coarser throughout.
             (
                 &[(2012, 1, 1, 0), (2012, 1, 2, 0)][..],
                 "2012-01-01 01:00:00 and 2012-01-01 02:00:00",
                 "3600 s apart",
-                "SUEWSForcing.from_file(path, tstep_mod=300).save(new_path)",
             ),
             // Finer throughout.
             (
                 &[(2012, 1, 1, 0), (2012, 1, 1, 1)],
                 "2012-01-01 01:00:00 and 2012-01-01 01:01:00",
                 "60 s apart",
-                "SuPy does not aggregate finer forcing either",
             ),
             // A gap after a regular start, which the first two rows do not show.
             (
                 &[(2012, 1, 1, 0), (2012, 1, 1, 5), (2012, 1, 1, 15)],
                 "2012-01-01 01:05:00 and 2012-01-01 01:15:00",
                 "600 s apart",
-                "If rows are missing, fill them first",
             ),
             // Repeated and reversed rows.
             (
                 &[(2012, 1, 1, 0), (2012, 1, 1, 0)],
                 "2012-01-01 01:00:00 and 2012-01-01 01:00:00",
                 " 0 s apart",
-                "Correct the forcing timestamps",
             ),
             (
                 &[(2012, 1, 1, 5), (2012, 1, 1, 0)],
                 "2012-01-01 01:05:00 and 2012-01-01 01:00:00",
                 "-300 s apart",
-                "Correct the forcing timestamps",
             ),
         ] {
             let err = require_model_timestep(&forcing_at(times), 300).unwrap_err();
-            for needle in [pair, seconds, "`model.control.tstep` is 300 s", advice] {
+            for needle in [
+                pair,
+                seconds,
+                "`model.control.tstep` is 300 s",
+                "suews run <config>",
+                "SUEWSForcing.from_file(path, tstep_mod=300).save(new_path)",
+            ] {
                 assert!(err.contains(needle), "missing {needle:?} in: {err}");
             }
         }

@@ -98,8 +98,8 @@ parameter, see [dev-ref/RUST_BRIDGE_ADD_PARAMETER.md](../../dev-ref/RUST_BRIDGE_
 
 SuPy is the only owner of forcing preparation, that is, resampling a file to
 the model timestep and checking the result. The engine expects rows that are
-already at the model timestep, normally written by SuPy, and checks only that
-step.
+already at the model timestep, normally written by SuPy, and refuses a file at
+any other step.
 
 - **Python route (`SuPy`):** forcing file reading, `kPa -> hPa` pressure
   conversion and timestep resampling happen on the Python side (`supy._load` /
@@ -125,6 +125,8 @@ step.
   To prepare a coarser file for the engine, write it from SuPy at the
   config's timestep, for example
   `SUEWSForcing.from_file(path, tstep_mod=300).save(new_path)` for 300 s.
+  Forcing files carry whole minutes only, so a file run at a timestep such as
+  30 s goes through `suews run` instead.
 
 ### 3. Model state and restart checkpoints
 

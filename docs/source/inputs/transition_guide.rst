@@ -388,7 +388,8 @@ storage-heat method are unchanged.
   ``model.physics.storage_heat`` to ``3``, ``anohm`` or ``s17`` is refused, and
   ``suews schema migrate`` and ``suews convert`` do not write an upgraded file
   for it, because the replacement is a modelling choice. In your original file,
-  select OHM (``1``), EHC (``5``) or DyOHM (``6``); see :ref:`layer_conventions`
+  select OHM (``1``), EHC (``5``) or DyOHM (``6``). OHM also needs
+  ``model.physics.ohm_inc_qf`` set to ``0``; see :ref:`layer_conventions`
   for the material inputs that EHC and DyOHM need.
 - **Removed parameters**: the land-cover fields ``ch_anohm``, ``rho_cp_anohm``
   and ``k_anohm``, which only AnOHM read, are gone. Both commands drop them from
@@ -956,11 +957,13 @@ saved configuration:
 
 **The file has no schema version.** When the version cannot be inferred,
 ``suews schema migrate`` exits with an error, creates no copy and asks for the
-source version. The corrected reader still
-uses the supplied runoff fraction when it loads the original. Inspect paved
-and building ``waterdist`` blocks for the unused ``to_soilstore`` zero. You
-can check this file directly with ``suews validate --dry-run site.yml
---format json``. To create a versioned copy, check the release or schema
+source version. Loading or validating the original directly reads it as the
+current schema, so it is refused if it still has a field under an older name or
+in an older place, for example
+:ref:`the site air temperatures (dev32) <schema_dev32_site_air_temperatures>`.
+If it does load, SUEWS uses the supplied runoff fraction. Inspect paved
+and building ``waterdist`` blocks for the unused ``to_soilstore`` zero.
+To create a versioned copy, check the release or schema
 that produced the file in your run records. For example, if it was written
 with ``2026.6.dev11``, use the explicit source version below. The converter
 writes the current schema of the installed software. Substitute the actual
@@ -1000,6 +1003,7 @@ also stop on later-schema checks for
 :ref:`half-specified daylight saving (dev21) <schema_dev21_land_cover_sum_and_dst>`,
 :ref:`null roof and wall fields (dev22) <schema_dev22_building_layer_split>`,
 :ref:`24-hour profiles (dev24) <schema_dev24_day_night_profile_scale>`,
+:ref:`unknown keys and direct fractions that differ between sites (dev25) <schema_dev25_strict_loader>`,
 :ref:`the retired AnOHM method (dev30) <schema_dev30_anohm_retired>`
 and :ref:`two different values of a site air temperature (dev32) <schema_dev32_site_air_temperatures>`.
 
@@ -1513,7 +1517,8 @@ current installed schema by omitting ``--target-version``:
 The sample configurations shipped with 2025.10.15, 2025.11.20 and 2026.1.28,
 and files derived from them, carry no ``schema_version``; content-based
 inference detects unambiguous files automatically, or you can name the release
-explicitly (see :ref:`yaml_unsigned_release_configs`):
+explicitly (see :ref:`yaml_unsigned_release_configs`). The 2025.10.15 sample
+also fits 2025.11.20, so it always needs ``--from 2025.10.15``. For example:
 
 .. code-block:: bash
 
@@ -1583,7 +1588,8 @@ one pass by running the migrator without ``--target-version``:
 The sample configurations shipped with 2025.10.15 and 2025.11.20, and files
 derived from them, carry no ``schema_version``; content-based inference detects
 unambiguous files automatically, or you can name the release explicitly (see
-:ref:`yaml_unsigned_release_configs`), for example:
+:ref:`yaml_unsigned_release_configs`). The 2025.10.15 sample also fits
+2025.11.20, so it always needs ``--from 2025.10.15``. For example:
 
 .. code-block:: bash
 
@@ -1660,8 +1666,8 @@ Family-tagged form:
    model:
      physics:
        net_radiation:
-         spartacus:
-           value: 1001
+         narp:
+           value: 3
 
 Equivalent flat form -- the canonical internal representation, and
 what ``SUEWSConfig.to_yaml`` emits:
@@ -1671,7 +1677,7 @@ what ``SUEWSConfig.to_yaml`` emits:
    model:
      physics:
        net_radiation:
-         value: 1001
+         value: 3
 
 The family tag is a validation gate. Submitting a code that does
 not belong to the declared family raises a ``ValueError``
@@ -1702,7 +1708,9 @@ This is equivalent to ``net_radiation: {value: 3}``. Supported
 schemes are ``forcing`` (no ``ldown`` or ``variant``), ``narp``
 (``ldown`` of ``observed``, ``cloud``, or ``air``; optional
 ``variant`` of ``standard``, ``surface``, or ``zenith``), and
-``spartacus`` (``ldown`` of ``observed``, ``cloud``, or ``air``).
+``spartacus`` (``ldown`` of ``observed``, ``cloud``, or ``air``). On a site
+with buildings, SPARTACUS is accepted only with ``storage_heat`` ``5`` (EHC) or
+``7`` (STEBBS), however ``net_radiation`` is written.
 As with the family-tagged form, the orthogonal form is accept-only:
 round-tripping emits the flat numeric form. Human-readable method
 aliases beyond this explicit decomposition remain out of scope.
@@ -1887,7 +1895,8 @@ Contract version progression:
   ``units_metadata`` without changing values; ``2.0.0`` switches saved water
   fluxes to interval-mean rates; ``2.1.0`` appends seven EHC diagnostics;
   ``3.0.0`` deprecates ``Tsurf`` in favour of ``Ts`` and moves ``Tsurf`` to
-  the extended output level; ``4.0.0`` removes ``Tsurf`` from the ``SUEWS``
+  the extended output level; ``3.1.0`` adds the named ``DailyState`` water-use
+  columns such as ``WU_EveTr_total``; ``4.0.0`` removes ``Tsurf`` from the ``SUEWS``
   output group (breaking change; use ``Ts``); ``5.0.0`` renames four
   ``DailyState`` columns (breaking change): ``HDD3_Tmean`` to ``Tmean``,
   ``HDD4_T5d`` to ``Tmean_5d``, ``P_day`` to ``Rain_daily`` and ``DaysSR`` to

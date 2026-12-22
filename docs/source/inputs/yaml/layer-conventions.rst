@@ -37,7 +37,7 @@ be zero in layers starting at or above the tallest tree crown.
 The default NARP sample is not a SPARTACUS reference configuration.
 Changing the radiation selector alone fails validation, because SPARTACUS with
 buildings also needs a storage-heat method that resolves roofs and walls: EHC
-(``5``) or STEBBS (``7``). With ``net_radiation`` ``1003`` and EHC, the sample's
+(``5``) or STEBBS (``7``, with ``model.physics.stebbs.enabled: true``). With ``net_radiation`` ``1003`` and EHC, the sample's
 geometry passes validation and a short regression run; this does not establish
 observational validity for the resulting configuration.
 
@@ -164,10 +164,11 @@ not use them.
        with a positive fraction, buildings and water included, is lumped into
        one plan-area slab from its own ``thermal_layers``; roof and wall
        layers are not used.
-     - With SPARTACUS, provide complete five-entry ``dz``, ``k``, and
-       ``rho_cp`` arrays for all roof and wall facets and for the non-building
-       land covers, water included. Otherwise, provide them in
-       ``thermal_layers`` for every land cover with a positive fraction.
+     - Provide complete five-entry ``dz``, ``k``, and ``rho_cp`` arrays in
+       ``thermal_layers`` for every land cover. Validation requires them for
+       buildings under SPARTACUS and for covers with zero fraction too, although
+       the calculation does not use those. With SPARTACUS, also provide them
+       for all roof and wall facets.
    * - DyOHM for all surfaces (``6``)
      - Only the outermost material layer, index ``0``, affects the dynamic OHM
        coefficients. Buildings use ``land_cover.bldgs.thermal_layers``; each
@@ -213,7 +214,8 @@ of the roof and wall facets:
        vertical layer.
    * - ``roof_albedo_dir_mult_fact``
      - Roof only
-     - Used by SPARTACUS-Surface to derive direct-beam roof albedo. Declared
+     - Used by SPARTACUS-Surface to derive direct-beam roof albedo, only when
+       ``properties.spartacus.use_sw_direct_albedo`` is on (default off). Declared
        only on ``roofs[*]`` (``RoofLayer``); legacy copies on ``walls[*]`` are
        deprecated and stripped on load with a ``DeprecationWarning``.
    * - ``wall_specular_frac``

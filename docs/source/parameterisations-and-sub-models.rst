@@ -226,7 +226,7 @@ The output contract classifies this group as provisional, so saving it needs ``i
 Several variables hold something other than their names, or their descriptions in the output variable reference, suggest:
 
 - ``SH_Ground`` and ``SH_Walls`` are sunlit fractions, not shadow fractions as their names suggest, and both are 0 at night. ``SH_Ground`` runs from 0 to 1 (fully sunlit). ``SH_Walls`` is averaged over the two facing walls of the canyon, one of which is always in shade, so it never exceeds 0.5.
-- ``DirectRad`` is the direct-beam irradiance on a surface normal to the sun, not on the horizontal, so it can exceed ``GlobalRad`` when the sun is low; ``DiffuseRad`` is the diffuse irradiance on a horizontal surface, and ``DiffuseRad`` + ``DirectRad`` times the sine of the solar altitude equals ``GlobalRad``. Output written before this was corrected has the two columns swapped.
+- ``DirectRad`` is the direct-beam irradiance on a surface normal to the sun, not on the horizontal, so it can exceed ``GlobalRad`` when the sun is low; ``DiffuseRad`` is the diffuse irradiance on a horizontal surface, and ``DiffuseRad`` + ``DirectRad`` times the sine of the solar altitude equals ``GlobalRad``, except when the sun is less than 1 degree above the horizon, where ``DirectRad`` is capped at ``GlobalRad``. Output written before this was corrected has the two columns swapped.
 - ``Tg`` and ``Tw`` are the excesses of ground and wall surface temperature over air temperature, not absolute surface temperatures.
 - ``SVF_BdVeg`` equals ``SVF_Ground``, because the vegetation sky-view factor is fixed at 1.
 - ``Ta`` is the forcing air temperature.
@@ -377,7 +377,7 @@ SUEWS generates surface runoff through two primary mechanisms, both calculated a
 
 1. **Infiltration Excess Runoff (Hortonian Overland Flow)**
 
-   When the rate at which water reaches a surface exceeds the infiltration capacity (a fixed threshold of 10 mm |h^-1|, which is not a configuration setting), the excess becomes runoff. The water tested against the threshold is the total supplied to the surface in the timestep, not precipitation alone: precipitation plus external water use (irrigation), drainage redistributed from other surfaces in the grid, and water flowing in from neighbouring grids:
+   When the rate at which water reaches a surface exceeds the infiltration capacity (a fixed threshold of 10 mm |h^-1|, which is not a configuration setting), the excess becomes runoff. The water tested against the threshold is the total supplied to the surface in the timestep, not precipitation alone: precipitation plus external water use (irrigation), drainage redistributed from other surfaces in the grid, and water flowing in from neighbouring grids (always zero at present, because runoff between grids is not available):
 
    .. math::
 
@@ -393,9 +393,9 @@ SUEWS generates surface runoff through two primary mechanisms, both calculated a
 
 2. **Saturation Excess Runoff**
 
-   Runoff is generated when surface or soil storage capacities are exceeded:
+   Runoff is generated when soil or water-body storage is exceeded, and by drainage of impervious surfaces:
 
-   - **Impervious surfaces** (paved, buildings): When surface water storage exceeds the maximum storage capacity
+   - **Impervious surfaces** (paved, buildings): The part of the water drained from the surface store that the water-distribution settings send to runoff
    - **Pervious surfaces** (vegetation, bare soil): When soil moisture storage exceeds the soil storage capacity
    - **Water bodies**: When water level exceeds the defined state limit
 
@@ -535,8 +535,6 @@ SPARTACUS-Surface (SS)
 
 .. note:: Future Work
 
-   -  New SUEWS input table containing SPARTACUS profiles
-
    -  Include snow
 
 Introduction to SS
@@ -589,7 +587,7 @@ SUEWS-SS Characteristics
 
 -  Building and tree fractions, building and tree dimensions, building albedo and emissivity, and diffuse versus specular reflection, can be treated as vertically heterogeneous or uniform with height depending on parameter choices.
 
--  SPARTACUS-Surface uses the height-dependent roof and wall optical properties (``alb``, ``emis``, ``roof_albedo_dir_mult_fact``, and ``wall_specular_frac``).
+-  SPARTACUS-Surface uses the height-dependent roof and wall optical properties (``alb``, ``emis``, ``roof_albedo_dir_mult_fact``, and ``wall_specular_frac``). ``roof_albedo_dir_mult_fact`` has an effect only when ``use_sw_direct_albedo`` is on; it is off by default.
 
 -  As tree fraction increases towards 1 it is assumed that the tree crown merges when calculating tree perimeters.
 
@@ -597,7 +595,7 @@ SUEWS-SS Characteristics
 
 -  When calculating building perimeters it is assumed that buildings do not touch (analogous to crown shyness) as building fraction increases towards 1.
 
--  Vegetation extinction coefficients (calculated from leaf area index, LAI) are assumed to be the same in all vegetated layers.
+-  Vegetation extinction coefficients (calculated from leaf area index, LAI) are assumed to be the same in all vegetated layers, unless ``vertical_layers.veg_ext`` gives a value for a layer.
 
 -  SPARTACUS receives SUEWS heat-state surface-temperature arrays: ground temperature is calculated from the area-weighted non-building surface temperatures, while roof and wall temperatures are supplied from layer-resolved roof and wall surface-temperature arrays. These arrays depend on the selected storage-heat and temperature scheme, for example EHC, DyOHM, or STEBBS where enabled.
 
@@ -612,7 +610,7 @@ SUEWS-SS Characteristics
 
 -  Outputs passed back to SUEWS include net radiation and flux terms: bulk net radiation (``qn``), outgoing shortwave and longwave radiation (``kup`` and ``lup``), surface net radiation by land-cover class (``qn_surf``), layer-resolved roof and wall net radiation (``qn_roof`` and ``qn_wall``), and incoming roof and wall shortwave/longwave radiation diagnostics.
 
--  SPARTACUS also reports diagnostic top-of-canopy quantities such as ``alb_spc``, ``emis_spc`` and ``lw_emission_spc`` in the SPARTACUS output file. These are used internally to derive outgoing shortwave and longwave fluxes, but the quantities passed back into the SUEWS energy-balance calculations are the fluxes and net-radiation terms.
+-  SPARTACUS also reports diagnostic top-of-canopy quantities such as ``alb``, ``emis`` and ``Lemission`` in the SPARTACUS output file. These are used internally to derive outgoing shortwave and longwave fluxes, but the quantities passed back into the SUEWS energy-balance calculations are the fluxes and net-radiation terms.
 
 - Output variables (including multi-layer ones) are in the provisional ``SPARTACUS`` output group, written to ``{site}{grid}_YYYY_SPARTACUS_TT.txt`` (see :ref:`output-spartacus`).
 
@@ -750,7 +748,7 @@ Validation rejects a non-zero value in any such layer above the lowest one, and 
 
 .. rubric:: Leaf area index (LAI)
 
-The total vertically integrated LAI provided by SUEWS is used in SS to determine the LAI and vegetation extinction coefficient in each layer.
+The total vertically integrated LAI provided by SUEWS is used in SS to determine the LAI and vegetation extinction coefficient in each layer. A value given in ``vertical_layers.veg_ext`` replaces the calculated coefficient for that layer.
 Set appropriate LAI parameters (``lai``) for the evergreen-tree, deciduous-tree and grass land covers under ``sites[].properties.land_cover``.
 
 

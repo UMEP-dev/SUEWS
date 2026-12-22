@@ -67,7 +67,7 @@ BASE_REF="${BASE_REF:-origin/master}"
 # 2. Explicit-path and diff-aware contract checks (exclude gitignored .context/ scratch files)
 "$PY" scripts/lint/check_pathlib_encoding.py src test scripts mcp docs .claude plugins
 "$PY" scripts/lint/check_rust_yaml_aliases.py
-"$PY" scripts/lint/check_schema_version_bump.py --base "$BASE_REF" --include-worktree
+"$PY" scripts/lint/check_schema_version_bump.py --base "$BASE_REF"
 "$PY" scripts/lint/check_data_interface_version_history.py --base "$BASE_REF"
 "$PY" scripts/lint/check_forcing_contract_artefacts.py
 "$PY" scripts/lint/check_output_contract_artefacts.py

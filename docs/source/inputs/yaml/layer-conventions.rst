@@ -38,7 +38,8 @@ The default NARP sample is not a SPARTACUS reference configuration.
 Changing the radiation selector alone fails validation, because SPARTACUS with
 buildings also needs a storage-heat method that resolves roofs and walls:
 ``storage_heat: ehc``, or ``storage_heat: stebbs`` with
-``model.physics.stebbs.enabled: true``. With
+``model.physics.stebbs.enabled: true``. STEBBS is still in development, so a
+configuration that uses it passes only ``suews validate --mode dev``. With
 ``net_radiation: {spartacus: {ldown: air}}``, ``storage_heat: ehc`` and
 ``ohm_inc_qf: exclude``, the sample configuration passes validation and
 completes a short regression run. This does not

@@ -141,6 +141,7 @@ def _when_active_non_water(view):
             "drain_eq,store_cap,store_max,store_min}",
         ),
     ),
+    judges_alone=property_paths("land_cover.<land>.storage_drain_params"),
     when=_when_active_non_water,
     when_description="active non-water surfaces (sfr > 0)",
     level="run_ready",
@@ -353,26 +354,21 @@ def _null_category(issue: Mapping[str, str]) -> str:
             "model.physics.{emissions,storage_heat,water_use}",
         ),
         *property_paths(
-            "anthropogenic_emissions.co2.emission_factor_co2_vehicle.<day>",
-            "anthropogenic_emissions.co2.traffic_rate.<day>",
-            "anthropogenic_emissions.heat.ah_min.<day>",
-            "anthropogenic_emissions.heat.ah_slope_cooling.<day>",
-            "anthropogenic_emissions.heat.ah_slope_heating.<day>",
-            "anthropogenic_emissions.heat.baset_cooling.<day>",
-            "anthropogenic_emissions.heat.baset_heating.<day>",
-            "anthropogenic_emissions.heat.popdensdaytime.<day>",
-            "anthropogenic_emissions.heat.qf0_beu.<day>",
-            "anthropogenic_emissions.heat.qf_a.<day>",
-            "anthropogenic_emissions.heat.qf_b.<day>",
-            "anthropogenic_emissions.heat.qf_c.<day>",
-            "irrigation.daywat.<weekday>",
-            "irrigation.daywatper.<weekday>",
-            "land_cover.<surface>.{ohm_threshold_summer_winter,sfr}",
-            "land_cover.<vegetated>.{alpha_bio_co2,alpha_enh_bioco2,beta_bio_co2,"
-            "beta_enh_bioco2,min_res_bioco2,theta_bio_co2}",
-            "land_cover.{evetr,dectr,grass,bsoil}.{ohm_threshold_wet_dry,"
+            "land_cover.<surface>.sfr",
+            "land_cover.<vegetated>.{alpha_bio_co2,beta_bio_co2,theta_bio_co2,"
             "soil_store_capacity}",
+            "land_cover.bsoil.soil_store_capacity",
         ),
+    ),
+    judges_alone=property_paths(
+        "anthropogenic_emissions.co2.{emission_factor_co2_vehicle,traffic_rate}.<day>",
+        "anthropogenic_emissions.heat.{ah_min,ah_slope_cooling,ah_slope_heating,"
+        "baset_cooling,baset_heating,popdensdaytime,qf0_beu,qf_a,qf_b,qf_c}.<day>",
+        "irrigation.{daywat,daywatper}.<weekday>",
+        "land_cover.<surface>.ohm_threshold_summer_winter",
+        "land_cover.<vegetated>.{alpha_enh_bioco2,beta_enh_bioco2,min_res_bioco2,"
+        "ohm_threshold_wet_dry}",
+        "land_cover.bsoil.ohm_threshold_wet_dry",
     ),
     switch_paths=_SWITCHES,
     when_description="always",

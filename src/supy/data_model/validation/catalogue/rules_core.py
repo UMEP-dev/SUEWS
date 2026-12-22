@@ -214,6 +214,16 @@ class RuleMetadata:
     whether that block is there. ``test_validator_field_reads.py`` compares the
     declaration with what the check reads when it runs.
 
+    ``judges_alone`` and ``judges_together`` name the fields the check can find
+    fault with: alone when the finding rests on the field's own value (given,
+    of the right type, in range, one of the allowed options), together when it
+    rests on how the value compares with other fields or with other sites. A
+    field may be in both. They are added to ``reads``, which then only needs to
+    name what the check uses without judging: the labels of a site, the scheme
+    switches and fractions that decide whether the check applies. A judged
+    block whose fields are read one by one is not added to ``reads`` itself.
+    The field coverage page of the rulebook lists the judged fields.
+
     ``description`` is the user-facing explanation rendered in the generated
     validation rulebook (``docs/generate_rulebook_rst.py``). Rules registered
     through ``RulesRegistry.add_rule`` may leave it empty, in which case
@@ -238,6 +248,8 @@ class RuleMetadata:
     description: str = ""
     kind: RuleKind = "check"
     codes: tuple[str, ...] = ()
+    judges_alone: tuple[str, ...] = ()
+    judges_together: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.blocking_class not in VALID_BLOCKING_CLASSES:
@@ -290,7 +302,21 @@ class RuleMetadata:
             raise ValueError(
                 f"Rule {self.rule_id!r}: duplicate problem code(s) {duplicates!r}"
             )
-        object.__setattr__(self, "reads", tuple(self.reads))
+        object.__setattr__(self, "judges_alone", tuple(self.judges_alone))
+        object.__setattr__(self, "judges_together", tuple(self.judges_together))
+        named = tuple(
+            dict.fromkeys((*self.reads, *self.judges_alone, *self.judges_together))
+        )
+        object.__setattr__(
+            self,
+            "reads",
+            tuple(
+                path
+                for path in named
+                if path in self.reads
+                or not any(other.startswith(f"{path}.") for other in named)
+            ),
+        )
         object.__setattr__(self, "writes", tuple(self.writes))
         object.__setattr__(self, "depends_on", tuple(self.depends_on))
         object.__setattr__(self, "read_when_paths", tuple(self.read_when_paths))
@@ -1048,7 +1074,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="POLICY",
         blocking_class="experimental_feature",
         fix="none",
-        reads=field_paths("model.physics.snow_use", "model.physics.stebbs.enabled"),
+        judges_alone=("model.physics.snow_use", "model.physics.stebbs.enabled"),
         switch_paths=("model.physics.stebbs.enabled", "model.physics.snow_use"),
         when_description="always",
         level="config_runnable",
@@ -1102,19 +1128,23 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="STRUCTURE",
         blocking_class="invariant",
         fix="none",
-        reads=(
-            *field_paths(
-                "sites.*.{name,gridiv}",
-                "model.physics.{net_radiation,storage_heat}",
-                "sites.*.initial_states.{roofs,walls}",
-            ),
+        reads=field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.{net_radiation,storage_heat}",
+        ),
+        judges_alone=property_paths(
+            "vertical_layers.{building_frac,building_scale,height,ndepth,nlayer,"
+            "veg_ext,veg_frac,veg_scale}",
+            "vertical_layers.roofs.*.{alb,emis,roof_albedo_dir_mult_fact,state_limit,"
+            "wet_threshold}",
+            "vertical_layers.walls.*.{alb,emis,state_limit,wall_specular_frac,"
+            "wet_threshold}",
+        ),
+        judges_together=(
+            *field_paths("sites.*.initial_states.{roofs,walls}"),
             *property_paths(
-                "vertical_layers.roofs.*.{alb,emis,roof_albedo_dir_mult_fact,"
-                "state_limit,wet_threshold}",
-                "vertical_layers.walls.*.{alb,emis,state_limit,wall_specular_frac,"
-                "wet_threshold}",
-                "vertical_layers.{building_frac,building_scale,height,ndepth,nlayer,"
-                "veg_ext,veg_frac,veg_scale}",
+                "vertical_layers.{building_frac,building_scale,height,nlayer,roofs,"
+                "veg_ext,veg_frac,veg_scale,walls}",
             ),
         ),
         read_when_paths=("sites.*.properties.vertical_layers",),
@@ -1146,7 +1176,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="SITE",
         blocking_class="invariant",
         fix="none",
-        reads=("sites.*.gridiv",),
+        judges_together=("sites.*.gridiv",),
         when=lambda view: len(view.sites) > 1,
         when_description="when two or more sites are configured",
         level="config_runnable",
@@ -1167,10 +1197,13 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         blocking_class="invariant",
         fix="none",
         reads=field_paths(
-            "model.control.forcing.file",
-            "model.control.{end_time,start_time,tstep}",
             "model.physics.{emissions,laimethod,net_radiation,snow_use,soil_moisture,"
             "storage_heat,water_use}",
+        ),
+        judges_alone=("model.control.forcing.file",),
+        judges_together=field_paths(
+            "model.control.forcing.file",
+            "model.control.{end_time,start_time,tstep}",
         ),
         when_description="forcing validation enabled",
         level="run_ready",
@@ -1194,10 +1227,12 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         blocking_class="invariant",
         fix="none",
         reads=field_paths(
-            "model.control.forcing.file",
-            "model.control.{end_time,start_time,tstep}",
             "model.physics.{emissions,laimethod,net_radiation,snow_use,soil_moisture,"
             "storage_heat,water_use}",
+        ),
+        judges_together=field_paths(
+            "model.control.forcing.file",
+            "model.control.{end_time,start_time,tstep}",
         ),
         when_description="forcing validation enabled",
         level="run_ready",
@@ -1218,7 +1253,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="RUNTIME",
         blocking_class="invariant",
         fix="none",
-        reads=field_paths(
+        judges_together=field_paths(
             "sites.*.gridiv",
             "model.control.forcing.timestamp_reference",
             "model.control.output.{freq,groups,include_provisional,stream_chunk,"
@@ -1303,7 +1338,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="CONFIG_CONSISTENCY",
         blocking_class="invariant",
         fix="none",
-        reads=field_paths(
+        judges_alone=field_paths(
             "model.physics.stebbs.{capacitance,enabled,setpoint}",
             "model.physics.{emissions,frontal_area_index,net_radiation,ohm_inc_qf,"
             "roughness_length_heat,roughness_length_momentum,roughness_sublayer,"
@@ -1326,10 +1361,9 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="LAND_COVER",
         blocking_class="invariant",
         fix="none",
-        reads=(
-            *field_paths("sites.*.gridiv"),
-            *property_paths("land_cover.<surface>.sfr"),
-        ),
+        reads=("sites.*.gridiv",),
+        judges_alone=property_paths("land_cover.<surface>.sfr"),
+        judges_together=property_paths("land_cover.<surface>.sfr"),
         when_description="always",
         level="config_runnable",
         codes=(
@@ -1357,10 +1391,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=False,
         destructive=False,
-        reads=(
-            *field_paths("sites.*.gridiv"),
-            *property_paths("land_cover.<surface>.sfr"),
-        ),
+        reads=("sites.*.gridiv",),
+        judges_together=property_paths("land_cover.<surface>.sfr"),
         writes=("sites.*.properties.land_cover",),
         depends_on=("land_cover",),
         when_description="land-cover sum drift within 1e-4",
@@ -1383,14 +1415,12 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=True,
         destructive=False,
-        reads=(
+        reads=("sites.*.gridiv", "model.physics.stebbs.enabled"),
+        judges_together=(
             *field_paths(
-                "sites.*.gridiv",
                 "model.control.start_time",
-                "model.physics.stebbs.enabled",
                 "sites.*.initial_states.<surface>.{temperature,tin,tsfc}",
-                "sites.*.initial_states.roofs.*.{temperature,tin,tsfc}",
-                "sites.*.initial_states.walls.*.{temperature,tin,tsfc}",
+                "sites.*.initial_states.{roofs,walls}.*.{temperature,tin,tsfc}",
             ),
             *property_paths(
                 "stebbs.{temperature_air_indoor_initial,"
@@ -1431,15 +1461,18 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         physics=True,
         destructive=True,
         reads=(
+            *field_paths("sites.*.gridiv"),
+            *property_paths("land_cover.<vegetated>.sfr"),
+        ),
+        judges_together=(
             *field_paths(
-                "sites.*.gridiv",
                 "model.control.start_time",
                 "sites.*.initial_states.<vegetated>.alb_id",
                 "sites.*.initial_states.dectr.lai_id",
                 "sites.*.initial_states.snowalb",
             ),
             *property_paths(
-                "land_cover.<vegetated>.{alb_max,alb_min,sfr}",
+                "land_cover.<vegetated>.{alb_max,alb_min}",
                 "land_cover.dectr.lai.{lai_max,lai_min}",
                 "lat",
             ),
@@ -1467,8 +1500,13 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         physics=True,
         destructive=False,
         reads=(
-            *field_paths("sites.*.gridiv", "sites.*.initial_states.<land>.soilstore"),
-            *property_paths("land_cover.<land>.{sfr,soil_store_capacity}"),
+            *field_paths("sites.*.gridiv"),
+            *property_paths("land_cover.<land>.sfr"),
+        ),
+        judges_alone=field_paths("sites.*.initial_states.<land>.soilstore"),
+        judges_together=(
+            *field_paths("sites.*.initial_states.<land>.soilstore"),
+            *property_paths("land_cover.<land>.soil_store_capacity"),
         ),
         writes=("sites.*.initial_states",),
         depends_on=("land_cover",),
@@ -1491,7 +1529,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=True,
         destructive=False,
-        reads=property_paths(
+        judges_together=property_paths(
             "anthropogenic_emissions.{enddls,startdls}",
             "{lat,lng,timezone}",
         ),
@@ -1648,24 +1686,28 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         reads=(
             *field_paths(
                 "sites.*.gridiv",
-                "model.physics.stebbs.{capacitance,enabled,same_albedo_wall,"
-                "same_emissivity_wall}",
+                "model.physics.stebbs.{capacitance,enabled}",
             ),
             *property_paths(
                 "building_archetype.{absorptivity_wall_external,"
                 "absorptivity_window_external,conductivity_wall,conductivity_window,"
                 "density_wall,density_window,emissivity_wall_external,"
                 "emissivity_wall_internal,emissivity_window_external,"
-                "emissivity_window_internal,ratio_window_to_wall,"
-                "reflectivity_wall_external,reflectivity_window_external,"
-                "specific_heat_capacity_wall,specific_heat_capacity_window,"
-                "thickness_wall,thickness_window,transmissivity_wall_external,"
-                "transmissivity_window_external}",
+                "emissivity_window_internal,reflectivity_wall_external,"
+                "reflectivity_window_external,specific_heat_capacity_wall,"
+                "specific_heat_capacity_window,thickness_wall,thickness_window,"
+                "transmissivity_wall_external,transmissivity_window_external}",
                 "stebbs.{convection_coefficient_wall_external,"
                 "convection_coefficient_wall_internal,"
                 "convection_coefficient_window_external,"
                 "convection_coefficient_window_internal}",
             ),
+        ),
+        judges_together=(
+            *field_paths(
+                "model.physics.stebbs.{same_albedo_wall,same_emissivity_wall}",
+            ),
+            *property_paths("building_archetype.ratio_window_to_wall"),
         ),
         writes=("sites.*.properties.building_archetype", "sites.*.properties.stebbs"),
         depends_on=("archetype_properties", "same_albedo", "same_emissivity"),
@@ -2460,6 +2502,8 @@ class RulesRegistry:
         physics: bool = False,
         destructive: bool = False,
         reads: Sequence[str] = (),
+        judges_alone: Sequence[str] = (),
+        judges_together: Sequence[str] = (),
         writes: Sequence[str] = (),
         depends_on: Sequence[str] = (),
         read_when_paths: Sequence[str] = (),
@@ -2478,6 +2522,8 @@ class RulesRegistry:
             physics=physics,
             destructive=destructive,
             reads=tuple(reads),
+            judges_alone=tuple(judges_alone),
+            judges_together=tuple(judges_together),
             writes=tuple(writes),
             depends_on=tuple(depends_on),
             read_when_paths=tuple(read_when_paths),

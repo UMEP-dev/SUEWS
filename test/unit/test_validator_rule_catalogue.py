@@ -25,6 +25,7 @@ import io
 import json
 from pathlib import Path
 import pkgutil
+import re
 from typing import Any
 
 import pytest
@@ -2446,6 +2447,51 @@ def verify_catalogue_case_table(
 # ---------------------------------------------------------------------------
 
 
+#: Checks whose finding is not about a field of their own choosing: two cover
+#: every field, one looks at the installation, and three only clear or replace
+#: values that the chosen schemes do not read.
+JUDGES_NO_FIELD = frozenset({
+    "backend_readiness",
+    "disabled_scheme_nullification",
+    "pydantic_model",
+    "rcmethod_capacity_fix",
+    "schema_completeness",
+    "setpoint_cleanup",
+})
+
+
+def _assert_reported_on_judged_fields(
+    report: ValidationReport, meta: RuleMetadata
+) -> None:
+    """Every finding names a field the rule judges or clears, or a block around one."""
+    judged = {*meta.judges_alone, *meta.judges_together, *meta.writes}
+    for issue in report.issues:
+        if meta.rule_id not in {issue.rule_id, *issue.also_reported_by}:
+            continue
+        if not issue.yaml_path:
+            continue
+        path = re.sub(r"\[\d+\]", ".*", issue.yaml_path)
+        assert any(
+            f"{path}.".startswith(f"{field}.") or f"{field}.".startswith(f"{path}.")
+            for field in judged
+        ), (meta.rule_id, issue.yaml_path, sorted(judged))
+
+
+def test_every_check_says_which_fields_it_judges() -> None:
+    """Hold the rulebook's field table to what the checks declare (gh#3062)."""
+    checks = {
+        rule_id: meta
+        for rule_id, meta in _shipped_catalogue().items()
+        if meta.kind == "check"
+    }
+    silent = {
+        rule_id
+        for rule_id, meta in checks.items()
+        if not (meta.judges_alone or meta.judges_together)
+    }
+    assert silent == JUDGES_NO_FIELD
+
+
 def test_every_catalogue_rule_has_required_cases() -> None:
     """Every shipped catalogue rule is covered by RULE_CASES or DIAGNOSTIC_CASES."""
     catalogue = _shipped_catalogue()
@@ -2723,6 +2769,8 @@ def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
         verdict=spec.verdict,
         yaml_path=spec.yaml_path,
     )
+    if rule_id not in JUDGES_NO_FIELD:
+        _assert_reported_on_judged_fields(report, meta)
 
     # 2. Case where the rule applies and does not report
     quiet_report = spec.applies_quiet(tmp_path / "quiet", monkeypatch)

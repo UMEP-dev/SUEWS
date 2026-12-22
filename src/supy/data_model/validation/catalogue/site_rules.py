@@ -277,7 +277,6 @@ def _warning(
     )
 
 
-_SITE_IDENTITY_READS = ("sites.*.name", "sites.*.gridiv")
 _SCHEME_SWITCHES = (
     "model.physics.roughness_length_momentum",
     "model.physics.roughness_sublayer",
@@ -298,11 +297,11 @@ _SCHEME_SWITCHES = (
             "sites.*.{name,gridiv}",
             "model.physics.{roughness_length_momentum,roughness_sublayer}",
         ),
-        *property_paths(
-            "{anthropogenic_emissions,conductance,irrigation,lumps}",
-            "land_cover.<surface>.sfr",
-            "{alt,pipecapacity,runofftowater,surfacearea,z,z0m_in,zdm_in}",
-        ),
+        *property_paths("land_cover.<surface>.sfr"),
+    ),
+    judges_alone=property_paths(
+        "{anthropogenic_emissions,conductance,irrigation,land_cover,lumps}",
+        "{alt,pipecapacity,runofftowater,surfacearea,z,z0m_in,zdm_in}",
     ),
     switch_paths=_SCHEME_SWITCHES,
     when_description="always; scheme blocks only where their scheme reads them",
@@ -387,13 +386,11 @@ def validate_site_required_scheme_fields(
     category="SITE",
     blocking_class="invariant",
     fix="none",
-    reads=(
-        "model.physics.roughness_length_momentum",
-        "model.physics.roughness_sublayer",
-        "sites.*.properties.z0m_in",
-        "sites.*.properties.zdm_in",
-        *_SITE_IDENTITY_READS,
+    reads=field_paths(
+        "model.physics.{roughness_length_momentum,roughness_sublayer}",
+        "sites.*.{name,gridiv}",
     ),
+    judges_together=property_paths("{z0m_in,zdm_in}"),
     read_when_paths=("sites.*.properties.z0m_in",),
     switch_paths=(
         "model.physics.roughness_length_momentum",
@@ -454,13 +451,11 @@ def _fixed_roughness(view: TypedConfigView) -> bool:
     category="SITE",
     blocking_class="invariant",
     fix="none",
-    reads=(
+    reads=field_paths(
         "model.physics.roughness_length_momentum",
-        "sites.*.properties.z",
-        "sites.*.properties.z0m_in",
-        "sites.*.properties.zdm_in",
-        *_SITE_IDENTITY_READS,
+        "sites.*.{name,gridiv}",
     ),
+    judges_together=property_paths("{z,z0m_in,zdm_in}"),
     switch_paths=("model.physics.roughness_length_momentum",),
     when=_fixed_roughness,
     when_description="roughness_length_momentum is fixed",
@@ -611,12 +606,12 @@ def _roughness_is_computed(view: TypedConfigView) -> bool:
     category="SITE",
     blocking_class="invariant",
     fix="none",
-    reads=(
-        *field_paths(
-            "sites.*.{name,gridiv}",
-            "model.physics.{frontal_area_index,roughness_length_momentum}",
-            "sites.*.initial_states.dectr.porosity_id",
-        ),
+    reads=field_paths(
+        "sites.*.{name,gridiv}",
+        "model.physics.{frontal_area_index,roughness_length_momentum}",
+    ),
+    judges_together=(
+        *field_paths("sites.*.initial_states.dectr.porosity_id"),
         *property_paths(
             "land_cover.<surface>.sfr",
             "land_cover.bldgs.{bldgh,faibldg}",
@@ -695,12 +690,11 @@ def validate_forcing_height_above_computed_roughness(
             "model.physics.{ehc_surface_coupling,roughness_length_momentum,"
             "roughness_sublayer,storage_heat}",
         ),
-        *property_paths(
-            "land_cover.<surface>.sfr",
-            "{h_std,lambda_c,n_buildings,pipecapacity,runofftowater,"
-            "temperature_air_annual_mean,temperature_air_month_mean_diffmax,z0m_in,"
-            "zdm_in}",
-        ),
+        *property_paths("land_cover.<surface>.sfr"),
+    ),
+    judges_alone=property_paths(
+        "{h_std,lambda_c,n_buildings,pipecapacity,runofftowater,"
+        "temperature_air_annual_mean,temperature_air_month_mean_diffmax,z0m_in,zdm_in}",
     ),
     switch_paths=(
         "model.physics.storage_heat",
@@ -837,13 +831,10 @@ def _has_valid_coordinates(lat: float | None, lng: float | None) -> bool:
     category="GEOGRAPHY",
     blocking_class="advisory",
     fix="none",
-    reads=(
-        "model.control.start_time",
-        "sites.*.properties.lat",
-        "sites.*.properties.lng",
-        "sites.*.properties.anthropogenic_emissions.startdls",
-        "sites.*.properties.anthropogenic_emissions.enddls",
-        *_SITE_IDENTITY_READS,
+    reads=field_paths("sites.*.{name,gridiv}"),
+    judges_together=(
+        *field_paths("model.control.start_time"),
+        *property_paths("{lat,lng}", "anthropogenic_emissions.{startdls,enddls}"),
     ),
     depends_on=("geographic",),
     when=_when_dls_comparable,
@@ -972,11 +963,11 @@ def _null_fraction_surfaces(props: Mapping[str, Any]) -> list[str]:
     fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}", "model.physics.water_use"),
-        *property_paths(
-            "irrigation.daywat.<weekday>",
-            "irrigation.{faut,h_maintain,internalwateruse_h}",
-            "land_cover.<surface>.irrigation_fraction",
-        ),
+        *property_paths("irrigation.daywat.<weekday>"),
+    ),
+    judges_alone=property_paths(
+        "irrigation.{faut,h_maintain,internalwateruse_h}",
+        "land_cover.<surface>.irrigation_fraction",
     ),
     depends_on=("irrigation",),
     switch_paths=("model.physics.water_use",),
@@ -1106,10 +1097,8 @@ def validate_irrigation_engine_inputs_present(
     category="CONDUCTANCE",
     blocking_class="advisory",
     fix="none",
-    reads=(
-        *field_paths("sites.*.{name,gridiv}"),
-        *property_paths("conductance.{g_k,g_max,g_sm,s1,s2}"),
-    ),
+    reads=field_paths("sites.*.{name,gridiv}"),
+    judges_alone=property_paths("conductance.{g_k,g_max,g_sm,s1,s2}"),
     when_description="always",
     level="config_runnable",
     codes=(

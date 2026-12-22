@@ -27,12 +27,14 @@ import numpy as np
 
 from ..read_conditions import absent_field_code
 from ..required_fields import WATER_DISTRIBUTION_REQUIRED
+from .definitions import VEGETATION_LAI_MAX_POSITIVE
 from .hard_invariants import (
     InvariantViolation,
     finite_float,
     initial_soilstore_condition,
 )
 from .site_kernels import scalar_value_code
+from .templates import judge
 
 DECIDUOUS_POROSITY_MIN = 0.1
 DECIDUOUS_POROSITY_MAX = 0.9
@@ -481,38 +483,23 @@ def check_active_veg_lai_max(
     ``lai_max`` is the unwrapped explicit value; None (omitted or null) is
     left to the missing-parameter checks.
     """
-    if not _is_active_fraction(sfr):
-        return None
-    if lai_max is None:
-        return None
     value = finite_float(lai_max)
-    if value is not None and value > 0.0:
+    found = judge(
+        VEGETATION_LAI_MAX_POSITIVE,
+        {"sfr": sfr, "lai_max": lai_max if value is None else value},
+        site=site_label,
+        surface=surface,
+    )
+    if not found:
         return None
-    got = f"{value:g}" if value is not None else repr(lai_max)
+    (finding,) = found
     return {
-        "error_text": (
-            f"{site_label}, "
-            f"properties.land_cover.{surface}.lai.lai_max "
-            f"must be positive (> 0) when {surface}.sfr={sfr:g} > 0 "
-            f"(got {got}); supply a positive lai_max "
-            f"(in m2 m-2) or set {surface}.sfr to 0 if this "
-            "vegetation type is absent"
-        ),
-        "code": (
-            "value.out_of_range"
-            if value is not None
-            else scalar_value_code(lai_max, f"{surface}.lai.lai_max")
-        ),
+        "error_text": finding.message,
+        "code": finding.code,
         "path": f"sites[{site_index}]/properties/land_cover/{surface}/lai",
         "param": "lai_max",
-        "message": (
-            f"Maximum LAI must be positive (> 0) on active {surface} "
-            f"surface (sfr={sfr:g}, got lai_max={got})"
-        ),
-        "fix": (
-            "Supply a positive lai_max (in m2 m-2), or set "
-            f"{surface}.sfr to 0 if this vegetation type is absent"
-        ),
+        "message": finding.note,
+        "fix": finding.fix,
     }
 
 

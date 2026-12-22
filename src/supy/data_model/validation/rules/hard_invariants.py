@@ -17,13 +17,12 @@ from __future__ import annotations
 
 import calendar
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from typing import Any, Literal
 
 import numpy as np
 
-from ....constants import C2K
 from ..read_conditions import absent_field_code, absent_fields_code
 from ..required_fields import (
     BUILDING_PRESENT_SFR_TOL,
@@ -36,7 +35,9 @@ from ..required_fields import (
     STEBBS_SHADING_REQUIRED_MODES,
     stebbs_shading_requirements,
 )
+from .definitions import INTERNAL_SHADING, LAND_COVER_SUM
 from .site_kernels import scalar_value_code
+from .templates import Finding, Total, judge
 
 SPARTACUS_METHODS: frozenset[int] = frozenset({1001, 1002, 1003})
 SAME_SURFACE_TOL: float = 1e-9
@@ -54,8 +55,9 @@ _WATER_USE_STRING_CODES: dict[str, int] = {
     "modeled": 0,
     "observed": 1,
 }
-LAND_COVER_SUM_PASS_TOL: float = 1e-6
-LAND_COVER_SUM_AUTO_FIX_TOL: float = 1e-4
+(_LAND_COVER_TOTAL,) = LAND_COVER_SUM.clauses
+LAND_COVER_SUM_PASS_TOL: float = _LAND_COVER_TOTAL.exact_within
+LAND_COVER_SUM_AUTO_FIX_TOL: float = _LAND_COVER_TOTAL.near_within
 
 # Surface-fraction regime thresholds that auto-normalisation must not cross
 # (gh#2667): mirrors ``type.py`` / ``site.py`` (single-precision RSL and water
@@ -105,17 +107,6 @@ def _is_threshold_safe_sfr_adjustment(
         ):
             return False
     return True
-
-_SHADING_MISSING_SUGGESTIONS: dict[str, str] = {
-    "reduction_factor_shading": "Provide a value between 0 and 1",
-    "temperature_threshold_shading": "Provide temperature_threshold_shading in degC",
-    "radiation_threshold_shading": "Provide radiation_threshold_shading in W m-2",
-}
-
-_SHADING_THRESHOLD_SPECS: tuple[tuple[str, float, bool, str], ...] = (
-    ("temperature_threshold_shading", -C2K, False, "degC"),
-    ("radiation_threshold_shading", 0.0, True, "W m-2"),
-)
 
 
 @dataclass(frozen=True)
@@ -561,107 +552,23 @@ def check_stebbs_internal_shading(
     ``require_explicit_presence=True`` and ``present_fields=self.model_fields_set``)
     and Phase B's ``check_internal_shading`` rule.
     """
-    violations: list[InvariantViolation] = []
-
-    is_valid_mode = shading_mode is None or (
-        isinstance(shading_mode, (int, float))
-        and not isinstance(shading_mode, bool)
-        and _is_finite_real_number(shading_mode)
-        and shading_mode in (0, 1, 2)
-    )
-    if not is_valid_mode:
-        violations.append(
-            InvariantViolation(
-                code="value.not_allowed",
-                category="MODEL_OPTIONS",
-                parameter="stebbs.internal_shading",
-                site_index=site_index,
-                site_gridid=site_gridid,
-                message=(
-                    "internal_shading must be 0 (disabled), 1 (always active), "
-                    f"or 2 (controlled), got '{shading_mode}'."
-                ),
-                suggested_value="Set internal_shading to 0, 1, or 2",
-            )
+    supplied = (present_fields or frozenset()) if require_explicit_presence else None
+    return [
+        InvariantViolation(
+            code=finding.code,
+            category=INTERNAL_SHADING.category,
+            parameter=finding.path,
+            site_index=site_index,
+            site_gridid=site_gridid,
+            message=finding.message,
+            suggested_value=finding.fix,
         )
-        return violations
-
-    required_fields = stebbs_shading_requirements(shading_mode)
-    if not required_fields:
-        return violations
-
-    for field_name, base_message in required_fields.items():
-        val = values_by_field.get(field_name)
-        is_missing = val is None or (
-            require_explicit_presence
-            and (present_fields is None or field_name not in present_fields)
+        for finding in judge(
+            INTERNAL_SHADING,
+            {**values_by_field, "internal_shading": shading_mode},
+            supplied=supplied,
         )
-        if not is_missing:
-            continue
-        violations.append(
-            InvariantViolation(
-                code=absent_field_code(f"stebbs.{field_name}"),
-                category="MODEL_OPTIONS",
-                parameter=f"stebbs.{field_name}",
-                site_index=site_index,
-                site_gridid=site_gridid,
-                message=base_message if require_explicit_presence else f"{base_message}.",
-                suggested_value=_SHADING_MISSING_SUGGESTIONS[field_name],
-            )
-        )
-
-    reduction_factor = values_by_field.get("reduction_factor_shading")
-    if reduction_factor is not None and (
-        not _is_finite_real_number(reduction_factor)
-        or not 0.0 <= reduction_factor <= 1.0
-    ):
-        violations.append(
-            InvariantViolation(
-                code=scalar_value_code(
-                    reduction_factor, "stebbs.reduction_factor_shading"
-                ),
-                category="MODEL_OPTIONS",
-                parameter="stebbs.reduction_factor_shading",
-                site_index=site_index,
-                site_gridid=site_gridid,
-                message=(
-                    "reduction_factor_shading must be a finite value between "
-                    f"0 and 1, got '{reduction_factor}'."
-                ),
-                suggested_value="Set reduction_factor_shading between 0 and 1",
-            )
-        )
-
-    for field_name, lower_bound, inclusive, unit in _SHADING_THRESHOLD_SPECS:
-        if field_name not in required_fields:
-            continue
-        threshold = values_by_field.get(field_name)
-        if threshold is None:
-            continue
-        valid_number = _is_finite_real_number(threshold)
-        above_lower = (
-            (threshold >= lower_bound if inclusive else threshold > lower_bound)
-            if valid_number
-            else False
-        )
-        if not above_lower:
-            comparison = "at least" if inclusive else "greater than"
-            violations.append(
-                InvariantViolation(
-                    code=scalar_value_code(threshold, f"stebbs.{field_name}"),
-                    category="MODEL_OPTIONS",
-                    parameter=f"stebbs.{field_name}",
-                    site_index=site_index,
-                    site_gridid=site_gridid,
-                    message=(
-                        f"{field_name} must be finite and {comparison} "
-                        f"{lower_bound} {unit}, got '{threshold}'."
-                    ),
-                    suggested_value=f"Provide a physically valid threshold in {unit}",
-                )
-            )
-
-    return violations
+    ]
 
 
 def _unwrap_scalar(value: Any) -> Any:
@@ -1018,191 +925,109 @@ def check_land_cover_fraction_sum(
     - ``abs(sum - 1.0) > LAND_COVER_SUM_AUTO_FIX_TOL`` or zero/invalid input:
       ``error`` (``ERROR``, blocking).
     """
-    if not isinstance(fractions, Mapping) or not fractions:
+    values = {}
+    for surface, raw in fractions.items() if isinstance(fractions, Mapping) else ():
+        value = coerce_land_cover_fraction(raw)
+        values[surface] = raw if value is None else value
+    found = judge(LAND_COVER_SUM, values)
+    finding = found[0] if found else None
+    if finding is not None and finding.code not in {
+        _LAND_COVER_TOTAL.near.code,
+        _LAND_COVER_TOTAL.off.code,
+    }:
+        all_zero = finding.code == _LAND_COVER_TOTAL.all_zero.code
         return LandCoverSumResult(
             band="error",
             severity="ERROR",
             total=0.0,
             difference=1.0,
-            violation=InvariantViolation(
-                code="land_cover.all_fractions_zero",
-                category="LAND_COVER",
-                parameter="land_cover.surface_fractions",
-                path="land_cover",
-                message="All surface fractions are zero or missing",
-                suggested_value=(
-                    "Set surface fractions (paved.sfr, bldgs.sfr, evetr.sfr, "
-                    "dectr.sfr, grass.sfr, bsoil.sfr, water.sfr) that sum to 1.0"
-                ),
+            max_surface=(
+                _LAND_COVER_TOTAL.add(values).largest if all_zero and values else None
             ),
+            violation=_land_cover_violation(finding),
         )
 
-    clean: dict[str, float] = {}
-    for surf_name, raw_val in fractions.items():
-        val = coerce_land_cover_fraction(raw_val)
-        if val is None:
-            return LandCoverSumResult(
-                band="error",
-                severity="ERROR",
-                total=0.0,
-                difference=1.0,
-                violation=InvariantViolation(
-                    code=scalar_value_code(
-                        _unwrap_scalar(raw_val), f"{surf_name}.sfr"
-                    ),
-                    category="LAND_COVER",
-                    parameter=f"{surf_name}.sfr",
-                    message=(
-                        f"Surface fraction '{surf_name}.sfr' ({raw_val!r}) "
-                        "is not a finite number"
-                    ),
-                    suggested_value=(
-                        "Set surface fraction to a finite number between 0.0 and 1.0"
-                    ),
-                ),
-            )
-        if not 0.0 <= val <= 1.0:
-            return LandCoverSumResult(
-                band="error",
-                severity="ERROR",
-                total=0.0,
-                difference=1.0,
-                violation=InvariantViolation(
-                    code="value.out_of_range",
-                    category="LAND_COVER",
-                    parameter=f"{surf_name}.sfr",
-                    message=(
-                        f"Surface fraction '{surf_name}.sfr' ({val:g}) "
-                        "must be between 0.0 and 1.0"
-                    ),
-                    suggested_value="Set surface fraction between 0.0 and 1.0",
-                ),
-            )
-        clean[surf_name] = val
-
-    canonical_order = {
-        name: idx
-        for idx, name in enumerate(
-            ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
-        )
-    }
-    ordered_clean = sorted(
-        clean.items(),
-        key=lambda item: (canonical_order.get(item[0], len(canonical_order)), item[0]),
-    )
-    total = sum(val for _, val in ordered_clean)
-    difference = abs(total - 1.0)
-    max_surface = max(ordered_clean, key=lambda item: item[1])[0]
-
-    if total == 0.0:
-        return LandCoverSumResult(
-            band="error",
-            severity="ERROR",
-            total=0.0,
-            difference=1.0,
-            max_surface=max_surface,
-            violation=InvariantViolation(
-                code="land_cover.all_fractions_zero",
-                category="LAND_COVER",
-                parameter="land_cover.surface_fractions",
-                path="land_cover",
-                message="All surface fractions are zero or missing",
-                suggested_value=(
-                    "Set surface fractions (paved.sfr, bldgs.sfr, evetr.sfr, "
-                    "dectr.sfr, grass.sfr, bsoil.sfr, water.sfr) that sum to 1.0"
-                ),
-            ),
-        )
-
-    if difference <= LAND_COVER_SUM_PASS_TOL:
-        return LandCoverSumResult(
-            band="pass",
-            severity="PASS",
-            total=total,
-            difference=difference,
-            max_surface=max_surface,
-        )
-
-    surface_list = ", ".join(f"{surf}={val:.4f}" for surf, val in ordered_clean)
-    if difference <= LAND_COVER_SUM_AUTO_FIX_TOL:
-        correction = 1.0 - total
-        target_surface = next(
-            (
-                surf
-                for surf, _ in sorted(ordered_clean, key=lambda item: -item[1])
-                if _is_threshold_safe_sfr_adjustment(clean, surf, correction)
-            ),
-            None,
-        )
-        if target_surface is not None:
-            return LandCoverSumResult(
-                band="auto_fix",
-                severity="WARNING",
-                total=total,
-                difference=difference,
-                max_surface=target_surface,
-                correction=correction,
-                violation=InvariantViolation(
-                    code="land_cover.fraction_drift",
-                    category="LAND_COVER",
-                    parameter=f"{target_surface}.sfr",
-                    message=(
-                        f"Surface fractions sum to {total:.6f} (difference "
-                        f"{difference:.2e} within auto-normalisation tolerance "
-                        f"{LAND_COVER_SUM_AUTO_FIX_TOL:.1e}: {surface_list}). "
-                        f"Re-run with --science-fixes apply to auto-normalise "
-                        f"{target_surface}.sfr."
-                    ),
-                    suggested_value=(
-                        f"Normalise {target_surface}.sfr (or adjust surface fractions) "
-                        "so they sum to 1.0"
-                    ),
-                ),
-            )
-        return LandCoverSumResult(
-            band="auto_fix",
-            severity="WARNING",
-            total=total,
-            difference=difference,
-            max_surface=max_surface,
-            correction=None,
-            violation=InvariantViolation(
-                code="land_cover.fraction_drift",
-                category="LAND_COVER",
-                parameter=f"{max_surface}.sfr",
-                message=(
-                    f"Surface fractions sum to {total:.6f} (difference "
-                    f"{difference:.2e} within auto-normalisation tolerance "
-                    f"{LAND_COVER_SUM_AUTO_FIX_TOL:.1e}: {surface_list}), "
-                    "but no single surface can absorb the remainder without "
-                    "crossing a regime threshold; adjust surface fractions manually."
-                ),
-                suggested_value=(
-                    "Adjust surface fractions manually so they sum to 1.0 "
-                    "without crossing a building- or canopy-fraction threshold"
-                ),
-            ),
-        )
-
+    summed = _LAND_COVER_TOTAL.add(values)
+    if finding is None:
+        band, severity = "pass", "PASS"
+    elif finding.code == _LAND_COVER_TOTAL.off.code:
+        band, severity = "error", "ERROR"
+    else:
+        return _plan_land_cover_remainder(values, summed, finding)
     return LandCoverSumResult(
-        band="error",
-        severity="ERROR",
-        total=total,
-        difference=difference,
-        max_surface=max_surface,
-        violation=InvariantViolation(
-            code="land_cover.fraction_sum",
-            category="LAND_COVER",
-            parameter=f"{max_surface}.sfr",
-            message=(
-                f"Surface fractions sum to {total:.4f}, should equal 1.0 "
-                f"(auto-normalisation range: 1.0 +/- "
-                f"{LAND_COVER_SUM_AUTO_FIX_TOL:.1e}, current: {surface_list})"
-            ),
-            suggested_value=(
-                f"Adjust {max_surface}.sfr or other surface fractions so they "
-                f"sum to 1.0 (within {LAND_COVER_SUM_AUTO_FIX_TOL:.1e})"
-            ),
+        band=band,
+        severity=severity,
+        total=summed.total,
+        difference=summed.difference,
+        max_surface=summed.largest,
+        violation=None if finding is None else _land_cover_violation(finding),
+    )
+
+
+def _land_cover_violation(finding: Finding) -> InvariantViolation:
+    return InvariantViolation(
+        code=finding.code,
+        category=LAND_COVER_SUM.category,
+        # A finding about no single fraction is about the block.
+        parameter=finding.path or "land_cover.surface_fractions",
+        path=None if finding.path else "land_cover",
+        message=finding.message,
+        suggested_value=finding.fix,
+    )
+
+
+def _plan_land_cover_remainder(
+    values: Mapping[str, float], summed: Total, finding: Finding
+) -> LandCoverSumResult:
+    """Complete a small-difference finding with the surface to adjust, if any.
+
+    The definition decides that the difference is small. Which surface can take
+    it depends on the thresholds the kernel switches on, so that stays here.
+    """
+    correction = 1.0 - summed.total
+    order = {surface: index for index, surface in enumerate(_LAND_COVER_TOTAL.parts)}
+    target = next(
+        (
+            surface
+            for surface in sorted(
+                values,
+                key=lambda name: (-values[name], order.get(name, len(order)), name),
+            )
+            if _is_threshold_safe_sfr_adjustment(values, surface, correction)
+        ),
+        None,
+    )
+    if target is None:
+        ending = (
+            ", but no single surface can absorb the remainder without crossing a "
+            "regime threshold; adjust surface fractions manually."
+        )
+        fix = (
+            "Adjust surface fractions manually so they sum to 1.0 without crossing a "
+            "building- or canopy-fraction threshold"
+        )
+    else:
+        ending = (
+            f". Re-run with --science-fixes apply to auto-normalise {target}.sfr."
+        )
+        fix = (
+            f"Normalise {target}.sfr (or adjust surface fractions) so they sum to 1.0"
+        )
+    surface = target or summed.largest
+    return LandCoverSumResult(
+        band="auto_fix",
+        severity="WARNING",
+        total=summed.total,
+        difference=summed.difference,
+        max_surface=surface,
+        correction=None if target is None else correction,
+        violation=_land_cover_violation(
+            replace(
+                finding,
+                path=f"{surface}.sfr",
+                message=f"{finding.message}{ending}",
+                fix=fix,
+            )
         ),
     )
 

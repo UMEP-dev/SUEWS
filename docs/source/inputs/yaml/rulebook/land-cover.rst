@@ -56,7 +56,7 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - Check that observed soil moisture describes every contributing soil store.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`
-     - Require a positive finite ``lai_max`` on active vegetated surfaces.
+     - On each surface (``evetr``, ``dectr`` and ``grass``), when ``sfr`` is above 0, ``lai_max`` must be above 0 m2 m-2.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Positive minimum LAI <validation-rule-vegetation-lai-min-positive>`
      - Require LAI above zero where an LAI growth or senescence exponent is negative.
@@ -68,7 +68,7 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - Require finite SPARTACUS inputs and valid stream and vegetation counts.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
-     - For each site, sums the surface fractions (``sfr``) under ``properties.land_cover``.
+     - On each surface (``paved``, ``bldgs``, ``evetr``, ``dectr``, ``grass``, ``bsoil`` and ``water``), ``sfr`` must be a number from 0 to 1, and the values must add up to 1.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Usable scheme site values <validation-rule-site-scheme-scalars-present>`
      - Refuse scheme-gated site scalars the engine cannot use.
@@ -453,17 +453,15 @@ Positive maximum LAI
 
 *Applies when:* active vegetated surfaces (sfr > 0).
 
-Require a positive finite ``lai_max`` on active vegetated surfaces.
-
-An explicit ``lai_max`` on an active (``sfr > 0``) evergreen-tree,
-deciduous-tree or grass surface must be a finite number above zero. A
-missing value is left to the missing-parameter checks.
+On each surface (``evetr``, ``dectr`` and ``grass``), when ``sfr`` is above 0,
+``lai_max`` must be above 0 m2 m-2. A missing value is left to the missing-
+parameter checks.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.evetr.lai.lai_max <laiparams.lai_max>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.lai.lai_max <laiparams.lai_max>`, :input:option:`sites[*].properties.land_cover.grass.sfr <grassproperties.sfr>`, :input:option:`sites[*].properties.land_cover.grass.lai.lai_max <laiparams.lai_max>`
 
 .. _validation-rule-vegetation-lai-min-positive:
 
@@ -558,16 +556,16 @@ Surface fractions sum to one
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``land_cover_sum_kernel``
 
-For each site, sums the surface fractions (``sfr``) under
-``properties.land_cover``. A total within 1e-6 of 1.0 passes, a total within
-1e-4 is a non-blocking warning, and a larger difference is a blocking error.
-All-zero, non-finite or out-of-range fractions are also blocking errors.
+On each surface (``paved``, ``bldgs``, ``evetr``, ``dectr``, ``grass``,
+``bsoil`` and ``water``), ``sfr`` must be a number from 0 to 1, and the values
+must add up to 1. A difference of up to 1e-06 passes, one of up to 0.0001 is a
+warning, and a larger one is an error. The values cannot all be zero.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`land_cover.all_fractions_zero`, :term:`land_cover.fraction_drift`, :term:`land_cover.fraction_sum`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].properties.land_cover.paved.sfr <pavedproperties.sfr>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.grass.sfr <grassproperties.sfr>`, :input:option:`sites[*].properties.land_cover.bsoil.sfr <bsoilproperties.sfr>`, :input:option:`sites[*].properties.land_cover.water.sfr <waterproperties.sfr>`
 
 .. _validation-rule-site-scheme-scalars-present:
 

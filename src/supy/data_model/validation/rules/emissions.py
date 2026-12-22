@@ -217,17 +217,6 @@ def detailed_emissions(method):
     return isinstance(method, int) and method // 10 in range(5) and method % 10 in {4, 5, 6}
 
 
-def traffic_basis_error(site, basis):
-    """Return the message for a traffic-rate basis the kernel does not handle."""
-    if not isinstance(basis, float) or basis in {1.0, 2.0}:
-        return None
-    return (
-        f"{site}: anthropogenic_emissions.co2.type_traffic_rate ({basis:g}) must "
-        "be 1 (traffic rate per area) or 2 (traffic rate per capita) when a "
-        "detailed emissions method reads it"
-    )
-
-
 def biogenic_family(method):
     """Return the biogenic family of a supported emissions code."""
     if (

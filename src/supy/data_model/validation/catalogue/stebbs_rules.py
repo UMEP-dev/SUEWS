@@ -10,7 +10,7 @@ from ..core.yaml_helpers import read_section
 from ..problem_codes import CHECK_PASSED
 from ..read_conditions import absent_field_code
 from ..rules import hard_invariants as checks
-from ..rules.hard_invariants import check_stebbs_internal_shading
+from ..rules.definitions import INTERNAL_SHADING
 from ..rules.site_kernels import scalar_value_code
 from ..rules.typed_view import (
     WAVE1_FIELD_KINDS,
@@ -23,6 +23,7 @@ from ..rules.typed_view import (
     stebbs_switch as _switch,
 )
 from .rules_core import (
+    Reading,
     RulesRegistry,
     ValidationResult,
 )
@@ -334,79 +335,35 @@ def check_daylight_control(context):
     return results
 
 
-@RulesRegistry.add_rule(
-    "internal_shading",
-    category="MODEL_OPTIONS",
-    blocking_class="invariant",
-    fix="none",
-    reads=("model.physics.stebbs", "sites.*.properties.stebbs"),
+@RulesRegistry.add_definition(
+    INTERNAL_SHADING,
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.stebbs.internal_shading",),
-    when_description="STEBBS active",
-    level="config_runnable",
-    codes=(
-        "field.missing",
-        "field.needed_by_scheme",
-        "value.not_allowed",
-        "value.not_finite",
-        "value.out_of_range",
-        "value.wrong_type",
-    ),
 )
 def check_internal_shading(context):
-    """Validate the STEBBS internal window-shading controls.
-
-    Applies when STEBBS is active. When set,
-    ``internal_shading`` must be 0, 1 or 2, and the shading inputs the
-    selected mode needs (``reduction_factor_shading``,
-    ``temperature_threshold_shading`` and ``radiation_threshold_shading``)
-    must be set and within bounds, checked with the same invariant the data
-    model applies.
-    An unset mode is not reported by this rule.
-
-    Parameters
-    ----------
-    context : ValidationContext
-        Immutable validation context; rules read the configuration through
-        ``context.view``.
-
-    Returns
-    -------
-    list of ValidationResult
-        One result per finding (empty when nothing is reported).
-    """
+    """Read the shading mode and its inputs on each site with STEBBS active."""
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
-    results = []
-
     if view.physics.stebbs_method not in (1, 2):
-        return results
-
+        return
     for site in view.sites:
         stebbs = _section(site, "stebbs")
         if stebbs is None:
             continue
-        shading_mode = classify_entry(stebbs.get("internal_shading", 0)).for_kernel()
-        values = {
-            field_name: read_field(stebbs, field_name, Kind.FLOAT).for_kernel()
-            for field_name in (
-                "reduction_factor_shading",
-                "temperature_threshold_shading",
-                "radiation_threshold_shading",
-            )
-        }
-        violations = check_stebbs_internal_shading(
-            shading_mode,
-            values,
-            present_fields=set(stebbs),
-            require_explicit_presence=True,
+        mode, *inputs = INTERNAL_SHADING.fields
+        yield Reading(
             site_index=site.index,
             site_gridid=site.gridid,
+            values={
+                mode: classify_entry(stebbs.get(mode, 0)).for_kernel(),
+                **{
+                    name: read_field(stebbs, name, Kind.FLOAT).for_kernel()
+                    for name in inputs
+                },
+            },
+            supplied=set(stebbs),
         )
-        results.extend(ValidationResult.from_violation(v) for v in violations)
-
-    return results
 
 
 @RulesRegistry.add_rule(

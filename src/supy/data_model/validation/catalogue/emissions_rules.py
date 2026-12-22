@@ -18,6 +18,7 @@ from ...core.type import (
 from ..pipeline.document import unwrap_entry
 from ..read_conditions import absent_field_code
 from ..required_fields import BIOGENIC_CO2_REQUIRED, LAI_POWER_REQUIRED
+from ..rules.definitions import TRAFFIC_RATE_BASIS
 from ..rules.emissions import (
     CO2_FIELDS,
     DAYS,
@@ -30,13 +31,12 @@ from ..rules.emissions import (
     emission_errors,
     missing_co2_parameters,
     profile_finiteness,
-    traffic_basis_error,
     vegetated_issues,
 )
 from ..rules.hard_invariants import is_modelled_irrigation_active
 from ..rules.land_cover_kernels import NON_WATER_SURFACE_NAMES
 from ..rules.typed_view import model_block, model_number, surface_fraction
-from .rules_core import RulesRegistry, ValidationResult
+from .rules_core import Reading, RulesRegistry, ValidationResult
 
 _SWITCH = "model.physics.emissions"
 _SITES = ("sites.*.name", "sites.*.gridiv")
@@ -274,34 +274,17 @@ def validate_anthropogenic_emission_inputs(context):
     ]
 
 
-_TRAFFIC_BASIS = "anthropogenic_emissions.co2.type_traffic_rate"
-
-
 def _detailed_emissions(view):
     return detailed_emissions(resolve_emissions_code(view.physics.raw))
 
 
-@RulesRegistry.add_rule(
-    "traffic_rate_basis",
-    category="EMISSIONS",
-    blocking_class="invariant",
-    reads=(*_SITES, _SWITCH, f"sites.*.properties.{_TRAFFIC_BASIS}"),
-    switch_paths=(_SWITCH,),
+@RulesRegistry.add_definition(
+    TRAFFIC_RATE_BASIS,
+    switch_paths=TRAFFIC_RATE_BASIS.options,
     when=_detailed_emissions,
-    when_description=(
-        "emissions is a detailed method (4-6, 14-16, 24-26, 34-36 or 44-46)"
-    ),
-    codes=("value.not_allowed",),
 )
 def validate_traffic_rate_basis(context):
-    """Require a traffic-rate basis of 1 (per area) or 2 (per capita).
-
-    The detailed emissions methods read
-    ``anthropogenic_emissions.co2.type_traffic_rate`` and stop the run for any
-    other number, infinity and NaN included, quoted or not. A missing or null
-    value is left to ``active_scheme_nulls``, and other text to its field check.
-    """
-    results = []
+    """Read ``type_traffic_rate`` as the number the model takes it for."""
     for site in context.view.sites:
         co2 = _section(site.properties, "anthropogenic_emissions.co2")
         if co2 is None:
@@ -311,12 +294,14 @@ def validate_traffic_rate_basis(context):
             # Only NaN and infinity are still text here; the model reads neither.
             with suppress(ValueError):
                 basis = float(basis)
-        message = traffic_basis_error(site.model_name, basis)
-        if message is not None:
-            results.append(
-                _result(site, _TRAFFIC_BASIS, message, "value.not_allowed")
-            )
-    return results
+        yield Reading(
+            site_index=site.index,
+            site_gridid=site.model_gridiv,
+            # Anything still not a float is left to the field's own check.
+            values={"type_traffic_rate": basis if isinstance(basis, float) else None},
+            facts={"site": site.model_name},
+            path_root=f"sites[{site.index}].properties.",
+        )
 
 
 @RulesRegistry.add_rule(

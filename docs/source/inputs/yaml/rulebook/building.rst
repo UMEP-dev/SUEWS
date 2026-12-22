@@ -29,7 +29,7 @@ Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites
      - Validate the STEBBS hot-water flow profile.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Internal window shading <validation-rule-internal-shading>`
-     - Validate the STEBBS internal window-shading controls.
+     - ``internal_shading`` must be 0 (disabled), 1 (always active) or 2 (controlled).
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
      - Validate building-material inputs for the STEBBS capacitance option.
@@ -181,21 +181,18 @@ Internal window shading
 
 *Applies when:* STEBBS active.
 
-Validate the STEBBS internal window-shading controls.
-
-Applies when STEBBS is active. When set,
-``internal_shading`` must be 0, 1 or 2, and the shading inputs the
-selected mode needs (``reduction_factor_shading``,
-``temperature_threshold_shading`` and ``radiation_threshold_shading``)
-must be set and within bounds, checked with the same invariant the data
-model applies.
-An unset mode is not reported by this rule.
+``internal_shading`` must be 0 (disabled), 1 (always active) or 2 (controlled).
+When ``internal_shading`` is 1 or 2, ``reduction_factor_shading`` must be set
+and between 0 and 1. When ``internal_shading`` is 2,
+``temperature_threshold_shading`` must be set and above -273.15 degC. When
+``internal_shading`` is 2, ``radiation_threshold_shading`` must be set and at
+least 0 W m-2. An unset mode is not reported by this rule.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_allowed`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.stebbs.internal_shading <stebbsproperties.internal_shading>`, :input:option:`sites[*].properties.stebbs.reduction_factor_shading <stebbsproperties.reduction_factor_shading>`, :input:option:`sites[*].properties.stebbs.temperature_threshold_shading <stebbsproperties.temperature_threshold_shading>`, :input:option:`sites[*].properties.stebbs.radiation_threshold_shading <stebbsproperties.radiation_threshold_shading>`
 
 .. _validation-rule-rcmethod:
 

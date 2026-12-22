@@ -10,7 +10,7 @@ site scalars without a default (``lat``, ``lng``, ``alt``, ``timezone``,
 ``{}`` is a block built from its defaults.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import cache
@@ -48,6 +48,7 @@ from ..required_fields import (
     WATER_USE_MODELLED,
 )
 from ..rules.advisory import estimate_building_fai
+from ..rules.definitions import ROUGHNESS_LENGTH_ORDER
 from ..rules.hard_invariants import (
     ROUGHNESS_ELEMENT_FIELDS,
     check_dls_doy_pair,
@@ -63,7 +64,6 @@ from ..rules.site_kernels import (
     check_forcing_height_gap,
     check_irrigation_engine_inputs,
     check_irrigation_faut,
-    check_roughness_length_order,
     check_site_required_fields,
     check_site_scheme_scalars,
     computed_roughness_heights,
@@ -78,7 +78,7 @@ from ..rules.site_kernels import (
 )
 from ..rules.typed_view import SiteView, TypedConfigView, as_float, surface_fraction
 from .physics_rules import initial_dectr_porosity, seasonal_dectr_porosities
-from .rules_core import RulesRegistry, ValidationContext, ValidationResult
+from .rules_core import Reading, RulesRegistry, ValidationContext, ValidationResult
 
 _FLOAT = TypeAdapter(float)
 _INT = TypeAdapter(int)
@@ -387,67 +387,29 @@ def _roughness_inputs_read(view: TypedConfigView) -> bool:
     return _scheme_activity(view).roughness_in_active
 
 
-@RulesRegistry.add_rule(
-    "roughness_length_order",
-    category="SITE",
-    blocking_class="invariant",
-    fix="none",
-    reads=(
-        "model.physics.roughness_length_momentum",
-        "model.physics.roughness_sublayer",
-        "sites.*.properties.z0m_in",
-        "sites.*.properties.zdm_in",
-        *_SITE_IDENTITY_READS,
-    ),
+@RulesRegistry.add_definition(
+    ROUGHNESS_LENGTH_ORDER,
     read_when_paths=("sites.*.properties.z0m_in",),
-    switch_paths=(
-        "model.physics.roughness_length_momentum",
-        "model.physics.roughness_sublayer",
-    ),
-    when_description="z0m_in and zdm_in are read (fixed momentum roughness or RSL other than HF08)",
-    level="config_runnable",
-    codes=("value.wrong_order",),
+    switch_paths=ROUGHNESS_LENGTH_ORDER.options,
 )
-def validate_roughness_length_order(
-    context: ValidationContext,
-) -> list[ValidationResult]:
-    """Refuse a roughness length ``z0m_in`` not below the displacement ``zdm_in``.
-
-    Parameters
-    ----------
-    context : ValidationContext
-        Immutable validation context; rules read the configuration through
-        ``context.view``.
-
-    Returns
-    -------
-    list of ValidationResult
-        One result per site where ``z0m_in >= zdm_in``.
-
-    Notes
-    -----
-    Missing or null ``z0m_in`` / ``zdm_in`` values are reported by
-    ``site_required_scheme_fields``; values that are not finite numbers are
-    left to their fields.
-    """
+def validate_roughness_length_order(context: ValidationContext) -> Iterator[Reading]:
+    """Read ``z0m_in`` and ``zdm_in`` where the roughness options use them."""
     view = _view(context)
     if not _roughness_inputs_read(view):
-        return []
-    results: list[ValidationResult] = []
+        return
     for site in view.sites:
         props = _properties(site)
         if props is None:
             continue
-        z0m = _field_value(props, "site", "z0m_in")
-        zdm = _field_value(props, "site", "zdm_in")
-        if z0m is _UNCOERCIBLE or zdm is _UNCOERCIBLE:
-            continue
-        finding = check_roughness_length_order(z0m, zdm, site.model_name)
-        if finding is not None:
-            results.append(
-                _error(site, "z0m_in", "value.wrong_order", finding)
-            )
-    return results
+        yield Reading(
+            site_index=site.index,
+            site_gridid=site.model_gridiv,
+            values={
+                name: _field_value(props, "site", name)
+                for name in ROUGHNESS_LENGTH_ORDER.fields
+            },
+            facts={"site": site.model_name},
+        )
 
 
 def _fixed_roughness(view: TypedConfigView) -> bool:

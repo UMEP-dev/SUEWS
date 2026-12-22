@@ -23,6 +23,7 @@ def function_name(context):
 
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
+from functools import wraps
 import logging
 from types import MappingProxyType
 from typing import Any, Literal, Optional
@@ -42,6 +43,8 @@ from ..problem_codes import (
     SHARED_EXECUTION_CODES,
     is_known_problem_code,
 )
+from ..rules.definitions import LAND_COVER_SUM
+from ..rules.templates import Definition, judge
 from ..rules.typed_view import TypedConfigView, stebbs_switch as _switch
 from ..read_conditions import absent_field_code
 from ..rules.site_kernels import switch_value_code
@@ -325,6 +328,39 @@ class RuleMetadata:
         return self.fix == "multiple" or (
             self.fix == "unique" and (self.physics or self.destructive)
         )
+
+
+def definition_metadata(definition: Definition, **options: Any) -> RuleMetadata:
+    """Return the catalogue entry of a rule that is a :class:`Definition`.
+
+    The fields, codes and rulebook text come from the definition. *options*
+    sets the other :class:`RuleMetadata` fields.
+    """
+    return RuleMetadata(
+        rule_id=definition.rule_id,
+        category=definition.category,
+        reads=definition.reads(),
+        when_description=definition.when_description,
+        description=definition.statement(),
+        codes=definition.codes(),
+        **options,
+    )
+
+
+@dataclass(frozen=True, kw_only=True)
+class Reading:
+    """The values one instance of a definition reads, and where they are."""
+
+    site_index: int
+    site_gridid: Any
+    #: Each value by the name the definition gives its field.
+    values: Mapping[str, Any]
+    #: The fields the user wrote, where a default does not count as given.
+    supplied: Collection[str] | None = None
+    #: Words for the messages, such as the site label and the surface.
+    facts: Mapping[str, Any] = field(default_factory=dict)
+    #: Put before the reported path by a rule that gives the full path.
+    path_root: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1271,32 +1307,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         level="config_runnable",
         codes=("field.missing", "field.needed_by_scheme", "value.wrong_type"),
     ),
-    "land_cover_sum_kernel": RuleMetadata(
-        rule_id="land_cover_sum_kernel",
-        description=(
-            "For each site, sums the surface fractions (``sfr``) under "
-            "``properties.land_cover``. A total within 1e-6 of 1.0 passes, a total "
-            "within 1e-4 is a non-blocking warning, and a larger difference is a "
-            "blocking error. All-zero, non-finite or out-of-range fractions are "
-            "also blocking errors."
-        ),
-        category="LAND_COVER",
-        blocking_class="invariant",
-        fix="none",
-        reads=("sites.*.properties.land_cover",),
-        when_description="always",
-        level="config_runnable",
-        codes=(
-            "field.missing",
-            "field.needed_by_scheme",
-            "land_cover.all_fractions_zero",
-            "land_cover.fraction_drift",
-            "land_cover.fraction_sum",
-            "value.not_finite",
-            "value.out_of_range",
-            "value.wrong_type",
-        ),
-    ),
+    "land_cover_sum_kernel": definition_metadata(LAND_COVER_SUM),
     # Scientific fix planners (consent-gated when physics=True or destructive=True)
     "land_cover_fraction_fix": RuleMetadata(
         rule_id="land_cover_fraction_fix",
@@ -2340,6 +2351,54 @@ class RulesRegistry:
             cls.rules[rule_id] = rule_fn
             cls.rule_metadata[rule_id] = meta
             return rule_fn
+
+        return decorator
+
+    @classmethod
+    def add_definition(cls, definition: Definition, **options: Any):
+        """Register a rule whose judgement is a :class:`Definition`.
+
+        The decorated function only reads: it yields one :class:`Reading` for
+        each place the rule applies. The registered rule judges them and
+        builds the results, so it is called like any other rule.
+
+        Parameters
+        ----------
+        definition : Definition
+            The rule.
+        **options
+            Further :class:`RuleMetadata` fields, such as ``when``.
+        """
+
+        def decorator(read):
+            @wraps(read)
+            def rule(context) -> list[ValidationResult]:
+                return [
+                    ValidationResult(
+                        status="ERROR",
+                        category=definition.category,
+                        parameter=finding.path,
+                        path=f"{reading.path_root}{finding.path}",
+                        site_index=reading.site_index,
+                        site_gridid=reading.site_gridid,
+                        message=finding.message,
+                        suggested_value=finding.fix or None,
+                        code=finding.code,
+                        verdict="needs_input",
+                    )
+                    for reading in read(context)
+                    for finding in judge(
+                        definition,
+                        reading.values,
+                        supplied=reading.supplied,
+                        **reading.facts,
+                    )
+                ]
+
+            return cls.add_rule(
+                definition.rule_id,
+                metadata=definition_metadata(definition, **options),
+            )(rule)
 
         return decorator
 

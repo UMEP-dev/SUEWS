@@ -32,7 +32,7 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
      - Validate the forcing height against building and effective RSL canopy height.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Roughness length below displacement height <validation-rule-roughness-length-order>`
-     - Refuse a roughness length ``z0m_in`` not below the displacement ``zdm_in``.
+     - ``z0m_in`` must be less than ``zdm_in``.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
      - Refuse site fields and blocks that are null where the model needs them.
@@ -41,7 +41,7 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
      - Validate site coordinates and related location parameters.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Traffic rate basis <validation-rule-traffic-rate-basis>`
-     - Require a traffic-rate basis of 1 (per area) or 2 (per capita).
+     - ``type_traffic_rate`` must be 1 (per area) or 2 (per capita).
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
      - Check snow water retention, albedo, emissivity and reset thresholds.
@@ -192,17 +192,15 @@ Roughness length below displacement height
 
 *Applies when:* z0m_in and zdm_in are read (fixed momentum roughness or RSL other than HF08).
 
-Refuse a roughness length ``z0m_in`` not below the displacement ``zdm_in``.
-
-Missing or null ``z0m_in`` / ``zdm_in`` values are reported by
-``site_required_scheme_fields``; values that are not finite numbers are
-left to their fields.
+``z0m_in`` must be less than ``zdm_in``. Missing or null values are reported by
+``site_required_scheme_fields``; values that are not finite numbers are left to
+their fields.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.wrong_order`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`
 
 .. _validation-rule-site-required-scheme-fields:
 
@@ -280,11 +278,8 @@ Traffic rate basis
 
 *Applies when:* emissions is a detailed method (4-6, 14-16, 24-26, 34-36 or 44-46).
 
-Require a traffic-rate basis of 1 (per area) or 2 (per capita).
-
-The detailed emissions methods read
-``anthropogenic_emissions.co2.type_traffic_rate`` and stop the run for any
-other number, infinity and NaN included, quoted or not. A missing or null
+``type_traffic_rate`` must be 1 (per area) or 2 (per capita). The run stops on
+any other number, infinity and NaN included, quoted or not. A missing or null
 value is left to ``active_scheme_nulls``, and other text to its field check.
 
 .. container:: rulebook-refs

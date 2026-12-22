@@ -217,13 +217,14 @@ def check_roughness_length_order(z0m: Any, zdm: Any, site_name: str) -> str | No
     Only finite real numbers are compared; anything else is left to the
     field's own check.
     """
-    if (
-        _is_finite_real_number(z0m)
-        and _is_finite_real_number(zdm)
-        and float(z0m) >= float(zdm)
-    ):
-        return f"{site_name}: z0m_in ({z0m}) must be less than zdm_in ({zdm})"
-    return None
+    # The templates name refused values with this module's classifier.
+    from .definitions import ROUGHNESS_LENGTH_ORDER  # ruff: ignore[import-outside-top-level]
+    from .templates import judge  # ruff: ignore[import-outside-top-level]
+
+    found = judge(
+        ROUGHNESS_LENGTH_ORDER, {"z0m_in": z0m, "zdm_in": zdm}, site=site_name
+    )
+    return found[0].message if found else None
 
 
 def forcing_height_margin(z0m: float) -> float:

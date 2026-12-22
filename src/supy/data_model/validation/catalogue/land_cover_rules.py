@@ -6,12 +6,13 @@ matching ``SUEWSConfig`` validator calls the same kernel, so both report the
 same text (the engine-contract pass drops a finding a rule already reported).
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import replace
 from typing import Any
 
 from ..core.yaml_helpers import read_section
-from ..rules.hard_invariants import InvariantViolation
+from ..rules.definitions import VEGETATION_LAI_MAX_POSITIVE
+from ..rules.hard_invariants import InvariantViolation, finite_float
 from ..rules.land_cover_kernels import (
     NON_WATER_SURFACE_NAMES,
     VEGETATED_SURFACES,
@@ -19,7 +20,6 @@ from ..rules.land_cover_kernels import (
     WATER_DISTRIBUTION_SURFACE_ORDER,
     SoilObservationSite,
     SoilObservationSurface,
-    check_active_veg_lai_max,
     check_deciduous_porosity_range,
     check_drainage_coefficients,
     check_lai_ranges,
@@ -40,7 +40,7 @@ from ..rules.typed_view import (
     surface_fraction,
 )
 from .emissions_rules import modelled_lai
-from .rules_core import RulesRegistry, ValidationResult
+from .rules_core import Reading, RulesRegistry, ValidationResult
 
 _VEGETATED_NAMES: tuple[str, ...] = tuple(name for name, _ in VEGETATED_SURFACES)
 
@@ -454,68 +454,25 @@ def validate_soil_depth_capacity(context) -> list[ValidationResult]:
     return results
 
 
-@RulesRegistry.add_rule(
-    "vegetation_lai_max_positive",
-    category="LAND_COVER",
-    blocking_class="invariant",
-    fix="none",
-    reads=(
-        "sites.*.name",
-        "sites.*.gridiv",
-        "sites.*.properties.land_cover",
-    ),
-    when=_when_active_vegetation,
-    when_description="active vegetated surfaces (sfr > 0)",
-    level="config_runnable",
-    codes=(
-        "field.missing",
-        "field.needed_by_scheme",
-        "value.not_finite",
-        "value.out_of_range",
-        "value.wrong_type",
-    ),
+@RulesRegistry.add_definition(
+    VEGETATION_LAI_MAX_POSITIVE, when=_when_active_vegetation
 )
-def validate_vegetation_lai_max_positive(context) -> list[ValidationResult]:
-    """Require a positive finite ``lai_max`` on active vegetated surfaces.
-
-    An explicit ``lai_max`` on an active (``sfr > 0``) evergreen-tree,
-    deciduous-tree or grass surface must be a finite number above zero. A
-    missing value is left to the missing-parameter checks.
-
-    Parameters
-    ----------
-    context : ValidationContext
-        Immutable validation context; rules read the configuration through
-        ``context.view``.
-
-    Returns
-    -------
-    list of ValidationResult
-        One result per finding (empty when nothing is reported).
-    """
-    results: list[ValidationResult] = []
+def validate_vegetation_lai_max_positive(context) -> Iterator[Reading]:
+    """Read ``lai_max`` and ``sfr`` on each vegetated surface."""
     for site, surface, props, sfr in _iter_active_surfaces(
         context, _VEGETATED_NAMES
     ):
         lai = read_section(props, "lai").mapping
         if not isinstance(lai, Mapping):
             continue
-        issue = check_active_veg_lai_max(
-            site_label=_site_label(site),
+        raw = read_field(lai, "lai_max").for_kernel()
+        value = finite_float(raw)
+        yield Reading(
             site_index=site.index,
-            surface=surface,
-            sfr=sfr,
-            lai_max=read_field(lai, "lai_max").for_kernel(),
+            site_gridid=site.model_gridiv,
+            values={"sfr": sfr, "lai_max": raw if value is None else value},
+            facts={"site": _site_label(site), "surface": surface},
         )
-        if issue is not None:
-            results.append(
-                _issue_result(
-                    issue,
-                    site,
-                    surface=f"{surface}.lai",
-                )
-            )
-    return results
 
 
 def _when_modelled_lai(view: TypedConfigView) -> bool:

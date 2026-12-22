@@ -1998,8 +1998,6 @@ def _diag_staged_phase_a(mode: str) -> DiagnosticRunner:
         user_file.write_text("model: {}\n", encoding="utf-8")
 
         def _stub(**_kwargs: Any) -> PhaseReport:
-            if mode == "exception":
-                raise RuntimeError("staged boom")
             if mode == "clean":
                 uptodate_file.write_text("# Updated YAML\nmodel: {}\n", encoding="utf-8")
                 report_file.write_text("ok\n", encoding="utf-8")

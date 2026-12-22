@@ -140,7 +140,9 @@ def test_validate_config_reports_what_validate_reports(tmp_path):
 
 
 def test_nothing_is_rendered_or_written_by_default(tmp_path, monkeypatch):
-    path = _write(tmp_path / "cfg.yml")
+    # An older-schema file, whose converted text was rendered even when no
+    # document was asked for.
+    path = _write(tmp_path / "cfg.yml", _OLDER.read_text(encoding="utf-8"))
     clean = validate(path).to_dict()
     monkeypatch.setattr(engine.phase_a, "_dump_yaml_text", _boom)
     monkeypatch.setattr(engine, "_render_structure_document", _boom)
@@ -312,7 +314,46 @@ def test_the_older_staged_runner_reports_an_exception_as_incomplete(tmp_path, mo
     )
 
     (finding,) = [i for i in phase.issues if i.rule_id == "pipeline_exception"]
-    assert finding.verdict == "incomplete"
+    assert (finding.verdict, finding.category) == ("incomplete", "PIPELINE")
+
+
+def test_the_older_staged_science_runner_reports_an_exception_as_incomplete(
+    tmp_path, monkeypatch
+):
+    updated = _write(tmp_path / "updated.yml")
+    monkeypatch.setattr(orchestrator, "run_science_check", _boom)
+
+    phase = orchestrator._run_phase_b(
+        str(tmp_path / "user.yml"), str(updated), None,
+        str(tmp_path / "science.yml"), str(tmp_path / "science.txt"),
+        str(tmp_path / "report.txt"), phase_a_performed=True, silent=True,
+    )
+
+    (finding,) = [i for i in phase.issues if i.rule_id == "pipeline_exception"]
+    assert (finding.verdict, finding.category) == ("incomplete", "PIPELINE")
+
+
+def test_a_path_that_fails_names_the_file(tmp_path, monkeypatch):
+    path = _write(tmp_path / "cfg.yml")
+    _break_science_checks(monkeypatch)
+    assert validate(path).phases[0].yaml_in == str(path.resolve())
+
+
+def test_a_failed_replacement_keeps_the_backups(tmp_path, monkeypatch):
+    path = _write(tmp_path / "cfg.yml")
+    assert publish(validate(path, _RENDER)).written
+    report = validate(path, _RENDER)
+
+    def fail_after_backup(publish_map, workspace, final_report):
+        (Path(workspace) / "previous_0").write_text("backup", encoding="utf-8")
+        raise RuntimeError("mid-publication")
+
+    monkeypatch.setattr(orchestrator, "_publish_abc_outputs", fail_after_backup)
+    result = publish(report)
+
+    assert not result.written
+    (workspace,) = [n for n in os.listdir(tmp_path) if n.startswith(".suews-validate-")]
+    assert (tmp_path / workspace / "previous_0").is_file()
 
 
 def test_a_workspace_left_behind_is_a_warning_after_publishing(tmp_path, monkeypatch):

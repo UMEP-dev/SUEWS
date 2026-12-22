@@ -1480,6 +1480,7 @@ def _write_outputs(
     named_before = [
         {name: getattr(report, name) for name in path_fields} for report in phases
     ]
+    replacing = False
     try:
         staged_yaml = workspace / final_yaml.name
         staged_report = workspace / final_report.name
@@ -1513,6 +1514,7 @@ def _write_outputs(
             final_report: staged_report,
             report_json_sidecar(final_report): report_json_sidecar(staged_report),
         }
+        replacing = True
         _publish_abc_outputs(publish_map, workspace, final_report)
     except BaseException as exc:
         for report, before in zip(phases, named_before):
@@ -1520,9 +1522,11 @@ def _write_outputs(
                 setattr(report, name, value)
         if isinstance(exc, OSError):
             raise ABCOutputError(exc, workspace) from exc
-        if isinstance(exc, Exception):
-            # Not a write failure, so nothing in the workspace is evidence.
-            # An interruption leaves it, as the rollback may need it.
+        if isinstance(exc, Exception) and not replacing:
+            # Nothing was replaced yet, so the workspace holds only staged
+            # copies. Once replacing has begun it may hold the only backups
+            # of earlier outputs, and an interruption may leave it mid-way:
+            # both keep it.
             shutil.rmtree(workspace, ignore_errors=True)
         raise
     cleanup_warning = None

@@ -3192,7 +3192,7 @@ def validate(
             raise
         logger_supy.debug("Validation could not finish", exc_info=True)
         return _internal_error_report(
-            exc, mode_norm, forcing_norm, fixes_norm, options
+            exc, source if is_path else None, mode_norm, forcing_norm, fixes_norm, options
         )
     report._source_path = source_path
     report._render_requested = options.render_document
@@ -3202,6 +3202,7 @@ def validate(
 
 def _internal_error_report(
     exc: Exception,
+    source: str | Path | None,
     mode_norm: str,
     forcing_norm: str,
     fixes_norm: str,
@@ -3210,6 +3211,12 @@ def _internal_error_report(
     """Report an exception that no check handled as one incomplete finding."""
     detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
     message = f"Validation could not finish: {detail}"
+    yaml_in = None
+    if source is not None:
+        try:
+            yaml_in = str(Path(source).resolve())
+        except (OSError, RuntimeError):  # The failure may be the path itself.
+            yaml_in = str(source)
     phase = PhaseReport(
         phase="A",
         issues=[
@@ -3223,6 +3230,7 @@ def _internal_error_report(
                 rule_id="pipeline_exception",
             )
         ],
+        yaml_in=yaml_in,
     )
     phase.extra["rule_evaluations"] = missing_run_ready_records(
         [phase],

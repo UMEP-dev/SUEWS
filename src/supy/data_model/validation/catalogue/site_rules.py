@@ -725,8 +725,9 @@ def validate_macdonald_roughness_length(
 
     Notes
     -----
-    - The roughness length is lowest when the deciduous trees are barest, so it
-      is judged at every porosity they start with or can reach.
+    - The porosity of deciduous trees changes with their leaves. The roughness
+      length is judged at the porosity they start with and at both limits they
+      can reach.
     - A missing, null or non-numeric input is left to its own checks.
     """
     view = _view(context)

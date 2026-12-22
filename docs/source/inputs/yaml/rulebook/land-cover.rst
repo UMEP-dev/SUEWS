@@ -562,8 +562,9 @@ fraction nears 1 or the frontal area index nears zero. Paved, grass, bare
 soil and water surfaces add their own roughness; without them nothing is
 left, and the wind profile has no value.
 
-- The roughness length is lowest when the deciduous trees are barest, so it
-  is judged at every porosity they start with or can reach.
+- The porosity of deciduous trees changes with their leaves. The roughness
+  length is judged at the porosity they start with and at both limits they
+  can reach.
 - A missing, null or non-numeric input is left to its own checks.
 
 .. container:: rulebook-refs

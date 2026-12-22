@@ -116,7 +116,9 @@ kernel:
       Inputs are finite, so this needs a numerical failure in the run.
     known_gap: >-
       Such failures have been seen with EHC storage heat, and with a very
-      small roughness length and heat roughness 3.
+      small roughness length and heat roughness 3. The MacDonald method can also
+      give a length of zero between the porosities the rule judges, on a site
+      that buildings cover almost completely with traces of trees and ground.
   111:  # SPARTACUS geometry, stream or region counts, or a failure in its solver
     stops: 19
     refused_by: [spartacus_geometry, vertical_layer_dimensions, spartacus_inputs_present]

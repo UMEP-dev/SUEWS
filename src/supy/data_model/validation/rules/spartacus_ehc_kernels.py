@@ -786,8 +786,8 @@ def _highest_vegetation_albedo(
     A run starts with ``alb_id``; one that is omitted or null is derived from
     the initial LAI, as ``SUEWSConfig`` does. The albedo then follows the LAI
     and stays between ``alb_min`` and ``alb_max``, as in ``update_Veg``, which
-    changes it only where ``lai_max`` is greater than ``lai_min``. None means an
-    input is unusable.
+    changes it only where ``lai_max`` is greater than ``lai_min``. Without usable
+    limits the start counts, and without a usable start the albedo is None.
     """
     from ...core.site import (  # ruff: ignore[import-outside-top-level]
         LAIParams,

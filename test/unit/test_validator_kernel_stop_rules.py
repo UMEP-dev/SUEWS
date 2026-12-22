@@ -293,6 +293,16 @@ _ALBEDO_CASES = _params(
         mode="dev",
         remove=(_GRASS_ALBEDO,),
     ),
+    Case(
+        "direct-albedo-off-ground",
+        {
+            **_STEBBS,
+            _SITE + "spartacus.use_sw_direct_albedo.value": 0.0,
+            f"{_GROUND}.value": 12.0,
+        },
+        mode="dev",
+        status="not_applicable",
+    ),
     # Independent counter-examples (#3067).
     *(
         Case(
@@ -1331,16 +1341,16 @@ def test_messages_name_the_facts_the_issues_ask_for() -> None:
     assert "2 (traffic rate per capita)" in message
 
     albedo = supy.validate_config(
-        _edited({**_STEBBS, **_DIRECT_ON, f"{_GROUND}.value": 12.0}),
+        _edited({**_STEBBS, **_DIRECT_ON, f"{_GROUND}.value": 5.0}),
         mode="dev",
         forcing="off",
     )
     (message,) = [
         i.message for i in albedo.errors if i.rule_id == "spartacus_direct_albedo"
     ]
-    assert "1.2 for paved" in message
-    assert "2.52 for grass (land_cover.grass.alb_max: 0.21)" in message
-    assert "ground_albedo_dir_mult_fact (12)" in message
+    assert "1.05 for grass (land_cover.grass.alb_max: 0.21)" in message
+    assert "paved" not in message
+    assert "ground_albedo_dir_mult_fact (5)" in message
 
     bare = supy.validate_config(
         _edited({**_STEBBS, **_DIRECT_ON, **_NO_GROUND, f"{_GROUND}.value": 6.4}),

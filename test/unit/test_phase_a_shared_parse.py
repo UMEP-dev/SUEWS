@@ -391,13 +391,16 @@ def test_cli_phase_a_reports_mixed_legacy_and_canonical_soil_contracts(
 
     exit_code, envelope = _invoke_phase_a_cli(tmp_path, monkeypatch, source)
     assert exit_code == 1, envelope
-    # The entry refuses the file before any document exists, so the
-    # findings are in the envelope and nothing is written.
-    assert envelope["data"]["report_file"] is None
+    # The entry refuses the document it read: the reports say why, and no
+    # updated YAML is written.
+    report_text = Path(envelope["data"]["report_file"]).read_text(encoding="utf-8")
+    assert "Both legacy and canonical soil-moisture inputs were supplied" in report_text
+    assert "changed to soil_moisture" not in report_text
     findings_text = json.dumps(envelope["data"]["validation_report"]["findings"])
     assert "Both legacy and canonical soil-moisture inputs were supplied" in findings_text
     assert "changed to soil_moisture" not in findings_text
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["mixed_soil.yml"]
+    assert envelope["data"]["updated_yaml"] is None
+    assert not (tmp_path / "updated_mixed_soil.yml").exists()
 
 
 # ---------------------------------------------------------------------------

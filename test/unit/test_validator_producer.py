@@ -103,7 +103,7 @@ def test_an_internal_error_becomes_one_incomplete_finding(monkeypatch):
     assert finding.message == "Validation could not finish: RuntimeError: boom"
     assert report.verdict == "incomplete"
     assert not report.is_config_runnable
-    assert report._stopped_early
+    assert report._stop == "internal"
     assert report.phases[0].extra["rule_evaluations"]
 
 
@@ -204,7 +204,7 @@ def test_a_rendering_failure_ends_the_rendering_not_the_checks(tmp_path, monkeyp
     assert report.verdict == clean.verdict
     assert isinstance(report._document_error, RuntimeError)
     assert report._document is None
-    assert not report._stopped_early
+    assert report._stop is None
 
 
 # --- publish: the decision order ---------------------------------------------
@@ -244,7 +244,7 @@ def test_a_rendering_failure_wins_over_a_policy_stop(tmp_path, monkeypatch):
         _stebbs_on(tmp_path / "cfg.yml", older),
         ValidationOptions(render_document=True, continue_on_error=False),
     )
-    assert report._stopped_early
+    assert report._stop == "policy"
 
     result = publish(report)
 
@@ -258,13 +258,69 @@ def test_a_policy_stop_without_a_document_writes_nothing(tmp_path):
         _stebbs_on(tmp_path / "cfg.yml"),
         ValidationOptions(render_document=True, continue_on_error=False),
     )
-    assert report._stopped_early and report._document is None
+    assert report._stop == "policy" and report._document is None
 
     result = publish(report)
 
     assert not result.written
     assert result.failure is None and result.exception is None
     assert _outputs(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("model: &m\n  self: *m\n", id="recursive-alias"),
+        pytest.param(
+            _SAMPLE.replace("schema_version: '2026.6.dev33'", "schema_version: '9999.1'", 1),
+            id="unsupported-schema-version",
+        ),
+    ],
+)
+def test_a_document_refused_at_entry_publishes_its_reports(tmp_path, text):
+    path = _write(tmp_path / "cfg.yml")
+    assert publish(validate(path, _RENDER)).written
+    path.write_text(text, encoding="utf-8")
+    report = validate(path, _RENDER)
+    assert report._stop == "refused" and report._document is None
+
+    result = publish(report)
+
+    assert result.written and result.yaml_path is None
+    assert result.failure is None and result.report is report
+    assert _outputs(tmp_path) == ["report_cfg.json", "report_cfg.txt"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("invalid: yaml: content: [unclosed\n", id="syntax"),
+        pytest.param("a: 1\na: 2\n", id="duplicate-key"),
+    ],
+)
+def test_a_file_not_read_as_yaml_publishes_nothing(tmp_path, text):
+    path = _write(tmp_path / "cfg.yml")
+    assert publish(validate(path, _RENDER)).written
+    before = {name: (tmp_path / name).read_bytes() for name in _outputs(tmp_path)}
+    path.write_text(text, encoding="utf-8")
+    report = validate(path, _RENDER)
+    assert report._stop == "unread"
+
+    result = publish(report)
+
+    assert not result.written
+    assert result.failure is None and result.report is report
+    assert {name: (tmp_path / name).read_bytes() for name in _outputs(tmp_path)} == before
+
+
+def test_a_missing_file_publishes_nothing(tmp_path):
+    report = validate(tmp_path / "cfg.yml", _RENDER)
+    assert report._stop == "unread"
+
+    result = publish(report)
+
+    assert not result.written and result.failure is None
+    assert sorted(os.listdir(tmp_path)) == []
 
 
 def test_a_failed_publication_is_a_finding_of_the_result_report(tmp_path, monkeypatch):

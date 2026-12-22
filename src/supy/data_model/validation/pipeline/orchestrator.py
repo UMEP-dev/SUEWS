@@ -510,6 +510,12 @@ def _cleanup_issue(result: ABCPipelineResult) -> Issue | None:
     )
 
 
+#: Runs that publish nothing when they produced no document: the file was not
+#: read as YAML, a policy stopped the run, or the validator failed. A
+#: document the entry read and refused still gets its reports.
+_PUBLISHES_NOTHING = frozenset({"unread", "policy", "internal"})
+
+
 def publish(report: ValidationReport) -> PublicationResult:
     """Write the outputs of *report* beside its input, and say what happened.
 
@@ -517,9 +523,15 @@ def publish(report: ValidationReport) -> PublicationResult:
     with ``render_document=True``. A failure is returned, not raised, and
     leaves the earlier outputs as they were, unless restoring them also
     failed, which its message says; an interruption propagates. The
-    result's ``report`` is the run's report with any failure added. A
-    report whose run stopped before any document existed publishes nothing,
-    which is not a failure.
+    result's ``report`` is the run's report with any failure added.
+
+    A run that read no YAML (a missing or unreadable file, a refused name, a
+    syntax error), that a policy stopped or that failed inside the validator
+    publishes nothing, which is not a failure. A document the entry read
+    and refused (an unsupported schema version, an alias that refers to
+    itself) gets its two reports, and an earlier ``updated_<name>.yml`` is
+    removed, so no earlier output is left beside a file it no longer
+    describes.
 
     Raises
     ------
@@ -539,7 +551,7 @@ def publish(report: ValidationReport) -> PublicationResult:
             report._document_error,
         )
     document = report._document
-    if document is None and report._stopped_early:
+    if document is None and report._stop in _PUBLISHES_NOTHING:
         return PublicationResult(report=report)
     try:
         result = _write_outputs(

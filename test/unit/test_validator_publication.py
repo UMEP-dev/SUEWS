@@ -647,3 +647,76 @@ def test_counter_example_cx19a_a_failed_cleanup_is_not_pipeline_exception(
     assert not [e for e in entries if e["rule_id"] == "pipeline_exception"]
     assert envelope["data"]["verdict"] != "incomplete"
 
+
+# --- a document refused at entry still gets its reports (master behaviour) ---
+
+_SAMPLE_SCHEMA_LINE = "schema_version: '2026.6.dev33'\n"
+_REFUSED_AT_ENTRY = {
+    "recursive alias": (
+        lambda sample: "model: &m\n  self: *m\n",
+        "invalid_document",
+        "recursive alias",
+    ),
+    "unsupported schema_version": (
+        lambda sample: sample.replace(
+            _SAMPLE_SCHEMA_LINE, "schema_version: '9999.1'\n", 1
+        ),
+        "schema_version",
+        "9999.1",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_REFUSED_AT_ENTRY))
+def test_a_document_refused_at_entry_rewrites_the_reports_and_removes_the_old_yaml(
+    tmp_path, case
+):
+    """A refused document replaces an earlier run's reports; its updated YAML goes.
+
+    The document parses as YAML, so the reports say why it was refused, and
+    no earlier passing report or ``updated_<name>.yml`` is left beside it.
+    """
+    import json  # ruff: ignore[import-outside-top-level]
+
+    edit, rule_id, fact = _REFUSED_AT_ENTRY[case]
+    source = _sample_source(tmp_path)
+    sample = source.read_text(encoding="utf-8")
+    assert _SAMPLE_SCHEMA_LINE in sample
+    code, clean = _full_command_json(source)
+    assert code == 0, clean
+    updated = Path(clean["data"]["updated_yaml"])
+    report_txt = Path(clean["data"]["report_file"])
+    report_json = report_txt.with_suffix(".json")
+    assert updated.is_file()
+
+    source.write_text(edit(sample), encoding="utf-8")
+    code, envelope = _full_command_json(source)
+
+    assert code == 1, envelope
+    (refusal,) = [e for e in envelope["errors"] if e["rule_id"] == rule_id]
+    assert fact in refusal["message"]
+    assert envelope["data"]["report_file"] == str(report_txt)
+    assert envelope["data"]["updated_yaml"] is None
+    assert not updated.exists()
+    written = json.loads(report_json.read_text(encoding="utf-8"))
+    assert written["verdict"] == envelope["data"]["validation_report"]["verdict"]
+    assert [f["rule_id"] for f in written["findings"]] == [
+        f["rule_id"] for f in envelope["data"]["findings"]
+    ]
+    assert fact in report_txt.read_text(encoding="utf-8")
+
+
+def test_a_yaml_syntax_error_leaves_the_earlier_outputs_as_they_were(tmp_path):
+    """Nothing was parsed, so nothing is written, and an earlier run's files stay."""
+    source = _sample_source(tmp_path)
+    assert _full_command_json(source)[0] == 0
+    names = ("updated_sample.yml", "report_sample.txt", "report_sample.json")
+    before = {name: (tmp_path / name).read_bytes() for name in names}
+
+    source.write_text("invalid: yaml: content: [unclosed\n", encoding="utf-8")
+    code, envelope = _full_command_json(source)
+
+    assert code == 1
+    assert [e["rule_id"] for e in envelope["errors"]] == ["yaml_parse_error"]
+    assert envelope["data"]["report_file"] is None
+    assert {name: (tmp_path / name).read_bytes() for name in names} == before

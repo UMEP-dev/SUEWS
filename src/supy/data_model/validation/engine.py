@@ -884,6 +884,14 @@ def _unreadable_file(
     )
 
 
+#: Entry findings that say the file was not read as YAML: nothing exists at
+#: the path, it cannot be read or its name is refused, or its text is not
+#: YAML.
+_UNREAD_CODES = frozenset(
+    {"document.not_found", "document.unreadable", "document.yaml_syntax"}
+)
+
+
 def _source_path(source: str | Path) -> Path:
     """Return the absolute path the loader opens for *source*.
 
@@ -2805,7 +2813,11 @@ class ValidationEngine:
                         error=err_msg,
                     ),
                     _document_error=document_error,
-                    _stopped_early=True,
+                    _stop=(
+                        "unread"
+                        if any(i.code in _UNREAD_CODES for i in load_error.issues)
+                        else "refused"
+                    ),
                 ),
                 PublishedDocument(entry_text[0], (first_phase,))
                 if want_document and clashes and entry_text and document_error is None
@@ -2885,7 +2897,7 @@ class ValidationEngine:
                         provenance=authored_provenance,
                     ),
                     _document_error=document_error,
-                    _stopped_early=True,
+                    _stop="policy",
                 ),
                 None,
             )
@@ -3338,7 +3350,7 @@ def _internal_error_report(
         _render_science_fixes=fixes_norm,
         resolution_report=ResolutionReport(status="unavailable", error=message),
         _render_requested=options.render_document,
-        _stopped_early=True,
+        _stop="internal",
     )
 
 
@@ -3425,8 +3437,10 @@ def validate_config(
     write_outputs : bool, default False
         When ``True`` (with a file path), also write ``updated_<name>.yml``,
         ``report_<stem>.txt`` and ``report_<stem>.json`` beside the
-        configuration, replacing earlier ones as one set. A run that stopped
-        before producing a document writes nothing.
+        configuration, replacing earlier ones as one set. A file that
+        cannot be read as YAML, a run stopped by a policy and an error inside
+        the validator write nothing; a document refused at entry gets its two
+        reports, and an earlier ``updated_<name>.yml`` is removed.
     checkpoint : str, pathlib.Path, or SUEWSCheckpoint, optional
         Optional checkpoint to validate for restart readiness.
 

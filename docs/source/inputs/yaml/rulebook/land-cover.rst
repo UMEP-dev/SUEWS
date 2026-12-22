@@ -8,7 +8,7 @@ Land cover checks
 
 Scheduled checks covering ``sites[*].properties.land_cover`` and related surface-level inputs.
 
-.. list-table:: Land cover checks (24 rules)
+.. list-table:: Land cover checks (25 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -63,6 +63,9 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Positive thermal layer values <validation-rule-thermal-layers-positive>`
      - Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`
+     - Refuse the MacDonald method where it gives a roughness length of zero.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
      - Require finite SPARTACUS inputs and valid stream and vegetation counts.
@@ -233,16 +236,19 @@ albedo of every ground surface present (all but buildings and trees) by
 ``ground_albedo_dir_mult_fact``, and the albedo of every layer with an
 exposed roof by that roof's ``roof_albedo_dir_mult_fact``.
 
-The check uses the albedos a run starts with. For grass that is
-``initial_states.grass.alb_id``, or the value the model derives from the
-initial LAI when it is omitted. Snow and seasonal changes can still raise a
-product above 1 during a run.
+- The albedo of grass changes with its leaf area, up to ``alb_max``, so
+  ``alb_max`` is the value checked, whatever the season of the run. Where
+  ``lai_max`` is not greater than ``lai_min`` the albedo does not change
+  and the value at the start counts.
+- On a site of buildings and trees only, the multiplier applies to the
+  mean albedo of the site, with the trees at their highest albedo.
+- SPARTACUS does not use the albedo of snow.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`sites[*].properties.spartacus <siteproperties.spartacus>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.roofs <verticallayers.roofs>`, :input:option:`sites[*].initial_states.grass.alb_id <initialstategrass.alb_id>`, :input:option:`sites[*].initial_states.grass.lai_id <initialstategrass.lai_id>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`sites[*].properties.spartacus <siteproperties.spartacus>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.roofs <verticallayers.roofs>`, :input:option:`sites[*].initial_states.grass.alb_id <initialstategrass.alb_id>`, :input:option:`sites[*].initial_states.grass.lai_id <initialstategrass.lai_id>`, :input:option:`sites[*].initial_states.evetr.alb_id <initialstateevetr.alb_id>`, :input:option:`sites[*].initial_states.evetr.lai_id <initialstateevetr.lai_id>`, :input:option:`sites[*].initial_states.dectr.alb_id <initialstatedectr.alb_id>`, :input:option:`sites[*].initial_states.dectr.lai_id <initialstatedectr.lai_id>`
 
 .. _validation-rule-drainage-coefficients:
 
@@ -536,6 +542,34 @@ Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, ``sites[*].properties.land_cover.*.thermal_layers`` (see :input:option:`land_cover <siteproperties.land_cover>`), :input:option:`sites[*].properties.vertical_layers.roofs <verticallayers.roofs>`, :input:option:`sites[*].properties.vertical_layers.walls <verticallayers.walls>`
+
+.. _validation-rule-macdonald-roughness-length:
+
+Roughness length of the MacDonald method
+----------------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``macdonald_roughness_length``
+
+*Applies when:* roughness_length_momentum is macdonald.
+
+Refuse the MacDonald method where it gives a roughness length of zero.
+
+The method lowers the roughness length towards zero as the building
+fraction nears 1 or the frontal area index nears zero. Paved, grass, bare
+soil and water surfaces add their own roughness; without them nothing is
+left, and the wind profile has no value.
+
+- The roughness length is lowest when the deciduous trees are barest, so it
+  is judged at every porosity they start with or can reach.
+- A missing, null or non-numeric input is left to its own checks.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`scheme.incompatible`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`model.physics.frontal_area_index <modelphysics.frontal_area_index>`, :input:option:`sites[*].properties.surfacearea <siteproperties.surfacearea>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].initial_states.dectr.porosity_id <initialstatedectr.porosity_id>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`
 
 .. _validation-rule-spartacus-inputs-present:
 

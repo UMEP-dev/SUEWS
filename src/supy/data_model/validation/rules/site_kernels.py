@@ -235,6 +235,10 @@ def forcing_height_margin(z0m: float) -> float:
     return max(z0m * math.exp(0.001), 0.0)
 
 
+#: Roughness length [m] below which the kernel cannot divide a height by it.
+SMALLEST_ROUGHNESS_LENGTH = 1e-300
+
+
 def check_forcing_height_gap(z: Any, zdm: Any, z0m: Any, site_name: str) -> str | None:
     """Return the finding when ``z - zdm_in`` is not above ``z0m_in``.
 

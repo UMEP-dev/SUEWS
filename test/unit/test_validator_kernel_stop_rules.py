@@ -133,6 +133,18 @@ _GROUND = _SITE + "spartacus.ground_albedo_dir_mult_fact"
 _GRASS_ALBEDO = "sites[0].initial_states.grass.alb_id"
 _ROOF = _SITE + "vertical_layers.roofs[{}].roof_albedo_dir_mult_fact"
 
+_NO_GRASS = {
+    _SITE + "land_cover.grass.sfr.value": 0.0,
+    _SITE + "land_cover.paved.sfr.value": 0.46,
+}
+_NO_GROUND = {
+    **{
+        _SITE + f"land_cover.{name}.sfr.value": 0.0
+        for name in ("paved", "grass", "water")
+    },
+    _SITE + "land_cover.dectr.sfr.value": 0.62,
+}
+
 _ALBEDO_CASES = _params(
     "spartacus_direct_albedo",
     # Issue examples (#3000).
@@ -221,13 +233,47 @@ _ALBEDO_CASES = _params(
         },
         status="not_applicable",
     ),
-    # Grass is judged by alb_id (0.18 x 5 = 0.9), not alb_max (0.21 x 5 = 1.05).
+    # Grass starts at 0.18 (x 5 = 0.9) and reaches alb_max 0.21 (x 5 = 1.05)
+    # with its leaves (#3067).
     Case(
-        "grass-starting-albedo",
+        "grass-highest-albedo",
         {**_STEBBS, **_DIRECT_ON, f"{_GROUND}.value": 5.0},
+        (_GROUND,),
+        "dev",
+    ),
+    Case(
+        "grass-highest-albedo-within-range",
+        {**_STEBBS, **_DIRECT_ON, f"{_GROUND}.value": 4.7},
         mode="dev",
     ),
-    # Beyond both: without alb_id the model derives 0.21 from the winter LAI.
+    Case(
+        "grass-with-constant-leaf-area",
+        {
+            **_STEBBS,
+            **_DIRECT_ON,
+            f"{_GROUND}.value": 5.0,
+            _SITE + "land_cover.grass.lai.lai_max.value": 1.6,
+        },
+        mode="dev",
+    ),
+    Case(
+        "no-grass",
+        {**_STEBBS, **_DIRECT_ON, **_NO_GRASS, f"{_GROUND}.value": 5.0},
+        mode="dev",
+    ),
+    # Buildings (0.12) and deciduous trees (up to 0.18) only: mean 0.1572.
+    Case(
+        "no-ground-mean-above-one",
+        {**_STEBBS, **_DIRECT_ON, **_NO_GROUND, f"{_GROUND}.value": 6.4},
+        (_GROUND,),
+        "dev",
+    ),
+    Case(
+        "no-ground-mean-within-range",
+        {**_STEBBS, **_DIRECT_ON, **_NO_GROUND, f"{_GROUND}.value": 6.3},
+        mode="dev",
+    ),
+    # Without alb_id the model derives 0.21 from the winter LAI.
     Case(
         "grass-albedo-omitted",
         {**_STEBBS, **_DIRECT_ON, f"{_GROUND}.value": 5.0},
@@ -956,6 +1002,43 @@ _PAIRING_CASES = _params(
 )
 
 
+_MACDONALD_CASES = _params(
+    "macdonald_roughness_length",
+    # Issue examples (#3069).
+    Case("buildings-only", {_MOMENTUM: "macdonald", **_cover(bldgs=1.0)}, (_MOMENTUM,)),
+    Case(
+        "one-hundredth-paved",
+        {_MOMENTUM: "macdonald", **_cover(bldgs=0.99, paved=0.01)},
+    ),
+    Case(
+        "variable",
+        {_MOMENTUM: "variable", **_cover(bldgs=1.0)},
+        status="not_applicable",
+    ),
+    Case("fixed", {**_cover(bldgs=1.0)}, status="not_applicable"),
+    Case(
+        "modelled-frontal-area",
+        {
+            _MOMENTUM: "macdonald",
+            "model.physics.frontal_area_index": "modelled",
+            **_cover(bldgs=1.0),
+        },
+        (_MOMENTUM,),
+    ),
+    # Trees add no roughness of their own: the computed length is 1.9e-102 m,
+    # which runs, and 2.8e-316 m, which stops.
+    Case(
+        "a-few-trees",
+        {_MOMENTUM: "macdonald", **_cover(bldgs=0.9999, dectr=1e-4)},
+    ),
+    Case(
+        "hardly-any-trees",
+        {_MOMENTUM: "macdonald", **_cover(bldgs=0.99999, dectr=1e-5)},
+        (_MOMENTUM,),
+    ),
+    Case("trees-only", {_MOMENTUM: "macdonald", **_cover(dectr=1.0)}),
+)
+
 _NO_CANOPY = _cover(paved=0.5, grass=0.5)
 
 _CANOPY_CASES = _params(
@@ -1047,6 +1130,7 @@ _CANOPY_CASES = _params(
         *_COMPUTED_HEIGHT_CASES,
         *_CANOPY_HEIGHT_CASES,
         *_PAIRING_CASES,
+        *_MACDONALD_CASES,
         *_CANOPY_CASES,
     ],
 )
@@ -1101,7 +1185,8 @@ def test_messages_name_the_facts_the_issues_ask_for() -> None:
         i.message for i in albedo.errors if i.rule_id == "spartacus_direct_albedo"
     ]
     assert "1.2 for paved" in message
-    assert "2.16 for grass" in message
+    assert "2.52 for grass (land_cover.grass.alb_max: 0.21)" in message
+    assert "ground_albedo_dir_mult_fact (12)" in message
 
 
 @pytest.mark.parametrize(
@@ -1160,6 +1245,15 @@ def test_messages_name_the_heights_and_the_missing_canopy() -> None:
     assert canopy["sites"][0]["name"] in message
     assert "plan area index 0" in message
     assert "roughness_sublayer: variable or most" in message
+
+    built = _edited({_MOMENTUM: "macdonald", **_cover(bldgs=1.0)})
+    report = supy.validate_config(built, mode="public", forcing="off")
+    (message,) = [
+        i.message for i in report.errors if i.rule_id == "macdonald_roughness_length"
+    ]
+    assert built["sites"][0]["name"] in message
+    assert "land_cover.bldgs.sfr 1)" in message
+    assert "roughness_length_momentum: variable or fixed" in message
 
 
 _CAPACITY = _LAND + "{}.soil_store_capacity"

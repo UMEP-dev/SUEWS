@@ -271,8 +271,11 @@ def validate_heights_agree(context):
         _COVER,
         f"{_VERTICAL}.building_frac",
         f"{_VERTICAL}.roofs",
-        "sites.*.initial_states.grass.alb_id",
-        "sites.*.initial_states.grass.lai_id",
+        *(
+            f"sites.*.initial_states.{name}.{key}"
+            for name in ("grass", "evetr", "dectr")
+            for key in ("alb_id", "lai_id")
+        ),
     ),
     switch_paths=(_NET,),
     when=_direct_albedo_on,
@@ -289,10 +292,13 @@ def validate_direct_albedo(context):
 
     Notes
     -----
-    The check uses the albedos a run starts with. For grass that is
-    ``initial_states.grass.alb_id``, or the value the model derives from the
-    initial LAI when it is omitted. Snow and seasonal changes can still raise a
-    product above 1 during a run.
+    - The albedo of grass changes with its leaf area, up to ``alb_max``, so
+      ``alb_max`` is the value checked, whatever the season of the run. Where
+      ``lai_max`` is not greater than ``lai_min`` the albedo does not change
+      and the value at the start counts.
+    - On a site of buildings and trees only, the multiplier applies to the
+      mean albedo of the site, with the trees at their highest albedo.
+    - SPARTACUS does not use the albedo of snow.
     """
     view = context.view
     return [

@@ -105,17 +105,13 @@ kernel:
   109:  # effective direct albedo outside 0 to 1
     stops: 3
     refused_by: [spartacus_direct_albedo]
-    known_gap: >-
-      The rule judges the albedos a run starts with. A multiplier can still
-      take the product above 1 when the grass albedo rises with leaf area, or
-      under snow.
   110:  # non-finite input to the stability solve
     stops: 1
+    refused_by: [macdonald_roughness_length]
     not_reachable: >-
       Inputs are finite, so this needs a numerical failure in the run.
     known_gap: >-
-      Such failures have been seen with EHC storage heat, on a site that
-      buildings cover completely with momentum roughness 3, and with a very
+      Such failures have been seen with EHC storage heat, and with a very
       small roughness length and heat roughness 3.
   111:  # SPARTACUS geometry, stream or region counts, or a failure in its solver
     stops: 19
@@ -159,12 +155,11 @@ kernel:
       that turns non-finite later needs a numerical failure in the run.
   117:  # LAI growth that is singular or non-finite
     stops: 7
-    refused_by: [data_model, vegetation_lai_min_positive]
+    refused_by: [data_model, vegetation_lai_min_positive, macdonald_roughness_length]
     known_gap: >-
       An initial lai_id of 0 with a positive lai_min, when growth or senescence
-      is under way on the first day; growth or senescence exponents so large
-      that the result overflows; and a site that buildings cover completely,
-      with OHM storage heat, momentum roughness 3 and no RSL profile.
+      is under way on the first day; and growth or senescence exponents so large
+      that the result overflows.
   118:  # timestep changed inside a day
     stops: 1
     not_reachable: >-

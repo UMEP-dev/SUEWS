@@ -56,6 +56,8 @@ _FLOATS = (
 )
 _TOL = 1e-6
 _EPS_FRACTION = 1e-12  # eps_fp in suews_ctrl_const.f95
+#: Surfaces whose albedo SPARTACUS gives to the ground below buildings and trees.
+_GROUND_SURFACES = frozenset({"paved", "grass", "bsoil", "water"})
 _DIRECT_ALBEDO_ON = 0.5  # the bridge switches direct albedo on from 0.5
 
 
@@ -776,49 +778,91 @@ def direct_albedo_on(site: LayerSite) -> bool:
     return switch is not None and switch >= _DIRECT_ALBEDO_ON
 
 
-def _starting_grass_albedo(site: LayerSite, surface: Block) -> tuple[Any, str]:
-    """Return the albedo grass starts a run with, and where it comes from.
+def _highest_vegetation_albedo(
+    site: LayerSite, name: str, surface: Block
+) -> tuple[float | None, str]:
+    """Return the highest albedo a vegetated surface reaches, and its origin.
 
-    An ``alb_id`` that is omitted or null is derived from the initial LAI, as
-    ``SUEWSConfig`` does. None means an input of that derivation is unusable.
+    A run starts with ``alb_id``; one that is omitted or null is derived from
+    the initial LAI, as ``SUEWSConfig`` does. The albedo then follows the LAI
+    and stays between ``alb_min`` and ``alb_max``, as in ``update_Veg``, which
+    changes it only where ``lai_max`` is greater than ``lai_min``. None means an
+    input is unusable.
     """
     from ...core.site import (  # ruff: ignore[import-outside-top-level]
-        GrassProperties,
         LAIParams,
+        VegetatedSurfaceProperties,
     )
     from ...core.state import InitialStateVeg  # ruff: ignore[import-outside-top-level]
 
-    state = _block(_block(site.states).get("grass"))
-    given = _value(state.get("alb_id"))
-    if given is not None:
-        return given, "initial_states.grass.alb_id"
-
+    state = _block(_block(site.states).get(name))
     lai = _block(surface.get("lai"))
     inputs = {
-        name: site.number(_value(block.get(name, model.model_fields[name].default)))
-        for name, block, model in (
+        key: site.number(_value(block.get(key, model.model_fields[key].default)))
+        for key, block, model in (
             ("lai_id", state, InitialStateVeg),
             ("lai_min", lai, LAIParams),
             ("lai_max", lai, LAIParams),
-            ("alb_min", surface, GrassProperties),
-            ("alb_max", surface, GrassProperties),
+            ("alb_min", surface, VegetatedSurfaceProperties),
+            ("alb_max", surface, VegetatedSurfaceProperties),
         )
     }
-    if None in inputs.values():
+    given = _value(state.get("alb_id"))
+    if given is not None:
+        start, path = site.number(given), f"initial_states.{name}.alb_id"
+        inputs.pop("lai_id")
+    elif None in inputs.values():
         return None, ""
-    return (
-        initial_vegetation_albedo(surface="grass", **inputs),
-        "derived from initial_states.grass.lai_id",
-    )
+    else:
+        start = initial_vegetation_albedo(surface=name, **inputs)
+        path = f"derived from initial_states.{name}.lai_id"
+    if start is None or None in inputs.values():
+        return start, path
+    limit = "alb_max" if inputs["lai_max"] > inputs["lai_min"] else "alb_min"
+    if inputs[limit] > start:
+        return inputs[limit], f"land_cover.{name}.{limit}"
+    return start, path
+
+
+def _direct_ground_albedos(site: LayerSite) -> list[tuple[str, float, str]]:
+    """Return the name, highest value and origin of each albedo the kernel scales.
+
+    These are the albedos of the ground surfaces present. A site of buildings
+    and trees only has none; there the kernel scales the mean over the site.
+    """
+    present: dict[str, tuple[float, float | None, str]] = {}
+    for name in LAND_COVER_SURFACES:
+        surface = _block(site.cover.get(name))
+        fraction = surface_fraction(surface) or 0.0
+        if fraction <= _EPS_FRACTION:
+            continue
+        if name in {"grass", "evetr", "dectr"}:
+            albedo, path = _highest_vegetation_albedo(site, name, surface)
+        else:
+            albedo = site.number(_value(surface.get("alb", 0.1)))
+            path = f"land_cover.{name}.alb"
+        present[name] = (fraction, albedo, path)
+    if ground := [name for name in present if name in _GROUND_SURFACES]:
+        return [
+            (name, albedo, path)
+            for name in ground
+            for _, albedo, path in (present[name],)
+            if albedo is not None
+        ]
+    if not present or any(albedo is None for _, albedo, _ in present.values()):
+        return []
+    total = sum(fraction for fraction, _, _ in present.values())
+    mean = sum(fraction * albedo for fraction, albedo, _ in present.values()) / total
+    origins = ", ".join(path for _, _, path in present.values())
+    return [("the mean of buildings and trees", mean, origins)]
 
 
 def direct_albedo(site: LayerSite) -> list[Finding]:
     """Check each albedo times its direct-beam multiplier, as the kernel does.
 
-    Judges the starting albedos: ``land_cover.*.alb`` for paved, bare soil and
-    water, ``initial_states.grass.alb_id`` for grass (or the value the model
-    derives for it), and each roof's ``alb``. An unreadable albedo or
-    multiplier is left to the checks of its own field.
+    Judges the highest albedo of a run: ``land_cover.*.alb`` for paved, bare
+    soil and water, the highest value grass can reach, and each roof's ``alb``.
+    An unreadable albedo or multiplier is left to the checks of its own field.
     """
     if not direct_albedo_on(site):
         return []
@@ -834,28 +878,18 @@ def direct_albedo(site: LayerSite) -> list[Finding]:
 
     ground = block.get("ground_albedo_dir_mult_fact", 1.0)
     refused = []
-    for name in ("paved", "grass", "bsoil", "water"):
-        surface = site.cover.get(name, {})
-        if (
-            not isinstance(surface, Mapping)
-            or (surface_fraction(surface) or 0.0) <= _EPS_FRACTION
-        ):
-            continue
-        if name == "grass":
-            albedo, path = _starting_grass_albedo(site, surface)
-        else:
-            path = f"land_cover.{name}.alb"
-            albedo = surface.get("alb", 0.1)
+    for name, albedo, path in _direct_ground_albedos(site):
         value = product(albedo, ground)
         if value is not None:
-            refused.append(f"{value:.10g} for {name} ({path})")
+            refused.append(f"{value:.10g} for {name} ({path}: {albedo:.10g})")
     if refused:
         path = "properties.spartacus.ground_albedo_dir_mult_fact"
         findings.append(
             Finding(
                 path,
-                f"{site.name}: spartacus.ground_albedo_dir_mult_fact times the "
-                "surface albedo must stay in [0,1] when use_sw_direct_albedo is "
+                f"{site.name}: spartacus.ground_albedo_dir_mult_fact "
+                f"({site.number(_value(ground)):.10g}) times the surface albedo must "
+                "stay in [0,1] during the whole run when use_sw_direct_albedo is "
                 f"on, got {', '.join(refused)}",
                 "value.out_of_range",
             )

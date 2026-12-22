@@ -604,11 +604,14 @@ _TREE_HEIGHTS = (
 )
 
 
-def _metres(value: float) -> str:
-    """Format a height or a difference in metres, to the millimetre."""
-    if value and abs(value) < 5e-4:
-        return f"{value:.2g}"
-    return f"{round(value, 3):.10g}"
+def _metres(value: float, difference: float) -> str:
+    """Format a height or a difference in metres, to the millimetre or finer.
+
+    A ``difference`` below a millimetre takes more digits, so that two heights
+    reported as different never print as the same number.
+    """
+    digits = 3 if difference >= 1e-3 else 7
+    return f"{value:.{digits}f}".rstrip("0").rstrip(".")
 
 
 def _layer_numbers(site: LayerSite, field: str) -> list[float] | None:
@@ -684,9 +687,9 @@ def _building_profile(site: LayerSite, bldgh: float) -> list[Finding]:
         Finding(
             "properties.land_cover.bldgs.bldgh",
             f"Site '{site.name}': building height land_cover.bldgs.bldgh "
-            f"({_metres(bldgh)} m) differs by {_metres(difference)} m from the mean "
+            f"({_metres(bldgh, difference)} m) differs by {_metres(difference, difference)} m from the mean "
             f"building height implied by vertical_layers.height and "
-            f"vertical_layers.building_frac ({_metres(implied)} m){note}. Both "
+            f"vertical_layers.building_frac ({_metres(implied, difference)} m){note}. Both "
             "describe the same buildings; check which is right.",
             "building.height_profile_mismatch",
         )
@@ -709,8 +712,8 @@ def _building_archetype(site: LayerSite, bldgh: float) -> list[Finding]:
         Finding(
             "properties.land_cover.bldgs.bldgh",
             f"Site '{site.name}': building height land_cover.bldgs.bldgh "
-            f"({_metres(bldgh)} m) differs by {_metres(difference)} m from the STEBBS "
-            f"building_archetype.archetype_height ({_metres(archetype)} m){note}. "
+            f"({_metres(bldgh, difference)} m) differs by {_metres(difference, difference)} m from the STEBBS "
+            f"building_archetype.archetype_height ({_metres(archetype, difference)} m){note}. "
             "Both describe the same buildings; check which is right.",
             "building.height_archetype_mismatch",
         )
@@ -735,16 +738,17 @@ def _tree_tops(site: LayerSite) -> list[Finding]:
         if sfr is None or sfr <= 0 or tree is None or tree == -999 or tree <= 0:
             continue
         # spartacus_geometry reports a tree above the whole domain.
-        if tree > domain or tree - top <= _TOL:
+        excess = tree - top
+        if tree > domain or excess <= _TOL:
             continue
         note = _defaults_note(site, ("height", "veg_frac"))
         findings.append(
             Finding(
                 f"properties.land_cover.{surface}.{field}",
                 f"Site '{site.name}': tree height land_cover.{surface}.{field} "
-                f"({_metres(tree)} m) is {_metres(tree - top)} m above the top of the "
+                f"({_metres(tree, excess)} m) is {_metres(excess, excess)} m above the top of the "
                 f"highest vertical layer with veg_frac > 0 (vertical_layers.height"
-                f"[{vegetated[-1] + 1}] = {_metres(top)} m){note}. SPARTACUS places "
+                f"[{vegetated[-1] + 1}] = {_metres(top, excess)} m){note}. SPARTACUS places "
                 "vegetation only in layers with veg_frac > 0; check which is right.",
                 "spartacus.tree_above_vegetation",
             )

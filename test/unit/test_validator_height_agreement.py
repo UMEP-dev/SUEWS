@@ -1,8 +1,10 @@
 """Specification examples of the building and tree height rule (#2931).
 
-Each case is an example from the issue's validation-rule sections: edits to
-the packaged sample configuration and the outcome for this one rule. What
-other rules report for the same configuration is not asserted.
+Cases P, F and N are the examples of the issue's validation-rule sections;
+cases C are counter-examples an independent reviewer wrote from the issue text
+alone. Each is a set of edits to the packaged sample configuration and the
+outcome for this one rule. What other rules report for the same configuration
+is not asserted.
 """
 
 from __future__ import annotations
@@ -162,19 +164,254 @@ _CASES = [
 ]
 
 
-@pytest.mark.parametrize("case", _CASES, ids=[case.name for case in _CASES])
+_LAYERS = _SITE + "vertical_layers."
+_PAVED_SFR = _COVER + "paved.sfr"
+# Evergreen trees given the same cover as the deciduous ones.
+_BOTH_TREES = {
+    **_SPARTACUS,
+    _PAVED_SFR: {"value": 0.41},
+    _COVER + "evetr.sfr": {"value": 0.02},
+    _LAYERS + "veg_frac": {"value": [0.04, 0.0, 0.0]},
+}
+
+_COUNTER_EXAMPLES = [
+    Case(
+        "C1-stebbs-alone",
+        {**_STEBBS, _BLDGH: {"value": 30.0}, _DECTR: {"value": 20.0}},
+        ((_BLDGH, ("30 m", "10.9 m", "19.1 m")),),
+    ),
+    Case(
+        "C2-all-at-once",
+        {
+            **_BOTH_TREES,
+            **_STEBBS,
+            _BLDGH: {"value": 25.0},
+            _DECTR: {"value": 20.0},
+            _EVETR: {"value": 15.0},
+        },
+        (
+            (_BLDGH, ("25 m", "22 m", "3 m", "vertical_layers")),
+            (_BLDGH, ("25 m", "10.9 m", "14.1 m", "archetype_height")),
+            (_DECTR, ("20 m", "13.1 m", "6.9 m")),
+            (_EVETR, ("15 m", "13.1 m", "1.9 m")),
+        ),
+    ),
+    Case(
+        "C3-no-buildings-null-bldgh",
+        {
+            **_SPARTACUS,
+            **_STEBBS,
+            _COVER + "bldgs.sfr": {"value": 0.0},
+            _PAVED_SFR: {"value": 0.81},
+            _BLDGH: {"value": None},
+            _DECTR: {"value": 20.0},
+        },
+        ((_DECTR, ("20 m", "13.1 m", "6.9 m")),),
+    ),
+    Case(
+        "C4-gap-in-vegetation",
+        {
+            **_BOTH_TREES,
+            _LAYERS + "veg_frac": {"value": [0.04, 0.0, 0.0001]},
+            _DECTR: {"value": 30.0},
+            _EVETR: {"value": 5.0},
+        },
+    ),
+    Case(
+        "C5-middle-layer-only",
+        {
+            **_SPARTACUS,
+            _LAYERS + "veg_frac": {"value": [0.0, 0.02, 0.0]},
+            _DECTR: {"value": 26.0},
+        },
+        ((_DECTR, ("26 m", "24 m", "2 m")),),
+    ),
+    Case(
+        "C6-one-tree-above-domain",
+        {**_BOTH_TREES, _DECTR: {"value": 40.0}, _EVETR: {"value": 20.0}},
+        ((_EVETR, ("20 m", "13.1 m", "6.9 m")),),
+    ),
+    Case(
+        "C7-tree-at-domain-top",
+        {**_SPARTACUS, _BLDGH: {"value": 40.0}, _DECTR: {"value": 35.0}},
+        (
+            (_BLDGH, ("40 m", "22 m", "18 m")),
+            (_DECTR, ("35 m", "13.1 m", "21.9 m")),
+        ),
+    ),
+    Case(
+        "C8-no-vertical-layers",
+        _SPARTACUS,
+        ((_BLDGH, ("22 m", "22.5 m", "0.5 m", "schema default")),),
+        remove=(_SITE + "vertical_layers",),
+    ),
+    Case(
+        "C9-default-fractions",
+        {**_SPARTACUS, _DECTR: {"value": 20.0}},
+        (
+            (
+                _BLDGH,
+                (
+                    "22 m",
+                    "26.775 m",
+                    "4.775 m",
+                    "; vertical_layers.building_frac is the schema default",
+                ),
+            ),
+        ),
+        remove=(_LAYERS + "building_frac", _LAYERS + "veg_frac"),
+    ),
+    Case(
+        "C10-default-boundaries",
+        _SPARTACUS,
+        (
+            (
+                _BLDGH,
+                (
+                    "22 m",
+                    "18.155 m",
+                    "3.845 m",
+                    "; vertical_layers.height is the schema default",
+                ),
+            ),
+            (
+                _DECTR,
+                (
+                    "13.1 m",
+                    "= 10 m",
+                    "3.1 m",
+                    "; vertical_layers.height is the schema default",
+                ),
+            ),
+        ),
+        remove=(_LAYERS + "height",),
+    ),
+    Case(
+        "C11-sentinel-fraction",
+        {
+            **_SPARTACUS,
+            _LAYERS + "building_frac": {"value": [0.38, 0.269, -999]},
+            _BLDGH: {"value": 30.0},
+            _DECTR: {"value": 20.0},
+        },
+        ((_DECTR, ("20 m", "13.1 m", "6.9 m")),),
+    ),
+    Case(
+        "C12-null-archetype",
+        {
+            **_SPARTACUS,
+            **_STEBBS,
+            _ARCHETYPE: {"value": None},
+            _BLDGH: {"value": 30.0},
+        },
+        ((_BLDGH, ("30 m", "22 m", "8 m", "vertical_layers")),),
+    ),
+    Case(
+        "C13-one-tree-null",
+        {**_BOTH_TREES, _DECTR: {"value": None}, _EVETR: {"value": 14.6}},
+        ((_EVETR, ("14.6 m", "13.1 m", "1.5 m")),),
+    ),
+    Case(
+        "C14-zero-first-fraction",
+        {
+            **_SPARTACUS,
+            **_STEBBS,
+            _LAYERS + "building_frac": {"value": [0.0, 0.269, 0.0409]},
+        },
+        ((_BLDGH, ("22 m", "10.9 m", "11.1 m", "archetype_height")),),
+    ),
+    Case(
+        "C15-divisor-is-first-fraction",
+        {
+            **_SPARTACUS,
+            _LAYERS + "height": {"value": [0.0, 14.0, 20.0, 30.0]},
+            _LAYERS + "building_frac": {"value": [0.5, 0.25, 0.25]},
+        },
+    ),
+    Case(
+        "C16-floating-point-noise",
+        {
+            **_SPARTACUS,
+            **_STEBBS,
+            _LAYERS + "building_frac": {"value": [0.38, 0.38, 0.0]},
+            _BLDGH: {"value": 24.0},
+            _ARCHETYPE: {"value": 24.0000005},
+            _DECTR: {"value": 13.1000005},
+        },
+    ),
+    Case(
+        "C17-just-outside-tolerance",
+        {**_SPARTACUS, _BLDGH: {"value": 22.00001}, _DECTR: {"value": 13.10001}},
+        (
+            (_BLDGH, ("22.00001 m", "(22 m)", "0.00001 m")),
+            (_DECTR, ("13.10001 m", "= 13.1 m", "0.00001 m")),
+        ),
+    ),
+    Case(
+        "C18-two-sites",
+        {
+            **_SPARTACUS,
+            "sites[1].name": "KCL2",
+            "sites[1].gridiv": 2,
+            _DECTR: {"value": 20.0},
+            _BLDGH.replace("[0]", "[1]"): {"value": 24.0},
+            (_LAYERS + "veg_frac").replace("[0]", "[1]"): {"value": [0.02, 0.01, 0.0]},
+            _DECTR.replace("[0]", "[1]"): {"value": 20.0},
+        },
+        (
+            (_DECTR, ("'KCL'", "20 m", "13.1 m", "6.9 m")),
+            (_BLDGH.replace("[0]", "[1]"), ("'KCL2'", "24 m", "22 m", "2 m")),
+        ),
+    ),
+    Case(
+        "C19-plain-values",
+        {
+            **_SPARTACUS,
+            **_STEBBS,
+            _LAYERS + "height": [0.0, 10.0, 20.0, 30.0],
+            _LAYERS + "building_frac": [0.38, 0.19, 0.19],
+            _LAYERS + "veg_frac": [0.02, 0.0, 0.0],
+            _BLDGH: 21.0,
+            _COVER + "dectr.sfr": 0.02,
+            _DECTR: 10.5,
+            _ARCHETYPE: 10.0,
+        },
+        (
+            (_BLDGH, ("21 m", "20 m", "1 m", "vertical_layers")),
+            (_BLDGH, ("21 m", "10 m", "11 m", "archetype_height")),
+            (_DECTR, ("10.5 m", "= 10 m", "0.5 m")),
+        ),
+    ),
+    Case(
+        "C20-default-agrees",
+        {**_STEBBS, _BLDGH: {"value": 10.0}},
+        remove=(_ARCHETYPE,),
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "case",
+    _CASES + _COUNTER_EXAMPLES,
+    ids=[case.name for case in _CASES + _COUNTER_EXAMPLES],
+)
 def test_rule_gives_each_example_its_stated_outcome(case: Case) -> None:
     """Warnings on exactly the stated paths, with their facts, never stopping the run."""
     report = supy.validate_config(_edited(case.edits, case.remove), **_DEFAULTS)
     hits = _hits(report)
 
     assert sorted(i.yaml_path for i in hits) == sorted(p for p, _ in case.findings)
-    for path, facts in case.findings:
-        (issue,) = [i for i in hits if i.yaml_path == path]
+    for issue in hits:
+        named = any("schema default" in f for _, facts in case.findings for f in facts)
+        assert named or "default" not in issue.message
         assert issue.severity == "WARNING"
         assert issue.suggested_value is None and not issue.applied_fix
-        for fact in facts:
-            assert fact in issue.message, (fact, issue.message)
+    for path, facts in case.findings:
+        messages = [i.message for i in hits if i.yaml_path == path]
+        assert sum(all(f in m for f in facts) for m in messages) == 1, (
+            facts,
+            messages,
+        )
     (record,) = [r for r in report.rule_evaluations if r["rule_id"] == RULE]
     assert record["status"] == case.status
     assert record["blocks"] is False
@@ -190,17 +427,6 @@ def test_default_is_named_only_when_omitted() -> None:
     assert "default" not in user_set.message
 
 
-def test_omitted_vertical_layers_take_the_default_profile() -> None:
-    """The default boundaries 0/10/20/30 m and fractions 0.4/0.3/0.2 imply 22.5 m."""
-    report = supy.validate_config(
-        _edited(_SPARTACUS, (_SITE + "vertical_layers",)), **_DEFAULTS
-    )
-    (issue,) = _hits(report)
-    assert issue.yaml_path == _BLDGH
-    for fact in ("22 m", "22.5 m", "0.5 m", "schema default"):
-        assert fact in issue.message
-
-
 @pytest.mark.parametrize("mode", ["public", "dev"])
 @pytest.mark.parametrize("science_fixes", ["off", "suggest", "apply"])
 def test_same_findings_in_every_mode(mode: str, science_fixes: str) -> None:
@@ -212,12 +438,3 @@ def test_same_findings_in_every_mode(mode: str, science_fixes: str) -> None:
     hits = _hits(report)
     assert sorted(i.yaml_path for i in hits) == sorted([_BLDGH, _DECTR])
     assert all(i.severity == "WARNING" and not i.applied_fix for i in hits)
-
-
-def test_each_site_is_compared_on_its_own() -> None:
-    """A second site with a mismatched bldgh is reported under its own name."""
-    edits = {**_SPARTACUS, "sites[1].name": "second", "sites[1].gridiv": 2}
-    edits["sites[1].properties.land_cover.bldgs.bldgh"] = {"value": 30.0}
-    (issue,) = _hits(supy.validate_config(_edited(edits), **_DEFAULTS))
-    assert issue.yaml_path == "sites[1].properties.land_cover.bldgs.bldgh"
-    assert "second" in issue.message

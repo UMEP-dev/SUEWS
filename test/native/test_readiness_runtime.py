@@ -438,27 +438,52 @@ def test_checkpoint_layer_mismatch_rejected_without_a_scheme_that_reads_layers(
 
 
 def test_unread_layer_block_never_stops_a_run(tmp_path: Path) -> None:
-    """A block no scheme reads changes neither the run nor its output (#3046)."""
+    """A block no scheme reads changes neither the run nor its output (#3046).
 
-    def _break_layers(data: dict) -> None:
-        data["sites"][0]["properties"]["vertical_layers"].update({
-            "nlayer": 0,
-            "ndepth": 4,
-            "height": [0, 1, 2, 3, 4, 5],
-            "building_frac": [None],
-            "roofs": None,
-            "walls": [],
-        })
+    Each site after the first is the sample with another unusable block, so one
+    run compares them all. A saved state of the sample also continues with the
+    block removed, because the model then uses three layers.
+    """
+    unusable = [
+        {"nlayer": 0},
+        {"nlayer": -1},
+        {"nlayer": 2},
+        {"nlayer": 16},
+        {"nlayer": None},
+        {"ndepth": 4},
+        {"height": [0, 1, 2, 3, 4, 5]},
+        {"nlayer": 0, "ndepth": 4, "building_frac": [], "roofs": None, "walls": []},
+    ]
 
-    outputs = []
-    for name, mutator in (("sample", None), ("broken", _break_layers)):
-        cfg_path = _copy_sample_case(tmp_path / name, mutator=mutator)
-        assert supy.validate_config(cfg_path, forcing="on").verdict == "run_ready"
-        sim = SUEWSSimulation(cfg_path)
-        start = sim.forcing.df.index[0]
-        output = sim.run(start_date=start, end_date=start + pd.Timedelta(hours=2))
-        outputs.append(output.df)
-    pd.testing.assert_frame_equal(outputs[1], outputs[0], check_exact=True)
+    def _one_site_per_block(data: dict) -> None:
+        sample = data["sites"][0]
+        for number, edits in enumerate(unusable, start=2):
+            site = yaml.safe_load(yaml.safe_dump(sample))
+            site["name"], site["gridiv"] = f"site {number}", number
+            site["properties"]["vertical_layers"].update(edits)
+            data["sites"].append(site)
+
+    cfg_path = _copy_sample_case(tmp_path / "blocks", mutator=_one_site_per_block)
+    assert supy.validate_config(cfg_path, forcing="on").verdict == "run_ready"
+    sim = SUEWSSimulation(cfg_path)
+    start = sim.forcing.df.index[0]
+    output = sim.run(start_date=start, end_date=start + pd.Timedelta(hours=1)).df
+    grids = output.index.get_level_values("grid").unique()
+    assert len(grids) == len(unusable) + 1
+    sample_output = output.xs(grids[0], level="grid")
+    for grid in grids[1:]:
+        pd.testing.assert_frame_equal(
+            output.xs(grid, level="grid"), sample_output, check_exact=True
+        )
+
+    _, checkpoint, later, _ = _build_short_checkpoint(tmp_path)
+    cfg_removed = _copy_sample_case(
+        tmp_path / "removed",
+        mutator=lambda data: data["sites"][0]["properties"].pop("vertical_layers"),
+    )
+    resumed = SUEWSSimulation.from_checkpoint(cfg_removed, checkpoint)
+    resumed.update_forcing(later)
+    resumed.run(start_date=later.index[0], end_date=later.index[-1])
 
 
 def test_check_readiness_matches_run_for_omitted_storage_heat_default(

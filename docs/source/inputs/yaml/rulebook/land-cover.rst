@@ -387,7 +387,8 @@ enables biogenic CO2.
   This applies to the paved, building, evergreen, deciduous, grass and
   bare soil surfaces, not to water, whose soil store is not used.
 - With snow on, the soil store that a paved or building surface starts
-  with must not exceed the capacity of that surface.
+  with must not exceed the capacity of that surface. ``--science-fixes
+  apply`` lowers it to a capacity of at least 10 mm.
 
 .. container:: rulebook-refs
 

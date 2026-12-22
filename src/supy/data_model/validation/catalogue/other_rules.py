@@ -477,7 +477,8 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
       This applies to the paved, building, evergreen, deciduous, grass and
       bare soil surfaces, not to water, whose soil store is not used.
     - With snow on, the soil store that a paved or building surface starts
-      with must not exceed the capacity of that surface.
+      with must not exceed the capacity of that surface. ``--science-fixes
+      apply`` lowers it to a capacity of at least 10 mm.
     """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
@@ -693,6 +694,9 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                             site_gridid,
                             sfr_value,
                             snow_on=snow_on,
+                            fixes_applied=(
+                                str(context.effective_fixes).lower() == "apply"
+                            ),
                         )
                     )
 
@@ -1523,8 +1527,9 @@ SOILSTORE_OMITTED_DEFAULT_MM = float(
 )
 
 
-#: Surfaces that keep an initial ``soilstore`` above the capacity with snow on;
-#: without snow, and on the vegetated surfaces, the excess goes to runoff.
+#: Surfaces that keep an initial ``soilstore`` above the capacity with snow on.
+#: Without snow the excess goes to runoff, and so it does with snow on the
+#: vegetated and bare soil surfaces, unless they start fully snow covered.
 _SNOW_KEEPS_EXCESS_SOILSTORE = frozenset({"paved", "bldgs"})
 
 
@@ -1537,6 +1542,7 @@ def _check_initial_soilstore(
     sfr: float,
     *,
     snow_on: bool,
+    fixes_applied: bool,
 ) -> list[ValidationResult]:
     """Check one active non-water surface's initial ``soilstore`` against capacity.
 
@@ -1550,7 +1556,8 @@ def _check_initial_soilstore(
     and is reported as ``needs_input``; capacities of at least 10 mm are left
     to the ``soilstore_initialisation`` planner, except on paved and building
     surfaces with *snow_on*, where a store above the capacity stops the run
-    and is an error too. The omitted default is evaluated so YAML and
+    and is an error too, unless *fixes_applied* lets the planner lower it. The
+    omitted default is evaluated so YAML and
     materialised model inputs agree.
     """
     cap_entry = next(
@@ -1653,28 +1660,39 @@ def _check_initial_soilstore(
         and cur_val is not None
         and cur_val > cap_val
     ):
+        # ``soilstore_initialisation`` lowers the store on request. An error
+        # here would keep it from running, so it is only announced then.
+        planned = cap_val >= SOILSTORE_DRY_START_MM
+        will_be_lowered = planned and fixes_applied
+        excess = (
+            f"Surface '{surface_type}' has initial {state_key} "
+            f"{cur_val:g} mm{provenance_note} above soil_store_capacity="
+            f"{cap_val:g} mm."
+        )
         return [
             *results,
             ValidationResult(
-                status="ERROR",
+                status="INFO" if will_be_lowered else "ERROR",
                 category="INITIAL_STATES",
                 code="value.out_of_range",
                 parameter=parameter,
                 site_index=site_idx,
                 site_gridid=site_gridid,
                 message=(
-                    f"Surface '{surface_type}' has initial {state_key} "
-                    f"{cur_val:g} mm{provenance_note} above soil_store_capacity="
-                    f"{cap_val:g} mm. With snow on, the model does not move the "
+                    f"{excess} It will be lowered to the capacity."
+                    if will_be_lowered
+                    else f"{excess} With snow on, the model does not move the "
                     "excess on this surface to runoff, and the run stops."
                 ),
                 suggested_value=(
-                    f"Set {state_key} to at most {cap_val:g} mm."
-                    if cap_val >= 0.0
+                    None
+                    if will_be_lowered
+                    else cap_val
+                    if planned
                     else "Correct soil_store_capacity first."
                 ),
-                verdict="needs_input",
-            )
+                verdict="suggest" if planned else "needs_input",
+            ),
         ]
 
     if not omitted and condition == "dry":

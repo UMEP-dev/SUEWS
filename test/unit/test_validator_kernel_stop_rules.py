@@ -1199,6 +1199,13 @@ def _soil_params(*cases: Case) -> list[Any]:
             "dev",
             remove=(_STORE.format("paved"),),
         ),
+        # YAML reads ``snow: on`` as true, and the model takes it as enabled.
+        Case(
+            "snow-written-as-on",
+            {"model.physics.snow": True, f"{_STORE.format('paved')}.value": 200.0},
+            (_STORE.format("paved"),),
+            "dev",
+        ),
         Case("no-snow-above-capacity", {f"{_STORE.format('paved')}.value": 200.0}),
         # Independent counter-examples.
         Case(
@@ -1322,6 +1329,25 @@ def test_soil_store_nulls_are_left_to_their_checks() -> None:
     }
 
 
+def test_snow_soil_store_can_be_lowered_on_request() -> None:
+    """The error offers the capacity, and applying the fixes sets it (#3046)."""
+    excess = _edited({
+        **_SNOW_ON,
+        f"{_STORE.format('paved')}.value": 200.0,
+        f"{_STORE.format('grass')}.value": 200.0,
+    })
+    suggested = supy.validate_config(excess, mode="dev", forcing="off")
+    (issue,) = suggested.errors
+    assert float(issue.suggested_value) == 150.0
+
+    applied = supy.validate_config(
+        excess, mode="dev", forcing="off", science_fixes="apply"
+    )
+    assert applied.is_valid, applied.errors
+    fixed = {i.yaml_path for i in applied.issues if i.severity == "APPLIED_FIX"}
+    assert {_STORE.format("paved"), _STORE.format("grass")} <= fixed
+
+
 _VL = _SITE + "vertical_layers"
 _UNUSABLE_LAYERS = {
     "nlayer-zero": {f"{_VL}.nlayer": 0},
@@ -1329,6 +1355,8 @@ _UNUSABLE_LAYERS = {
     "nlayer-not-the-array-length": {f"{_VL}.nlayer": 2},
     "nlayer-above-the-limit": {f"{_VL}.nlayer": 16},
     "nlayer-null": {f"{_VL}.nlayer": None},
+    # Its arrays would not fit in memory.
+    "nlayer-huge": {f"{_VL}.nlayer": 10**12},
     "ndepth-not-five": {f"{_VL}.ndepth": 4},
     "height-too-long": {f"{_VL}.height": [0, 1, 2, 3, 4, 5]},
     # Independent counter-example: unusable in several ways, on both sites.
@@ -1368,8 +1396,11 @@ def test_unread_layer_block_loads_and_is_kept(name: str, tmp_path) -> None:
                 for doc in (given, kept)
             ]
             assert blocks[1].get(field) == blocks[0][field], path
-    with pytest.raises(ValueError, match="Cannot export vertical_layers"):
-        config.to_df_state()
+    # The blocks of the configuration still answer to it, not to a copy.
+    assert config.sites[0].properties.snow._parent_config_ref.get() is config
+    if name != "nlayer-huge":
+        with pytest.raises(ValueError, match="Cannot export vertical_layers"):
+            config.to_df_state()
 
 
 @pytest.mark.parametrize(

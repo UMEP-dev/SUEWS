@@ -2417,6 +2417,11 @@ class VerticalLayers(DataModelBase):
         """Return whether no scheme reads the block and ``df_state`` cannot hold it."""
         if self._is_vertical_layers_active():
             return False
+        nlayer = self.nlayer.value if isinstance(self.nlayer, RefValue) else self.nlayer
+        # The engine export drops an unread count above 15 too; building its
+        # arrays could take all memory.
+        if isinstance(nlayer, int) and nlayer > 15:
+            return True
         try:
             self._to_df_state_items(0)
         except (TypeError, ValueError):

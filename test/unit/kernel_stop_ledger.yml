@@ -58,6 +58,9 @@ kernel:
       any excess over the capacity to runoff before the total is checked. With
       snow on it does not on paved and building surfaces, where the check
       refuses the excess.
+    known_gap: >-
+      With snow on, a vegetated or bare soil surface that starts fully snow
+      covered (snowfrac 1) also keeps an initial soil store above the capacity.
   71:  # unknown conductance model
     stops: 1
     refused_by: [data_model]

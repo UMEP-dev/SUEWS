@@ -1385,7 +1385,7 @@ def validate_checkpoint_preflight(config: SUEWSConfig, checkpoint: Any) -> None:
     """Run the native Rust checkpoint preflight against *config* without stepping.
 
     Shares the exact Rust decoder, timestep, DyOHM, EHC dimension/finiteness,
-    and STEBBS building-state checks executed by ``prepare_checkpoint_input``
+    STEBBS building-state and layer-count checks executed by ``prepare_checkpoint_input``
     during a continuation run.
     """
     rust_module = _check_rust_available()

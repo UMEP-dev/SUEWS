@@ -78,18 +78,19 @@ restate it.
 This classification is the actionable part of the finding. Name it explicitly.
 
 A remedy may be **compound**, and often is. On gh#1642 neither step alone cleared
-the gate: a maintainer applied `0-ci:schema-audit-ok` (which fired no run at all),
-and the author then pushed a commit to regenerate the event payload. Write such a
-remedy as an ordered pair with the actor named at each step
-(`maintainer-gated -> re-trigger`), not as whichever half you noticed first.
+the gate: a maintainer applied `0-ci:schema-audit-ok` (which fired no run at all;
+that workflow has listened to labels only since gh#2126), and the author then
+pushed a commit to regenerate the event payload. Write such a remedy as an
+ordered pair with the actor named at each step (`maintainer-gated ->
+re-trigger`), not as whichever half you noticed first.
 
 - **Author-fixable** -- the check is right and the diff is wrong or incomplete.
   Remedy: a specific edit, in this PR. Example: a public field was renamed, so bump
   `CURRENT_SCHEMA_VERSION`, add the `SCHEMA_VERSIONS` entry, register the
   `_HANDLERS` migration, and touch the two schema doc pages.
 - **Maintainer-gated** -- the check is a false positive for this diff and the
-  documented escape is a bypass label. Remedy: state the reason the diff is
-  genuinely non-structural or cosmetic, and *ask a maintainer* to apply the label.
+  documented escape is a bypass label. Remedy: state why the gate's rule exempts
+  the diff, and *ask a maintainer* to apply the label.
   Never apply it yourself as the reviewer (see "Never do these" below).
 - **Re-trigger mechanics** -- the code and labels are already correct and the run is
   stale. Remedy: the specific re-trigger that works for that gate (see the payload
@@ -134,14 +135,12 @@ below). "Fires on" lists the principal trigger paths (or notes unconditional
 workflow's `on:` / `paths:` rather than assuming.
 
 - **`Require schema version bump`** (`schema-version-audit.yml`)
-  - Fires on: every `pull_request` (workflow runs unconditionally;
-    `scripts/lint/check_schema_version_bump.py` fast-skips unless YAML-owned
-    models under `src/supy/data_model/core/` -- excluding forcing validation and
-    DataFrame rename helpers -- or `src/supy/sample_data/sample_config.yml`
-    changed, or `CURRENT_SCHEMA_VERSION` moved).
-  - Enforces: a structural YAML-surface change under `src/supy/data_model/core/`
-    or `sample_config.yml` moves `CURRENT_SCHEMA_VERSION`; and, if the version
-    did move, that the user-facing schema docs (`schema_versioning.rst` or
+  - Fires on: every `pull_request` (unconditional).
+  - Enforces: `CURRENT_SCHEMA_VERSION` moves when the configuration schema
+    exported from the PR differs from the base in a field, type, option,
+    default, unit or limit (`scripts/lint/check_schema_version_bump.py`; the log
+    lists what differs); and, if the version did move, that the user-facing
+    schema docs (`schema_versioning.rst` or
     `transition_guide.rst`) moved with it. Forcing and output contracts are
     outside this gate (see `Validate data-interface version histories` below).
   - Author-fixable when: the diff renames, removes, retypes, requires, or changes
@@ -149,8 +148,10 @@ workflow's `on:` / `paths:` rather than assuming.
     section. Full checklist in `.claude/rules/python/schema-versioning.md`
     (remember to regenerate `test/fixtures/sample_short/sample_config_short.yml`
     via `python test/fixtures/sample_short/make_sample_short.py`).
-  - Maintainer-gated when: the `data_model/core/` diff is genuinely non-structural
-    (docstrings, comments, validator-rule tightening, internal refactor). Label:
+  - Maintainer-gated when: `.claude/rules/python/schema-versioning.md` exempts
+    the listed changes from a bump (an opt-in `Optional` field, a limit that only
+    rules out impossible values), or the log says "cannot compare", the PR has to
+    leave it so, and its schema stays the same. Label:
     `0-ci:schema-audit-ok`. The workflow subscribes to `labeled`/`unlabeled` and
     queries live PR labels via the API, so applying the label re-evaluates
     cleanly without a close/reopen.
@@ -282,7 +283,7 @@ workflow's `on:` / `paths:` rather than assuming.
     carries both labels simultaneously or if a labelled ready PR / `merge_group` run did not
     execute `test_tier=physics-full` (and `PR build validation` requires `build_wheels == success`
     whenever either label is present), and warns on unlabelled `suews_phys_*.f9*` edits.
-  - Maintainer-gated + author-fixable (no cosmetic bypass): for formulation, build-environment,
+  - Maintainer-gated + author-fixable (no bypass label): for formulation, build-environment,
     or above-threshold changes, add `## Scientific evidence` to the PR body and have a
     maintainer apply `0-physics:change`; for constant precision, unit conversion, or
     floating-point representation changes strictly below `0.5%` scale-relative and `0.5 W m-2`
@@ -346,8 +347,8 @@ workflow's `types:` line before advising a re-trigger.
   say so rather than creating it.
 - **Do not propose a bypass to dodge a real change.** The label is for diffs that
   do not need the bump, never for diffs that need it and would rather not. Verify
-  the non-structural claim against the diff yourself before writing the sentence.
-- **Do not propose a cosmetic bypass for `0-physics:change` or `0-numerics:change`.** Per
+  the reason against the diff and the rule yourself before writing the sentence.
+- **Do not propose a bypass for `0-physics:change` or `0-numerics:change`.** Per
   `.claude/rules/physics-change-evidence.md` neither label can be waived, and `0-numerics:change`
   must never be proposed for a formulation change or an output shift at or above the numerical threshold.
 - **Do not re-run, close/reopen, or push to a PR you do not own** to clear a check.

@@ -245,7 +245,7 @@ Two mutually exclusive classification labels in the `0-` automation namespace: [
 - A maintainer creates each label once; the autonomous tier applies labels that already exist and never creates labels (`autonomous-workflow.md`).
 - Removing, replacing, or downgrading an existing classification label (`0-physics:change` -> `0-numerics:change` or none) is always a maintainer action and must state the verified reason (for example "refactor proven bit-identical" or "constant precision only; max flux delta 0.08 W m-2, max scale-rel 0.09%"). [procedure: Principle 2]
 
-There is **no cosmetic bypass label** for reference-moving changes (unlike `0-ci:schema-audit-ok`): both labels require refreshing moved fixtures in the same PR and passing `physics-full`.
+There is **no bypass label** for reference-moving changes (unlike `0-ci:schema-audit-ok`): both labels require refreshing moved fixtures in the same PR and passing `physics-full`.
 Only a verified formulation-preserving refactor with bit-for-bit identical output (see "Neither class" above; `test_sample_output_exact.py` and the `slow` physics regressions passing unchanged) carries neither label; a formulation change in an unexercised scheme still requires `0-physics:change`. [decision: software maintainer, 2026-11-18]
 
 ---

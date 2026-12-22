@@ -1640,7 +1640,9 @@ class ConfigPatch:
 
     Pure planners return ``list[ConfigPatch]`` so suggest mode never needs to
     deep-copy and discard mutated trees, and apply mode applies the exact same
-    patch list.
+    patch list. The science planners' guard sets ``had_original``: whether the
+    document holds an entry at ``path``, so that an absent field is told apart
+    from one written as ``null`` (``old_value`` is ``None`` for both).
     """
 
     path: str

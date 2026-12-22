@@ -99,6 +99,7 @@ from ..catalogue.rules_core import (
     start_failure_message,
 )
 from .report_schema import public_yaml_path
+from ..read_conditions import schema_unit
 from ..rules.typed_view import TypedConfigView
 
 PHASE_B_PLANNER_RULE_IDS: Tuple[str, ...] = tuple(
@@ -344,11 +345,56 @@ class ScienceSuggestion:
             site_gridid=self.site_gridid,
             site_index=self.site_index,
             category="SCIENCE_SUGGESTION",
-            suggested_value=self.suggested_value,
             applied_fix=False,
             verdict=self.verdict,
             rule_id=self.rule_id or "science_suggestion",
+            source=self.source or None,
+            **_proposal(self.patches, self.site_index, self.suggested_value),
         )
+
+
+def _proposal(
+    patches: tuple[ConfigPatch, ...], site_index: int | None, fallback: Any
+) -> dict:
+    """Return the ``suggested_value`` and ``changes`` of a finding from its *patches*.
+
+    There is one change per patch, holding the values the patch reads and
+    writes and the unit the schema declares for the field. ``current_value``
+    is left out when the document does not hold the field. For
+    ``nullify_tree`` it maps each path below ``yaml_path`` that would become
+    null to its value. Paths need no ``rewrite_written_paths``: the public
+    aliases it restores are all under ``model.physics``, which no planner
+    writes.
+
+    ``suggested_value`` is the value that every change sets (a list that
+    repeats one value counts as that value), or ``None`` when they differ.
+    An adjustment with no patches keeps *fallback*.
+    """
+    if not patches:
+        return {"suggested_value": fallback}
+    changes = []
+    proposed = []
+    for patch in patches:
+        value = thaw_copy(patch.new_value)
+        change = {
+            "yaml_path": public_yaml_path(patch.path, site_index=site_index),
+            "action": patch.action,
+            "suggested_value": value,
+        }
+        if patch.had_original:
+            change["current_value"] = thaw_copy(patch.old_value)
+        unit = schema_unit(patch.path)
+        if unit is not None:
+            change["unit"] = unit
+        changes.append(change)
+        if isinstance(value, list) and value and all(v == value[0] for v in value):
+            value = value[0]
+        proposed.append(value)
+    same = all(value == proposed[0] for value in proposed)
+    return {
+        "suggested_value": proposed[0] if same else None,
+        "changes": tuple(changes),
+    }
 
 
 def _adjustment_path(
@@ -402,17 +448,23 @@ def _adjustment_to_issue(adj: "ScientificAdjustment"):
         site_gridid=adj.site_gridid,
         site_index=adj.site_index,
         category="APPLIED_FIX",
-        suggested_value=adj.new_value,
         applied_fix=True,
         verdict=rule_verdict,
         rule_id=adj.rule_id or "scientific_adjustment",
+        source=_science_source(adj),
+        **_proposal(adj.patches, adj.site_index, adj.new_value),
     )
 
 
-def _science_source(parameter: str, reason: str) -> str:
-    parameter_lower = parameter.lower()
-    reason_lower = reason.lower()
+def _science_source(adjustment: ScientificAdjustment) -> str:
+    parameter_lower = adjustment.parameter.lower()
+    reason_lower = adjustment.reason.lower()
 
+    if adjustment.rule_id == "soilstore_initialisation":
+        return (
+            "Initialisation heuristic based on the surface's soil store capacity; "
+            "review against observed soil moisture and spin-up workflows."
+        )
     if (
         parameter_lower.startswith("initial_states")
         or "air_temperature" in parameter_lower
@@ -483,7 +535,7 @@ def _science_source(parameter: str, reason: str) -> str:
 
 
 def _adjustment_to_suggestion(adjustment: ScientificAdjustment) -> ScienceSuggestion:
-    source = _science_source(adjustment.parameter, adjustment.reason)
+    source = _science_source(adjustment)
     return ScienceSuggestion(
         parameter=adjustment.parameter,
         code=adjustment.code,

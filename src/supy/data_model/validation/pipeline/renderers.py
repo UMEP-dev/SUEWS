@@ -183,7 +183,7 @@ def _render_review_advised(issues: list[Issue]) -> list[str]:
                 "land_cover_fraction_fix" in issue.also_reported_by
                 and issue.suggested_value is not None
             ):
-                lines.append(f"   Suggested fix: {issue.suggested_value}")
+                lines.append(f"   Suggested fix: {issue.suggested_value:.6f}")
 
     if c_warnings:
         lines.append(

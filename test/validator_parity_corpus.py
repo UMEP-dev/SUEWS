@@ -532,6 +532,18 @@ def _without_meta_values(envelope: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _short_findings(findings: list[dict[str, Any]], case_dir: Path) -> list[dict]:
+    """Return *findings* with each ``changes`` list replaced by its digest.
+
+    Clearing an unused block lists hundreds of values. The digest shows that
+    they changed, as it does for messages and suggested values in the rows.
+    """
+    return [
+        {**f, "changes": _digest(f["changes"], case_dir)} if "changes" in f else f
+        for f in findings
+    ]
+
+
 def _message_rows(entries: Any, case_dir: Path) -> list[str]:
     """Return envelope ``errors`` or ``warnings`` as stable rows."""
     return sorted(
@@ -598,6 +610,8 @@ def _run_cli(cfg_path: Path, args: list[str]) -> dict[str, Any]:
     report_at, report = _find_report(envelope) or ("", {})
     findings = report.get("findings") or []
     data = envelope.get("data") if isinstance(envelope.get("data"), dict) else {}
+    if isinstance(data.get("findings"), list):
+        data = {**data, "findings": _short_findings(data["findings"], case_dir)}
     issues = sorted(
         _issue_row(issue, case_dir)
         for issue in findings

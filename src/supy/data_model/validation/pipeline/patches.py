@@ -662,17 +662,24 @@ def _guard_science_plan(planner):
         plan = replan(yaml_data)
         if plan.adjustments and _identities is None:
             _identities = SiteIdentityIndex(yaml_data)
+        source = yaml_data.state if isinstance(yaml_data, _ReplayScope) else yaml_data
         for adj in plan.adjustments:
             replay = ScienceReplay(
                 replan,
                 science_group_key(adj),
                 tuple(map(science_write_signature, adj.patches)),
                 science_input_signature(
-                    yaml_data.state if isinstance(yaml_data, _ReplayScope) else yaml_data,
-                    adj.site_index, adj.patches, identities=_identities
+                    source, adj.site_index, adj.patches, identities=_identities
                 ),
             )
-            adj.patches = tuple(replace(p, replay=replay) for p in adj.patches)
+            adj.patches = tuple(
+                replace(
+                    p,
+                    replay=replay,
+                    had_original=_original_entry(source, _resolve_patch_tokens(p))[0],
+                )
+                for p in adj.patches
+            )
         plan.patches = [patch for adj in plan.adjustments for patch in adj.patches]
         return plan
 
@@ -1147,11 +1154,7 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                 path=f"sites[{site_idx}].properties.land_cover.{max_surface}.sfr",
                 action="set",
                 new_value=new_value,
-                old_value=unwrap_entry(original.raw)
-                if original.raw is not None
-                else old_value,
-                # A defaulted fraction is written explicitly for the first time.
-                had_original=original.raw is not None,
+                old_value=unwrap_entry(original.raw),
                 source="land_cover_fraction",
             )
         )
@@ -1222,7 +1225,6 @@ def _plan_disabled_stebbs_patches(
                     action="nullify_tree",
                     old_value=orig_values,
                     skip_keys=tuple(skip_keys),
-                    had_original=True,
                     source="disabled_stebbs",
                 )
             )
@@ -1376,7 +1378,6 @@ def _plan_disabled_co2_patches(
                         action="nullify_tree",
                         old_value=orig_values,
                         skip_keys=tuple(co2_skip_keys),
-                        had_original=True,
                         source="disabled_co2",
                     )
                 )
@@ -1920,7 +1921,6 @@ def plan_setpointmethod_patches(
                                 ),
                                 action="nullify_tree",
                                 old_value=orig_values,
-                                had_original=True,
                                 source=bridge_columns("ModelPhysics")["setpoint"],
                             )
                         )
@@ -2052,7 +2052,6 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                     action="set",
                     new_value=target_val,
                     old_value=cur_raw if had_original else None,
-                    had_original=had_original,
                     source="soilstore_initialisation",
                 )
             )

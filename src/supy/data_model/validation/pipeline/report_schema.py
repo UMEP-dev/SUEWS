@@ -211,6 +211,10 @@ class Issue:
     routes; ``rule_id`` names the rule that found it, gh#2870).
     Serialised dictionaries (``to_dict`` and ``to_finding_dict``) are
     phase-free and omit phase-era compatibility aliases (gh#2624).
+
+    ``changes`` lists the writes that carry out a suggestion, one mapping per
+    field, and ``source`` says where the values come from. A suggestion with
+    changes is one a tool can apply; any other is guidance (``action_kind``).
     """
 
     phase: str
@@ -227,6 +231,8 @@ class Issue:
     rule_id: Optional[str] = None
     blocked_rules: tuple[str, ...] = ()
     also_reported_by: tuple[str, ...] = field(default=(), kw_only=True)
+    source: str | None = field(default=None, kw_only=True)
+    changes: tuple[dict[str, Any], ...] = field(default=(), kw_only=True)
     #: The ``ErrorCode`` name the CLI envelope reports when this finding is an
     #: error, for a model-check finding whose envelope code depends on how the
     #: model check refused the input rather than on the problem (``None``: the
@@ -309,6 +315,19 @@ class Issue:
         if resolved_category is not None:
             self.category = resolved_category
 
+    @property
+    def action_kind(self) -> str | None:
+        """``"tool_apply"``, ``"guidance"``, or ``None`` when nothing is suggested.
+
+        A ``default_applied`` finding states the default in use; it suggests
+        nothing.
+        """
+        if self.changes:
+            return "tool_apply"
+        if self.suggested_value is None or self.rule_id == "default_applied":
+            return None
+        return "guidance"
+
     def to_finding_dict(self) -> dict:
         """Return the phase-free unified finding representation (gh#2681, gh#2624)."""
         resolved_category = catalogue_category(self.rule_id)
@@ -326,6 +345,12 @@ class Issue:
             "applied_fix": self.applied_fix,
             "verdict": self.verdict,
         }
+        if self.action_kind is not None:
+            out["action_kind"] = self.action_kind
+        if self.source is not None:
+            out["source"] = self.source
+        if self.changes:
+            out["changes"] = list(self.changes)
         if self.also_reported_by:
             out["also_reported_by"] = list(self.also_reported_by)
         if self.blocked_rules:
@@ -1021,14 +1046,13 @@ def _promote_duplicate_targets(targets: Sequence[Issue], incoming: Issue) -> boo
             target.site_index = incoming.site_index
         if target.site_gridid is None and incoming.site_gridid is not None:
             target.site_gridid = incoming.site_gridid
-        if incoming.suggested_value is not None and (
-            target.suggested_value is None
-            or (
-                incoming.severity == SEVERITY_SUGGESTION
-                and target.severity != SEVERITY_SUGGESTION
-            )
+        if not target.changes and (
+            incoming.changes
+            or (incoming.suggested_value is not None and target.suggested_value is None)
         ):
             target.suggested_value = incoming.suggested_value
+            target.source = incoming.source
+            target.changes = incoming.changes
         if incoming._envelope_error is not None and (
             target._envelope_error is None or promoted_severity
         ):

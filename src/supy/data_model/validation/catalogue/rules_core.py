@@ -46,7 +46,7 @@ from ..problem_codes import (
 from ..rules.typed_view import TypedConfigView, stebbs_switch as _switch
 from ..read_conditions import absent_field_code
 from ..rules.site_kernels import switch_value_code
-from ..pipeline.document import deep_freeze, thaw_copy
+from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
 from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
 
 
@@ -2138,6 +2138,9 @@ class ValidationResult:
     verdict: Optional[str] = None
     rule_id: Optional[str] = None
     covered_switches: tuple[str, ...] = ()
+    #: The writes of apply mode that resolve this finding, when *source* says
+    #: where their values come from.
+    patches: tuple[ConfigPatch, ...] = ()
     #: Carried to ``Issue._layer_check`` (see there).
     _layer_check: Optional[str] = field(default=None, repr=False, compare=False)
 
@@ -2245,6 +2248,7 @@ class ValidationResult:
         ``report_schema`` module's import order.
         """
         from ..pipeline.report_schema import Issue, SEVERITY_INFO
+        from ..pipeline.science_checks import patch_proposal  # ruff: ignore[import-outside-top-level]
 
         severity = (self.severity or self.status or SEVERITY_INFO).upper()
         # A passing check reports no fault in any one field, and its path
@@ -2261,13 +2265,14 @@ class ValidationResult:
             site_gridid=self.site_gridid,
             site_index=self.site_index,
             category=self.category,
-            suggested_value=self.suggested_value,
+            source=self.source if self.patches else None,
             applied_fix=bool(self.applied_fix),
             verdict=self.verdict,
             rule_id=self.rule_id,
             _source_path=source_path,
             _layer_check=self._layer_check,
             _covered_switches=self.covered_switches,
+            **patch_proposal(self.patches, self.site_index, self.suggested_value),
         )
 
 
@@ -2669,6 +2674,7 @@ class RulesRegistry:
                             else rule_id
                         ),
                         covered_switches=raw_result.covered_switches,
+                        patches=raw_result.patches,
                         _layer_check=raw_result._layer_check,
                     )
                     # Canonical blocking policy controls actual blocking across

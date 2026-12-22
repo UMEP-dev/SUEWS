@@ -326,24 +326,24 @@ def compile_class(cls: type[BaseModel]) -> ClassDeclarations:
 
 
 def _schema_leaf(root: type[BaseModel], pattern: str) -> Any:
-    """Return the annotation at *pattern* (``*`` for a list item), or raise KeyError."""
+    """Return the field info at *pattern* (``*`` for a list item), or raise KeyError."""
     cls: type[BaseModel] | None = root
-    annotation: Any = None
+    info: Any = None
     segments = pattern.split(".")
     i = 0
     while i < len(segments):
         seg = segments[i]
         if cls is None or seg not in cls.model_fields:
             raise KeyError(pattern)
-        annotation = cls.model_fields[seg].annotation
-        held, is_list = _held_model(annotation)
+        info = cls.model_fields[seg]
+        held, is_list = _held_model(info.annotation)
         if is_list:
             if i + 1 >= len(segments) or segments[i + 1] != "*":
                 raise KeyError(pattern)
             i += 1
         cls = held
         i += 1
-    return annotation
+    return info
 
 
 def _resolve_values(
@@ -398,7 +398,7 @@ def _resolve_atom(
     kinds = []
     for pattern in resolved:
         try:
-            annotation = _schema_leaf(root, pattern)
+            annotation = _schema_leaf(root, pattern).annotation
         except KeyError:
             raise ReadConditionError(
                 f"{where}: read_when refers to {pattern!r}, which the schema does not have"
@@ -588,6 +588,21 @@ def schema_has_path(path: str) -> bool:
         cls = held
         i += 1
     return True
+
+
+@lru_cache(maxsize=4096)
+def schema_unit(path: str) -> str | None:
+    """Return the unit the schema declares for the field at *path*, if it has one.
+
+    *path* is rooted at the document, as for :func:`schema_has_path`. A field
+    whose unit depends on another setting (``conditional_unit``) gives ``None``.
+    """
+    from ..core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+
+    try:
+        return _extra(_schema_leaf(SUEWSConfig, pattern_of(path))).get("unit")
+    except KeyError:
+        return None
 
 
 @lru_cache(maxsize=1 << 16)

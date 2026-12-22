@@ -20,8 +20,11 @@ from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 import json
+import math
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
+
+import numpy as np
 
 # Import from validation package
 from .. import logger_supy
@@ -53,6 +56,9 @@ from .patch_normaliser import (
     detect_patch_conflicts,
 )
 from .patches import (
+    DAYLIGHT_SAVING_SOURCE,
+    LAND_COVER_SOURCE,
+    SOILSTORE_SOURCE,
     PatchPlan,
     SiteIdentityIndex,
     _replay_scope,
@@ -74,7 +80,6 @@ from .patches import (
 )
 from .structure_checks import forcing_date_bounds
 from ..catalogue import (
-    SFR_FRACTION_TOL,
     RuleEvaluationRecord,
     ValidationResult,
     compute_rule_verdict,
@@ -86,6 +91,7 @@ from ..catalogue.rules_core import (
     start_failure_message,
 )
 from .report_schema import public_yaml_path
+from ..read_conditions import schema_unit
 from ..rules.typed_view import TypedConfigView
 
 PHASE_B_PLANNER_RULE_IDS: Tuple[str, ...] = tuple(
@@ -331,11 +337,77 @@ class ScienceSuggestion:
             site_gridid=self.site_gridid,
             site_index=self.site_index,
             category="SCIENCE_SUGGESTION",
-            suggested_value=self.suggested_value,
             applied_fix=False,
             verdict=self.verdict,
             rule_id=self.rule_id or "science_suggestion",
+            source=self.source or None,
+            **patch_proposal(self.patches, self.site_index, self.suggested_value),
         )
+
+
+def _plain(value: Any) -> Any:
+    """Return a copy of *value* that JSON can hold.
+
+    NumPy values become Python ones. Anything JSON has no form for, such as
+    ``nan``, ``inf`` or a date, becomes its text.
+    """
+    if isinstance(value, (np.generic, np.ndarray)):
+        value = value.tolist()
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if value is None or isinstance(value, (str, int, float)):
+        return value
+    return str(value)
+
+
+def patch_proposal(
+    patches: tuple[ConfigPatch, ...], site_index: int | None, fallback: Any
+) -> dict:
+    """Return the ``suggested_value`` and ``changes`` of a finding from its *patches*.
+
+    There is one change per patch, holding the values the patch reads and
+    writes and the unit the schema declares for the field. ``current_value``
+    is the value as the planner reads it (some read a number written as text)
+    and is left out when the document does not hold the field. For
+    ``nullify_tree`` it maps each path below ``yaml_path`` that would become
+    null to its value; a list keeps its length and each item becomes null.
+    Paths need no ``rewrite_written_paths``: the public
+    aliases it restores are all under ``model.physics``, which no planner
+    writes.
+
+    ``suggested_value`` is the value that every change sets (a list that
+    repeats one value counts as that value), or ``None`` when they differ.
+    An adjustment with no patches keeps *fallback*.
+    """
+    if not patches:
+        return {"suggested_value": fallback}
+    changes = []
+    proposed = []
+    for patch in patches:
+        value = _plain(thaw_copy(patch.new_value))
+        change = {
+            "yaml_path": public_yaml_path(patch.path, site_index=site_index),
+            "action": patch.action,
+            "suggested_value": value,
+        }
+        if patch.had_original:
+            change["current_value"] = _plain(thaw_copy(patch.old_value))
+        unit = schema_unit(patch.path)
+        if unit is not None:
+            change["unit"] = unit
+        changes.append(change)
+        if isinstance(value, list) and value and all(v == value[0] for v in value):
+            value = value[0]
+        proposed.append(value)
+    same = all(value == proposed[0] for value in proposed)
+    return {
+        "suggested_value": proposed[0] if same else None,
+        "changes": tuple(changes),
+    }
 
 
 def _adjustment_path(
@@ -389,17 +461,20 @@ def _adjustment_to_issue(adj: "ScientificAdjustment"):
         site_gridid=adj.site_gridid,
         site_index=adj.site_index,
         category="APPLIED_FIX",
-        suggested_value=adj.new_value,
         applied_fix=True,
         verdict=rule_verdict,
         rule_id=adj.rule_id or "scientific_adjustment",
+        source=_science_source(adj),
+        **patch_proposal(adj.patches, adj.site_index, adj.new_value),
     )
 
 
-def _science_source(parameter: str, reason: str) -> str:
-    parameter_lower = parameter.lower()
-    reason_lower = reason.lower()
+def _science_source(adjustment: ScientificAdjustment) -> str:
+    parameter_lower = adjustment.parameter.lower()
+    reason_lower = adjustment.reason.lower()
 
+    if adjustment.rule_id == "soilstore_initialisation":
+        return SOILSTORE_SOURCE
     if (
         parameter_lower.startswith("initial_states")
         or "air_temperature" in parameter_lower
@@ -424,10 +499,7 @@ def _science_source(parameter: str, reason: str) -> str:
         "anthropogenic_emissions.startdls",
         "anthropogenic_emissions.enddls",
     }:
-        return (
-            "Timezone and daylight-saving calculation from site coordinates; review for "
-            "historical timezone settings, policy changes, and local case-study choices."
-        )
+        return DAYLIGHT_SAVING_SOURCE
     if parameter_lower.endswith(".lai_id"):
         return (
             "Seasonal deciduous LAI initialisation based on start date and configured "
@@ -444,10 +516,7 @@ def _science_source(parameter: str, reason: str) -> str:
             "cold-season spin-up, and unusual local conditions."
         )
     if parameter_lower.endswith(".sfr"):
-        return (
-            f"Land-cover fractions must sum to 1.0 for SUEWS runtime consistency; "
-            f"this suggestion only covers rounding drift within {SFR_FRACTION_TOL:g}."
-        )
+        return LAND_COVER_SOURCE
     if "stebbs" in parameter_lower or "wwr" in reason_lower:
         return (
             "Model-option dependency for STEBBS and window-to-wall-ratio parameters; "
@@ -470,7 +539,7 @@ def _science_source(parameter: str, reason: str) -> str:
 
 
 def _adjustment_to_suggestion(adjustment: ScientificAdjustment) -> ScienceSuggestion:
-    source = _science_source(adjustment.parameter, adjustment.reason)
+    source = _science_source(adjustment)
     return ScienceSuggestion(
         parameter=adjustment.parameter,
         code=adjustment.code,

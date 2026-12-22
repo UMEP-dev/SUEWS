@@ -2727,7 +2727,7 @@ def _assert_rule_reporting_contract(
             for e in report.errors
         )
     if severity == "SUGGESTION":
-        assert all(i.suggested_value is not None for i in hits)
+        assert all(i.action_kind == "tool_apply" for i in hits)
         assert all(not i.applied_fix for i in hits)
 
     record = _evaluation(report, rule_id)

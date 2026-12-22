@@ -293,6 +293,86 @@ _ALBEDO_CASES = _params(
         mode="dev",
         remove=(_GRASS_ALBEDO,),
     ),
+    # Independent counter-examples (#3067).
+    *(
+        Case(
+            name,
+            {**_STEBBS, **_DIRECT_ON, **edits, f"{_GROUND}.value": multiplier},
+            (_GROUND,) if refused else (),
+            "dev",
+        )
+        for name, edits, multiplier, refused in (
+            ("alb-id-above-alb-max", {f"{_GRASS_ALBEDO}.value": 0.25}, 4.5, True),
+            (
+                "constant-leaf-area-too-high",
+                {_SITE + "land_cover.grass.lai.lai_max.value": 1.6},
+                5.6,
+                True,
+            ),
+            (
+                "product-of-exactly-one",
+                {_SITE + "land_cover.grass.alb_max.value": 0.2},
+                5.0,
+                False,
+            ),
+            ("roofs-and-trees-are-not-ground", _NO_GRASS, 9.0, False),
+            (
+                "sliver-of-grass",
+                {
+                    _SITE + "land_cover.grass.sfr.value": 0.001,
+                    _SITE + "land_cover.paved.sfr.value": 0.459,
+                },
+                5.0,
+                True,
+            ),
+            (
+                "sliver-of-paved-stops-the-mean",
+                {
+                    **_NO_GROUND,
+                    _SITE + "land_cover.paved.sfr.value": 0.01,
+                    _SITE + "land_cover.dectr.sfr.value": 0.61,
+                },
+                6.4,
+                False,
+            ),
+            (
+                "evergreen-mean-at-highest-albedo",
+                {
+                    **_NO_GROUND,
+                    _SITE + "land_cover.dectr.sfr.value": 0.0,
+                    _SITE + "land_cover.evetr.sfr.value": 0.62,
+                    _SITE + "land_cover.evetr.alb_max.value": 0.3,
+                },
+                4.4,
+                True,
+            ),
+            ("winter-only", {"model.control.end_time": "2012-01-31"}, 5.0, True),
+        )
+    ),
+    # A null among the inputs holds the rule back until it is corrected.
+    Case(
+        "null-grass-albedo",
+        {
+            **_STEBBS,
+            **_DIRECT_ON,
+            _SITE + "land_cover.grass.alb_max.value": None,
+            f"{_GROUND}.value": 10.5,
+        },
+        mode="dev",
+        status="blocked",
+    ),
+    Case(
+        "second-site-plain-multiplier",
+        {
+            **_STEBBS,
+            **_DIRECT_ON,
+            **_SITE_2,
+            "sites[1].properties.spartacus.use_sw_direct_albedo.value": 1.0,
+            "sites[1].properties.spartacus.ground_albedo_dir_mult_fact": 5.0,
+        },
+        (_GROUND.replace("sites[0]", "sites[1]"),),
+        "dev",
+    ),
 )
 
 _LAI_MIN = _SITE + "land_cover.{}.lai.lai_min"
@@ -1025,6 +1105,12 @@ _MACDONALD_CASES = _params(
         },
         (_MOMENTUM,),
     ),
+    # Within the tolerance of the cover sum, but no ground is left to add roughness.
+    Case(
+        "buildings-and-a-sliver-of-paved",
+        {_MOMENTUM: "macdonald", **_cover(bldgs=1.0, paved=5e-5)},
+        (_MOMENTUM,),
+    ),
     # Trees add no roughness of their own: the computed length is 1.9e-102 m,
     # which runs, and 2.8e-316 m, which stops.
     Case(
@@ -1037,6 +1123,74 @@ _MACDONALD_CASES = _params(
         (_MOMENTUM,),
     ),
     Case("trees-only", {_MOMENTUM: "macdonald", **_cover(dectr=1.0)}),
+    # Independent counter-examples.
+    Case(
+        "second-site-only",
+        {
+            _MOMENTUM: "macdonald",
+            **_SITE_2,
+            **_cover("sites[1].properties.", bldgs=1.0),
+        },
+        (_MOMENTUM,),
+    ),
+    Case(
+        "other-schemes-do-not-matter",
+        {
+            _MOMENTUM: "macdonald",
+            **_cover(bldgs=1.0),
+            "model.physics.net_radiation": {"spartacus": {"ldown": "air"}},
+            "model.physics.storage_heat": "ehc",
+            "model.physics.ohm_inc_qf": "exclude",
+            _RSL: "most",
+        },
+        (_MOMENTUM,),
+    ),
+    Case(
+        "hair-of-real-ground",
+        {_MOMENTUM: "macdonald", **_cover(bldgs=0.99999, paved=1e-5)},
+    ),
+    Case(
+        "no-ground-usual-frontal-area",
+        {_MOMENTUM: "macdonald", **_cover(bldgs=0.38, dectr=0.62)},
+    ),
+    # The model takes a frontal area index of at least 1e-5, which leaves
+    # 1.0e-145 m here; the morphology rule refuses the zeros.
+    Case(
+        "no-ground-no-frontal-area",
+        {
+            _MOMENTUM: "macdonald",
+            **_cover(bldgs=0.5, dectr=0.5),
+            f"{_LAND}bldgs.faibldg.value": 0.0,
+            f"{_LAND}dectr.fai_deciduous_tree.value": 0.0,
+        },
+    ),
+    Case(
+        "nearly-full-cover-small-frontal-area",
+        {
+            _MOMENTUM: "macdonald",
+            **_cover(bldgs=0.9, dectr=0.1),
+            f"{_LAND}bldgs.faibldg.value": 1e-6,
+            f"{_LAND}dectr.fai_deciduous_tree.value": 1e-6,
+        },
+        (_MOMENTUM,),
+    ),
+    Case(
+        "no-frontal-area-with-ground",
+        {
+            _MOMENTUM: "macdonald",
+            f"{_LAND}bldgs.faibldg.value": 0.0,
+            f"{_LAND}dectr.fai_deciduous_tree.value": 0.0,
+        },
+    ),
+    Case(
+        "no-buildings-or-trees",
+        {_MOMENTUM: "macdonald", **_cover(paved=0.86, water=0.14)},
+    ),
+    Case(
+        "null-building-fraction",
+        {_MOMENTUM: "macdonald", **_cover(bldgs=None)},
+        status="blocked",
+    ),
 )
 
 _NO_CANOPY = _cover(paved=0.5, grass=0.5)
@@ -1187,6 +1341,20 @@ def test_messages_name_the_facts_the_issues_ask_for() -> None:
     assert "1.2 for paved" in message
     assert "2.52 for grass (land_cover.grass.alb_max: 0.21)" in message
     assert "ground_albedo_dir_mult_fact (12)" in message
+
+    bare = supy.validate_config(
+        _edited({**_STEBBS, **_DIRECT_ON, **_NO_GROUND, f"{_GROUND}.value": 6.4}),
+        mode="dev",
+        forcing="off",
+    )
+    (message,) = [
+        i.message for i in bare.errors if i.rule_id == "spartacus_direct_albedo"
+    ]
+    assert "1.00608 for the mean of buildings and trees" in message
+    assert (
+        "(0.1572 from land_cover.bldgs.alb: 0.12, land_cover.dectr.alb_max: 0.18)"
+        in message
+    )
 
 
 @pytest.mark.parametrize(

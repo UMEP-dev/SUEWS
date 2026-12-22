@@ -844,7 +844,7 @@ def _direct_ground_albedos(site: LayerSite) -> list[tuple[str, float, str]]:
         present[name] = (fraction, albedo, path)
     if ground := [name for name in present if name in _GROUND_SURFACES]:
         return [
-            (name, albedo, path)
+            (name, albedo, f"{path}: {albedo:.10g}")
             for name in ground
             for _, albedo, path in (present[name],)
             if albedo is not None
@@ -853,8 +853,10 @@ def _direct_ground_albedos(site: LayerSite) -> list[tuple[str, float, str]]:
         return []
     total = sum(fraction for fraction, _, _ in present.values())
     mean = sum(fraction * albedo for fraction, albedo, _ in present.values()) / total
-    origins = ", ".join(path for _, _, path in present.values())
-    return [("the mean of buildings and trees", mean, origins)]
+    origins = ", ".join(
+        f"{path}: {albedo:.10g}" for _, albedo, path in present.values()
+    )
+    return [("the mean of buildings and trees", mean, f"{mean:.10g} from {origins}")]
 
 
 def direct_albedo(site: LayerSite) -> list[Finding]:
@@ -878,10 +880,10 @@ def direct_albedo(site: LayerSite) -> list[Finding]:
 
     ground = block.get("ground_albedo_dir_mult_fact", 1.0)
     refused = []
-    for name, albedo, path in _direct_ground_albedos(site):
+    for name, albedo, origin in _direct_ground_albedos(site):
         value = product(albedo, ground)
         if value is not None:
-            refused.append(f"{value:.10g} for {name} ({path}: {albedo:.10g})")
+            refused.append(f"{value:.10g} for {name} ({origin})")
     if refused:
         path = "properties.spartacus.ground_albedo_dir_mult_fact"
         findings.append(

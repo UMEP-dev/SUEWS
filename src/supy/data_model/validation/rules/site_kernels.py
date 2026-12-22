@@ -256,6 +256,8 @@ def check_forcing_height_gap(z: Any, zdm: Any, z0m: Any, site_name: str) -> str 
     )
 
 
+_EPS_FRACTION = 1e-12  # eps_fp in suews_ctrl_const.f95
+
 #: Roughness length [m] of the surfaces without buildings or trees
 #: (``SUEWS_cal_RoughnessParameters``).
 _SMOOTH_ROUGHNESS_LENGTH: Mapping[str, float] = {
@@ -302,6 +304,10 @@ def computed_roughness_heights(
     )
     if pai <= 0.0:
         return 0.0, smooth
+    if 1.0 - pai <= _EPS_FRACTION:
+        # No ground is left between the elements, even where the fractions, which
+        # may add up to slightly more than 1, still name some.
+        smooth = 0.0
     zh = sum(heights[name] * area for name, area in plan.items()) / pai
 
     if method == 2:

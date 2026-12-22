@@ -237,9 +237,10 @@ albedo of every ground surface present (all but buildings and trees) by
 exposed roof by that roof's ``roof_albedo_dir_mult_fact``.
 
 - The albedo of grass changes with its leaf area, up to ``alb_max``, so
-  ``alb_max`` is the value checked, whatever the season of the run. Where
-  ``lai_max`` is not greater than ``lai_min`` the albedo does not change
-  and the value at the start counts.
+  ``alb_max`` is the value checked, whatever the season of the run and
+  also where the leaf area is observed. Where ``lai_max`` is not greater
+  than ``lai_min`` the albedo does not change and the value at the start
+  counts.
 - On a site of buildings and trees only, the multiplier applies to the
   mean albedo of the site, with the trees at their highest albedo.
 - SPARTACUS does not use the albedo of snow.

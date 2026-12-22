@@ -2125,6 +2125,72 @@ mod dailystate_timestep_change_tests {
         run_cfg
     }
 
+    /// Run one step with a configuration changed after the reader, which would
+    /// refuse these methods itself.
+    fn run_past_the_reader(change: impl FnOnce(&mut RunConfig)) -> Result<(), String> {
+        let mut run_cfg = load_sample_run_cfg();
+        run_cfg.timer.iy = 2012;
+        run_cfg.timer.id = 2;
+        run_cfg.timer.it = 12;
+        run_cfg.timer.tstep_prev = run_cfg.timer.tstep;
+        run_cfg.timer.dt_since_start = run_cfg.timer.tstep;
+        change(&mut run_cfg);
+        run_simulation(SimulationInput {
+            timer: run_cfg.timer,
+            config: run_cfg.config,
+            site: run_cfg.site,
+            site_scalars: run_cfg.site_scalars,
+            state: run_cfg.state,
+            forcing_block: met_row(2.0, 12.0, 0.0, 20.0, 0.0, 300.0),
+            len_sim: 1,
+            nlayer: run_cfg.nlayer,
+            ndepth: run_cfg.ndepth,
+        })
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn the_kernel_stops_at_a_method_it_has_no_scheme_for() {
+        run_past_the_reader(|_| ()).expect("the unchanged sample runs");
+        for method in [2, 4, 14] {
+            let error = run_past_the_reader(|run| run.config.storage_heat_method = method)
+                .expect_err("storage heat");
+            assert!(
+                error.contains("(code 106)")
+                    && error.contains(&format!("StorageHeatMethod {method}"))
+                    && error.contains("not available"),
+                "{error}"
+            );
+        }
+        for method in [0, 1, -1, -999, 99] {
+            let error = run_past_the_reader(|run| run.config.stability_method = method)
+                .expect_err("stability");
+            assert!(
+                error.contains("(code 107)")
+                    && error.contains(&format!("stability={method} is reserved or unsupported")),
+                "{error}"
+            );
+        }
+        for method in [5, 99] {
+            for all_paved in [false, true] {
+                let error = run_past_the_reader(|run| {
+                    run.config.rough_len_mom_method = method;
+                    if all_paved {
+                        run.site_scalars.sfr_surf = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+                    }
+                })
+                .expect_err("momentum roughness");
+                assert!(
+                    error.contains("(code 113)")
+                        && error.contains("SUEWS_cal_RoughnessParameters")
+                        && error.contains(&format!("RoughLenMomMethod {method}")),
+                    "all paved {all_paved}: {error}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn between_day_timestep_change_at_closed_midnight_preserves_daily_state() {
         let mut run_cfg = load_sample_run_cfg();

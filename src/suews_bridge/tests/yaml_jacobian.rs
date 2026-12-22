@@ -3448,7 +3448,7 @@ fn model_switches_and_structural_dims_wiring() {
         (
             &["model", "physics", "net_radiation"],
             "config.net_radiation_method",
-            4,
+            2,
         ),
         (
             &["model", "physics", "kdown_split_method"],
@@ -3463,7 +3463,7 @@ fn model_switches_and_structural_dims_wiring() {
         (
             &["model", "physics", "storage_heat"],
             "config.storage_heat_method",
-            2,
+            0,
         ),
         (&["model", "physics", "ohm_inc_qf"], "config.ohm_inc_qf", 1),
         (
@@ -3491,7 +3491,7 @@ fn model_switches_and_structural_dims_wiring() {
             "config.water_use_method",
             1,
         ),
-        (&["model", "physics", "laimethod"], "config.lai_method", 2),
+        (&["model", "physics", "laimethod"], "config.lai_method", 0),
         (&["model", "physics", "evapmethod"], "config.evap_method", 1),
         (
             &["model", "physics", "roughness_sublayer"],
@@ -3792,8 +3792,8 @@ fn precedence_fallbacks_and_spartacus_facet_isolation() {
             < DELTA_TOL
     );
 
-    // 4. Removing `model.physics.surface_conductance` hands `site.conductance.gs_model`
-    //    back to `properties.conductance.gsmodel`.
+    // 4. `site.conductance.gs_model` comes from `model.physics.surface_conductance`
+    //    only: `properties.conductance.gsmodel` does not stand in for it.
     let mut no_phys_gs = orig_sample.clone();
     assert!(remove_mapping_key(
         &mut no_phys_gs,
@@ -3811,8 +3811,11 @@ fn precedence_fallbacks_and_spartacus_facet_isolation() {
         "gsmodel",
         Value::Number(1.into()),
     ));
-    let gs_rc = load_run_config_from_value(&mut no_phys_gs).expect("load gsmodel fallback");
-    assert_eq!(gs_rc.site.conductance.gs_model, 1);
+    let err = load_run_config_from_value(&mut no_phys_gs).expect_err("site-level gsmodel");
+    assert!(
+        err.contains("`model.physics.surface_conductance` is missing"),
+        "{err}"
+    );
 
     // 5. Removing `initial_states.paved.tin` hands `site.ehc.tin_surf[0]` back
     //    to `initial_states.paved.temperature[0]`.

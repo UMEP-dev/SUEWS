@@ -25,6 +25,8 @@
     "1002": "{spartacus: {ldown: cloud}}",
     "1003": "{spartacus: {ldown: air}}"
    },
+   "refused": {},
+   "valid_names": "['forcing', 'ldown_air', 'ldown_air_surface', 'ldown_air_zenith', 'ldown_cloud', 'ldown_cloud_surface', 'ldown_cloud_zenith', 'ldown_observed', 'ldown_ss_air', 'ldown_ss_cloud', 'ldown_ss_observed', 'ldown_surface', 'ldown_zenith', 'observed']",
    "families": {
     "forcing": [
      0
@@ -46,7 +48,8 @@
      1003
     ]
    },
-   "booleans": []
+   "booleans": [],
+   "own_states": []
   },
   {
    "field": "kdown_split_method",
@@ -59,8 +62,11 @@
     "3": "perez",
     "4": "reindl"
    },
+   "refused": {},
+   "valid_names": "['constant', 'forcing', 'perez', 'reindl']",
    "families": {},
-   "booleans": []
+   "booleans": [],
+   "own_states": []
   },
   {
    "field": "emissions",
@@ -101,6 +107,8 @@
     "43": "{heat: L11_UPDATED, co2: {anthropogenic: qf_linked, biogenic: conductance}}",
     "46": "{heat: L11_UPDATED, co2: {anthropogenic: detailed, biogenic: conductance}}"
    },
+   "refused": {},
+   "valid_names": "['biogen_bellucco_general_j11', 'biogen_bellucco_general_j11_detailed', 'biogen_bellucco_general_l11', 'biogen_bellucco_general_l11_detailed', 'biogen_bellucco_general_l11_updated', 'biogen_bellucco_general_l11_updated_detailed', 'biogen_bellucco_local_j11', 'biogen_bellucco_local_j11_detailed', 'biogen_bellucco_local_l11', 'biogen_bellucco_local_l11_detailed', 'biogen_bellucco_local_l11_updated', 'biogen_bellucco_local_l11_updated_detailed', 'biogen_conductance_j11', 'biogen_conductance_j11_detailed', 'biogen_conductance_l11', 'biogen_conductance_l11_detailed', 'biogen_conductance_l11_updated', 'biogen_conductance_l11_updated_detailed', 'biogen_rect_j11', 'biogen_rect_j11_detailed', 'biogen_rect_l11', 'biogen_rect_l11_detailed', 'biogen_rect_l11_updated', 'biogen_rect_l11_updated_detailed', 'j11', 'j19', 'j19_updated', 'l11', 'l11_updated', 'l11_updated_detailed', 'observed', 'stebbs']",
    "families": {
     "observed": [
      0
@@ -149,7 +157,8 @@
      46
     ]
    },
-   "booleans": []
+   "booleans": [],
+   "own_states": []
   },
   {
    "field": "storage_heat",
@@ -164,6 +173,11 @@
     "7": "stebbs",
     "8": "dyohm_building"
    },
+   "refused": {
+    "3": "storage_heat=3 (AnOHM) has been retired and is no longer available (gh#2907). Use ohm, ehc or dyohm instead.",
+    "4": "storage_heat=4 (ESTM) is not available: its surface-temperature input (Ts5mindata_ir) has no YAML or forcing path. Use ehc or dyohm instead."
+   },
+   "valid_names": "['dyohm', 'dyohm_bldg', 'dyohm_bldgs', 'dyohm_building', 'dyohm_buildings', 'ehc', 'l25', 'observed', 'ohm', 'ohm_without_qf', 'stebbs']",
    "families": {
     "observed": [
      0
@@ -190,7 +204,8 @@
      8
     ]
    },
-   "booleans": []
+   "booleans": [],
+   "own_states": []
   },
   {
    "field": "ohm_inc_qf",
@@ -201,8 +216,11 @@
     "0": "exclude",
     "1": "include"
    },
+   "refused": {},
+   "valid_names": "['exclude', 'include']",
    "families": {},
-   "booleans": []
+   "booleans": [],
+   "own_states": []
   },
   {
    "field": "ehc_surface_coupling",
@@ -213,8 +231,11 @@
     "0": "explicit",
     "1": "implicit"
    },
+   "refused": {},
+   "valid_names": "['explicit', 'implicit']",
    "families": {},
-   "booleans": []
+   "booleans": [],
+   "own_states": []
   },
   {
    "field": "control_ehc_stability",
@@ -226,8 +247,13 @@
     "1": "relax",
     "2": "secant"
    },
+   "refused": {},
+   "valid_names": "['off', 'relax', 'secant']",
    "families": {},
    "booleans": [
+    false
+   ],
+   "own_states": [
     false
    ]
   },
@@ -242,8 +268,13 @@
     "3": "macdonald",
     "4": "lambdap_dependent"
    },
+   "refused": {
+    "5": "roughness_length_momentum=5 (ALTERNATIVE) is not available: no momentum roughness-length formulation is implemented for it. Use fixed, variable (Grimmond & Oke 1999), macdonald (MacDonald et al. 1998) or lambdap_dependent (Grimmond & Oke 1999)."
+   },
+   "valid_names": "['fixed', 'go99', 'lambdap_dependent', 'm98', 'macdonald', 'variable']",
    "families": {},
-   "booleans": []
+   "booleans": [],
+   "own_states": []
   },
   {
    "field": "roughness_length_heat",
@@ -257,8 +288,11 @@
     "4": "K07",
     "5": "adaptive"
    },
+   "refused": {},
+   "valid_names": "['adaptive', 'b82', 'brutsaert', 'k07', 'k09', 'kanda', 'kawai', 'vg00', 'voogt_grimmond']",
    "families": {},
-   "booleans": []
+   "booleans": [],
+   "own_states": []
   },
   {
    "field": "stability",
@@ -270,8 +304,14 @@
     "3": "CN98",
     "4": "BH71"
    },
+   "refused": {
+    "0": "stability=0 is a reserved code with no stability-function implementation. Use CN98 (Campbell & Norman, recommended), hoegstrom or BH71 (Businger-Hoegstrom).",
+    "1": "stability=1 is a reserved code with no stability-function implementation. Use CN98 (Campbell & Norman, recommended), hoegstrom or BH71 (Businger-Hoegstrom)."
+   },
+   "valid_names": "['bh71', 'businger_hoegstrom', 'campbell_norman', 'cn98', 'hoegstrom']",
    "families": {},
-   "booleans": []
+   "booleans": [],
+   "own_states": []
   },
   {
    "field": "soil_moisture",
@@ -282,8 +322,11 @@
     "0": "modelled",
     "1": "observed"
    },
+   "refused": {},
+   "valid_names": "['modelled', 'observed']",
    "families": {},
-   "booleans": []
+   "booleans": [],
+   "own_states": []
   },
   {
    "field": "water_use",
@@ -294,8 +337,11 @@
     "0": "modelled",
     "1": "observed"
    },
+   "refused": {},
+   "valid_names": "['modelled', 'observed']",
    "families": {},
-   "booleans": []
+   "booleans": [],
+   "own_states": []
   },
   {
    "field": "laimethod",
@@ -307,8 +353,11 @@
     "0": "observed",
     "1": "modelled"
    },
+   "refused": {},
+   "valid_names": "['modelled', 'observed']",
    "families": {},
-   "booleans": []
+   "booleans": [],
+   "own_states": []
   },
   {
    "field": "roughness_sublayer",
@@ -320,8 +369,11 @@
     "1": "HF08",
     "2": "variable"
    },
+   "refused": {},
+   "valid_names": "['hf08', 'most', 'variable']",
    "families": {},
-   "booleans": []
+   "booleans": [],
+   "own_states": []
   },
   {
    "field": "frontal_area_index",
@@ -332,8 +384,11 @@
     "0": "observed",
     "1": "modelled"
    },
+   "refused": {},
+   "valid_names": "['modelled', 'observed']",
    "families": {},
-   "booleans": []
+   "booleans": [],
+   "own_states": []
   },
   {
    "field": "roughness_sublayer_level",
@@ -345,8 +400,11 @@
     "1": "basic",
     "2": "detailed"
    },
+   "refused": {},
+   "valid_names": "['basic', 'detailed', 'none']",
    "families": {},
-   "booleans": []
+   "booleans": [],
+   "own_states": []
   },
   {
    "field": "surface_conductance",
@@ -357,8 +415,11 @@
     "1": "J11",
     "2": "W16"
    },
+   "refused": {},
+   "valid_names": "['j11', 'jarvi', 'w16', 'ward']",
    "families": {},
-   "booleans": []
+   "booleans": [],
+   "own_states": []
   },
   {
    "field": "snow_use",
@@ -370,8 +431,14 @@
     "0": "disabled",
     "1": "enabled"
    },
+   "refused": {},
+   "valid_names": "['disabled', 'enabled']",
    "families": {},
    "booleans": [
+    false,
+    true
+   ],
+   "own_states": [
     false,
     true
    ]
@@ -388,11 +455,14 @@
     "1": "provided",
     "2": "parameterise"
    },
+   "refused": {},
+   "valid_names": "['default', 'parameterise', 'parameterize', 'provided']",
    "families": {},
    "booleans": [
     false,
     true
-   ]
+   ],
+   "own_states": []
   },
   {
    "field": "setpoint",
@@ -404,11 +474,14 @@
     "1": "dependent",
     "2": "scheduled"
    },
+   "refused": {},
+   "valid_names": "['constant', 'dependent', 'scheduled']",
    "families": {},
    "booleans": [
     false,
     true
-   ]
+   ],
+   "own_states": []
   },
   {
    "field": "same_albedo_wall",
@@ -419,8 +492,14 @@
     "0": "disabled",
     "1": "enabled"
    },
+   "refused": {},
+   "valid_names": "['disabled', 'enabled']",
    "families": {},
    "booleans": [
+    false,
+    true
+   ],
+   "own_states": [
     false,
     true
    ]
@@ -434,8 +513,14 @@
     "0": "disabled",
     "1": "enabled"
    },
+   "refused": {},
+   "valid_names": "['disabled', 'enabled']",
    "families": {},
    "booleans": [
+    false,
+    true
+   ],
+   "own_states": [
     false,
     true
    ]
@@ -449,8 +534,14 @@
     "0": "disabled",
     "1": "enabled"
    },
+   "refused": {},
+   "valid_names": "['disabled', 'enabled']",
    "families": {},
    "booleans": [
+    false,
+    true
+   ],
+   "own_states": [
     false,
     true
    ]
@@ -464,8 +555,14 @@
     "0": "disabled",
     "1": "enabled"
    },
+   "refused": {},
+   "valid_names": "['disabled', 'enabled']",
    "families": {},
    "booleans": [
+    false,
+    true
+   ],
+   "own_states": [
     false,
     true
    ]

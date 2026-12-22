@@ -2,8 +2,10 @@
 //!
 //! A configuration names its physics options. The Python loader refuses a
 //! numeric code and says which name to write; this module does the same for a
-//! file given to `suews-engine` directly. The table of names is generated from
-//! `supy.data_model.core.physics_written` by
+//! file given to `suews-engine` directly. A number that names no option has no
+//! form to show: [`check_option_code`] refuses it where the option is read, so
+//! only for a scheme that reads it, as the loader does. The table of names is
+//! generated from `supy.data_model.core.physics_written` by
 //! `scripts/suews/gen_written_options.py`; do not edit the JSON by hand.
 
 use crate::field_renames::physics_field_key_spellings;
@@ -29,10 +31,16 @@ struct PhysicsOption {
     keys: Vec<String>,
     /// Code to written form, as one line of YAML.
     forms: BTreeMap<i64, String>,
+    /// Codes without a form the model runs, with the reason the loader gives.
+    refused: BTreeMap<i64, String>,
+    /// The names the loader lists for a number that was never a code.
+    valid_names: String,
     /// Family tags whose wrapped `{value: N}` is read, with their codes.
     families: BTreeMap<String, Vec<i64>>,
     /// Booleans that are not codes for this option.
     booleans: Vec<bool>,
+    /// Those of them that are its own off or on state.
+    own_states: Vec<bool>,
 }
 
 fn table() -> &'static OptionTable {
@@ -41,6 +49,50 @@ fn table() -> &'static OptionTable {
         serde_json::from_str(include_str!("written_options.json"))
             .expect("the embedded option table is valid")
     })
+}
+
+fn option_named(field: &str) -> &'static PhysicsOption {
+    let table = table();
+    table
+        .physics
+        .iter()
+        .chain(&table.stebbs)
+        .find(|option| option.field == field)
+        .expect("the reader names an option of the table")
+}
+
+/// Refuse `code` unless it is one of the options of `field` the model runs.
+///
+/// The reason is the sentence the Python loader gives for the same number.
+pub(crate) fn check_option_code(field: &str, code: i32) -> Result<(), String> {
+    let option = option_named(field);
+    let code = i64::from(code);
+    if option.forms.contains_key(&code) {
+        return Ok(());
+    }
+    let block = if table().stebbs.iter().any(|entry| entry.field == field) {
+        "model.physics.stebbs"
+    } else {
+        "model.physics"
+    };
+    let reason = option.refused.get(&code).cloned().unwrap_or_else(|| {
+        format!(
+            "'{field}' got {code}, which is not one of its options; valid names: {}.",
+            option.valid_names
+        )
+    });
+    Err(format!("{block}.{field}: {reason}"))
+}
+
+/// The code of a boolean that is the option's own off or on state.
+///
+/// YAML 1.1 writers turn an unquoted `off` into `false`, and the Python loader
+/// reads that as the name.
+pub(crate) fn own_state_code(field: &str, flag: bool) -> Option<i32> {
+    option_named(field)
+        .own_states
+        .contains(&flag)
+        .then(|| i32::from(flag))
 }
 
 struct NumericCode {
@@ -99,11 +151,20 @@ fn find_in_option(
     if option.field != "storage_heat" {
         return;
     }
-    let Some(ohm) = entry.get("ohm").and_then(Value::as_mapping) else {
-        return;
-    };
-    for qf_key in &table().include_qf_keys {
-        let Some(choice) = ohm.get(qf_key.as_str()) else {
+    let ohm = entry.get("ohm");
+    let qf_keys = &table().include_qf_keys;
+    // An older file may keep the choice beside the option, by its older keys.
+    let places = qf_keys
+        .iter()
+        .map(|key| (".ohm", key, ohm.and_then(|block| block.get(key.as_str()))))
+        .chain(
+            qf_keys
+                .iter()
+                .filter(|key| *key != "include_qf")
+                .map(|key| ("", key, entry.get(key.as_str()))),
+        );
+    for (place, qf_key, choice) in places {
+        let Some(choice) = choice else {
             continue;
         };
         let choice = match choice {
@@ -113,7 +174,9 @@ fn find_in_option(
         // The reader of this option also takes a quoted code.
         let quoted = choice
             .as_str()
-            .and_then(|text| text.trim().parse::<i64>().ok());
+            .map(str::trim)
+            .filter(|text| matches!(*text, "0" | "1"))
+            .and_then(|text| text.parse::<i64>().ok());
         let code = match quoted {
             Some(code) => Some((code, code.to_string())),
             None if choice.is_bool() => None,
@@ -121,7 +184,7 @@ fn find_in_option(
         };
         if let Some((code @ (0 | 1), shown)) = code {
             found.push(NumericCode {
-                path: format!("{path}.{key}.ohm.{qf_key}"),
+                path: format!("{path}.{key}{place}.{qf_key}"),
                 key: "include_qf".to_string(),
                 shown,
                 form: (code == 1).to_string(),
@@ -153,6 +216,23 @@ fn find_in_block(
     }
 }
 
+/// Find the master switch in the form of older files, `stebbs: {value: 1}`.
+fn find_stebbs_switch(path: &str, physics: &Mapping, found: &mut Vec<NumericCode>) {
+    for key in physics_field_key_spellings("stebbs") {
+        let Some(entry) = physics.get(key.as_str()) else {
+            continue;
+        };
+        if let Some((code @ 0..=2, shown)) = as_code(entry.get("value").unwrap_or(entry)) {
+            found.push(NumericCode {
+                path: format!("{path}.{key}"),
+                key: "stebbs".to_string(),
+                shown,
+                form: format!("{{enabled: {}}}", code != 0),
+            });
+        }
+    }
+}
+
 fn names_a_schema(root: &Value) -> bool {
     match root.get("schema_version") {
         None | Some(Value::Null) => false,
@@ -178,6 +258,7 @@ pub(crate) fn refuse_numeric_option_codes(root: &Value) -> Result<(), String> {
     find_in_block(path, physics, &table().physics, &mut found);
     // Older files keep the STEBBS switches directly under `model.physics`.
     find_in_block(path, physics, &table().stebbs, &mut found);
+    find_stebbs_switch(path, physics, &mut found);
     if let Some(stebbs) = physics.get("stebbs").and_then(Value::as_mapping) {
         find_in_block(
             &format!("{path}.stebbs"),
@@ -273,6 +354,58 @@ mod tests {
                     assert_eq!(read, [Some(*code)], "{shown}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_code_in_the_place_of_an_older_form_is_refused_too() {
+        for (physics, line) in [
+            (
+                "{storage_heat: {value: ohm, ohm_inc_qf: 1}}",
+                "model.physics.storage_heat.ohm_inc_qf: 1 -> `include_qf: true`",
+            ),
+            (
+                "{storage_heat: {scheme: ohm, ohmincqf: {value: 0}}}",
+                "model.physics.storage_heat.ohmincqf: 0 -> `include_qf: false`",
+            ),
+            (
+                "{stebbs: {value: 1}}",
+                "model.physics.stebbs: 1 -> `stebbs: {enabled: true}`",
+            ),
+            (
+                "{stebbsmethod: 0}",
+                "model.physics.stebbsmethod: 0 -> `stebbs: {enabled: false}`",
+            ),
+        ] {
+            let root = serde_yaml::from_str(&format!("{{model: {{physics: {physics}}}}}")).unwrap();
+            let message = refuse_numeric_option_codes(&root).expect_err(physics);
+            assert!(message.contains(line), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_number_that_names_no_option_gets_the_reason_of_the_loader() {
+        assert_eq!(check_option_code("stability", 3), Ok(()));
+        for (field, code, message) in [
+            (
+                "soil_moisture",
+                2,
+                "model.physics.soil_moisture: 'soil_moisture' got 2, which is not one of its \
+                 options; valid names: ['modelled', 'observed'].",
+            ),
+            (
+                "stability",
+                0,
+                "model.physics.stability: stability=0 is a reserved code",
+            ),
+            (
+                "setpoint",
+                7,
+                "model.physics.stebbs.setpoint: 'setpoint' got 7,",
+            ),
+        ] {
+            let error = check_option_code(field, code).unwrap_err();
+            assert!(error.starts_with(message), "{error}");
         }
     }
 

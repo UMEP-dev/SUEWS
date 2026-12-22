@@ -13,7 +13,13 @@ Run from the repository root with the project venv active:
 import json
 from pathlib import Path
 
-from supy.data_model.core import physics_written as written
+from pydantic import ValidationError
+
+from supy.data_model.core import (
+    physics_families as families,
+    physics_written as written,
+)
+from supy.data_model.core.model import ModelPhysics
 from supy.data_model.core.physics_families import (
     MODEL_PHYSICS_ENUM_FIELDS,
     PHYSICS_FAMILIES,
@@ -21,19 +27,28 @@ from supy.data_model.core.physics_families import (
     REFUSED_CODES,
     STEBBS_PHYSICS_ENUM_FIELDS,
     STEBBS_PUBLIC_KEY_ALIASES,
+    UNNAMED_CODES,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LABEL = "2026.6.dev33"  # any label: only its presence changes the message
 
 
+def _loader_message(field: str, code: int) -> str:
+    """Return the reason the model gives for refusing a reserved or retired code."""
+    try:
+        ModelPhysics(**{field: {"value": code}})
+    except ValidationError as error:
+        (detail,) = error.errors()
+        return detail["msg"].removeprefix("Value error, ")
+    raise AssertionError(f"the model accepts {field}={code}, which has no written form")
+
+
 def _option(field: str, aliases: dict[str, str]) -> dict:
     """Return the keys, forms and exceptions the reader needs for one option."""
     refused = REFUSED_CODES.get(field, ())
-    if field in written._NO_BOOLEAN:
-        booleans = (False, True)
-    else:
-        booleans = written._BOOLEAN_STATES.get(field, ())
+    own_states = written._BOOLEAN_STATES.get(field, ())
+    booleans = (False, True) if field in written._NO_BOOLEAN else own_states
     return {
         "field": field,
         "keys": [field, *(key for key, name in aliases.items() if name == field)],
@@ -42,11 +57,17 @@ def _option(field: str, aliases: dict[str, str]) -> dict:
             for code, form in written.WRITTEN_FORMS[field].items()
             if code not in refused
         },
+        "refused": {
+            str(code): _loader_message(field, code)
+            for code in sorted({*refused, *UNNAMED_CODES.get(field, ())})
+        },
+        "valid_names": str(families._valid_names(field)),
         "families": {
             family: sorted(codes)
             for family, codes in PHYSICS_FAMILIES.get(field, {}).items()
         },
         "booleans": list(booleans),
+        "own_states": list(own_states),
     }
 
 

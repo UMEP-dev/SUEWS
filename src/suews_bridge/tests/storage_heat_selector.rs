@@ -143,14 +143,14 @@ fn storage_heat_unknown_strings_and_duplicate_spellings_are_rejected() {
             assert!(err.contains("storage_heat"), "{raw}: {err}");
         }
 
-        let mut dup = config_with_storage_heat(fixture, "storage_heat", Some("1"));
+        let mut dup = config_with_storage_heat(fixture, "storage_heat", Some("ohm"));
         dup["model"]["physics"]
             .as_mapping_mut()
             .unwrap()
-            .insert("storageheatmethod".into(), Value::Number(1.into()));
+            .insert("storageheatmethod".into(), "ohm".into());
         let err = load_run_config_from_value(&mut dup).unwrap_err();
         assert!(
-            err.contains("storage_heat") || err.contains("storageheatmethod"),
+            err.contains("Both 'storageheatmethod' (deprecated) and 'storage_heat' are present"),
             "duplicate spellings: {err}"
         );
     }
@@ -167,10 +167,6 @@ fn storage_heat_legitimate_selectors_aliases_and_names_decode() {
         ("storage_heat", "ohm", 1),
         ("storage_heat", "ohm_without_qf", 1),
         ("storage_heat", "{value: ohm}", 1),
-        ("storage_heat", "3", 3),
-        ("storage_heat", "anohm", 3),
-        ("storage_heat", "s17", 3),
-        ("storage_heat", "{anohm: {value: 3}}", 3),
         ("storage_heat", "ehc", 5),
         ("storage_heat", "dyohm", 6),
         ("storage_heat", "l25", 6),
@@ -181,12 +177,6 @@ fn storage_heat_legitimate_selectors_aliases_and_names_decode() {
         ("storage_heat", "dyohm_bldgs", 8),
         ("storage_heat_method", "dyohm", 6),
         ("storageheatmethod", "ohm", 1),
-        // Codes 2 to 4 stand for no current option, so there is no name to
-        // offer. They decode here and the kernel refuses them (error 106).
-        ("storage_heat", "2", 2),
-        ("storage_heat", "4", 4),
-        ("storage_heat", "estm", 4),
-        ("storage_heat", "o05", 4),
     ];
 
     for fixture in FIXTURES {
@@ -279,6 +269,36 @@ fn storage_heat_codes_are_refused_with_the_name_to_write() {
                 && error.contains(&format!("-> `{key}: {name}`")),
             "{key}={value_yaml}: {error}"
         );
+    }
+}
+
+/// Codes 2 to 4 stand for no option the model runs, so there is no name to show.
+#[test]
+fn storage_heat_numbers_and_names_without_a_method_are_refused() {
+    let retired = "storage_heat=3 (AnOHM) has been retired";
+    let no_input = "storage_heat=4 (ESTM) is not available";
+    for (value_yaml, reason) in [
+        ("2", "'storage_heat' got 2, which is not one of its options"),
+        (
+            "-1",
+            "'storage_heat' got -1, which is not one of its options",
+        ),
+        ("3", retired),
+        ("anohm", retired),
+        ("s17", retired),
+        ("{anohm: {value: 3}}", retired),
+        ("4", no_input),
+        ("estm", no_input),
+        ("o05", no_input),
+    ] {
+        for fixture in FIXTURES {
+            let mut root = config_with_storage_heat(fixture, "storage_heat", Some(value_yaml));
+            let error = load_run_config_from_value(&mut root).unwrap_err();
+            assert!(
+                error.starts_with(&format!("{PATH}: {reason}")),
+                "{value_yaml}: {error}"
+            );
+        }
     }
 }
 

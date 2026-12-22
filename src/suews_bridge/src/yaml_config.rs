@@ -61,11 +61,10 @@ use crate::config::{suews_config_default_from_fortran, SuewsConfig};
 use crate::core::NSURF;
 use crate::field_renames::{normalize_field_names, FIELD_RENAMES};
 use crate::option_codes::{
-    emissions_biogenic, emissions_has_co2, emissions_is_packed, emissions_is_valid,
-    emissions_qf_basis, emissions_qf_detailed, is_dyohm, BioCo2, EhcStabilityControl,
-    EhcSurfaceCoupling, EvapMethod, FaiMethod, LaiMethod, MomentumRoughnessMethod, QfHeat,
-    RslMethod, SnowUse, StebbsMethod, StorageHeatMethod, WaterUseMethod, EMISSIONS_OBSERVED,
-    EMISSIONS_STEBBS,
+    emissions_biogenic, emissions_has_co2, emissions_is_packed, emissions_qf_basis,
+    emissions_qf_detailed, is_dyohm, BioCo2, EhcSurfaceCoupling, EvapMethod, FaiMethod, LaiMethod,
+    MomentumRoughnessMethod, QfHeat, RslMethod, SnowUse, StebbsMethod, StorageHeatMethod,
+    WaterUseMethod, EMISSIONS_OBSERVED, EMISSIONS_STEBBS,
 };
 use crate::run_period::{parse_run_period, RunPeriod};
 use crate::sim::SiteScalars;
@@ -73,6 +72,7 @@ use crate::stebbs_prm::{stebbs_prm_from_map, stebbs_prm_to_map};
 use crate::suews_site::{suews_site_default_from_fortran, SuewsSite};
 use crate::suews_state::{suews_state_default_from_fortran, SuewsState};
 use crate::timer::{suews_timer_default_from_fortran, SuewsTimer};
+use crate::written_options::{check_option_code, own_state_code, refuse_numeric_option_codes};
 use serde_yaml::Value;
 use std::collections::BTreeMap;
 use std::fs;
@@ -2462,6 +2462,37 @@ fn require_if_active_i32(
     }
 }
 
+/// Read the code of the physics option `field`, held under its fused key
+/// `legacy_key` once the names are folded. A number that is not one of the
+/// options is refused with the reason the Python loader gives.
+fn require_option(root: &Value, field: &str, legacy_key: &str) -> Result<i32, String> {
+    let path = &["model", "physics", legacy_key];
+    let own_state = get_path(root, path)
+        .and_then(given_value)
+        .and_then(Value::as_bool)
+        .and_then(|flag| own_state_code(field, flag));
+    let code = match own_state {
+        Some(code) => code,
+        None => require_i32(root, path, "")?,
+    };
+    check_option_code(field, code)?;
+    Ok(code)
+}
+
+/// `require_option` for an option only some schemes read. One that is not read
+/// may hold any placeholder, as `require_if_active_i32` allows.
+fn require_option_if_active(
+    root: &Value,
+    field: &str,
+    legacy_key: &str,
+    active: bool,
+) -> Result<Option<i32>, String> {
+    if active {
+        return require_option(root, field, legacy_key).map(Some);
+    }
+    require_if_active_i32(root, &["model", "physics", legacy_key], "", false)
+}
+
 /// Read snow parameters for one site (`properties.snow.*` and per-surface
 /// `properties.land_cover.<surface>.snowpack_limit`).
 ///
@@ -3291,19 +3322,7 @@ fn apply_conductance_overrides(
     site_root: &Value,
 ) -> Result<(), String> {
     let site_at = site_yaml_at(site_root);
-    let gs_model = if get_path(root, &["model", "physics", "gsmodel"]).is_some() {
-        require_i32(root, &["model", "physics", "gsmodel"], "")?
-    } else if let Some(fallback_val) =
-        get_path(site_root, &["properties", "conductance", "gsmodel"])
-    {
-        // Pass the literal legacy site-level path as `at` with an empty subpath
-        // so `yaml_path_display` does not apply the model.physics `gsmodel` ->
-        // `surface_conductance` rename to `properties.conductance.gsmodel`.
-        let fallback_at = format!("{site_at}.properties.conductance.gsmodel");
-        require_i32(fallback_val, &[], &fallback_at)?
-    } else {
-        require_i32(root, &["model", "physics", "gsmodel"], "")?
-    };
+    let gs_model = require_option(root, "surface_conductance", "gsmodel")?;
 
     let cond_root = require_mapping(site_root, &["properties", "conductance"], &site_at)?;
     let cond_at = format!("{site_at}.properties.conductance");
@@ -3682,106 +3701,79 @@ fn apply_config_overrides(
             err
         }
     };
-    config.rsl_method = require_i32(root, &["model", "physics", "rslmethod"], "")?;
-    let emissions_method = require_i32(root, &["model", "physics", "emissionsmethod"], "")?;
-    if !is_valid_emissions_method(emissions_method) {
-        return Err(format!(
-            "`model.physics.emissions` has unsupported value {emissions_method}; valid values are 0 \
-             (observed), 1..=6 (modelled heat), 7 (STEBBS anthropogenic heat), or \
-             11..=16, 21..=26, 31..=36, 41..=46 (biogenic CO2)"
-        ));
-    }
+    config.rsl_method = require_option(root, "roughness_sublayer", "rslmethod")?;
+    let emissions_method = require_option(root, "emissions", "emissionsmethod")?;
     config.emissions_method = emissions_method;
     config.rough_len_heat_method =
-        require_i32(root, &["model", "physics", "roughlenheatmethod"], "")?;
+        require_option(root, "roughness_length_heat", "roughlenheatmethod")?;
     config.rough_len_mom_method =
-        require_i32(root, &["model", "physics", "roughlenmommethod"], "")?;
-    config.fai_method = require_i32(root, &["model", "physics", "faimethod"], "")?;
-    config.smd_method = require_i32(root, &["model", "physics", "smdmethod"], "")?;
-    config.water_use_method = require_i32(root, &["model", "physics", "waterusemethod"], "")?;
-    config.net_radiation_method =
-        require_i32(root, &["model", "physics", "netradiationmethod"], "")?;
-    config.stability_method = require_i32(root, &["model", "physics", "stabilitymethod"], "")?;
-    config.storage_heat_method = require_i32(root, &["model", "physics", "storageheatmethod"], "")?;
+        require_option(root, "roughness_length_momentum", "roughlenmommethod")?;
+    config.fai_method = require_option(root, "frontal_area_index", "faimethod")?;
+    config.smd_method = require_option(root, "soil_moisture", "smdmethod")?;
+    config.water_use_method = require_option(root, "water_use", "waterusemethod")?;
+    config.net_radiation_method = require_option(root, "net_radiation", "netradiationmethod")?;
+    config.stability_method = require_option(root, "stability", "stabilitymethod")?;
+    config.storage_heat_method = require_option(root, "storage_heat", "storageheatmethod")?;
     config.diagnose = require_i32(root, &["model", "control", "diagnose"], "")?;
-    config.snow_use = require_i32(root, &["model", "physics", "snowuse"], "")?;
+    config.snow_use = require_option(root, "snow_use", "snowuse")?;
     // `OHMIncQF` is consumed by OHM/DyOHM (`StorageHeatMethod` 1, 6, 7, 8),
     // and never read when `StorageHeatMethod` is Observed (0) or EHC (5) (#2363).
     let ohm_inc_qf_active = !matches!(
         StorageHeatMethod::try_from(config.storage_heat_method),
         Ok(StorageHeatMethod::Observed | StorageHeatMethod::Ehc)
     );
-    if let Some(v) = require_if_active_i32(
-        root,
-        &["model", "physics", "ohmincqf"],
-        "",
-        ohm_inc_qf_active,
-    )? {
+    if let Some(v) = require_option_if_active(root, "ohm_inc_qf", "ohmincqf", ohm_inc_qf_active)? {
         config.ohm_inc_qf = v;
     }
     config.evap_method = require_i32(root, &["model", "physics", "evapmethod"], "")?;
-    config.lai_method = require_i32(root, &["model", "physics", "laimethod"], "")?;
-    config.rsl_level = require_i32(root, &["model", "physics", "rsllevel"], "")?;
+    config.lai_method = require_option(root, "laimethod", "laimethod")?;
+    config.rsl_level = require_option(root, "roughness_sublayer_level", "rsllevel")?;
     config.stebbs_method = require_i32(root, &["model", "physics", "stebbsmethod"], "")?;
     if emissions_method == EMISSIONS_STEBBS {
         validate_stebbs_qf_coupling(config)?;
     }
     let stebbs_active = config.stebbs_method != StebbsMethod::None.as_i32();
-    if let Some(v) =
-        require_if_active_i32(root, &["model", "physics", "rcmethod"], "", stebbs_active)
-            .map_err(&map_stebbs_err)?
+    if let Some(v) = require_option_if_active(root, "capacitance", "rcmethod", stebbs_active)
+        .map_err(&map_stebbs_err)?
     {
         config.rc_method = v;
     }
-    if let Some(v) = require_if_active_i32(
-        root,
-        &["model", "physics", "setpointmethod"],
-        "",
-        stebbs_active,
-    )
-    .map_err(&map_stebbs_err)?
+    if let Some(v) = require_option_if_active(root, "setpoint", "setpointmethod", stebbs_active)
+        .map_err(&map_stebbs_err)?
     {
         config.setpoint_method = v;
     }
+    // The model does not read these four; the loader still checks their names.
+    for field in [
+        "same_albedo_wall",
+        "same_albedo_roof",
+        "same_emissivity_wall",
+        "same_emissivity_roof",
+    ] {
+        let given = get_path(root, &["model", "physics", field]).and_then(given_value);
+        if stebbs_active && given.is_some() {
+            require_option(root, field, field)?;
+        }
+    }
     config.flag_test = require_i32(root, &["model", "control", "flag_test"], "")? != 0;
     config.diag_qs = require_i32(root, &["model", "control", "diag_qs"], "")?;
-    config.kdown_split_method = require_i32(root, &["model", "physics", "kdown_split_method"], "")?;
+    config.kdown_split_method = require_option(root, "kdown_split_method", "kdown_split_method")?;
     let ehc_on = ehc_is_on(config.storage_heat_method);
-    let coupling_path = &["model", "physics", "ehc_surface_coupling"];
-    if ehc_on
-        || get_path(root, coupling_path)
+    // These two are checked whenever they are given, read or not.
+    let is_given = |field: &str| {
+        get_path(root, &["model", "physics", field])
             .and_then(given_value)
             .is_some()
-    {
-        let v = require_i32(root, coupling_path, "").map_err(|e| {
-            format!("{e} (model.physics.ehc_surface_coupling must be explicit (0) or implicit (1))")
-        })?;
-        if v != EhcSurfaceCoupling::Explicit.as_i32() && v != EhcSurfaceCoupling::Implicit.as_i32()
-        {
-            return Err(
-                "`model.physics.ehc_surface_coupling` must be explicit (0) or implicit (1)"
-                    .to_string(),
-            );
-        }
-        config.ehc_surface_coupling = v;
+    };
+    let coupling = "ehc_surface_coupling";
+    if ehc_on || is_given(coupling) {
+        config.ehc_surface_coupling = require_option(root, coupling, coupling)?;
     }
     let ehc_implicit =
         ehc_on && config.ehc_surface_coupling == EhcSurfaceCoupling::Implicit.as_i32();
-    let stability_path = &["model", "physics", "control_ehc_stability"];
-    if ehc_implicit
-        || get_path(root, stability_path)
-            .and_then(given_value)
-            .is_some()
-    {
-        let v = require_i32(root, stability_path, "").map_err(|e| {
-            format!("{e} (model.physics.control_ehc_stability must be off, relax or secant)")
-        })?;
-        if EhcStabilityControl::try_from(v).is_err() {
-            return Err(
-                "`model.physics.control_ehc_stability` must be off, relax or secant".to_string(),
-            );
-        }
-        config.control_ehc_stability = v;
+    let control = "control_ehc_stability";
+    if ehc_implicit || is_given(control) {
+        config.control_ehc_stability = require_option(root, control, control)?;
     }
     let init_profile_path = &["model", "physics", "control_ehc_initial_profile"];
     if ehc_implicit
@@ -5164,19 +5156,6 @@ fn apply_state_overrides(
     Ok(())
 }
 
-/// Explicit allowlist of supported `EmissionsMethod` integer codes, matching
-/// `src/supy/data_model/core/model.py` (`EmissionsMethod`),
-/// `src/suews/src/suews_phys_anthro.f95`, and
-/// `src/suews/src/suews_phys_biogenco2.f95`:
-/// - `0`: observed `qf` from forcing
-/// - `1..=6`: modelled anthropogenic heat (CO2 fluxes zeroed by driver)
-/// - `7`: anthropogenic heat flux calculated by the building energy model STEBBS
-/// - `11..=16`, `21..=26`, `31..=36`, `41..=46`: biogenic CO2 families 1..=4
-///   paired with anthropogenic heat/CO2 branches 1..=6.
-pub(crate) fn is_valid_emissions_method(emissions_method: i32) -> bool {
-    emissions_is_valid(emissions_method)
-}
-
 /// Reject `EmissionsMethod == 7` unless STEBBS supplies both storage heat and
 /// QF: the kernel takes `QF = sfr_bldg * QEC_bldg_tstepFA` after the STEBBS call
 /// in `SUEWS_cal_Qs`, which needs `StorageHeatMethod == 7`, an enabled STEBBS
@@ -5501,7 +5480,7 @@ fn load_file_run_period(root: &Value) -> Result<RunPeriod, String> {
 pub fn load_run_config_from_value(root: &mut Value) -> Result<RunConfig, String> {
     // A configuration names its physics options (gh#2914). The reader below
     // turns each name into its integer code, so the refusal has to come first.
-    crate::written_options::refuse_numeric_option_codes(root)?;
+    refuse_numeric_option_codes(root)?;
     read_run_config(root)
 }
 
@@ -9459,7 +9438,7 @@ mod tests {
         for code in -5..=60 {
             let expected = expected_valid.contains(&code);
             assert_eq!(
-                is_valid_emissions_method(code),
+                check_option_code("emissions", code).is_ok(),
                 expected,
                 "unexpected allowlist decision for emissions={code}"
             );
@@ -10635,10 +10614,10 @@ mod tests {
         }
 
         // NARP effective method checks (mirroring Fortran RadMethod):
-        // - net_radiation=10 -> effective 10 (>= 10): consumes tsfc_surf
+        // - net_radiation=11 -> effective 11 (>= 10): consumes tsfc_surf
         // - net_radiation=0 + snow_use=1 -> effective 3000 (>= 10): consumes tsfc_surf
         // - net_radiation=100/200/300 -> effective 1/2/3 (< 10): does not consume tsfc_surf
-        for (nrad, snow) in [(10, 0), (0, 1)] {
+        for (nrad, snow) in [(11, 0), (0, 1)] {
             let mut narp_req: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
             *get_path_mut(&mut narp_req, &["model", "physics", "net_radiation"]).unwrap() =
                 serde_yaml::from_str(&format!("{{value: {nrad}}}")).unwrap();
@@ -13024,45 +13003,25 @@ mod tests {
             );
         }
 
-        // Legacy properties.conductance.gsmodel fallback still works when valid and rejects malformed values.
-        let mut fallback_ok = root.clone();
+        // The model comes from model.physics only (gh#2914): a site-level number is not read.
+        let mut site_only = root.clone();
         remove_key(
-            get_path_mut(&mut fallback_ok, &["model", "physics"]).unwrap(),
+            get_path_mut(&mut site_only, &["model", "physics"]).unwrap(),
             "surface_conductance",
         );
         if let Value::Mapping(map) = get_path_mut(
-            first_site_mut(&mut fallback_ok).unwrap(),
+            first_site_mut(&mut site_only).unwrap(),
             &["properties", "conductance"],
         )
         .unwrap()
         {
             map.insert(Value::String("gsmodel".to_string()), Value::from(2));
         }
-        let parsed_fb = read_run_config(&mut fallback_ok)
-            .expect("valid properties.conductance.gsmodel fallback must load");
-        assert_eq!(parsed_fb.site.conductance.gs_model, 2);
-
-        let mut fallback_bad = root.clone();
-        remove_key(
-            get_path_mut(&mut fallback_bad, &["model", "physics"]).unwrap(),
-            "surface_conductance",
-        );
-        if let Value::Mapping(map) = get_path_mut(
-            first_site_mut(&mut fallback_bad).unwrap(),
-            &["properties", "conductance"],
-        )
-        .unwrap()
-        {
-            map.insert(
-                Value::String("gsmodel".to_string()),
-                serde_yaml::from_str("1.5").unwrap(),
-            );
-        }
-        let err = read_run_config(&mut fallback_bad)
-            .expect_err("fractional properties.conductance.gsmodel fallback must fail");
+        let err = read_run_config(&mut site_only)
+            .expect_err("a site-level gsmodel must not stand in for the physics option");
         assert!(
-            err.contains("sites[gridiv=47].properties.conductance.gsmodel"),
-            "fallback bad gs error: {err}"
+            err.contains("`model.physics.surface_conductance` is missing"),
+            "{err}"
         );
 
         // Non-mapping properties.conductance fails cleanly naming its canonical path.
@@ -14741,7 +14700,7 @@ wrapped_ninf: {value: -.inf}
 
             // 1a. Complete fixture values are ignored (site.stebbs & site.building_archtype stay default).
             let mut untouched = make_inactive();
-            let parsed = load_run_config_from_value(&mut untouched)
+            let parsed = read_run_config(&mut untouched)
                 .unwrap_or_else(|e| panic!("{mode}: inactive STEBBS run must load: {e}"));
             assert_eq!(parsed.config.stebbs_method, 0, "{mode}");
             assert_eq!(
@@ -14778,8 +14737,9 @@ thickness_wall: .nan
 ",
                 )
                 .unwrap();
-            let parsed_broken = load_run_config_from_value(&mut broken_profiles)
-                .unwrap_or_else(|e| panic!("{mode}: inactive broken STEBBS/archetype must pass: {e}"));
+            let parsed_broken = read_run_config(&mut broken_profiles).unwrap_or_else(|e| {
+                panic!("{mode}: inactive broken STEBBS/archetype must pass: {e}")
+            });
             assert_eq!(
                 stebbs_prm_to_map(&parsed_broken.site.stebbs),
                 default_stebbs,
@@ -14799,8 +14759,9 @@ thickness_wall: .nan
                 .unwrap();
             props.remove(Value::String("stebbs".to_string()));
             props.insert(Value::String("building_archetype".to_string()), Value::Null);
-            load_run_config_from_value(&mut omitted_and_null)
-                .unwrap_or_else(|e| panic!("{mode}: omitted/null inactive STEBBS/archetype must pass: {e}"));
+            read_run_config(&mut omitted_and_null).unwrap_or_else(|e| {
+                panic!("{mode}: omitted/null inactive STEBBS/archetype must pass: {e}")
+            });
         }
 
         // 2. Malformed `model.physics.stebbs.enabled` and malformed/missing
@@ -14810,7 +14771,7 @@ thickness_wall: .nan
                 serde_yaml::from_str(sample_fixture_yaml()).expect("sample fixture parses");
             *get_path_mut(&mut root, &["model", "physics", "stebbs", "enabled"]).unwrap() =
                 serde_yaml::from_str(bad_enabled).unwrap();
-            let err = load_run_config_from_value(&mut root)
+            let err = read_run_config(&mut root)
                 .expect_err(&format!("malformed stebbs.enabled={bad_enabled} must fail"));
             assert!(
                 err.contains("stebbs.enabled"),
@@ -14829,7 +14790,7 @@ thickness_wall: .nan
                 Value::String("stebbsmethod".to_string()),
                 serde_yaml::from_str(bad_method).unwrap(),
             );
-            let err = load_run_config_from_value(&mut root)
+            let err = read_run_config(&mut root)
                 .expect_err(&format!("malformed stebbsmethod={bad_method} must fail"));
             assert!(
                 err.contains("stebbs") || err.contains("stebbsmethod"),
@@ -14842,8 +14803,8 @@ thickness_wall: .nan
         //    remain strictly rejected.
         let active: Value =
             serde_yaml::from_str(stebbs_fixture_yaml()).expect("stebbs fixture parses");
-        let parsed_active = load_run_config_from_value(&mut active.clone())
-            .expect("active STEBBS fixture must load");
+        let parsed_active =
+            read_run_config(&mut active.clone()).expect("active STEBBS fixture must load");
         assert_eq!(parsed_active.config.stebbs_method, 1);
         assert_ne!(
             stebbs_prm_to_map(&parsed_active.site.stebbs),
@@ -14862,7 +14823,7 @@ thickness_wall: .nan
             &["properties", "stebbs", "profile_flow_hot_water"],
         )
         .unwrap() = serde_yaml::from_str("{working_day: {'1': 0.5}}").unwrap();
-        let err = load_run_config_from_value(&mut active_bad_stebbs_prof)
+        let err = read_run_config(&mut active_bad_stebbs_prof)
             .expect_err("active STEBBS must reject incomplete hot_water_flow_profile");
         assert!(err.contains("HotWaterFlowProfile"), "{err}");
 
@@ -14872,7 +14833,7 @@ thickness_wall: .nan
             &["properties", "building_archetype", "profile_metabolism"],
         )
         .unwrap() = serde_yaml::from_str("{working_day: {'1': 1.0}}").unwrap();
-        let err = load_run_config_from_value(&mut active_bad_arch_prof)
+        let err = read_run_config(&mut active_bad_arch_prof)
             .expect_err("active STEBBS must reject incomplete metabolism_profile");
         assert!(err.contains("MetabolismProfile"), "{err}");
 
@@ -14894,12 +14855,10 @@ thickness_wall: .nan
                 Value::String(selector_key.to_string()),
                 serde_yaml::from_str(bad_val).unwrap(),
             );
-            let err = load_run_config_from_value(&mut active_bad_sel)
-                .expect_err(&format!("active STEBBS must reject {selector_key}={bad_val}"));
-            assert!(
-                err.contains("unknown scheme name"),
-                "{selector_key}: {err}"
-            );
+            let err = read_run_config(&mut active_bad_sel).expect_err(&format!(
+                "active STEBBS must reject {selector_key}={bad_val}"
+            ));
+            assert!(err.contains("unknown scheme name"), "{selector_key}: {err}");
         }
     }
 }

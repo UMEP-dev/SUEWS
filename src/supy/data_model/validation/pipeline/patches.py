@@ -2192,11 +2192,11 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
         if wwr == 0.0:
             stebbs_params = WINDOW_PARAMS_STEBBS
             arch_params = WINDOW_PARAMS_ARCHETYPE
-            reason = "WWR == 0, window parameter nullified"
+            reason = "WWR == 0, so window parameters are not used"
         elif wwr == 1.0:
             stebbs_params = WALL_PARAMS_STEBBS
             arch_params = wall_arch_params
-            reason = "WWR == 1, external wall parameter nullified"
+            reason = "WWR == 1, so external wall parameters are not used"
         else:
             continue
 

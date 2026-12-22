@@ -17,7 +17,6 @@ import yaml
 from supy.cmd.validate_config import (
     _dry_run_older_schema_result,
     _dry_run_result,
-    _write_consolidated_sidecar,
     cli as validate_cli,
 )
 from supy.data_model.validation.catalogue import RulesRegistry
@@ -115,31 +114,6 @@ def test_unified_validator_reports_unknown_key_path_and_legacy_suggestion(
         "water_use" in issue.message or "WaterUseMethod" in issue.message
         for issue in matching
     )
-
-
-def test_write_consolidated_sidecar_swallows_io_failure(tmp_path):
-    """gh#1467: a sidecar write to an unwritable path must not raise."""
-    bad_report = tmp_path / "missing_dir" / "report_x.txt"
-    _write_consolidated_sidecar([PhaseReport(phase="C", issues=[])], str(bad_report))
-    assert not (tmp_path / "missing_dir" / "report_x.json").exists()
-
-
-def test_write_consolidated_sidecar_writes_validation_report(tmp_path):
-    """gh#1467: the helper serialises a phase-free ValidationReport."""
-    phases = [
-        PhaseReport(phase="A", issues=[
-            Issue(phase="A", severity=SEVERITY_INFO, code="validator.summary", message="hi"),
-        ]),
-        PhaseReport(phase="C", issues=[]),
-    ]
-    report = tmp_path / "report_y.txt"
-    _write_consolidated_sidecar(phases, str(report))
-
-    payload = json.loads((tmp_path / "report_y.json").read_text(encoding="utf-8"))
-    assert payload["overall_status"] == "PASSED"
-    assert "phases" not in payload
-    assert payload["findings"][0]["code"] == "validator.summary"
-    assert "phase" not in payload["findings"][0]
 
 
 def test_findings_exclude_pass_and_use_catalogue_category(tmp_path, sample_yaml_path):

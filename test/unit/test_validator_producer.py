@@ -304,35 +304,6 @@ def test_a_failed_publication_names_no_unwritten_file(tmp_path, monkeypatch):
     assert [[getattr(p, f) for f in fields] for p in report.phases] == before
 
 
-def test_the_older_staged_runner_reports_an_exception_as_incomplete(tmp_path, monkeypatch):
-    user_file = _write(tmp_path / "user.yml", "model: {}\n")
-    monkeypatch.setattr(orchestrator, "annotate_missing_parameters", _boom)
-
-    phase = orchestrator._run_phase_a(
-        str(user_file), None, str(tmp_path / "updated.yml"), str(tmp_path / "report.txt"),
-        silent=True,
-    )
-
-    (finding,) = [i for i in phase.issues if i.rule_id == "pipeline_exception"]
-    assert (finding.verdict, finding.category) == ("incomplete", "PIPELINE")
-
-
-def test_the_older_staged_science_runner_reports_an_exception_as_incomplete(
-    tmp_path, monkeypatch
-):
-    updated = _write(tmp_path / "updated.yml")
-    monkeypatch.setattr(orchestrator, "run_science_check", _boom)
-
-    phase = orchestrator._run_phase_b(
-        str(tmp_path / "user.yml"), str(updated), None,
-        str(tmp_path / "science.yml"), str(tmp_path / "science.txt"),
-        str(tmp_path / "report.txt"), phase_a_performed=True, silent=True,
-    )
-
-    (finding,) = [i for i in phase.issues if i.rule_id == "pipeline_exception"]
-    assert (finding.verdict, finding.category) == ("incomplete", "PIPELINE")
-
-
 def test_a_path_that_fails_names_the_file(tmp_path, monkeypatch):
     path = _write(tmp_path / "cfg.yml")
     _break_science_checks(monkeypatch)

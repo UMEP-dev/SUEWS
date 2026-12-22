@@ -13,7 +13,6 @@ import pytest
 import yaml
 
 from supy.data_model.core.config import SUEWSConfig
-from supy.data_model.validation.pipeline import orchestrator
 from supy.data_model.validation.pipeline.document import (
     ConfigDocument,
     ConfigPatch,
@@ -257,77 +256,6 @@ def test_render_text_report_emits_all_sections_without_stage_names() -> None:
     assert "## INFO" in text
     assert "schema_version found missing" in text
     assert text.isascii()
-
-
-def test_phase_c_runs_single_pydantic_pass_and_emits_schema_version_default(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Single-pass Phase C validates once and detects defaults via model_fields_set."""
-    config_path = _copy_sample_case(tmp_path)
-    payload = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-    payload.pop("schema_version", None)
-    config_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
-
-    calls = 0
-    original = SUEWSConfig._validate_raw_mapping.__func__
-
-    @classmethod
-    def _counting_validate(cls, config_data):
-        nonlocal calls
-        calls += 1
-        return original(cls, config_data)
-
-    monkeypatch.setattr(SUEWSConfig, "_validate_raw_mapping", _counting_validate)
-
-    out_yaml = tmp_path / "updatedC.yml"
-    out_report = tmp_path / "reportC.txt"
-    phase_report = orchestrator._run_phase_c(
-        str(config_path), str(out_yaml), str(out_report), mode="public", silent=True
-    )
-
-    assert calls == 1
-    assert not phase_report.has_errors
-    assert any(
-        issue.rule_id == "default_applied"
-        and issue.code == "field.omitted"
-        and "schema_version" in issue.message
-        and issue.severity == SEVERITY_INFO
-        for issue in phase_report.issues
-    )
-    report_text = out_report.read_text(encoding="utf-8")
-    assert "## INFO" in report_text
-    assert "schema_version" in report_text
-
-
-def test_abc_pipeline_renders_report_without_txt_scraping(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """run_pipeline renders consolidated reports from ValidationReport without .txt scraping."""
-    config_path = _copy_sample_case(tmp_path)
-
-    def _forbid_scrape(*_args, **_kwargs):
-        raise AssertionError("Live pipeline must not scrape intermediate .txt reports")
-
-    monkeypatch.setattr(
-        orchestrator, "extract_no_action_messages_from_report", _forbid_scrape
-    )
-
-    result = orchestrator.run_pipeline(
-        str(config_path), mode="public", forcing="off"
-    )
-    assert not result.has_errors
-    assert result.report_path.is_file()
-    sidecar = json.loads(
-        result.report_path.with_suffix(".json").read_text(encoding="utf-8")
-    )
-    assert "phases" not in sidecar
-    assert sidecar["overall_status"] in {"PASSED", "WARNING"}
-    # Also verify validate_phase_c does not fail with C.PIPELINE.UNKNOWN on bad input.
-    bad_path = tmp_path / "bad.yml"
-    bad_path.write_text("model: null\nsites: []\n", encoding="utf-8")
-    bad_res = validate_phase_c(str(bad_path))
-    assert bad_res.has_errors
-    assert all(i.code != "C.PIPELINE.UNKNOWN" for i in bad_res.issues)
 
 
 def test_document_hardening_ref_metadata_immutability_and_path_validation() -> None:

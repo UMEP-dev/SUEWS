@@ -2166,14 +2166,12 @@ def test_dev21_to_dev22_migrates_and_phase_a_normalises_cross_facet_keys(
     SUEWSConfig.from_yaml(str(new_yml))
 
 
-def test_phase_a_annotate_cleans_cross_facet_keys_and_preserves_owning_values(
+def test_validation_cleans_cross_facet_keys_and_preserves_owning_values(
     tmp_path: Path,
 ) -> None:
-    """gh#2085: Phase A annotate_missing_parameters drops cross-facet keys without losing owning values."""
+    """gh#2085: the updated YAML drops cross-facet keys without losing owning values."""
     from supy.data_model.core import SUEWSConfig
-    from supy.data_model.validation.pipeline.structure_checks import (
-        annotate_missing_parameters,
-    )
+    from supy.data_model.validation import validate_config
 
     sample_path = REPO_ROOT / "src" / "supy" / "sample_data" / "sample_config.yml"
     legacy_cfg = yaml.safe_load(sample_path.read_text(encoding="utf-8"))
@@ -2190,19 +2188,11 @@ def test_phase_a_annotate_cleans_cross_facet_keys_and_preserves_owning_values(
         "roof_albedo_dir_mult_fact"
     ] = {"value": 0.85}
 
-    user_yml = tmp_path / "user_cross_facet.yml"
-    updated_yml = tmp_path / "updated.yml"
-    report_txt = tmp_path / "report.txt"
+    user_yml = tmp_path / "cross_facet.yml"
+    updated_yml = tmp_path / "updated_cross_facet.yml"
     user_yml.write_text(yaml.safe_dump(legacy_cfg, sort_keys=False), encoding="utf-8")
 
-    annotate_missing_parameters(
-        user_file=str(user_yml),
-        standard_file=str(sample_path),
-        uptodate_file=str(updated_yml),
-        report_file=str(report_txt),
-        mode="public",
-        forcing="off",
-    )
+    validate_config(str(user_yml), forcing="off", write_outputs=True)
 
     updated_doc = yaml.safe_load(updated_yml.read_text(encoding="utf-8"))
     vlayers = updated_doc["sites"][0]["properties"]["vertical_layers"]

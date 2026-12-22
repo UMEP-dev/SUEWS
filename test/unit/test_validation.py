@@ -38,9 +38,9 @@ from supy.data_model.core.state import (
     InitialStates,
 )
 from supy.data_model.core.type import RefValue
+from supy.data_model.validation.catalogue.rules_core import RulesRegistry
 from supy.data_model.validation.core.utils import check_missing_params
 from supy.data_model.validation.pipeline.science_checks import (
-    RulesRegistry,
     ValidationContext,
     adjust_model_option_rcmethod,
     adjust_model_option_setpointmethod,
@@ -3284,7 +3284,6 @@ def _tree_sync_land_cover(yaml_data: dict) -> dict:
 
 def test_phase_b_tree_cover_validator_warns_when_sync_is_feasible():
     """Validator reports tree-cover mismatch as a review warning."""
-    from supy.data_model.validation.pipeline.science_checks import create_science_report
     from supy.data_model.validation.catalogue.other_rules import (
         validate_land_cover_consistency,
     )
@@ -3310,12 +3309,6 @@ def test_phase_b_tree_cover_validator_warns_when_sync_is_feasible():
     )
     assert "trunk fraction" in tree_results[0].message
     assert tree_results[0].suggested_value is None
-    report = create_science_report(
-        validation_results=tree_results,
-        adjustments=[],
-        suggestions=[],
-    )
-    assert "differs from SPARTACUS lowest-layer tree fraction" in report
 
 
 def test_phase_b_tree_cover_validator_warns_when_ground_rebalance_is_unclear():
@@ -3811,89 +3804,6 @@ def test_forcing_validation_no_forcing_file_in_config():
         assert forcing_path is None
     finally:
         Path(config_path).unlink()
-
-
-def test_forcing_validation_report_integration():
-    """Test forcing errors are properly integrated into Phase A report."""
-    from supy.data_model.validation.pipeline.structure_checks import create_analysis_report
-
-    # Create test forcing errors
-    forcing_errors = [
-        "`pres` should be between [680, 1300] but 1 outliers are found at: [9]",
-        "`rain` should be between [0, inf] but 1 outliers are found at: [9]",
-    ]
-
-    # Generate report with forcing errors
-    report = create_analysis_report(
-        missing_params=[],
-        extra_params=[],
-        uptodate_filename="test.yml",
-        mode="public",
-        phase="A",
-        dimension_errors=[],
-        forcing_errors=forcing_errors,
-    )
-
-    # Verify forcing errors appear in ACTION NEEDED section
-    assert "## ACTION NEEDED" in report
-    assert "Found (2) forcing data validation error(s):" in report
-    assert "`pres` should be between [680, 1300]" in report
-    assert "`rain` should be between [0, inf]" in report
-    assert "Required fix: Review and correct forcing data file." in report
-    assert (
-        "Suggestion: You may want to plot the time series of your input data." in report
-    )
-
-    # Check single-line formatting
-    lines = report.split("\n")
-    for line in lines:
-        if "`pres`" in line or "`rain`" in line:
-            # Error message should be on one line (starting with --)
-            if line.strip().startswith("--"):
-                # Check it includes the complete message
-                assert "[9]" in line  # Index should be on same line
-
-
-def test_forcing_validation_can_be_disabled():
-    """Test that forcing validation can be disabled via parameter."""
-    from supy.data_model.validation.pipeline.structure_checks import (
-        annotate_missing_parameters,
-    )
-
-    sample_data_dir = trv_supy_module / "sample_data"
-    config_path = sample_data_dir / "sample_config.yml"
-
-    # Create temporary output files
-    with tempfile.NamedTemporaryFile(suffix=".yml", delete=False) as uptodate_f:
-        uptodate_path = uptodate_f.name
-    with tempfile.NamedTemporaryFile(suffix=".txt", delete=False) as report_f:
-        report_path = report_f.name
-
-    try:
-        # Run Phase A validation with forcing="off".
-        # `annotate_missing_parameters` takes str paths, so the packaged
-        # resource is materialised as a real file first.
-        with as_file(config_path) as config_file:
-            annotate_missing_parameters(
-                user_file=str(config_file),
-                standard_file=str(config_file),
-                uptodate_file=uptodate_path,
-                report_file=report_path,
-                mode="public",
-                phase="A",
-                nlayer=3,
-                forcing="off",
-            )
-
-        # Verify report does not contain forcing validation errors
-        with open(report_path, "r", encoding="utf-8") as f:
-            report_content = f.read()
-
-        assert "forcing data validation error" not in report_content.lower()
-    finally:
-        # Cleanup temporary files
-        Path(uptodate_path).unlink(missing_ok=True)
-        Path(report_path).unlink(missing_ok=True)
 
 
 def test_forcing_validation_line_number_accuracy():
@@ -5121,110 +5031,6 @@ def test_phase_b_apply_science_suggestions_mutates_copy(monkeypatch):
     assert "snowalb" not in updated["sites"][0]["initial_states"]
     assert len(adjustments) == len(suggestions)
     assert yaml_data["sites"][0]["initial_states"]["paved"]["tsfc"]["value"] == 0.0
-
-
-@pytest.mark.parametrize(
-    ("science_fixes", "expect_mutation", "expected_section", "unexpected_section"),
-    [
-        ("suggest", False, "## SUGGESTED UPDATES", "## APPLIED UPDATES"),
-        ("apply", True, "## APPLIED UPDATES", "## SUGGESTED UPDATES"),
-        ("off", False, "## INFO", "## SUGGESTED UPDATES"),
-    ],
-)
-def test_phase_b_run_science_check_science_fixes_modes(
-    tmp_path,
-    monkeypatch,
-    science_fixes,
-    expect_mutation,
-    expected_section,
-    unexpected_section,
-):
-    from supy.data_model.validation.pipeline import science_checks as phase_b
-
-    monkeypatch.setattr(
-        phase_b, "get_mean_monthly_air_temperature", lambda *args: 15.5
-    )
-    monkeypatch.setattr(
-        phase_b, "get_monthly_air_temperature_diffmax", lambda *args: 9.0
-    )
-    monkeypatch.setattr(
-        phase_b, "get_mean_annual_air_temperature", lambda *args: 11.2
-    )
-    monkeypatch.setattr(phase_b.RulesRegistry, "run_validation", lambda self: [])
-
-    yaml_data = _phase_b_science_fixture()
-    yaml_data["model"]["control"] = {
-        "start_time": "2020-07-01",
-        "end_time": "2020-07-02",
-    }
-
-    input_file = tmp_path / "config.yml"
-    output_file = tmp_path / "updated_config.yml"
-    report_file = tmp_path / "report_config.txt"
-    input_file.write_text(yaml.safe_dump(yaml_data), encoding="utf-8")
-
-    phase_b.run_science_check(
-        uptodate_yaml_file=str(input_file),
-        user_yaml_file=str(input_file),
-        standard_yaml_file=str(input_file),
-        science_yaml_file=str(output_file),
-        science_report_file=str(report_file),
-        science_fixes=science_fixes,
-    )
-
-    updated = yaml.safe_load(output_file.read_text(encoding="utf-8"))
-    report = report_file.read_text(encoding="utf-8")
-
-    updated_tsfc = updated["sites"][0]["initial_states"]["paved"]["tsfc"]["value"]
-    expected_tsfc = 15.5 if expect_mutation else 0.0
-
-    assert updated_tsfc == expected_tsfc
-    assert expected_section in report
-    assert unexpected_section not in report
-
-
-def test_phase_b_report_uses_review_and_suggestion_sections():
-    from supy.data_model.validation.pipeline.science_checks import (
-        ScienceSuggestion,
-        ValidationResult,
-        create_science_report,
-    )
-
-    report = create_science_report(
-        validation_results=[
-            ValidationResult(
-                status="WARNING",
-                category="GEOGRAPHY",
-                parameter="timezone",
-                message="Review timezone choice",
-                code="value.invalid",
-            )
-        ],
-        adjustments=[],
-        suggestions=[
-            ScienceSuggestion(
-                parameter="snowalb",
-                code="initial_state.seasonal_value",
-                old_value=0.8,
-                suggested_value=None,
-                message="Seasonal initialisation suggestion",
-                source="Seasonal snow-albedo initialisation heuristic.",
-            )
-        ],
-    )
-
-    assert "## REVIEW ADVISED" in report
-    assert "## SUGGESTED UPDATES" in report
-    assert "## NO ACTION NEEDED" not in report
-    assert (
-        "- These suggestions were not written to the updated YAML. They may be "
-        "inappropriate for observed initial states, spin-up workflows, historical "
-        "timezone settings, or specialist case studies."
-    ) in report.splitlines()
-    assert (
-        "- Re-run with --science-fixes apply to apply them to the updated YAML, or "
-        "--science-fixes off to suppress scientific transformation suggestions."
-    ) in report.splitlines()
 
 
 def test_phase_b_structured_result_and_rule_order():

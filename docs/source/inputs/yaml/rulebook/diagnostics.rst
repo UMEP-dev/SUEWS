@@ -606,7 +606,7 @@ inside the fix-recheck loop. Emits only the shared execution code
 Validator internals
 -------------------
 
-.. list-table:: Validator internals (7 diagnostics)
+.. list-table:: Validator internals (4 diagnostics)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -617,20 +617,11 @@ Validator internals
    * - :ref:`Unexpected validator error <validation-rule-pipeline-exception>`
      - When a check fails unexpectedly inside the validator, the report says validation could not finish and gives the error.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Updated configuration header missing <validation-rule-malformed-yaml-header>`
-     - Reports when the updated YAML file produced by the staged structure runner is missing its expected header marker.
-     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Updated configuration not written <validation-rule-missing-yaml>`
-     - Reports when a staged pipeline runner finishes without errors yet fails to write its expected updated YAML output file.
-     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Validation report not written <validation-rule-missing-report>`
-     - Reports when a staged pipeline runner finishes without errors yet fails to write its expected text report file.
-     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Temporary files left after output <validation-rule-temporary-cleanup-failed>`
      - Emits a non-blocking warning in the CLI JSON envelope when outputs were published but removing the temporary working directory failed.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Temporary files not removed <validation-rule-cleanup-warning>`
-     - Emits a non-blocking warning when the staged validation engine cannot remove its temporary working directory after publishing outputs.
+     - Emits a non-blocking warning when the validator cannot remove its temporary working directory after publishing outputs.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Validation summary message <validation-rule-validation-summary>`
      - Emits informational summary messages attached to a validated ``SUEWSConfig`` once consistency checks finish with no errors.
@@ -649,60 +640,6 @@ Unexpected validator error
 
 When a check fails unexpectedly inside the validator, the report says
 validation could not finish and gives the error.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`validator.internal_error`
-
-.. _validation-rule-malformed-yaml-header:
-
-Updated configuration header missing
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. container:: rulebook-meta
-
-   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``malformed_yaml_header``
-
-*Applies when:* staged updated YAML output lacks expected header.
-
-Reports when the updated YAML file produced by the staged structure runner is
-missing its expected header marker.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`validator.internal_error`
-
-.. _validation-rule-missing-yaml:
-
-Updated configuration not written
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. container:: rulebook-meta
-
-   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``missing_yaml``
-
-*Applies when:* staged pipeline runner omits expected YAML output.
-
-Reports when a staged pipeline runner finishes without errors yet fails to
-write its expected updated YAML output file.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`validator.internal_error`
-
-.. _validation-rule-missing-report:
-
-Validation report not written
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. container:: rulebook-meta
-
-   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``missing_report``
-
-*Applies when:* staged pipeline runner omits expected text report.
-
-Reports when a staged pipeline runner finishes without errors yet fails to
-write its expected text report file.
 
 .. container:: rulebook-refs
 
@@ -735,10 +672,10 @@ Temporary files not removed
 
    :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``cleanup_warning``
 
-*Applies when:* staged engine cannot remove temporary working files.
+*Applies when:* the temporary working files cannot be removed.
 
-Emits a non-blocking warning when the staged validation engine cannot remove
-its temporary working directory after publishing outputs.
+Emits a non-blocking warning when the validator cannot remove its temporary
+working directory after publishing outputs.
 
 .. container:: rulebook-refs
 

@@ -1986,48 +1986,6 @@ def _diag_internal_error(fault: bool) -> DiagnosticRunner:
     return _run
 
 
-def _diag_staged_phase_a(mode: str) -> DiagnosticRunner:
-    def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
-        from supy.data_model.validation.pipeline import orchestrator as orch_mod  # noqa: PLC0415
-        from supy.data_model.validation.pipeline.report_schema import PhaseReport  # noqa: PLC0415
-
-        tmp_path.mkdir(parents=True, exist_ok=True)
-        user_file = tmp_path / "user.yml"
-        uptodate_file = tmp_path / "updated.yml"
-        report_file = tmp_path / "report.txt"
-        user_file.write_text("model: {}\n", encoding="utf-8")
-
-        def _stub(**_kwargs: Any) -> PhaseReport:
-            if mode == "clean":
-                uptodate_file.write_text("# Updated YAML\nmodel: {}\n", encoding="utf-8")
-                report_file.write_text("ok\n", encoding="utf-8")
-            elif mode == "missing_yaml":
-                report_file.write_text("ok\n", encoding="utf-8")
-            elif mode == "malformed_header":
-                uptodate_file.write_text("model: {}\n", encoding="utf-8")
-                report_file.write_text("ok\n", encoding="utf-8")
-            elif mode == "missing_report":
-                uptodate_file.write_text("# Updated YAML\nmodel: {}\n", encoding="utf-8")
-            else:
-                raise AssertionError(mode)
-            return PhaseReport(
-                phase="A",
-                issues=[],
-                yaml_in=str(user_file),
-                yaml_out=str(uptodate_file),
-                text_report_path=str(report_file),
-            )
-
-        monkeypatch.setattr(orch_mod, "annotate_missing_parameters", _stub)
-        phase_report = orch_mod._run_phase_a(
-            str(user_file), None, str(uptodate_file), str(report_file), silent=True
-        )
-        report = ValidationReport(phases=[phase_report])
-        return _observe_report(report)
-
-    return _run
-
-
 DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
     # --- Document / entry diagnostics ---------------------------------------
     "file_not_found": DiagnosticCaseSpec(
@@ -2280,37 +2238,13 @@ DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
         verdict="partial",
         allow_pathless=True,
     ),
-    # --- Staged orchestrator diagnostics ------------------------------------
+    # --- Internal error ------------------------------------------------------
     "pipeline_exception": DiagnosticCaseSpec(
         reports=_diag_internal_error(fault=True),
         clean=_diag_internal_error(fault=False),
         severity="ERROR",
         code="validator.internal_error",
         verdict="incomplete",
-        allow_pathless=True,
-    ),
-    "missing_yaml": DiagnosticCaseSpec(
-        reports=_diag_staged_phase_a("missing_yaml"),
-        clean=_diag_staged_phase_a("clean"),
-        severity="ERROR",
-        code="validator.internal_error",
-        verdict="cannot_run",
-        allow_pathless=True,
-    ),
-    "malformed_yaml_header": DiagnosticCaseSpec(
-        reports=_diag_staged_phase_a("malformed_header"),
-        clean=_diag_staged_phase_a("clean"),
-        severity="ERROR",
-        code="validator.internal_error",
-        verdict="cannot_run",
-        allow_pathless=True,
-    ),
-    "missing_report": DiagnosticCaseSpec(
-        reports=_diag_staged_phase_a("missing_report"),
-        clean=_diag_staged_phase_a("clean"),
-        severity="ERROR",
-        code="validator.internal_error",
-        verdict="cannot_run",
         allow_pathless=True,
     ),
 }

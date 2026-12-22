@@ -1,8 +1,8 @@
 """Validator and loader guidance for observed soil moisture (current and legacy YAML)."""
 
 from copy import deepcopy
-from importlib.resources import as_file
 from pathlib import Path
+import shutil
 import warnings
 
 import pytest
@@ -11,8 +11,8 @@ import yaml
 from supy._env import trv_supy_module
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.model import SMDMethod
+from supy.data_model.validation import validate_config
 from supy.data_model.validation.pipeline.structure_checks import (
-    annotate_missing_parameters,
     is_declared_schema_field,
 )
 
@@ -25,19 +25,36 @@ SAMPLE = trv_supy_module / "sample_data" / "sample_config.yml"
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "soil_observation"
 
 
-def _phase_a(user_file, tmp_path, mode):
-    report = tmp_path / f"report_{mode}.txt"
-    updated = tmp_path / f"updated_{mode}.yml"
-    with as_file(SAMPLE) as standard:
-        annotate_missing_parameters(
-            user_file=str(user_file),
-            standard_file=str(standard),
-            uptodate_file=str(updated),
-            report_file=str(report),
-            mode=mode,
-            forcing="off",
+def _fixture(name, *, labelled=True):
+    """Read a fixture; without its label the entry does not convert it first."""
+    cfg = yaml.safe_load((FIXTURES / name).read_text(encoding="utf-8"))
+    if not labelled:
+        del cfg["schema_version"]
+    return cfg
+
+
+def _validate(cfg, tmp_path, *, mode="public", forcing="off"):
+    """Validate ``cfg`` as ``suews validate`` does; return its findings and updated YAML."""
+    source = tmp_path / "user.yml"
+    source.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    report = validate_config(str(source), mode=mode, forcing=forcing, write_outputs=True)
+    updated = tmp_path / "updated_user.yml"
+    return report.issues, (
+        yaml.safe_load(updated.read_text(encoding="utf-8")) if updated.exists() else None
+    )
+
+
+def _soil_findings(issues):
+    """Return the errors and warnings about the soil-moisture selector or sensor block."""
+    return [
+        issue
+        for issue in issues
+        if issue.severity in {"ERROR", "WARNING"}
+        and any(
+            name in f"{issue.yaml_path} {issue.message}"
+            for name in ("soil_moisture", "soil_observation", "soil_field_capacity")
         )
-    return report.read_text(encoding="utf-8"), updated.read_text(encoding="utf-8")
+    ]
 
 
 def test_declared_optional_fields_are_schema_fields():
@@ -51,23 +68,33 @@ def test_declared_optional_fields_are_schema_fields():
 
 @pytest.mark.parametrize("mode", ["public", "dev"])
 def test_current_observed_yaml_is_not_flagged(tmp_path, mode):
-    report, _ = _phase_a(FIXTURES / "canonical.yml", tmp_path, mode)
-    assert "soil_observation at level" not in report
-    assert "soil_field_capacity at level" not in report
-    assert "forbidden locations" not in report
+    issues, _ = _validate(_fixture("canonical.yml", labelled=False), tmp_path, mode=mode)
+    assert _soil_findings(issues) == []
 
 
 def test_legacy_observed_yaml_gets_migration_not_rename(tmp_path):
-    report, updated = _phase_a(FIXTURES / "legacy_method1.yml", tmp_path, "public")
-    assert "Legacy observed soil moisture" in report
-    assert "--forcing forcing.txt" in report
-    assert "soil_moisture_deficit changed to soil_moisture" not in report
-    assert "soil_observation at level" not in report
-    assert "SMDMethod=2" not in report
-    cfg = yaml.safe_load(updated.split("\n", 1)[1] if updated.startswith("#") else updated)
-    physics = cfg["model"]["physics"]
+    issues, updated = _validate(_fixture("legacy_method1.yml", labelled=False), tmp_path)
+    findings = [i for i in _soil_findings(issues) if i.rule_id == "schema_completeness"]
+    # One finding for the whole legacy contract, none for its separate fields.
+    assert [(i.severity, i.code, i.yaml_path) for i in findings] == [
+        ("ERROR", "field.legacy_name", "model.physics")
+    ]
+    assert "Legacy observed soil moisture" in findings[0].message
+    assert "--forcing forcing.txt" in findings[0].message
+    # The user's selector and sensor block are left as given.
+    physics = updated["model"]["physics"]
     assert "soil_moisture_deficit" in physics and "soil_moisture" not in physics
-    assert "depth" in cfg["sites"][0]["properties"]["soil_observation"]
+    assert "depth" in updated["sites"][0]["properties"]["soil_observation"]
+
+
+def test_labelled_legacy_observed_yaml_is_refused_with_the_coordinated_command(tmp_path):
+    issues, updated = _validate(_fixture("legacy_method1.yml"), tmp_path)
+    assert [(i.severity, i.code, i.yaml_path) for i in issues] == [
+        ("ERROR", "document.schema_unsupported", "schema_version")
+    ]
+    assert "legacy observed soil moisture" in issues[0].message
+    assert "--forcing forcing.txt --forcing-output new/forcing.txt" in issues[0].message
+    assert updated is None
 
 
 def test_drift_hint_for_current_schema_does_not_suggest_conversion():
@@ -95,19 +122,14 @@ def test_drift_hint_for_legacy_observed_yaml_gives_coordinated_command():
 
 
 def test_modelled_yaml_with_stale_sensor_block_is_a_plain_upgrade(tmp_path):
-    cfg = yaml.safe_load((FIXTURES / "legacy_method1.yml").read_text(encoding="utf-8"))
+    # The file names its older schema, so the entry and the load convert it as a
+    # plain upgrade (gh#2690): modelled soil moisture, the stale sensor block dropped.
+    cfg = _fixture("legacy_method1.yml")
     cfg["model"]["physics"]["soil_moisture_deficit"] = 0
-    source = tmp_path / "modelled.yml"
-    source.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
-    report, _ = _phase_a(source, tmp_path, "public")
-    assert "Legacy observed soil moisture" not in report
-    # The structure check reads current names only (gh#2671): the older
-    # selector name is an unknown key there, not renamed. The entry's
-    # conversion brings a labelled older file to current names first.
-    assert "soil_moisture_deficit changed to soil_moisture" not in report
-    assert "soil_moisture_deficit at level model.physics.soil_moisture_deficit" in report
-    # The dict names its older schema, so the load converts it as a plain
-    # upgrade (gh#2690): modelled soil moisture, the stale sensor block dropped.
+    issues, updated = _validate(cfg, tmp_path)
+    assert "document.schema_older" in {i.code for i in issues}
+    assert [i for i in _soil_findings(issues) if i.code != "document.schema_older"] == []
+    assert "soil_moisture_deficit" not in updated["model"]["physics"]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
         loaded = SUEWSConfig.from_dict(cfg)
@@ -141,20 +163,23 @@ def test_legacy_selector_values_resolve_numerically(selector, expected):
 
 
 @pytest.mark.parametrize("alias", ["smdmethod", "soil_moisture_deficit"])
-def test_selector_alias_is_reported_not_renamed_by_structure_check(tmp_path, alias):
+def test_selector_alias_without_a_label_is_reported_not_renamed(tmp_path, alias):
     from supy.data_model.core.config import _uses_legacy_observed_soil
 
-    cfg = yaml.safe_load((FIXTURES / "canonical.yml").read_text(encoding="utf-8"))
+    cfg = _fixture("canonical.yml", labelled=False)
     physics = cfg["model"]["physics"]
     physics[alias] = physics.pop("soil_moisture")
     assert not _uses_legacy_observed_soil(cfg)
-    source = tmp_path / "alias.yml"
-    source.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
-    report, _ = _phase_a(source, tmp_path, "public")
-    assert "Legacy observed soil moisture" not in report
-    # Not renamed (gh#2671): the structure check reads current names only.
-    assert f"{alias} changed to soil_moisture" not in report
-    assert f"{alias} at level model.physics.{alias}" in report
+    issues, updated = _validate(cfg, tmp_path)
+    # Without a label the file is read as current (gh#2671): the older name is
+    # an unknown key and the current one is missing.
+    assert {
+        (i.code, i.yaml_path) for i in issues if i.severity == "ERROR"
+    } == {
+        ("field.missing", "model.physics.soil_moisture"),
+        ("field.unknown", f"model.physics.{alias}"),
+    }
+    assert alias in updated["model"]["physics"]
 
 
 @pytest.mark.parametrize(
@@ -193,10 +218,10 @@ def test_misspelt_child_of_unsampled_optional_block_is_reported(tmp_path):
     cfg["sites"][0]["properties"]["soil_observation"]["bogus"] = 1
     extras = find_extra_parameters(cfg, standard)
     assert extras == ["sites[0].properties.soil_observation.bogus"]
-    source = tmp_path / "bogus.yml"
-    source.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
-    report, _ = _phase_a(source, tmp_path, "public")
-    assert "bogus" in report
+    issues, _ = _validate(cfg, tmp_path)
+    assert {(i.code, i.yaml_path) for i in issues if i.severity == "ERROR"} == {
+        ("field.unknown", "sites[0].properties.soil_observation.bogus")
+    }
 
 
 def _partially_migrated():
@@ -269,24 +294,23 @@ def test_single_soil_contract_is_not_a_conflict(fixture):
 
 
 @pytest.mark.parametrize("case", sorted(MIXED_CASES))
-def test_phase_a_keeps_and_reports_mixed_soil_contracts(tmp_path, case):
+def test_validation_keeps_and_reports_mixed_soil_contracts(tmp_path, case):
     build, expected = MIXED_CASES[case]
     cfg = build()
-    source = tmp_path / "mixed.yml"
-    source.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
-    report, updated = _phase_a(source, tmp_path, "public")
-    assert "Both legacy and canonical soil-moisture inputs were supplied" in report
+    del cfg["schema_version"]
+    issues, updated = _validate(cfg, tmp_path)
+    [finding] = [i for i in issues if i.code == "field.legacy_name"]
+    assert (finding.severity, finding.yaml_path) == ("ERROR", "model.physics")
+    assert "Both legacy and canonical soil-moisture inputs were supplied" in finding.message
     for entry in expected:
-        assert entry in report
-    assert "changed to soil_moisture" not in report
-    out = yaml.safe_load(updated.split("\n", 1)[1] if updated.startswith("#") else updated)
+        assert entry in finding.message
     # The user's selector and both key families are left as given.
-    assert out["model"]["physics"].keys() & {"soil_moisture_deficit", "soil_moisture"} == (
+    assert updated["model"]["physics"].keys() & {"soil_moisture_deficit", "soil_moisture"} == (
         cfg["model"]["physics"].keys() & {"soil_moisture_deficit", "soil_moisture"}
     )
     for index, site in enumerate(cfg["sites"]):
         given = site["properties"]["soil_observation"]
-        kept = out["sites"][index]["properties"]["soil_observation"]
+        kept = updated["sites"][index]["properties"]["soil_observation"]
         assert set(given) <= set(kept)
 
 
@@ -305,46 +329,37 @@ def test_drift_hint_for_mixed_soil_contracts_names_the_conflict(case):
     assert "this YAML uses legacy observed soil moisture" not in message
 
 
-def _phase_a_with_forcing(tmp_path, yaml_name):
-    """Run Phase A with forcing checks on a fixture YAML and the legacy xsmd file."""
-    import re
-    import shutil
-
-    for item in FIXTURES.iterdir():
-        shutil.copy(item, tmp_path / item.name)
-    shutil.copy(tmp_path / "legacy_method1.txt", tmp_path / "forcing.txt")
-    user = tmp_path / yaml_name
-    user.write_text(
-        re.sub(r"value: \S+\.txt", "value: forcing.txt", user.read_text(encoding="utf-8"), count=1),
-        encoding="utf-8",
-    )
-    report = tmp_path / "report.txt"
-    with as_file(SAMPLE) as standard, warnings.catch_warnings():
+def _structure_and_forcing_messages(tmp_path, yaml_name):
+    """Validate a fixture with the legacy xsmd forcing file; return the messages of both checks."""
+    cfg = _fixture(yaml_name, labelled=False)
+    cfg["model"]["control"]["forcing"]["file"]["value"] = "forcing.txt"
+    shutil.copy(FIXTURES / "legacy_method1.txt", tmp_path / "forcing.txt")
+    with warnings.catch_warnings():
         warnings.simplefilter("ignore", FutureWarning)
-        annotate_missing_parameters(
-            user_file=str(user),
-            standard_file=str(standard),
-            uptodate_file=str(tmp_path / "updated.yml"),
-            report_file=str(report),
-            mode="public",
-            forcing="on",
-        )
-    return report.read_text(encoding="utf-8")
+        issues, _ = _validate(cfg, tmp_path, forcing="on")
+    return "\n".join(
+        i.message for i in issues if i.rule_id in {"schema_completeness", "forcing_data"}
+    )
 
 
-def test_legacy_yaml_and_xsmd_forcing_report_the_convert_hint_once(tmp_path):
+def test_structure_and_forcing_checks_share_one_convert_hint(tmp_path):
+    """The two checks give the conversion command once between them.
+
+    The model check refuses the same file with a message of its own that
+    repeats the command, so the whole report still shows it twice.
+    """
     from supy.util._forcing import SOIL_CONVERT_HINT, UNITS_MIGRATION_GUIDE
 
-    report = _phase_a_with_forcing(tmp_path, "legacy_method1.yml")
-    assert "Legacy observed soil moisture" in report
-    assert "legacy xsmd forcing and the legacy observed soil-moisture methods" in report
-    assert report.count(SOIL_CONVERT_HINT) == 1
-    assert report.count(UNITS_MIGRATION_GUIDE) == 1
+    messages = _structure_and_forcing_messages(tmp_path, "legacy_method1.yml")
+    assert "Legacy observed soil moisture" in messages
+    assert "legacy xsmd forcing and the legacy observed soil-moisture methods" in messages
+    assert messages.count(SOIL_CONVERT_HINT) == 1
+    assert messages.count(UNITS_MIGRATION_GUIDE) == 1
 
 
 def test_xsmd_forcing_alone_keeps_its_convert_hint(tmp_path):
     from supy.util._forcing import SOIL_CONVERT_HINT
 
-    report = _phase_a_with_forcing(tmp_path, "canonical.yml")
-    assert "Legacy observed soil moisture" not in report
-    assert report.count(SOIL_CONVERT_HINT) == 1
+    messages = _structure_and_forcing_messages(tmp_path, "canonical.yml")
+    assert "Legacy observed soil moisture" not in messages
+    assert messages.count(SOIL_CONVERT_HINT) == 1

@@ -22,7 +22,7 @@ validation/
     |-- document.py            # ConfigDocument, RefValue helpers, ConfigPatch
     |-- style_ledger.py        # Per-path YAML authoring style ledger and dumper
     |-- patch_normaliser.py    # Patch normalisation with original values and inversion
-    |-- orchestrator.py        # Transactional staged pipeline orchestration
+    |-- orchestrator.py        # Input file check and output publication
     |-- patches.py             # Pure scientific patch planners
     |-- structure_checks.py    # Schema-driven structural completeness
     |-- science_checks.py      # Scientific validation and patch application
@@ -76,9 +76,6 @@ report = supy.validate_config("config.yml")
 if not report.is_valid:
     print(report.to_text())
 ```
-
-The lower-level staged runner (`run_pipeline`) lives in
-`supy.data_model.validation.pipeline.orchestrator`.
 
 ## CLI Integration
 

@@ -835,9 +835,6 @@ _DIAGNOSTIC_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "cleanup_warning",
             "temporary_cleanup_failed",
             "pipeline_exception",
-            "missing_yaml",
-            "malformed_yaml_header",
-            "missing_report",
         ),
     ),
 )
@@ -972,9 +969,6 @@ _RULE_TITLES: dict[str, str] = {
     "cleanup_warning": "Temporary files not removed",
     "temporary_cleanup_failed": "Temporary files left after output",
     "pipeline_exception": "Unexpected validator error",
-    "missing_yaml": "Updated configuration not written",
-    "malformed_yaml_header": "Updated configuration header missing",
-    "missing_report": "Validation report not written",
 }
 
 

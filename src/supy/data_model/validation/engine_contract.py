@@ -29,7 +29,6 @@ from pydantic_core import SchemaValidator, core_schema
 
 from ..core.field_names import spellings_of
 from ..core.profile import TEN_MINUTE_PROFILE_PATHS
-from ..core.provenance import _lookup_schema_field_info
 from ..core.surface import strip_vertical_layer_cross_facet_keys_in_raw_config
 from .applicability import RuleApplicability, thaw_for_source_view
 from .catalogue.rules_core import (
@@ -39,13 +38,12 @@ from .catalogue.rules_core import (
     RulesRegistry,
     ValidationContext,
     ValidationResult,
-    _split_field_path_segments,
     blocking_field_paths,
     field_label,
     normalise_field_path,
 )
 from .core.yaml_helpers import read_section
-from .pipeline.document import is_ref_wrapper
+from .pipeline.document import is_ref_wrapper, read_raw_path
 from .pipeline.report_schema import (
     Issue,
     _typo_distance,
@@ -722,68 +720,33 @@ def _diagnoses(rule_id, path, view):
     return path[2:] in _DIAGNOSTIC_FIELDS.get(rule_id, ())
 
 
-class _UnknownKey(tuple):
-    """Location of a key the model does not have."""
+class _ShadowedField(tuple):
+    """Location of a field left out of the file because its key is misspelt.
 
-    __slots__ = ()
-
-
-def _has_default(path: str) -> bool:
-    """Whether the schema fills in a value when the field at *path* is left out."""
-    found = _lookup_schema_field_info(path)
-    if found is None or found[2].is_required():
-        return False
-    return found[2].get_default(call_default_factory=True) is not None
-
-
-def _misspelt_reads(reads, invalid, raw):
-    """Return the unknown keys that look like a field in *reads* with a default.
-
-    A value under a misspelt key never reaches the rule, which would judge the
-    schema default instead and report a value the user did not write. A field
-    without a default is simply missing, and its rules say so. A key from an
-    older schema is a rename, not a misspelling, and is reported as one.
+    ``written`` is where the misspelt key stands, for display.
     """
-    from ..core.config import (  # ruff: ignore[import-outside-top-level]
-        _legacy_yaml_key_suggestion,
-    )
 
-    for path in invalid:
-        if (
-            not isinstance(path, _UnknownKey)
-            or _legacy_yaml_key_suggestion(path[-1]) is not None
-        ):
-            continue
-        *parent, key = path
-        block = raw
-        for part in parent:
-            block = block[int(part) if isinstance(block, (list, tuple)) else part]
-        for read in map(_split_field_path_segments, reads):
-            if (
-                len(read) > len(parent)
-                and all(a in {"*", b} for a, b in zip(read, parent, strict=False))
-                and (field := read[len(parent)]) not in block
-                and _typo_distance(key, field) is not None
-                and _has_default(field_label((*parent, field)))
-            ):
-                yield field_label(path)
-                break
+    written: str
 
 
 def _scope(meta, view, invalid):
     """Return blocked instances, the invalid fields and whether any can run."""
     if not invalid:
         return _Scope()
-    invalid = tuple(
-        path for path in invalid if not _diagnoses(meta.rule_id, path, view)
-    )
+    shadowed = [path for path in invalid if isinstance(path, _ShadowedField)]
+    plain = [
+        path
+        for path in invalid
+        if not isinstance(path, _ShadowedField)
+        and not _diagnoses(meta.rule_id, path, view)
+    ]
     blocked = []
     paths = {}
     runnable = False
     for key, reads in _instances(meta.rule_id, view, meta.reads):
         held = (
-            *blocking_field_paths(reads, invalid),
-            *_misspelt_reads(reads, invalid, view.raw),
+            *blocking_field_paths(reads, plain),
+            *(f.written for f in shadowed if blocking_field_paths(reads, (f,))),
         )
         if held:
             blocked.append(key)
@@ -796,7 +759,7 @@ def _scope(meta, view, invalid):
     activity_unknown = "sfr" in _SURFACE_FIELDS.get(meta.rule_id, ()) and bool(
         blocking_field_paths(
             (f"sites.{i}.properties.land_cover.{name}.sfr" for i, name in blocked),
-            invalid,
+            (*plain, *shadowed),
         )
     )
     return _Scope(tuple(blocked), tuple(paths.values()), runnable, activity_unknown)
@@ -877,11 +840,11 @@ def _validation_errors(exc: BaseException) -> list[dict[str, Any]]:
     return []
 
 
-def _child_errors(root, loc, data):
-    """Check children independently when a mapping validator stops descent."""
+def _model_at(root, loc):
+    """Return the model class that describes the block at *loc*, or ``None``."""
     model = root
     for part in loc:
-        if isinstance(part, int):
+        if isinstance(part, int) or part.isdecimal():
             model = next(iter(get_args(model)), None)
         elif (
             isinstance(model, type)
@@ -890,10 +853,52 @@ def _child_errors(root, loc, data):
         ):
             model = model.model_fields[part].annotation
         else:
-            return
+            return None
         if type(None) in get_args(model):
             model = next(t for t in get_args(model) if t is not type(None))
-    if not isinstance(model, type) or not issubclass(model, BaseModel):
+    if isinstance(model, type) and issubclass(model, BaseModel):
+        return model
+    return None
+
+
+def _shadowed_fields(root, path, data):
+    """Yield the fields that the unknown key at *path* looks like a misspelling of.
+
+    The value under a misspelt key never reaches a rule, which would judge the
+    schema default instead and report a value the user did not write. Only a
+    field with a default is returned: one without is simply missing, and its
+    rules say so. A key from an older schema is a rename, not a misspelling.
+    """
+    from ..core.config import (  # ruff: ignore[import-outside-top-level]
+        _legacy_yaml_key_suggestion,
+    )
+
+    *parent, key = path
+    model = _model_at(root, parent)
+    block = read_raw_path(data, field_label(tuple(parent))) if parent else data
+    if (
+        model is None
+        or not isinstance(block, Mapping)
+        or _legacy_yaml_key_suggestion(key) is not None
+    ):
+        return
+    for name, field in model.model_fields.items():
+        if (
+            _typo_distance(key, name) is None
+            or any(spelling in block for spelling in spellings_of(None, name))
+            or field.is_required()
+            or field.get_default(call_default_factory=True) is None
+        ):
+            continue
+        shadowed = _ShadowedField((*parent, name))
+        shadowed.written = field_label(path)
+        yield shadowed
+
+
+def _child_errors(root, loc, data):
+    """Check children independently when a mapping validator stops descent."""
+    model = _model_at(root, loc)
+    if model is None:
         return
     # Keep the owner's field validators, configuration and sibling data. Only
     # bypass the model validators which stopped descent in the first place.
@@ -974,10 +979,10 @@ def _build_model(
     ):
         for error in _recovery_errors(SUEWSConfig, cfg_data, errors):
             path = _location_segments(error.get("loc", ()), cfg_data, error)
-            if error.get("type") == "extra_forbidden":
-                path = _UnknownKey(path)
             if path:
                 paths[path] = None
+            if path and error.get("type") == "extra_forbidden":
+                paths |= dict.fromkeys(_shadowed_fields(SUEWSConfig, path, cfg_data))
     return None, tuple(paths)
 
 

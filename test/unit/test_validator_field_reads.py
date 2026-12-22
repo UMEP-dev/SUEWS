@@ -118,6 +118,20 @@ def test_a_misspelt_key_without_a_default_leaves_the_check_running():
     assert "conductance_parameters_present" not in _held_by(data)
 
 
+@pytest.mark.parametrize(
+    ("option", "written"),
+    [
+        ("leaf_area_index", {"value": 1, "valuee": 2}),
+        ("snow", {"enabledd": True}),
+    ],
+)
+def test_an_unknown_key_under_a_respelt_option_is_no_obstacle(option, written):
+    """The model names the option by its current key, the file by another."""
+    data = configurations()["sample"]
+    data["model"]["physics"][option] = written
+    assert "schema_completeness" not in _held_by(data)
+
+
 def test_patterns_expand_to_single_fields():
     assert field_paths("a.<vegetated>.{x,y}", "a.grass.x", "b.*.c") == (
         "a.evetr.x",

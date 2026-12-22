@@ -392,9 +392,9 @@ storage-heat method are unchanged.
   ``suews schema migrate`` and ``suews convert`` do not write an upgraded file
   for it, because the replacement is a modelling choice. In your original file,
   select OHM (``1``), EHC (``5``) or DyOHM (``6``); see :ref:`layer_conventions`
-  for the material inputs that EHC and DyOHM need. OHM must also leave out the
-  anthropogenic heat flux: write ``storage_heat: {ohm: {include_qf: false}}``
-  and delete any separate ``ohm_inc_qf`` (``ohmincqf`` in older files).
+  for the material inputs that EHC and DyOHM need. OHM also needs
+  ``ohm_inc_qf`` (``ohmincqf`` in older files) set to ``0``, because it must
+  leave out the anthropogenic heat flux.
 - **Removed parameters**: the land-cover fields ``ch_anohm``, ``rho_cp_anohm``
   and ``k_anohm``, which only AnOHM read, are gone. Both commands drop them from
   every land cover and log each removal.
@@ -1608,11 +1608,11 @@ Preserving Your Values Through Renames
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The rename handlers preserve the user's value. When both the old and
-the new key are present in the same YAML (for example after a partial
-hand edit), loading and migration stop with an error that names both
-keys. Remove the old one and run the command again. The two site air
-temperatures that moved in ``2026.6.dev32`` are an exception: the same value in
-both places is accepted.
+the new name of a renamed key are present in the same block (for example after
+a partial hand edit), loading and migration stop with an error that names both
+keys. Remove the old one and run the command again. A setting that moved to
+another block can instead be accepted in both places, and some old copies are
+then dropped in favour of the new one; the migration log names each of them.
 
 For a dry-run that shows every rename and drop without writing the
 upgraded file, pass ``--dry-run``:
@@ -1686,7 +1686,7 @@ what ``SUEWSConfig.to_yaml`` emits:
          value: 1001
 
 The family tag is a validation gate. Submitting a code that does
-not belong to the declared family raises a ``ValueError``
+not belong to the declared family raises a ``ValidationError``
 pointing at the correct family. For example, ``{narp: {value:
 1001}}`` is rejected because ``1001`` is a ``spartacus`` code.
 
@@ -1715,9 +1715,7 @@ This is equivalent to ``net_radiation: {value: 3}``. Supported
 schemes are ``forcing`` (no ``ldown`` or ``variant``), ``narp``
 (``ldown`` of ``observed``, ``cloud``, or ``air``; optional
 ``variant`` of ``standard``, ``surface``, or ``zenith``), and
-``spartacus`` (``ldown`` of ``observed``, ``cloud``, or ``air``). On a site
-with buildings, SPARTACUS is accepted only with ``storage_heat: ehc`` or
-``storage_heat: stebbs``.
+``spartacus`` (``ldown`` of ``observed``, ``cloud``, or ``air``).
 As with the family-tagged form, the orthogonal form is accept-only:
 round-tripping emits the flat numeric form. Human-readable method
 aliases beyond this explicit decomposition remain out of scope.

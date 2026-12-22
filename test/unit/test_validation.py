@@ -1163,33 +1163,25 @@ def test_adjust_model_option_setpointmethod_sets_profiles_to_null_when_0_or_1():
     assert any(a.parameter == "building_archetype.profile_setpoint_temperature_heating_air.working_day" for a in adjustments)
     assert any(a.parameter == "building_archetype.profile_setpoint_temperature_cooling_air.holiday" for a in adjustments)
 
-def test_adjust_model_option_setpointmethod_sets_profiles_to_null_when_1():
-    # setpoint == 1: should nullify all profile entries (when STEBBS is active)
+def test_adjust_model_option_setpointmethod_clears_what_a_partial_profile_has():
+    # setpoint == 1, with no cooling profile and no holiday in the heating profile
+    heating = {"working_day": {"0": 21.0}}
     yaml_data = {
         "model": {"physics": {"stebbs": {"enabled": {"value": True}, "setpoint": {"value": 1}}}},
         "sites": [{
             "name": "site1",
             "properties": {
-                "building_archetype": {
-                    "profile_setpoint_temperature_heating_air": {
-                        "working_day": {"0": 21.0},
-                        "holiday": {"0": 20.0},
-                    },
-                    "profile_setpoint_temperature_cooling_air": {
-                        "working_day": {"0": 25.0},
-                        "holiday": {"0": 24.0},
-                    },
-                }
+                "building_archetype": {"profile_setpoint_temperature_heating_air": heating},
             }
         }],
     }
     updated, adjustments = adjust_model_option_setpointmethod(yaml_data)
-    ba = updated["sites"][0]["properties"]["building_archetype"]
-    for prof in ["profile_setpoint_temperature_heating_air", "profile_setpoint_temperature_cooling_air"]:
-        for daytype in ["working_day", "holiday"]:
-            for hour in ba[prof][daytype]:
-                assert ba[prof][daytype][hour] is None
-    assert any(a.parameter == "building_archetype.profile_setpoint_temperature_heating_air.working_day" for a in adjustments)
+    assert updated["sites"][0]["properties"]["building_archetype"] == {
+        "profile_setpoint_temperature_heating_air": {"working_day": {"0": None}}
+    }
+    assert [a.parameter for a in adjustments] == [
+        "building_archetype.profile_setpoint_temperature_heating_air.working_day"
+    ]
 
 def test_adjust_model_option_setpointmethod_sets_temps_to_null_when_2():
     # setpoint == 2: should nullify setpoint_temperature_heating_air and setpoint_temperature_cooling_air

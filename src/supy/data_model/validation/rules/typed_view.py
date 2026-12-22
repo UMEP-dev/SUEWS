@@ -1,8 +1,7 @@
 """Typed read-only view over normalised YAML configuration mappings.
 
 Provides a single deeply immutable boundary through which validation rules
-inspect raw mappings, :class:`ConfigDocument` instances, or validated
-``SUEWSConfig`` models without repeating ad-hoc ``isinstance(..., dict)``,
+inspect raw mappings without repeating ad-hoc ``isinstance(..., dict)``,
 ``MappingProxyType``, or ``RefValue`` boilerplate. All unwrapping delegates to
 ``pipeline.document`` and ``core.yaml_helpers``, and every exposed container
 is frozen via ``deep_freeze``.
@@ -36,7 +35,7 @@ from ..core.yaml_helpers import (
     read_section,
 )
 from ..pipeline.document import (
-    ConfigDocument,
+    _forbid_reinit,
     canonical_wrapper,
     deep_freeze,
     is_ref_only,
@@ -44,7 +43,6 @@ from ..pipeline.document import (
     site_gridid,
     unwrap_entry,
 )
-from ..pipeline.style_ledger import _forbid_reinit
 from ..required_fields import BUILDING_PRESENT_SFR_TOL
 from .hard_invariants import SPARTACUS_METHODS
 from .land_cover_kernels import NON_WATER_SURFACE_NAMES
@@ -1068,11 +1066,6 @@ class TypedConfigView:
             sites=tuple(site_views),
             site_structure_errors=tuple(structure_errors),
         )
-
-    @classmethod
-    def from_document(cls, document: ConfigDocument) -> TypedConfigView:
-        """Construct a deeply immutable ``TypedConfigView`` from a :class:`ConfigDocument`."""
-        return cls.from_mapping(document.data)
 
     @property
     def start_time(self) -> Any:

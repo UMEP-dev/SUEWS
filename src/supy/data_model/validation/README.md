@@ -18,9 +18,8 @@ validation/
 |   |-- hard_invariants.py     # Tier-1 hard invariants shared with Pydantic models
 |   `-- advisory.py            # Tier-2 scientific advisories
 `-- pipeline/
-    |-- document.py            # ConfigDocument, RefValue helpers, ConfigPatch
-    |-- style_ledger.py        # Per-path YAML authoring style ledger and dumper
-    |-- patch_normaliser.py    # Patch normalisation with original values and inversion
+    |-- document.py            # RefValue helpers, frozen views, ConfigPatch
+    |-- patch_normaliser.py    # Strict value comparison and patch conflicts
     |-- orchestrator.py        # Input file check and output publication
     |-- patches.py             # Pure scientific patch planners
     |-- structure_checks.py    # Schema-driven structural completeness

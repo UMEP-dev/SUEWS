@@ -15,7 +15,6 @@ from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticUndefined
 import yaml
 
-from .style_ledger import _extract_leading_comments
 from ...core._yaml_io import load_user_yaml, safe_dump_yaml, safe_load_yaml
 from ...core.model import (
     DEPRECATED_STEBBS_SWITCHES,
@@ -2412,6 +2411,20 @@ def _scalar_lines(text: str) -> dict[tuple[tuple[str | int, ...], str], tuple[in
                 repeated.add(key)
             unique[key] = (index, lines[index][column:])
     return {key: item for key, item in unique.items() if key not in repeated}
+
+
+def _extract_leading_comments(raw_text: str) -> tuple[str, ...]:
+    """Extract contiguous leading comment and blank lines before the first YAML key."""
+    lines: list[str] = []
+    for line in raw_text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            lines.append(line)
+        else:
+            break
+    if not any(line.strip().startswith("#") for line in lines):
+        return ()
+    return tuple(lines)
 
 
 def _retain_migration_comments(source: str, rendered: str) -> str:

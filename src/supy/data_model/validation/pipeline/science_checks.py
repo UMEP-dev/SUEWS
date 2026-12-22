@@ -42,7 +42,6 @@ from ..core.yaml_helpers import (
     set_ref_or_bare,
 )
 from .document import (
-    ConfigDocument,
     ConfigPatch,
     _apply_verified_patches_in_place,
     _assert_no_aliased_containers,

@@ -1067,6 +1067,33 @@ def check_local_refs(document: dict) -> None:
             checked.add(id(target))
 
 
+class _InputError(ValueError):
+    """A value the release refused, with its path below the block checked."""
+
+    def __init__(self, message, value, *path):
+        super().__init__(message)
+        self.value = value
+        self.path = path
+
+
+class _NotANumber(_InputError):
+    """A value that the release could not read as a number."""
+
+    def __init__(self, value, *path):
+        super().__init__("expected a number", value, *path)
+
+
+def _without(block, path):
+    """Copy a block without the value at *path*."""
+    first, *rest = path
+    copy = block.copy()
+    if rest:
+        copy[first] = _without(copy[first], rest)
+    else:
+        del copy[first]
+    return copy
+
+
 def _profile_input(days, flags):
     converted = days.copy()
     for name in ("working_day", "holiday"):
@@ -1079,10 +1106,13 @@ def _profile_input(days, flags):
                 bins[key] = None
                 continue
             if isinstance(value, bool) and not flags["bool"]:
-                raise ValueError("boolean profile bin")
-            number = float(value)
+                raise _NotANumber(value, name, key)
+            try:
+                number = float(value)
+            except (ValueError, TypeError, OverflowError) as exc:
+                raise _NotANumber(value, name, key) from exc
             if not flags["nonfinite"] and not math.isfinite(number):
-                raise ValueError("non-finite profile bin")
+                raise _InputError("expected a finite number", value, name, key)
             bins[key] = number
         converted[name] = bins
     return converted
@@ -1092,17 +1122,22 @@ def _timezone_input(site, offsets, tolerance):
     if "timezone" not in site:
         return site
     zone = site["timezone"]
-    raw = zone.get("value") if isinstance(zone, dict) else zone
+    wrapped = isinstance(zone, dict)
+    raw = zone.get("value") if wrapped else zone
     if raw is None:
         return site
+    path = ("timezone", "value") if wrapped else ("timezone",)
     if type(raw) not in {bool, int, float, str}:
-        raise ValueError("invalid timezone scalar")
-    number = float(raw)
+        raise _NotANumber(raw, *path)
+    try:
+        number = float(raw)
+    except (ValueError, OverflowError) as exc:
+        raise _NotANumber(raw, *path) from exc
     # The before validator checks numeric values only. Numeric strings go
     # straight to the field's float branch, without the offset restriction.
     if not isinstance(raw, str) and not any(abs(offset - number) < tolerance for offset in offsets):
-        raise ValueError("unknown timezone offset")
-    return {**site, "timezone": {**zone, "value": number} if isinstance(zone, dict) else number}
+        raise _InputError("expected a known timezone offset", raw, *path)
+    return {**site, "timezone": {**zone, "value": number} if wrapped else number}
 
 
 def _control_input(control, aliases):
@@ -1129,6 +1164,17 @@ def _inner_reference_wins(field, family, inner, predicates):
     return field == "storage_heat" and family == "ohm"
 
 
+def folded_family(field, block):
+    """Return the family of a radiation block that is read as {scheme: family, ...}."""
+    if field != "net_radiation" or not isinstance(block, dict):
+        return None
+    for family in ("forcing", "narp", "spartacus"):
+        inner = block.get(family)
+        if isinstance(inner, dict) and "value" not in inner and block.keys() <= {family, "ref"}:
+            return family
+    return None
+
+
 def _physics_input(physics, aliases, switches, predicates):
     # Keep the original spelling in the result. The schema still enforces
     # all same-level exclusions and rejects unknown keys.
@@ -1138,22 +1184,23 @@ def _physics_input(physics, aliases, switches, predicates):
         if not isinstance(block, dict):
             continue
         field = aliases.get(key, key)
-        if field == "stebbs" and "value" not in block and switches.intersection(physics):
-            raise ValueError("nested and flat STEBBS switches")
+        beside = sorted(switches.intersection(physics))
+        if field == "stebbs" and "value" not in block and beside:
+            raise ValueError(
+                f"STEBBS switches are given both inside {key!r} and beside it: {', '.join(beside)}"
+            )
         if field == "storage_heat":
             ohm = block.get("ohm")
             if flat_qf and (predicates.intersection(block) or (
                 isinstance(ohm, dict) and (predicates | {"include_qf"}).intersection(ohm)
             )):
-                raise ValueError("nested and flat QF selectors")
+                raise ValueError(f"the QF option of OHM is given both inside {key!r} and beside it")
         if field not in {"net_radiation", "storage_heat", "emissions"}:
             continue
         for family, inner in block.items():
             if family == "ref" or not isinstance(inner, dict):
                 continue
-            if field == "net_radiation" and family in {"forcing", "narp", "spartacus"} and (
-                "value" not in inner and block.keys() <= {family, "ref"}
-            ):
+            if family == folded_family(field, block):
                 folded = {"scheme": family, **inner}
                 if "ref" in block:
                     folded.setdefault("ref", block["ref"])
@@ -1163,6 +1210,14 @@ def _physics_input(physics, aliases, switches, predicates):
                 # family block uses presence, even for an explicit null.
                 result[key] = {k: v for k, v in block.items() if k != "ref"}
     return result
+
+
+def _physics_aliases(props):
+    """Map each other spelling of a physics field to the field."""
+    return {
+        key: pointer_tokens(prop["$ref"])[-1] for key, prop in props.items()
+        if prop.get("$ref", "").startswith("#/$defs/ModelPhysics/properties/")
+    }
 
 
 def _compile_operations(schema, rules):
@@ -1185,14 +1240,11 @@ def _compile_operations(schema, rules):
         )
     if "physics" in rules["folds"]:
         props = definitions["ModelPhysics"]["properties"]
-        aliases = {}
-        switches = set()
-        for key, prop in props.items():
-            ref = prop.get("$ref", "")
-            if ref.startswith("#/$defs/ModelPhysics/properties/"):
-                aliases[key] = pointer_tokens(ref)[-1]
-            elif ref.startswith("#/$defs/StebbsPhysics/properties/"):
-                switches.add(key)
+        aliases = _physics_aliases(props)
+        switches = {
+            key for key, prop in props.items()
+            if prop.get("$ref", "").startswith("#/$defs/StebbsPhysics/properties/")
+        }
         predicates = {key for key in props if aliases.get(key, key) == "ohm_inc_qf"}
         operations[id(props)] = partial(
             _physics_input, aliases=aliases, switches=switches, predicates=predicates
@@ -1205,17 +1257,34 @@ class _ReleaseMatcher:
 
     def __init__(self, schema, rules):
         self.schema = schema
+        self.control_aliases = rules["folds"].get("control", {})
+        # None for a release that reads the physics block as written.
+        self.physics_aliases = (
+            _physics_aliases(schema["$defs"]["ModelPhysics"]["properties"])
+            if "physics" in rules["folds"] else None
+        )
         operations = _compile_operations(schema, rules)
         standard = Draft202012Validator.VALIDATORS
 
         def properties(validator, props, instance, node):
             operation = operations.get(id(props))
             if operation and isinstance(instance, dict):
-                try:
-                    instance = operation(instance)
-                except (ValueError, TypeError, OverflowError) as exc:
-                    yield ValidationError(str(exc))
-                    return
+                while True:
+                    try:
+                        instance = operation(instance)
+                        break
+                    except _InputError as exc:
+                        # Set the refused value aside and check the others.
+                        rule = {}
+                        if isinstance(exc, _NotANumber):
+                            rule = {"validator": "type", "validator_value": "number"}
+                        yield ValidationError(
+                            str(exc), path=exc.path, instance=exc.value, **rule
+                        )
+                        instance = _without(instance, exc.path)
+                    except (ValueError, TypeError, OverflowError) as exc:
+                        yield ValidationError(str(exc))
+                        break
             yield from standard["properties"](validator, props, instance, node)
 
         def pattern(validator, regex, instance, node):
@@ -1245,10 +1314,19 @@ class _ReleaseMatcher:
         })
         self._validator = typed(schema)
 
-    def matches(self, document):
+    @staticmethod
+    def _content(document):
         content = _plain_copy(document, json_keys=True)
         content.pop("schema_version", None)
-        return self._validator.is_valid(content)
+        return content
+
+    def matches(self, document):
+        return self._validator.is_valid(self._content(document))
+
+    def errors(self, document):
+        """Return the content compared, and its errors against this release."""
+        content = self._content(document)
+        return content, self._validator.iter_errors(content)
 
 
 @lru_cache(maxsize=32)

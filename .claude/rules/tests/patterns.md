@@ -139,8 +139,14 @@ Two orthogonal markers compose with any primary axis: [decision: software mainta
   selection picks them (`.claude/rules/ci/conventions.md`, "Multi-Axis CI
   Topology").
 - `e2e` -- marks a test that starts a subprocess (the CLI entry points or the
-  `suews-engine` binary); a static gate capping subprocess `e2e` counts is
-  planned in #2349 (`W1-8`).
+  `suews-engine` binary). No check looks for a test that starts one without the
+  marker, or limits the number of such tests. #2349 asked for the limit, #2450
+  added both checks, and #3051 removed them: no CI job selects by the marker,
+  neither check failed a run between 1 and 21 December 2026, and the nightly
+  report shows the time that tests take. [decision: software maintainer, 2026-12-22] [fact: ! git grep -nE "(^|[^/[:alnum:]_])e2e([^[:alnum:]_]|$)" -- scripts/suews/ci_tiers.py .github]
+  What would bring a check back: for the marker, a CI job that starts to select
+  by it; for the limit, the condition set for the nightly report
+  (`.claude/rules/ci/conventions.md`, "Test Tier Definitions"). [procedure: Principle 2]
 
 When two primary axes fit a file, pick the more expensive one (`native` over
 `unit`, `physics` over `native`); do not declare two primary axes on one file. [decision: software maintainer, 2026-11-26]
@@ -158,7 +164,9 @@ plugin-facing API contracts rather than model physics.
   enforce exactly one primary axis from
   `AXIS_MARKERS = frozenset({"tooling", "unit", "native", "physics"})` at
   module level, reject conflicting nested axis decorators, and reject any
-  re-introduced marker in `RETIRED_AXIS_MARKERS` (`api`). [fact: git grep -n 'AXIS_MARKERS.*frozenset({"tooling", "unit", "native", "physics"})' scripts/lint/check_test_markers.py && git grep -n 'RETIRED_AXIS_MARKERS.*frozenset({"api"})' scripts/lint/check_test_markers.py]
+  re-introduced marker in `RETIRED_AXIS_MARKERS` (`api`). It also rejects a
+  parametrised test that starts a simulation itself, unless
+  `scripts/lint/parametrised_simulation_baseline.json` lists it. [fact: git grep -n 'BASELINE = "scripts/lint/parametrised_simulation_baseline.json"' scripts/lint/check_test_markers.py] [fact: git grep -n 'AXIS_MARKERS.*frozenset({"tooling", "unit", "native", "physics"})' scripts/lint/check_test_markers.py && git grep -n 'RETIRED_AXIS_MARKERS.*frozenset({"api"})' scripts/lint/check_test_markers.py]
 - **Runtime collection hook (`test/conftest.py::pytest_collection_finish`):**
   on full-tree pytest runs, enforces primary-axis cardinality per collected
   item (every collected test carries exactly one marker in `AXIS_MARKERS` and
@@ -399,7 +407,7 @@ simulation windows to what the assertion actually requires:
    via `(core or not slow)`, while on the `physics` axis full `-m physics`
    (including `core` and `slow`) runs on the four automatic full-physics
    coverage triggers in `.claude/rules/ci/conventions.md` ("Multi-Axis CI
-   Topology") rather than on Python-only `physics-core` PRs. [decision: software maintainer, 2026-11-22; aligned with GATE_AXIS_SCHEMA=2 decision, 2026-11-26]
+   Topology") rather than on Python-only `physics-core` PRs. [decision: software maintainer, 2026-11-22; aligned with the four axes, 2026-11-26]
 
 **How to recognise violations.**
 - *From a diff (reviewers)*: a new `SUEWSSimulation.from_sample_data().run(...)`

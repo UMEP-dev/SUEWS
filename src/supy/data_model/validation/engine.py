@@ -130,6 +130,7 @@ from .pipeline.report_schema import (
 from .problem_codes import FIELD_MISSING, INTERNAL_ERROR, RULE_FAILED
 
 if TYPE_CHECKING:
+    from ..configuration.departures import Departure
     from ..core.config import SUEWSConfig
 
 VALID_MODES = frozenset({"public", "dev"})
@@ -1093,32 +1094,44 @@ def _schema_refusal_issues(
     first_phase: str,
     entries: Sequence[tuple[str, str]],
     yaml_in: str | None,
+    departures: Sequence[Departure] = (),
 ) -> PhaseReport:
-    return PhaseReport(
-        phase=first_phase,
-        issues=[
-            Issue(
-                phase=first_phase,
-                severity=SEVERITY_ERROR,
-                code="document.schema_unsupported",
-                message=message,
-                yaml_path=key,
-                category="PIPELINE",
-                verdict="needs_input",
-                rule_id="schema_version",
-                _rooted=True,
-            )
-            for key, message in entries
-        ],
-        yaml_in=yaml_in,
-    )
+    """Report a refused label, then each place that fits no release."""
+    shared = {
+        "phase": first_phase,
+        "severity": SEVERITY_ERROR,
+        "category": "PIPELINE",
+        "verdict": "needs_input",
+        "rule_id": "schema_version",
+        "_rooted": True,
+    }
+    issues = [
+        Issue(code="document.schema_unsupported", message=message, yaml_path=key, **shared)
+        for key, message in entries
+    ]
+    issues += [
+        Issue(code=found.code, message=found.detail, yaml_path=found.path, **shared)
+        for found in departures
+    ]
+    return PhaseReport(phase=first_phase, issues=issues, yaml_in=yaml_in)
 
 
 def _schema_refusal(first_phase: str, exc: ValueError, yaml_in: str | None) -> PhaseReport:
+    from ...util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
+        NoReleaseFitsError,
+    )
+
+    message = str(exc)
+    departures = ()
+    if isinstance(cause := exc.__cause__, NoReleaseFitsError):
+        # Each place is a finding of its own, so the first need not list them.
+        message = message.replace(str(cause), cause.summary)
+        departures = cause.departures
     return _schema_refusal_issues(
         first_phase,
-        [(getattr(exc, "key", "schema_version"), str(exc))],
+        [(getattr(exc, "key", "schema_version"), message)],
         yaml_in,
+        departures,
     )
 
 

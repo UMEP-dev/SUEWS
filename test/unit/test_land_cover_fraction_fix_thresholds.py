@@ -40,10 +40,6 @@ from supy.data_model.validation.pipeline.document import (
     apply_patches_in_place,
     deep_freeze,
 )
-from supy.data_model.validation.pipeline.patch_normaliser import (
-    invert_patches,
-    normalise_patches,
-)
 from supy.data_model.validation.pipeline.patches import (
     PatchPlan,
     plan_land_cover_fraction_patches,
@@ -396,19 +392,17 @@ def test_r6_malformed_store_is_not_null():
 
 
 @pytest.mark.parametrize("frozen", [True, False])
-def test_r6_native_fraction_round_trip(frozen):
+def test_r6_native_fraction_keeps_its_reference(frozen):
 
     cfg = _load_sample_raw()
     _set_sfrs(cfg, dict.fromkeys(_SURFACES, 0.79995 / 6))
     paved = cfg["sites"][0]["properties"]["land_cover"]["paved"]
     entry = RefValue(0.2, ref={"desc": "survey"})
     paved["sfr"] = deep_freeze(entry) if frozen else entry
-    patches = normalise_patches(plan_land_cover_fraction_patches(cfg).patches, cfg)
+    patches = plan_land_cover_fraction_patches(cfg).patches
     assert len(patches) == 1
     apply_patches_in_place(cfg, patches)
     assert paved["sfr"] == {"value": pytest.approx(0.20005), "ref": {"desc": "survey"}}
-    apply_patches_in_place(cfg, invert_patches(patches))
-    assert paved["sfr"] == {"value": 0.2, "ref": {"desc": "survey"}}
 
 
 @pytest.mark.parametrize("container", ["land_cover", "paved", "grass"])

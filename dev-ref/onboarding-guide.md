@@ -102,12 +102,12 @@ For parallel work across multiple issues or PRs, prefer `git worktree` rather th
    ```bash
    make format      # Formats Python (ruff) and Fortran (fprettify)
    make test-smoke  # Required before every commit
-   make test        # Run everyday suite (or make test-all when touching cmd/mcp/docs/umep)
+   make test        # Run everyday suite (or make test-all to include slow and UMEP/QGIS tests)
    ```
    Use `/lint-code`, `/verify-build`, and `/audit-docs` in agent sessions.
 
 2. **Open a Pull Request**:
-   - Open as a Draft PR early if you want CI feedback on reduced tiers; mark Ready for review once tests, docs, and a CHANGELOG fragment under `changes/` (if applicable) are complete.
+   - Open as a Draft PR early if you want CI feedback (a draft gets the same checks as a ready pull request); mark Ready for review once tests, docs, and a CHANGELOG fragment under `changes/` (if applicable) are complete.
    - Write the PR description using [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md) and [`.claude/rules/pr-description.md`](../.claude/rules/pr-description.md) (`## Why`, `## What changed` + known limits, `## How to review`, and PR-specific `## Verification`).
    - If the PR alters model physics or moves reference fixtures, classify it under [`.claude/rules/physics-change-evidence.md`](../.claude/rules/physics-change-evidence.md): apply `0-physics:change` with `## Scientific evidence`, same-PR fixture refresh, and required domain-owner sign-off ([`MAINTAINERS.md`](../MAINTAINERS.md)) for formulation/default or above-threshold changes, or `0-numerics:change` with same-PR fixture refresh and a per-variable numerical change table when only constant precision, unit conversions, or floating-point representation move outputs within threshold.
 
@@ -132,6 +132,6 @@ For parallel work across multiple issues or PRs, prefer `git worktree` rather th
 
 ### Weeks 3-4: First Contribution
 - [ ] Create a feature branch (or `git worktree`) linked to the issue
-- [ ] Implement the change with tests (`pytestmark` nature marker included)
+- [ ] Implement the change with tests (`pytestmark` axis marker included)
 - [ ] Run `make format && make test-smoke && make test`
 - [ ] Open a PR, address review feedback (`/audit-pr`), and land via the merge queue

@@ -12,6 +12,7 @@ value was evidently written in, and combine what the others would accept.
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import date
 from difflib import get_close_matches
 from functools import lru_cache
 from itertools import groupby
@@ -137,6 +138,8 @@ def _shown(value: Any) -> str:
         return "a list"
     if value is None:
         return "null"
+    if isinstance(value, date):
+        return f"the date {value}"  # YAML reads an unquoted date as one.
     text = repr(value)
     if len(text) > _SHOWN_VALUE_LENGTH:
         text = f"{text[:_SHOWN_VALUE_LENGTH]}..."
@@ -145,7 +148,12 @@ def _shown(value: Any) -> str:
 
 @lru_cache(maxsize=1024)
 def _nearest_name(name: str, known: tuple[str, ...]) -> str | None:
-    return next(iter(get_close_matches(name, known, n=1)), None)
+    # The case of a scheme name does not count, and may be the only mistake in a field.
+    folded = {item.lower(): item for item in known}
+    close = get_close_matches(name, known, n=1) or [
+        folded[item] for item in get_close_matches(name.strip().lower(), folded, n=1)
+    ]
+    return close[0] if close else None
 
 
 def _nearest(name: str, known: Iterable[str]) -> str:
@@ -199,7 +207,7 @@ def _structure_faults(error, path) -> list[_Fault]:
         if "value" in rule["properties"]:
             path, detail = (*path, "value"), "null is not allowed"
         else:
-            detail = "a block that holds only a reference is not accepted"
+            detail = "the block needs at least one field besides 'ref'"
         return [_Fault(path, code="value.not_allowed", detail=detail)]
     if error.validator in {"minItems", "maxItems"}:
         bound = "at least" if error.validator == "minItems" else "at most"
@@ -270,10 +278,12 @@ def _union_faults(error, path) -> list[_Fault]:
     if not fitting:
         return [whole]
     every_form = fitting
-    # The scheme that a block names tells which form was meant.
+    # The scheme that a block names tells which form was meant; a block that
+    # names none may still be one of these forms.
     scheme = (*path, "scheme")
     fitting = [
-        faults for faults in fitting if all(fault.path != scheme for fault in faults)
+        faults for faults in fitting
+        if all(fault.path != scheme or fault.is_absent_field for fault in faults)
     ] or fitting
 
     def mismatch(faults):

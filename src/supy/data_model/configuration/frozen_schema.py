@@ -1076,6 +1076,13 @@ class _InputError(ValueError):
         self.path = path
 
 
+class _NotANumber(_InputError):
+    """A value that the release could not read as a number."""
+
+    def __init__(self, value, *path):
+        super().__init__("expected a number", value, *path)
+
+
 def _without(block, path):
     """Copy a block without the value at *path*."""
     first, *rest = path
@@ -1099,11 +1106,11 @@ def _profile_input(days, flags):
                 bins[key] = None
                 continue
             if isinstance(value, bool) and not flags["bool"]:
-                raise _InputError("expected a number", value, name, key)
+                raise _NotANumber(value, name, key)
             try:
                 number = float(value)
-            except (ValueError, TypeError) as exc:
-                raise _InputError("expected a number", value, name, key) from exc
+            except (ValueError, TypeError, OverflowError) as exc:
+                raise _NotANumber(value, name, key) from exc
             if not flags["nonfinite"] and not math.isfinite(number):
                 raise _InputError("expected a finite number", value, name, key)
             bins[key] = number
@@ -1121,11 +1128,11 @@ def _timezone_input(site, offsets, tolerance):
         return site
     path = ("timezone", "value") if wrapped else ("timezone",)
     if type(raw) not in {bool, int, float, str}:
-        raise _InputError("expected a number", raw, *path)
+        raise _NotANumber(raw, *path)
     try:
         number = float(raw)
     except (ValueError, OverflowError) as exc:
-        raise _InputError("expected a number", raw, *path) from exc
+        raise _NotANumber(raw, *path) from exc
     # The before validator checks numeric values only. Numeric strings go
     # straight to the field's float branch, without the offset restriction.
     if not isinstance(raw, str) and not any(abs(offset - number) < tolerance for offset in offsets):
@@ -1265,7 +1272,12 @@ class _ReleaseMatcher:
                         break
                     except _InputError as exc:
                         # Set the refused value aside and check the others.
-                        yield ValidationError(str(exc), path=exc.path, instance=exc.value)
+                        rule = {}
+                        if isinstance(exc, _NotANumber):
+                            rule = {"validator": "type", "validator_value": "number"}
+                        yield ValidationError(
+                            str(exc), path=exc.path, instance=exc.value, **rule
+                        )
                         instance = _without(instance, exc.path)
                     except (ValueError, TypeError, OverflowError) as exc:
                         yield ValidationError(str(exc))

@@ -1,7 +1,9 @@
 """A file that fits no release is told where it departs from the closest one (gh#3058)."""
 
 from copy import deepcopy
+from datetime import date
 from functools import cache
+from importlib.resources import files
 from pathlib import Path
 
 from click.testing import CliRunner
@@ -69,6 +71,9 @@ CASES = {
     "unknown field": (
         _site("latt"), 1, [(f"{PROPERTIES}.latt", "field.unknown", "nearest known name: 'lat'")]
     ),
+    "field in the wrong case": (
+        _site("LAT"), 1, [(f"{PROPERTIES}.LAT", "field.unknown", "nearest known name: 'lat'")]
+    ),
     "unknown field without a near name": (
         _site("qqqq"), 1, [(f"{PROPERTIES}.qqqq", "field.unknown", "unknown field")]
     ),
@@ -112,6 +117,10 @@ CASES = {
         SURFACE_TEMPERATURE, {"value": [1, 2, 3, 4, "x"]},
         [("sites[0].initial_states.paved.temperature.value[4]", "value.wrong_type", "got 'x'")],
     ),
+    "unquoted date": (
+        ("model", "control", "start_time"), date(2011, 1, 1),
+        [("model.control.start_time", "value.wrong_type", "expected text, got the date 2011-01-01")],
+    ),
     "wrong length": (
         SURFACE_TEMPERATURE, [1, 2],
         [("sites[0].initial_states.paved.temperature", "value.invalid",
@@ -123,12 +132,12 @@ CASES = {
     ),
     "timezone in a value block": (
         _site("timezone"), {"value": "UTC", "reff": 1},
-        [(f"{PROPERTIES}.timezone.value", "value.invalid", "expected a number, got 'UTC'"),
+        [(f"{PROPERTIES}.timezone.value", "value.wrong_type", "expected a number, got 'UTC'"),
          (f"{PROPERTIES}.timezone.reff", "field.unknown", "'ref'")],
     ),
     "every bad hour of a profile": (
         _site(*HEAT_PROFILE), {"working_day": {1: "x", 2: "y"}, "holiday": {1: 1}},
-        [(f"{PROPERTIES}.{'.'.join(HEAT_PROFILE)}.working_day.{hour}", "value.invalid", "expected a number, got ")
+        [(f"{PROPERTIES}.{'.'.join(HEAT_PROFILE)}.working_day.{hour}", "value.wrong_type", "expected a number, got ")
          for hour in (1, 2)],
     ),
     "nested scheme block": (
@@ -170,6 +179,14 @@ CASES = {
     "known fields that do not combine": (
         _physics("storage_heat"), {"value": 1, "ohm": {}},
         [("model.physics.storage_heat.ohm", "scheme.incompatible", "'ohm' does not go with")],
+    ),
+    "missing scheme of a flat block": (
+        _physics("net_radiation"), {"ldown": "air"},
+        [("model.physics.net_radiation.scheme", "field.missing", "required")],
+    ),
+    "misspelt scheme of a flat block": (
+        _physics("net_radiation"), {"schem": "narp", "ldown": "air"},
+        [("model.physics.net_radiation.schem", "field.unknown", "nearest known name: 'scheme'")],
     ),
     "field of another scheme": (
         _physics("net_radiation"), {"forcing": {"ldown": "x"}},
@@ -310,6 +327,147 @@ def test_validate_reports_one_finding_for_each_place(tmp_path, source):
     assert "not_a_scheme" not in head.message
     assert [(issue.yaml_path, issue.code) for issue in places] == FAULTY_PLACES
     assert {issue.rule_id for issue in places} == {"schema_version"}
+
+
+NOT_A_SCHEME = (_physics("net_radiation"), {"value": "not_a_scheme"})
+THICKNESS = _site("building_archetype", "thicknes_wall")
+LAYERS = _site("vertical_layers")
+SCHEME_FAULT = ("model.physics.net_radiation", "valid names: forcing, ldown_air")
+Z_FAULT = (f"{PROPERTIES}.z.value", "expected a number, got 'ten'")
+
+# The examples of the rule in gh#3058, then further ones written by a reviewer
+# who had only the text of the rule. Each case: the release whose saved file
+# is changed, the entries set, and what the check on the label must name.
+RULE_EXAMPLES = {
+    "saved file as it is": (JUNE, [], []),
+    "unknown field": (
+        JUNE, [(_site("latt"), 1)], [(f"{PROPERTIES}.latt", "nearest known name: 'lat'")]
+    ),
+    "unknown scheme name": (JUNE, [NOT_A_SCHEME], [SCHEME_FAULT]),
+    "wrong type": (JUNE, [(_site("z"), {"value": "ten"})], [Z_FAULT]),
+    "two faults": (JUNE, [NOT_A_SCHEME, (_site("z"), {"value": "ten"})], [SCHEME_FAULT, Z_FAULT]),
+    "second site only": (
+        JUNE,
+        [
+            (("sites",), [_document()["sites"][0], _document()["sites"][0]]),
+            (("sites", 1, "properties", "latt"), {"value": 51.6}),
+            (("sites", 1, "properties", "land_cover", "grass", "sfr"), {"value": "a third"}),
+            (_physics("stability"), "CN89"),
+        ],
+        [
+            ("model.physics.stability", "nearest known name: 'cn98'"),
+            ("sites[1].properties.latt", "nearest known name: 'lat'"),
+            ("sites[1].properties.land_cover.grass.sfr.value", "expected a number, got 'a third'"),
+        ],
+    ),
+    "scheme switched off": (
+        JUNE, [(THICKNESS, {"value": 0.3}), (_site("z"), {"vale": 40.0})],
+        [
+            (f"{PROPERTIES}.building_archetype.thicknes_wall", "'thickness_wall'"),
+            (f"{PROPERTIES}.z.vale", "nearest known name: 'value'"),
+        ],
+    ),
+    "layers and an initial state": (
+        "2025.10.15",
+        [
+            ((*LAYERS, "roofs", 1, "thermal_layers", "k", "value", 0), "2,2"),
+            ((*LAYERS, "walls", 0, "statelimt"), {"value": 5.0}),
+            (("sites", 0, "initial_states", "dectr", "lai_id"), {"value": "full"}),
+        ],
+        [
+            (f"{PROPERTIES}.vertical_layers.roofs[1].thermal_layers.k.value[0]", "got '2,2'"),
+            (f"{PROPERTIES}.vertical_layers.walls[0].statelimt", "'statelimit'"),
+            ("sites[0].initial_states.dectr.lai_id.value", "got 'full'"),
+        ],
+    ),
+    "control value": (
+        "2025.11.20", [(("model", "control", "tstep"), "five minutes")],
+        [("model.control.tstep", "got 'five minutes'")],
+    ),
+    "land cover and a profile hour": (
+        "2026.1.28",
+        [
+            (_site("land_cover", "paved", "soildepht"), {"value": 350.0}),
+            (_site("irrigation", "wuprofa_24hr", "working_day", "7"), "high"),
+        ],
+        [
+            (f"{PROPERTIES}.land_cover.paved.soildepht", "'soildepth'"),
+            (f"{PROPERTIES}.irrigation.wuprofa_24hr.working_day.7", "expected a number, got 'high'"),
+        ],
+    ),
+    "numeric option and a physics name": (
+        "2026.4.3",
+        [(_physics("netradiationmethod"), {"value": 99}), (_physics("gsmodell"), {"value": 2})],
+        [
+            ("model.physics.netradiationmethod.value", "99 is not an allowed value; use one of: "),
+            ("model.physics.gsmodell", "nearest known name: 'gsmodel'"),
+        ],
+    ),
+    "faults that leave the shape alone": (
+        JUNE,
+        [(_site("land_cover", "paved", "sfr"), {"value": 0.9}), (_site("z0m_in"), {"value": -999})],
+        [],
+    ),
+    "development label": (JUNE, [(("schema_version",), "2026.6.dev33"), NOT_A_SCHEME], []),
+}
+
+
+@pytest.mark.parametrize("example", RULE_EXAMPLES)
+def test_examples_of_the_rule(example):
+    release, changes, expected = RULE_EXAMPLES[example]
+    document = _document(release)
+    for (*parents, last), value in changes:
+        node = document
+        for step in parents:
+            node = node[step]
+        node[last] = deepcopy(value)
+
+    if "schema_version" not in document:
+        # The validator reads a file without a label as a current one, so only
+        # the converter has to find its release.
+        with pytest.raises(NoReleaseFitsError) as caught:
+            resolve_document_schema(document)
+        texts = {found.path: found.detail for found in caught.value.departures}
+    else:
+        report = validate_config(document, mode="public", forcing="off", science_fixes="suggest")
+        found = [issue for issue in report.errors if issue.rule_id == "schema_version"]
+        if not expected:
+            assert found == []
+            return
+        head, *places = found
+        assert (head.code, head.yaml_path) == ("document.schema_unsupported", "schema_version")
+        assert not report.is_config_runnable
+        texts = {issue.yaml_path: issue.message for issue in places}
+    assert texts.keys() == {path for path, _ in expected}
+    for path, text in expected:
+        assert text in texts[path]
+
+
+def test_a_current_file_is_left_to_the_check_on_fields():
+    sample = files("supy").joinpath("sample_data", "sample_config.yml")
+    document = yaml.safe_load(sample.read_text(encoding="utf-8"))
+    document["sites"][0]["properties"]["latt"] = 1
+
+    report = validate_config(document, mode="public", forcing="off", science_fixes="suggest")
+
+    assert [(issue.yaml_path, issue.rule_id) for issue in report.errors] == [
+        (f"{PROPERTIES}.latt", "pydantic_model")
+    ]
+
+
+def test_validate_command_names_both_spellings(tmp_path, monkeypatch):
+    document = _document()
+    archetype = document["sites"][0]["properties"]["building_archetype"]
+    archetype["HeatingSetpointTemperature"] = {"value": 18.0}
+    path = tmp_path / "older.yml"
+    path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(cli, ["validate", str(path)])
+
+    assert result.exit_code == 1
+    assert f"schema_version: {PROPERTIES}.building_archetype." in result.output
+    assert "names the same field as 'HeatingSetpointTemperature'" in result.output
 
 
 def test_validate_command_prints_each_place(tmp_path, monkeypatch):

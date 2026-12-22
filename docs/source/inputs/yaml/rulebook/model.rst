@@ -262,7 +262,9 @@ Checks that site ``gridiv`` values are unique and that the streaming-output
 settings under ``model.control.output`` are valid. When a checkpoint is
 supplied, it must match the sites' grids, use the timestep
 ``model.control.tstep``, continue from the start of the forcing, and pass the
-simulation backend's preflight check. Each failure is a blocking error.
+simulation backend's preflight check. A run can continue from a saved state
+only if the state has the same number of vertical layers as the configuration,
+for every storage heat method. Each failure is a blocking error.
 
 .. container:: rulebook-refs
 

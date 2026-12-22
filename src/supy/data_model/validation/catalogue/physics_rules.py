@@ -1488,8 +1488,12 @@ def seasonal_dectr_porosities(site) -> tuple[float, ...]:
 
     Mirrors ``update_Veg``, which keeps the porosity between
     ``porosity_min_deciduous`` and ``porosity_max_deciduous``, and within 0.1
-    to 0.9. Empty without deciduous trees or without usable limits.
+    to 0.9. It moves the porosity only where ``lai_max`` is above ``lai_min``;
+    otherwise the initial porosity, kept within the limits, is the only one.
+    Empty without deciduous trees or without usable limits.
     """
+    from ...core.site import LAIParams  # ruff: ignore[import-outside-top-level]
+
     dectr = site.model_surface("dectr")
     if not isinstance(dectr, Mapping) or not (site.surface_sfr("dectr") or 0.0) > 0.0:
         return ()
@@ -1499,7 +1503,16 @@ def seasonal_dectr_porosities(site) -> tuple[float, ...]:
     )
     if lowest is None or highest is None or lowest > highest:
         return ()
-    return max(lowest, 0.1), min(highest, 0.9)
+    lowest, highest = max(lowest, 0.1), min(highest, 0.9)
+    lai = read_section(dectr, "lai").mapping or {}
+    lai_min, lai_max = (
+        read_field(lai, key, default=LAIParams.model_fields[key].default).or_none()
+        for key in ("lai_min", "lai_max")
+    )
+    if lai_min is not None and lai_max is not None and lai_max <= lai_min:
+        kept = min(max(initial_dectr_porosity(site), lowest), highest)
+        return kept, kept
+    return lowest, highest
 
 
 def _rsl_plan_areas(site, porosity_dectr: float) -> tuple[float, float, float]:
@@ -1716,7 +1729,8 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     ``zH_RSL`` combining buildings and trees (matching kernel error 119).
     The canopy height changes with the leaves of deciduous trees, so it is the
     highest over the porosity they can reach during a run, whatever the season
-    of the run.
+    of the run. Other porosities than the initial one count only where the
+    porosity can change, that is, where ``lai_max`` is greater than ``lai_min``.
     Recommended bounds lie between a lower and an upper multiple of ``bldgh``:
     the lower multiple is 2 when the building fraction ``sfr`` is below 0.35
     and 1.5 otherwise, and the upper multiple is 5. Values above the canopy

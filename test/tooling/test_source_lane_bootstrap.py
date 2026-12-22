@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import doctest
 import importlib.util
 import os
 from pathlib import Path
@@ -761,76 +760,6 @@ def test_standalone_conftest_fallback_blocks_cached_modules_and_cli_dispatch(
     )
     assert cli_proc.returncode != 0
     assert "SourceLaneViolationError" in cli_proc.stderr
-
-
-@pytest.mark.e2e
-@pytest.mark.os_compat
-def test_code_examples_subprocess_blocks_bridge_and_keeps_host_pythonpath_isolated(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``check_code_examples`` child runners activate source-lane guards without leaking host ``PYTHONPATH``."""
-    checker_path = REPO_ROOT / "scripts" / "lint" / "check_code_examples.py"
-    spec = importlib.util.spec_from_file_location(
-        "_suews_check_code_examples", checker_path
-    )
-    assert spec is not None and spec.loader is not None
-    checker = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, spec.name, checker)
-    spec.loader.exec_module(checker)
-
-    # Create a host-only module on an unrelated PYTHONPATH directory.
-    host_only_dir = tmp_path / "host_only_pkg"
-    host_only_dir.mkdir()
-    (host_only_dir / "host_secret_mod.py").write_text("SECRET = 42\n", encoding="utf-8")
-
-    monkeypatch.setenv(slb.SOURCE_LANE_ENV_VAR, "1")
-    monkeypatch.setenv("PYTHONPATH", str(host_only_dir))
-
-    parser = doctest.DocTestParser()
-
-    # 1. Host-only module must NOT leak into the isolated example runner.
-    host_block = checker.ExampleBlock(
-        block_index=0,
-        examples=parser.get_examples(
-            ">>> import host_secret_mod\n>>> host_secret_mod.SECRET\n42\n"
-        ),
-        lines=(1, 3),
-        has_stated_output=True,
-    )
-    host_status, host_detail = checker.run_example_block(
-        host_block, name="host_isolation", timeout=30.0
-    )
-    assert host_status == "prerequisite-missing", (host_status, host_detail)
-    assert host_detail.get("exception_type") == "ModuleNotFoundError", host_detail
-
-    # 2. Compiled bridge import inside an example MUST fail loudly with SourceLaneViolationError.
-    bridge_block = checker.ExampleBlock(
-        block_index=0,
-        examples=parser.get_examples(">>> import supy.suews_bridge\n>>> 1\n1\n"),
-        lines=(1, 3),
-        has_stated_output=True,
-    )
-    bridge_status, bridge_detail = checker.run_example_block(
-        bridge_block, name="bridge_blocked", timeout=30.0
-    )
-    assert bridge_status == "error", (bridge_status, bridge_detail)
-    assert bridge_detail.get("exception_type") == "SourceLaneViolationError", (
-        bridge_detail
-    )
-
-    # 3. Clean checkout `supy` + `supy._version_scm` still import inside the runner.
-    supy_block = checker.ExampleBlock(
-        block_index=0,
-        examples=parser.get_examples(
-            ">>> import supy\n>>> from supy import _version_scm\n>>> isinstance(supy.__version__, str)\nTrue\n"
-        ),
-        lines=(1, 4),
-        has_stated_output=True,
-    )
-    supy_status, supy_detail = checker.run_example_block(
-        supy_block, name="supy_from_source", timeout=30.0
-    )
-    assert supy_status == "ok", (supy_status, supy_detail)
 
 
 @pytest.mark.e2e

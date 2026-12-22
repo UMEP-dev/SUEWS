@@ -23,7 +23,7 @@ The first root is bracketed between the inner sample and the minimum, or between
 The root nearest neutral is selected; if there is no root before the branch limit, the calculation returns the stable clip of 0.5 or the unstable clip of -2.
 Zero sensible heat flux gives neutral stability.
 Friction velocity, temperature scale and Obukhov length are recomputed from the accepted stability parameter, including after relaxation.
-For :math:`| (z-d)/L | \leq 10^{-12}`, Obukhov length is the largest finite double-precision value with the sign of the stability parameter: downstream height-to-length ratios remain finite and effectively zero.
+For :math:`| (z-d)/L | \leq 10^{-12}`, Obukhov length is set to :math:`(z-d)/10^{-12}` with the sign of the stability parameter: downstream height-to-length ratios remain finite and effectively zero.
 This avoids a zero or stale Obukhov length at neutral cancellation.
 
 The clip bounds the product :math:`r_a U`, not :math:`r_a`, so resistance can exceed 120 s |m^-1| at light wind.
@@ -40,6 +40,7 @@ After ten passes the factor decays by 0.7 per pass, whether or not a stable fold
 The decay leaves earlier passes unchanged relative to fixed-factor relaxation.
 Near the stable fold the solved value can jump from a small :math:`(z-d)/L` to the stable clip as downward sensible heat flux grows.
 The outer iteration stops when the surface temperature changes by no more than 0.05 K between passes and, over the same pass, :math:`(z-d)/L` has changed by less than 0.005 and the free-convection velocity (below) by less than 0.005 m |s^-1|.
+EHC with its default implicit coupling uses a tighter temperature limit of 0.01 K (still 0.05 K for water when SPARTACUS-Surface radiation is used) and also requires the heat balance of each solved surface to close to within 1 W |m^-2| (except water when SPARTACUS-Surface radiation is used); explicit coupling requires 5 W |m^-2|.
 The temperature test alone can pass while the relaxed stability is still moving, which leaves :math:`r_a` alternating from one timestep to the next.
 The decaying factor can still end the iteration on these tests without reaching a fixed point (decay-assisted termination).
 Passing these tests does not establish a vanishing unrelaxed stability residual or bound differences from the unrelaxed model.
@@ -147,6 +148,9 @@ with buildings also needs a facet-resolved storage heat method, here EHC; see
        net_radiation: ldown_ss_air
        kdown_split_method: reindl
        storage_heat: ehc
+       ohm_inc_qf: exclude
+
+EHC does not use ``ohm_inc_qf``, but ``suews validate`` asks for it.
 
 The ``perez`` option retains method number 3 and the default calculation.
 It uses the no-time-series-correction DIRINT coefficients, without the
@@ -225,7 +229,7 @@ The output contract classifies this group as provisional, so saving it needs ``i
 Several variables hold something other than their names, or their descriptions in the output variable reference, suggest:
 
 - ``SH_Ground`` and ``SH_Walls`` are sunlit fractions, not shadow fractions as their names suggest, and both are 0 at night. ``SH_Ground`` runs from 0 to 1 (fully sunlit). ``SH_Walls`` is averaged over the two facing walls of the canyon, one of which is always in shade, so it never exceeds 0.5.
-- ``DirectRad`` is the direct-beam irradiance on a surface normal to the sun, not on the horizontal, so it can exceed ``GlobalRad`` when the sun is low; ``DiffuseRad`` is the diffuse irradiance on a horizontal surface, and ``DiffuseRad`` + ``DirectRad`` times the sine of the solar altitude equals ``GlobalRad``. Output written before this was corrected has the two columns swapped.
+- ``DirectRad`` is the direct-beam irradiance on a surface normal to the sun, not on the horizontal, so it can exceed ``GlobalRad`` when the sun is low; ``DiffuseRad`` is the diffuse irradiance on a horizontal surface, and ``DiffuseRad`` + ``DirectRad`` times the sine of the solar altitude equals ``GlobalRad``, except when the sun is less than 1 degree above the horizon, where ``DirectRad`` is capped at ``GlobalRad``. Output written before this was corrected has the two columns swapped.
 - ``Tg`` and ``Tw`` are the excesses of ground and wall surface temperature over air temperature, not absolute surface temperatures.
 - ``SVF_BdVeg`` equals ``SVF_Ground``, because the vegetation sky-view factor is fixed at 1.
 - ``Ta`` is the forcing air temperature.
@@ -289,8 +293,8 @@ the interval from 0 to 1, so the configured coefficient sets are recovered
 exactly outside the narrow transition zones.
 
 - **Summer/winter transition:** ``w_s`` uses the 5-day running mean air
-  temperature. The configured summer/winter threshold (``ohm_thresh_sw`` /
-  legacy ``OHMThresh_SW``) is the centre of a 0.5 degC-wide transition: full
+  temperature. The configured summer/winter threshold
+  (``ohm_threshold_summer_winter``; legacy ``OHMThresh_SW``) is the centre of a 0.5 degC-wide transition: full
   winter weight at and below ``threshold - 0.25 degC``, full summer weight at
   and above ``threshold + 0.25 degC``.
 - **Surface-wetness transition:** the calculated surface water store gives zero
@@ -299,8 +303,8 @@ exactly outside the narrow transition zones.
   route for paved and building surfaces, which have no soil store).
 - **Soil-moisture transition:** for evergreen trees, deciduous trees, grass,
   and bare soil with positive soil-store capacity, the soil-moisture ratio also
-  contributes a wet weight centred on the wet/dry threshold (``ohm_thresh_wd``
-  / legacy ``OHMThresh_WD``) over a 0.04-wide transition (full dry weight at
+  contributes a wet weight centred on the wet/dry threshold
+  (``ohm_threshold_wet_dry``; legacy ``OHMThresh_WD``) over a 0.04-wide transition (full dry weight at
   and below ``threshold - 0.02``, full wet weight at and above
   ``threshold + 0.02``).
 - **Combined wetness:** SUEWS uses the larger of the surface-wetness and
@@ -336,7 +340,7 @@ Four additional optional ``model.physics`` fields apply only to implicit EHC (de
 - ``control_ehc_initial_profile`` (``true``): prepares fresh roof/wall profiles in thermal-resistance coordinates, replacing configured roof/wall ``initial_states`` temperatures (set ``false`` to keep configured temperatures; :meth:`~supy.SUEWSSimulation.from_state` preserves supplied layer temperatures).
 - ``resistance_ehc_indoor_roof`` (``0.10`` |m^2| K |W^-1|) and ``resistance_ehc_indoor_wall`` (``0.13`` |m^2| K |W^-1|): indoor surface resistances including radiative and convective exchange; ``0`` recovers the bare indoor boundary.
 
-Deep-soil temperatures follow the annual thermal wave from ``properties.stebbs.temperature_air_annual_mean`` and ``properties.stebbs.temperature_air_month_mean_diffmax`` (defaulting to 10 degrees C and 10 K when omitted), and the indoor boundary uses STEBBS indoor temperature or ``properties.stebbs.temperature_air_indoor_initial`` (20 degrees C when zero), even when STEBBS is disabled.
+Deep-soil temperatures follow the annual thermal wave from ``properties.temperature_air_annual_mean`` and ``properties.temperature_air_month_mean_diffmax`` (defaulting to 10 degrees C and 10 K when omitted), and the indoor boundary uses STEBBS indoor temperature or ``properties.stebbs.temperature_air_indoor_initial`` (20 degrees C when zero), even when STEBBS is disabled.
 
 Output contract 2.1.0 appends seven plan-area heat diagnostics to the provisional ``EHC`` output group (see :doc:`outputs/variables/ehc`; save with ``groups: [SUEWS, EHC]`` and ``include_provisional: true``): ``dUdt_EHC``, ``QBot_EHC``, ``QIndoor_EHC``, ``QF_Bldg``, ``QF_Air``, ``T_Indoor_EHC``, and ``T_Deep_EHC``.
 ``QBot_EHC`` is positive towards deep soil or indoors, ``QIndoor_EHC`` is heat conducted from indoors into the building envelope or shared-slab building branch, and ``QF_Air`` is ``QF - QIndoor_EHC`` (so :math:`Q^* + Q_F = Q_H + Q_E + Q_S` stays closed; ``QF_Air`` can be negative when ``QIndoor_EHC > QF``).
@@ -376,7 +380,7 @@ SUEWS generates surface runoff through two primary mechanisms, both calculated a
 
 1. **Infiltration Excess Runoff (Hortonian Overland Flow)**
 
-   When the rate at which water reaches a surface exceeds the infiltration capacity (a fixed threshold of 10 mm |h^-1|, which is not a configuration setting), the excess becomes runoff. The water tested against the threshold is the total supplied to the surface in the timestep, not precipitation alone: precipitation plus external water use (irrigation), drainage redistributed from other surfaces in the grid, and water flowing in from neighbouring grids:
+   When the rate at which water reaches a surface exceeds the infiltration capacity (a fixed threshold of 10 mm |h^-1|, which is not a configuration setting), the excess becomes runoff. The water tested against the threshold is the total supplied to the surface in the timestep, not precipitation alone: precipitation plus external water use (irrigation), drainage redistributed from other surfaces in the grid, and water flowing in from neighbouring grids (always zero at present, because runoff between grids is not available):
 
    .. math::
 
@@ -392,9 +396,9 @@ SUEWS generates surface runoff through two primary mechanisms, both calculated a
 
 2. **Saturation Excess Runoff**
 
-   Runoff is generated when surface or soil storage capacities are exceeded:
+   Runoff is generated when soil or water-body storage is exceeded, and by drainage of impervious surfaces:
 
-   - **Impervious surfaces** (paved, buildings): When surface water storage exceeds the maximum storage capacity
+   - **Impervious surfaces** (paved, buildings): The part of the water drained from the surface store that the water-distribution settings send to runoff. With EHC and SPARTACUS-Surface, building runoff is instead what the roof and wall facets shed, and the water-distribution settings for buildings have no effect
    - **Pervious surfaces** (vegetation, bare soil): When soil moisture storage exceeds the soil storage capacity
    - **Water bodies**: When water level exceeds the defined state limit
 
@@ -444,7 +448,7 @@ calculated similarly as melt water and can freeze within the snow pack.
 Convective boundary layer
 -------------------------
 
-A convective boundary layer (CBL) slab model :cite:`CG01` calculates the CBL height, temperature and humidity during daytime :cite:`O15`.
+The convective boundary layer (CBL) slab model of earlier SUEWS releases :cite:`CG01,O15` is not available in this version.
 
 .. SOLWEIG is fully removed since 2019a
 
@@ -534,8 +538,6 @@ SPARTACUS-Surface (SS)
 
 .. note:: Future Work
 
-   -  New SUEWS input table containing SPARTACUS profiles
-
    -  Include snow
 
 Introduction to SS
@@ -588,7 +590,7 @@ SUEWS-SS Characteristics
 
 -  Building and tree fractions, building and tree dimensions, building albedo and emissivity, and diffuse versus specular reflection, can be treated as vertically heterogeneous or uniform with height depending on parameter choices.
 
--  SPARTACUS-Surface uses the height-dependent roof and wall optical properties (``alb``, ``emis``, ``roof_albedo_dir_mult_fact``, and ``wall_specular_frac``).
+-  SPARTACUS-Surface uses the height-dependent roof and wall optical properties (``alb``, ``emis``, ``roof_albedo_dir_mult_fact``, and ``wall_specular_frac``). ``roof_albedo_dir_mult_fact`` has an effect only when ``use_sw_direct_albedo`` is on; it is off by default.
 
 -  As tree fraction increases towards 1 it is assumed that the tree crown merges when calculating tree perimeters.
 
@@ -596,7 +598,7 @@ SUEWS-SS Characteristics
 
 -  When calculating building perimeters it is assumed that buildings do not touch (analogous to crown shyness) as building fraction increases towards 1.
 
--  Vegetation extinction coefficients (calculated from leaf area index, LAI) are assumed to be the same in all vegetated layers.
+-  Vegetation extinction coefficients (calculated from leaf area index, LAI) are the same in all vegetated layers of equal thickness, unless ``vertical_layers.veg_ext`` gives a value for a layer. If the vegetated layers differ in thickness, the calculated coefficient of a layer currently grows with its thickness. Use vegetated layers of equal thickness, or set ``veg_ext`` for each of them (uniform foliage gives LAI divided by twice the total depth of the vegetated layers); a value set there is fixed and does not follow LAI through the year.
 
 -  SPARTACUS receives SUEWS heat-state surface-temperature arrays: ground temperature is calculated from the area-weighted non-building surface temperatures, while roof and wall temperatures are supplied from layer-resolved roof and wall surface-temperature arrays. These arrays depend on the selected storage-heat and temperature scheme, for example EHC, DyOHM, or STEBBS where enabled.
 
@@ -611,7 +613,7 @@ SUEWS-SS Characteristics
 
 -  Outputs passed back to SUEWS include net radiation and flux terms: bulk net radiation (``qn``), outgoing shortwave and longwave radiation (``kup`` and ``lup``), surface net radiation by land-cover class (``qn_surf``), layer-resolved roof and wall net radiation (``qn_roof`` and ``qn_wall``), and incoming roof and wall shortwave/longwave radiation diagnostics.
 
--  SPARTACUS also reports diagnostic top-of-canopy quantities such as ``alb_spc``, ``emis_spc`` and ``lw_emission_spc`` in the SPARTACUS output file. These are used internally to derive outgoing shortwave and longwave fluxes, but the quantities passed back into the SUEWS energy-balance calculations are the fluxes and net-radiation terms.
+-  SPARTACUS also reports diagnostic top-of-canopy quantities such as ``alb``, ``emis`` and ``Lemission`` in the SPARTACUS output file. These are used internally to derive outgoing shortwave and longwave fluxes, but the quantities passed back into the SUEWS energy-balance calculations are the fluxes and net-radiation terms.
 
 - Output variables (including multi-layer ones) are in the provisional ``SPARTACUS`` output group, written to ``{site}{grid}_YYYY_SPARTACUS_TT.txt`` (see :ref:`output-spartacus`).
 
@@ -657,7 +659,7 @@ To run SUEWS-SS, set in the YAML configuration:
 
 - ``model.physics.net_radiation`` to one of the SPARTACUS options (``ldown_ss_observed``, ``ldown_ss_cloud`` or ``ldown_ss_air``; see the generated :ref:`net_radiation <net_radiation>` reference);
 
-- with buildings present, ``model.physics.storage_heat`` to a facet-resolved method: ``ehc`` (method 5), or ``stebbs`` (method 7) with STEBBS enabled; validation rejects other methods;
+- with buildings present, ``model.physics.storage_heat`` to a facet-resolved method: ``ehc`` (method 5), or ``stebbs`` (method 7) with STEBBS enabled, which passes only ``suews validate --mode dev``; validation rejects other methods. ``suews validate`` also asks for ``model.physics.ohm_inc_qf`` (for example ``exclude``), which these methods do not use;
 
 - the SS parameters under ``sites[].properties.spartacus`` and the vertical structure under ``sites[].properties.vertical_layers``.
 
@@ -691,7 +693,8 @@ where :math:`S` is the clear-sky surface spectrum (see :numref:`rami5`).
 The integrals are performed between 400 nm and 2200 nm because this is the spectral range that RAMI5\ :sup:`5` Järvselja birch stand forest spectra are available.
 This is a reasonable approximation since it is where the majority of incoming SW energy resides (as seen from the clear-sky surface spectrum in Fig. 6).
 
-Users can use the default value of 0.46, from RAMI5 Järvselja birch stand forest tree types or calculate their own SSA (:numref:`rami5`).
+Users can use the sample configuration's value of 0.46, from RAMI5 Järvselja birch stand forest tree types, or calculate their own SSA (:numref:`rami5`).
+If ``veg_ssa_sw`` is left out, the model uses 0.5.
 There are more tree R and T profiles `here <https://rami-benchmark.jrc.ec.europa.eu/_www/phase_descr.php?strPhase=RAMI5>`__\ :sup:`5`,
 
 
@@ -708,7 +711,8 @@ The **longwave** broadband SSA could be calculated in the same way but with the 
 The approximation that R + T = 2R can be made.
 r for different materials is available at https://speclib.jpl.nasa.gov/library.
 The peak in the thermal infra-red is about 10 :math:`\mu`\ m.
-Based on inspection of r profiles for several tree species SSA=0.06 is the default value.
+Based on inspection of r profiles for several tree species, the sample configuration uses SSA=0.06.
+If ``veg_ssa_lw`` is left out, the model uses 0.5.
 
 .. rubric:: Building albedo and emissivity
 
@@ -747,7 +751,7 @@ Validation rejects a non-zero value in any such layer above the lowest one, and 
 
 .. rubric:: Leaf area index (LAI)
 
-The total vertically integrated LAI provided by SUEWS is used in SS to determine the LAI and vegetation extinction coefficient in each layer.
+The total vertically integrated LAI provided by SUEWS is used in SS to determine the LAI and vegetation extinction coefficient in each layer. A value given in ``vertical_layers.veg_ext`` replaces the calculated coefficient for that layer.
 Set appropriate LAI parameters (``lai``) for the evergreen-tree, deciduous-tree and grass land covers under ``sites[].properties.land_cover``.
 
 

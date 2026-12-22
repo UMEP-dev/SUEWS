@@ -125,6 +125,7 @@ from .type import (
     resolve_emissions_code,
     resolve_net_radiation_code,
     storage_heat_code_context,
+    leave_out_unusable_layers,
     surface_thermal_layer_contract,
     resolve_roughness_mom_code,
     resolve_rsl_code,
@@ -8956,6 +8957,16 @@ class SUEWSConfig(DataModelBase):
 
 
         return df
+
+    def _to_run_df_state(self) -> pd.DataFrame:
+        """Return the state a run starts from.
+
+        As :meth:`to_df_state`, but a ``vertical_layers`` block that no active
+        scheme reads and that ``df_state`` cannot represent is left out, so it
+        never stops a run. The configuration itself keeps the block.
+        """
+        with leave_out_unusable_layers():
+            return self.to_df_state()
 
     @classmethod
     def from_df_state(cls, df: pd.DataFrame) -> "SUEWSConfig":

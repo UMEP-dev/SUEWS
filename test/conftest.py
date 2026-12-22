@@ -171,7 +171,7 @@ class _IncludeNodesPlugin:
     """Keep explicit ``--suews-include-node`` targets across ``-m`` filtering.
 
     Registered only when ``--suews-include-node`` is passed (used by the
-    Schema 2 ``physics-core`` CI tier so one pytest run executes physics smoke
+    ``physics-core`` CI tier so one pytest run executes the physics smoke
     tests plus the exact sample-output reference witness).  Leaves requested
     nodes in ``items`` while inner collection hooks run so marker-attachment
     hooks still inspect them, filters them out of ``pytest_deselected``, and

@@ -987,7 +987,20 @@ def _resolved_engine_config(
 def _engine_config_dict(config: SUEWSConfig) -> dict:
     """Validate, resolve, and serialise the model for native execution."""
     resolved, _ = _resolved_engine_config(config)
-    return resolved.model_dump(exclude_none=True, mode="json")
+    return _engine_document(resolved)
+
+
+def _engine_document(resolved: SUEWSConfig) -> dict:
+    """Serialise a resolved model with its options by name.
+
+    A model dump holds integer codes, which the engine's reader refuses
+    just as the Python loader does (gh#2914).
+    """
+    from .data_model.core.physics_written import respell_options  # ruff: ignore[import-outside-top-level]
+
+    document = resolved.model_dump(exclude_none=True, mode="json")
+    respell_options(document)
+    return document
 
 
 def config_to_engine_yaml(config: SUEWSConfig, *, for_file_output: bool = True) -> str:
@@ -1002,7 +1015,7 @@ def config_to_engine_yaml(config: SUEWSConfig, *, for_file_output: bool = True) 
     has no destination to resolve.
     """
     resolved, _ = _resolved_engine_config(config)
-    data = resolved.model_dump(exclude_none=True, mode="json")
+    data = _engine_document(resolved)
     control = data.get("model", {}).get("control")
     if isinstance(control, dict):
         for bound_key in ("start_time", "end_time"):
@@ -1274,7 +1287,7 @@ def _grid_config_jsons(config: SUEWSConfig) -> tuple[list[int], list[str]]:
     output indexes and checkpoint keys retain the original public labels.
     """
     resolved, _ = _resolved_engine_config(config)
-    config_dict = resolved.model_dump(exclude_none=True, mode="json")
+    config_dict = _engine_document(resolved)
     list_grid_ids = [_normalise_grid_id(site.gridiv) for site in resolved.sites]
     native_ids = _native_grid_ids(list_grid_ids)
     list_config_jsons = []
@@ -1385,7 +1398,7 @@ def validate_checkpoint_preflight(config: SUEWSConfig, checkpoint: Any) -> None:
     """Run the native Rust checkpoint preflight against *config* without stepping.
 
     Shares the exact Rust decoder, timestep, DyOHM, EHC dimension/finiteness,
-    and STEBBS building-state checks executed by ``prepare_checkpoint_input``
+    STEBBS building-state and layer-count checks executed by ``prepare_checkpoint_input``
     during a continuation run.
     """
     rust_module = _check_rust_available()

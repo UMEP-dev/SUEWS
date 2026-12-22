@@ -387,33 +387,25 @@ fn test_sparse_asymmetric_ohm_receiver_parity() {
         let mut inactive_laipower = build_sparse_ohm_asymmetric_yaml();
         let physics = mapping_at_mut(&mut inactive_laipower, &["model", "physics"]);
         remove_key(physics, "laimethod");
-        let mut wrapped_zero = Mapping::new();
-        wrapped_zero.insert(Value::String("value".to_string()), Value::from(0));
-        physics.insert(
-            Value::String("leaf_area_index".to_string()),
-            Value::Mapping(wrapped_zero),
-        );
+        physics.insert("leaf_area_index".into(), "observed".into());
         let site_mut = first_site_mut(&mut inactive_laipower);
         let dectr_lai = mapping_at_mut(site_mut, &["properties", "land_cover", "dectr", "lai"]);
         remove_key(dectr_lai, "lai_power");
         let cfg_laim0 = load_run_config_from_value(&mut inactive_laipower)
-            .expect("omitted lai_power must load cleanly when leaf_area_index == 0");
+            .expect("omitted lai_power must load cleanly with observed leaf area index");
         assert_slice_close(
             &cfg_laim0.site.lc_dectr.lai.lai_power,
             &[0.0; 4],
-            "dectr.laipower inactive (leaf_area_index=0)",
+            "dectr.laipower inactive (observed leaf area index)",
         );
     }
     {
         let mut active_bioco2_missing = build_sparse_ohm_asymmetric_yaml();
         let physics = mapping_at_mut(&mut active_bioco2_missing, &["model", "physics"]);
         remove_key(physics, "emissionsmethod");
-        let mut wrapped_em12 = Mapping::new();
-        wrapped_em12.insert(Value::String("value".to_string()), Value::from(12));
-        physics.insert(
-            Value::String("emissions".to_string()),
-            Value::Mapping(wrapped_em12),
-        );
+        let bioco2 =
+            "{heat: J11, co2: {anthropogenic: qf_linked, biogenic: rectangular}}";
+        physics.insert("emissions".into(), serde_yaml::from_str(bioco2).unwrap());
         let site_mut = first_site_mut(&mut active_bioco2_missing);
         let evetr = mapping_at_mut(site_mut, &["properties", "land_cover", "evetr"]);
         remove_key(evetr, "alpha_bio_co2");
@@ -539,8 +531,9 @@ fn test_sparse_asymmetric_ehc_flipped_receiver_parity() {
     let mut root: Value = serde_yaml::from_str(SAMPLE_YAML).expect("parse sample_resolved.yml");
     {
         let phys = mapping_at_mut(&mut root, &["model", "physics"]);
-        set_wrapped_f64(phys, "storage_heat", 5.0);
-        set_wrapped_f64(phys, "net_radiation", 1003.0);
+        phys.insert("storage_heat".into(), "ehc".into());
+        let spartacus = serde_yaml::from_str("{spartacus: {ldown: air}}").unwrap();
+        phys.insert("net_radiation".into(), spartacus);
     }
 
     let site = first_site_mut(&mut root);
@@ -711,7 +704,8 @@ fn test_sparse_asymmetric_ehc_flipped_receiver_parity() {
     let mut lumped_root = root.clone();
     {
         let phys = mapping_at_mut(&mut lumped_root, &["model", "physics"]);
-        set_wrapped_f64(phys, "net_radiation", 3.0);
+        let narp = serde_yaml::from_str("{narp: {ldown: air}}").unwrap();
+        phys.insert("net_radiation".into(), narp);
         let vl = mapping_at_mut(
             first_site_mut(&mut lumped_root),
             &["properties", "vertical_layers"],

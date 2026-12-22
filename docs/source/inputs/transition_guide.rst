@@ -328,6 +328,33 @@ once the forcing it names is in place and covers the run period.
 If your file carries an unambiguous ``schema_version`` line,
 ``suews schema migrate`` upgrades it directly, as shown in the sections below.
 
+.. _schema_dev32_site_air_temperatures:
+
+Upgrading to Schema 2026.6.dev32
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``temperature_air_annual_mean`` and ``temperature_air_month_mean_diffmax``
+describe the outdoor climate of the site, so they move from
+``sites[*].properties.stebbs`` to ``sites[*].properties``. Their names, values
+and units are unchanged. ``temperature_air_indoor_initial`` stays under
+``properties.stebbs``.
+
+- **Migration**: ``suews schema migrate`` moves both fields together with any
+  ``ref``. If a file gives a field in both places with different values, the
+  migration stops; remove the value you do not want and run it again. A file
+  without ``schema_version`` is treated the same way once its source release or
+  schema is inferred or named with ``--from``. A file that already says
+  ``2026.6.dev32`` or later is expected to have the fields in their new place,
+  so move them yourself there, and in an unlabelled file that is otherwise
+  current.
+- **Smaller configurations**: DyOHM, and EHC with explicit coupling, no longer
+  need a ``properties.stebbs`` block when STEBBS is off.
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+   suews validate --dry-run site.migrated.yml
+
 .. _schema_dev31_roughness_sublayer:
 
 Upgrading to Schema 2026.6.dev31
@@ -365,7 +392,9 @@ storage-heat method are unchanged.
   ``suews schema migrate`` and ``suews convert`` do not write an upgraded file
   for it, because the replacement is a modelling choice. In your original file,
   select OHM (``1``), EHC (``5``) or DyOHM (``6``); see :ref:`layer_conventions`
-  for the material inputs that EHC and DyOHM need.
+  for the material inputs that EHC and DyOHM need. OHM also needs
+  ``ohm_inc_qf`` (``ohmincqf`` in older files) set to ``0``, because it must
+  leave out the anthropogenic heat flux.
 - **Removed parameters**: the land-cover fields ``ch_anohm``, ``rho_cp_anohm``
   and ``k_anohm``, which only AnOHM read, are gone. Both commands drop them from
   every land cover and log each removal.
@@ -393,9 +422,9 @@ written as ``default`` or ``provided``, so the setting had no physical effect.
 
 - **Automatic migration**: ``suews schema migrate site.yml`` drops
   ``model.physics.stebbs.parameters`` or ``model.physics.stebbs.parameter_source``
-  automatically and logs the removal. Older-labelled YAML files convert in
-  memory on load, while unlabelled or ``2026.6.dev28`` files reject both
-  retired keys strictly.
+  automatically and logs the removal. Files labelled with an older schema
+  convert in memory on load, while files with no label or the current label
+  reject both retired keys.
 - **Legacy table conversion**: legacy Fortran table inputs with
   ``stebbsmethod = 1`` or ``2`` both convert to
   ``model.physics.stebbs.enabled: true`` (and export ``1`` when enabled).
@@ -488,8 +517,8 @@ Upgrading to Schema 2026.6.dev25
   ``model.physics.kdown_split_method.constant.sw_dn_direct_frac``. Earlier
   releases replaced the site value with the ``model.physics`` one whenever
   ``model.physics`` had a value, so converting an older file removes the site
-  copy (moving it to ``model.physics`` first if that had none) and the run
-  uses the same value as before.
+  copy (moving it to ``model.physics.sw_dn_direct_frac`` first if
+  ``model.physics`` had none) and the run uses the same value as before.
 
 A file labelled ``2026.6.dev24`` that still used older spellings the dev24
 loader accepted (for example ``netradiationmethod``) is converted on load as
@@ -585,14 +614,16 @@ configuration, and legacy tables:
 - ``wall_specular_frac`` is declared exclusively on ``WallLayer``
   (``sites[*].properties.vertical_layers.walls[*]``, default ``0.0``).
 
-Both owning fields are non-optional numeric values: explicit ``null`` or
-``{value: null}`` raises Pydantic ``ValidationError`` on direct configuration
-loading and ``YamlUpgradeError`` during migration to ``2026.6.dev22``. Legacy
-YAML files carrying the ignored cross-facet keys
-(``roofs[*].wall_specular_frac`` or ``walls[*].roof_albedo_dir_mult_fact``)
-still load with a ``DeprecationWarning`` while stripping the dead cross-facet
-keys, and ``suews schema migrate`` drops them cleanly with an explicit log
-entry:
+Both owning fields take a number. An explicit ``null`` or ``{value: null}``
+stops migration to ``2026.6.dev22`` or later with a ``YamlUpgradeError``, and
+loading a file labelled with an older schema stops in the same way. In a file
+with no label or the current label, it is an error only when ``net_radiation``
+selects SPARTACUS, the one scheme that reads these fields. Legacy YAML files
+carrying the ignored cross-facet keys (``roofs[*].wall_specular_frac`` or
+``walls[*].roof_albedo_dir_mult_fact``) still load without them: a file
+labelled with an older schema logs each removal, and a file with no label or
+the current label gives a ``DeprecationWarning``. ``suews schema migrate``
+drops them with an explicit log entry:
 
 .. code-block:: bash
 
@@ -627,10 +658,11 @@ pipeline and runtime engine handoff:
   required top-level and STEBBS physics switches from a single definition in
   ``supy.data_model.core.model``.
 
-Existing YAML files remain structurally loadable. Upgrading through
-``2026.6.dev21`` preserves surface fractions and daylight-saving values
-unchanged and logs an advisory for any site with off-sum land-cover fractions
-or a half-specified daylight-saving window:
+Upgrading through ``2026.6.dev21`` preserves surface fractions and
+daylight-saving values unchanged and logs an advisory for any site with
+off-sum land-cover fractions. A half-specified daylight-saving window stops
+the upgrade to the installed schema, and no file is written: supply the missing
+bound, or remove the lone one, and then migrate:
 
 .. code-block:: bash
 
@@ -726,8 +758,12 @@ Day-of-year windows for irrigation
 (``sites[].properties.irrigation.ie_start``, ``ie_end``) and daylight saving
 time (``sites[].properties.anthropogenic_emissions.startdls``, ``enddls``) now
 require whole integers between ``1`` and ``366``, or ``null`` / omission when
-disabled. Earlier versions declared float fields and could silently truncate
-fractional values or turn invalid native inputs into zero.
+disabled. Migration checks both windows, and so does loading a file labelled
+with an older schema. Loading a file with no label or the current label always
+checks the daylight-saving days, but checks the irrigation days only when
+modelled irrigation is active (``water_use`` is ``modelled`` and at least one
+``daywat`` flag is ``1``). Earlier versions declared float fields and could
+silently truncate fractional values or turn invalid native inputs into zero.
 
 Migrating through ``2026.6.dev17`` normalises exact whole-number floats such as
 ``86.0`` to ``86`` (preserving reference metadata) and leaves ``null``, empty
@@ -923,13 +959,15 @@ saved configuration:
    suews schema migrate site.yml
    suews validate --dry-run site.migrated.yml --format json
 
-**The file has no schema version.** Some older YAMLs are treated as current
-when their version cannot be inferred. In that case ``suews schema migrate``
-can exit successfully without creating a copy. The corrected reader still
-uses the supplied runoff fraction when it loads the original. Inspect paved
-and building ``waterdist`` blocks for the unused ``to_soilstore`` zero. You
-can check this file directly with ``suews validate --dry-run site.yml
---format json``. To create a versioned copy, check the release or schema
+**The file has no schema version.** When the version cannot be inferred,
+``suews schema migrate`` exits with an error, creates no copy and asks for the
+source version. Loading or validating the original directly reads it as the
+current schema, so it is refused if it still has a field under an older name or
+in an older place, for example
+:ref:`the site air temperatures (dev32) <schema_dev32_site_air_temperatures>`.
+If it does load, SUEWS uses the supplied runoff fraction. Inspect paved
+and building ``waterdist`` blocks for the unused ``to_soilstore`` zero.
+To create a versioned copy, check the release or schema
 that produced the file in your run records. For example, if it was written
 with ``2026.6.dev11``, use the explicit source version below. The converter
 writes the current schema of the installed software. Substitute the actual
@@ -948,10 +986,10 @@ already at the installed schema; validate the original directly:
 
    suews validate --dry-run site.yml --format json
 
-On a newer installation, validating the original directly fails with a
-schema-version mismatch. Migrate ``site.yml`` to the installed schema first,
-confirm that ``site.migrated.yml`` was written, and validate the migrated
-copy:
+On a newer installation, validating the original directly converts it in
+memory and adds a warning that its schema is older. To save a copy in the
+installed schema, migrate ``site.yml``, confirm that ``site.migrated.yml`` was
+written, and validate the migrated copy:
 
 .. code-block:: bash
 
@@ -963,8 +1001,15 @@ also stop on later-schema checks for
 :ref:`radiation memory (dev13) <schema_dev13_radiation_memory>`,
 :ref:`continuation state (dev14) <schema_dev14_continuation_state>`,
 :ref:`drainage coefficients (dev15) <schema_dev15_drainage_coefficients>`,
-:ref:`vegetation senescence (dev16) <schema_dev16_vegetation_senescence>`
-and :ref:`integer day-of-year windows (dev17) <schema_dev17_integer_doy>`.
+:ref:`vegetation senescence (dev16) <schema_dev16_vegetation_senescence>`,
+:ref:`integer day-of-year windows (dev17) <schema_dev17_integer_doy>`,
+:ref:`ten-minute profile keys (dev20) <schema_dev20_ten_minute_profile_keys>`,
+:ref:`half-specified daylight saving (dev21) <schema_dev21_land_cover_sum_and_dst>`,
+:ref:`null roof and wall fields (dev22) <schema_dev22_building_layer_split>`,
+:ref:`24-hour profiles (dev24) <schema_dev24_day_night_profile_scale>`,
+:ref:`unknown keys and direct fractions that differ between sites (dev25) <schema_dev25_strict_loader>`,
+:ref:`the retired AnOHM method (dev30) <schema_dev30_anohm_retired>`
+and :ref:`two different values of a site air temperature (dev32) <schema_dev32_site_air_temperatures>`.
 
 Check each site and surface named in a validation error. An inapplicable
 non-zero fraction needs a decision about where that water should go. Within
@@ -1024,8 +1069,8 @@ In a surface's ``storage_drain_params``, the model now reads the current water
 storage capacity from ``store_cap``. Earlier versions read ``store_max`` even
 when a different capacity was supplied. For example, with ``store_max`` of
 0.48 mm and ``store_cap`` of 2.0 mm, threshold drainage (``drain_eq`` 1) now
-uses 2.0 mm. This change can also affect evaporation method 1, storage heat
-method 3 and the building surface under storage heat method 5 with facets.
+uses 2.0 mm. This change can also affect evaporation method 1 and the building
+surface under storage heat method 5 with facets.
 
 Run the converter to update the version recorded in the file:
 
@@ -1114,8 +1159,10 @@ fluxes can change with snow enabled. Snow-albedo output can also change with
 snow disabled, because the albedo update checks snowpack rather than the snow
 switch. The separate snow-off behaviour is not repaired by this migration.
 
-The same migration replaces a null vegetation ``sdd_id`` or water
-``flowchange`` with an explicit 0.0, preserving their former effective values.
+The same migration replaces a null vegetation ``sdd_id`` (under
+``initial_states``) or water ``flowchange`` (under
+``properties.land_cover.water``) with an explicit 0.0, preserving their former
+effective values.
 This also repairs vegetation-free files emitted by the older table converter.
 Non-null values and reference metadata are retained.
 
@@ -1474,7 +1521,8 @@ current installed schema by omitting ``--target-version``:
 The sample configurations shipped with 2025.10.15, 2025.11.20 and 2026.1.28,
 and files derived from them, carry no ``schema_version``; content-based
 inference detects unambiguous files automatically, or you can name the release
-explicitly (see :ref:`yaml_unsigned_release_configs`):
+explicitly (see :ref:`yaml_unsigned_release_configs`). The 2025.10.15 sample
+also fits 2025.11.20, so it always needs ``--from 2025.10.15``. For example:
 
 .. code-block:: bash
 
@@ -1485,6 +1533,8 @@ To stop at the historical ``2026.4`` schema (for example, to target SUEWS
 ``"2025.12"`` or ``"2026.1"``), pass ``--target-version`` explicitly. For an
 unlabelled file from an earlier release, add ``--from <release tag>`` (such as
 ``--from 2026.1.28``) to that command so the migrator knows the source shape.
+The written file says ``schema_version: '2025.12'``, the label that SUEWS
+2026.4.3 used for this schema.
 
 .. code-block:: bash
 
@@ -1542,7 +1592,8 @@ one pass by running the migrator without ``--target-version``:
 The sample configurations shipped with 2025.10.15 and 2025.11.20, and files
 derived from them, carry no ``schema_version``; content-based inference detects
 unambiguous files automatically, or you can name the release explicitly (see
-:ref:`yaml_unsigned_release_configs`), for example:
+:ref:`yaml_unsigned_release_configs`). The 2025.10.15 sample also fits
+2025.11.20, so it always needs ``--from 2025.10.15``. For example:
 
 .. code-block:: bash
 
@@ -1557,9 +1608,11 @@ Preserving Your Values Through Renames
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The rename handlers preserve the user's value. When both the old and
-the new key happen to be present in the same YAML (for example if
-you've partially hand-edited), the newer value wins and the stale
-key is logged and dropped so you can spot the intent conflict.
+the new name of a renamed key are present in the same block (for example after
+a partial hand edit), loading and migration stop with an error that names both
+keys. Remove the old one and run the command again. A setting that moved to
+another block can instead be accepted in both places, and some old copies are
+then dropped in favour of the new one; the migration log names each of them.
 
 For a dry-run that shows every rename and drop without writing the
 upgraded file, pass ``--dry-run``:
@@ -1813,12 +1866,14 @@ before.
 Forcing and output units migration
 ----------------------------------
 
-Forcing contract ``2.0.0``/``2.1.0`` and output contract ``2.0.0`` (and later
-revisions ``2.1.0`` and ``3.0.0``) enforce "plain numbers inside, units at the
-edges" using CF (UDUNITS-2) strings from ``supy.units``. Forcing files that
-omit ``units=`` load unchanged unless they carry observed soil moisture.
+Forcing contract ``2.0.0`` and later, and output contract ``2.0.0`` and later,
+enforce "plain numbers inside, units at the edges" using CF (UDUNITS-2) strings
+from ``supy.units``. Forcing files that omit ``units=`` load unchanged unless
+they carry observed soil moisture.
 
-The three breaking changes to check when upgrading existing scripts are:
+The three breaking changes to units and forcing to check when upgrading
+existing scripts are listed first; output columns that were later renamed,
+removed or replaced are in the version progression below them.
 
 - **Saved water fluxes are interval-mean rates in ``kg m-2 s-1``** rather than
   mm per output interval (71 variables across ``SUEWS``, ``snow`` and
@@ -1845,8 +1900,18 @@ Contract version progression:
   ``units_metadata`` without changing values; ``2.0.0`` switches saved water
   fluxes to interval-mean rates; ``2.1.0`` appends seven EHC diagnostics;
   ``3.0.0`` deprecates ``Tsurf`` in favour of ``Ts`` and moves ``Tsurf`` to
-  the extended output level; ``4.0.0`` removes ``Tsurf`` from the ``SUEWS``
-  output group (breaking change; use ``Ts``). See
+  the extended output level; ``3.1.0`` adds the named ``DailyState`` water-use
+  columns such as ``WU_EveTr_total``; ``4.0.0`` removes ``Tsurf`` from the ``SUEWS``
+  output group (breaking change; use ``Ts``); ``5.0.0`` renames four
+  ``DailyState`` columns (breaking change): ``HDD3_Tmean`` to ``Tmean``,
+  ``HDD4_T5d`` to ``Tmean_5d``, ``P_day`` to ``Rain_daily`` and ``DaysSR`` to
+  ``DaysSinceRain``; ``6.0.0`` removes the numbered ``DailyState`` water-use
+  columns such as ``WU_EveTr1`` (breaking change; use ``WU_EveTr_total``,
+  ``WU_EveTr_auto`` and ``WU_EveTr_manual``, and the same for ``DecTr`` and
+  ``Grass``); ``7.0.0`` removes ``QHinit`` from the ``SUEWS`` output group
+  (breaking change; use ``QH``); ``8.0.0``, still in development, replaces the
+  ``DailyState`` columns ``HDD1_h`` and ``HDD2_c`` with ``HDD_daily`` and
+  ``CDD_daily``, which hold daily amounts in ``K d``. See
   `data interface versioning <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/schema/data_interface_versioning.rst>`_
   for the full contract history.
 
@@ -1905,12 +1970,13 @@ fresh-run inputs, including when set to zero or legacy default placeholders:
 
 Older signed configurations containing legacy cold-start placeholders (numeric
 zeros for all fields, ``tair_av: 273.15``, or ``tstep_prev`` matching
-``model.control.tstep``) are migrated with an explicit removal message. Other
-supplied values, including nulls and malformed mappings, are rejected rather
-than silently discarded. Remove these fields if a cold start is intended; use
-a complete checkpoint if continuation is intended. Legacy ``DFState`` adapters
-retain zero/cold-start placeholders and reject non-placeholder continuation
-values.
+``model.control.tstep``) are migrated with an explicit removal message. The
+timer and atmospheric fields must hold plain numbers; there, ``{value: 0.0}`` is
+not read as a placeholder. Other supplied values, including nulls and malformed
+mappings, are rejected rather than silently discarded. Remove these fields if a
+cold start is intended; use a complete checkpoint if continuation is intended.
+Legacy ``DFState`` adapters retain zero/cold-start placeholders and reject
+non-placeholder continuation values.
 
 To write an upgraded configuration to the current installed schema:
 

@@ -1,12 +1,12 @@
 # Reusable workflow: install a built cp312-abi3 wheel into the target CPython
-# interpreter(s) and run one Schema 2 wheel-backed lane (`native`, `os_compat`,
+# interpreter(s) and run one wheel-backed lane (`native`, `os_compat`,
 # or `abi3_smoke`).
 #
-# Called by build-wheels-reusable.yml under GATE_AXIS_SCHEMA=2 (#2349 W1-6).
+# Called by build-wheels-reusable.yml (#2349).
 # Each cell carries `{"python_version", "shard", "tier", "lane"}` emitted by
-# `scripts/suews/ci_test_layout.py --schema 2`. Marker expressions are resolved
-# from `scripts/suews/ci_tiers.py --schema 2` so workflow and core-guard
-# definitions stay in lockstep.
+# `scripts/suews/ci_test_layout.py`. Marker expressions are resolved from
+# `scripts/suews/ci_tiers.py` so workflow and core-guard definitions stay in
+# lockstep.
 
 name: Wheel test lane (reusable)
 
@@ -19,9 +19,9 @@ on:
         type: string
       cells_json:
         description: >-
-          JSON array of Schema 2 cells per platform, each
+          JSON array of test cells per platform, each
           {"python_version", "shard", "tier", "lane"}, from
-          scripts/suews/ci_test_layout.py --schema 2.
+          scripts/suews/ci_test_layout.py.
         required: true
         type: string
       test_tier:
@@ -96,14 +96,14 @@ jobs:
           name: suews-mcp-dist
           path: mcp-dist/
 
-      - name: Resolve Schema 2 pytest marker expression
+      - name: Resolve the pytest marker expression
         id: marker
         shell: bash
         env:
           LANE: ${{ matrix.cell.lane }}
           TIER: ${{ matrix.cell.tier || inputs.test_tier }}
         run: |
-          EXPR="$(python scripts/suews/ci_tiers.py --schema 2 "$LANE" "$TIER")"
+          EXPR="$(python scripts/suews/ci_tiers.py "$LANE" "$TIER")"
           echo "expr=${EXPR}" >> "$GITHUB_OUTPUT"
           echo "Wheel lane ${LANE} (${TIER}): -m '${EXPR}'"
 
@@ -140,7 +140,7 @@ jobs:
           fi
           echo "count=${WORKERS}" >> "$GITHUB_OUTPUT"
 
-      - name: Install wheel and run Schema 2 lane tests
+      - name: Install the wheel and run the lane's tests
         shell: bash
         env:
           LANE: ${{ matrix.cell.lane }}
@@ -271,11 +271,11 @@ jobs:
           PY
           fi
 
-      # The core-test guard (scripts/suews/check_core_guard.py --schema 2)
-      # compares every Linux lane against the whole suite's inventory, so the
-      # Linux cp312 native cell (unsharded or shard 1, with both supy and
-      # suews-mcp installed) records every collected node id and its markers
-      # with no -m and no shard split.
+      # The core-test guard (scripts/suews/check_core_guard.py) compares every
+      # Linux lane against the whole suite's inventory, so the Linux cp312
+      # native cell (unsharded or shard 1, with both supy and suews-mcp
+      # installed) records every collected node id and its markers with no -m
+      # and no shard split.
       - name: Record the test inventory for the core-test guard
         if: >-
           (success() || failure()) &&
@@ -292,7 +292,7 @@ jobs:
             --suews-inventory "$INVENTORY_PATH" \
             > /dev/null
 
-      - name: Upload Schema 2 lane test metrics
+      - name: Upload the lane's test metrics
         if: always()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
         with:

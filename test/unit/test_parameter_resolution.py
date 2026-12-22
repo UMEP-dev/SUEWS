@@ -45,6 +45,7 @@ from supy.data_model.core.config import (
 )
 from supy.data_model.core.field_errors import StructuredRuleError
 from supy.data_model.core.model import SetpointMethod
+from supy.data_model.core.physics_written import respell_options
 from supy.data_model.core.resolution import (
     resolution_registry_signature,
     resolve_for_export,
@@ -270,11 +271,13 @@ def test_export_routes_unchanged_with_empty_registry() -> None:
     """Engine dict, engine YAML bytes, and multi-site JSON bytes are unchanged."""
     cfg = _load_two_site_sample_config()
     expected_dump = cfg.model_dump(exclude_none=True, mode="json")
-
-    assert _engine_config_dict(cfg) == expected_dump
     resolved, report = _resolved_engine_config(cfg)
     assert report.status == "resolved"
     assert resolved.model_dump(exclude_none=True, mode="json") == expected_dump
+
+    # The engine's document names the physics options; nothing else differs.
+    respell_options(expected_dump)
+    assert _engine_config_dict(cfg) == expected_dump
 
     expected_yaml_dict = deepcopy(expected_dump)
     for key in ("start_time", "end_time"):

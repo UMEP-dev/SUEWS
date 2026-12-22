@@ -238,6 +238,20 @@ def _normalise_engine_dict(raw_yaml: str) -> dict[str, Any]:
     return _strip_loader_bookkeeping(yaml.load(raw_yaml, Loader=_TEST_YAML_LOADER))
 
 
+def _engine_dict_with_codes(raw_yaml: str) -> dict[str, Any]:
+    """Parse engine YAML with its option names read back as the integer codes.
+
+    ``to_df_state`` holds codes and the engine document holds names (gh#2914).
+    Only options the document carries are read back, so an omitted one still
+    counts as omitted.
+    """
+    doc = _normalise_engine_dict(raw_yaml)
+    written = doc["model"]["physics"]
+    codes = ModelPhysics.model_validate(written).model_dump(mode="json")
+    doc["model"]["physics"] = {key: codes[key] for key in written}
+    return doc
+
+
 def _get_yaml_path(doc: dict[str, Any], path: str) -> Any:
     """Resolve a dotted/indexed path such as ``sites[0].properties.lat``."""
     cur: Any = doc
@@ -1586,7 +1600,7 @@ class TestDfStateEngineYamlParityRatchet:
 
         # ACT
         df = cfg.to_df_state()
-        engine = _normalise_engine_dict(config_to_engine_yaml(cfg))
+        engine = _engine_dict_with_codes(config_to_engine_yaml(cfg))
         divergences = _collect_df_yaml_divergences(df, engine, nlayer)
 
         # ASSERT: nothing diverges; the unpopulated soil_density used to be
@@ -1672,7 +1686,7 @@ class TestDfStateEngineYamlParityRatchet:
 
         # ACT
         df = cfg.to_df_state()
-        engine = _normalise_engine_dict(config_to_engine_yaml(cfg))
+        engine = _engine_dict_with_codes(config_to_engine_yaml(cfg))
         observed = _collect_df_yaml_divergences(df, engine, nlayer=1)
 
         # ASSERT: exact bidirectional shrinking ratchet
@@ -1821,7 +1835,7 @@ class TestDfStateEngineYamlParityRatchet:
         sparse = _build_sparse_executable_dict(sample_dict)
         cfg = SUEWSConfig.from_dict(sparse)
         df = cfg.to_df_state()
-        engine = _normalise_engine_dict(config_to_engine_yaml(cfg))
+        engine = _engine_dict_with_codes(config_to_engine_yaml(cfg))
 
         # ACT / ASSERT 1: inject a brand-new shadow default in df_state (raincover)
         df_mutated = df.copy()

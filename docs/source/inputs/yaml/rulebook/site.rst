@@ -95,11 +95,15 @@ The model computes the two heights from the land cover, the heights and
 frontal areas of buildings and trees, and the porosity of the trees. The
 porosity of deciduous trees changes with their leaves, so ``z`` must be high
 enough for every porosity they can reach during a run, whatever the season
-of the run.
+of the run. Other porosities than the initial one count only where the
+porosity can change, that is, where ``lai_max`` is greater than ``lai_min``.
 
 - The margin is the kernel's: ``z`` minus the displacement height must
   exceed the roughness length times ``exp(0.001)``.
 - A missing, null or non-numeric input is left to its own checks.
+- Where ``lai_max`` is not greater than ``lai_min``, the run still keeps the
+  initial porosity within its two limits, so an initial porosity outside
+  them is judged both as given and as kept.
 - With ``lambdap_dependent`` the computed displacement height is negative,
   and the run stops whatever ``z`` is, where buildings and trees cover very
   little of the site: a plan area index of about 0.011 or less, with trees
@@ -158,7 +162,8 @@ also strictly exceed the porosity-weighted effective canopy height
 ``zH_RSL`` combining buildings and trees (matching kernel error 119).
 The canopy height changes with the leaves of deciduous trees, so it is the
 highest over the porosity they can reach during a run, whatever the season
-of the run.
+of the run. Other porosities than the initial one count only where the
+porosity can change, that is, where ``lai_max`` is greater than ``lai_min``.
 Recommended bounds lie between a lower and an upper multiple of ``bldgh``:
 the lower multiple is 2 when the building fraction ``sfr`` is below 0.35
 and 1.5 otherwise, and the upper multiple is 5. Values above the canopy

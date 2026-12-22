@@ -185,11 +185,11 @@ Where each axis runs in CI is stated once, in `.claude/rules/ci/conventions.md`
 
 Importance and cost compose independently with the dependency axis. Absence of
 a cost marker means fast. CI lane expressions are defined in
-`scripts/suews/ci_tiers.py` (`--schema 2`), such as
+`scripts/suews/ci_tiers.py`, such as
 `-m "unit and (core or not slow) and not qgis"`,
 `-m "native and (core or not slow) and not qgis"`,
 `-m "physics and smoke and not (medium or slow)"`, and
-`-m "smoke_bridge and not (medium or slow) and not qgis"` (`abi3_smoke`). [fact: git grep -n 'SCHEMA_V2_AXES = ("tooling", "unit", "native", "physics")' scripts/suews/ci_tiers.py && git grep -n 'ABI3_SMOKE_EXPRESSION' scripts/suews/ci_tiers.py]
+`-m "smoke_bridge and not (medium or slow) and not qgis"` (`abi3_smoke`). [fact: git grep -n '^AXES = ("tooling", "unit", "native", "physics")' scripts/suews/ci_tiers.py && git grep -n 'ABI3_SMOKE_EXPRESSION' scripts/suews/ci_tiers.py]
 
 ### PR/CR placement
 

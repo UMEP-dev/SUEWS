@@ -93,6 +93,7 @@ def _prepare_engine_inputs(
         if override_emissions_raw is not None
         else emissions
     }
+    respell_options(resolved_doc)
     if config_mutator is not None:
         config_mutator(resolved_doc)
 

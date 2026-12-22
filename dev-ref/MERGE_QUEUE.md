@@ -20,32 +20,13 @@ GitHub's merge queue tests each PR (or batch of PRs) against the latest `master`
 
 ## CI Matrix Selection (`.github/scripts/determine-matrix.sh`)
 
-`.github/scripts/determine-matrix.sh` computes the wheel-build platforms (`buildplat`), cross-Python API test platforms (`api_buildplat`), CPython versions (`python` / `api_python`), and `test_tier` for each event:
+`.github/scripts/determine-matrix.sh` chooses the platforms, the Python versions and the `test_tier` of every run. What each event gets, the platform presets and the reasons are stated once, in [`.claude/rules/ci/conventions.md`](../.claude/rules/ci/conventions.md) ("Test Tier Assignment by Event", "Platform presets" and "Merge Queue Coverage Policy"). For the merge queue it comes to this:
 
-### Platform Presets in `determine-matrix.sh`
-- **`MINIMAL_PLATFORMS`**: `ubuntu-latest` (`manylinux` `x86_64`) only.
-- **`PR_PLATFORMS`**: `ubuntu-latest` (`manylinux` `x86_64`), `macos-15` (`arm64`), and `windows-2025` (`AMD64`).
-- **`FULL_PLATFORMS`**: `PR_PLATFORMS` plus `macos-15-intel` (`x86_64`). (`NIGHTLY_API_PLATFORMS` drops `macos-15-intel` from the `api` cross-Python tests on nightly runs, `full` manual dispatches, and tag pushes, because Intel runners are scarce and their `api` lanes run past the job timeout; the Intel wheel is still built and gated.)
-
-### Matrix by Event and Change Scope
-
-| Event & Change Scope | Wheel / API Platforms | `api_python` Versions | `test_tier` |
-|----------------------|-----------------------|-----------------------|-------------|
-| **Draft PR** (Fortran or Rust changed) | `PR_PLATFORMS` | Bookends (`cp312`, newest) | `core` |
-| **Draft PR** (build-system changed) | `PR_PLATFORMS` | Bookends (`cp312`, newest) | `cfg` |
-| **Draft PR** (Python / util / CI / tests only) | `MINIMAL_PLATFORMS` | Bookends (`cp312`, newest) | `smoke` |
-| **Ready PR** (Fortran, Rust, or build changed) | `PR_PLATFORMS` | Bookends (`cp312`, newest) | `standard` (`physics-full` if `0-physics:change` / `0-numerics:change`) |
-| **Ready PR** (Python or util only) | `MINIMAL_PLATFORMS` | Bookends (`cp312`, newest) | `standard` (`physics-full` if `0-physics:change` / `0-numerics:change`) |
-| **Ready PR** (CI or tests only) | `MINIMAL_PLATFORMS` | Bookends (`cp312`, newest) | `standard` (`physics-full` if `0-physics:change` / `0-numerics:change`) |
-| **Merge Queue** (Fortran, Rust, Python, util, build, or CI changed) | `PR_PLATFORMS` | `cp312` (`requires-python` / `abi3` floor) | `standard` (`physics-full` if `0-physics:change` / `0-numerics:change`) |
-| **Merge Queue** (tests or non-package files only) | `MINIMAL_PLATFORMS` | `cp312` (`requires-python` / `abi3` floor) | `standard` (`physics-full` if `0-physics:change` / `0-numerics:change`) |
-| **Nightly (`schedule`)** | `FULL_PLATFORMS` (wheels) / `NIGHTLY_API_PLATFORMS` (`api`) | All supported (`cp312..cp315`) | `all` (+ checked Fortran profile, tolerance spread, cost markers) |
-| **Release / `.dev` Tag Push** | `FULL_PLATFORMS` (wheels) / `NIGHTLY_API_PLATFORMS` (`api`) | All supported (`cp312..cp315`) | `all` |
-
+- **Package, build or CI changes, or a queued PR labelled `0-physics:change` or `0-numerics:change`**: Linux and Windows wheels. Linux runs every physics test (`physics-full`); Windows runs the smoke physics tests in its wheel build, then its `native` and `os_compat` lanes.
+- **Test or other non-package changes only**: the Linux wheel, also at `physics-full`.
+- **Left to the nightly and to tag builds**: macOS, Python versions above `cp312`, `qgis` tests, and `slow` tests outside `physics` that are not `core`.
 - **Documentation-only PRs**: `detect-changes` skips wheel builds when no code/test/build paths changed; `pr-gate` still runs unconditional schema and data-interface audits and passes so docs PRs traverse the merge queue quickly.
 - **Consolidated `PR build validation` (`pr-gate`) checks (gh#2094)**: On both `pull_request` and `merge_group`, `build-publish_to_pypi.yml` folds nine reusable workflows into `PR build validation` with fail-closed `.github/scripts/pr-gate.sh` enforcement: unconditional `schema-version-audit.yml` and `data-interface-version-audit.yml`, plus path-filtered `rust-test.yml`, `rust-clippy.yml`, `encoding-audit.yml`, `workflow-security.yml`, `dependency-audit.yml`, `fortran-uninit.yml`, and `rust-capi-observer.yml` (unexpected `skipped` on a changed path fails closed). Standalone `merge_group` triggers are removed from folded workflows so the merge queue runs each check at most once; standalone `pull_request` triggers stay isolated by `github.workflow` concurrency until a clean follow-up removes redundant PR triggers after master verification. `benchmark-regression.yml` remains deferred because it requires restricted Zenodo sandbox credentials unavailable to fork PRs.
-- **`0-physics:change` / `0-numerics:change` PRs**: Both Ready PR and Merge Queue runs automatically upgrade `test_tier` to `physics-full` (and Merge Queue widens to `PR_PLATFORMS`; gh#1576) so all `-m physics` tests (including `slow`) run before merge.
-- **UMEP/QGIS (`qgis` marker)**: Excluded from PR and Merge Queue `standard` expressions (`and not qgis`); runs under `all` on Nightly, Tag pushes, and `full` manual dispatches (Windows + Python 3.12).
 
 ## Using the Merge Queue
 

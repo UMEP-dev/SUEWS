@@ -261,6 +261,7 @@ field order with the module's own Fortran pack and unpack routines.
 | `scripts/suews/gen_capi_field_observer.py` | Deterministic stdlib-only generator and `--check` CI validator for `test_observer/`. |
 | `scripts/suews/check_bridge_manifest.py` | CI check ensuring every `TYPE, PUBLIC` in `src/suews/src/*.f95` is tracked in `bridge-manifest.json`. |
 | `scripts/suews/gen_bridge_fixtures.py` | Regenerates resolved engine YAML test fixtures in `test/fixtures/bridge/`. |
+| `scripts/suews/gen_written_options.py` | Regenerates `src/written_options.json` and `test/fixtures/bridge/option_code_refusals.json` from the Python option table. |
 | `scripts/lint/check_rust_optional_reads.py` | Downward-only CI ratchet (`rust_optional_reads_baseline.json`) forbidding new legacy optional reader calls in `src/yaml_config.rs`. |
 | `scripts/lint/check_rust_yaml_aliases.py` | CI parity check between `src/field_renames.rs` and `src/supy/data_model/core/field_names.tsv`. |
 
@@ -284,8 +285,18 @@ with `lng` and retain the intended longitude value. Zero coordinates, altitude
 and UTC offset remain valid. The public data model supplies the source defaults
 when exporting a configuration through `supy._run_rust.config_to_engine_yaml`.
 
-Resolved physics input also requires explicit integer values (bare, `{value: N}`
-or registered readable names) for the four unconditional aerodynamic selectors:
+Physics options are read in their written forms only, as in a user
+configuration. A numeric option code (`stability: 3` or
+`stability: {value: 3}`) is refused with the message the Python loader gives,
+which names `suews convert`. The check is `src/written_options.rs`; its table
+(`src/written_options.json`) and the shared refusal cases
+(`test/fixtures/bridge/option_code_refusals.json`) are generated from the
+Python data model by `scripts/suews/gen_written_options.py`. The codes remain
+the internal form behind the reader. A `SUEWSConfig.model_dump()` holds codes,
+so callers build engine input with `supy._run_rust.config_to_engine_yaml`.
+
+Resolved physics input also requires explicit values for the four unconditional
+aerodynamic selectors:
 `model.physics.roughness_length_momentum`, `model.physics.roughness_length_heat`,
 `model.physics.roughness_sublayer` and `model.physics.roughness_sublayer_level`.
 Missing, null, non-finite or malformed values fail before execution instead of

@@ -1,5 +1,5 @@
 {
-  "_comment": "Tests the core-test guard (scripts/suews/check_core_guard.py) may accept without a Linux pass, each by exact id with a reason a reviewer can check. 'allowed': core tests that may skip in a Linux lane (outcome 'skipped'), or core tests marked qgis, which no tier before merge runs (outcome 'not run'). 'collection_skips': test modules that skip while being collected in the Linux cp312 api cell, so none of their tests reach the inventory. An entry that stops applying fails the guard.",
+  "_comment": "Tests the core-test guard (scripts/suews/check_core_guard.py) may accept without a Linux pass, each by exact id with a reason a reviewer can check. 'allowed': core tests that may skip in a Linux lane (outcome 'skipped'), or core tests marked qgis, which no tier before merge runs (outcome 'not run'). 'collection_skips': test modules that skip while being collected in the Linux cp312 native cell, so none of their tests reach the inventory. An entry that stops applying fails the guard.",
   "schema_version": 1,
   "allowed": [
     {
@@ -24,7 +24,7 @@
   "collection_skips": [
     {
       "node_id": "test/tooling/test_code_text_checks.py",
-      "reason": "Module-level pytest.importorskip('numpydoc'): numpydoc is a dev extra the api lanes do not install. The module carries no core test."
+      "reason": "Module-level pytest.importorskip('numpydoc'): numpydoc is a dev extra the wheel lanes do not install. The module carries no core test."
     }
   ]
 }

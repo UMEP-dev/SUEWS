@@ -170,6 +170,7 @@ def test_direct_source_dump_library_calls_write_no_files(
     simulation = SUEWSSimulation(source)
     data = simulation.config.model_dump(mode="json", exclude_none=exclude_none)
     assert data["model"]["control"]["output"].get("dir") is None
+    respell_options(data)
     payload = yaml.safe_dump(data) if serialisation == "yaml" else json.dumps(data)
     forcing = bridge._prepare_forcing_block(simulation.forcing.df.iloc[:2])
     monkeypatch.chdir(tmp_path)

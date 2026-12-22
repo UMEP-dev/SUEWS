@@ -66,9 +66,9 @@ Check each of these is present in the SAME diff. A missing required artefact is 
 
 ## Step 4 -- Cross-check the CI gates and tests
 
-- `.github/workflows/schema-version-audit.yml` runs `scripts/lint/check_schema_version_bump.py`, which fails when `src/supy/data_model/core/**` or `src/supy/sample_data/sample_config.yml` changed without `version.py`, and requires doc churn when `CURRENT_SCHEMA_VERSION` moves.
+- `.github/workflows/schema-version-audit.yml` runs `scripts/lint/check_schema_version_bump.py`, which compares the configuration schema exported from the base and from the PR, fails when they differ and `CURRENT_SCHEMA_VERSION` did not move, and requires doc churn when it moves. It does not see a loader, validator or converter that now refuses a file or reads it differently: look for those in the diff yourself.
 - Forcing and output interface changes are audited separately by `.github/workflows/data-interface-version-audit.yml` (`check_data_interface_version_history.py`, `check_forcing_contract_artefacts.py`, `check_output_contract_artefacts.py`).
-- Bypass for `schema-version-audit.yml` is the maintainer-only label `0-ci:schema-audit-ok` (genuinely cosmetic diffs). A contributor adding it themselves is a finding -- note it; do not endorse it.
+- Bypass for `schema-version-audit.yml` is the maintainer-only label `0-ci:schema-audit-ok` (schema changes that the rule exempts from a bump). A contributor adding it themselves is a finding -- note it; do not endorse it.
 - `TestNoSilentFieldDrops` in `test/unit/test_yaml_upgrade.py` and `test/native/test_sample_short_fixture.py` must pass.
 
 ## Step 5 -- Check for in-place changes at the same YAML path

@@ -8,9 +8,8 @@ records the contract version of each (``forcing_contract_version`` and
 ``output_contract_version``, gh#2908); releases cut before the contracts
 existed leave them out.
 
-This package deliberately lives OUTSIDE ``supy.data_model`` so that edits do
-not trip the schema-version-audit CI gate -- the registry is not part of the
-YAML input surface.
+This package lives outside ``supy.data_model`` because the registry is not part
+of the YAML input surface.
 
 The YAML data file (``registry.yaml``) is read and validated against
 ``ModelVersion`` lazily on first access (cached), so a malformed edit fails

@@ -150,7 +150,7 @@ with buildings also needs a facet-resolved storage heat method, here EHC; see
        storage_heat: ehc
        ohm_inc_qf: exclude
 
-EHC does not use ``ohm_inc_qf``, but ``suews validate`` asks for it.
+EHC does not use ``ohm_inc_qf``; give ``exclude`` if ``suews validate`` asks for it.
 
 The ``perez`` option keeps the default calculation.
 It uses the no-time-series-correction DIRINT coefficients, without the
@@ -658,7 +658,7 @@ To run SUEWS-SS, set in the YAML configuration:
 
 - ``model.physics.net_radiation`` to ``{spartacus: {ldown: SOURCE}}``, with ``observed``, ``cloud`` or ``air`` for ``SOURCE`` (see :ref:`physics_option_forms`);
 
-- with buildings present, ``model.physics.storage_heat`` to a facet-resolved method: ``ehc``, or ``stebbs`` with STEBBS enabled, which passes only ``suews validate --mode dev``; validation rejects other methods. ``suews validate`` also asks for ``model.physics.ohm_inc_qf`` (for example ``exclude``), which these methods do not use;
+- with buildings present, ``model.physics.storage_heat`` to a facet-resolved method: ``ehc``, or ``stebbs`` with STEBBS enabled, which passes only ``suews validate --mode dev``; validation rejects other methods. These methods do not use ``model.physics.ohm_inc_qf``; give ``exclude`` if ``suews validate`` asks for it;
 
 - the SS parameters under ``sites[].properties.spartacus`` and the vertical structure under ``sites[].properties.vertical_layers``.
 

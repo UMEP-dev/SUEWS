@@ -3,8 +3,10 @@
 ``SUEWSConfig`` runs its cross-field checks when it is loaded and again at the
 engine handoff. For a rule named here it does not check for itself: it hands
 the catalogue the fields that rule declares in ``reads``, taken from the live
-model, and refuses what the catalogue refuses. The rule therefore exists once,
-and ``suews validate``, the loader and ``run()`` cannot disagree on it.
+model, and refuses what the catalogue refuses. The rule therefore exists once
+for ``suews validate``, the loader and ``run()``. One difference is intended:
+a file's text ``"0.3"`` is a number, because the loader converts it, while text
+assigned to a built model is not.
 """
 
 from collections.abc import Collection, Mapping

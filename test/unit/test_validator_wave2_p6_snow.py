@@ -247,6 +247,35 @@ def test_a_value_deleted_in_memory_is_missing():
         cfg.validate_for_engine()
 
 
+def test_a_missing_input_is_reported_at_its_own_site():
+    data = _sample_with_snow()
+    data["sites"].append(copy.deepcopy(data["sites"][0]))
+    cfg = SUEWSConfig.from_dict(data)
+    cfg.sites[1].properties.snow.snow_density_max = None
+    (issue,) = cfg._iter_snow_input_issues()
+    assert (issue["path"], issue["param"]) == (
+        "sites[1]/properties/snow",
+        "snow_density_max",
+    )
+
+
+def test_a_switch_that_cannot_be_read_does_not_skip_the_check():
+    cfg = SUEWSConfig.from_dict(_sample_with_snow())
+    cfg.sites[0].properties.snow.snow_albedo_min = 0.9
+    cfg.model.physics.__dict__["snow_use"] = 2
+    with pytest.raises(ValueError, match="snowalbmin"):
+        cfg.validate_snow_parameters()
+
+
+def test_a_rule_that_crashes_is_a_refusal(monkeypatch):
+    def crash(_):
+        raise RuntimeError("crashed")
+
+    cfg = SUEWSConfig.from_dict(_sample_with_snow())
+    monkeypatch.setitem(RulesRegistry.rules, ORDER, crash)
+    assert {f.rule_id for f in judge_model(cfg, (ORDER,))} == {ORDER}
+
+
 def test_a_model_asks_only_for_rules_that_exist():
     cfg = SUEWSConfig.from_dict(_sample_with_snow())
     with pytest.raises(ValueError, match="No such validation rule: snow_order"):
@@ -450,6 +479,8 @@ def test_example_has_the_outcome_of_the_issue(name, mode):
     found = [i for i in report.issues if i.rule_id == rule]
     (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule]
     assert record["status"] == "completed"
+    if name == "sample":
+        assert not {i.rule_id for i in report.issues}.intersection(RULES)
     if facts is None:
         assert not found
         return

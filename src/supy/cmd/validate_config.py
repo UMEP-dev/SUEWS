@@ -20,10 +20,9 @@ from rich.text import Text
 
 # Import the new JSON output formatter
 try:
-    from .json_output import JSONOutput, ErrorCode, ValidationError
+    from .json_output import ErrorCode, ValidationError
 except ImportError:
     # Fallback if module not available
-    JSONOutput = None
     ErrorCode = None
     ValidationError = None
 

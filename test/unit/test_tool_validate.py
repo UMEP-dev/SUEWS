@@ -167,3 +167,29 @@ def test_counter_example_cx11_outside_is_refused_a_directory_is_left_to_the_comm
 
     assert inside == {"status": "error"}  # The command's own envelope.
     assert [cmd[-1] for cmd in calls] == [str(project / "dir.yml")]
+
+
+def test_a_link_is_passed_on_under_its_own_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The command judges the link's own name; a link out of the project is refused."""
+    from suews_mcp.tools import validate_config  # ruff: ignore[import-outside-top-level]
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "config.txt").write_text("model: {}\n", encoding="utf-8")
+    (tmp_path / "outside.yml").write_text("model: {}\n", encoding="utf-8")
+    links = {"named.yml": "config.txt", "ghost.yml": "none.yml", "out.yml": "../outside.yml"}
+    for name, target in links.items():
+        try:
+            (project / name).symlink_to(target)
+        except OSError:
+            pytest.skip("this account cannot create symbolic links")
+    calls = _record_cli(monkeypatch)
+
+    for name in ("named.yml", "ghost.yml"):
+        assert validate_config(name, project_root=str(project)) == {"status": "error"}
+    refused = validate_config("out.yml", project_root=str(project))
+
+    assert [Path(cmd[-1]).name for cmd in calls] == ["named.yml", "ghost.yml"]
+    assert any("outside the project root" in str(e) for e in refused["errors"])

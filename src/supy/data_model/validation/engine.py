@@ -913,7 +913,10 @@ def _dangling_link_message(path: Path) -> str | None:
     given, so it is ``read_error``, not ``file_not_found``. A link loop is
     left to the loader, which reports it as unreadable with the reason.
     """
-    if not path.is_symlink():
+    # ``os.path`` answers False where ``Path.is_symlink`` raises on Python
+    # 3.12 (a directory that cannot be searched, a name that is too long);
+    # reading the file then reports why.
+    if not os.path.islink(path):
         return None
     try:
         path.stat()
@@ -948,9 +951,9 @@ def _refused_file_name(source: Any, first_phase: str) -> PhaseReport | None:
     if message is None:
         return None
     resolved = _source_path(path)
-    # ``exists`` is False, not an error, for a link loop or where the
+    # ``os.path.exists`` is False, not an error, for a link loop or where the
     # directory cannot be searched; reading the file then reports why.
-    if not resolved.exists():
+    if not os.path.exists(resolved):
         return None
     return _unreadable_file(first_phase, resolved, message, "FILE_READ_ERROR")
 

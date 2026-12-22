@@ -160,6 +160,8 @@ def _publish_abc_outputs(
                     # without masking the original publication failure.
                     restore_errors.append((destination, restore_exc))
             if not restore_errors:
+                if isinstance(exc, KeyboardInterrupt):
+                    exc.outputs_left = "unchanged"
                 raise
             details = "; ".join(
                 f"{destination}: {restore_exc}"
@@ -331,6 +333,8 @@ def _write_outputs(
         if not replacing:
             # Nothing was replaced yet, so the workspace holds only staged
             # copies.
+            if isinstance(exc, KeyboardInterrupt):
+                exc.outputs_left = "unchanged"
             shutil.rmtree(workspace, ignore_errors=True)
         else:
             # It may hold the only backups of earlier outputs: keep it, and
@@ -348,7 +352,8 @@ def _write_outputs(
         cleanup_warning = str(exc)
     except KeyboardInterrupt as exc:
         # The new outputs are all in place: only the clean-up was stopped.
-        exc.outputs_replaced = True
+        exc.outputs_left = "replaced"
+        exc.published = (final_report, final_yaml if document is not None else None)
         exc.evidence_dir = workspace if workspace.exists() else None
         raise
     return ABCPipelineResult(
@@ -461,17 +466,21 @@ def _interrupted_message(exc: BaseException) -> str:
     """Describe an interrupted publication and what it left behind.
 
     *exc* is an :class:`ABCPublicationInterrupted`, which names the outputs
-    rollback could not restore, or a bare ``KeyboardInterrupt``. After a bare
-    one the earlier outputs are as they were, unless it came while the
-    temporary files were being removed, when the new ones are in place.
+    rollback could not restore, or a bare ``KeyboardInterrupt``, whose
+    ``outputs_left`` says that the earlier outputs are as they were
+    (``"unchanged"``) or that the new ones are all in place
+    (``"replaced"``). Without it (a second interruption stopped the
+    rollback, for example) neither is claimed.
     """
     unrestored = getattr(exc, "unrestored", None)
     if not unrestored:
         reason = str(exc) or type(exc).__name__
-        left = (
-            "the new outputs were written, but temporary files may remain."
-            if getattr(exc, "outputs_replaced", False)
-            else "the earlier outputs were left as they were."
+        left = {
+            "unchanged": "the earlier outputs were left as they were.",
+            "replaced": "the new outputs were written, but temporary files may remain.",
+        }.get(
+            getattr(exc, "outputs_left", None),
+            "the outputs may be a mix of earlier and new files; check them or run again.",
         )
         return f"Validation interrupted during output publication ({reason}); {left}"
     lines = [str(exc)]
@@ -492,13 +501,18 @@ def interrupted_publication(
     :func:`publish` lets an interruption propagate; this is what a caller
     presents before letting it go on. The finding is the one a failed write
     gives (2003), with the recovery sentence for each output the rollback
-    could not put back, or the sentence that the earlier outputs were left
-    as they were.
+    could not put back, or a sentence saying what the interruption left. The
+    published paths are given when the new outputs are all in place.
     """
     failure = replace(
         publication_issue(exc, write=True), message=_interrupted_message(exc)
     )
-    return _failed(report, failure, exc, getattr(exc, "evidence_dir", None))
+    report_path, yaml_path = getattr(exc, "published", (None, None))
+    return replace(
+        _failed(report, failure, exc, getattr(exc, "evidence_dir", None)),
+        report_path=report_path,
+        yaml_path=yaml_path,
+    )
 
 
 def _cleanup_issue(result: ABCPipelineResult) -> Issue | None:

@@ -91,6 +91,9 @@ def validate_config(
     """
     try:
         root = ProjectRoot(project_root)
+        # The command judges the name as given (a link's own name, a link
+        # whose target does not exist), as when it is typed.
+        given = root.locate(config_path)
         path = root.resolve(config_path)
         # A file the command cannot read is a finding in its envelope; the
         # dry run reads no forcing file, so only confinement is checked here.
@@ -101,12 +104,12 @@ def validate_config(
     try:
         return run_suews_cli(
             "validate",
-            ["--dry-run", "--format", "json", str(path)],
+            ["--dry-run", "--format", "json", str(given)],
             project_root=root.root,
         )
     except SUEWSMCPError as exc:
         return _error_envelope(
-            str(exc), command=f"suews validate --dry-run --format json {path}"
+            str(exc), command=f"suews validate --dry-run --format json {given}"
         )
 
 

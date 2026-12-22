@@ -791,11 +791,39 @@ def test_an_interrupt_during_the_clean_up_says_the_new_outputs_are_in_place(
         result = _run("suews", source, "off", out_format="json")
 
     assert "Aborted!" in result.stderr
-    error, = json.loads(result.stdout)["errors"]
+    envelope = json.loads(result.stdout)
+    error, = envelope["errors"]
     assert (error["code"], error["rule_id"]) == (2003, "pipeline_exception")
     assert "the new outputs were written" in error["message"]
     assert "left as they were" not in error["message"]
-    assert _products(source) != before
+    after = _products(source)
+    assert after != before
+    published = [envelope["data"][key] for key in ("report_file", "updated_yaml")]
+    assert {Path(path).name for path in published} <= set(after)
+
+
+def test_a_second_interrupt_during_rollback_claims_nothing_about_the_outputs(
+    source, monkeypatch
+):
+    """An interrupted rollback may leave a mix, so neither state is claimed."""
+    from supy.data_model.validation.pipeline import orchestrator as engine
+
+    _success(_run("suews", source, "suggest"), "suggest")
+    original_replace = engine.os.replace
+
+    def interrupt_replace(src, dst):
+        if Path(src).name == "publish_2" or Path(src).name.startswith("previous_"):
+            raise KeyboardInterrupt("injected interrupt")
+        return original_replace(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(engine.os, "replace", interrupt_replace)
+        result = _run("suews", source, "off", out_format="json")
+
+    error, = json.loads(result.stdout)["errors"]
+    assert (error["code"], error["rule_id"]) == (2003, "pipeline_exception")
+    assert "may be a mix of earlier and new files" in error["message"]
+    assert "left as they were" not in error["message"]
 
 
 @pytest.mark.parametrize("out_format", [None, "json"])

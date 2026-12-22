@@ -144,6 +144,16 @@ class ProjectRoot:
 
         return resolved
 
+    def locate(self, path: Union[str, Path]) -> Path:
+        """Return ``path`` under the root as given, once :meth:`resolve` allows it.
+
+        Links in the path are checked but not replaced by their targets, so
+        a command can judge the name the user gave.
+        """
+        self.resolve(path)
+        candidate = Path(path)
+        return candidate if candidate.is_absolute() else self._root / candidate
+
     def check_tree(self, path: Union[str, Path]) -> Path:
         """Check child targets, including dangling links and directory aliases.
 

@@ -255,6 +255,28 @@ def test_counter_example_cx11_real_cli_reports_a_directory_as_read_error(
 
 @pytest.mark.medium
 @_require_installed_cli
+def test_real_cli_judges_a_link_by_its_own_name(tmp_path: Path) -> None:
+    """A link is judged as on the command line, not by its target's name."""
+    from suews_mcp.tools import validate_config  # ruff: ignore[import-outside-top-level]
+
+    _write_config(tmp_path / "config.txt", _load_sample_config_dict())
+    try:
+        (tmp_path / "named.yml").symlink_to("config.txt")
+        (tmp_path / "ghost.yml").symlink_to("none.yml")
+    except OSError:
+        pytest.skip("this account cannot create symbolic links")
+
+    named = validate_config("named.yml", project_root=str(tmp_path))
+    ghost = validate_config("ghost.yml", project_root=str(tmp_path))
+
+    assert named["errors"] == []
+    assert [(e["code_name"], e["rule_id"]) for e in ghost["errors"]] == [
+        ("FILE_READ_ERROR", "read_error")
+    ], ghost["errors"]
+
+
+@pytest.mark.medium
+@_require_installed_cli
 @pytest.mark.skipif(sys.platform == "win32", reason="read permission cannot be removed")
 def test_counter_example_cx4_real_cli_reports_a_file_without_read_permission(
     tmp_path: Path,

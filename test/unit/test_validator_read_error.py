@@ -532,6 +532,41 @@ def test_counter_example_cx4_a_file_without_read_permission_on_every_route(
         path.chmod(0o644)
 
 
+@pytest.mark.usefixtures("_older_schema")
+@pytest.mark.parametrize("suffix", [".yml", ".txt"])
+@pytest.mark.parametrize("case", ["long-name", "locked-folder"])
+def test_a_path_that_cannot_be_examined_is_read_error(
+    tmp_path: Path, case: str, suffix: str
+) -> None:
+    """The file system refuses even to look at the path; that is not an internal error."""
+    folder = tmp_path / "locked"
+    if case == "long-name":
+        path = tmp_path / ("a" * 300 + suffix)
+    else:
+        path = _write(folder / f"config{suffix}")
+        folder.chmod(0)
+    try:
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            pytest.skip("this platform reports the path as missing")
+        except OSError:
+            pass
+        else:
+            pytest.skip("this account can search a folder without permission")
+        (finding,) = _findings(path)
+        assert envelope_code(finding)["code_name"] == "FILE_READ_ERROR"
+        for route, args in _ROUTES.items():
+            code, payload = _json_run([*args, "--format", "json", path])
+            assert code == 1, route
+            assert _admission_errors(payload) == [
+                (path.name, "FILE_READ_ERROR", "read_error")
+            ], route
+    finally:
+        if folder.exists():
+            folder.chmod(0o755)
+
+
 @pytest.mark.parametrize(
     "name", ["config.yml.txt", "config.yaml.bak", "config.ym", "configyml"]
 )

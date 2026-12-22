@@ -83,22 +83,23 @@ def _assert_budgets_close(out: pd.DataFrame) -> None:
     np.testing.assert_allclose(_residual(out, "K"), 0.0, rtol=0, atol=SW_BUDGET_ATOL)
 
 
-@pytest.mark.parametrize("vegetation_regions", [1, 2])
-def test_walls_face_vegetation_when_it_fills_the_street(tmp_path, vegetation_regions):
+def test_walls_face_vegetation_when_it_fills_the_street(tmp_path):
     """Budgets close and the contact fraction has no effect without clear air."""
-    # ARRANGE / ACT
-    default_contact = _run(
-        tmp_path, buildings=0.38, contact=0.5, vegetation_regions=vegetation_regions
-    )
-    no_contact = _run(
-        tmp_path, buildings=0.38, contact=0.0, vegetation_regions=vegetation_regions
-    )
+    # One test, not parameters: each case needs its own pair of runs.
+    for regions in (1, 2):
+        # ARRANGE / ACT
+        default_contact = _run(
+            tmp_path, buildings=0.38, contact=0.5, vegetation_regions=regions
+        )
+        no_contact = _run(
+            tmp_path, buildings=0.38, contact=0.0, vegetation_regions=regions
+        )
 
-    # ASSERT
-    _assert_budgets_close(default_contact)
-    assert (default_contact["LIn_Wall_1"] > 0.0).all()
-    assert (default_contact["KNet_Wall_1"] > 0.0).all()
-    pd.testing.assert_frame_equal(default_contact, no_contact)
+        # ASSERT
+        _assert_budgets_close(default_contact)
+        assert (default_contact["LIn_Wall_1"] > 0.0).all()
+        assert (default_contact["KNet_Wall_1"] > 0.0).all()
+        pd.testing.assert_frame_equal(default_contact, no_contact)
 
 
 def test_buried_walls_exchange_no_radiation(tmp_path):

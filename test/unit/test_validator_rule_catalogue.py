@@ -292,6 +292,24 @@ def _enable_ehc(data: dict[str, Any]) -> None:
     _physics(data)["storage_heat"] = "ehc"
 
 
+def _spartacus_ehc(data: dict[str, Any]) -> None:
+    """SPARTACUS radiation with EHC storage heat (#2931, example P1)."""
+    _enable_spartacus(data)
+    _enable_ehc(data)
+
+
+def _spartacus_tall_buildings(data: dict[str, Any]) -> None:
+    """Example F1 of #2931: bldgh 30 m against the 22 m the layers imply."""
+    _spartacus_ehc(data)
+    _bldgs(data)["bldgh"] = {"value": 30.0}
+
+
+def _heights_unread(data: dict[str, Any]) -> None:
+    """Example N1 of #2931: heights that disagree, read by no active scheme."""
+    _bldgs(data)["bldgh"] = {"value": 30.0}
+    _props(data)["land_cover"]["dectr"]["height_deciduous_tree"] = {"value": 20.0}
+
+
 def _short_temperature(data: dict[str, Any]) -> None:
     _enable_ehc(data)
     _states(data)["paved"]["temperature"] = [15.0]
@@ -741,6 +759,7 @@ def _snow_case(mutate, code):
 
 
 _QUIET_DEFAULT = _run_in_memory(cacheable=True)
+_EXAMPLE_SETTINGS = {"mode": "public", "forcing": "off", "science_fixes": "suggest"}
 _QUIET_STEBBS = _run_in_memory(stebbs=True, cacheable=True)
 _SKIP_STEBBS_OFF = _run_in_memory(_disable_stebbs, cacheable=True)
 _SKIP_NO_START_TIME = _run_in_memory(_no_start_time, cacheable=True)
@@ -808,6 +827,19 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         verdict="cannot_run",
         applies_quiet=_run_in_memory(_enable_spartacus, cacheable=True),
         not_applicable=_QUIET_DEFAULT,
+    ),
+    # Built from the examples of #2931 (F1, P1, N1), run with the
+    # validate_config defaults. The verdict is recorded as observed.
+    "building_tree_heights_agree": RuleCaseSpec(
+        reports=_run_in_memory(_spartacus_tall_buildings, kwargs=_EXAMPLE_SETTINGS),
+        severity="WARNING",
+        code="building.height_profile_mismatch",
+        yaml_path="sites[0].properties.land_cover.bldgs.bldgh",
+        verdict="cannot_run",
+        applies_quiet=_run_in_memory(
+            _spartacus_ehc, kwargs=_EXAMPLE_SETTINGS, cacheable=True
+        ),
+        not_applicable=_run_in_memory(_heights_unread, kwargs=_EXAMPLE_SETTINGS),
     ),
     "ehc_facet_inputs_present": RuleCaseSpec(
         reports=_run_in_memory(_short_temperature),

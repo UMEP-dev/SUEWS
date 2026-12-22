@@ -598,6 +598,160 @@ def canopy(site: LayerSite) -> list[Finding]:
     return findings
 
 
+_TREE_HEIGHTS = (
+    ("dectr", "height_deciduous_tree"),
+    ("evetr", "height_evergreen_tree"),
+)
+
+
+def _metres(value: float) -> str:
+    """Format a height or a difference in metres, to the millimetre."""
+    if value and abs(value) < 5e-4:
+        return f"{value:.2g}"
+    return f"{round(value, 3):.10g}"
+
+
+def _layer_numbers(site: LayerSite, field: str) -> list[float] | None:
+    """Return a vertical array as numbers, or ``None`` if any entry is unusable."""
+    values = [site.number(v) for v in _items(site.array(field))]
+    if not values or any(v is None or v == -999 for v in values):
+        return None
+    return values
+
+
+def _defaults_note(site: LayerSite, fields: tuple[str, ...]) -> str:
+    """Name the vertical arrays the configuration leaves to the schema default."""
+    omitted = [f"vertical_layers.{f}" for f in fields if f not in site.vertical]
+    if not omitted:
+        return ""
+    verb = "is" if len(omitted) == 1 else "are"
+    return f"; {' and '.join(omitted)} {verb} the schema default, not set in the configuration"
+
+
+def _archetype_height(site: LayerSite) -> tuple[float | None, bool]:
+    """Return the STEBBS archetype height and whether it is the schema default."""
+    from ...core.site import ArchetypeProperties  # ruff: ignore[import-outside-top-level]
+
+    archetype = site.props.get("building_archetype", {})
+    if not isinstance(archetype, Mapping):
+        return None, False
+    if "archetype_height" not in archetype:
+        return ArchetypeProperties.model_fields["archetype_height"].default, True
+    return site.number(archetype["archetype_height"]), False
+
+
+def height_agreement(
+    site: LayerSite, *, layers: bool, stebbs: bool, spartacus: bool
+) -> list[Finding]:
+    """Compare the heights a site gives for its buildings and for its trees (#2931).
+
+    ``layers`` says the run reads ``vertical_layers`` (SPARTACUS or EHC),
+    ``stebbs`` that STEBBS is on and ``spartacus`` that SPARTACUS is on.
+    """
+    findings = []
+    bldgs = _block(site.cover.get("bldgs"))
+    sfr = surface_fraction(bldgs)
+    bldgh = site.number(bldgs.get("bldgh"))
+    if sfr is not None and sfr > 0 and bldgh is not None and bldgh > 0:
+        if layers:
+            findings.extend(_building_profile(site, bldgh))
+        if stebbs:
+            findings.extend(_building_archetype(site, bldgh))
+    if spartacus:
+        findings.extend(_tree_tops(site))
+    return findings
+
+
+def _building_profile(site: LayerSite, bldgh: float) -> list[Finding]:
+    heights = _layer_numbers(site, "height")
+    fractions = _layer_numbers(site, "building_frac")
+    if (
+        heights is None
+        or fractions is None
+        or len(heights) != len(fractions) + 1
+        or fractions[0] <= 0
+    ):
+        return []
+    implied = (
+        sum(f * (top - base) for f, base, top in zip(fractions, heights, heights[1:]))
+        / fractions[0]
+    )
+    difference = abs(bldgh - implied)
+    if difference <= _TOL:
+        return []
+    note = _defaults_note(site, ("height", "building_frac"))
+    return [
+        Finding(
+            "properties.land_cover.bldgs.bldgh",
+            f"Site '{site.name}': building height land_cover.bldgs.bldgh "
+            f"({_metres(bldgh)} m) differs by {_metres(difference)} m from the mean "
+            f"building height implied by vertical_layers.height and "
+            f"vertical_layers.building_frac ({_metres(implied)} m){note}. Both "
+            "describe the same buildings; check which is right.",
+            "building.height_profile_mismatch",
+        )
+    ]
+
+
+def _building_archetype(site: LayerSite, bldgh: float) -> list[Finding]:
+    archetype, default = _archetype_height(site)
+    if archetype is None or archetype == -999 or archetype <= 0:
+        return []
+    difference = abs(bldgh - archetype)
+    if difference <= _TOL:
+        return []
+    note = (
+        "; archetype_height is the schema default, not set in the configuration"
+        if default
+        else ""
+    )
+    return [
+        Finding(
+            "properties.land_cover.bldgs.bldgh",
+            f"Site '{site.name}': building height land_cover.bldgs.bldgh "
+            f"({_metres(bldgh)} m) differs by {_metres(difference)} m from the STEBBS "
+            f"building_archetype.archetype_height ({_metres(archetype)} m){note}. "
+            "Both describe the same buildings; check which is right.",
+            "building.height_archetype_mismatch",
+        )
+    ]
+
+
+def _tree_tops(site: LayerSite) -> list[Finding]:
+    heights = _layer_numbers(site, "height")
+    vegetation = _layer_numbers(site, "veg_frac")
+    if heights is None or vegetation is None or len(heights) != len(vegetation) + 1:
+        return []
+    vegetated = [i for i, f in enumerate(vegetation) if f > 0]
+    if not vegetated:
+        return []  # spartacus.lowest_layer_mismatch reports the missing trees.
+    top = heights[vegetated[-1] + 1]
+    domain = max(heights[1:])
+    findings = []
+    for surface, field in _TREE_HEIGHTS:
+        block = _block(site.cover.get(surface))
+        sfr = surface_fraction(block)
+        tree = site.number(block.get(field))
+        if sfr is None or sfr <= 0 or tree is None or tree == -999 or tree <= 0:
+            continue
+        # spartacus_geometry reports a tree above the whole domain.
+        if tree > domain or tree - top <= _TOL:
+            continue
+        note = _defaults_note(site, ("height", "veg_frac"))
+        findings.append(
+            Finding(
+                f"properties.land_cover.{surface}.{field}",
+                f"Site '{site.name}': tree height land_cover.{surface}.{field} "
+                f"({_metres(tree)} m) is {_metres(tree - top)} m above the top of the "
+                f"highest vertical layer with veg_frac > 0 (vertical_layers.height"
+                f"[{vegetated[-1] + 1}] = {_metres(top)} m){note}. SPARTACUS places "
+                "vegetation only in layers with veg_frac > 0; check which is right.",
+                "spartacus.tree_above_vegetation",
+            )
+        )
+    return findings
+
+
 def direct_albedo_on(site: LayerSite) -> bool:
     """Return True when the site's SPARTACUS block switches direct albedo on."""
     block = _block(site.props.get("spartacus"))

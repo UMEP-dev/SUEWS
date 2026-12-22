@@ -558,9 +558,8 @@ def _check_computed_roughness(
 ) -> ValidationResult | None:
     """Compare ``z`` with the highest limit over the porosity the trees can reach.
 
-    With ``lambdap_dependent`` and ``macdonald`` the limit can peak inside that
-    range, because low deciduous trees in leaf add plan area but lower the mean
-    height (#3077, #3089).
+    The limit can peak inside that range, because low deciduous trees in leaf add
+    plan area but lower the mean height (#3077, #3089, #3090).
     """
     initial = initial_dectr_porosity(site)
 

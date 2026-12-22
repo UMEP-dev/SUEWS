@@ -735,7 +735,7 @@ _TALL_DECIDUOUS = {
     **_porosity(0.6, 0.1, 0.6),
     "model.physics.roughness_sublayer": "most",
     _MOMENTUM: "variable",
-    f"{_Z}.value": 9.0,
+    f"{_Z}.value": 20.0,
 }
 # The RSL branch is chosen from these fractions and frontal areas.
 _RSL_DECIDUOUS = {
@@ -819,10 +819,21 @@ _COMPUTED_HEIGHT_CASES = _params(
     ),
     Case(
         "variable-high-enough",
-        {**_TALL_EVERGREENS, _MOMENTUM: "variable", f"{_Z}.value": 14.0},
+        {**_TALL_EVERGREENS, _MOMENTUM: "variable", f"{_Z}.value": 17.0},
     ),
     Case("too-low-partly-in-leaf", {**_MIXED_TREES, f"{_Z}.value": 10.0}, (_Z,)),
     Case("high-enough-partly-in-leaf", {**_MIXED_TREES, f"{_Z}.value": 12.0}),
+    # With the default method the limit peaks at 9.87 m, where the plan area index
+    # passes 0.35 (#3090).
+    Case(
+        "variable-too-low-partly-in-leaf",
+        {**_MIXED_TREES, _MOMENTUM: "variable", f"{_Z}.value": 9.8},
+        (_Z,),
+    ),
+    Case(
+        "variable-high-enough-partly-in-leaf",
+        {**_MIXED_TREES, _MOMENTUM: "variable", f"{_Z}.value": 9.9},
+    ),
     # Less than 1 mm below the limit, which lies between two steps of a coarse search.
     Case(
         "just-too-low-partly-in-leaf",
@@ -836,7 +847,7 @@ _COMPUTED_HEIGHT_CASES = _params(
         (_Z,),
     ),
     Case("too-low-in-leaf", _TALL_DECIDUOUS, (_Z,)),
-    Case("high-enough-in-leaf", {**_TALL_DECIDUOUS, f"{_Z}.value": 16.0}),
+    Case("high-enough-in-leaf", {**_TALL_DECIDUOUS, f"{_Z}.value": 21.1}),
     Case(
         "porosity-hardly-changes",
         {**_TALL_DECIDUOUS, **_porosity(0.6, 0.55, 0.6)},
@@ -883,12 +894,12 @@ _COMPUTED_HEIGHT_CASES = _params(
         "evergreens-just-above-uncovered-trees-ignored",
         {
             **_EVERGREEN_HALF,
-            f"{_Z}.value": 5.8,
+            f"{_Z}.value": 13.1,
             f"{_LAND}dectr.height_deciduous_tree.value": 500.0,
             f"{_LAND}dectr.fai_deciduous_tree.value": 99.0,
         },
     ),
-    Case("evergreens-just-below", {**_EVERGREEN_HALF, f"{_Z}.value": 5.73}, (_Z,)),
+    Case("evergreens-just-below", {**_EVERGREEN_HALF, f"{_Z}.value": 13.09}, (_Z,)),
     Case(
         "lambdap-plain-scalars",
         {
@@ -929,24 +940,24 @@ _COMPUTED_HEIGHT_CASES = _params(
         {
             **_TALL_DECIDUOUS,
             f"{_LAND}evetr.height_evergreen_tree.value": None,
-            f"{_Z}.value": 6.9,
+            f"{_Z}.value": 20.0,
         },
         (_Z,),
     ),
     Case(
         "starts-at-lowest-porosity",
-        {**_TALL_DECIDUOUS, **_porosity(0.1, 0.1, 0.6), f"{_Z}.value": 15.2},
+        {**_TALL_DECIDUOUS, **_porosity(0.1, 0.1, 0.6), f"{_Z}.value": 21.0},
         (_Z,),
     ),
     Case(
         "default-porosity-at-the-start",
-        {**_DEFAULT_POROSITY, f"{_Z}.value": 13.0},
+        {**_DEFAULT_POROSITY, f"{_Z}.value": 20.7},
         (_Z,),
         remove=(_POROSITY_ID,),
     ),
     Case(
         "default-porosity-in-leaf",
-        {**_DEFAULT_POROSITY, f"{_Z}.value": 14.5},
+        {**_DEFAULT_POROSITY, f"{_Z}.value": 20.9},
         (_Z,),
         remove=(_POROSITY_ID,),
     ),
@@ -967,7 +978,7 @@ _COMPUTED_HEIGHT_CASES = _params(
         {
             **_TALL_DECIDUOUS,
             f"{_LAND}bldgs.faibldg.value": None,
-            f"{_Z}.value": 6.9,
+            f"{_Z}.value": 20.0,
         },
         (_Z,),
     ),
@@ -1510,8 +1521,8 @@ def test_messages_name_the_facts_the_issues_ask_for() -> None:
         pytest.param(
             "forcing_height_above_computed_roughness",
             _TALL_DECIDUOUS,
-            ("(9)", "displacement height (13.44 m)", "roughness length (1.921 m)")
-            + ("must exceed 15.37", "deciduous trees reaches 0.1"),
+            ("(20)", "displacement height (18.41 m)", "roughness length (2.631 m)")
+            + ("must exceed 21.05", "deciduous trees reaches 0.1"),
             id="roughness",
         ),
         pytest.param(

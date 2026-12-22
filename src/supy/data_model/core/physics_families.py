@@ -468,23 +468,6 @@ def find_spelling_clashes(document: Any) -> list[tuple[str, SpellingClashError]]
     return found
 
 
-def drop_spelling_clashes(
-    document: dict, clashes: list[tuple[str, SpellingClashError]]
-) -> dict:
-    """Remove from *document*, in place, the place each clash says to remove.
-
-    *clashes* come from :func:`find_spelling_clashes` on the same document.
-    What is left is the document as its author would write it after
-    following each clash's message ("Use only ..."): every value is written
-    once, so the validator's checks read it as loading would (gh#2671).
-    """
-    for path, clash in clashes:
-        prefix = path.removesuffix(clash.remove)
-        for removal in clash.removals:
-            _drop_path(document, prefix + removal)
-    return document
-
-
 _STEBBS_PUBLIC_NAMES = {v: k for k, v in STEBBS_PUBLIC_KEY_ALIASES.items()}
 _PHYSICS_PUBLIC_NAMES = {v: k for k, v in PHYSICS_PUBLIC_KEY_ALIASES.items()}
 

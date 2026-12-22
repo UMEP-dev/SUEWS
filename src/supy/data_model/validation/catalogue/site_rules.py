@@ -57,6 +57,7 @@ from ..rules.site_kernels import (
     FIELD_MISSING,
     FIELD_NO_VALUE,
     SMALLEST_ROUGHNESS_LENGTH,
+    TREE_FRONTAL_AREA_FACTOR,
     check_dls_schedule_mismatch,
     check_forcing_height_gap,
     check_irrigation_engine_inputs,
@@ -557,8 +558,8 @@ def _check_computed_roughness(
 ) -> ValidationResult | None:
     """Compare ``z`` with the highest limit over the porosity the trees can reach.
 
-    With ``lambdap_dependent`` the limit can peak inside that range, because low
-    deciduous trees in leaf add plan area but lower the mean height (#3077).
+    The limit can peak inside that range, because low deciduous trees in leaf add
+    plan area but lower the mean height (#3077, #3089, #3090).
     """
     initial = initial_dectr_porosity(site)
 
@@ -717,8 +718,9 @@ def validate_macdonald_roughness_length(
 ) -> list[ValidationResult]:
     """Refuse the MacDonald method where it gives a roughness length of zero.
 
-    The method lowers the roughness length towards zero as the building
-    fraction nears 1 or the frontal area index nears zero. Paved, grass, bare
+    The method lowers the roughness length towards zero as the plan area of
+    buildings and trees, less the porosity of the trees, nears the whole site,
+    or as the frontal area index nears zero. Paved, grass, bare
     soil and water surfaces add their own roughness; without them nothing is
     left, and the wind profile has no value.
 
@@ -771,6 +773,96 @@ def validate_macdonald_roughness_length(
                 ),
             )
         )
+    return results
+
+
+@RulesRegistry.add_rule(
+    "macdonald_tree_frontal_area",
+    category="LAND_COVER",
+    blocking_class="advisory",
+    fix="none",
+    reads=(
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.{frontal_area_index,roughness_length_momentum}",
+        ),
+        *property_paths(
+            "land_cover.{evetr,dectr}.sfr",
+            "land_cover.evetr.fai_evergreen_tree",
+            "land_cover.dectr.fai_deciduous_tree",
+        ),
+    ),
+    depends_on=("land_cover",),
+    switch_paths=(
+        "model.physics.roughness_length_momentum",
+        "model.physics.frontal_area_index",
+    ),
+    when=lambda view: (
+        resolve_roughness_mom_code(view.physics.raw) == 3
+        and view.physics.code("frontal_area_index", 0) == 0
+    ),
+    when_description=(
+        "roughness_length_momentum is macdonald and frontal_area_index is observed"
+    ),
+    level="config_runnable",
+    codes=("land_cover.frontal_area",),
+)
+def validate_macdonald_tree_frontal_area(
+    context: ValidationContext,
+) -> list[ValidationResult]:
+    """Warn where the frontal area index of trees is too large for their cover.
+
+    The MacDonald method takes its roughness length from the frontal area
+    index. A value that stays the same while the trees become few makes a site
+    with hardly any trees as rough as a wood. The warning fires above three
+    times the index that ``frontal_area_index: modelled`` gives solid crowns,
+    1.655 times the fraction of the trees.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        At most one warning per site for each of the two tree types.
+
+    Notes
+    -----
+    - Trees with a fraction of zero are not checked: the model does not read
+      their frontal area index.
+    - A missing, null or non-numeric input is left to its own checks.
+    """
+    results: list[ValidationResult] = []
+    for site in _view(context).sites:
+        for name, _, fai_field, label in ROUGHNESS_ELEMENT_FIELDS:
+            if name == "bldgs":
+                continue
+            fraction = site.surface_sfr(name)
+            surface = site.model_surface(name) or {}
+            given = as_float(site.surface_field(name, surface, fai_field))
+            if fraction is None or fraction <= 0.0 or given is None:
+                continue
+            estimate = CROWN_FRONTAL_RATIO * fraction
+            if given <= TREE_FRONTAL_AREA_FACTOR * estimate:
+                continue
+            results.append(
+                _warning(
+                    site,
+                    "LAND_COVER",
+                    f"land_cover.{name}.{fai_field}",
+                    "land_cover.frontal_area",
+                    f"{site.model_name}: {fai_field} ({given:g}) is more than "
+                    f"{TREE_FRONTAL_AREA_FACTOR:g} times what crowns of usual shape "
+                    f"have on a land cover fraction of {fraction:g} (about "
+                    f"{estimate:.2g}). roughness_length_momentum: macdonald takes "
+                    f"its roughness length from this value. Give the frontal area "
+                    f"of the {label} divided by the area of the whole site, or use "
+                    "frontal_area_index: modelled.",
+                )
+            )
     return results
 
 

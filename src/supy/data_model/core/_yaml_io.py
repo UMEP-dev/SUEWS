@@ -464,9 +464,7 @@ def copy_admitted_data(data):
         return deepcopy(data)
 
 
-def detached_copy(
-    root, *, limit=MAX_REPEATED_ENTRIES, copy_leaf=deepcopy, preserve_tuples=False
-):
+def detached_copy(root, *, limit=MAX_REPEATED_ENTRIES, copy_leaf=deepcopy):
     """Copy only captured edges, independently for every admitted occurrence."""
     if copy_leaf is deepcopy:
         try:
@@ -474,10 +472,10 @@ def detached_copy(
         except _GeneralGraph:
             pass
     captured = _capture(root, limit)
-    return _materialise(root, captured, copy_leaf, preserve_tuples)
+    return _materialise(root, captured, copy_leaf)
 
 
-def _materialise(root, captured, copy_leaf, preserve_tuples):
+def _materialise(root, captured, copy_leaf):
     from ..validation.pipeline.document import _copy_mapping_key  # ruff: ignore[import-outside-top-level]
 
     def detach_key(key):
@@ -515,11 +513,7 @@ def _materialise(root, captured, copy_leaf, preserve_tuples):
             return factory(detach_key(item) for _, item in captured[id(node)])
         if type(node) is slice or _sequence(node):
             items = [materialise(value) for _, value in captured[id(node)]]
-            if type(node) is slice:
-                result = slice(*items)
-            else:
-                result = tuple(items) if preserve_tuples and isinstance(node, tuple) else items
-            return result
+            return slice(*items) if type(node) is slice else items
         try:
             return copy_leaf(node)
         except TypeError as exc:

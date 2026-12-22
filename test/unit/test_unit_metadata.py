@@ -6,7 +6,6 @@ Selector-dependent input fields must declare validated ``conditional_unit``
 metadata rather than placeholder prose strings or exemptions.
 """
 
-import copy
 import importlib
 import inspect
 import pkgutil
@@ -18,14 +17,13 @@ import pytest
 from supy.data_model import configuration, core
 from supy.data_model.core.human_activity import CO2Params
 from supy.data_model.core.hydro import StorageDrainParams
+from supy.data_model.core.model import GSModel, ModelPhysics
 from supy.data_model.core.site import Conductance, SnowParams
 from supy.data_model.core.unit_metadata import (
     CONDITIONAL_UNIT_KEY,
     ConditionalUnitCase,
     ConditionalUnitSpec,
-    iter_cf_unit_strings,
     resolve_conditional_unit_case,
-    validate_conditional_unit_binding,
 )
 from supy.data_model.forcing import FORCING_REGISTRY
 from supy.data_model.output import get_output_contract_catalogue
@@ -132,6 +130,13 @@ def unit_surfaces():
     }
 
 
+def _conditional_unit_specs(unit_surfaces):
+    return {
+        path: ConditionalUnitSpec.from_dict(extra[CONDITIONAL_UNIT_KEY])
+        for path, (_, _, extra) in unit_surfaces["input_conditional"].items()
+    }
+
+
 @pytest.mark.parametrize("surface", ["input", "forcing", "output"])
 def test_unit_metadata_parses(unit_surfaces, surface):
     """Every unconditional unit parses with zero field exceptions."""
@@ -147,7 +152,7 @@ def test_unit_metadata_parses(unit_surfaces, surface):
 
 
 def test_conditional_unit_metadata_is_valid_and_complete(unit_surfaces):
-    """Every conditional_unit binding resolves cleanly with valid CF branch units."""
+    """Each such field names a selector that exists and has a unit for each of its codes."""
     assert not unit_surfaces["duplicates"], (
         "Fields must not declare both 'unit' and 'conditional_unit': "
         f"{unit_surfaces['duplicates']}"
@@ -167,15 +172,18 @@ def test_conditional_unit_metadata_is_valid_and_complete(unit_surfaces):
         f"{sorted(expected_fields - set(conditional.keys()))}"
     )
 
-    specs: dict[str, ConditionalUnitSpec] = {}
-    for path, (owner, field_name, extra) in conditional.items():
-        spec = validate_conditional_unit_binding(
-            owner, field_name, extra, root_model=core.SUEWSConfig
+    # ``from_dict`` refuses a malformed entry and a branch unit that does not parse.
+    specs = _conditional_unit_specs(unit_surfaces)
+    selectors = {
+        (model.__name__, name): model.model_fields[name].json_schema_extra
+        for model, name in (
+            (StorageDrainParams, "drain_eq"),
+            (CO2Params, "type_traffic_rate"),
+            (ModelPhysics, "surface_conductance"),
         )
-        specs[path] = spec
-        for subpath, unit_text in iter_cf_unit_strings(spec):
-            parsed = parse_unit(unit_text)
-            assert not parsed.is_no_unit, f"{path}.{subpath}: unexpected NO_UNIT"
+    }
+    for path, spec in specs.items():
+        assert selectors[spec.selector_model, spec.selector_field]["unit"] is None, path
 
     # Every non-reference field on the three models carrying conditional units
     # must carry either 'unit' or 'conditional_unit', so deleting conditional_unit
@@ -203,6 +211,7 @@ def test_conditional_unit_metadata_is_valid_and_complete(unit_surfaces):
     assert dc1.cases["2"].unit == "kg m-2 h-1"
     assert dc1.cases["3"].kind == "formula"
     assert dc1.cases["3"].unit is None
+    assert dc1.cases["3"].depends_on == ("drain_coef_2",)
 
     dc2 = specs["StorageDrainParams.drain_coef_2"]
     assert dc2.selector == "drain_eq"
@@ -212,11 +221,13 @@ def test_conditional_unit_metadata_is_valid_and_complete(unit_surfaces):
 
     gqb = specs["Conductance.g_q_base"]
     assert gqb.selector == "model.physics.surface_conductance"
+    assert gqb.cases.keys() == {str(code.value) for code in GSModel}
     assert gqb.cases["1"].unit == "kg g-1"
     assert gqb.cases["2"].unit == "1"
 
     gqs = specs["Conductance.g_q_shape"]
     assert gqs.selector == "model.physics.surface_conductance"
+    assert gqs.cases.keys() == {str(code.value) for code in GSModel}
     assert gqs.cases["1"].unit == "g kg-1"
     assert gqs.cases["2"].kind == "empirical_base"
     assert gqs.cases["2"].unit is None
@@ -248,205 +259,53 @@ def test_unit_metadata_cf_units_when_available(unit_surfaces):
                 assert not parsed.is_unknown(), f"{surface}.{path}: {text}"
                 assert not parsed.is_no_unit(), f"{surface}.{path}: {text}"
 
-    for path, (owner, field_name, extra) in unit_surfaces["input_conditional"].items():
-        spec = validate_conditional_unit_binding(
-            owner, field_name, extra, root_model=core.SUEWSConfig
-        )
-        for subpath, text in iter_cf_unit_strings(spec):
-            parsed = cf_units.Unit(text)
-            assert not parsed.is_unknown(), f"input.{path}.{subpath}: {text}"
-            assert not parsed.is_no_unit(), f"input.{path}.{subpath}: {text}"
+    for path, spec in _conditional_unit_specs(unit_surfaces).items():
+        for case in spec.cases.values():
+            for text in (case.unit, case.basis_unit, case.log_unit, *case.base_units):
+                if text is not None:
+                    parsed = cf_units.Unit(text)
+                    assert not parsed.is_unknown(), f"input.{path}: {text}"
+                    assert not parsed.is_no_unit(), f"input.{path}: {text}"
 
 
-class TestConditionalUnitNegativeControls:
-    """Negative controls: removing or swapping selector metadata must fail."""
-
-    @staticmethod
-    def _cloned_extra(model_cls: type[BaseModel], field_name: str) -> dict[str, Any]:
-        extra = model_cls.model_fields[field_name].json_schema_extra
-        assert isinstance(extra, dict)
-        return copy.deepcopy(extra)
-
-    def test_removing_conditional_unit_is_rejected(self):
-        extra = self._cloned_extra(StorageDrainParams, "drain_coef_1")
-        extra.pop(CONDITIONAL_UNIT_KEY)
-        with pytest.raises(ValueError, match="missing 'conditional_unit'"):
-            validate_conditional_unit_binding(
-                StorageDrainParams, "drain_coef_1", extra, root_model=core.SUEWSConfig
-            )
-
-    @pytest.mark.parametrize("unit_value", ["1", None, "equation-dependent"])
-    def test_declaring_unit_alongside_conditional_unit_is_rejected(self, unit_value):
-        extra = self._cloned_extra(StorageDrainParams, "drain_coef_2")
-        extra["unit"] = unit_value
-        with pytest.raises(ValueError, match="must not declare both 'unit'"):
-            validate_conditional_unit_binding(
-                StorageDrainParams, "drain_coef_2", extra, root_model=core.SUEWSConfig
-            )
-
-    @pytest.mark.parametrize(
-        "removed_key",
-        [
-            "selector",
-            "selector_scope",
-            "selector_model",
-            "selector_field",
-            "cases",
-            "inactive_note",
-        ],
-    )
-    def test_removing_required_selector_key_is_rejected(self, removed_key):
-        extra = self._cloned_extra(Conductance, "g_q_base")
-        extra[CONDITIONAL_UNIT_KEY].pop(removed_key)
+def test_incomplete_conditional_unit_is_refused():
+    extra = Conductance.model_fields["g_q_base"].json_schema_extra
+    entry = extra[CONDITIONAL_UNIT_KEY]
+    for key in entry.keys() - {"activation_note"}:
         with pytest.raises(ValueError, match="missing required keys"):
-            validate_conditional_unit_binding(
-                Conductance, "g_q_base", extra, root_model=core.SUEWSConfig
-            )
+            ConditionalUnitSpec.from_dict({k: v for k, v in entry.items() if k != key})
 
-    def test_swapping_sibling_selector_to_physical_field_is_rejected(self):
-        extra = self._cloned_extra(StorageDrainParams, "drain_coef_1")
-        extra[CONDITIONAL_UNIT_KEY]["selector"] = "store_cap"
-        extra[CONDITIONAL_UNIT_KEY]["selector_field"] = "store_cap"
-        with pytest.raises(ValueError, match="must be a unitless selector"):
-            validate_conditional_unit_binding(
-                StorageDrainParams, "drain_coef_1", extra, root_model=core.SUEWSConfig
-            )
 
-    def test_swapping_sibling_selector_to_self_or_conditional_peer_is_rejected(self):
-        self_extra = self._cloned_extra(StorageDrainParams, "drain_coef_2")
-        self_extra[CONDITIONAL_UNIT_KEY]["selector"] = "drain_coef_2"
-        self_extra[CONDITIONAL_UNIT_KEY]["selector_field"] = "drain_coef_2"
-        with pytest.raises(ValueError, match="cannot select its own unit"):
-            validate_conditional_unit_binding(
-                StorageDrainParams,
-                "drain_coef_2",
-                self_extra,
-                root_model=core.SUEWSConfig,
-            )
+_SCALED = {"basis_unit": "g kg-1", "log_unit": "kg g-1"}
 
-        peer_extra = self._cloned_extra(StorageDrainParams, "drain_coef_2")
-        peer_extra[CONDITIONAL_UNIT_KEY]["selector"] = "drain_coef_1"
-        peer_extra[CONDITIONAL_UNIT_KEY]["selector_field"] = "drain_coef_1"
-        with pytest.raises(ValueError, match="must be a unitless selector"):
-            validate_conditional_unit_binding(
-                StorageDrainParams,
-                "drain_coef_2",
-                peer_extra,
-                root_model=core.SUEWSConfig,
-            )
 
-    def test_swapping_sibling_selector_to_legacy_alias_is_rejected(self):
-        extra = self._cloned_extra(CO2Params, "traffic_rate")
-        extra[CONDITIONAL_UNIT_KEY]["selector"] = "trafficunits"
-        extra[CONDITIONAL_UNIT_KEY]["selector_field"] = "trafficunits"
-        with pytest.raises(ValueError, match="not found on CO2Params"):
-            validate_conditional_unit_binding(
-                CO2Params, "traffic_rate", extra, root_model=core.SUEWSConfig
-            )
-
-    def test_swapping_config_selector_to_legacy_alias_is_rejected(self):
-        extra = self._cloned_extra(Conductance, "g_q_base")
-        extra[CONDITIONAL_UNIT_KEY]["selector"] = "model.physics.gsmodel"
-        extra[CONDITIONAL_UNIT_KEY]["selector_field"] = "gsmodel"
-        with pytest.raises(ValueError, match="has no field 'gsmodel'"):
-            validate_conditional_unit_binding(
-                Conductance, "g_q_base", extra, root_model=core.SUEWSConfig
-            )
-
-    @pytest.mark.parametrize(
-        "wrong_field",
-        ["snow_use", "kdown_split_method", "emissions"],
+@pytest.mark.parametrize(
+    "case,message",
+    [
+        ({"kind": "cf", "unit": "equation-dependent"}, "not in the SUEWS unit vocab"),
+        # The unit follows from another coefficient, so none may be stated.
+        (
+            {
+                "kind": "formula",
+                "unit": "kg m-2 h-1",
+                "base_units": ("kg m-2", "h"),
+                "depends_on": ("drain_coef_2",),
+            },
+            "must not invent a fixed CF unit",
+        ),
+        ({"kind": "empirical_base", "unit": "1", **_SCALED}, "must not invent a fixed"),
+        (
+            {"kind": "empirical_base", **_SCALED, "log_unit": "kg kg-1"},
+            "exact reciprocal",
+        ),
+    ],
+)
+def test_wrong_branch_unit_is_refused(case, message):
+    ConditionalUnitCase(
+        label="right", kind="empirical_base", formula="f", expression="base", **_SCALED
     )
-    def test_swapping_config_selector_to_wrong_enum_is_rejected(self, wrong_field):
-        extra = self._cloned_extra(Conductance, "g_q_base")
-        extra[CONDITIONAL_UNIT_KEY]["selector"] = f"model.physics.{wrong_field}"
-        extra[CONDITIONAL_UNIT_KEY]["selector_field"] = wrong_field
-        with pytest.raises(ValueError, match="do not match"):
-            validate_conditional_unit_binding(
-                Conductance, "g_q_base", extra, root_model=core.SUEWSConfig
-            )
-
-    def test_swapping_config_selector_to_physical_path_is_rejected(self):
-        extra = self._cloned_extra(Conductance, "g_q_base")
-        extra[CONDITIONAL_UNIT_KEY]["selector"] = "sites.properties.conductance.g_k"
-        extra[CONDITIONAL_UNIT_KEY]["selector_model"] = "Conductance"
-        extra[CONDITIONAL_UNIT_KEY]["selector_field"] = "g_k"
-        with pytest.raises(ValueError, match="must be a unitless selector"):
-            validate_conditional_unit_binding(
-                Conductance, "g_q_base", extra, root_model=core.SUEWSConfig
-            )
-
-    def test_missing_or_extra_enum_case_is_rejected(self):
-        missing_extra = self._cloned_extra(Conductance, "g_q_base")
-        missing_extra[CONDITIONAL_UNIT_KEY]["cases"].pop("2")
-        with pytest.raises(ValueError, match="do not match GSModel values"):
-            validate_conditional_unit_binding(
-                Conductance, "g_q_base", missing_extra, root_model=core.SUEWSConfig
-            )
-
-        extra_case = self._cloned_extra(Conductance, "g_q_base")
-        extra_case[CONDITIONAL_UNIT_KEY]["cases"]["3"] = extra_case[
-            CONDITIONAL_UNIT_KEY
-        ]["cases"]["1"]
-        with pytest.raises(ValueError, match="do not match GSModel values"):
-            validate_conditional_unit_binding(
-                Conductance, "g_q_base", extra_case, root_model=core.SUEWSConfig
-            )
-
-    def test_formula_case_rejects_fixed_unit_or_dimensional_dependency(self):
-        with pytest.raises(ValueError, match="must not invent a fixed CF unit"):
-            ConditionalUnitCase(
-                label="Bad formula",
-                kind="formula",
-                unit="kg m-2 h-1",
-                expression="(kg m-2)^(1 - drain_coef_2) h-1",
-                base_units=("kg m-2", "h"),
-                depends_on=("drain_coef_2",),
-                formula="drain = drain_coef_1 * state**drain_coef_2 / nsh_real",
-            )
-
-        bad_dep_extra = self._cloned_extra(StorageDrainParams, "drain_coef_1")
-        bad_dep_extra[CONDITIONAL_UNIT_KEY]["cases"]["1"]["depends_on"] = ["store_cap"]
-        with pytest.raises(ValueError, match="must be dimensionless"):
-            validate_conditional_unit_binding(
-                StorageDrainParams,
-                "drain_coef_1",
-                bad_dep_extra,
-                root_model=core.SUEWSConfig,
-            )
-
-    @staticmethod
-    def test_empirical_base_rejects_fixed_unit_or_non_reciprocal_log_unit():
-        with pytest.raises(ValueError, match="must not invent a fixed CF unit"):
-            ConditionalUnitCase(
-                label="Bad empirical base",
-                kind="empirical_base",
-                unit="1",
-                expression="empirical power base",
-                basis_unit="g kg-1",
-                log_unit="kg g-1",
-                formula="g_dq = g_q_base + (1 - g_q_base) * (g_q_shape**dq)",
-            )
-
-        with pytest.raises(ValueError, match="exact reciprocal"):
-            ConditionalUnitCase(
-                label="Mismatched scale",
-                kind="empirical_base",
-                expression="empirical power base",
-                basis_unit="g kg-1",
-                log_unit="kg kg-1",
-                formula="g_dq = g_q_base + (1 - g_q_base) * (g_q_shape**dq)",
-            )
-
-    @staticmethod
-    def test_cf_case_rejects_prose_placeholder_unit():
-        with pytest.raises(UnitError, match="not in the SUEWS unit vocabulary"):
-            ConditionalUnitCase(
-                label="Bad CF",
-                kind="cf",
-                unit="equation-dependent",
-                formula="drain = ...",
-            )
+    with pytest.raises((UnitError, ValueError), match=message):
+        ConditionalUnitCase(label="wrong", formula="f", expression="base", **case)
 
 
 def test_snow_removal_limit_metadata_matches_swe_mm_and_exported_schema():

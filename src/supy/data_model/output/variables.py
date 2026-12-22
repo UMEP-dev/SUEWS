@@ -205,24 +205,6 @@ class OutputVariableRegistry(BaseModel):
         """
         return [v for v in self.variables if v.group == group]
 
-    def by_level(self, max_level: OutputLevel) -> List[OutputVariable]:
-        """Get variables up to specified output level.
-
-        Args:
-            max_level: Maximum output level to include
-
-        Returns:
-            List of variables with level <= max_level
-        """
-        # Handle both enum and int values (Pydantic may convert with use_enum_values)
-        max_val = max_level.value if isinstance(max_level, OutputLevel) else max_level
-        return [
-            v
-            for v in self.variables
-            if (v.level.value if isinstance(v.level, OutputLevel) else v.level)
-            <= max_val
-        ]
-
     def by_name(self, name: str) -> Optional[OutputVariable]:
         """Get variable by name.
 

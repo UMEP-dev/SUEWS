@@ -629,32 +629,7 @@ def test_every_derived_view_matches_the_ledger() -> None:
         "StebbsPhysics", own_only=True
     ) == pf.STEBBS_PUBLIC_KEY_ALIASES
 
-    # 2. DataFrame column maps (all 10 owners + combined)
-    per_owner_df = {
-        "ModelPhysics": df_renames.MODELPHYSICS_DF_RENAMES,
-        "SurfaceProperties": df_renames.SURFACEPROPERTIES_DF_RENAMES,
-        "LAIParams": df_renames.LAIPARAMS_DF_RENAMES,
-        "VegetatedSurfaceProperties": df_renames.VEGETATEDSURFACEPROPERTIES_DF_RENAMES,
-        "EvetrProperties": df_renames.EVETRPROPERTIES_DF_RENAMES,
-        "DectrProperties": df_renames.DECTRPROPERTIES_DF_RENAMES,
-        "SnowParams": df_renames.SNOWPARAMS_DF_RENAMES,
-        "CO2Params": df_renames.CO2PARAMS_DF_RENAMES,
-    }
-    for owner, table in per_owner_df.items():
-        assert table == fn.bridge_renames(owner, own_only=True), owner
-
-    for owner, table in (
-        ("ArchetypeProperties", df_renames.ARCHETYPEPROPERTIES_DF_RENAMES),
-        ("StebbsProperties", df_renames.STEBBSPROPERTIES_DF_RENAMES),
-    ):
-        expected_lower = {
-            old.lower(): new.lower()
-            for old, new in fn.bridge_renames(owner, own_only=True).items()
-            if old.lower() != new.lower()
-        }
-        assert table == expected_lower, owner
-
-    # 3. Site bridge legacy column maps
+    # 2. Site bridge legacy column maps
     assert {
         new: old
         for old, new in fn.bridge_renames(
@@ -666,7 +641,7 @@ def test_every_derived_view_matches_the_ledger() -> None:
         for old, new in fn.bridge_renames("StebbsProperties", own_only=True).items()
     } == site_mod.StebbsProperties._STEBBS_LEGACY_COL_NAMES
 
-    # 4. Config soil selector and soil-observation legacy key lists
+    # 3. Config soil selector and soil-observation legacy key lists
     assert cfg_mod._LEGACY_SOIL_SELECTORS == (
         "soil_moisture_deficit",
         "smdmethod",
@@ -679,7 +654,7 @@ def test_every_derived_view_matches_the_ledger() -> None:
         "obs_sm_smcap",
     }
 
-    # 5. Profile alias groups (hourly & 10-minute)
+    # 4. Profile alias groups (hourly & 10-minute)
     all_unguarded = fn.unguarded_renames(None)
     for section, canonical, names in prof_mod.TEN_MINUTE_PROFILE_ALIAS_GROUPS:
         expected_aliases = tuple(
@@ -691,7 +666,7 @@ def test_every_derived_view_matches_the_ledger() -> None:
         )
         assert names == (canonical, *expected_aliases), (section, canonical)
 
-    # 6. Documentation extractors (doc_utils & generate_temporal_profiles_rst)
+    # 5. Documentation extractors (doc_utils & generate_temporal_profiles_rst)
     expected_doc_legacy = {
         owner: latest
         for owner in fn.owners()
@@ -712,11 +687,11 @@ def test_every_derived_view_matches_the_ledger() -> None:
         sys.modules.pop(spec.name, None)
     assert all_unguarded == tp_mod._ALL_RENAMES
 
-    # 7. Converter loader tables match ledger unguarded renames per class
+    # 6. Converter loader tables match ledger unguarded renames per class
     loader_tables = yu._loader_rename_tables()
     assert set(loader_tables) <= set(fn.owners())
 
-    # 8. MCP knowledge lookup matches ledger bridge_renames(None) when installed
+    # 7. MCP knowledge lookup matches ledger bridge_renames(None) when installed
     if importlib.util.find_spec("suews_mcp.tools.knowledge") is not None:
         mcp_knowledge = importlib.import_module("suews_mcp.tools.knowledge")
 
@@ -2176,7 +2151,8 @@ def test_pr2a_r7_ohm_parent(parent):
         "storage_heat_method": {"ohm": {"include_qf": False}},
         "ohm_inc_qf": True,
     })
-    ranked, issues = engine.read_without_spelling_clashes(cfg, first_phase="A")
+    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
+    ranked, issues = entry.ranked, entry.entry_issues("A")
     assert len(issues) == 2
     assert cfg_mod.SUEWSConfig.from_dict(ranked).model.physics == (
         cfg_mod.SUEWSConfig.from_dict(control).model.physics
@@ -2192,7 +2168,8 @@ def test_pr2a_r7_output_parent(winner):
     cfg = {"schema_version": "2026.6.dev24", "model": {"control": {
         "output_file": {"path": "older", "dir": "stale"}, "output": winner,
     }}}
-    ranked, issues = engine.read_without_spelling_clashes(cfg, first_phase="A")
+    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
+    ranked, issues = entry.ranked, entry.entry_issues("A")
     assert ranked["model"]["control"] == {"output": winner}
     assert {i.yaml_path for i in issues} == {"model.control.output_file", "model.control.output_file.path"}
     assert all(i.rule_id == "spelling_clash" for i in issues)
@@ -2209,8 +2186,8 @@ def test_pr2a_r7_malformed_spine(model):
 
 def test_pr2a_r7_skipped_migration():
     cfg = {"schema_version": "2026.6.5", "model": {}, "sites": {}}
-    assert cfg_mod.convert_to_current_schema(cfg) == (cfg, None, None)
-    assert yu.to_current_schema(cfg).source_label is None
+    current = yu.to_current_schema(cfg)
+    assert (current.document, current.source_label) == (cfg, None)
 
 
 def test_pr2a_r7_deleted_label():
@@ -2298,7 +2275,8 @@ def test_pr2a_r8_ohm_numeric(parent):
     cfg["model"]["physics"].update(
         storage_heat_method={"ohm": {"include_qf": False}}, ohm_inc_qf=True
     )
-    ranked, issues = engine.read_without_spelling_clashes(cfg, first_phase="A")
+    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
+    ranked, issues = entry.ranked, entry.entry_issues("A")
     assert len(issues) == 2
     assert ranked == control
     _check_ohm_control(cfg, ranked, control)
@@ -2341,7 +2319,8 @@ def test_pr2a_r8_displaced_ohm(historical, flat):
         winner[parent] = {"ohm": {"include_qf": True}}
     else:
         winner["ohm_inc_qf"] = "include"
-    ranked, issues = engine.read_without_spelling_clashes(cfg, first_phase="A")
+    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
+    ranked, issues = entry.ranked, entry.entry_issues("A")
     assert len(issues) == 1 + int(flat)
     assert ranked == control
     current = yu.to_current_schema(ranked).document

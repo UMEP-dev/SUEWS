@@ -38,7 +38,7 @@ from supy.data_model.core import _yaml_io, field_names as ledger  # ruff: ignore
 from supy.data_model.core._yaml_io import safe_dump_yaml  # ruff: ignore[import-private-name]
 from supy.data_model.core.config import (
     SUEWSConfig,
-    convert_to_current_schema,
+    _convert_mapping,
     logger_supy,
 )
 from supy.data_model.validation import engine
@@ -528,7 +528,9 @@ def test_explicit_label_loader_routes(label, release, tmp_path):
         )
     assert document == original
     for value, where in ((document, "configuration"), (source, str(source))):
-        converted, source_label, notice = convert_to_current_schema(document, where)
+        converted, source_label, notice = _convert_mapping(
+            document, where, to_current_schema
+        )
         assert source_label == str(label)
         assert converted["schema_version"] == CURRENT_SCHEMA_VERSION
         assert "soil_moisture_deficit" not in converted["model"]["physics"]
@@ -1229,12 +1231,11 @@ def test_r6_read_only_mappings_take_the_dictionary_route():
         mode="json"
     ) == from_dict
 
-    plain = convert_to_current_schema(deepcopy(document))
-    frozen = convert_to_current_schema(_frozen(deepcopy(document)))
-    assert plain[1] == "2026.5"
-    assert frozen[0] == plain[0]
-    assert frozen[1:] == plain[1:]
-    assert isinstance(frozen[0], dict)
+    plain = to_current_schema(deepcopy(document))
+    frozen = to_current_schema(_frozen(deepcopy(document)))
+    assert plain.source_label == "2026.5"
+    assert frozen == plain
+    assert isinstance(frozen.document, dict)
 
 
 @pytest.mark.parametrize(
@@ -1260,8 +1261,7 @@ def test_r6_june_refuses_two_spellings_of_one_snow_field(spellings):
         resolve_document_schema,
         SchemaMigrator().migrate,
         to_current_schema,
-        convert_to_current_schema,
-        SUEWSConfig.from_dict,
+            SUEWSConfig.from_dict,
     ],
 )
 def test_r7_mapping_proxies(route, top_level):
@@ -1293,8 +1293,7 @@ def test_r7_proxy_fast_path(label):
     "route",
     [
         SUEWSConfig.from_dict,
-        convert_to_current_schema,
-        matching_releases,
+            matching_releases,
         resolve_document_schema,
         to_current_schema,
         SchemaMigrator().migrate,
@@ -1328,7 +1327,7 @@ def test_r7_yaml_alias_limits(tmp_path, from_file, recursive):
         if from_file:
             SUEWSConfig.from_yaml(source)
         else:
-            convert_to_current_schema(yaml.safe_load(text))
+            to_current_schema(yaml.safe_load(text))
 
 
 @pytest.mark.parametrize(("left", "right"), list(itertools.combinations(MASTER_SPELLINGS, 2)))
@@ -1356,7 +1355,7 @@ def test_r7_readable_master_decomposition(name, enabled, parameters):
 @pytest.mark.parametrize(
     "route",
     [SUEWSConfig.from_yaml, SUEWSConfig.from_dict, to_current_schema,
-     SchemaMigrator().migrate, convert_to_current_schema, upgrade_yaml],
+     SchemaMigrator().migrate, upgrade_yaml],
 )
 def test_r8_independent_selectors(tmp_path, route):
     text = (FIXTURES / "2026.6.5.yml").read_text(encoding="utf-8")
@@ -1381,8 +1380,6 @@ def test_r8_independent_selectors(tmp_path, route):
     assert source.read_text(encoding="utf-8") == text
     if route == to_current_schema:
         result = result.document
-    elif route == convert_to_current_schema:
-        result = result[0]
     if not isinstance(result, SUEWSConfig):
         result = SUEWSConfig.from_dict(result)
     selected = result.model.physics.model_dump(mode="json")
@@ -1394,7 +1391,7 @@ def test_r8_independent_selectors(tmp_path, route):
 @pytest.mark.parametrize(
     "route",
     [matching_releases, to_current_schema, SchemaMigrator().migrate,
-     SUEWSConfig.from_dict, SUEWSConfig.from_yaml, convert_to_current_schema],
+     SUEWSConfig.from_dict, SUEWSConfig.from_yaml],
 )
 def test_r8_depth_limit(tmp_path, route, shared):
     if shared:
@@ -1427,7 +1424,7 @@ def _assert_plain(data):
 @pytest.mark.parametrize(
     "route",
     [matching_releases, to_current_schema, SchemaMigrator().migrate,
-     SUEWSConfig.from_dict, convert_to_current_schema],
+     SUEWSConfig.from_dict],
 )
 def test_r8_frozen_sequences(route, current):
     original = release_document("2026.6.5")
@@ -1444,8 +1441,6 @@ def test_r8_frozen_sequences(route, current):
         assert result == expected
         if route == to_current_schema:
             result = result.document
-        elif route == convert_to_current_schema:
-            result = result[0]
         _assert_plain(result)
     assert frozen == deep_freeze(original)
 
@@ -2158,7 +2153,6 @@ def test_r28_failed_validation_leaves_input_untouched(monkeypatch, caplog):
         SUEWSConfig.model_validate(data)
     assert data == {"schema_version": "2026.4", "sites": {}}
     assert "converted in memory" not in caplog.text
-    assert convert_to_current_schema(data) == (data, None, None)
 
 
 def test_r20_quoted_numeric_advisories(capsys):

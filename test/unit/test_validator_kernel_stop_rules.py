@@ -735,7 +735,7 @@ _TALL_DECIDUOUS = {
     **_porosity(0.6, 0.1, 0.6),
     "model.physics.roughness_sublayer": "most",
     _MOMENTUM: "variable",
-    f"{_Z}.value": 9.0,
+    f"{_Z}.value": 20.0,
 }
 # The RSL branch is chosen from these fractions and frontal areas.
 _RSL_DECIDUOUS = {
@@ -811,13 +811,29 @@ _COMPUTED_HEIGHT_CASES = _params(
         {**_TALL_EVERGREENS, _MOMENTUM: "lambdap_dependent"},
         (_Z,),
     ),
-    Case("macdonald-lower-heights", {**_TALL_EVERGREENS, _MOMENTUM: "macdonald"}),
+    # The model counted buildings only in the plan area until #3089, and this passed.
+    Case(
+        "macdonald-below-computed",
+        {**_TALL_EVERGREENS, _MOMENTUM: "macdonald"},
+        (_Z,),
+    ),
     Case(
         "variable-high-enough",
-        {**_TALL_EVERGREENS, _MOMENTUM: "variable", f"{_Z}.value": 14.0},
+        {**_TALL_EVERGREENS, _MOMENTUM: "variable", f"{_Z}.value": 17.0},
     ),
     Case("too-low-partly-in-leaf", {**_MIXED_TREES, f"{_Z}.value": 10.0}, (_Z,)),
     Case("high-enough-partly-in-leaf", {**_MIXED_TREES, f"{_Z}.value": 12.0}),
+    # With the default method the limit peaks at 9.87 m, where the plan area index
+    # passes 0.35 (#3090).
+    Case(
+        "variable-too-low-partly-in-leaf",
+        {**_MIXED_TREES, _MOMENTUM: "variable", f"{_Z}.value": 9.8},
+        (_Z,),
+    ),
+    Case(
+        "variable-high-enough-partly-in-leaf",
+        {**_MIXED_TREES, _MOMENTUM: "variable", f"{_Z}.value": 9.9},
+    ),
     # Less than 1 mm below the limit, which lies between two steps of a coarse search.
     Case(
         "just-too-low-partly-in-leaf",
@@ -831,7 +847,7 @@ _COMPUTED_HEIGHT_CASES = _params(
         (_Z,),
     ),
     Case("too-low-in-leaf", _TALL_DECIDUOUS, (_Z,)),
-    Case("high-enough-in-leaf", {**_TALL_DECIDUOUS, f"{_Z}.value": 16.0}),
+    Case("high-enough-in-leaf", {**_TALL_DECIDUOUS, f"{_Z}.value": 21.1}),
     Case(
         "porosity-hardly-changes",
         {**_TALL_DECIDUOUS, **_porosity(0.6, 0.55, 0.6)},
@@ -878,12 +894,12 @@ _COMPUTED_HEIGHT_CASES = _params(
         "evergreens-just-above-uncovered-trees-ignored",
         {
             **_EVERGREEN_HALF,
-            f"{_Z}.value": 5.8,
+            f"{_Z}.value": 13.1,
             f"{_LAND}dectr.height_deciduous_tree.value": 500.0,
             f"{_LAND}dectr.fai_deciduous_tree.value": 99.0,
         },
     ),
-    Case("evergreens-just-below", {**_EVERGREEN_HALF, f"{_Z}.value": 5.73}, (_Z,)),
+    Case("evergreens-just-below", {**_EVERGREEN_HALF, f"{_Z}.value": 13.09}, (_Z,)),
     Case(
         "lambdap-plain-scalars",
         {
@@ -907,7 +923,7 @@ _COMPUTED_HEIGHT_CASES = _params(
         {
             **_MACDONALD,
             "model.physics.frontal_area_index": "modelled",
-            f"{_Z}.value": 9.9,
+            f"{_Z}.value": 15.79,
         },
         (_Z,),
     ),
@@ -916,7 +932,7 @@ _COMPUTED_HEIGHT_CASES = _params(
         {
             **_MACDONALD,
             "model.physics.frontal_area_index": "observed",
-            f"{_Z}.value": 8.82,
+            f"{_Z}.value": 15.6,
         },
     ),
     Case(
@@ -924,24 +940,24 @@ _COMPUTED_HEIGHT_CASES = _params(
         {
             **_TALL_DECIDUOUS,
             f"{_LAND}evetr.height_evergreen_tree.value": None,
-            f"{_Z}.value": 6.9,
+            f"{_Z}.value": 20.0,
         },
         (_Z,),
     ),
     Case(
         "starts-at-lowest-porosity",
-        {**_TALL_DECIDUOUS, **_porosity(0.1, 0.1, 0.6), f"{_Z}.value": 15.2},
+        {**_TALL_DECIDUOUS, **_porosity(0.1, 0.1, 0.6), f"{_Z}.value": 21.0},
         (_Z,),
     ),
     Case(
         "default-porosity-at-the-start",
-        {**_DEFAULT_POROSITY, f"{_Z}.value": 13.0},
+        {**_DEFAULT_POROSITY, f"{_Z}.value": 20.7},
         (_Z,),
         remove=(_POROSITY_ID,),
     ),
     Case(
         "default-porosity-in-leaf",
-        {**_DEFAULT_POROSITY, f"{_Z}.value": 14.5},
+        {**_DEFAULT_POROSITY, f"{_Z}.value": 20.9},
         (_Z,),
         remove=(_POROSITY_ID,),
     ),
@@ -962,7 +978,7 @@ _COMPUTED_HEIGHT_CASES = _params(
         {
             **_TALL_DECIDUOUS,
             f"{_LAND}bldgs.faibldg.value": None,
-            f"{_Z}.value": 6.9,
+            f"{_Z}.value": 20.0,
         },
         (_Z,),
     ),
@@ -1121,8 +1137,8 @@ _MACDONALD_CASES = _params(
         {_MOMENTUM: "macdonald", **_cover(bldgs=1.0, paved=5e-5)},
         (_MOMENTUM,),
     ),
-    # Trees add no roughness of their own: the computed length is 1.9e-102 m,
-    # which runs, and 2.8e-316 m, which stops.
+    # Trees add no roughness of their own: the computed length is 2.6e-131 m,
+    # which runs, and zero, which stops.
     Case(
         "a-few-trees",
         {_MOMENTUM: "macdonald", **_cover(bldgs=0.9999, dectr=1e-4)},
@@ -1163,8 +1179,9 @@ _MACDONALD_CASES = _params(
         "no-ground-usual-frontal-area",
         {_MOMENTUM: "macdonald", **_cover(bldgs=0.38, dectr=0.62)},
     ),
-    # The model takes a frontal area index of at least 1e-5, which leaves
-    # 1.0e-145 m here; the morphology rule refuses the zeros.
+    # The model takes a frontal area index of at least 1e-5. That is too little
+    # where the trees in leaf leave a twentieth of the plan area open; the
+    # morphology rule refuses the zeros.
     Case(
         "no-ground-no-frontal-area",
         {
@@ -1173,6 +1190,7 @@ _MACDONALD_CASES = _params(
             f"{_LAND}bldgs.faibldg.value": 0.0,
             f"{_LAND}dectr.fai_deciduous_tree.value": 0.0,
         },
+        (_MOMENTUM,),
     ),
     Case(
         "nearly-full-cover-small-frontal-area",
@@ -1200,6 +1218,134 @@ _MACDONALD_CASES = _params(
         "null-building-fraction",
         {_MOMENTUM: "macdonald", **_cover(bldgs=None)},
         status="blocked",
+    ),
+)
+
+# Rules whose findings let the run go ahead.
+_WARNING_RULES = {"macdonald_tree_frontal_area"}
+_DECIDUOUS_FRONT = f"{_LAND}dectr.fai_deciduous_tree"
+_EVERGREEN_FRONT = f"{_LAND}evetr.fai_evergreen_tree"
+
+_TREE_FRONT_CASES = _params(
+    "macdonald_tree_frontal_area",
+    # Issue examples (#3089).
+    Case("sample", {_MOMENTUM: "macdonald"}, (_DECIDUOUS_FRONT,)),
+    Case(
+        "within-the-limit",
+        {_MOMENTUM: "macdonald", f"{_DECIDUOUS_FRONT}.value": 0.09},
+    ),
+    Case("lambdap", {_MOMENTUM: "lambdap_dependent"}, status="not_applicable"),
+    Case(
+        "modelled-frontal-area",
+        {_MOMENTUM: "macdonald", "model.physics.frontal_area_index": "modelled"},
+        status="not_applicable",
+    ),
+    Case(
+        "just-above-the-limit",
+        {_MOMENTUM: "macdonald", f"{_DECIDUOUS_FRONT}.value": 0.0994},
+        (_DECIDUOUS_FRONT,),
+    ),
+    Case(
+        "just-below-the-limit",
+        {_MOMENTUM: "macdonald", f"{_DECIDUOUS_FRONT}.value": 0.0993},
+    ),
+    Case(
+        "both-tree-types",
+        {_MOMENTUM: "macdonald", **_cover(evetr=0.01, dectr=0.01, grass=0.98)},
+        (_DECIDUOUS_FRONT, _EVERGREEN_FRONT),
+    ),
+    Case(
+        "null-frontal-area",
+        {_MOMENTUM: "macdonald", f"{_DECIDUOUS_FRONT}.value": None},
+    ),
+    # Independent counter-examples.
+    Case(
+        "both-within-the-limit",
+        {
+            _MOMENTUM: "macdonald",
+            f"{_LAND}paved.sfr.value": 0.25,
+            f"{_LAND}dectr.sfr.value": 0.10,
+            f"{_LAND}evetr.sfr.value": 0.10,
+            f"{_DECIDUOUS_FRONT}.value": 0.49,
+            f"{_EVERGREEN_FRONT}.value": 0.001,
+        },
+    ),
+    Case(
+        "porosity-and-height-do-not-count",
+        {
+            _MOMENTUM: "macdonald",
+            f"{_DECIDUOUS_FRONT}.value": 0.0994,
+            f"{_LAND}dectr.height_deciduous_tree.value": 20.0,
+            f"{_POROSITY_ID}.value": 0.9,
+        },
+        (_DECIDUOUS_FRONT,),
+    ),
+    Case(
+        "one-type-over-but-not-the-sum",
+        {
+            _MOMENTUM: "macdonald",
+            f"{_LAND}paved.sfr.value": 0.33,
+            f"{_LAND}evetr.sfr.value": 0.10,
+            f"{_EVERGREEN_FRONT}.value": 0.40,
+            f"{_DECIDUOUS_FRONT}.value": 0.11,
+        },
+        (_DECIDUOUS_FRONT,),
+    ),
+    Case(
+        "both-types-just-over",
+        {
+            _MOMENTUM: "macdonald",
+            f"{_LAND}paved.sfr.value": 0.33,
+            f"{_LAND}evetr.sfr.value": 0.10,
+            f"{_EVERGREEN_FRONT}.value": 0.50,
+            f"{_DECIDUOUS_FRONT}.value": 0.10,
+        },
+        (_DECIDUOUS_FRONT, _EVERGREEN_FRONT),
+    ),
+    Case(
+        "null-deciduous-does-not-hide-evergreen",
+        {
+            _MOMENTUM: "macdonald",
+            f"{_LAND}grass.sfr.value": 0.0,
+            f"{_LAND}evetr.sfr.value": 0.03,
+            f"{_EVERGREEN_FRONT}.value": 0.15,
+            f"{_DECIDUOUS_FRONT}.value": None,
+        },
+        (_EVERGREEN_FRONT,),
+    ),
+    Case(
+        "second-site-only",
+        {
+            _MOMENTUM: "macdonald",
+            **_SITE_2,
+            f"{_LAND}dectr.sfr.value": 0.0,
+            f"{_LAND}grass.sfr.value": 0.05,
+        },
+        (_DECIDUOUS_FRONT.replace("sites[0]", "sites[1]"),),
+    ),
+    Case(
+        "plain-numbers",
+        {
+            _MOMENTUM: "macdonald",
+            f"{_LAND}dectr.sfr": 0.04,
+            f"{_LAND}grass.sfr": 0.01,
+            _DECIDUOUS_FRONT: 0.20,
+        },
+        (_DECIDUOUS_FRONT,),
+    ),
+    Case(
+        "null-fraction",
+        {
+            _MOMENTUM: "macdonald",
+            f"{_LAND}dectr.sfr.value": None,
+            f"{_LAND}grass.sfr.value": 0.05,
+        },
+        status="blocked",
+    ),
+    Case(
+        "fixed-with-excessive-values",
+        {f"{_LAND}grass.sfr.value": 0.02, f"{_LAND}evetr.sfr.value": 0.01},
+        status="not_applicable",
     ),
 )
 
@@ -1296,10 +1442,11 @@ _CANOPY_CASES = _params(
         *_PAIRING_CASES,
         *_MACDONALD_CASES,
         *_CANOPY_CASES,
+        *_TREE_FRONT_CASES,
     ],
 )
 def test_rule_gives_each_example_its_stated_outcome(rule_id: str, case: Case) -> None:
-    """The rule reports exactly the stated paths, as errors that stop the run."""
+    """The rule reports exactly the stated paths; an error stops the run."""
     report = supy.validate_config(
         _edited(case.edits, case.remove),
         mode=case.mode,
@@ -1309,8 +1456,9 @@ def test_rule_gives_each_example_its_stated_outcome(rule_id: str, case: Case) ->
     hits = [i for i in report.issues if rule_id in {i.rule_id, *i.also_reported_by}]
 
     assert {i.yaml_path for i in hits} == set(case.paths), hits
-    assert all(i.severity == "ERROR" for i in hits)
-    if case.paths:
+    severity = "WARNING" if rule_id in _WARNING_RULES else "ERROR"
+    assert all(i.severity == severity for i in hits)
+    if case.paths and severity == "ERROR":
         assert report.verdict == "cannot_run"
     (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule_id]
     assert record["status"] == case.status
@@ -1373,8 +1521,8 @@ def test_messages_name_the_facts_the_issues_ask_for() -> None:
         pytest.param(
             "forcing_height_above_computed_roughness",
             _TALL_DECIDUOUS,
-            ("(9)", "displacement height (13.44 m)", "roughness length (1.921 m)")
-            + ("must exceed 15.37", "deciduous trees reaches 0.1"),
+            ("(20)", "displacement height (18.41 m)", "roughness length (2.631 m)")
+            + ("must exceed 21.05", "deciduous trees reaches 0.1"),
             id="roughness",
         ),
         pytest.param(

@@ -29,7 +29,10 @@ from supy.data_model.configuration import CURRENT_SCHEMA_VERSION
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.model import LAIMethod
 from supy.data_model.core.type import Reference, RefValue
-from supy.data_model.validation.pipeline.structure_checks import find_extra_parameters
+from supy.data_model.validation.normalise import normalise_config
+from supy.data_model.validation.pipeline.structure_checks import (
+    find_extra_parameters_from_schema,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-ROUNDTRIP", "C-VALID")]
 
@@ -117,10 +120,8 @@ class TestSiteLongitudeInput:
             self._load(sample_config_dict, tmp_path, entry)
         assert "extra_forbidden" in str(exc.value)
 
-    def test_validation_reader_renames_nothing(self, tmp_path):
+    def test_validation_reader_renames_nothing(self):
         """The validator's reader renames no older spelling (gh#2671); metadata stays intact."""
-        from supy.data_model.validation.core.yaml_helpers import load_user_yaml_normalised
-
         data = {
             "lon": "root",
             "metadata": {"lon": 8, "lng": 9},
@@ -135,20 +136,17 @@ class TestSiteLongitudeInput:
             ],
         }
         expected = deepcopy(data)
-        path = _write_yaml(tmp_path, data)
-        original_bytes = path.read_bytes()
-        assert load_user_yaml_normalised(str(path)) == expected
-        assert path.read_bytes() == original_bytes
+        assert normalise_config(data).data == expected
+        assert data == expected
 
     def test_reference_only_input_keeps_canonical_fast_path(self, sample_config_dict, tmp_path):
-        from supy.data_model.validation.core.yaml_helpers import load_user_yaml_normalised
-
         ref = {"desc": "Longitude survey", "ID": "grid-1"}
         authored = {"value": 0.0, "ref": ref}
         sample_config_dict["sites"][0]["properties"]["lng"] = deepcopy(authored)
         path = _write_yaml(tmp_path, sample_config_dict)
         original_bytes = path.read_bytes()
-        assert load_user_yaml_normalised(str(path))["sites"][0]["properties"]["lng"] == authored
+        read = normalise_config(sample_config_dict).data
+        assert read["sites"][0]["properties"]["lng"] == authored
         loaded = SUEWSConfig.from_yaml(str(path)).sites[0].properties.lng
         assert loaded.value == 0
         assert loaded.ref.desc == ref["desc"]
@@ -180,25 +178,21 @@ class TestSiteLongitudeInput:
         assert normalised == original
         assert data == original
 
-    def test_unchecked_input_keeps_spelling_without_resolving_defaults(self, sample_config_dict, tmp_path):
-        """The reader keeps older spellings (gh#2671); unchecked data still needs full validation."""
-        from supy.data_model.validation.core.yaml_helpers import load_user_yaml_normalised
-
+    def test_unchecked_input_keeps_spelling_without_resolving_defaults(self, sample_config_dict):
+        """Unchecked data keeps older spellings (gh#2671) and still needs full validation."""
         props = sample_config_dict["sites"][0]["properties"]
         props["lon"] = props.pop("lng")
         paved = props["land_cover"]["paved"]
         value = paved.pop("soil_depth")
         paved["soildepth"] = value
-        path = _write_yaml(tmp_path, sample_config_dict)
-        prepared = load_user_yaml_normalised(str(path))
-        unchecked = SUEWSConfig.from_dict(prepared, use_conditional_validation=False)
+        unchecked = SUEWSConfig.from_dict(sample_config_dict, use_conditional_validation=False)
         raw = unchecked.sites[0]["properties"]
         assert raw["land_cover"]["paved"]["soildepth"] == value
         assert "soil_depth" not in raw["land_cover"]["paved"]
         assert raw["lon"] == props["lon"]
         assert "lng" not in raw
         with pytest.raises(ValueError, match=r"sites\[gridiv=1\]\.properties\.lon"):
-            SUEWSConfig.from_dict(prepared)
+            SUEWSConfig.from_dict(sample_config_dict)
 
 
 @pytest.mark.cfg
@@ -438,12 +432,6 @@ class TestDictInputHardening:
 # ===========================================================================
 
 @pytest.fixture
-def standard_data():
-    """Load the standard sample_config.yml as reference."""
-    return deepcopy(_sample_config_template())
-
-
-@pytest.fixture
 def sample_config_path():
     """Return the packaged sample configuration path."""
     return trv_supy_module / "sample_data" / "sample_config.yml"
@@ -459,8 +447,8 @@ def sample_config(sample_config_path):
 class TestToYamlRoundTrip:
     """Verify to_yaml() preserves state by default and supports clean exports."""
 
-    def test_clean_export_has_no_extra_parameters(self, sample_config, standard_data):
-        """Clean export should not add parameters absent from sample_config (#1288)."""
+    def test_clean_export_has_no_extra_parameters(self, sample_config):
+        """Clean export should not add parameters the data model does not know (#1288)."""
         # ARRANGE
         with tempfile.NamedTemporaryFile(
             encoding="utf-8", suffix=".yml", delete=False, mode="w"
@@ -473,12 +461,8 @@ class TestToYamlRoundTrip:
         with open(tmp_path, encoding="utf-8") as f:
             user_data = _load_yaml(f)
 
-        extra = find_extra_parameters(user_data, standard_data)
-
         # ASSERT
-        assert extra == [], (
-            f"to_yaml() produced extra parameters not in sample_config.yml: {extra}"
-        )
+        assert find_extra_parameters_from_schema(user_data) == []
 
         # Cleanup
         Path(tmp_path).unlink(missing_ok=True)

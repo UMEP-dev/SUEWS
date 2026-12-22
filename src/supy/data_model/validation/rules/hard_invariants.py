@@ -2068,14 +2068,6 @@ def check_active_profile_findings(profile: Any, label: str) -> list[tuple[str, s
     return findings
 
 
-def check_active_profile(profile: Any, label: str) -> list[str]:
-    """Check both consumed days after canonicalising keys and numeric strings.
-
-    A non-mapping *profile* (such as ``[]``) gives one error for the container.
-    """
-    return [message for _, message in check_active_profile_findings(profile, label)]
-
-
 def missing_setpoint_message(key: str) -> str:
     """Name the archetype field in both model and catalogue diagnostics."""
     requirement = (
@@ -2121,12 +2113,6 @@ def _covered_missing_entry(
             MISSING_ILLUMINANCE,
         )
     return None
-
-
-def _covered_missing(key: str, capacitance: int | None, shading: int | None) -> str | None:
-    """Messages for missing inputs already owned by other catalogue rules."""
-    entry = _covered_missing_entry(key, capacitance, shading)
-    return None if entry is None else entry[2]
 
 
 def _unused_air_setpoints(setpoint: int | None) -> set[str]:
@@ -2227,28 +2213,3 @@ def check_stebbs_required_findings(
             absent_fields_code(missing_paths),
         ))
     return entries
-
-
-def check_stebbs_required(
-    stebbs: Mapping[str, Any] | None,
-    archetype: Mapping[str, Any] | None,
-    *,
-    setpoint: int | None = 0,
-    capacitance: int | None = None,
-    include_covered: bool = True,
-) -> list[str]:
-    """Check presence independently of radiation sums, binary flow and metabolism values.
-
-    Model callers also need the existing setpoint, shading, daylight and
-    capacitance refusals. The catalogue emits those under their own rules.
-    """
-    return [
-        message
-        for _, _, message, _ in check_stebbs_required_findings(
-            stebbs,
-            archetype,
-            setpoint=setpoint,
-            capacitance=capacitance,
-            include_covered=include_covered,
-        )
-    ]

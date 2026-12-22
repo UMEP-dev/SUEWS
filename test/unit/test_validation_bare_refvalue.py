@@ -4,40 +4,30 @@ from __future__ import annotations
 
 from copy import deepcopy
 from importlib.resources import files
-from types import MappingProxyType
 
 import pytest
 import yaml
 
-from supy.data_model.validation.core.yaml_helpers import (
-    _nullify_biogenic_in_props,
-    collect_nullified_paths,
-    get_ref_or_bare,
-    nullify_co2_block_recursive,
-    set_ref_or_bare,
-)
+from supy.data_model.validation.core.yaml_helpers import get_ref_or_bare
 from supy.data_model.validation.engine import validate_config
 from supy.data_model.validation.normalise import normalise_config
 from supy.data_model.validation.pipeline import science_checks as phase_b
+from supy.data_model.validation.pipeline.document import nullify_tree_in_place
 from supy.data_model.validation.pipeline.structure_checks import (
     create_null_roof_wall_template,
-    find_extra_parameters,
-    find_missing_parameters,
     validate_nlayer_dimensions,
 )
 from supy.data_model.validation.pipeline.science_checks import (
-    _check_surface_parameters as phase_b_check_surface_parameters,
     adjust_land_cover_fractions,
     adjust_model_option_rcmethod,
     adjust_model_option_setpointmethod,
     adjust_model_option_stebbsmethod,
     adjust_seasonal_parameters,
     adjust_surface_temperatures,
-    update_temperature_parameters,
 )
 from supy.data_model.validation.catalogue import RulesRegistry
 from supy.data_model.validation.catalogue.other_rules import (
-    _check_surface_parameters as rules_check_surface_parameters,
+    _check_surface_parameters,
     validate_land_cover_consistency,
 )
 from supy.data_model.validation.catalogue.rules_core import (
@@ -50,8 +40,8 @@ from supy.data_model.validation.catalogue.stebbs_rules import (
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID")]
 
 
-def test_get_and_set_ref_or_bare_helpers():
-    """Shared helpers read and write both bare values and RefValue mappings cleanly."""
+def test_get_ref_or_bare():
+    """The shared helper reads both bare values and RefValue mappings cleanly."""
     assert get_ref_or_bare({"sfr": 0.4}, "sfr") == 0.4
     assert (
         get_ref_or_bare({"sfr": {"value": 0.4, "ref": {"desc": "GIS"}}}, "sfr") == 0.4
@@ -62,24 +52,6 @@ def test_get_and_set_ref_or_bare_helpers():
     assert get_ref_or_bare({"sfr": {"value": None}}, "sfr", 0.0) is None
     assert get_ref_or_bare({}, "sfr", 0.0) == 0.0
     assert get_ref_or_bare(None, "sfr", 0.0) == 0.0
-
-    container = {
-        "bare": 0.4,
-        "refval": {"value": 0.4, "ref": {"desc": "GIS"}},
-        "ro": MappingProxyType({"value": 0.4, "ref": {"desc": "readonly"}}),
-    }
-    set_ref_or_bare(container, "bare", 0.45)
-    assert container["bare"] == 0.45
-    assert isinstance(container["bare"], float)
-
-    set_ref_or_bare(container, "refval", 0.45)
-    assert container["refval"] == {"value": 0.45, "ref": {"desc": "GIS"}}
-
-    set_ref_or_bare(container, "ro", 0.45)
-    assert container["ro"] == {"value": 0.45, "ref": {"desc": "readonly"}}
-
-    set_ref_or_bare(container, "missing", 0.45)
-    assert container["missing"] == {"value": 0.45}
 
 
 def _zero_other_surfaces(*kept):
@@ -189,13 +161,8 @@ def test_validate_land_cover_consistency_bare_and_ref():
     )
 
 
-@pytest.mark.parametrize(
-    "checker",
-    [phase_b_check_surface_parameters, rules_check_surface_parameters],
-    ids=["phase_b", "other_rules"],
-)
-def test_check_surface_parameters_handles_bare_and_ref_nulls(checker):
-    """Both _check_surface_parameters implementations catch bare and RefValue nulls."""
+def test_check_surface_parameters_handles_bare_and_ref_nulls():
+    """``_check_surface_parameters`` catches bare and RefValue nulls."""
     props = {
         "sfr": 0.5,
         "alb": None,
@@ -204,28 +171,12 @@ def test_check_surface_parameters_handles_bare_and_ref_nulls(checker):
         "valid_bare": 0.15,
         "valid_ref": {"value": 0.95},
     }
-    missing = set(checker(props, "paved"))
+    missing = set(_check_surface_parameters(props, "paved"))
     assert missing == {"alb", "emis", "thermal_layers.dz", "thermal_layers.k"}
 
 
 def test_temperature_and_stebbs_updates_bare_and_ref(monkeypatch):
-    """update_temperature_parameters and adjust_surface_temperatures support bare and RefValue."""
-    bare_elem = {"temperature": [5.0] * 5, "tsfc": 5.0, "tin": 5.0}
-    updated_elem, params = update_temperature_parameters(bare_elem, 12.5)
-    assert params == ["temperature", "tsfc", "tin"]
-    assert updated_elem == {"temperature": [12.5] * 5, "tsfc": 12.5, "tin": 12.5}
-
-    ref_elem = {
-        "temperature": {"value": [5.0] * 5, "ref": {"desc": "t"}},
-        "tsfc": {"value": 5.0, "ref": {"desc": "s"}},
-        "tin": {"value": 5.0, "ref": {"desc": "i"}},
-    }
-    updated_ref, ref_params = update_temperature_parameters(ref_elem, 12.5)
-    assert ref_params == ["temperature", "tsfc", "tin"]
-    assert updated_ref["temperature"] == {"value": [12.5] * 5, "ref": {"desc": "t"}}
-    assert updated_ref["tsfc"] == {"value": 12.5, "ref": {"desc": "s"}}
-    assert updated_ref["tin"] == {"value": 12.5, "ref": {"desc": "i"}}
-
+    """adjust_surface_temperatures supports bare values and RefValue mappings."""
     monkeypatch.setattr(
         "supy.data_model.validation.pipeline.science_checks.get_mean_monthly_air_temperature",
         lambda lat, lng, month: 14.0,
@@ -258,6 +209,11 @@ def test_temperature_and_stebbs_updates_bare_and_ref(monkeypatch):
                 },
                 "initial_states": {
                     "paved": {"temperature": [5.0] * 5, "tsfc": 5.0, "tin": 5.0},
+                    "bldgs": {
+                        "temperature": {"value": [5.0] * 5, "ref": {"desc": "t"}},
+                        "tsfc": {"value": 5.0, "ref": {"desc": "s"}},
+                        "tin": {"value": 5.0, "ref": {"desc": "i"}},
+                    },
                 },
             }
         ]
@@ -272,12 +228,14 @@ def test_temperature_and_stebbs_updates_bare_and_ref(monkeypatch):
     props_out = updated["sites"][0]["properties"]
     assert props_out["temperature_air_month_mean_diffmax"] == 8.5
     assert props_out["temperature_air_annual_mean"] == 11.2
-    assert updated["sites"][0]["initial_states"]["paved"] == {
-        "temperature": [14.0] * 5,
-        "tsfc": 14.0,
-        "tin": 14.0,
+    states = updated["sites"][0]["initial_states"]
+    assert states["paved"] == {"temperature": [14.0] * 5, "tsfc": 14.0, "tin": 14.0}
+    assert states["bldgs"] == {
+        "temperature": {"value": [14.0] * 5, "ref": {"desc": "t"}},
+        "tsfc": {"value": 14.0, "ref": {"desc": "s"}},
+        "tin": {"value": 14.0, "ref": {"desc": "i"}},
     }
-    assert len(adjustments) == 5
+    assert len(adjustments) == 6
 
 
 def test_adjust_seasonal_parameters_bare_and_ref_preserved(monkeypatch):
@@ -882,45 +840,24 @@ def test_rcmethod_keeps_fractions_nullified_when_stebbs_off():
     assert not [a for a in adjustments if "capacitance == 0" in str(a.reason)]
 
 
-def test_co2_nullifier_keeps_ref_only_metadata_and_reports_lists():
-    """The CO2 nullifier skips ref-only placeholders; nulled lists are reported."""
+def test_clearing_keeps_ref_only_metadata_and_reports_lists():
+    """Clearing a block skips ref-only placeholders and reports the cleared lists."""
     block = {
         "co2_point_source": {"ref": {"desc": "placeholder", "DOI": "x"}},
         "ef_umolco2perj": {"value": [1.0, 2.0], "ref": {"desc": "ef"}},
         "enef_v_jkm": 3.0,
-    }
-    before = deepcopy(block)
-
-    nullify_co2_block_recursive(block)
-
-    assert block["co2_point_source"] == {"ref": {"desc": "placeholder", "DOI": "x"}}
-    assert block["ef_umolco2perj"] == {"value": [None, None], "ref": {"desc": "ef"}}
-    assert block["enef_v_jkm"] is None
-    assert collect_nullified_paths(before, block) == ["ef_umolco2perj", "enef_v_jkm"]
-
-
-def test_biogenic_nullifier_bare_ref_and_already_null():
-    """Biogenic CO2 nullification handles bare values and skips value-less entries."""
-    props = {
-        "land_cover": {
-            "dectr": {
-                "alpha_bioco2": 0.5,
-                "beta_bioco2": {"value": [1.0, 2.0], "ref": {"desc": "b"}},
-                "resp_a": {"ref": {"desc": "ref only"}},
-                "resp_b": {"value": None},
-            }
-        }
+        "resp_b": {"value": None},
     }
 
-    assert _nullify_biogenic_in_props(props) is True
-    dectr = props["land_cover"]["dectr"]
-    assert dectr["alpha_bioco2"] is None
-    assert dectr["beta_bioco2"] == {"value": [None, None], "ref": {"desc": "b"}}
-    assert dectr["resp_a"] == {"ref": {"desc": "ref only"}}
-    assert dectr["resp_b"] == {"value": None}
+    assert nullify_tree_in_place(block) == ["ef_umolco2perj", "enef_v_jkm"]
 
-    already_null = {"land_cover": {"grass": {"resp_a": None, "resp_b": {"value": None}}}}
-    assert _nullify_biogenic_in_props(already_null) is False
+    assert block == {
+        "co2_point_source": {"ref": {"desc": "placeholder", "DOI": "x"}},
+        "ef_umolco2perj": {"value": [None, None], "ref": {"desc": "ef"}},
+        "enef_v_jkm": None,
+        "resp_b": {"value": None},
+    }
+    assert nullify_tree_in_place(block) == []
 
 
 def test_null_roof_wall_template_keeps_bare_list_lengths():
@@ -940,26 +877,6 @@ def test_null_roof_wall_template_keeps_bare_list_lengths():
         "alb": {"value": None},
         "thermal_layers": {"dz": [None] * 3, "k": {"value": [None] * 3}},
     }
-
-
-def test_phase_a_checks_every_site_against_the_template():
-    """Missing and extra parameters are found on sites beyond the first."""
-    # pipe_capacity is not null-rejected, so its absence is reportable.
-    standard = {"sites": [{"gridiv": 1, "properties": {"pipe_capacity": 100.0}}]}
-    user = {
-        "sites": [
-            {"gridiv": 1, "properties": {"pipe_capacity": 100.0}},
-            {"gridiv": 2, "properties": {"not_a_field": 1}},
-        ]
-    }
-
-    missing = find_missing_parameters(user, standard, _normalised=True)
-    extra = find_extra_parameters(user, standard, _normalised=True)
-
-    assert [path for path, _value, _physics in missing] == [
-        "sites[1].properties.pipe_capacity"
-    ]
-    assert extra == ["sites[1].properties.not_a_field"]
 
 
 def test_nlayer_dimensions_follow_each_site():
@@ -1021,45 +938,3 @@ def test_file_run_reports_and_keeps_a_later_site_on_its_own_terms(tmp_path):
     assert "sites[1].properties.not_a_field" in report
     assert "vertical_layers" not in report
     assert len(updated["sites"][1]["properties"]["vertical_layers"]["roofs"]) == 2
-
-
-def test_find_missing_parameters_exempts_bare_nlayer_arrays_on_any_site():
-    """Bare vertical_layers arrays with fewer entries than a bare template are not missing."""
-    standard = {
-        "sites": [
-            {
-                "gridiv": 1,
-                "properties": {
-                    "pipe_capacity": 100.0,
-                    "vertical_layers": {
-                        "nlayer": 3,
-                        "height": [0.0, 10.0, 20.0, 30.0],
-                        "veg_frac": [0.1, 0.1, 0.1],
-                        "building_frac": [0.4, 0.3, 0.2],
-                    },
-                },
-            }
-        ]
-    }
-    user = {
-        "sites": [
-            deepcopy(standard["sites"][0]),
-            {
-                "gridiv": 2,
-                "properties": {
-                    "vertical_layers": {
-                        "nlayer": 2,
-                        "height": [0.0, 10.0, 20.0],
-                        "veg_frac": [0.1, 0.1],
-                        "building_frac": [0.4, 0.3],
-                    },
-                },
-            },
-        ]
-    }
-
-    missing = find_missing_parameters(user, standard, _normalised=True)
-
-    assert [path for path, _value, _physics in missing] == [
-        "sites[1].properties.pipe_capacity"
-    ]

@@ -32,7 +32,6 @@ import yaml
 try:
     from ..data_model.configuration.migration import (
         SchemaMigrator,
-        check_migration_needed,
         get_older_target_warning,
     )
     from ..data_model.configuration.publisher import generate_json_schema, save_schema
@@ -58,7 +57,6 @@ except ImportError:
     sys.path.append(str(Path(__file__).parent.parent.parent))
     from supy.data_model.configuration.migration import (
         SchemaMigrator,
-        check_migration_needed,
         get_older_target_warning,
     )
     from supy.data_model.configuration.publisher import (

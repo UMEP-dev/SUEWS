@@ -13,6 +13,7 @@ import copy
 from importlib import resources
 import json
 from pathlib import Path
+import re
 from types import MappingProxyType
 
 from click.testing import CliRunner
@@ -31,11 +32,9 @@ from supy.data_model.validation.problem_codes import (
     CHECK_PASSED,
     INTERNAL_ERROR,
     PARSE_FAILURE_CODES,
-    PROBLEM_CODE_RE,
     PROBLEM_CODES,
     RULE_FAILED,
     is_known_problem_code,
-    is_problem_code,
 )
 
 pytestmark = [
@@ -113,22 +112,14 @@ def test_same_problem_has_one_code_on_catalogue_and_model_validator_routes() -> 
     assert matched[0].also_reported_by, matched[0]
 
 
-def test_code_is_a_lowercase_problem_name_distinct_from_rule_id() -> None:
-    """Every finding on an invalid sample has a ``domain.problem`` code, not its rule."""
+def test_code_names_the_problem_and_not_the_rule() -> None:
     doc = _sample()
     paved = _land_cover(doc)["paved"]["sfr"]
     paved["value"] = round(paved["value"] - 0.03, 2)
 
     report = validate_config(doc, forcing="off")
-    issues = [issue for issue in report.issues if issue.rule_id]
-
-    assert issues
-    malformed = [
-        issue.code for issue in issues if not PROBLEM_CODE_RE.fullmatch(issue.code)
-    ]
-    assert not malformed, malformed
     fraction_sum = next(
-        issue for issue in issues if issue.code == "land_cover.fraction_sum"
+        issue for issue in report.issues if issue.code == "land_cover.fraction_sum"
     )
     assert fraction_sum.code != fraction_sum.rule_id
     assert fraction_sum.to_finding_dict()["code"] == "land_cover.fraction_sum"
@@ -303,7 +294,7 @@ def test_hourly_profile_bad_key_is_profile_bad_keys_on_every_route() -> None:
     assert model_check == {"profile.bad_keys"}
     from supy.data_model.validation.catalogue import RulesRegistry  # noqa: PLC0415
 
-    assert catalogue <= RulesRegistry.catalogue()["hourly_profile_complete"].effective_codes
+    assert catalogue <= {*RulesRegistry.catalogue()["hourly_profile_complete"].codes}
 
     missing = _sample()
     day = missing["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
@@ -985,7 +976,9 @@ def test_problem_codes_table_is_frozen_unique_formatted_and_ascii() -> None:
     assert set(source_keys) == set(PROBLEM_CODES)
 
     for code, desc in PROBLEM_CODES.items():
-        assert is_problem_code(code), f"Malformed code {code!r}"
+        assert re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", code), (
+            f"Malformed code {code!r}"
+        )
         assert is_known_problem_code(code), f"Known-code helper rejected {code!r}"
         assert isinstance(desc, str) and desc.strip() == desc and len(desc) >= 10, (
             code,

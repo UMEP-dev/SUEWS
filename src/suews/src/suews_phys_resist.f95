@@ -760,10 +760,13 @@ CONTAINS
                !Calculate z0m and zdm depending on the Z0 method
                SELECT CASE (RoughLenMomMethod)
                CASE (Z0M_VARIABLE) !Rule of thumb (G&O 1999)
-                  z0m_zh = 0.1*Zh
-                  zdm_zh = 0.7*Zh
+                  ! the two ratios hold for a reasonably dense site; below a plan area index of 0.35 both
+                  ! fall in proportion to it, to zero where there are no elements (#3090)
+                  z0m_zh = 0.1D0*Zh*MIN(1D0, PAI/0.35D0)
+                  zdm_zh = 0.7D0*Zh*MIN(1D0, PAI/0.35D0)
                CASE (Z0M_MACDONALD) !MacDonald 1998
-                  zdm_zh = (1 + 4.43**(-sfr_surf(BldgSurf))*(sfr_surf(BldgSurf) - 1))*Zh
+                  ! the plan area index holds the trees as well, less their porosity (Kent et al. 2017, #3089)
+                  zdm_zh = (1 + 4.43**(-PAI)*(PAI - 1))*Zh
                   ! #1615: z0m must use the zdm_zh computed above, not the persistent `zdm`
                   ! state (which still holds the previous timestep's PAI-blended value here)
                   z0m_zh = ((1 - zdm_zh/Zh)*EXP(-(0.5*1.0*1.2/0.4**2*(1 - zdm_zh/Zh)*FAI)**(-0.5)))*Zh
@@ -794,19 +797,12 @@ CONTAINS
                   FAIDecTree_use = -999.0D0
                   RETURN
                END SELECT
-               IF (RoughLenMomMethod == Z0M_LAMBDAP_DEPENDENT) THEN
-                  ! #3077: the curves refer to the total surface area and start at zero, so they need no
-                  ! weighting by PAI; the roughness of the ground between the elements adds to them
-                  z0m = z0m_zh + z0m_zh0*non_rough_fraction
-                  zdm = zdm_zh
-               ELSEIF (non_rough_fraction > eps_fp) THEN
-                  ! #271: to smooth the z0m (and zdm) values when other non-rough surfaces are present
-                  z0m = DOT_PRODUCT([z0m_zh, z0m_zh0], [PAI, non_rough_fraction])
-                  zdm = DOT_PRODUCT([zdm_zh, zdm_zh0], [PAI, non_rough_fraction])
-               ELSE
-                  z0m = z0m_zh
-                  zdm = zdm_zh
-               END IF
+               ! #3077, #3089, #3090: each method gives the heights of the whole site, so they need no
+               ! weighting by PAI; the roughness of the ground between the elements adds to them.
+               ! Without elements they are zero, except that MacDonald needs a FAI that falls with the
+               ! plan area for that (rule `macdonald_tree_frontal_area`)
+               z0m = z0m_zh + z0m_zh0*non_rough_fraction
+               zdm = zdm_zh
 
             ELSEIF (Zh == 0) THEN !If zh calculated to be zero, set default roughness length and displacement height
                IF (PAI /= 0) CALL ErrorHint(15, 'In SUEWS_RoughnessParameters.f95, zh = 0 m but areaZh > 0', zh, PAI, notUsedI, modState)

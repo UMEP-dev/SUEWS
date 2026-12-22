@@ -46,7 +46,7 @@ from ..problem_codes import (
 from ..rules.typed_view import TypedConfigView, stebbs_switch as _switch
 from ..read_conditions import absent_field_code
 from ..rules.site_kernels import switch_value_code
-from ..pipeline.document import deep_freeze, thaw_copy
+from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
 from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
 
 
@@ -176,10 +176,6 @@ class ValidationProfile:
             )
         object.__setattr__(self, "mode", norm)
 
-    def blocks_for_class(self, blocking_class: str) -> bool:
-        """Return whether *blocking_class* blocks under this profile."""
-        return blocking_for_profile(blocking_class, self.mode)
-
 
 def blocking_for_profile(
     blocking_class: str,
@@ -296,11 +292,6 @@ class RuleMetadata:
         object.__setattr__(self, "read_when_paths", tuple(self.read_when_paths))
         object.__setattr__(self, "switch_paths", tuple(self.switch_paths))
         object.__setattr__(self, "codes", codes_tuple)
-
-    @property
-    def effective_codes(self) -> frozenset[str]:
-        """Return this rule's own problem codes plus shared execution codes."""
-        return frozenset(self.codes) | SHARED_EXECUTION_CODES
 
     @property
     def is_conditional(self) -> bool:
@@ -808,8 +799,7 @@ def build_rule_dependency_graph(
     - ``A`` is listed in ``B.depends_on``, OR
     - ``A.writes`` overlaps ``B.reads`` (for ``A != B``) and ``B`` is not already
       an explicit prerequisite (direct or transitive ``depends_on`` ancestor) of
-      ``A`` (those reverse edges belong to post-fix rechecking, see
-      :func:`build_recheck_dependency_graph`).
+      ``A``.
 
     Raises
     ------
@@ -900,41 +890,6 @@ def build_rule_dependency_graph(
                     seen.add(other_id)
         graph[rid] = tuple(deps)
     return graph
-
-
-def build_recheck_dependency_graph(
-    catalogue: Mapping[str, RuleMetadata],
-    rule_ids: Sequence[str] | None = None,
-) -> dict[str, tuple[str, ...]]:
-    """Map each writing rule to the rules whose ``reads`` overlap its ``writes``.
-
-    Used after applying fixes to determine which validation rules must be
-    re-evaluated without introducing feedback cycles into execution ordering.
-    """
-    selected = (
-        [rid for rid in rule_ids if rid in catalogue]
-        if rule_ids is not None
-        else list(catalogue.keys())
-    )
-    rechecks: dict[str, tuple[str, ...]] = {}
-    for writer_id in selected:
-        writer_meta = catalogue[writer_id]
-        if not writer_meta.writes:
-            continue
-        impacted = tuple(
-            reader_id
-            for reader_id in selected
-            if reader_id != writer_id
-            and catalogue[reader_id].reads
-            and any(
-                _field_paths_overlap(w_path, r_path)
-                for w_path in writer_meta.writes
-                for r_path in catalogue[reader_id].reads
-            )
-        )
-        if impacted:
-            rechecks[writer_id] = impacted
-    return rechecks
 
 
 def resolve_rule_execution_order(
@@ -2183,6 +2138,9 @@ class ValidationResult:
     verdict: Optional[str] = None
     rule_id: Optional[str] = None
     covered_switches: tuple[str, ...] = ()
+    #: The writes of apply mode that resolve this finding, when *source* says
+    #: where their values come from.
+    patches: tuple[ConfigPatch, ...] = ()
     #: Carried to ``Issue._layer_check`` (see there).
     _layer_check: Optional[str] = field(default=None, repr=False, compare=False)
 
@@ -2290,6 +2248,7 @@ class ValidationResult:
         ``report_schema`` module's import order.
         """
         from ..pipeline.report_schema import Issue, SEVERITY_INFO
+        from ..pipeline.science_checks import patch_proposal  # ruff: ignore[import-outside-top-level]
 
         severity = (self.severity or self.status or SEVERITY_INFO).upper()
         # A passing check reports no fault in any one field, and its path
@@ -2306,13 +2265,14 @@ class ValidationResult:
             site_gridid=self.site_gridid,
             site_index=self.site_index,
             category=self.category,
-            suggested_value=self.suggested_value,
+            source=self.source if self.patches else None,
             applied_fix=bool(self.applied_fix),
             verdict=self.verdict,
             rule_id=self.rule_id,
             _source_path=source_path,
             _layer_check=self._layer_check,
             _covered_switches=self.covered_switches,
+            **patch_proposal(self.patches, self.site_index, self.suggested_value),
         )
 
 
@@ -2421,13 +2381,6 @@ class RulesRegistry:
         for rule_id in cls.rules:
             merged.setdefault(rule_id, RuleMetadata(rule_id=rule_id))
         return MappingProxyType(merged)
-
-    @classmethod
-    def dependency_graph(
-        cls, rule_ids: Sequence[str] | None = None
-    ) -> dict[str, tuple[str, ...]]:
-        """Return the resolved dependency graph over the rule catalogue."""
-        return build_rule_dependency_graph(cls.catalogue(), rule_ids=rule_ids)
 
     def ordered_rule_items(self):
         rule_order = self.rule_order
@@ -2721,6 +2674,7 @@ class RulesRegistry:
                             else rule_id
                         ),
                         covered_switches=raw_result.covered_switches,
+                        patches=raw_result.patches,
                         _layer_check=raw_result._layer_check,
                     )
                     # Canonical blocking policy controls actual blocking across

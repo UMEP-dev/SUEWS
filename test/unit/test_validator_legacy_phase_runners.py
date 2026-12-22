@@ -121,7 +121,6 @@ def test_phase_era_symbols_are_not_exported() -> None:
             f"ErrorCode still defines deprecated {name}"
         )
     assert json_output.ErrorCode.PROCESSING_ERROR.value == 3004
-    assert not hasattr(json_output.JSONOutput, "phase_result")
     assert not hasattr(validate_cmd, "_format_phase_output")
 
 

@@ -11,11 +11,9 @@ The registry pattern provides:
 - Better IDE support
 
 Example usage:
-    >>> from supy.data_model.output import OUTPUT_REGISTRY
+    >>> from supy.data_model.output import OUTPUT_REGISTRY, OutputGroup
     >>> # Get all SUEWS core variables
     >>> suews_vars = OUTPUT_REGISTRY.by_group(OutputGroup.SUEWS)
-    >>> # Get default output level variables
-    >>> default_vars = OUTPUT_REGISTRY.by_level(OutputLevel.DEFAULT)
     >>> # Get aggregation rules for resampling
     >>> agg_rules = OUTPUT_REGISTRY.get_aggregation_rules()
 """

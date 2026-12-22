@@ -32,6 +32,7 @@ E2E = "pytestmark = [pytest.mark.native, pytest.mark.e2e]\n"
             'pytestmark: list = [pytest.mark.unit, pytest.mark.contract("C")]\n',
         ),
         ("test/unit/test_a.py", f"{UNIT}@pytest.mark.slow\ndef test_x(): pass\n"),
+        ("test/unit/test_a.py", f"{UNIT}@pytest.mark.e2e\ndef test_x(): pass\n"),
         ("test/e2e/test_a.py", E2E),
         ("test/native/umep/test_a.py", ""),
     ],
@@ -96,6 +97,7 @@ def run_case():
     ("body", "found"),
     [
         ("simulation.run()", True),
+        ("case.sim.run()", True),
         ("SUEWSSimulation(config).run(n_jobs=1)", True),
         ("SUEWSSimulation.from_sample_data()", True),
         ("start(config)", True),
@@ -111,6 +113,7 @@ def test_parametrised_tests_do_not_start_simulations(body: str, found: bool) -> 
         f"{HELPERS}{parametrised}def test_function(x):\n    {body}\n"
         f"{parametrised}class TestClass:\n    def test_method(self, x):\n        {body}\n"
         f"def test_once():\n    {body}\n"
+        f"{parametrised}def not_a_test(x):\n    {body}\n"
     )
     names = list(
         lint.parametrised_simulations("test/unit/test_a.py", ast.parse(source))
@@ -150,5 +153,5 @@ def test_command_names_each_problem_and_accepts_listed_tests(tmp_path: Path) -> 
     code, text = run("test/unit/test_a.py::test_gone")
     assert code == 1
     assert "[X] test/unmarked_test.py names no axis" in text
-    assert f"[X] {name} starts a simulation for every case" in text
+    assert f"[X] {name} starts a simulation itself" in text
     assert "[X] test/unit/test_a.py::test_gone starts no simulation" in text

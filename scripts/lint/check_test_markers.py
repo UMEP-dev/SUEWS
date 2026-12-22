@@ -10,10 +10,10 @@ before anything is built.
 1. Each test file names one axis in its module-level ``pytestmark`` and lies in
    ``test/<axis>/``, or in ``test/e2e/`` if it is marked ``e2e`` as well. Files
    in ``test/native/umep/`` get their markers from the conftest there.
-2. A parametrised test does not start a simulation for every case; it takes the
-   output from a shared fixture. ``parametrised_simulation_baseline.json`` names
-   the tests that do so anyway, no others, and should only grow for a stated
-   reason.
+2. A parametrised test does not start a simulation itself, because every case may
+   run one; it takes the output from a shared fixture.
+   ``parametrised_simulation_baseline.json`` names the tests that do so anyway, no
+   others, and should only grow for a stated reason.
 
 Usage: ``python scripts/lint/check_test_markers.py [REPO_ROOT]``. Exits 1 when a
 file breaks either rule.
@@ -90,8 +90,9 @@ def parametrised_simulations(path: str, tree: ast.Module) -> Iterator[str]:
     """Yield the parametrised tests that start a simulation themselves.
 
     A module-level function that the test calls counts as the test itself, also
-    when a fixture hands it over. A fixture that hands over the output does not
-    count, because pytest can share the output between cases.
+    when a fixture hands it over, or when it keeps its output for the next call:
+    the cases may ask for different runs. A fixture that hands over the output
+    does not count, because pytest can share the output between cases.
     """
     helpers = {
         node.name
@@ -137,12 +138,13 @@ def main(argv: list[str]) -> int:
             problems.append(f"{path} {error}")
         found.update(parametrised_simulations(path, tree))
     problems += [
-        f"{name} starts a simulation for every case; take the output from a shared "
-        f"fixture, or add the test to {BASELINE} and say why in the PR"
+        f"{name} starts a simulation itself, so every case may run one; take the "
+        f"output from a shared fixture, or add the test to {BASELINE} and say why "
+        "in the PR"
         for name in sorted(found - known)
     ]
     problems += [
-        f"{name} starts no simulation for every case; remove it from {BASELINE}"
+        f"{name} starts no simulation itself; remove it from {BASELINE}"
         for name in sorted(known - found)
     ]
     for problem in problems:

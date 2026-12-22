@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -21,6 +22,7 @@ SPEC.loader.exec_module(checker)
 CONTRACTS = "test/contracts.yml"
 READS = "scripts/lint/rust_optional_reads_baseline.json"
 UNINIT = "scripts/lint/fortran_uninit_baseline.json"
+LOCALS = "scripts/lint/check_saved_fortran_locals.py"
 
 
 def _link(ledger, issue, classification="defect", **selector):
@@ -104,9 +106,7 @@ TREE = {
         '_COMMON = {"hdd"}\n'
         '_MLM_ALLOWED = {"2018b": _COMMON | {"alb"}}\n'
     ),
-    "scripts/lint/check_saved_fortran_locals.py": (
-        'ALLOWED: dict[tuple[str, str], str] = {("a.f95", "count"): "#15"}\n'
-    ),
+    LOCALS: ('ALLOWED: dict[tuple[str, str], str] = {("a.f95", "count"): "#15"}\n'),
     checker.OPTION_SWEEP: (
         'OPTION_VALUES_XFAIL = {("snow", 1): "why"}\n'
         "def _sweep_params():\n"
@@ -251,7 +251,10 @@ def test_an_issue_is_a_number_or_a_hash_and_a_number(issue):
         ),
         ("from pytest import xfail as broken", ["<module>::1"]),
         ("from unittest import expectedFailure as broken", ["<module>::1"]),
+        ("def test_b(): raise pytest.xfail.Exception('why')", ["test_b::1"]),
+        ("def test_b(): raise pytest.xfail.Exception", ["test_b::1"]),
         ("try: run()\nexcept pytest.xfail.Exception: pass", []),
+        ("try: run()\nexcept (KeyError, pytest.xfail.Exception): pass", []),
         ("outcomes = {'xfailed': 0}", []),
     ],
 )
@@ -286,12 +289,15 @@ def test_a_conditional_rust_ignore_needs_a_record(tree):
     [
         'LEDGER["b"] = 1',
         "LEDGER.update(b=1)",
+        'LEDGER.setdefault("b", 1)',
         "SHARED.difference_update('a')",
         "LEDGER |= {}",
         "LEDGER = {}",
         'LEDGER["a"].add("d")',
         'SHARED.add("d")',
         'def later():\n    LEDGER.pop("a")',
+        "LEDGER.append(1)",
+        "LEDGER.extend([1])",
     ],
 )
 def test_a_ledger_kept_in_python_is_written_once(tmp_path, write):
@@ -324,6 +330,8 @@ def test_a_ledger_kept_in_python_is_written_once(tmp_path, write):
             '&["slot", "slot"];\nconst',
             "duplicate",
         ),
+        (checker.JACOBIAN, '("roof", 1)', '("roof", "1")', "unsupported entry"),
+        (LOCALS, '"#15"}', '"#15", ("a.f95", "count"): "#16"}', "duplicate key"),
         (checker.OPTION_SWEEP, "pytest.mark.xfail", "pytest.mark.skip", "expected one"),
         (checker.OPTION_SWEEP, "return [", "return [pytest.xfail, ", "expected one"),
         (checker.LINKS, '"version": 1', '"version": 2', "unsupported link schema"),
@@ -349,19 +357,43 @@ def test_a_missing_ledger_is_an_error(tree):
     )
 
 
-def test_the_owner_check_wants_open_issues_for_active_defects(tmp_path):
-    """Run the script of test-debt.yml against stubbed answers from GitHub."""
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("needs Node.js to run the workflow's script")
+def workflow_step(job, words):
+    """Return the step of a job of test-debt.yml that uses or runs ``words``."""
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/test-debt.yml").read_text(encoding="utf-8")
     )
     (step,) = (
         step
-        for step in workflow["jobs"]["owners"]["steps"]
-        if step["uses"].startswith("actions/github-script@")
+        for step in workflow["jobs"][job]["steps"]
+        if words in step.get("uses", "") + step.get("run", "")
     )
+    return step
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the job runs on Linux only")
+def test_the_inventory_job_fails_with_the_check(tmp_path):
+    script = workflow_step("inventory", "check_test_debt.py")["run"]
+    python = tmp_path / "python"  # stands in for a check that finds an error
+    python.write_text('#!/bin/sh\necho "$@"\nexit 1\n', encoding="utf-8")
+    python.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-c", script],
+        cwd=tmp_path,
+        env={"PATH": f"{tmp_path}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert "--strict" in result.stdout.split()
+
+
+def test_the_owner_check_wants_open_issues_for_active_defects(tmp_path):
+    """Run the script of test-debt.yml against stubbed answers from GitHub."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("needs Node.js to run the workflow's script")
+    step = workflow_step("owners", "actions/github-script@")
     assert step["with"]["retries"] > 0, "a server error must not fail the audit"
     here = "https://github.com/UMEP-dev/SUEWS"
     answers = {

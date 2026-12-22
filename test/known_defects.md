@@ -53,12 +53,14 @@ The Python reader evaluates literals, other constants of the same file and set
 unions.
 It refuses a constant that the file writes to more than once, so that every
 entry stands in the definition.
-It does not follow aliases: a change made through another name or from another
-file is not noticed.
+Writes are assignments to the constant or one of its items, and calls of the
+usual methods that change it.
+A change made another way is not noticed: under another name, from another file,
+through what a call returns, or by a later import or function of the same name.
 The suppression scan finds `xfail` and `unittest.expectedFailure`, however they
 are imported, and Rust ignore attributes.
-It does not resolve names built at run time, such as with `getattr`, or Rust
-macros.
+It does not resolve names built at run time, such as with `getattr`, a marker
+given as a string, such as `add_marker("xfail")`, or Rust macros.
 
 The closing rule is detection only, as decided by Ting Sun on 21 November 2026.
 The separate `Recorded test debt` workflow splits owner auditing into two

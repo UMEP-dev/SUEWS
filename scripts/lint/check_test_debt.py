@@ -376,12 +376,15 @@ def _python_ledger_records(root):
     return records
 
 
-def _is_suppression(node, parent):
+def _is_suppression(node, parents):
     """Recognise pytest's xfail and unittest's expectedFailure in any spelling."""
     if isinstance(node, ast.Attribute):
-        # `pytest.xfail.Exception` only names the exception.
-        names_exception = getattr(parent, "attr", None) == "Exception"
-        return node.attr in _SUPPRESSIONS and not names_exception
+        # `except pytest.xfail.Exception` marks no test, but raising it does.
+        outer = parents[node]
+        use = parents[outer]
+        raised = isinstance(use, ast.Raise) or getattr(use, "func", None) is outer
+        named = getattr(outer, "attr", None) == "Exception" and not raised
+        return node.attr in _SUPPRESSIONS and not named
     if isinstance(node, ast.Name):
         return node.id in _SUPPRESSIONS and isinstance(node.ctx, ast.Load)
     # Uses under another name are not seen, so their import counts instead.
@@ -410,9 +413,7 @@ def _suppression_records(root):
             for child in ast.iter_child_nodes(node)
         }
         counts = Counter()
-        sites = [
-            node for node in ast.walk(tree) if _is_suppression(node, parents.get(node))
-        ]
+        sites = [node for node in ast.walk(tree) if _is_suppression(node, parents)]
         for node in sorted(sites, key=lambda node: (node.lineno, node.col_offset)):
             scopes = []
             parent = parents.get(node)

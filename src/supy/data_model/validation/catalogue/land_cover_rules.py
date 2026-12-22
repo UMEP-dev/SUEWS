@@ -40,6 +40,7 @@ from ..rules.typed_view import (
     surface_fraction,
 )
 from .emissions_rules import modelled_lai
+from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationResult
 
 _VEGETATED_NAMES: tuple[str, ...] = tuple(name for name, _ in VEGETATED_SURFACES)
@@ -121,11 +122,12 @@ def _issue_result(
     blocking_class="invariant",
     fix="none",
     reads=(
-        "sites.*.name",
-        "sites.*.gridiv",
-        "sites.*.properties.land_cover",
-        "sites.*.initial_states",
-        "strict_initial_state_bounds",
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "sites.*.initial_states.<vegetated>.alb_id",
+            "strict_initial_state_bounds",
+        ),
+        *property_paths("land_cover.<vegetated>.{alb_max,alb_min}"),
     ),
     when_description="always",
     level="config_runnable",
@@ -179,7 +181,9 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
             state = read_section(site.raw, "initial_states", surface).mapping
             alb_id = (
                 read_field(state, "alb_id").for_kernel()
-                if not initial_blocked and strict is not None and isinstance(state, Mapping)
+                if not initial_blocked
+                and strict is not None
+                and isinstance(state, Mapping)
                 else None
             )
             violations, relaxed = check_vegetation_albedo_range(
@@ -217,9 +221,10 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
     blocking_class="invariant",
     fix="none",
     reads=(
-        "sites.*.name",
-        "sites.*.gridiv",
-        "sites.*.properties.land_cover.dectr",
+        *field_paths("sites.*.{name,gridiv}"),
+        *property_paths(
+            "land_cover.dectr.{porosity_max_deciduous,porosity_min_deciduous}",
+        ),
     ),
     when_description="always",
     level="config_runnable",
@@ -303,9 +308,12 @@ def _waterdist_values(block: Mapping[str, Any]) -> Mapping[str, Any]:
     blocking_class="invariant",
     fix="none",
     reads=(
-        "sites.*.name",
-        "sites.*.gridiv",
-        "sites.*.properties.land_cover",
+        *field_paths("sites.*.{name,gridiv}"),
+        *property_paths(
+            "land_cover.<land>.sfr",
+            "land_cover.<land>.waterdist.{to_<surface>,to_runoff,to_soilstore}",
+            "land_cover.water.waterdist",
+        ),
     ),
     when_description="always",
     level="config_runnable",
@@ -404,9 +412,8 @@ def _iter_active_surfaces(
     blocking_class="invariant",
     fix="none",
     reads=(
-        "sites.*.name",
-        "sites.*.gridiv",
-        "sites.*.properties.land_cover",
+        *field_paths("sites.*.{name,gridiv}"),
+        *property_paths("land_cover.<land>.{sfr,soil_depth,soil_store_capacity}"),
     ),
     when=_when_active_non_water,
     when_description="active non-water surfaces (sfr > 0)",
@@ -460,9 +467,11 @@ def validate_soil_depth_capacity(context) -> list[ValidationResult]:
     blocking_class="invariant",
     fix="none",
     reads=(
-        "sites.*.name",
-        "sites.*.gridiv",
-        "sites.*.properties.land_cover",
+        *field_paths("sites.*.{name,gridiv}"),
+        *property_paths(
+            "land_cover.<vegetated>.lai.lai_max",
+            "land_cover.<vegetated>.sfr",
+        ),
     ),
     when=_when_active_vegetation,
     when_description="active vegetated surfaces (sfr > 0)",
@@ -529,15 +538,16 @@ def _when_modelled_lai(view: TypedConfigView) -> bool:
     blocking_class="invariant",
     fix="none",
     reads=(
-        "sites.*.name",
-        "sites.*.gridiv",
-        "model.physics.laimethod",
-        *(
-            f"sites.*.properties.land_cover.{name}.{key}"
-            for name in _VEGETATED_NAMES
-            for key in ("sfr", "lai")
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.laimethod",
+            "sites.*.initial_states.<vegetated>.lai_id",
         ),
-        *(f"sites.*.initial_states.{name}.lai_id" for name in _VEGETATED_NAMES),
+        *property_paths(
+            "land_cover.<vegetated>.lai.lai_min",
+            "land_cover.<vegetated>.lai.lai_power.{growth_lai,senescence_lai}",
+            "land_cover.<vegetated>.sfr",
+        ),
     ),
     switch_paths=("model.physics.laimethod",),
     when=_when_modelled_lai,
@@ -636,9 +646,12 @@ def drain_equation(params: Any):
     blocking_class="invariant",
     fix="none",
     reads=(
-        "sites.*.name",
-        "sites.*.gridiv",
-        "sites.*.properties.land_cover",
+        *field_paths("sites.*.{name,gridiv}"),
+        *property_paths(
+            "land_cover.<land>.sfr",
+            "land_cover.<land>.storage_drain_params.{drain_coef_1,drain_coef_2,"
+            "drain_eq,store_cap,store_max,store_min}",
+        ),
     ),
     when=_when_active_non_water,
     when_description="active non-water surfaces (sfr > 0)",
@@ -713,9 +726,11 @@ def validate_drainage_coefficients(context) -> list[ValidationResult]:
     blocking_class="advisory",
     fix="none",
     reads=(
-        "sites.*.name",
-        "sites.*.gridiv",
-        "sites.*.properties.land_cover",
+        *field_paths("sites.*.{name,gridiv}"),
+        *property_paths(
+            "land_cover.<vegetated>.lai.{base_temperature,gdd_full,lai_max,lai_min}",
+            "land_cover.<vegetated>.sfr",
+        ),
     ),
     depends_on=("land_cover",),
     when=_when_active_vegetation,
@@ -842,11 +857,12 @@ def _soil_observation_site(site) -> SoilObservationSite:
     blocking_class="invariant",
     fix="none",
     reads=(
-        "sites.*.name",
-        "sites.*.gridiv",
-        "model.physics.soil_moisture",
-        "sites.*.properties.soil_observation",
-        "sites.*.properties.land_cover",
+        *field_paths("sites.*.{name,gridiv}", "model.physics.soil_moisture"),
+        *property_paths(
+            "land_cover.<land>.{sfr,soil_depth,soil_field_capacity,"
+            "soil_store_capacity}",
+            "soil_observation.{bulk_density,layer_depth,layer_top,soil_not_rocks}",
+        ),
     ),
     depends_on=("option_dependencies",),
     switch_paths=("model.physics.soil_moisture",),

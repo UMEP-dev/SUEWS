@@ -3017,7 +3017,10 @@ def test_builtin_catalogue_footprints_overlap_indexed_wildcard_and_compact_site_
         rule_id="custom_init_writer",
         blocking_class="advisory",
         fix="unique",
-        writes=("sites[0].initial_states.paved.state",),
+        writes=(
+            "sites[0].initial_states.grass.alb_id",
+            "sites[0].initial_states.roofs",
+        ),
     )
     base_cat["custom_site1_reader"] = RuleMetadata(
         rule_id="custom_site1_reader",

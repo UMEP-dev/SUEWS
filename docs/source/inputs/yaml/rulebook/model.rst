@@ -13,7 +13,7 @@ Whole configuration
 
 All rules in this section are :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`.
 
-.. list-table:: Whole configuration (3 rules)
+.. list-table:: Whole configuration (4 rules)
    :header-rows: 1
    :widths: 30 70
    :class: rulebook-table
@@ -24,6 +24,8 @@ All rules in this section are :bdg-danger:`Required; Errors from this rule block
      - Compares the configuration with the ``SUEWSConfig`` schema, skipping parameters of inactive schemes.
    * - :ref:`Field types and value limits <validation-rule-pydantic-model>`
      - Builds a ``SUEWSConfig`` from the configuration and reports each data-model validation error as a blocking error.
+   * - :ref:`Simulation engine available <validation-rule-backend-readiness>` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`
+     - Checks that the compiled simulation backend can be imported and that its output layout is compatible.
    * - :ref:`Unique site identifiers <validation-rule-site-gridiv-unique>`
      - In a configuration with two or more sites, every site must have a distinct effective ``gridiv`` (where an omitted ``gridiv`` takes the model default of ``1``).
 
@@ -83,6 +85,26 @@ too.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`config.unavailable`, :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`field.unknown`, :term:`profile.bad_keys`, :term:`profile.incomplete`, :term:`scheme.unknown_name`, :term:`validator.internal_error`, :term:`value.invalid`, :term:`value.not_allowed`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`, :term:`vertical_layers.too_many`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model <suewsconfig.model>`, :input:option:`sites <suewsconfig.sites>`
+
+.. _validation-rule-backend-readiness:
+
+Simulation engine available
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`  Rule ID: ``backend_readiness``
+
+*Applies when:* run-ready evaluation enabled.
+
+Checks that the compiled simulation backend can be imported and that its output
+layout is compatible. When validating a YAML file, a missing backend marks the
+check as ``blocked`` (``backend_unavailable``); when assessing a loaded
+simulation, it is a blocking error.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`runtime.backend_unavailable`
 
 .. _validation-rule-site-gridiv-unique:
 
@@ -165,7 +187,7 @@ forcing checks are enabled and ``forcing_data`` passed.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`forcing.run_period`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.forcing <modelcontrol.forcing>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.control.end_time <modelcontrol.end_time>`, :input:option:`model.control.tstep <modelcontrol.tstep>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.forcing.file <forcingcontrol.file>`, :input:option:`model.control.end_time <modelcontrol.end_time>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.control.tstep <modelcontrol.tstep>`, :input:option:`model.physics <model.physics>` (7 settings)
 
 .. _validation-rule-forcing-data:
 
@@ -190,7 +212,7 @@ reason ``deferred_input``).
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`forcing.invalid`, :term:`forcing.runtime_warning`, :term:`forcing.timestep_mismatch`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.forcing <modelcontrol.forcing>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.control.end_time <modelcontrol.end_time>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.forcing.file <forcingcontrol.file>`, :input:option:`model.control.end_time <modelcontrol.end_time>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.control.tstep <modelcontrol.tstep>`, :input:option:`model.physics <model.physics>` (7 settings)
 
 .. _validation-rule-output-frequency-timestep:
 
@@ -270,7 +292,7 @@ for every storage heat method. Each failure is a blocking error.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`config.unavailable`, :term:`runtime.restart_grid_mismatch`, :term:`runtime.restart_invalid`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.output <modelcontrol.output>`, :input:option:`sites[*].initial_states <site.initial_states>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.control <model.control>` (7 settings)
 
 .. _validation-rule-net-radiation-observed-ldown-sample-forcing:
 
@@ -319,6 +341,9 @@ Warn when provisional output groups are requested without opt-in.
    * - Rule
      - What it checks
      - Level
+   * - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`
+     - Refuse the forced RSL profile on a site with no buildings or trees.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Compatible physics options <validation-rule-option-dependencies>`
      - Validate the consistency of interdependent physics options.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
@@ -331,15 +356,38 @@ Warn when provisional output groups are requested without opt-in.
    * - :ref:`Required physics options <validation-rule-physics-params>`
      - Validate that the required physics options are present and set.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Simulation engine available <validation-rule-backend-readiness>` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`
-     - Checks that the compiled simulation backend can be imported and that its output layout is compatible.
-     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Experimental schemes in use <validation-rule-experimental-features>`
      - Checks whether ``model.physics`` enables an experimental scheme (STEBBS, or snow with ``snow_use: enabled``).
      - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
    * - :ref:`Unused STEBBS and CO2 inputs <validation-rule-disabled-scheme-nullification>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
      - When STEBBS is switched off, proposes nulling each site's ``stebbs`` and ``building_archetype`` blocks, keeping the fields other active schemes still read.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
+
+.. _validation-rule-forced-rsl-canopy:
+
+Canopy for the forced RSL profile
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``forced_rsl_canopy``
+
+*Applies when:* roughness_sublayer is HF08 (the forced RSL profile).
+
+Refuse the forced RSL profile on a site with no buildings or trees.
+
+The canopy drag length of the RSL profile divides by the plan area index of
+buildings and trees, so it has no value where that index is zero.
+
+- The plan area index adds ``bldgs.sfr`` and the tree fractions weighted by
+  one minus their porosity.
+- A fraction that is null or not a number is left to the land-cover checks.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`scheme.incompatible`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].initial_states.dectr.porosity_id <initialstatedectr.porosity_id>`
 
 .. _validation-rule-option-dependencies:
 
@@ -372,7 +420,7 @@ that need supporting inputs.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`scheme.incompatible`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].properties.soil_observation <siteproperties.soil_observation>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>` (8 settings), :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`
 
 .. _validation-rule-critical-physics-nulls:
 
@@ -394,7 +442,7 @@ it reports them otherwise.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>` (17 settings)
 
 .. _validation-rule-physics-scheme-fields-present:
 
@@ -422,7 +470,7 @@ does not read them they must still not be NaN or infinite.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`field.unknown`, :term:`scheme.unknown_name`, :term:`value.invalid`, :term:`value.not_allowed`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.ohm_inc_qf <modelphysics.ohm_inc_qf>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, :input:option:`model.physics.control_ehc_stability <modelphysics.control_ehc_stability>`, :input:option:`model.physics.control_ehc_initial_profile <modelphysics.control_ehc_initial_profile>`, :input:option:`model.physics.resistance_ehc_indoor_roof <modelphysics.resistance_ehc_indoor_roof>`, :input:option:`model.physics.resistance_ehc_indoor_wall <modelphysics.resistance_ehc_indoor_wall>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>` (7 settings)
 
 .. _validation-rule-physics-params:
 
@@ -447,29 +495,7 @@ and reports each one that is missing or null.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`scheme.section_empty`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>`
-
-.. _validation-rule-backend-readiness:
-
-Simulation engine available
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. container:: rulebook-meta
-
-   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`  Rule ID: ``backend_readiness``
-
-*Applies when:* run-ready evaluation enabled.
-
-Checks that the compiled simulation backend can be imported and that its output
-layout is compatible. When validating a YAML file, a missing backend marks the
-check as ``blocked`` (``backend_unavailable``); when assessing a loaded
-simulation, it is a blocking error.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`runtime.backend_unavailable`
-
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>` (17 settings)
 
 .. _validation-rule-experimental-features:
 
@@ -488,7 +514,7 @@ snow with ``snow_use: enabled``). Each one is a blocking error in the
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`scheme.experimental`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
 
 .. _validation-rule-disabled-scheme-nullification:
 
@@ -511,6 +537,6 @@ calculation reads) and the biogenic CO2 parameters of the vegetated surfaces.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.unused_value`, :term:`validator.fix_oscillation`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>`, :input:option:`sites[*].properties <site.properties>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>` (18 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (24 settings), :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>` (54 settings), :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (64 settings)
 
    :bdg-secondary-line:`May update; YAML paths this rule can change when a fix is applied.` :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`, :input:option:`sites[*].properties.anthropogenic_emissions.co2 <anthropogenicemissions.co2>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`

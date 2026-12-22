@@ -338,6 +338,31 @@ def _format_config_paths(paths: Iterable[str]) -> str:
     return ", ".join(items) if items else "none"
 
 
+#: Longest run of settings listed one by one for a single configuration block.
+_MAX_LISTED_PER_BLOCK = 4
+
+
+def _block_of(path: str) -> str:
+    """Return the block a reader finds *path* under, or *path* for a lone scalar."""
+    parts = path.split(".")
+    depth = 4 if parts[:3] == ["sites", "*", "properties"] else 3
+    return ".".join(parts[: depth if parts[0] == "sites" else 2])
+
+
+def _format_read_settings(paths: Iterable[str]) -> str:
+    """List the settings a rule reads, counting them where a block has many."""
+    blocks: dict[str, list[str]] = {}
+    for path in paths:
+        blocks.setdefault(_block_of(path), []).append(path)
+    items: list[str] = []
+    for block, members in blocks.items():
+        if len(members) <= _MAX_LISTED_PER_BLOCK:
+            items.extend(map(_format_config_path, members))
+        else:
+            items.append(f"{_format_config_path(block)} ({len(members)} settings)")
+    return ", ".join(items)
+
+
 _SENTENCE_END = re.compile(r"(?<!e\.g)(?<!i\.e)\.(?:\s|$)")
 
 
@@ -442,7 +467,7 @@ def _render_rule(
         refs.append(
             ":bdg-secondary-line:`YAML settings;"
             " YAML paths read by this rule. Click any path to open its reference.` "
-            + _format_config_paths(meta.reads)
+            + _format_read_settings(meta.reads)
         )
     if meta.writes:
         refs.append(
@@ -481,8 +506,8 @@ _SITE_WRITE_SECTIONS: tuple[tuple[tuple[str, ...], str], ...] = (
 )
 
 _SITE_READ_SECTIONS: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("properties.irrigation",), _SECTION_IRRIGATION),
     (("properties.z",), _SECTION_SITE_PROPS),
+    (("properties.irrigation",), _SECTION_IRRIGATION),
     (("properties.building_archetype", "properties.stebbs"), _SECTION_BUILDING_STEBBS),
 )
 
@@ -546,7 +571,7 @@ def _section_from_reads(meta: RuleMetadata) -> str:
         ),
         (
             bool(reads)
-            and reads[0] == "model.physics"
+            and _matches_path(reads[0], "model.physics")
             and meta.category == "MODEL_OPTIONS",
             _SECTION_PHYSICS,
         ),
@@ -1121,13 +1146,53 @@ _BROAD_RELATED_PATHS = frozenset({
     "sites.*.initial_states",
 })
 
+_FORCING_AND_PERIOD = (
+    "model.control.end_time",
+    "model.control.forcing",
+    "model.control.start_time",
+)
+
 _EXPLICIT_RELATED_PATHS: dict[str, tuple[str, ...]] = {
     "site.duplicate_gridiv": ("sites.*.gridiv",),
     "forcing.timestep_mismatch": ("model.control.tstep", "model.control.forcing"),
     "forcing.height_below_canopy": ("sites.*.properties.z",),
+    "forcing.height_unchecked": ("sites.*.properties.z",),
+    "forcing.height_unusual": ("sites.*.properties.z",),
+    "forcing.invalid": _FORCING_AND_PERIOD,
+    "forcing.runtime_warning": _FORCING_AND_PERIOD,
+    "field.unused_value": (
+        "model.physics.stebbs",
+        "sites.*.properties.anthropogenic_emissions.co2",
+    ),
 }
 
 _MAX_INLINE_REPORTERS = 6
+
+
+def _setting_group(path: str) -> str:
+    """Return the named block *path* sits in, or *path* itself."""
+    parts = path.split(".")
+    if parts[:3] == ["sites", "*", "initial_states"]:
+        return ".".join(parts[:3])
+    depth = 4 if parts[0] == "sites" else 3
+    return ".".join(parts[:depth])
+
+
+def _focused_paths(paths: Iterable[str], max_items: int) -> Iterable[str]:
+    """Return the settings themselves if few, else one path per block they sit in."""
+    settings = [
+        path for path in dict.fromkeys(paths) if path not in _BROAD_RELATED_PATHS
+    ]
+    if len(settings) <= max_items:
+        return settings
+    groups: dict[str, list[str]] = {}
+    for path in settings:
+        groups.setdefault(_setting_group(path), []).append(path)
+    return [
+        members[0] if len(members) == 1 else group
+        for group, members in groups.items()
+        if group not in _BROAD_RELATED_PATHS
+    ]
 
 
 def _related_settings(
@@ -1150,10 +1215,8 @@ def _related_settings(
             meta = catalogue.get(rid)
             if meta is None:
                 continue
-            for path in (*meta.reads, *meta.writes):
-                if path not in _BROAD_RELATED_PATHS:
-                    gathered.append(path)
-        candidate_paths = gathered
+            gathered.extend((*meta.reads, *meta.writes))
+        candidate_paths = _focused_paths(gathered, max_items)
     for path in candidate_paths:
         resolved = _resolve_config_anchor(path)
         if resolved is None:
@@ -1295,7 +1358,8 @@ def _render_reading_page(
         "  that this rule can emit in your report.",
         "- :bdg-secondary-line:`YAML settings`: configuration paths this rule reads",
         "  (``sites[*]`` stands for each entry in the ``sites`` list, such as",
-        "  ``sites[0]`` in a report). Click any path to open the",
+        "  ``sites[0]`` in a report). Where a rule reads many settings of one block,",
+        "  the block is named with their number. Click any path to open the",
         "  :doc:`YAML Configuration Reference <../config-reference/index>`.",
         "- :bdg-secondary-line:`May update`: configuration paths this rule can",
         "  change when a fix is applied.",

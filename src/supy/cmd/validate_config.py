@@ -415,9 +415,21 @@ def cli(
 
 
 def _interrupted_publication_message(exc) -> str:
-    """Describe outputs an interrupted publication could not restore."""
+    """Describe an interrupted publication and what it left behind.
+
+    *exc* is an :class:`ABCPublicationInterrupted`, which names the outputs
+    rollback could not restore, or a bare ``KeyboardInterrupt``, after which
+    the earlier outputs are as they were.
+    """
+    unrestored = getattr(exc, "unrestored", None)
+    if not unrestored:
+        reason = str(exc) or type(exc).__name__
+        return (
+            f"Validation interrupted during output publication ({reason}); "
+            "the earlier outputs were left as they were."
+        )
     lines = [str(exc)]
-    for item in exc.unrestored:
+    for item in unrestored:
         recovery = (
             f"previous copy kept at {item.backup}" if item.backup
             else "no previous copy existed; delete it"
@@ -427,10 +439,11 @@ def _interrupted_publication_message(exc) -> str:
 
 
 def _interrupted_publication(exc):
-    """Return the publication result for an interruption that left outputs unrestored.
+    """Return the publication result for an interruption while publishing.
 
     The finding is the one a failed write gives (2003), with the recovery
-    sentence for each output the rollback could not put back.
+    sentence for each output the rollback could not put back, or the
+    sentence that the earlier outputs were left as they were.
     """
     from dataclasses import replace  # ruff: ignore[import-outside-top-level]
 
@@ -444,7 +457,9 @@ def _interrupted_publication(exc):
         message=_interrupted_publication_message(exc),
     )
     return PublicationResult(
-        evidence_dir=exc.evidence_dir, failure=failure, exception=exc
+        evidence_dir=getattr(exc, "evidence_dir", None),
+        failure=failure,
+        exception=exc,
     )
 
 
@@ -552,7 +567,9 @@ def _execute_pipeline(
 
     When ``out_format == "json"`` the result is the canonical SUEWS envelope
     on stdout; otherwise a short summary. An interruption while publishing
-    that leaves outputs unrestored is presented, then re-raised.
+    is presented as a 2003 entry, naming any output rollback could not
+    restore, then re-raised; an interruption while validating propagates
+    as it is.
     """
     started_at = _now_iso()
     command_str = f"suews validate {file} --format {out_format}"
@@ -568,13 +585,12 @@ def _execute_pipeline(
         validate,
     )
     from ..data_model.validation.pipeline.orchestrator import (  # ruff: ignore[import-outside-top-level]
-        ABCPublicationInterrupted,
         publish,
     )
 
     logger = logging.getLogger("SuPy")
     was_disabled = logger.disabled
-    report = None
+    interrupted = None
     try:
         if out_format == "json":
             # The configured handler may hold the original stdout stream,
@@ -593,23 +609,28 @@ def _execute_pipeline(
                     render_document=True,
                 ),
             )
-            publication = publish(report)
-    except ABCPublicationInterrupted as exc:
-        # Name the outputs left inconsistent before the interrupt
-        # propagates; Click would otherwise print only "Aborted!".
+            try:
+                publication = publish(report)
+            except KeyboardInterrupt as exc:
+                # publish() lets an interruption propagate; it is presented
+                # once stdout is restored.
+                interrupted = exc
+    finally:
         logger.disabled = was_disabled
+
+    if interrupted is not None:
+        # Say what the interruption left before it propagates; Click would
+        # otherwise print only "Aborted!".
         _emit_full_result(
             report,
             file,
-            _interrupted_publication(exc),
+            _interrupted_publication(interrupted),
             out_format=out_format,
             command=command_str,
             started_at=started_at,
-            unrestored=exc.unrestored,
+            unrestored=getattr(interrupted, "unrestored", ()),
         )
-        raise
-    finally:
-        logger.disabled = was_disabled
+        raise interrupted
 
     return _emit_full_result(
         report,

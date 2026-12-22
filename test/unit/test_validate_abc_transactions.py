@@ -701,3 +701,87 @@ def test_public_abc_interrupt_with_failed_rollback_names_unrestored_outputs(
     assert after[report_txt.name] != before[report_txt.name]  # Left unrestored.
     for name in (f"updated_{source.name}", f"report_{source.stem}.json"):
         assert after[name] == before[name]  # Restored by the rollback.
+
+
+@pytest.mark.parametrize("route", ["suews", "suews-validate"])
+@pytest.mark.parametrize("out_format", [None, "json"])
+def test_public_abc_interrupt_with_clean_rollback_reports_2003_and_stops(
+    source, monkeypatch, route, out_format,
+):
+    """Ctrl-C while publishing is reported as 2003 even when rollback is clean.
+
+    The ``pipeline_exception`` section posted on #2874: an interruption
+    while publishing "is reported with code 2003 and the recovery note and
+    then stops the command". Here the rollback restores every output, so
+    nothing is unrestored and the note says the earlier outputs were left
+    as they were (CX19b in the PR's counter-examples).
+    """
+    from supy.data_model.validation.pipeline import orchestrator as engine
+
+    _success(_run(route, source, "suggest"), "suggest")
+    before = _products(source)
+    original_replace = engine.os.replace
+
+    def interrupt_replace(src, dst):
+        if Path(src).name == "publish_2":
+            raise KeyboardInterrupt("injected interrupt during JSON publication")
+        return original_replace(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(engine.os, "replace", interrupt_replace)
+        result = _run(route, source, "off", out_format=out_format)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "Traceback" not in result.stdout + result.stderr
+    assert "Aborted!" in result.stderr  # The command stops after reporting.
+    evidence, = source.parent.glob(".suews-validate-*")
+    if out_format == "json":
+        envelope = json.loads(result.stdout)  # Exactly one envelope on stdout.
+        assert envelope["status"] == "error"
+        error, = envelope["errors"]
+        assert (error["code"], error["code_name"], error["rule_id"]) == (
+            2003,
+            "FILE_WRITE_ERROR",
+            "pipeline_exception",
+        )
+        assert "injected interrupt during JSON publication" in error["message"]
+        assert "the earlier outputs were left as they were" in error["message"]
+        assert envelope["data"]["verdict"] == "incomplete"
+        assert envelope["data"]["unrestored_outputs"] == []
+        assert envelope["data"]["report_file"] is None
+        assert envelope["data"]["updated_yaml"] is None
+        assert Path(envelope["data"]["evidence_dir"]) == evidence
+    else:
+        assert "Readiness: incomplete" in result.stdout
+        assert "validator.internal_error Validation interrupted" in result.stdout
+        assert "Validation interrupted during output publication" in result.stdout
+        assert "the earlier outputs were left as they were" in result.stdout
+        assert f"Validation evidence: {evidence}" in result.stdout
+    assert _products(source) == before  # Every earlier output restored.
+
+
+@pytest.mark.parametrize("out_format", [None, "json"])
+def test_interrupt_while_validating_propagates_without_an_entry(
+    source, monkeypatch, out_format,
+):
+    """Only an interruption while publishing becomes a 2003 entry.
+
+    An interruption before publishing starts propagates as it did before:
+    Click prints "Aborted!", nothing is printed on stdout and nothing is
+    written.
+    """
+    from supy.data_model.validation import engine
+
+    _success(_run("suews-validate", source, "suggest"), "suggest")
+    before = _products(source)
+
+    def interrupted_validate(*_args, **_kwargs):
+        raise KeyboardInterrupt("injected interrupt while validating")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(engine, "validate", interrupted_validate)
+        result = _run("suews-validate", source, "off", out_format=out_format)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "Aborted!" in result.stderr
+    assert not result.stdout
+    assert not list(source.parent.glob(".suews-validate-*"))
+    assert _products(source) == before

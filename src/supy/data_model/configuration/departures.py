@@ -13,10 +13,17 @@ value was evidently written in, and combine what the others would accept.
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from difflib import get_close_matches
+from functools import lru_cache
 from itertools import groupby
 from typing import Any
 
-from .frozen_schema import _compiled_input_validator, _release_key, _verified_inputs
+from .frozen_schema import (
+    _compiled_input_validator,
+    _release_key,
+    _ReleaseMatcher,
+    _verified_inputs,
+    folded_family,
+)
 
 _TYPE_NAMES = {
     "object": "a mapping",
@@ -30,8 +37,6 @@ _TYPE_NAMES = {
 # Errors about a value itself, as opposed to the contents of a container.
 _VALUE_KEYWORDS = frozenset({"type", "enum", "const", "pattern"})
 _SHOWN_VALUE_LENGTH = 60
-# The place of the family or value in model.physics.<selector>.<family>.
-_SELECTOR_DEPTH = 3
 
 
 @dataclass(frozen=True)
@@ -53,7 +58,8 @@ class _Fault:
 
     A value that is not accepted has no *code* yet: it depends on what all
     forms of the field together accept. *known* holds the names a mapping
-    accepts, for a field that is not one of them.
+    accepts, for a field that is not one of them; *needs* the names of which
+    a mapping lacks every one.
     """
 
     path: tuple
@@ -64,10 +70,21 @@ class _Fault:
     names: list = field(default_factory=list)
     choices: list = field(default_factory=list)
     types: list = field(default_factory=list)
+    needs: list = field(default_factory=list)
 
     @property
     def is_value(self) -> bool:
         return self.code is None
+
+    @property
+    def is_absent_field(self) -> bool:
+        """Whether the last step of the path is the name of a missing field."""
+        return self.code == "field.missing" and not self.needs
+
+    @property
+    def key(self) -> tuple:
+        """What two forms must agree on to state the same fault."""
+        return self.path, self.code, self.is_absent_field
 
     def absorb(self, other: "_Fault") -> None:
         for own, new in (
@@ -75,6 +92,7 @@ class _Fault:
             (self.names, other.names),
             (self.choices, other.choices),
             (self.types, other.types),
+            (self.needs, other.needs),
         ):
             # True == 1, so compare the types of the choices as well.
             seen = {(type(item), item) for item in own}
@@ -84,6 +102,8 @@ class _Fault:
         """Return the problem code and the sentence that states the fault."""
         if self.code == "field.unknown":
             return self.code, f"unknown field{_nearest(self.path[-1], self.known)}"
+        if self.needs:
+            return self.code, f"needs one of the fields {', '.join(self.needs)}"
         if self.code is not None:
             return self.code, self.detail
         shown = _shown(self.instance)
@@ -123,12 +143,13 @@ def _shown(value: Any) -> str:
     return text
 
 
-def _nearest_name(name: str, known: Iterable[str]) -> str | None:
+@lru_cache(maxsize=1024)
+def _nearest_name(name: str, known: tuple[str, ...]) -> str | None:
     return next(iter(get_close_matches(name, known, n=1)), None)
 
 
 def _nearest(name: str, known: Iterable[str]) -> str:
-    match = _nearest_name(name, known)
+    match = _nearest_name(name, tuple(known))
     return f" (nearest known name: {match!r})" if match else ""
 
 
@@ -188,7 +209,7 @@ def _structure_faults(error, path) -> list[_Fault]:
     elif error.validator == "properties":
         # A rule that JSON Schema cannot state, about one value or the block.
         detail = error.message
-        if error.relative_path:
+        if not isinstance(error.instance, Mapping):
             detail += f", got {_shown(error.instance)}"
     else:
         detail = f"{_shown(error.instance)} is not accepted here"
@@ -208,7 +229,7 @@ def _faults(errors) -> list[_Fault]:
             new = _structure_faults(error, path)
         for fault in new:
             # One value fails its type and its choices; report it once.
-            key = (fault.path, fault.code, fault.detail)
+            key = (fault.key, fault.detail)
             if key in found:
                 found[key].absorb(fault)
             else:
@@ -227,6 +248,13 @@ def _forms(error) -> Iterable[list]:
             yield errors
 
 
+def _rejects(other: _Fault, fault: _Fault) -> bool:
+    """Whether *other*, from another form, also refuses the name in *fault*."""
+    if other.path == fault.path and fault.code == "field.unknown":
+        return other.code == fault.code
+    return fault.path[: len(other.path)] == other.path
+
+
 def _union_faults(error, path) -> list[_Fault]:
     """Keep the form the value was written in; combine forms that say the same."""
     whole = _Fault(path, error.instance)
@@ -241,6 +269,12 @@ def _union_faults(error, path) -> list[_Fault]:
             fitting.append(faults)
     if not fitting:
         return [whole]
+    every_form = fitting
+    # The scheme that a block names tells which form was meant.
+    scheme = (*path, "scheme")
+    fitting = [
+        faults for faults in fitting if all(fault.path != scheme for fault in faults)
+    ] or fitting
 
     def mismatch(faults):
         # Another form was meant when this one does not have the names that the
@@ -254,41 +288,39 @@ def _union_faults(error, path) -> list[_Fault]:
     alike = [faults for faults in fitting if mismatch(faults) == least]
     needed = {
         fault.path[-1]: None for faults in alike for fault in faults
-        if fault.code == "field.missing" and fault.path[:-1] == path
+        if fault.is_absent_field and fault.path[:-1] == path
     }
     chosen = min(alike, key=lambda faults: (len(faults), -sum(len(f.path) for f in faults)))
+    # A field that one of these forms does without is not missing.
     for faults in alike:
-        others = {(fault.path, fault.code): fault for fault in faults}
-        for fault in chosen:
-            if (fault.path, fault.code) in others:
-                fault.absorb(others[fault.path, fault.code])
-        # A field that one of these forms does without is not missing.
-        chosen = [
-            fault for fault in chosen
-            if fault.code != "field.missing" or (fault.path, fault.code) in others
-        ]
+        keys = {fault.key for fault in faults}
+        chosen = [fault for fault in chosen if not fault.is_absent_field or fault.key in keys]
     if not chosen:
-        detail = f"needs one of the fields {', '.join(needed)}"
-        return [_Fault(path, code="field.missing", detail=detail)]
+        return [_Fault(path, code="field.missing", needs=list(needed))]
     for fault in chosen:
-        # Another form has this name here, so the name itself is known.
-        if fault.names and any(
-            all(fault.path[: len(other.path)] != other.path for other in faults)
-            for faults in fitting
+        for faults in fitting:
+            for other in faults:
+                if other.key == fault.key:
+                    fault.absorb(other)
+        # The name itself is known when another form has it here.
+        if (fault.names or fault.code == "field.unknown") and any(
+            not any(_rejects(other, fault) for other in faults) for faults in every_form
         ):
+            name = fault.path[-1] if fault.code else fault.instance
             fault.code = "scheme.incompatible"
-            fault.detail = f"{_shown(fault.instance)} does not go with the rest of this block"
+            fault.detail = f"{_shown(name)} does not go with the rest of this block"
     return chosen
 
 
-def _written_path(path: tuple, document: Any, aliases: Mapping[str, str]) -> tuple:
+def _written_path(path: tuple, document: Any, matcher: _ReleaseMatcher) -> tuple:
     """Return the path in the document as written.
 
     A release read ``forcing_file`` as ``forcing.file``, for example, so a
     fault can sit at a path that the file does not have. The last step may
     be absent from the document: it is the name of a missing field.
     """
-    if aliases and path[:2] == ("model", "control"):
+    aliases = matcher.control_aliases
+    if aliases and path[:2] == ("model", "control") and path[2:]:
         control = document["model"]["control"]
         block = control.get("forcing")
         own_file = isinstance(block, Mapping) and "file" in block
@@ -296,29 +328,19 @@ def _written_path(path: tuple, document: Any, aliases: Mapping[str, str]) -> tup
             path = (*path[:2], aliases["forcing"], *path[4:])
         elif path[2:3] == ("output",) and "output" not in control:
             rest = path[3:]
-            if rest[:1] == ("dir",):
+            if rest[:1] == ("dir",) and "dir" not in control[aliases["output"]]:
                 rest = (aliases["dir"], *rest[1:])
             path = (*path[:2], aliases["output"], *rest)
-    written = []
-    node = document
-    for depth, step in enumerate(path):
-        if (
-            depth == _SELECTOR_DEPTH
-            and path[:2] == ("model", "physics")
-            and isinstance(node, Mapping)
-            and step not in node
-        ):
-            # net_radiation: {narp: {...}} was read without the family's name.
-            families = [name for name in node if name != "ref"]
-            if len(families) == 1 and isinstance(node[families[0]], Mapping):
-                written.append(families[0])
-                node = node[families[0]]
-        written.append(step)
-        if isinstance(node, Mapping):
-            node = node.get(step)
-        else:
-            node = node[step] if isinstance(node, list) else None
-    return tuple(written)
+    aliases = matcher.physics_aliases
+    if aliases is not None and path[:2] == ("model", "physics") and path[3:]:
+        selector, step = path[2:4]
+        block = document["model"]["physics"].get(selector)
+        family = folded_family(aliases.get(selector, selector), block)
+        if family and step not in block:
+            # {narp: {...}} was read as {scheme: narp, ...}.
+            rest = () if step == "scheme" and step not in block[family] else path[3:]
+            path = (*path[:3], family, *rest)
+    return path
 
 
 def _path_text(path: tuple) -> str:
@@ -334,15 +356,15 @@ def release_departures(document: Mapping, release: str) -> list[Departure]:
     content, errors = matcher.errors(document)
     departures = {}
     faults = _faults(errors)
-    meant = {
-        (*fault.path[:-1], _nearest_name(fault.path[-1], fault.known))
+    reported = {fault.path for fault in faults if not fault.is_absent_field} | {
+        (*fault.path[:-1], _nearest_name(fault.path[-1], tuple(fault.known)))
         for fault in faults if fault.code == "field.unknown"
     }
     for fault in faults:
-        if fault.code == "field.missing" and fault.path in meant:
-            continue  # Its misspelling is reported.
+        if fault.is_absent_field and fault.path in reported:
+            continue  # Its value or its misspelling is reported.
         code, detail = fault.render()
-        path = _written_path(fault.path, content, matcher.control_aliases)
+        path = _written_path(fault.path, content, matcher)
         if code == "scheme.unknown_name" and path[-1:] == ("value",):
             path = path[:-1]
         departures[Departure(_path_text(path), code, detail)] = None

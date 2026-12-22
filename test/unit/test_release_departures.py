@@ -104,6 +104,10 @@ CASES = {
     "wrong container": (
         ("sites",), {}, [("sites", "value.wrong_type", "expected a list, got a mapping")]
     ),
+    "wrong control block": (
+        ("model", "control"), 1,
+        [("model.control", "value.wrong_type", "expected a mapping, got 1")],
+    ),
     "wrong type in a list": (
         SURFACE_TEMPERATURE, {"value": [1, 2, 3, 4, "x"]},
         [("sites[0].initial_states.paved.temperature.value[4]", "value.wrong_type", "got 'x'")],
@@ -116,6 +120,11 @@ CASES = {
     "timezone": (
         _site("timezone"), 3.1,
         [(f"{PROPERTIES}.timezone", "value.invalid", "expected a known timezone offset, got 3.1")],
+    ),
+    "timezone in a value block": (
+        _site("timezone"), {"value": "UTC", "reff": 1},
+        [(f"{PROPERTIES}.timezone.value", "value.invalid", "expected a number, got 'UTC'"),
+         (f"{PROPERTIES}.timezone.reff", "field.unknown", "'ref'")],
     ),
     "every bad hour of a profile": (
         _site(*HEAT_PROFILE), {"working_day": {1: "x", 2: "y"}, "holiday": {1: 1}},
@@ -145,9 +154,42 @@ CASES = {
         {"heat": "j11", "co2": {"anthropogenic": "none", "biogenic": "rectangular"}},
         [("model.physics.emissions.co2.biogenic", "scheme.incompatible", "'rectangular'")],
     ),
+    "field missing beside a block": (
+        _physics("emissions"), {"co2": {"anthropogenic": "none", "biogenic": "none"}},
+        [("model.physics.emissions.heat", "field.missing", "required")],
+    ),
+    "misspelt field of a block with several forms": (
+        _physics("emissions"), {"heat": "j11", "co2": {"antropogenic": "none", "biogenic": "none"}},
+        [("model.physics.emissions.co2.antropogenic", "field.unknown", "'anthropogenic'")],
+    ),
+    "unknown scheme name in a block with several forms": (
+        _physics("emissions"),
+        {"heat": "j11", "co2": {"anthropogenic": "none", "biogenic": "rectangulr"}},
+        [("model.physics.emissions.co2.biogenic", "scheme.unknown_name", "'rectangular'")],
+    ),
+    "known fields that do not combine": (
+        _physics("storage_heat"), {"value": 1, "ohm": {}},
+        [("model.physics.storage_heat.ohm", "scheme.incompatible", "'ohm' does not go with")],
+    ),
+    "field of another scheme": (
+        _physics("net_radiation"), {"forcing": {"ldown": "x"}},
+        [("model.physics.net_radiation.forcing.ldown", "scheme.incompatible", "'ldown'")],
+    ),
+    "empty block of a nested option": (
+        _physics("storage_heat"), {"ohm": {}},
+        [("model.physics.storage_heat.ohm", "field.missing", "needs one of the fields value, ")],
+    ),
     "two spellings of one field": (
         _physics("netradiationmethod"), 1,
         [("model.physics.netradiationmethod", "field.spelling_clash", "'net_radiation'")],
+    ),
+    "older block with the newer field": (
+        ("model", "control"), {"output_file": {"dir": 3}},
+        [("model.control.output_file.dir", "value.wrong_type", "expected text, got 3")],
+    ),
+    "nested block under another spelling": (
+        ("model", "physics"), {"netradiationmethod": {"narp": {"ldown": "x"}}},
+        [("model.physics.netradiationmethod.narp.ldown", "scheme.unknown_name", "observed")],
     ),
     "older spelling keeps its own path": (
         ("model", "control"), {"forcing_file": {"value": [1]}, "output_file": {"path": 3}},

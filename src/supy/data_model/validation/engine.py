@@ -1097,26 +1097,23 @@ def _schema_refusal_issues(
     departures: Sequence[Departure] = (),
 ) -> PhaseReport:
     """Report a refused label, then each place that fits no release."""
-    findings = [("document.schema_unsupported", key, message) for key, message in entries]
-    findings += [(found.code, found.path, found.detail) for found in departures]
-    return PhaseReport(
-        phase=first_phase,
-        issues=[
-            Issue(
-                phase=first_phase,
-                severity=SEVERITY_ERROR,
-                code=code,
-                message=message,
-                yaml_path=key,
-                category="PIPELINE",
-                verdict="needs_input",
-                rule_id="schema_version",
-                _rooted=True,
-            )
-            for code, key, message in findings
-        ],
-        yaml_in=yaml_in,
-    )
+    shared = {
+        "phase": first_phase,
+        "severity": SEVERITY_ERROR,
+        "category": "PIPELINE",
+        "verdict": "needs_input",
+        "rule_id": "schema_version",
+        "_rooted": True,
+    }
+    issues = [
+        Issue(code="document.schema_unsupported", message=message, yaml_path=key, **shared)
+        for key, message in entries
+    ]
+    issues += [
+        Issue(code=found.code, message=found.detail, yaml_path=found.path, **shared)
+        for found in departures
+    ]
+    return PhaseReport(phase=first_phase, issues=issues, yaml_in=yaml_in)
 
 
 def _schema_refusal(first_phase: str, exc: ValueError, yaml_in: str | None) -> PhaseReport:

@@ -1115,20 +1115,22 @@ def _timezone_input(site, offsets, tolerance):
     if "timezone" not in site:
         return site
     zone = site["timezone"]
-    raw = zone.get("value") if isinstance(zone, dict) else zone
+    wrapped = isinstance(zone, dict)
+    raw = zone.get("value") if wrapped else zone
     if raw is None:
         return site
+    path = ("timezone", "value") if wrapped else ("timezone",)
     if type(raw) not in {bool, int, float, str}:
-        raise _InputError("expected a number", raw, "timezone")
+        raise _InputError("expected a number", raw, *path)
     try:
         number = float(raw)
-    except ValueError as exc:
-        raise _InputError("expected a number", raw, "timezone") from exc
+    except (ValueError, OverflowError) as exc:
+        raise _InputError("expected a number", raw, *path) from exc
     # The before validator checks numeric values only. Numeric strings go
     # straight to the field's float branch, without the offset restriction.
     if not isinstance(raw, str) and not any(abs(offset - number) < tolerance for offset in offsets):
-        raise _InputError("expected a known timezone offset", raw, "timezone")
-    return {**site, "timezone": {**zone, "value": number} if isinstance(zone, dict) else number}
+        raise _InputError("expected a known timezone offset", raw, *path)
+    return {**site, "timezone": {**zone, "value": number} if wrapped else number}
 
 
 def _control_input(control, aliases):
@@ -1155,6 +1157,17 @@ def _inner_reference_wins(field, family, inner, predicates):
     return field == "storage_heat" and family == "ohm"
 
 
+def folded_family(field, block):
+    """Return the family of a radiation block that is read as {scheme: family, ...}."""
+    if field != "net_radiation" or not isinstance(block, dict):
+        return None
+    for family in ("forcing", "narp", "spartacus"):
+        inner = block.get(family)
+        if isinstance(inner, dict) and "value" not in inner and block.keys() <= {family, "ref"}:
+            return family
+    return None
+
+
 def _physics_input(physics, aliases, switches, predicates):
     # Keep the original spelling in the result. The schema still enforces
     # all same-level exclusions and rejects unknown keys.
@@ -1177,9 +1190,7 @@ def _physics_input(physics, aliases, switches, predicates):
         for family, inner in block.items():
             if family == "ref" or not isinstance(inner, dict):
                 continue
-            if field == "net_radiation" and family in {"forcing", "narp", "spartacus"} and (
-                "value" not in inner and block.keys() <= {family, "ref"}
-            ):
+            if family == folded_family(field, block):
                 folded = {"scheme": family, **inner}
                 if "ref" in block:
                     folded.setdefault("ref", block["ref"])
@@ -1189,6 +1200,14 @@ def _physics_input(physics, aliases, switches, predicates):
                 # family block uses presence, even for an explicit null.
                 result[key] = {k: v for k, v in block.items() if k != "ref"}
     return result
+
+
+def _physics_aliases(props):
+    """Map each other spelling of a physics field to the field."""
+    return {
+        key: pointer_tokens(prop["$ref"])[-1] for key, prop in props.items()
+        if prop.get("$ref", "").startswith("#/$defs/ModelPhysics/properties/")
+    }
 
 
 def _compile_operations(schema, rules):
@@ -1211,14 +1230,11 @@ def _compile_operations(schema, rules):
         )
     if "physics" in rules["folds"]:
         props = definitions["ModelPhysics"]["properties"]
-        aliases = {}
-        switches = set()
-        for key, prop in props.items():
-            ref = prop.get("$ref", "")
-            if ref.startswith("#/$defs/ModelPhysics/properties/"):
-                aliases[key] = pointer_tokens(ref)[-1]
-            elif ref.startswith("#/$defs/StebbsPhysics/properties/"):
-                switches.add(key)
+        aliases = _physics_aliases(props)
+        switches = {
+            key for key, prop in props.items()
+            if prop.get("$ref", "").startswith("#/$defs/StebbsPhysics/properties/")
+        }
         predicates = {key for key in props if aliases.get(key, key) == "ohm_inc_qf"}
         operations[id(props)] = partial(
             _physics_input, aliases=aliases, switches=switches, predicates=predicates
@@ -1232,6 +1248,11 @@ class _ReleaseMatcher:
     def __init__(self, schema, rules):
         self.schema = schema
         self.control_aliases = rules["folds"].get("control", {})
+        # None for a release that reads the physics block as written.
+        self.physics_aliases = (
+            _physics_aliases(schema["$defs"]["ModelPhysics"]["properties"])
+            if "physics" in rules["folds"] else None
+        )
         operations = _compile_operations(schema, rules)
         standard = Draft202012Validator.VALIDATORS
 

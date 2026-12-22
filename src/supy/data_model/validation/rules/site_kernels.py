@@ -226,6 +226,26 @@ def check_roughness_length_order(z0m: Any, zdm: Any, site_name: str) -> str | No
     return None
 
 
+def check_forcing_height_gap(z: Any, zdm: Any, z0m: Any, site_name: str) -> str | None:
+    """Return the finding when ``z - zdm_in`` is not above ``z0m_in``.
+
+    Uses the kernel's own margin: ``cal_Stab`` stops when
+    ``log((z - zdm) / z0m) < 0.001``, and ``SUEWS_cal_RoughnessParameters``
+    stops when ``z - zdm`` is negative. Only finite real numbers are compared.
+    """
+    if not all(_is_finite_real_number(value) for value in (z, zdm, z0m)):
+        return None
+    gap = float(z) - float(zdm)
+    needed = float(z0m) * math.exp(0.001)
+    if gap > needed and gap > 0.0:
+        return None
+    return (
+        f"{site_name}: forcing height z ({z}) must lie above the displacement "
+        f"height zdm_in ({zdm}) by more than the roughness length z0m_in ({z0m}); "
+        f"z - zdm_in is {gap:g} and must exceed {max(needed, 0.0):g}"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Scheme-gated site scalars (``validate_scheme_gated_parameters`` part 5)
 # ---------------------------------------------------------------------------

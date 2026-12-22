@@ -364,6 +364,8 @@ def test_run_refuses_mixed_canopy_rsl_height_above_bldgh(
     lc["bsoil"]["sfr"] = {"value": 0.0}
     lc["water"]["sfr"] = {"value": 0.0}
     site_props["z"] = {"value": 16.0}
+    # The sample's 14.2 leaves less than z0m_in between zdm_in and z.
+    site_props["zdm_in"] = {"value": 10.0}
     cfg["model"]["physics"]["roughness_sublayer"] = {"value": 2}
     cfg["model"]["physics"]["stability"] = {"value": 3}
 

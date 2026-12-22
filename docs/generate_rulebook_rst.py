@@ -874,7 +874,7 @@ _RULE_TITLES: dict[str, str] = {
     "backend_readiness": "Simulation engine available",
     "critical_physics_nulls": "Physics options not left empty",
     "disabled_scheme_nullification": "Unused STEBBS and CO2 inputs",
-    # --- site.rst (23)
+    # --- site.rst (24)
     "anthropogenic_emission_inputs_present": "Anthropogenic emission inputs",
     "traffic_rate_basis": "Traffic rate basis",
     "co2_parameters_present": "CO2 fuel factors",
@@ -885,6 +885,7 @@ _RULE_TITLES: dict[str, str] = {
     "dls_schedule_mismatch": "Daylight saving dates",
     "conductance_parameters_present": "Surface conductance parameters",
     "forcing_height": "Forcing measurement height",
+    "forcing_height_above_roughness": "Forcing height above roughness",
     "dls_timezone_fix": "Site time zone from location",
     "active_scheme_nulls": "Empty values read by active schemes",
     "hourly_profile_complete": "Complete hourly profiles",
@@ -898,7 +899,8 @@ _RULE_TITLES: dict[str, str] = {
     "initial_state_temperatures": "Initial temperatures from climate",
     "seasonal_lai_albedo": "Seasonal initial LAI and albedo",
     "soilstore_initialisation": "Initial soil water store",
-    # --- land-cover.rst (23)
+    # --- land-cover.rst (24)
+    "forced_rsl_canopy": "Canopy for the forced RSL profile",
     "rsl_building_frontal_area": "Building frontal area for RSL",
     "dyohm_storage_inputs": "DyOHM building inputs",
     "spartacus_inputs_present": "SPARTACUS inputs",

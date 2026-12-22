@@ -241,7 +241,11 @@ Field and value codes
    value.wrong_order
       Paired parameter values violate a required ordering constraint.
 
-      *Reported by:* :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Roughness length below displacement height <validation-rule-roughness-length-order>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+      *Reported by:* 7 rules. Use ``yaml_path`` and ``rule_id`` in your report to jump directly to the field and rule.
+
+      .. dropdown:: Show all 7 reporting rules
+
+         :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Forcing height above roughness <validation-rule-forcing-height-above-roughness>`, :ref:`Roughness length below displacement height <validation-rule-roughness-length-order>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
 
    value.wrong_type
       Parameter value has the wrong data type for its schema field.
@@ -269,9 +273,7 @@ Field and value codes
    scheme.incompatible
       Selected physics or model options are incompatible with each other.
 
-      *Reported by:* :ref:`Compatible physics options <validation-rule-option-dependencies>`
-
-      *Related settings:* :input:option:`sites[*].properties.soil_observation <siteproperties.soil_observation>`
+      *Reported by:* :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Compatible physics options <validation-rule-option-dependencies>`
 
    scheme.section_empty
       Physics configuration section is empty or missing required scheme selectors.

@@ -505,9 +505,208 @@ _LAYER_CASES = _params(
 )
 
 
+_Z = _SITE + "z"
+_ZDM = _SITE + "zdm_in"
+_Z0M = _SITE + "z0m_in"
+
+_HEIGHT_CASES = _params(
+    "forcing_height_above_roughness",
+    # Issue examples (#2995).
+    Case("sample", {}),
+    Case("below-displacement", {f"{_Z}.value": 23.0, f"{_ZDM}.value": 24.0}, (_Z,)),
+    Case(
+        "gap-below-roughness",
+        {f"{_Z}.value": 23.0, f"{_ZDM}.value": 21.0, f"{_Z0M}.value": 2.5},
+        (_Z,),
+    ),
+    Case(
+        "macdonald-computes-both",
+        {
+            "model.physics.roughness_length_momentum": "macdonald",
+            f"{_ZDM}.value": 39.5,
+        },
+        status="not_applicable",
+    ),
+    # Independent counter-examples.
+    Case(
+        "gap-equals-roughness",
+        {f"{_Z}.value": 23.0, f"{_ZDM}.value": 21.0, f"{_Z0M}.value": 2.0},
+        (_Z,),
+    ),
+    Case(
+        "gap-inside-margin",
+        {f"{_Z}.value": 23.001, f"{_ZDM}.value": 21.0, f"{_Z0M}.value": 2.0},
+        (_Z,),
+    ),
+    Case(
+        "gap-just-above-margin",
+        {f"{_Z}.value": 23.003, f"{_ZDM}.value": 21.0, f"{_Z0M}.value": 2.0},
+    ),
+    Case(
+        "variable-computes-both",
+        {
+            "model.physics.roughness_length_momentum": "variable",
+            f"{_ZDM}.value": 39.5,
+        },
+        status="not_applicable",
+    ),
+    Case("roughness-omitted", {f"{_ZDM}.value": 39.5}, remove=(_Z0M,)),
+    Case(
+        "second-site",
+        {**_SITE_2, "sites[1].properties.zdm_in.value": 38.5},
+        ("sites[1].properties.z",),
+    ),
+)
+
+_STABILITY = "model.physics.stability"
+_RSL = "model.physics.roughness_sublayer"
+
+_PAIRING_CASES = _params(
+    "option_dependencies",
+    # Issue examples (#2996).
+    Case("campbell-norman-hf08", {_STABILITY: "campbell_norman", _RSL: "hf08"}),
+    Case("hoegstrom-hf08", {_STABILITY: "hoegstrom", _RSL: "hf08"}, (_STABILITY,)),
+    Case(
+        "hoegstrom-variable",
+        {_STABILITY: "hoegstrom", _RSL: "variable"},
+        (_STABILITY,),
+    ),
+    Case("hoegstrom-most", {_STABILITY: "hoegstrom", _RSL: "most"}),
+    # Independent counter-examples.
+    Case(
+        "businger-hoegstrom-variable",
+        {_STABILITY: "businger_hoegstrom", _RSL: "variable"},
+    ),
+    Case("businger-hoegstrom-hf08", {_STABILITY: "businger_hoegstrom", _RSL: "hf08"}),
+    Case("codes-2-and-1", {_STABILITY: 2, _RSL: 1}, (_STABILITY,)),
+    Case("codes-2-and-0", {_STABILITY: 2, _RSL: 0}),
+    # A missing selector is still refused, as it was before #2996.
+    Case("stability-null", {_STABILITY: None, _RSL: "variable"}, (_STABILITY,)),
+    Case(
+        "canopy-outside-rsl-range",
+        {
+            _STABILITY: "hoegstrom",
+            _SITE + "land_cover.bldgs.sfr.value": 0.7,
+            _SITE + "land_cover.paved.sfr.value": 0.11,
+        },
+        (_STABILITY,),
+    ),
+)
+
+
+def _cover(site: str = _SITE, **fractions: Any) -> dict[str, Any]:
+    """Give a site exactly these land covers, on roughness that suits a low canopy."""
+    names = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+    return {
+        f"{site}zdm_in.value": 0.2,
+        f"{site}z0m_in.value": 0.05,
+        **{
+            f"{site}land_cover.{name}.sfr.value": fractions.get(name, 0.0)
+            for name in names
+        },
+    }
+
+
+def _porosity(initial: float, low: float, high: float) -> dict[str, float]:
+    dectr = _SITE + "land_cover.dectr."
+    return {
+        "sites[0].initial_states.dectr.porosity_id.value": initial,
+        f"{dectr}porosity_min_deciduous.value": low,
+        f"{dectr}porosity_max_deciduous.value": high,
+    }
+
+
+_NO_CANOPY = _cover(paved=0.5, grass=0.5)
+
+_CANOPY_CASES = _params(
+    "forced_rsl_canopy",
+    # Issue examples (#2901).
+    Case("sample-land-cover", {_RSL: "hf08"}),
+    Case("no-canopy", {_RSL: "hf08", **_NO_CANOPY}, (_RSL,)),
+    Case(
+        "variable-keeps-most",
+        {_RSL: "variable", **_NO_CANOPY},
+        status="not_applicable",
+    ),
+    # Independent counter-examples.
+    Case(
+        "code-1-grass-only", {_RSL: {"value": 1}, **_cover(grass=1, water=0)}, (_RSL,)
+    ),
+    Case("most", {_RSL: "most", **_NO_CANOPY}, status="not_applicable"),
+    Case(
+        "bare-soil-and-water", {_RSL: "hf08", **_cover(bsoil=0.5, water=0.5)}, (_RSL,)
+    ),
+    Case(
+        "tiny-building-fraction",
+        {_RSL: "hf08", **_cover(paved=0.5, bldgs=1e-6, grass=0.499999)},
+    ),
+    Case("evergreen-only", {_RSL: "hf08", **_cover(paved=0.5, evetr=0.01, grass=0.49)}),
+    Case(
+        "deciduous-nearly-porous",
+        {
+            _RSL: "hf08",
+            **_cover(paved=0.5, dectr=0.02, grass=0.48),
+            **_porosity(0.95, 0.9, 0.99),
+        },
+    ),
+    Case(
+        "deciduous-fully-porous",
+        {
+            _RSL: "hf08",
+            **_cover(paved=0.5, dectr=0.02, grass=0.48),
+            **_porosity(1.0, 1.0, 1.0),
+        },
+        (_RSL,),
+    ),
+    Case(
+        "second-site",
+        {
+            _RSL: "hf08",
+            **_SITE_2,
+            **_cover("sites[1].properties.", paved=0.5, grass=0.5),
+        },
+        (_RSL,),
+    ),
+    # Unsettled in the text of #2901; the check does what the model reads.
+    Case(
+        "null-building-fraction",
+        {_RSL: "hf08", **_cover(paved=0.5, bldgs=None, grass=0.5)},
+        status="blocked",
+    ),
+    Case(
+        "null-paved-fraction",
+        {_RSL: "hf08", **_cover(paved=None, grass=0.5)},
+        (_RSL,),
+    ),
+    Case(
+        "initial-porosity-one",
+        {
+            _RSL: "hf08",
+            **_cover(paved=0.5, dectr=0.02, grass=0.48),
+            **_porosity(1.0, 0.1, 0.9),
+        },
+        (_RSL,),
+    ),
+    Case(
+        "selector-omitted",
+        _NO_CANOPY,
+        remove=(_RSL,),
+        status="not_applicable",
+    ),
+)
+
+
 @pytest.mark.parametrize(
     ("rule_id", "case"),
-    [*_TRAFFIC_CASES, *_ALBEDO_CASES, *_LAI_CASES, *_LAYER_CASES],
+    [
+        *_TRAFFIC_CASES,
+        *_ALBEDO_CASES,
+        *_LAI_CASES,
+        *_LAYER_CASES,
+        *_HEIGHT_CASES,
+        *_PAIRING_CASES,
+        *_CANOPY_CASES,
+    ],
 )
 def test_rule_gives_each_example_its_stated_outcome(rule_id: str, case: Case) -> None:
     """The rule reports exactly the stated paths, as errors that stop the run."""
@@ -561,3 +760,28 @@ def test_messages_name_the_facts_the_issues_ask_for() -> None:
     ]
     assert "1.2 for paved" in message
     assert "2.16 for grass" in message
+
+
+def test_messages_name_the_heights_and_the_missing_canopy() -> None:
+    """The three values of #2995, and the site and the ways out of #2901."""
+    heights = supy.validate_config(
+        _edited({f"{_Z}.value": 22.5, f"{_ZDM}.value": 21.0, f"{_Z0M}.value": 2.0}),
+        mode="public",
+        forcing="off",
+    )
+    (message,) = [
+        i.message
+        for i in heights.errors
+        if i.rule_id == "forcing_height_above_roughness"
+    ]
+    assert "22.5" in message
+    assert "zdm_in" in message and "21" in message
+    assert "z0m_in" in message and "(2" in message
+    assert "must exceed 2.002" in message
+
+    canopy = _edited({_RSL: "hf08", **_NO_CANOPY})
+    report = supy.validate_config(canopy, mode="public", forcing="off")
+    (message,) = [i.message for i in report.errors if i.rule_id == "forced_rsl_canopy"]
+    assert canopy["sites"][0]["name"] in message
+    assert "plan area index 0" in message
+    assert "roughness_sublayer 2 (variable) or 0 (MOST)" in message

@@ -659,6 +659,22 @@ class RuleCaseSpec:
     extra_not_applicable: tuple[CaseRunner, ...] = field(default_factory=tuple)
 
 
+def _forced_rsl(*, canopy: bool) -> Mutation:
+    """Force the RSL profile (#2901), with or without buildings and trees."""
+
+    def _mutate(data: dict[str, Any]) -> None:
+        _physics(data)["roughness_sublayer"] = "hf08"
+        if canopy:
+            return
+        props = _props(data)
+        props.update(zdm_in={"value": 0.2}, z0m_in={"value": 0.05})
+        for name, surface in props["land_cover"].items():
+            if isinstance(surface, dict) and "sfr" in surface:
+                surface["sfr"] = {"value": 0.5 if name in {"paved", "grass"} else 0.0}
+
+    return _mutate
+
+
 def _detailed_traffic(basis: float) -> Mutation:
     """Select detailed emissions (#2998) with traffic-rate basis *basis*."""
 
@@ -804,7 +820,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         applies_quiet=_QUIET_DEFAULT,
     ),
     "option_dependencies": RuleCaseSpec(
-        reports=_run_in_memory(_set(("stability",), {"value": 4}, _physics)),
+        reports=_run_in_memory(_set(("stability",), {"value": 2}, _physics)),
         severity="ERROR",
         code="scheme.incompatible",
         verdict="cannot_run",
@@ -821,9 +837,30 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _set(("roughness_sublayer",), "most", _physics), cacheable=True
         ),
     ),
-    # The next four are built from the examples of #2998, #3000, #2997 and
-    # #3001; test_validator_kernel_stop_rules.py runs every example. The report
-    # verdicts are recorded as observed.
+    # The next six are built from the examples of #2995, #2901, #2998, #3000,
+    # #2997 and #3001; test_validator_kernel_stop_rules.py runs every example.
+    # The report verdicts are recorded as observed.
+    "forcing_height_above_roughness": RuleCaseSpec(
+        reports=_run_in_memory(_set(("z0m_in",), {"value": 26.0}, _props)),
+        severity="ERROR",
+        code="value.wrong_order",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.z",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_run_in_memory(
+            _set(("roughness_length_momentum",), "macdonald", _physics),
+            cacheable=True,
+        ),
+    ),
+    "forced_rsl_canopy": RuleCaseSpec(
+        reports=_run_in_memory(_forced_rsl(canopy=False)),
+        severity="ERROR",
+        code="scheme.incompatible",
+        verdict="cannot_run",
+        yaml_path="model.physics.roughness_sublayer",
+        applies_quiet=_run_in_memory(_forced_rsl(canopy=True), cacheable=True),
+        not_applicable=_QUIET_DEFAULT,
+    ),
     "traffic_rate_basis": RuleCaseSpec(
         reports=_run_in_memory(_detailed_traffic(3)),
         severity="ERROR",

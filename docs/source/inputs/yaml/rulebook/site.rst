@@ -11,7 +11,7 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
 ``properties``
 --------------
 
-.. list-table:: properties (11 rules)
+.. list-table:: properties (12 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -21,6 +21,9 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
      - Level
    * - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`
      - Check population, fossil fuel fractions and emissions profile finiteness.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Forcing height above roughness <validation-rule-forcing-height-above-roughness>`
+     - Keep ``z`` above ``zdm_in`` by more than the roughness length ``z0m_in``.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Forcing measurement height <validation-rule-forcing-height>`
      - Validate the forcing height against building and effective RSL canopy height.
@@ -71,6 +74,32 @@ Check population, fossil fuel fractions and emissions profile finiteness.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`
+
+.. _validation-rule-forcing-height-above-roughness:
+
+Forcing height above roughness
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``forcing_height_above_roughness``
+
+*Applies when:* roughness_length_momentum is fixed (1).
+
+Keep ``z`` above ``zdm_in`` by more than the roughness length ``z0m_in``.
+
+- The margin is the kernel's: ``z - zdm_in`` must exceed ``z0m_in`` times
+  ``exp(0.001)``.
+- Roughness methods that compute the two heights from morphology are not
+  checked.
+- A missing, null or non-numeric ``z``, ``zdm_in`` or ``z0m_in`` is left to
+  its own checks.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.wrong_order`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`sites[*].properties.z <siteproperties.z>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`
 
 .. _validation-rule-forcing-height:
 

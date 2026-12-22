@@ -455,8 +455,8 @@ def _flat_stebbs_switches(data):
     data["model"]["physics"].update(
         stebbs={"value": 0},
         outer_cap_fraction={"value": 2},
-        setpoint={"value": 1},
-        same_albedo_wall={"value": 0},
+        setpoint={"value": "dependent"},
+        same_albedo_wall={"value": "disabled"},
     )
 
 

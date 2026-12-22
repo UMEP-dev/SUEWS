@@ -20,6 +20,7 @@ import yaml
 from supy import SUEWSSimulation
 from supy.cmd.suews_cli import cli
 from supy.data_model import ModelPhysics, SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -64,7 +65,7 @@ def _unwrap(value):
 
 def _extract_four(physics) -> dict[str, int]:
     if isinstance(physics, dict):
-        return {k: int(_unwrap(physics[k])) for k in SELECTORS}
+        physics = ModelPhysics.model_validate(physics)
     return {k: int(_unwrap(getattr(physics, k))) for k in SELECTORS}
 
 
@@ -190,6 +191,7 @@ def _run_variant(physics_overrides: dict, forcing_df, *, site_mutator=None):
     raw = _sample_raw()
     for key, val in physics_overrides.items():
         raw["model"]["physics"][key] = {"value": val}
+    respell_options(raw)
     if site_mutator is not None:
         site_mutator(raw["sites"][0]["properties"])
     cfg = SUEWSConfig.from_dict(raw)
@@ -303,10 +305,10 @@ def test_python_exports_preserve_defaults_on_inactive_combinations():
     ) == DOCUMENTED_DEFAULTS
 
     d_min = deepcopy(raw)
-    d_min["model"]["physics"]["emissions"] = 0
-    d_min["model"]["physics"]["storage_heat"] = 0
+    d_min["model"]["physics"]["emissions"] = "observed"
+    d_min["model"]["physics"]["storage_heat"] = "observed"
     d_min["model"]["physics"].pop("snow_use", None)
-    d_min["model"]["physics"]["snow"] = 0
+    d_min["model"]["physics"]["snow"] = "disabled"
     c_min = SUEWSConfig.from_dict(d_min)
     assert _extract_four(
         yaml.safe_load(_run_rust.config_to_engine_yaml(c_min))["model"]["physics"]
@@ -322,6 +324,7 @@ def test_omitted_source_selectors_match_explicit_defaults_in_oop_and_cli(
     explicit_raw = deepcopy(raw)
     for key, val in DOCUMENTED_DEFAULTS.items():
         explicit_raw["model"]["physics"][key] = {"value": val}
+    respell_options(explicit_raw)
 
     sim_omitted = SUEWSSimulation()
     sim_omitted.update_config(raw, auto_load_forcing=False)
@@ -664,6 +667,7 @@ def test_numerical_parity_between_python_and_standalone_engine_on_wet_windy_case
     control["end_time"] = case["end_time"]
     for key, val in case["physics"].items():
         raw["model"]["physics"][key] = {"value": val}
+    respell_options(raw)
 
     sim = SUEWSSimulation()
     sim.update_config(raw)

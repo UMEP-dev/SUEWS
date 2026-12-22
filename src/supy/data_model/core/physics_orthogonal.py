@@ -565,9 +565,13 @@ def _emissions_code(heat: str, anthropogenic: str, biogenic: str) -> int:
         )
 
     if biogenic == "none":
+        # The detailed anthropogenic branch also runs without a biogenic model
+        # (codes 4 to 6); the QF-linked CO2 only exists beside one (gh#2890).
+        if anthropogenic == "detailed":
+            return heat_code + anthro_offset
         raise ValueError(
-            "'emissions.co2.anthropogenic' requires a biogenic CO2 family; "
-            "flat EmissionsMethod 0-6 disables CO2 flux output."
+            f"'emissions.co2.anthropogenic: {anthropogenic}' requires a biogenic "
+            "CO2 family."
         )
 
     if anthropogenic == "none":

@@ -1,5 +1,5 @@
 name: test
-schema_version: 2026.6.dev32
+schema_version: 2026.6.dev33
 description: grid 21_25_00_00
 strict_initial_state_bounds: true
 model:
@@ -3822,51 +3822,52 @@ _yaml_raw:
         - STEBBS
     physics:
       net_radiation:
-        value: 1003
+        spartacus:
+          ldown: air
       kdown_split_method:
         constant:
           sw_dn_direct_frac: 0.45
       emissions:
-        value: 2
+        heat: J11
       storage_heat:
-        value: 7
+        value: stebbs
       ohm_inc_qf:
-        value: 0
+        value: exclude
       roughness_length_momentum:
-        value: 1
+        value: fixed
       roughness_length_heat:
-        value: 2
+        value: K09
       stability:
-        value: 3
+        value: CN98
       soil_moisture:
-        value: 0
+        value: modelled
       water_use:
-        value: 0
+        value: modelled
       roughness_sublayer:
-        value: 2
+        value: variable
       frontal_area_index:
-        value: 0
+        value: observed
       roughness_sublayer_level:
-        value: 1
+        value: basic
       snow_use:
-        value: 0
+        value: disabled
       surface_conductance:
-        value: 2
+        value: W16
       stebbs:
         enabled:
           value: true
         capacitance:
-          value: 2
+          value: parameterise
         setpoint:
-          value: 0
+          value: constant
         same_albedo_wall:
-          value: 0
+          value: disabled
         same_albedo_roof:
-          value: 0
+          value: disabled
         same_emissivity_wall:
-          value: 0
+          value: disabled
         same_emissivity_roof:
-          value: 0
+          value: disabled
   sites:
   - name: selected grid
     gridiv: 1

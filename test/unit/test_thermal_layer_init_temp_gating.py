@@ -38,6 +38,7 @@ from supy.data_model.core.state import (
     InitialStateWater,
     SurfaceInitialState,
 )
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -87,6 +88,7 @@ def _edit_scalar(anchors, anchor, path, value, physics=None):
     """Copy *anchor*, update *physics*, then delete (``OMIT``) or null *path*."""
     data = copy.deepcopy(anchors[anchor])
     data["model"]["physics"].update(physics or {})
+    respell_options(data)
     parent_path, key = path.rsplit(".", 1)
     parent = _node(data, parent_path)
     if value is OMIT:

@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev32"
+CURRENT_SCHEMA_VERSION = "2026.6.dev33"
 
 # Schema version history and descriptions.
 #
@@ -452,6 +452,17 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "their references and refuses a file that gives two different "
         "values for one field. temperature_air_indoor_initial stays under "
         "properties.stebbs."
+    ),
+    "2026.6.dev33": (
+        "Physics options under model.physics are written by name only "
+        "(#2913). The loader refuses a numeric option code, bare or as "
+        "{value: N}, with a message that names the converter; the keys are "
+        "unchanged. The 2026.6.dev32 -> 2026.6.dev33 migration writes every "
+        "option in its written form (#2890), keeps its reference, and refuses "
+        "the reserved codes stability 0 and 1 and roughness_length_momentum "
+        "5, which have no method behind them. Emissions with detailed "
+        "anthropogenic CO2 and no biogenic model (codes 4 to 6) gain a "
+        "nested form."
     ),
 }
 

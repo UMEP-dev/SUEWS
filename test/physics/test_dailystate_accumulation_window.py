@@ -27,6 +27,7 @@ import pytest
 
 from supy import SUEWSSimulation
 from supy.suews_checkpoint import SUEWSCheckpoint
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.physics,
@@ -79,10 +80,9 @@ def _set_degree_day_bases(sim, emissions=2):
         profile.working_day = value
         profile.holiday = value
     result = SUEWSSimulation(cfg)
-    result.update_config(
-        {"model": {"physics": {"emissions": emissions}}},
-        auto_load_forcing=False,
-    )
+    patch = {"model": {"physics": {"emissions": emissions}}}
+    respell_options(patch)
+    result.update_config(patch, auto_load_forcing=False)
     return result
 
 

@@ -49,6 +49,7 @@ from supy.data_model.core.type import RefValue
 from supy.data_model.schema import generate_json_schema
 from supy.data_model.validation import validate_config
 from supy.suews_sim import SUEWSSimulation
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.native,
@@ -938,7 +939,7 @@ class TestFiveWayEntryPointPositiveParity:
         payload = copy.deepcopy(sample_dict)
         if variant == "custom_non_default":
             payload["model"]["control"]["tstep"] = {"value": 600}
-            payload["model"]["physics"]["emissions"] = {"value": 12}
+            payload["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
             payload["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
                 "emission_co2_point_source"
             ] = {"value": 2.5}
@@ -991,7 +992,7 @@ class TestFiveWayEntryPointPositiveParity:
         # ARRANGE
         full_payload = copy.deepcopy(compact_valid_dict)
         full_payload["model"]["control"]["tstep"] = {"value": 600}
-        full_payload["model"]["physics"]["emissions"] = {"value": 12}
+        full_payload["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
         full_payload["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
             "emission_co2_point_source"
         ] = {"value": 2.5}
@@ -1013,7 +1014,7 @@ class TestFiveWayEntryPointPositiveParity:
             {
                 "model": {
                     "control": {"tstep": {"value": 600}},
-                    "physics": {"emissions": {"value": 12}},
+                    "physics": {"emissions": {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}},
                 },
                 "sites": {
                     0: {
@@ -1131,7 +1132,7 @@ def _mutate_missing_conductance_g_max(data: dict[str, Any]) -> None:
 
 
 def _mutate_missing_co2_point_source(data: dict[str, Any]) -> None:
-    data["model"]["physics"]["emissions"] = {"value": 12}
+    data["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
     data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"].pop(
         "emission_co2_point_source", None
     )
@@ -1142,7 +1143,7 @@ def _mutate_null_non_optional_emis(data: dict[str, Any]) -> None:
 
 
 def _mutate_null_active_min_res_bioco2(data: dict[str, Any]) -> None:
-    data["model"]["physics"]["emissions"] = {"value": 22}
+    data["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "bellucco_local"}}
     data["sites"][0]["properties"]["land_cover"]["grass"]["min_res_bioco2"] = {
         "value": None
     }
@@ -1168,7 +1169,7 @@ def _mutate_invalid_output_freq(data: dict[str, Any]) -> None:
 
 
 def _mutate_stebbs_without_spartacus(data: dict[str, Any]) -> None:
-    data["model"]["physics"]["storage_heat"] = {"value": 7}
+    data["model"]["physics"]["storage_heat"] = {"value": "stebbs"}
 
 
 _NEGATIVE_CASES = [
@@ -1433,7 +1434,7 @@ class TestFiveWayEntryPointNegativeParity:
         # ARRANGE 2: roughness_sublayer=0 with default initial_states bypasses
         # _yaml_raw site checks at parse time...
         no_lc = copy.deepcopy(no_lc_rsl2)
-        no_lc["model"]["physics"]["roughness_sublayer"] = {"value": 0}
+        no_lc["model"]["physics"]["roughness_sublayer"] = {"value": "most"}
         no_lc["sites"][0].pop("initial_states", None)
         yaml_path = _write_yaml(tmp_path / "no_land_cover.yml", no_lc)
 
@@ -1683,7 +1684,7 @@ class TestDfStateEngineYamlParityRatchet:
     ) -> dict[str, Any]:
         """Build a sparse config with active paved/bldgs/evetr and omitted inactive veg."""
         base = _build_sparse_executable_dict(sample_dict)
-        base["model"]["physics"]["emissions"] = {"value": 12}
+        base["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
         base["sites"][0]["properties"]["conductance"] = copy.deepcopy(
             sample_dict["sites"][0]["properties"]["conductance"]
         )
@@ -1787,7 +1788,7 @@ class TestDfStateEngineYamlParityRatchet:
         df_rain_on_snow["Tair"] = 5.0
         df_rain_on_snow["rain"] = 5.0
         snow_low = copy.deepcopy(base)
-        snow_low["model"]["physics"]["snow"] = {"value": 1}
+        snow_low["model"]["physics"]["snow"] = {"value": "enabled"}
         snow_low["sites"][0]["initial_states"]["snowalb"] = {"value": 0.7}
         snow_low["sites"][0]["initial_states"]["paved"].update({
             "snowfrac": {"value": 1.0},
@@ -2097,7 +2098,7 @@ class TestDfStateEngineYamlParityRatchet:
         # groups omitted (laimethod = 0 so omitted LAI phenology/power stays valid,
         # nlayer = 2 so VerticalLayers.from_df_state uses tuple-indexed columns).
         sparse = _build_sparse_executable_dict(sample_dict)
-        sparse["model"]["physics"]["leaf_area_index"] = {"value": 0}
+        sparse["model"]["physics"]["leaf_area_index"] = {"value": "observed"}
         vl = sparse["sites"][0]["properties"]["vertical_layers"]
         vl.update({
             "nlayer": {"value": 2},
@@ -2280,8 +2281,8 @@ class TestDfStateEngineYamlParityRatchet:
         # of letting it reach the native bridge, which refused it only when the
         # run started.
         ehc_facet_dict = copy.deepcopy(sample_dict)
-        ehc_facet_dict["model"]["physics"]["storage_heat"] = {"value": 5}
-        ehc_facet_dict["model"]["physics"]["net_radiation"] = {"value": 1003}
+        ehc_facet_dict["model"]["physics"]["storage_heat"] = {"value": "ehc"}
+        ehc_facet_dict["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "air"}}
         ehc_vl = ehc_facet_dict["sites"][0]["properties"]["vertical_layers"]
         ehc_vl["veg_scale"] = {"value": [0.1, 0.0, 0.0]}
         ehc_vl["veg_frac"] = {"value": [0.1, 0.0, 0.0]}
@@ -2351,7 +2352,7 @@ class TestDfStateEngineYamlParityRatchet:
         # restores dz=None and is rejected by validate_for_engine(), config_to_engine_yaml(),
         # and SUEWSSimulation.from_state() -> run().
         ehc_dict = copy.deepcopy(sample_dict)
-        ehc_dict["model"]["physics"]["storage_heat"] = {"value": 5}
+        ehc_dict["model"]["physics"]["storage_heat"] = {"value": "ehc"}
         ehc_df = SUEWSConfig.from_dict(ehc_dict).to_df_state()
         for depth in range(5):
             ehc_df.loc[ehc_df.index[0], ("dz_surf", f"(0, {depth})")] = float("nan")
@@ -2480,6 +2481,7 @@ class TestDfStateEngineYamlParityRatchet:
         base["model"]["physics"]["storage_heat"] = (
             {"value": method} if wrapped else method
         )
+        respell_options(base)
         props = base["sites"][0]["properties"]
         props["lambda_c"] = {"value": 0.4} if wrapped else 0.4
         th = props["land_cover"]["bldgs"]["thermal_layers"]
@@ -2563,7 +2565,7 @@ class TestDfStateEngineYamlParityRatchet:
         ``SUEWSConfig.from_yaml`` and ``SUEWSSimulation.update_config`` too.
         """
         base = copy.deepcopy(compact_valid_dict)
-        base["model"]["physics"]["storage_heat"] = {"value": 6}
+        base["model"]["physics"]["storage_heat"] = {"value": "dyohm"}
         props = base["sites"][0]["properties"]
         props["lambda_c"] = {"value": 0.4}
         th = props["land_cover"]["bldgs"]["thermal_layers"]

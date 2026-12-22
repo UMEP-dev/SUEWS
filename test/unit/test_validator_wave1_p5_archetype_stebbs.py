@@ -80,7 +80,7 @@ def test_inactive_keys_always_apply(document):
 @pytest.mark.parametrize("mode", ["public", "dev"])
 def test_active_checks_and_downgrade(document, mode):
     switches = document["model"]["physics"]["stebbs"]
-    switches.update(enabled=True, same_albedo_wall=1)
+    switches.update(enabled=True, same_albedo_wall="enabled")
     props = document["sites"][0]["properties"]
     arch = props["building_archetype"]
     arch["reflectivity_wall_external"] = props["vertical_layers"]["walls"][0]["alb"]
@@ -110,7 +110,7 @@ def test_active_checks_and_downgrade(document, mode):
 def test_same_surface_adapter(document, prop, field, attr, facet):
     cfg = SUEWSConfig.from_dict(document)
     key = f"same_{prop}_{facet}"
-    document["model"]["physics"]["stebbs"].update(enabled=True, **{key: 1})
+    document["model"]["physics"]["stebbs"].update(enabled=True, **{key: "enabled"})
     layers = f"{facet}s"
     arch_key = f"{attr}_{facet}_external"
     props = document["sites"][0]["properties"]
@@ -160,12 +160,12 @@ def test_active_profile_adapter(document):
 
 def test_shared_temperature_without_stebbs(document):
     physics = document["model"]["physics"]
-    physics.update(storage_heat=5, ehc_surface_coupling=1)
+    physics.update(storage_heat="ehc", ehc_surface_coupling="implicit")
     stebbs = document["sites"][0]["properties"]["stebbs"]
     stebbs["temperature_air_indoor_initial"] = None
     results, _ = _run(document)
     assert "temperature_air_indoor_initial" in _one(results, BLOCKS).message
-    physics["storage_heat"] = 8
+    physics["storage_heat"] = "dyohm_building"
     _, records = _run(document)
     assert _one(records, BLOCKS).status == "not_applicable"
     assert _one(records, BLOCKS).reason == "inapplicable_physics"
@@ -262,7 +262,7 @@ def test_document_stebbs_defaults(document, active, key):
     physics = document["model"]["physics"]
     physics["stebbs"]["enabled"] = active
     if not active:
-        physics.update(storage_heat=5, ehc_surface_coupling=1)
+        physics.update(storage_heat="ehc", ehc_surface_coupling="implicit")
     props = document["sites"][0]["properties"]
     rule = REQUIRED if active else BLOCKS
     props["stebbs"].pop(key)
@@ -280,7 +280,7 @@ def test_document_stebbs_defaults(document, active, key):
 
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), "NaN"])
 def test_document_shared_temperature(document, bad):
-    document["model"]["physics"]["storage_heat"] = 6
+    document["model"]["physics"]["storage_heat"] = "dyohm"
     block = document["sites"][0]["properties"]
     block["temperature_air_annual_mean"] = {"value": "10.0"}
     assert SITE_SCALARS not in [r.rule_id for r in _run(document)[0]]
@@ -291,7 +291,7 @@ def test_document_shared_temperature(document, bad):
 @pytest.mark.parametrize("bad", ["TBD", True])
 def test_document_shared_temperature_type(document, bad):
     """The model field, not the rule, refuses a value that is no number."""
-    document["model"]["physics"]["storage_heat"] = 6
+    document["model"]["physics"]["storage_heat"] = "dyohm"
     document["sites"][0]["properties"]["temperature_air_annual_mean"] = bad
     assert SITE_SCALARS not in [r.rule_id for r in _run(document)[0]]
     with pytest.raises(ValueError, match="temperature_air_annual_mean"):
@@ -307,7 +307,7 @@ def test_document_shared_temperature_type(document, bad):
 @pytest.mark.parametrize("state", ["omitted", "null", "default"])
 def test_r3_surface_defaults(document, facet, prop, field, attr, side, state):
     key = f"same_{prop}_{facet}"
-    document["model"]["physics"]["stebbs"] = {"enabled": True, key: 1}
+    document["model"]["physics"]["stebbs"] = {"enabled": True, key: "enabled"}
     props = document["sites"][0]["properties"]
     arch_key = f"{attr}_{facet}_external"
     arch = props["building_archetype"]
@@ -405,7 +405,7 @@ def test_r4_layer_defaults(document, mode, state, facet, prop, field, attr, defa
     """``{}`` layers and an omitted list take the BuildingLayer defaults."""
     key = f"same_{prop}_{facet}"
     layers = f"{facet}s"
-    document["model"]["physics"]["stebbs"].update(enabled=True, **{key: 1})
+    document["model"]["physics"]["stebbs"].update(enabled=True, **{key: "enabled"})
     props = document["sites"][0]["properties"]
     props["building_archetype"][f"{attr}_{facet}_external"] = default
     vertical = props["vertical_layers"]
@@ -457,7 +457,7 @@ _SETPOINT_PROFILES = (
 @pytest.mark.parametrize("state", ["omitted", "empty", "null", "partial"])
 def test_r4_scheduled_profile_defaults(document, mode, state):
     """Omitted and ``{}`` scheduled profiles take complete model defaults."""
-    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint=2)
+    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     arch = document["sites"][0]["properties"]["building_archetype"]
     for key in _SETPOINT_PROFILES:
         if state == "omitted":
@@ -491,7 +491,7 @@ def test_r4_scheduled_profile_defaults(document, mode, state):
 def test_r5_null_vertical_layers_has_no_default_layers(document, mode, facet):
     """An explicit ``vertical_layers: null`` keeps no layers, as the model does."""
     key = f"same_albedo_{facet}"
-    document["model"]["physics"]["stebbs"].update(enabled=True, **{key: 1})
+    document["model"]["physics"]["stebbs"].update(enabled=True, **{key: "enabled"})
     props = document["sites"][0]["properties"]
     props["building_archetype"][f"reflectivity_{facet}_external"] = 0.1
     props["vertical_layers"] = None
@@ -518,26 +518,30 @@ def test_r5_disabled_stebbs_selector_rejects_booleans(document, leaf, bad):
 
 
 @pytest.mark.parametrize("leaf", ["capacitance", "setpoint"])
-@pytest.mark.parametrize("placeholder", [None, 1, "TBD"])
+@pytest.mark.parametrize("placeholder", [None, "a known name", "TBD"])
 def test_r5_disabled_stebbs_keeps_selector_placeholders(document, leaf, placeholder):
-    """Disabled STEBBS still accepts ``null``, codes and strings as placeholders."""
+    """Disabled STEBBS still accepts ``null``, names and strings as placeholders."""
+    if placeholder == "a known name":
+        placeholder = {"capacitance": "provided", "setpoint": "scheduled"}[leaf]
     document["model"]["physics"]["stebbs"].update(enabled=False, **{leaf: placeholder})
     assert not _model_error(document)
     assert f"model.physics.stebbs.{leaf}" not in _switch_errors(document)
 
 
 @pytest.mark.parametrize("leaf", ["capacitance", "setpoint"])
-@pytest.mark.parametrize("value", [True, {"value": False}, 1, "bogus"])
+@pytest.mark.parametrize("value", [True, {"value": False}, "a known name", "bogus"])
 def test_r5_active_stebbs_selector_matches_model(document, leaf, value):
     """With STEBBS enabled, the inspection refuses exactly what the model refuses."""
+    if value == "a known name":
+        value = {"capacitance": "provided", "setpoint": "scheduled"}[leaf]
     document["model"]["physics"]["stebbs"].update(enabled=True, **{leaf: value})
     refused = f"model.physics.stebbs.{leaf}" in _switch_errors(document)
     assert refused == (leaf in _model_error(document))
 
 
 _MALFORMED_PROFILES = [
-    (1, "stebbs", "profile_appliance", PROFILES),
-    (2, "building_archetype", "profile_setpoint_temperature_heating_air", "setpoint"),
+    ("dependent", "stebbs", "profile_appliance", PROFILES),
+    ("scheduled", "building_archetype", "profile_setpoint_temperature_heating_air", "setpoint"),
 ]
 
 
@@ -562,7 +566,7 @@ def test_r5_non_mapping_profile_reported_once(
 
 @pytest.mark.parametrize("extra", [{145: 20}, {145: 20, "other": 20}])
 def test_r6_bad_setpoint_keys(document, extra):
-    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint=2)
+    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     arch = document["sites"][0]["properties"]["building_archetype"]
     arch["profile_setpoint_temperature_heating_air"]["working_day"].update(extra)
     findings, records = _all_findings(document, "dev")
@@ -575,7 +579,7 @@ def test_r6_bad_setpoint_keys(document, extra):
 @pytest.mark.parametrize("day", ["working_day", "holiday"])
 @pytest.mark.parametrize("shape", ["list", "null", "omitted"])
 def test_r17_scheduled_day_owner(document, mode, kind, day, shape):
-    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint=2)
+    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     key = f"profile_setpoint_temperature_{kind}_air"
     profile = document["sites"][0]["properties"]["building_archetype"][key]
     if shape == "omitted":
@@ -632,7 +636,7 @@ def test_r18_invalid_setpoint_keeps_other_profiles_active(document):
 @pytest.mark.parametrize("kind", ["heating", "cooling"])
 @pytest.mark.parametrize("shape", ["missing", "null", "text", "boundary"])
 def test_r18_scheduled_slot_owner(document, kind, shape):
-    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint=2)
+    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     key = f"profile_setpoint_temperature_{kind}_air"
     day = document["sites"][0]["properties"]["building_archetype"][key]["working_day"]
     if shape == "missing":
@@ -661,7 +665,7 @@ def test_r18_scheduled_slot_owner(document, kind, shape):
 @pytest.mark.parametrize("kind", ["heating", "cooling"])
 @pytest.mark.parametrize("value", ["missing", None, "hot", False, 30.0])
 def test_r18_combined_scheduled_slot(document, mode, kind, value):
-    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint=2)
+    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     key = f"profile_setpoint_temperature_{kind}_air"
     day = document["sites"][0]["properties"]["building_archetype"][key]["working_day"]
     if value == "missing":
@@ -683,7 +687,7 @@ def test_r18_combined_scheduled_slot(document, mode, kind, value):
 
 
 def test_r18_combined_scheduled_slot_preserves_unrelated_errors(document):
-    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint=2)
+    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     props = document["sites"][0]["properties"]
     arch = props["building_archetype"]
     arch["profile_setpoint_temperature_heating_air"]["working_day"]["144"] = "hot"
@@ -703,7 +707,7 @@ def test_r18_combined_scheduled_slot_preserves_unrelated_errors(document):
 @pytest.mark.parametrize("day", ["working_day", "holiday"])
 @pytest.mark.parametrize("shape", ["null", "list", "missing", "short", "key", "slot", "bool"])
 def test_r19_scheduled_day(document, day, shape):
-    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint=2)
+    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     site = document["sites"][0]
     site["gridiv"] = "007"
     key = "profile_setpoint_temperature_heating_air"
@@ -729,7 +733,7 @@ def test_r19_scheduled_day(document, day, shape):
 
 
 def test_r19_scheduled_duplicate_grid(document):
-    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint=2)
+    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     site = document["sites"][0]
     site["gridiv"] = "007"
     other = copy.deepcopy(site)
@@ -766,7 +770,7 @@ def test_r19_structured_merge_and_other_site():
 
 @pytest.mark.parametrize("count", [1, 2])
 def test_r20_scheduled_site_punctuation(document, count):
-    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint=2)
+    document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     key = "profile_setpoint_temperature_heating_air"
     site = document["sites"][0]
     site["name"] = "North; East"

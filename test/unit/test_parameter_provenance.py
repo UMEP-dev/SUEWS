@@ -177,7 +177,7 @@ def test_partial_inactive_hourly_profile_does_not_fabricate_holiday_hours(
 ) -> None:
     """Relaxed inactive HourlyProfile loader preserves omitted holiday day."""
     raw = _load_sample_dict()
-    raw["model"]["physics"]["emissions"] = 0
+    raw["model"]["physics"]["emissions"] = "observed"
     anthro = raw["sites"][0]["properties"].setdefault("anthropogenic_emissions", {})
     co2 = anthro.setdefault("co2", {})
     wd = {str(h): (0.5 if h == 12 else 0.5 / 23.0) for h in range(1, 25)}
@@ -391,7 +391,7 @@ def test_unchecked_config_preserves_nested_site_paths_and_skips_bookkeeping() ->
 def test_ref_only_inactive_profile_five_bucket_parity(tmp_path: Path) -> None:
     """A ref-only inactive HourlyProfile matches across document and model routes."""
     raw = _load_sample_dict()
-    raw["model"]["physics"]["emissions"] = 0
+    raw["model"]["physics"]["emissions"] = "observed"
     co2 = raw["sites"][0]["properties"].setdefault("anthropogenic_emissions", {}).setdefault(
         "co2", {}
     )
@@ -548,7 +548,7 @@ def test_unchecked_capture_omits_default_root_fields_and_doc_only_normalises_con
     raw = _load_sample_dict()
     raw.pop("strict_initial_state_bounds", None)
     raw.pop("description", None)
-    raw["model"]["physics"]["emissions"] = 0
+    raw["model"]["physics"]["emissions"] = "observed"
     raw["sites"][0]["properties"]["vertical_layers"]["walls"] = []
     co2 = (
         raw["sites"][0]["properties"]

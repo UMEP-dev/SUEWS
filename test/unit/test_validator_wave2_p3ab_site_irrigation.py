@@ -94,7 +94,7 @@ def _model_error(data: dict[str, Any]) -> str:
 
 
 def _active_irrigation(data: dict[str, Any]) -> None:
-    _physics(data)["water_use"] = {"value": 0}
+    _physics(data)["water_use"] = {"value": "modelled"}
     irrigation = _props(data)["irrigation"]
     irrigation["daywat"]["monday"] = 1.0
     irrigation["ie_start"] = {"value": 152}
@@ -319,8 +319,8 @@ def test_roughness_rule_matches_model(z0m):
 
 def test_roughness_rule_not_applicable_when_inputs_unread():
     data = _sample()
-    _physics(data)["roughness_length_momentum"] = {"value": 2}
-    _physics(data)["roughness_sublayer"] = {"value": 1}
+    _physics(data)["roughness_length_momentum"] = {"value": "variable"}
+    _physics(data)["roughness_sublayer"] = {"value": "HF08"}
     _props(data)["z0m_in"] = {"value": "TBD"}
     assert not _applies("roughness_length_order", data)
     # The inactive placeholder is neither reported nor refused.
@@ -404,7 +404,7 @@ def _model_irrigation_errors(data: dict[str, Any]) -> list[str]:
 @pytest.mark.parametrize("iwu", [{"value": None}, None])
 def test_irrigation_input_rule_matches_model_for_observed_water_use(iwu):
     data = _sample()
-    _physics(data)["water_use"] = {"value": 1}
+    _physics(data)["water_use"] = {"value": "observed"}
     _props(data)["irrigation"]["internalwateruse_h"] = iwu
     expected = _model_irrigation_errors(data)
     assert len(expected) == 1
@@ -471,7 +471,7 @@ def test_irrigation_rule_not_applicable_without_active_irrigation():
     for day in WEEKDAYS:
         _props(data)["irrigation"]["daywat"][day] = 0.0
     assert not _applies("irrigation", data)
-    _physics(data)["water_use"] = {"value": 1}
+    _physics(data)["water_use"] = {"value": "observed"}
     _props(data)["irrigation"]["daywat"]["monday"] = 1.0
     assert not _applies("irrigation", data)
 

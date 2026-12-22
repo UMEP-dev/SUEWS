@@ -59,8 +59,8 @@ def spartacus_midday_window():
 
     base_dict["model"]["control"]["start_time"] = "2012-06-13 11:05:00"
     base_dict["model"]["control"]["end_time"] = "2012-06-13 13:00:00"
-    base_dict["model"]["physics"]["net_radiation"] = {"value": 1003}
-    base_dict["model"]["physics"]["storage_heat"] = {"value": 5}
+    base_dict["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "air"}}
+    base_dict["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     site_props = base_dict["sites"][0]["properties"]
     site_props["spartacus"]["use_sw_direct_albedo"] = {"value": 1.0}
     return base_dict, window_forcing

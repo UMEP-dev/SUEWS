@@ -21,6 +21,7 @@ import yaml
 
 from supy._env import trv_supy_module
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -52,6 +53,7 @@ def _build(sample_dict, physics, path, value, extra=None):
     """
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"].update(physics)
+    respell_options(data)
     for extra_path, extra_value in (extra or {}).items():
         parent, key = _parent_and_key(data, extra_path)
         parent[key] = {"value": extra_value}
@@ -313,6 +315,7 @@ def test_sample_configuration_still_loads(sample_dict):
     for physics in ({EM: {"value": 12}}, {EM: {"value": 34}}, {SH: {"value": 8}}):
         data = copy.deepcopy(sample_dict)
         data["model"]["physics"].update(physics)
+        respell_options(data)
         data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
             "emission_co2_point_source"
         ] = {"value": 0.0}

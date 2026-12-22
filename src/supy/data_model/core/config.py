@@ -188,6 +188,7 @@ from ..validation.required_fields import (
     WATER_USE_MODELLED,
 )
 from .field_errors import RuleFinding, StructuredRuleError
+from .physics_written import refuse_numeric_option_codes, respell_options
 from ..validation.applicability import inspect_switches
 from ..validation.read_conditions import absent_field_code
 from ..validation.rules import hard_invariants as stebbs_checks, snow_kernels
@@ -8614,6 +8615,7 @@ class SUEWSConfig(DataModelBase):
                 config_data,
                 None if yaml_path is None else str(yaml_path),
             )
+            refuse_numeric_option_codes(config_data)
         config_data = cls._prepare_radiation_memory_input(config_data)
         config_data = cls._prepare_continuation_state_input(config_data)
 
@@ -9522,6 +9524,10 @@ class SUEWSConfig(DataModelBase):
         # stay clean and the field does not appear in user-facing exports.
         if config_dict.get("strict_initial_state_bounds") is True:
             config_dict.pop("strict_initial_state_bounds", None)
+
+        # The dump carries option codes; a file names its options (gh#2913).
+        # First, because ``constant`` takes in its internal-only fraction.
+        respell_options(config_dict)
 
         if not include_internal:
             _strip_internal_fields(config_dict, type(self))

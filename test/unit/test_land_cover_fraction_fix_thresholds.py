@@ -102,7 +102,7 @@ def test_land_cover_fix_preserves_verdict_across_rsl_0p68_threshold(
     expected_verdict: str,
 ) -> None:
     cfg = _load_sample_raw()
-    cfg["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    cfg["model"]["physics"]["roughness_sublayer"] = {"value": "variable"}
     _set_sfrs(cfg, {"bldgs": bldgs_sfr, "paved": paved_sfr})
     cfg["sites"][0]["properties"]["h_std"] = {"value": -1.0}
 

@@ -30,6 +30,7 @@ from supy.data_model.core.state import (
 )
 from supy.data_model.core.surface import PavedProperties
 from supy.data_model.core.type import RefValue
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.native,
@@ -190,7 +191,7 @@ def test_snow_disabled_accepts_relaxed_snow_params_and_states(
 ) -> None:
     """When ``snow_use == 0``, inactive snow parameters and states never block load or export."""
     data = copy.deepcopy(sample_dict)
-    _set_snow_use(data, 0)
+    _set_snow_use(data, "disabled")
     mutator(data)
 
     cfg = SUEWSConfig.from_dict(data)
@@ -323,7 +324,7 @@ def test_snow_enabled_strictly_rejects_invalid_snow_params_and_states(
 ) -> None:
     """When ``snow_use == 1``, invalid snow parameters and states are strictly rejected."""
     data = copy.deepcopy(sample_dict)
-    _set_snow_use(data, 1)
+    _set_snow_use(data, "enabled")
     mutator(data)
 
     with pytest.raises((ValueError, ValidationError), match=pattern):
@@ -384,7 +385,7 @@ def test_snow_activation_after_load_and_deepcopy_enforces_strict_checks(
 ) -> None:
     """Enabling ``snow_use`` post-construction (including on a deep copy) catches relaxed values."""
     data = copy.deepcopy(sample_dict)
-    _set_snow_use(data, 0)
+    _set_snow_use(data, "disabled")
     mutator(data)
 
     original = SUEWSConfig.from_dict(data)
@@ -409,7 +410,7 @@ def test_snow_disabled_live_mutation_allows_relaxation_and_rejects_when_active(
 ) -> None:
     """Live attribute edits follow the owning config's live ``snow_use`` switch."""
     data = copy.deepcopy(sample_dict)
-    _set_snow_use(data, 0)
+    _set_snow_use(data, "disabled")
     cfg = SUEWSConfig.from_dict(data)
 
     cfg.sites[0].properties.snow.water_holding_capacity_max = None
@@ -435,7 +436,7 @@ def test_active_snow_rejects_null_snow_states_before_df_state_export(
 ) -> None:
     """Active snow rejects null ground-surface snow states before df_state or engine export."""
     data = copy.deepcopy(sample_dict)
-    _set_snow_use(data, 1)
+    _set_snow_use(data, "enabled")
     cfg = SUEWSConfig.from_dict(data)
 
     # Mutate snowpack to None/wrapped-None after load -> must fail at handoff AND to_df_state.
@@ -460,7 +461,7 @@ def test_inplace_refvalue_edits_follow_live_scheme_transitions(
     """In-place ``RefValue.value = None`` consults the owning config's live scheme state."""
     # Snow: load active -> disable -> in-place .value = None succeeds; deep copy reactivated fails.
     snow_data = copy.deepcopy(sample_dict)
-    _set_snow_use(snow_data, 1)
+    _set_snow_use(snow_data, "enabled")
     snow_cfg = SUEWSConfig.from_dict(snow_data)
     with pytest.raises(ValueError, match="water_holding_capacity_max"):
         snow_cfg.sites[0].properties.snow.water_holding_capacity_max.value = None
@@ -505,7 +506,7 @@ def test_replacing_child_snow_and_soil_models_preserves_scheme_ownership(
 ) -> None:
     """Replacing ``properties.snow`` or ``properties.soil_observation`` binds to parent config."""
     data = copy.deepcopy(sample_dict)
-    _set_snow_use(data, 0)
+    _set_snow_use(data, "disabled")
     data["model"]["physics"]["soil_moisture"] = "modelled"
     cfg = SUEWSConfig.from_dict(data)
 
@@ -535,7 +536,7 @@ def test_replacing_child_snow_and_soil_models_preserves_scheme_ownership(
 
     # Dictionary replacements are strictly rejected when the owning scheme is active.
     active_snow_data = copy.deepcopy(sample_dict)
-    _set_snow_use(active_snow_data, 1)
+    _set_snow_use(active_snow_data, "enabled")
     active_snow_cfg = SUEWSConfig.from_dict(active_snow_data)
     with pytest.raises(ValidationError):
         active_snow_cfg.sites[0].properties.snow = {"narp_emissivity_snow": -999.0}
@@ -565,7 +566,7 @@ def test_df_state_roundtrip_preserves_snow_absence_and_rejects_on_activation(
     # Active snow with wrapped null snow_density_min is rejected at load, since
     # the snow scheme reads it (gh#2309); it never reaches df_state as 100.0.
     active_data = copy.deepcopy(sample_dict)
-    _set_snow_use(active_data, 1)
+    _set_snow_use(active_data, "enabled")
     active_data["sites"][0]["properties"]["snow"]["snow_density_min"] = {"value": None}
     with pytest.raises(ValueError, match=r"snow\.snow_density_min \(None\)"):
         SUEWSConfig.from_dict(active_data)
@@ -574,7 +575,7 @@ def test_df_state_roundtrip_preserves_snow_absence_and_rejects_on_activation(
     # Inactive snow with null scalar, null profile, and null surface state preserves
     # absence across df_state round-trip and fails if snow is later enabled.
     inactive_data = copy.deepcopy(sample_dict)
-    _set_snow_use(inactive_data, 0)
+    _set_snow_use(inactive_data, "disabled")
     inactive_data["sites"][0]["properties"]["snow"]["tau_cold_snow"] = None
     inactive_data["sites"][0]["properties"]["snow"]["water_holding_capacity_max"] = {
         "value": None
@@ -607,7 +608,7 @@ def test_df_state_roundtrip_preserves_snow_absence_and_rejects_on_activation(
 
     # Inactive snow with properties.snow = None also avoids fabricating usable defaults.
     null_block_data = copy.deepcopy(sample_dict)
-    _set_snow_use(null_block_data, 0)
+    _set_snow_use(null_block_data, "disabled")
     null_block_data["sites"][0]["properties"]["snow"] = None
     null_block_cfg = SUEWSConfig.from_dict(null_block_data)
     null_block_df = null_block_cfg.to_df_state()
@@ -625,7 +626,7 @@ def test_snowalb_relaxed_construction_retains_unconditional_non_null_guard(
     """Wrapped ``snowalb`` still rejects ``.value = None`` after snow-disabled construction."""
     for raw_snowalb in ({"value": 0.5}, {"value": -999.0}):
         data = copy.deepcopy(sample_dict)
-        _set_snow_use(data, 0)
+        _set_snow_use(data, "disabled")
         data["sites"][0]["initial_states"]["snowalb"] = raw_snowalb
         cfg = SUEWSConfig.from_dict(data)
         with pytest.raises(ValueError, match="snowalb"):
@@ -640,7 +641,7 @@ def test_yaml_roundtrip_preserves_inactive_snow_and_soil_nulls(
 ) -> None:
     """``to_yaml()`` -> ``from_yaml()`` preserves explicit inactive nulls instead of defaults."""
     data = copy.deepcopy(sample_dict)
-    _set_snow_use(data, 0)
+    _set_snow_use(data, "disabled")
     data["model"]["physics"]["soil_moisture"] = "modelled"
     data["sites"][0]["properties"]["snow"]["tau_cold_snow"] = None
     data["sites"][0]["properties"]["snow"]["water_holding_capacity_max"] = {
@@ -682,7 +683,7 @@ def test_yaml_roundtrip_preserves_inactive_snow_and_soil_nulls(
 
     # properties.snow: null also survives YAML round-trip without inventing SnowParams().
     null_snow_data = copy.deepcopy(sample_dict)
-    _set_snow_use(null_snow_data, 0)
+    _set_snow_use(null_snow_data, "disabled")
     null_snow_data["sites"][0]["properties"]["snow"] = None
     null_snow_cfg = SUEWSConfig.from_dict(null_snow_data)
     null_snow_path = tmp_path / "roundtrip_null_snow_block.yml"
@@ -754,14 +755,14 @@ def test_non_finite_inactive_snow_values_rejected_in_lockstep_with_native(
 ) -> None:
     """NaN/Inf snow scalars and states fail in Python even when ``snow_use == 0``."""
     data = copy.deepcopy(sample_dict)
-    _set_snow_use(data, 0)
+    _set_snow_use(data, "disabled")
     mutator(data)
     with pytest.raises((ValidationError, ValueError)):
         SUEWSConfig.from_dict(data)
 
     # Also verify live mutation and handoff guard reject non-finite values.
     clean = copy.deepcopy(sample_dict)
-    _set_snow_use(clean, 0)
+    _set_snow_use(clean, "disabled")
     cfg = SUEWSConfig.from_dict(clean)
     with pytest.raises((ValidationError, ValueError)):
         cfg.sites[0].properties.snow.water_holding_capacity_max = {
@@ -1029,7 +1030,8 @@ def test_inactive_snow_and_observed_soil_run_bit_identical_in_engine(
     ).df
 
     raw_relaxed = control_sim.config.model_dump(mode="json")
-    _set_snow_use(raw_relaxed, 0)
+    respell_options(raw_relaxed)
+    _set_snow_use(raw_relaxed, "disabled")
     raw_relaxed["model"]["physics"]["soil_moisture"] = "modelled"
     site0 = raw_relaxed["sites"][0]
     site0["properties"]["snow"].update(
@@ -1091,7 +1093,8 @@ def test_inactive_null_snow_block_and_profile_run_bit_identical_in_engine(
         ),
     ):
         raw_variant = control_sim.config.model_dump(mode="json")
-        _set_snow_use(raw_variant, 0)
+        respell_options(raw_variant)
+        _set_snow_use(raw_variant, "disabled")
         mutator(raw_variant)
 
         variant_cfg = SUEWSConfig.from_dict(raw_variant)

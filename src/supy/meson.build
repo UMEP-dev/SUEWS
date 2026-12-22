@@ -131,6 +131,7 @@ py.install_sources(
             'data_model/core/ohm.py',
             'data_model/core/physics_families.py',
             'data_model/core/physics_orthogonal.py',
+            'data_model/core/physics_written.py',
             'data_model/core/profile.py',
             'data_model/core/provenance.py',
             'data_model/core/read_when.py',

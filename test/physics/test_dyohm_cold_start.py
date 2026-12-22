@@ -142,7 +142,7 @@ def test_dyohm_stebbs_first_day_stores_heat_on_non_building_surfaces():
     """Method 7 stores heat on non-building surfaces from the first step."""
     sim = SUEWSSimulation(STEBBS_CONFIG_PATH)
     sim.update_config(
-        {"model": {"physics": {"storage_heat": {"value": 7}}}},
+        {"model": {"physics": {"storage_heat": {"value": "stebbs"}}}},
         auto_load_forcing=False,
     )
     forcing = sim.forcing.df.iloc[:288].copy()
@@ -169,7 +169,7 @@ def dyohm_sample_reference(sample_yaml_path):
     """
     base_sim = SUEWSSimulation(sample_yaml_path)
     base_sim.update_config(
-        {"model": {"physics": {"storage_heat": {"value": 6}}}},
+        {"model": {"physics": {"storage_heat": {"value": "dyohm"}}}},
         auto_load_forcing=False,
     )
     config = copy.deepcopy(base_sim.config)

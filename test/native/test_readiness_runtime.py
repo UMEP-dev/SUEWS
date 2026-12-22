@@ -339,7 +339,7 @@ def test_checkpoint_timestep_mismatch_rejected_across_readiness_and_run(
 
 def _shrink_ehc_layers_to_two(data: dict) -> None:
     """Configure valid EHC (storage_heat=5) with nlayer=2 instead of sample's 3."""
-    data["model"]["physics"]["storage_heat"] = {"value": 5}
+    data["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     site = data["sites"][0]
     vl = site["properties"]["vertical_layers"]
     vl["nlayer"] = {"value": 2}
@@ -532,7 +532,7 @@ def test_single_file_and_singleton_list_resampled_forcing_validated(
     sm_file = case_dir / "forcing_hourly_sm.txt"
     sm_file.write_text("\n".join(hourly_sm_lines) + "\n", encoding="utf-8")
 
-    sample_data["model"]["physics"]["soil_moisture"] = {"value": 1}
+    sample_data["model"]["physics"]["soil_moisture"] = {"value": "observed"}
     sample_data["sites"][0]["properties"]["soil_observation"] = {
         "layer_depth": {"value": 0.35}
     }

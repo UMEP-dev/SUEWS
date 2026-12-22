@@ -128,8 +128,8 @@ def _make_sample_spartacus_config(
     cfg["model"]["control"]["output"]["groups"] = ["SUEWS", "SPARTACUS", "EHC"]
     cfg["model"]["control"]["output"]["include_provisional"] = True
     cfg["model"]["control"]["output"]["freq"] = 300
-    cfg["model"]["physics"]["net_radiation"] = {"value": 1003}
-    cfg["model"]["physics"]["storage_heat"] = {"value": 5}
+    cfg["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "air"}}
+    cfg["model"]["physics"]["storage_heat"] = {"value": "ehc"}
 
     props = cfg["sites"][0]["properties"]
     props["spartacus"]["veg_contact_fraction_const"] = {

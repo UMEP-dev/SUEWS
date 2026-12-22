@@ -32,6 +32,7 @@ from .physics_families import (
     coerce_nested_to_flat,
     fold_physics_spellings,
     fold_stebbs_public_key_aliases,
+    refuse_unknown_code,
 )
 from .physics_orthogonal import coerce_orthogonal_to_flat
 from .read_when import (
@@ -301,7 +302,7 @@ class StorageHeatMethod(Enum):
     Method for calculating storage heat flux (ΔQS).
 
     0: OBSERVED - Uses observed ΔQS values from forcing file
-    1: OHM_WITHOUT_QF - Objective Hysteresis Model using Q* only (use with OhmIncQf=0)
+    1: OHM_WITHOUT_QF - Objective Hysteresis Model using Q* only (use with ohm_inc_qf exclude)
     3: ANOHM - Analytical OHM (Sun et al., 2017) - retired: rejected at validation (gh#2907); use OHM (1), EHC (5) or DyOHM (6)
     4: ESTM - Element Surface Temperature Method (Offerle et al., 2005) - not available: rejected at validation, because the YAML interface carries no surface-temperature input for it; use EHC (5) or DyOHM (6)
     5: EHC - Uses all five material layers for conducting roof, wall, and land-cover facets
@@ -381,7 +382,7 @@ class OhmIncQf(Enum):
     """
     Controls inclusion of anthropogenic heat flux in OHM storage heat calculations.
 
-    0: EXCLUDE - Use Q* only (required when StorageHeatMethod=1)
+    0: EXCLUDE - Use Q* only (required when storage_heat is ohm)
     1: INCLUDE - Use Q*+QF (for other OHM-based storage heat methods)
     """
 
@@ -1134,7 +1135,9 @@ class StebbsPhysics(DataModelBase):
     def _coerce_readable_stebbs_physics(cls, value, info):
         # Accept readable method tokens under the nested STEBBS surface while
         # keeping the canonical stored shape as the existing enum code.
-        return coerce_nested_to_flat(info.field_name, value)
+        value = coerce_nested_to_flat(info.field_name, value)
+        refuse_unknown_code(info.field_name, value)
+        return value
 
     @field_validator(*DEPRECATED_STEBBS_SWITCHES, mode="after")
     @classmethod
@@ -1525,7 +1528,9 @@ class ModelPhysics(DataModelBase):
         # orthogonal physics tokens, family tags, and human-readable names
         # collapse to the flat `{value: N}` canonical shape.
         value = coerce_orthogonal_to_flat(info.field_name, value)
-        return coerce_nested_to_flat(info.field_name, value)
+        value = coerce_nested_to_flat(info.field_name, value)
+        refuse_unknown_code(info.field_name, value)
+        return value
 
     @field_validator("storage_heat", mode="after")
     @classmethod
@@ -1541,8 +1546,8 @@ class ModelPhysics(DataModelBase):
         if getattr(inner, "value", inner) == StorageHeatMethod.ESTM.value:
             raise ValueError(
                 "storage_heat=4 (ESTM) is not available: its surface-temperature "
-                "input (Ts5mindata_ir) has no YAML or forcing path. Use EHC (5) "
-                "or DyOHM (6) instead."
+                "input (Ts5mindata_ir) has no YAML or forcing path. Use ehc "
+                "or dyohm instead."
             )
         return value
 
@@ -1566,8 +1571,7 @@ class ModelPhysics(DataModelBase):
         if getattr(inner, "value", inner) == StorageHeatMethod.ANOHM.value:
             raise ValueError(
                 "storage_heat=3 (AnOHM) has been retired and is no longer "
-                "available (gh#2907). Use OHM (1), EHC (5) or DyOHM (6) "
-                "instead."
+                "available (gh#2907). Use ohm, ehc or dyohm instead."
             )
         return value
 
@@ -1584,8 +1588,8 @@ class ModelPhysics(DataModelBase):
         if code in {StabilityMethod.NOT_USED.value, StabilityMethod.NOT_USED2.value}:
             raise ValueError(
                 f"stability={code} is a reserved code with no stability-function "
-                "implementation. Use 3 (Campbell & Norman, recommended), or 2 "
-                "(Hoegstrom) or 4 (Businger-Hoegstrom)."
+                "implementation. Use CN98 (Campbell & Norman, recommended), "
+                "hoegstrom or BH71 (Businger-Hoegstrom)."
             )
         return value
 
@@ -1602,9 +1606,9 @@ class ModelPhysics(DataModelBase):
             raise ValueError(
                 "roughness_length_momentum=5 (ALTERNATIVE) is not available: "
                 "no momentum roughness-length formulation is implemented for it. "
-                "Use 1 (fixed), 2 (variable, Grimmond & Oke 1999), "
-                "3 (MacDonald et al. 1998), or 4 (lambda_p-dependent, "
-                "Grimmond & Oke 1999)."
+                "Use fixed, variable (Grimmond & Oke 1999), macdonald "
+                "(MacDonald et al. 1998) or lambdap_dependent (Grimmond & Oke "
+                "1999)."
             )
         return value
 
@@ -1667,7 +1671,7 @@ class ModelPhysics(DataModelBase):
                 "does not use land_cover.bldgs material layers, and applies DyOHM "
                 "to non-building surfaces; it requires SPARTACUS-Surface net "
                 "radiation (1001--1003). Method 8 applies DyOHM only to "
-                "the building surface and requires OhmIncQf=0."
+                "the building surface and requires ohm_inc_qf: exclude."
             ),
         },
     )
@@ -1928,7 +1932,7 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(LAIMethod),
         json_schema_extra={
             "unit": None,
-            "note": "Set to 0 (OBSERVED) to prescribe LAI from the lai column of the meteorological forcing.",
+            "note": "Select observed to prescribe LAI from the lai column of the meteorological forcing.",
         },
     )
     # Emitted under the fused key the Rust bridge reads

@@ -15,6 +15,7 @@ from supy import SUEWSSimulation
 from supy.data_model import SUEWSConfig
 from supy.data_model.core.human_activity import AnthropogenicHeat
 from supy.data_model.core.site import SnowParams
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -82,6 +83,7 @@ def _anthro_snow_base(sample_config_loaded, sample_forcing_parsed):
     base_cfg.model.control.start_time = None
     base_cfg.model.control.end_time = None
     resolved_base = _load_yaml(_run_rust.config_to_engine_yaml(base_cfg))
+    respell_options(resolved_base)
     # Establish positive baseline that the unmutated resolved dict passes SUEWSConfig.
     SUEWSConfig.from_dict(deepcopy(resolved_base))
 
@@ -154,8 +156,8 @@ def test_data_model_emits_required_snow_and_anthro_heat_defaults(
     sample_raw["model"]["control"]["start_time"] = None
     sample_raw["model"]["control"]["end_time"] = None
     sample_raw["model"]["physics"].pop("snow", None)
-    sample_raw["model"]["physics"]["snow_use"] = {"value": 1}
-    sample_raw["model"]["physics"]["emissions"] = {"value": 3}
+    sample_raw["model"]["physics"]["snow_use"] = {"value": "enabled"}
+    sample_raw["model"]["physics"]["emissions"] = {"heat": "L11_UPDATED"}
 
     props = sample_raw["sites"][0]["properties"]
     for key in _SNOW_DEFAULT_KEYS:
@@ -386,6 +388,7 @@ def test_snow_and_anthro_br02_failure_witnesses(
     # 3. Public Python entry point witness (SUEWSConfig parse or SUEWSSimulation.run)
     if public_needles is not None:
         try:
+            respell_options(mutated_doc)
             cfg = SUEWSConfig.from_dict(mutated_doc)
         except (ValueError, TypeError) as exc:
             msg = str(exc)

@@ -26,6 +26,7 @@ import yaml
 
 from supy.cmd.suews_cli import cli
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -46,6 +47,7 @@ def _with_facet_value(anchor, facet, idx, value, physics=None):
     """Copy *anchor*, update *physics*, then set or delete one facet value."""
     data = copy.deepcopy(anchor)
     data["model"]["physics"].update(physics or {})
+    respell_options(data)
     layer = data["sites"][0]["properties"]["vertical_layers"][facet][idx]
     if value is OMIT:
         layer.pop("soil_store_capacity")
@@ -86,8 +88,8 @@ def test_facet_soil_store_capacity_required_when_ehc_resolves_facets(
 @pytest.mark.parametrize(
     "physics",
     [
-        {"net_radiation": {"value": 3}},
-        {"storage_heat": {"value": 7}},
+        {"net_radiation": {"narp": {"ldown": "air"}}},
+        {"storage_heat": {"value": "stebbs"}},
     ],
     ids=["ehc-with-narp", "stebbs-with-spartacus"],
 )

@@ -119,7 +119,7 @@ def test_hourly_omitted_and_live_normalisation():
 
 @pytest.mark.parametrize("day", [{"01": 1, "1": 2}, {"-1": 1}, {"1": 1}])
 def test_inactive_malformed_profile(day):
-    ctx = _context(_props(AH, {"holiday": day}), emissions=0)
+    ctx = _context(_props(AH, {"holiday": day}), emissions="observed")
     assert _findings(HOURLY, ctx)
 
 
@@ -156,8 +156,8 @@ def test_hourly_day_night_and_traffic_digits():
         in _findings(HOURLY, _context(_props(AH, _days(True))))[0].message
     )
     props = _props(TRAFFIC, _days(None))
-    assert not _findings(HOURLY, _context(props, emissions=2))
-    assert "are null" in _findings(HOURLY, _context(props, emissions=4))[0].message
+    assert not _findings(HOURLY, _context(props, emissions={"heat": "J11"}))
+    assert "are null" in _findings(HOURLY, _context(props, emissions={"heat": "L11", "co2": {"anthropogenic": "detailed"}}))[0].message
 
 
 @pytest.mark.parametrize(
@@ -172,7 +172,7 @@ def test_hourly_day_night_and_traffic_digits():
 def test_inactive_nonfinite_profile(path, rule):
     days = _days()
     days["holiday"]["2"] = float("inf")
-    ctx = _context(_props(path, days), emissions=0)
+    ctx = _context(_props(path, days), emissions="observed")
     assert [r.message for r in _findings(rule, ctx)] == [
         f"test site: {path}.holiday.2 (inf) must be finite"
     ]
@@ -220,7 +220,7 @@ def test_scalar_model_and_summary_parity():
 def test_biogenic_surface_defaults_and_thresholds(surface):
     ctx = _context(
         {"land_cover": {"grass": surface, "evetr": None}},
-        emissions=12,
+        emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}},
         leaf_area_index="observed",
     )
     params = {i.parameter for i in _findings(BIO, ctx)}
@@ -242,7 +242,7 @@ def test_respiration_thresholds(sfr, total_other, read):
                 "dectr": {"sfr": None},
             }
         },
-        emissions=12,
+        emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}},
         leaf_area_index="observed",
     )
     fields = {i.parameter for i in _findings(BIO, ctx)}
@@ -267,7 +267,7 @@ def test_lai_independent_of_emissions_and_model_parity():
     results = _findings(
         BIO,
         _context(
-            {"land_cover": {"grass": {}, "dectr": None, "evetr": None}}, emissions=0
+            {"land_cover": {"grass": {}, "dectr": None, "evetr": None}}, emissions="observed"
         ),
     )
     assert len(results) == 4
@@ -283,7 +283,7 @@ def test_co2_scalar_bounds_and_inactive_finiteness(key):
     assert not _findings(HEAT, _context(_props(path, None)))
     for value in ["1.1", "-0.1"]:
         assert "in range" in _findings(HEAT, _context(_props(path, value)))[0].message
-    ctx = _context(_props(path, {"value": float("nan")}), emissions=0)
+    ctx = _context(_props(path, {"value": float("nan")}), emissions="observed")
     assert "must be finite" in _findings(HEAT, ctx)[0].message
 
 
@@ -356,8 +356,8 @@ def test_observed_lai_skips_null_lai_power():
                 "grass": {"sfr": 1.0, "lai": {"lai_power": {"growth_lai": None}}}
             }
         },
-        emissions=0,
-        leaf_area_index=0,
+        emissions="observed",
+        leaf_area_index="observed",
     )
     lc_errors = [
         i

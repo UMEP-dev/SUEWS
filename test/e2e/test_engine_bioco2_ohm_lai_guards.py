@@ -24,6 +24,7 @@ from supy.data_model.core.surface import (
     PavedProperties,
     WaterProperties,
 )
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 
@@ -95,6 +96,7 @@ def _prepare_resolved_run(
 
     cfg["model"]["physics"]["emissions"] = {"value": emissions}
     cfg["model"]["physics"]["storage_heat"] = {"value": storage_heat}
+    respell_options(cfg)
     if lai_method is not None:
         cfg["model"]["physics"]["leaf_area_index"] = (
             "observed" if lai_method == 0 else "modelled"
@@ -136,8 +138,8 @@ def test_data_model_emits_required_bioco2_ohm_lai_defaults(tmp_path: Path):
     sample_raw["model"]["control"]["output"]["dir"] = str(tmp_path)
     sample_raw["model"]["control"]["start_time"] = None
     sample_raw["model"]["control"]["end_time"] = None
-    sample_raw["model"]["physics"]["storage_heat"] = {"value": 1}
-    sample_raw["model"]["physics"]["emissions"] = {"value": 32}
+    sample_raw["model"]["physics"]["storage_heat"] = {"value": "ohm"}
+    sample_raw["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "bellucco_general"}}
 
     # Strip all defaulted OHM, BioCO2, and LAI keys from the source YAML
     # before constructing SUEWSConfig so this exercises actual default emission.

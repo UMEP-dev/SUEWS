@@ -37,9 +37,9 @@ def _force_modelled_water_use(yaml_path: Path) -> None:
     physics = payload.get("model", {}).get("physics", {})
     water_use = physics.get("water_use")
     if isinstance(water_use, dict):
-        water_use["value"] = 0
+        water_use["value"] = "modelled"
     else:
-        physics["water_use"] = 0
+        physics["water_use"] = "modelled"
     yaml_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
 
 # Import for simulation testing and CLI

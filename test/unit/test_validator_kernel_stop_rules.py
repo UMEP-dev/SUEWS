@@ -784,4 +784,4 @@ def test_messages_name_the_heights_and_the_missing_canopy() -> None:
     (message,) = [i.message for i in report.errors if i.rule_id == "forced_rsl_canopy"]
     assert canopy["sites"][0]["name"] in message
     assert "plan area index 0" in message
-    assert "roughness_sublayer 2 (variable) or 0 (MOST)" in message
+    assert "roughness_sublayer: variable or most" in message

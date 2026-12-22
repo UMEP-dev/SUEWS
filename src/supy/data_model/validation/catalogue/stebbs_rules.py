@@ -737,11 +737,7 @@ def _parameter(site, section, key):
             read_renamed_key(block, key, default=default)
         ).for_kernel()
     kind = Kind.INT if key in {_OCCUPANTS, "daylight_control"} else Kind.FLOAT
-    if key in {
-        "temperature_air_annual_mean",
-        "temperature_air_month_mean_diffmax",
-        "temperature_air_indoor_initial",
-    }:
+    if key == "temperature_air_indoor_initial":
         kind = Kind.FLOAT_NO_BOOL
     entry = read_field(block, key, kind, default=default)
     return entry.raw if entry.state == "placeholder" else entry.for_kernel()
@@ -777,7 +773,7 @@ def _findings(site, parameter, code, errors):
         "model.physics.ehc_surface_coupling",
     ),
     when=lambda view: _active(view) or bool(_shared(view)),
-    when_description="STEBBS active or storage heat consumes shared temperatures",
+    when_description="STEBBS active, or implicit EHC reads the initial indoor temperature",
     codes=(
         "field.missing",
         "field.needed_by_scheme",
@@ -787,7 +783,7 @@ def _findings(site, parameter, code, errors):
     ),
 )
 def check_blocks(context):
-    """Require both active STEBBS blocks or the temperatures consumed by storage heat."""
+    """Require both active STEBBS blocks, or the indoor temperature implicit EHC reads."""
     view = context.view
     active = _active(view)
     shared = () if active else sorted(_shared(view))

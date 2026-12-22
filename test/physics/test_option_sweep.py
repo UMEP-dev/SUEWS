@@ -892,6 +892,7 @@ def assert_sweep_invariants(
             net_radiation=int(_unwrap_value(physics.net_radiation)),
             snow_use=int(_unwrap_value(physics.snow_use)),
             soil_moisture=int(_unwrap_value(physics.soil_moisture)),
+            emissions=int(_unwrap_value(physics.emissions)),
             stebbs_enabled=stebbs_enabled,
             nlayer=nlayer,
             has_buildings=has_buildings,

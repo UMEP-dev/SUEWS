@@ -311,7 +311,9 @@ def test_loader_rename_tables_match_dev24_field_renames_pair_for_pair():
                 expected_resolved[key] = cur
         # A field retired since (AnOHM's three, gh#2907) takes its old
         # spellings with it: the loader no longer renames them to anything.
-        retired_now = fn.retired(cls_name)
+        # The air temperatures moved to another block after that (#2932), so
+        # their old spellings are still renamed before the move.
+        retired_now = fn.retired(cls_name, "2026.6.dev31")
         expected_resolved = {
             old: new for old, new in expected_resolved.items() if new not in retired_now
         }

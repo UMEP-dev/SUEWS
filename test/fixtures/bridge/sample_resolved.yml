@@ -1,5 +1,5 @@
 name: sample_config
-schema_version: 2026.6.dev31
+schema_version: 2026.6.dev32
 description: Sample configuration built from benchmark 1a (Ward et al. 2016) model
   configuration
 strict_initial_state_bounds: true
@@ -290,10 +290,6 @@ sites:
         value: 17.540002822875977
       temperature_air_indoor_initial:
         value: 20.0
-      temperature_air_annual_mean:
-        value: 10.0
-      temperature_air_month_mean_diffmax:
-        value: 10.0
       thickness_hot_water_tank_wall:
         value: 0.055
       temperature_mains_water:
@@ -924,7 +920,6 @@ sites:
           '144': 1.0
       power_density_lighting:
         value: 2.0
-      deep_soil_temperature: 10.0
     building_archetype:
       archetype_name: test
       archetype_building_count:
@@ -5505,6 +5500,16 @@ sites:
       ref:
         desc: 'Unreferenced: sample building-height standard deviation (5.0 m; used
           with bldgh to derive vertical_layers)'
+    temperature_air_annual_mean:
+      value: 10.0
+      ref:
+        desc: 'Unreferenced: SUEWS default (10 deg C); not derived from observations
+          for the KCL site'
+    temperature_air_month_mean_diffmax:
+      value: 10.0
+      ref:
+        desc: 'Unreferenced: SUEWS default (10 deg C); not derived from observations
+          for the KCL site'
     lambda_c:
       value: 1.1
       ref:
@@ -5844,7 +5849,7 @@ sites:
 _auto_generate_annotated: false
 _yaml_raw:
   name: sample_config
-  schema_version: 2026.6.dev31
+  schema_version: 2026.6.dev32
   description: Sample configuration built from benchmark 1a (Ward et al. 2016) model
     configuration
   model:
@@ -6066,6 +6071,16 @@ _yaml_raw:
           ref:
             desc: 'Unreferenced: legacy SPARTACUS scheme default from SUEWS_SPARTACUS.nml;
               not in SUEWS-database'
+      temperature_air_annual_mean:
+        value: 10.0
+        ref:
+          desc: 'Unreferenced: SUEWS default (10 deg C); not derived from observations
+            for the KCL site'
+      temperature_air_month_mean_diffmax:
+        value: 10.0
+        ref:
+          desc: 'Unreferenced: SUEWS default (10 deg C); not derived from observations
+            for the KCL site'
       stebbs:
         convection_coefficient_wall_internal:
           value: 7.69
@@ -6412,10 +6427,6 @@ _yaml_raw:
           value: 17.540002822875977
         temperature_air_indoor_initial:
           value: 20.0
-        temperature_air_annual_mean:
-          value: 10.0
-        temperature_air_month_mean_diffmax:
-          value: 10.0
         thickness_hot_water_tank_wall:
           value: 0.055
         temperature_mains_water:

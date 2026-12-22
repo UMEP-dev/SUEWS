@@ -1596,8 +1596,8 @@ def _diag_read_error(
     tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
 ) -> DiagnosticObservation:
     tmp_path.mkdir(parents=True, exist_ok=True)
-    bad = tmp_path / "invalid_utf8.yml"
-    bad.write_bytes(b"\xff\xfe\x00")
+    bad = tmp_path / "config.txt"
+    bad.write_bytes(_sample_data_files()["sample_config.yml"])
     return _observe_report(supy.validate_config(bad))
 
 
@@ -1963,50 +1963,6 @@ def _diag_temporary_cleanup_failed(with_warning: bool) -> DiagnosticRunner:
     return _run
 
 
-def _diag_staged_phase_a(mode: str) -> DiagnosticRunner:
-    def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
-        from supy.data_model.validation.pipeline import orchestrator as orch_mod  # noqa: PLC0415
-        from supy.data_model.validation.pipeline.report_schema import PhaseReport  # noqa: PLC0415
-
-        tmp_path.mkdir(parents=True, exist_ok=True)
-        user_file = tmp_path / "user.yml"
-        uptodate_file = tmp_path / "updated.yml"
-        report_file = tmp_path / "report.txt"
-        user_file.write_text("model: {}\n", encoding="utf-8")
-
-        def _stub(**_kwargs: Any) -> PhaseReport:
-            if mode == "exception":
-                raise RuntimeError("staged boom")
-            if mode == "clean":
-                uptodate_file.write_text("# Updated YAML\nmodel: {}\n", encoding="utf-8")
-                report_file.write_text("ok\n", encoding="utf-8")
-            elif mode == "missing_yaml":
-                report_file.write_text("ok\n", encoding="utf-8")
-            elif mode == "malformed_header":
-                uptodate_file.write_text("model: {}\n", encoding="utf-8")
-                report_file.write_text("ok\n", encoding="utf-8")
-            elif mode == "missing_report":
-                uptodate_file.write_text("# Updated YAML\nmodel: {}\n", encoding="utf-8")
-            else:
-                raise AssertionError(mode)
-            return PhaseReport(
-                phase="A",
-                issues=[],
-                yaml_in=str(user_file),
-                yaml_out=str(uptodate_file),
-                text_report_path=str(report_file),
-            )
-
-        monkeypatch.setattr(orch_mod, "annotate_missing_parameters", _stub)
-        phase_report = orch_mod._run_phase_a(
-            str(user_file), None, str(uptodate_file), str(report_file), silent=True
-        )
-        report = ValidationReport(phases=[phase_report])
-        return _observe_report(report)
-
-    return _run
-
-
 DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
     # --- Document / entry diagnostics ---------------------------------------
     "file_not_found": DiagnosticCaseSpec(
@@ -2257,39 +2213,6 @@ DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
         severity="WARNING",
         code="validator.cleanup_warning",
         verdict="partial",
-        allow_pathless=True,
-    ),
-    # --- Staged orchestrator diagnostics ------------------------------------
-    "pipeline_exception": DiagnosticCaseSpec(
-        reports=_diag_staged_phase_a("exception"),
-        clean=_diag_staged_phase_a("clean"),
-        severity="ERROR",
-        code="validator.internal_error",
-        verdict="cannot_run",
-        allow_pathless=True,
-    ),
-    "missing_yaml": DiagnosticCaseSpec(
-        reports=_diag_staged_phase_a("missing_yaml"),
-        clean=_diag_staged_phase_a("clean"),
-        severity="ERROR",
-        code="validator.internal_error",
-        verdict="cannot_run",
-        allow_pathless=True,
-    ),
-    "malformed_yaml_header": DiagnosticCaseSpec(
-        reports=_diag_staged_phase_a("malformed_header"),
-        clean=_diag_staged_phase_a("clean"),
-        severity="ERROR",
-        code="validator.internal_error",
-        verdict="cannot_run",
-        allow_pathless=True,
-    ),
-    "missing_report": DiagnosticCaseSpec(
-        reports=_diag_staged_phase_a("missing_report"),
-        clean=_diag_staged_phase_a("clean"),
-        severity="ERROR",
-        code="validator.internal_error",
-        verdict="cannot_run",
         allow_pathless=True,
     ),
 }
@@ -3127,20 +3050,20 @@ def test_schema_completeness_declares_writes_and_does_not_rename() -> None:
 def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
     """``initial_state_temperatures`` reads ``model.physics.stebbs`` and ``properties.stebbs``."""
     stebbs_keys = {
-        "temperature_air_outdoor_initial",
-        "temperature_air_indoor_initial",
+        "stebbs.temperature_air_outdoor_initial",
+        "stebbs.temperature_air_indoor_initial",
         "temperature_air_month_mean_diffmax",
         "temperature_air_annual_mean",
     }
 
-    stebbs_prefix = "sites[0].properties.stebbs."
+    prefix = "sites[0].properties."
 
     def _stebbs_suggestions(data: dict[str, Any]) -> set[str]:
         report = supy.validate_config(data, mode="dev", science_fixes="suggest")
         return {
-            i.yaml_path.removeprefix(stebbs_prefix)
+            i.yaml_path.removeprefix(prefix)
             for i in _rule_issues(report, "initial_state_temperatures")
-            if i.severity == "SUGGESTION" and i.yaml_path.startswith(stebbs_prefix)
+            if i.severity == "SUGGESTION" and i.yaml_path.startswith(prefix)
         }
 
     off = _load_sample_dict()
@@ -3152,7 +3075,7 @@ def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
     assert _stebbs_suggestions(off) == set()
     assert _stebbs_suggestions(on) == stebbs_keys
     assert _stebbs_suggestions(on_without_outdoor) == stebbs_keys - {
-        "temperature_air_outdoor_initial"
+        "stebbs.temperature_air_outdoor_initial"
     }
 
     catalogue = RulesRegistry.catalogue()

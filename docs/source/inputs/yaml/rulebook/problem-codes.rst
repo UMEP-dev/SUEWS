@@ -760,7 +760,7 @@ Validator operation codes
    validator.internal_error
       Unexpected internal validator error prevented normal check execution.
 
-      *Reported by:* :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Unexpected validator error <validation-rule-pipeline-exception>`, :ref:`Updated configuration header missing <validation-rule-malformed-yaml-header>`, :ref:`Updated configuration not written <validation-rule-missing-yaml>`, :ref:`Validation report not written <validation-rule-missing-report>`
+      *Reported by:* :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`
 
    validator.patch_conflict
       Two scientific fix proposals targeted the same YAML path with conflicting values.

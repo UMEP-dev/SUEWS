@@ -1,10 +1,9 @@
 """The validator's single normalise stage.
 
 Every validator path that inspects a raw configuration mapping (the
-in-memory engine's structural and scientific checks, the staged scientific
-check, phase C and the CLI dry-run) brings it to one canonical layout
-through :func:`normalise_config`, so the steps live in one place and run in
-one order.
+in-memory engine's structural and scientific checks, phase C and the CLI
+dry-run) brings it to one canonical layout through :func:`normalise_config`,
+so the steps live in one place and run in one order.
 
 The stage applies only the current readable forms that the loader itself
 accepts in a current document: canonical profile keys and collapsed

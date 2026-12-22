@@ -40,8 +40,6 @@ Phase A implements a systematic comparison algorithm that:
 - `find_missing_parameters_in_lists()`: Missing parameter detection in list structures
 - `find_extra_parameters()`: NOT IN STANDARD detection
 - `find_extra_parameters_in_lists()`: Extra parameter detection in list structures
-- `categorise_extra_parameters()`: Classify extra parameters by Pydantic location constraints
-- `get_allowed_nested_sections_in_properties()`: **Dynamic introspection** for nested sections that allow extra parameters
 - `extract_meaningful_parameter_name()`: Extract contextual parameter names from full paths for user-friendly reporting
 - `remove_extra_parameters_from_yaml()`: Remove extra parameters in public mode
 - `is_physics_option()`: Critical parameter classification logic
@@ -85,128 +83,6 @@ Phase A implements different strategies for handling extra parameters (NOT IN ST
 - **Purpose**: Allow experimental features and custom parameter extensions
 - **Reporting**: Lists found parameters as "Found (X) parameter(s) not in standard"
 - **Target Users**: Developers and researchers using experimental features
-
-### Extra Parameter Classification
-
-```python
-def categorise_extra_parameters(extra_params: list) -> dict:
-    """Categorise extra parameters by Pydantic location constraints."""
-    # ACTION_NEEDED: Parameters in forbidden locations (sites[].properties)
-    # NO_ACTION_NEEDED: Parameters in allowed locations
-
-def get_allowed_nested_sections_in_properties():
-    """Dynamically discover nested sections that allow extra parameters.
-    
-    Uses introspection to find BaseModel fields within classes that have
-    extra="forbid" configuration. Automatically discovers new nested
-    sections as data model evolves.
-    
-    Returns: Sorted list of field names (e.g., ["irrigation", "snow", "stebbs"])
-    """
-```
-
-### Dynamic Nested Section Discovery
-
-The system automatically discovers which nested sections allow extra parameters using introspection:
-
-```python
-def get_allowed_nested_sections_in_properties():
-    """Dynamic introspection across all data model modules."""
-    # 1. Import all data model modules (hydro, site, model, etc.)
-    # 2. Find BaseModel classes with extra="forbid" configuration
-    # 3. Inspect their nested BaseModel fields
-    # 4. Check if nested models allow extra parameters
-    # 5. Return sorted list of allowed section names
-
-# Automatically discovers sections like:
-# ["anthropogenic_emissions", "building_archetype", "irrigation",
-#  "snow", "stebbs", "conductance", ...]
-
-# Replaces hardcoded lists - stays in sync with data model changes
-```
-
-### Technical Implementation Details
-
-The dynamic introspection system operates through several key components:
-
-```python
-def get_allowed_nested_sections_in_properties():
-    """Main introspection function with robust fallback mechanism."""
-    # 1. Module Discovery Phase
-    data_model_modules = [
-        'hydro', 'human_activity', 'model', 'state', 'site', 'core',
-        'ohm', 'profile', 'surface', 'timezone_enum', 'type'
-    ]
-    
-    # 2. Class Scanning Phase
-    for module_name in data_model_modules:
-        module = importlib.import_module(f'.{module_name}',
-                                       package='supy.data_model')
-        
-        # Find BaseModel classes with extra="forbid"
-        for attr_name in dir(module):
-            if is_forbidden_model(attr):
-                # 3. Field Analysis Phase
-                for field_name, field_info in attr.model_fields.items():
-                    nested_model = _extract_nested_model_type(field_info.annotation)
-                    if nested_model and _allows_extra_parameters(nested_model):
-                        allowed_sections.add(field_name)
-    
-    # 4. Validation & Fallback Phase
-    if not allowed_sections:
-        # Use validated static sections as fallback
-        return validate_against_actual_model(static_sections)
-    
-    return sorted(allowed_sections)
-```
-
-### Helper Functions
-
-```python
-def _extract_nested_model_type(annotation):
-    """Extract BaseModel types from complex annotations."""
-    # Handles: Dict[str, BaseModel], List[BaseModel],
-    #          Union[BaseModel, str], Optional[BaseModel]
-
-def _allows_extra_parameters(model_class):
-    """Check if model allows extra parameters."""
-    # Returns: True if extra != "forbid"
-```
-
-### Discovery Results
-
-Currently discovers these nested sections automatically:
-
-- **anthropogenic_emissions**: AnthropogenicEmissions model
-- **building_archetype**: ArchetypeProperties model
-- **conductance**: ConductanceParams model
-- **irrigation**: IrrigationParams model
-- **snow**: SnowParams model
-- **stebbs**: StebbsProperties model
-- Additional sections as data model evolves
-
-### Error Handling
-
-The system includes comprehensive error handling:
-
-- **Import Failures**: Gracefully skips modules that can't be imported
-- **Missing Attributes**: Handles classes without model_config safely
-- **Type Extraction Errors**: Falls back to None for unrecognisable types
-- **Complete Failure**: Uses validated static sections as ultimate fallback
-
-### Public Mode Extra Parameter Handling
-
-In public mode, extra parameters are now **preserved** in the output YAML but reported differently:
-
-```python
-# In public mode, ALL extra parameters are reported as ACTION_NEEDED
-if mode == "public" and extra_count > 0:
-    report_lines.append(f"- Found ({extra_count}) not allowed extra parameter name(s):")
-    for param_path in extra_params:
-        param_name = param_path.split(".")[-1]
-        report_lines.append(f"-- {param_name} at level {param_path}")
-        report_lines.append("   Suggested fix: You selected Public mode. Consider either to switch to Dev mode, or remove this extra parameter since this is not in the standard yaml.")
-```
 
 ## Parameter Classification Logic
 
@@ -389,7 +265,7 @@ sites:
 
 ## Output Files Structure
 
-### Updated YAML File (`updatedA_<filename>.yml`)
+### Updated YAML File (`updated_<filename>.yml`)
 
 ```yaml
 # ==============================================================================
@@ -661,7 +537,6 @@ def check_file_differs_from_master(file_path: str) -> bool:
 2. **Update PHYSICS_OPTIONS** when adding new physics parameters
 3. **Record renames in the converter**, not here, when deprecating parameters
 4. **Test both modes** to ensure consistent behaviour
-5. **Update allowed nested sections** when extending Pydantic model
 
 ## Troubleshooting
 
@@ -691,38 +566,6 @@ Check: Parameter classification logic
 Fix: Update PHYSICS_OPTIONS or parameter paths
 ```
 
-### Advanced Usage
-
-```python
-# Direct Python usage
-from supy.data_model.validation.pipeline.phase_a import annotate_missing_parameters
-
-# Public mode usage (default)
-result = annotate_missing_parameters(
-    user_file="my_config.yml",
-    standard_file="sample_data/sample_config.yml",
-    uptodate_file="updatedA_my_config.yml",
-    report_file="reportA_my_config.txt",
-    mode="public",  # Public mode - preserves extra parameters but reports as ACTION NEEDED
-    phase="A"
-)
-
-# Developer mode usage
-result = annotate_missing_parameters(
-    user_file="my_config.yml",
-    standard_file="sample_data/sample_config.yml",
-    uptodate_file="updatedA_my_config.yml",
-    report_file="reportA_my_config.txt",
-    mode="dev",    # Developer mode preserves extra parameters
-    phase="A"
-)
-
-if result:
-    print("✅ Phase A completed successfully")
-else:
-    print("❌ Phase A encountered errors")
-```
-
 ### Command Line Usage
 
 ```bash
@@ -737,7 +580,6 @@ suews validate user_config.yml --mode dev
 
 ### Three-Phase Validation System
 - [README](README.md) - Overview of the complete three-phase validation system
-- [Orchestrator](ORCHESTRATOR.md) - Implementation and workflow coordination
 
 ### Other Validation Phases
 - [Phase B Detailed](PHASE_B_DETAILED.md) - Phase B scientific validation and automatic corrections

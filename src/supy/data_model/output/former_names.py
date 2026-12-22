@@ -33,17 +33,32 @@ class FormerOutputName:
         Column in the same group to request instead.
     contract : str
         Output contract version that retired ``name``.
-    change : {"renamed", "removed"}
-        ``renamed``: the column kept its position under ``replacement``.
+    change : {"renamed", "removed", "replaced"}
+        ``renamed``: the column kept its position under ``replacement`` with
+        the same quantity and units.
         ``removed``: the column was dropped; ``replacement`` holds the same
         values.
+        ``replaced``: the column was replaced in place by ``replacement`` with
+        a different quantity, unit, or aggregation; ``note`` explains the
+        change.
+    note : str, optional
+        Additional semantic-change guidance appended to the hint; required
+        when ``change == "replaced"``.
     """
 
     group: str
     name: str
     replacement: str
     contract: str
-    change: Literal["renamed", "removed"]
+    change: Literal["renamed", "removed", "replaced"]
+    note: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.change == "replaced" and not (self.note and self.note.strip()):
+            raise ValueError(
+                f"FormerOutputName({self.group!r}, {self.name!r}): "
+                "change='replaced' requires a non-empty semantic-change note"
+            )
 
 
 FORMER_OUTPUT_NAMES: tuple[FormerOutputName, ...] = (
@@ -64,6 +79,34 @@ FORMER_OUTPUT_NAMES: tuple[FormerOutputName, ...] = (
     FormerOutputName("DailyState", "WU_Grass3", "WU_Grass_manual", "6.0.0", "removed"),
     # gh#2819: the stability seed always equals QH at output.
     FormerOutputName("SUEWS", "QHinit", "QH", "7.0.0", "removed"),
+    # gh#2814: daily mean departures replaced in place by degree-day amounts in K d.
+    # Update contract version when 8.0.0-dev.1 advances or freezes to 8.0.0.
+    FormerOutputName(
+        "DailyState",
+        "HDD1_h",
+        "HDD_daily",
+        "8.0.0-dev.1",
+        "replaced",
+        "The former column held a daily mean heating departure in K "
+        "(declared as a degC difference) with LAST aggregation and recorded "
+        "inactive terms as zero; the replacement holds a heating degree-day "
+        "amount in K d, sums across days, and emits inactive terms as missing. "
+        "Historical values require verified covered duration and original "
+        "emissions configuration before conversion.",
+    ),
+    FormerOutputName(
+        "DailyState",
+        "HDD2_c",
+        "CDD_daily",
+        "8.0.0-dev.1",
+        "replaced",
+        "The former column held a daily mean cooling departure in K "
+        "(declared as a degC difference) with LAST aggregation and recorded "
+        "inactive terms as zero; the replacement holds a cooling degree-day "
+        "amount in K d, sums across days, and emits inactive terms as missing. "
+        "Historical values require verified covered duration and original "
+        "emissions configuration before conversion.",
+    ),
 )
 
 
@@ -98,6 +141,15 @@ def former_name_hint(name: str, group: str | None = None) -> str | None:
                 f"'{entry.replacement}' in output contract {entry.contract}; "
                 f"request '{entry.replacement}' instead."
             )
+        elif entry.change == "replaced":
+            message = (
+                f"'{entry.name}' in group '{entry.group}' was replaced by "
+                f"'{entry.replacement}' in output contract {entry.contract}; "
+                f"request '{entry.replacement}' for new output."
+            )
+            if entry.note:
+                message = f"{message} {entry.note}"
+            hints.append(message)
         else:
             hints.append(
                 f"'{entry.name}' in group '{entry.group}' was removed in output "

@@ -100,6 +100,12 @@ mappings:
     classification: "accepted_exception"
   - selector:
       ledger: "S"
+      group: "nullable_site_air_temperature_gated"
+    contract: "C-SCHEMA"
+    issue: 2363
+    classification: "accepted_exception"
+  - selector:
+      ledger: "S"
       group: "nullable_day_profile_gated"
     contract: "C-SCHEMA"
     issue: 2363
@@ -141,12 +147,6 @@ mappings:
       category: "optional_control"
       owner_issue: "#2083"
     contract: "C-EMIT"
-    issue: 2083
-    classification: "accepted_exception"
-  - selector:
-      ledger: "J1"
-      id: "sites[0].properties.stebbs.temperature_air_annual_mean"
-    contract: "C-BIND"
     issue: 2083
     classification: "accepted_exception"
   - selector:

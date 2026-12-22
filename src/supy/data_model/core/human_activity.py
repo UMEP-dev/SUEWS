@@ -1257,9 +1257,9 @@ class AnthropogenicHeat(
     )
     qf_b: DayProfile = Field(
         description=(
-            "Cooling coefficient in the J11 heat basis (method codes ending in 2 "
-            "or 5): anthropogenic heat flux per cooling degree day and per unit "
-            "population density, that is per person."
+            "J11 cooling coefficient (method codes ending in 2 or 5). "
+            "Heat flux per unit population density, that is per person, per kelvin of "
+            "the latest saved daily mean cooling departure. Steps below the base count as zero."
         ),
         default_factory=DayProfile,
         json_schema_extra={
@@ -1274,9 +1274,9 @@ class AnthropogenicHeat(
     )
     qf_c: DayProfile = Field(
         description=(
-            "Heating coefficient in the J11 heat basis (method codes ending in 2 "
-            "or 5): anthropogenic heat flux per heating degree day and per unit "
-            "population density, that is per person."
+            "J11 heating coefficient (method codes ending in 2 or 5). "
+            "Heat flux per unit population density, that is per person, per kelvin of "
+            "the latest saved daily mean heating departure. Steps above the base count as zero."
         ),
         default_factory=DayProfile,
         json_schema_extra={

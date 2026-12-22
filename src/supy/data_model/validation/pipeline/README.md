@@ -54,17 +54,7 @@ suews validate --science-fixes off config.yml
 ## Python Entry Points
 
 ```python
-from supy.data_model.validation import validate_config
-from supy.data_model.validation.pipeline.orchestrator import (
-    run_pipeline,
-    validate_input_file,
-)
-```
-
-Direct module use:
-
-```bash
-python -m supy.data_model.validation.pipeline.orchestrator user_config.yml --mode public
+from supy.data_model.validation import validate_config, validate_input_file
 ```
 
 ## Report Sections

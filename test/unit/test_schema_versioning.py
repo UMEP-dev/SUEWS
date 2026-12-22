@@ -704,7 +704,7 @@ if __name__ == "__main__":
     pytest.main([__file__, "-v"])
 
 
-@pytest.mark.parametrize("destination", ["2026.6.dev9", CURRENT_SCHEMA_VERSION])
+@pytest.mark.parametrize("destination", ["2026.6.dev9", pytest.param(CURRENT_SCHEMA_VERSION, id="current")])
 def test_pre_dev9_routes_apply_soil_delta_once(monkeypatch, destination):
     from packaging.version import Version
     from supy.util.converter import yaml_upgrade as upgrade

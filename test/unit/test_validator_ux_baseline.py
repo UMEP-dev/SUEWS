@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from importlib.resources import files
 import json
-import os
 from pathlib import Path
 import subprocess
 from typing import Any
@@ -146,6 +145,10 @@ def test_abc_science_fixes_policy_preserves_bare_and_ref_metadata(
     findings = sidecar["findings"]
     if science_fixes == "suggest":
         assert "## SUGGESTED UPDATES" in report_text
+        assert "## APPLIED UPDATES" not in report_text
+        # The report says that nothing was written, and how to have it written.
+        assert "- These suggestions were not written to the updated YAML." in report_text
+        assert "- Re-run with --science-fixes apply to apply them" in report_text
         assert any(issue["severity"] == "SUGGESTION" for issue in findings)
     elif science_fixes == "apply":
         assert "## APPLIED UPDATES" in report_text
@@ -378,37 +381,6 @@ def test_validate_geographic_parameters_wrapper_respects_model_year(
     assert not any("startdls" in r.parameter for r in invalid_start_errors)
 
 
-def test_phase_b_apply_runs_adjustment_pipeline_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Phase B ``--science-fixes apply`` invokes the adjustment pipeline once, not twice."""
-    config_path = _copy_sample_case(tmp_path)
-    calls = 0
-    original = phase_b.run_scientific_adjustment_pipeline
-
-    def _counting_pipeline(*args, **kwargs):
-        nonlocal calls
-        calls += 1
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(phase_b, "run_scientific_adjustment_pipeline", _counting_pipeline)
-
-    science_yaml = tmp_path / "science.yml"
-    science_report = tmp_path / "science_report.txt"
-    _, report = phase_b.run_science_check(
-        uptodate_yaml_file=str(config_path),
-        user_yaml_file=str(config_path),
-        standard_yaml_file=str(config_path),
-        science_yaml_file=str(science_yaml),
-        science_report_file=str(science_report),
-        phase_a_performed=False,
-        science_fixes="apply",
-    )
-
-    assert not report.has_errors
-    assert calls == 1
-
-
 def _installed_suews_command() -> list[str]:
     """Return the ``suews validate`` CLI command for wheel or source-lane runs."""
     return [*resolve_suews_cli_command("suews"), "validate"]
@@ -516,74 +488,6 @@ def test_installed_cli_outer_boundary_json_exit_and_transactional_publication(
     assert "Model Compatibility" not in fail_report
     assert "## ACTION NEEDED" in fail_report
     assert ".suews-validate-" not in fail_report
-
-
-def test_non_abc_pipeline_rolls_back_prior_outputs_on_publish_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Mid-publish failure on a newly unified non-ABC pipeline restores prior outputs."""
-    from supy.data_model.validation.pipeline import orchestrator
-
-    config_path = _copy_sample_case(tmp_path)
-    prior_yaml = tmp_path / "updated_sample_config.yml"
-    prior_txt = tmp_path / "report_sample_config.txt"
-    prior_json = tmp_path / "report_sample_config.json"
-    prior_yaml.write_text("# prior yaml\n", encoding="utf-8")
-    prior_txt.write_text("# prior report\n", encoding="utf-8")
-    prior_json.write_text('{"prior": true}\n', encoding="utf-8")
-
-    real_replace = os.replace
-    replace_calls = 0
-
-    def _fail_second_publish(src, dst):
-        nonlocal replace_calls
-        if Path(dst) in {prior_yaml, prior_txt, prior_json}:
-            replace_calls += 1
-            if replace_calls == 2:
-                raise OSError("simulated mid-publish failure")
-        return real_replace(src, dst)
-
-    monkeypatch.setattr(orchestrator.os, "replace", _fail_second_publish)
-
-    with pytest.raises(OSError, match="simulated mid-publish failure"):
-        orchestrator.run_pipeline(
-            str(config_path),
-            mode="public",
-            forcing="off",
-            science_fixes="off",
-        )
-
-    assert prior_yaml.read_text(encoding="utf-8") == "# prior yaml\n"
-    assert prior_txt.read_text(encoding="utf-8") == "# prior report\n"
-    assert prior_json.read_text(encoding="utf-8") == '{"prior": true}\n'
-
-
-@pytest.mark.e2e
-def test_orchestrator_failure_writes_report_and_returns_nonzero(
-    tmp_path: Path,
-) -> None:
-    """Orchestrator CLI returns exit code 1 and writes report on invalid YAML."""
-    import sys
-
-    config_path = _copy_sample_case(tmp_path)
-    payload = _load_yaml(config_path)
-    payload["sites"][0]["properties"]["unexpected_standalone_c_key"] = 999
-    _write_yaml(config_path, payload)
-
-    proc = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "supy.data_model.validation.pipeline.orchestrator",
-            str(config_path),
-        ],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
-    assert proc.returncode == 1, proc.stdout + proc.stderr
-    assert (tmp_path / "report_sample_config.txt").is_file()
 
 
 def test_phase_b_compatibility_wrappers_unwrap_refvalue_gridiv(

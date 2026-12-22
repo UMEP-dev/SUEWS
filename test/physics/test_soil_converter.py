@@ -17,6 +17,7 @@ from supy.cmd.schema_cli import cli
 from supy.cmd.table_converter import convert_table_cmd
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.type import SITE_AIR_TEMPERATURE_FIELDS
 from supy.util.converter.yaml_upgrade import (
     YamlUpgradeError,
     upgrade_soil_observation,
@@ -115,6 +116,11 @@ def test_canonical_observations_across_storage_schema_bump(tmp_path, schema):
     ])
     assert result.exit_code == 0, result.output
     raw["schema_version"] = CURRENT_SCHEMA_VERSION
+    # The two outdoor air temperatures left the stebbs block at dev32 (#2932).
+    for site in raw["sites"]:
+        props = site["properties"]
+        for name in SITE_AIR_TEMPERATURE_FIELDS:
+            props[name] = props["stebbs"].pop(name)
     assert yaml.safe_load(output.read_text(encoding="utf-8")) == raw
     assert output_forcing.read_bytes() == forcing.read_bytes()
 

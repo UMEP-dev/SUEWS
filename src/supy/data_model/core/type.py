@@ -754,6 +754,10 @@ _ROUGHNESS_IN_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
 _LAMBDA_C_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
     "_LAMBDA_C_ACTIVE_CONTEXT", default=None
 )
+# Names of the site air-temperature fields read under the selected physics.
+_SITE_AIR_TEMPERATURES_CONTEXT: ContextVar[frozenset[str] | None] = ContextVar(
+    "_SITE_AIR_TEMPERATURES_CONTEXT", default=None
+)
 _RSL_METHOD_CONTEXT: ContextVar[int | None] = ContextVar(
     "_RSL_METHOD_CONTEXT", default=None
 )
@@ -765,13 +769,13 @@ _STORAGE_HEAT_CODE_CONTEXT: ContextVar[int | None] = ContextVar(
 )
 
 _EHC_IMPLICIT_STEBBS_TEMP_FIELDS: frozenset[str] = frozenset(
-    {
-        "temperature_air_annual_mean",
-        "temperature_air_month_mean_diffmax",
-        "temperature_air_indoor_initial",
-    }
+    {"temperature_air_indoor_initial"}
 )
-_DYOHM_STEBBS_TEMP_FIELDS: frozenset[str] = frozenset({"temperature_air_annual_mean"})
+# ``properties`` fields describing the site's outdoor air-temperature climate.
+SITE_AIR_TEMPERATURE_FIELDS: tuple[str, ...] = (
+    "temperature_air_annual_mean",
+    "temperature_air_month_mean_diffmax",
+)
 _STORAGE_HEAT_NAME_CODES: dict[str, int] = {
     "none": 0,
     "observed": 0,
@@ -1018,26 +1022,50 @@ def resolve_stebbs_shared_temp_fields(physics: Any) -> frozenset[str]:
 
     Even when STEBBS is disabled, Fortran ``ehc_implicit_boundaries``
     (``storage_heat == 5`` with implicit ``ehc_surface_coupling != 0``) consumes
-    ``temperature_air_annual_mean``, ``temperature_air_month_mean_diffmax``, and
-    ``temperature_air_indoor_initial``; ``suews_update_tsurf_dyohm`` consumes
-    ``temperature_air_annual_mean`` via ``deep_soil_temperature`` under every
-    storage-heat method except ordinary OHM (1, skipped since gh#2823) and
-    ``dyohm_building`` (8).
+    ``temperature_air_indoor_initial``.
     """
-    if physics is None:
+    if physics is None or not _is_ehc_implicit(physics):
         return frozenset()
+    return _EHC_IMPLICIT_STEBBS_TEMP_FIELDS
 
-    sh_code = resolve_storage_heat_code(physics)
-    if sh_code == 5:
-        coupling_code = resolve_ehc_coupling_code(physics)
-        if coupling_code == 0:
-            return _DYOHM_STEBBS_TEMP_FIELDS
-        return _EHC_IMPLICIT_STEBBS_TEMP_FIELDS
 
+def _is_ehc_implicit(physics: Any) -> bool:
+    """Return True when EHC storage heat runs with implicit surface coupling."""
+    return (
+        resolve_storage_heat_code(physics) == 5
+        and resolve_ehc_coupling_code(physics) != 0
+    )
+
+
+def site_air_temperature_fields_read(
+    sh_code: int | None, *, stebbs_on: bool, ehc_implicit: bool
+) -> frozenset[str]:
+    """Return the :data:`SITE_AIR_TEMPERATURE_FIELDS` these selections read.
+
+    STEBBS and Fortran ``ehc_implicit_boundaries`` (``storage_heat == 5`` with
+    implicit ``ehc_surface_coupling != 0``) read both.
+    ``suews_update_tsurf_dyohm`` reads ``temperature_air_annual_mean`` as the
+    deep soil temperature under every storage-heat method except ordinary OHM
+    (1, skipped since gh#2823) and ``dyohm_building`` (8).
+    """
+    if stebbs_on or (sh_code == 5 and ehc_implicit):
+        return frozenset(SITE_AIR_TEMPERATURE_FIELDS)
     if sh_code is not None and sh_code not in {1, 8}:
-        return _DYOHM_STEBBS_TEMP_FIELDS
-
+        return frozenset({"temperature_air_annual_mean"})
     return frozenset()
+
+
+def resolve_site_air_temperature_fields(physics: Any) -> frozenset[str]:
+    """Return the :data:`SITE_AIR_TEMPERATURE_FIELDS` the selected physics reads.
+
+    An unusable STEBBS switch or EHC coupling counts as reading them.
+    """
+    return site_air_temperature_fields_read(
+        resolve_storage_heat_code(physics),
+        stebbs_on=resolve_stebbs_method_code(physics) != 0,
+        ehc_implicit=resolve_ehc_coupling_code(physics) != 0,
+    )
+
 
 _SNOW_USE_NAME_CODES: dict[str, int] = {
     "disabled": 0,
@@ -1824,6 +1852,8 @@ class _SchemeActiveGuard:
             "emissions",
             "roughness_in",
             "lambda_c",
+            "temperature_air_annual_mean",
+            "temperature_air_month_mean_diffmax",
             "irrigation_modelled",
             "pipe_capacity",
             "runoff_to_water",
@@ -1893,6 +1923,8 @@ class _SchemeActiveGuard:
                 )
             if self._scheme == "lambda_c":
                 return is_lambda_c_active(resolve_storage_heat_code(physics))
+            if self._scheme in SITE_AIR_TEMPERATURE_FIELDS:
+                return self._scheme in resolve_site_air_temperature_fields(physics)
             if self._scheme == "irrigation_modelled":
                 from ..validation.rules.hard_invariants import (
                     is_modelled_irrigation_active,

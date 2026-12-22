@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Summarise a coverage.py JSON report as totals and a per-package table.
 
-The nightly `python_coverage` job in `build-wheels-reusable.yml` runs the
+The nightly `python_coverage` shards in `build-wheels-reusable.yml` run the
 suite under coverage with the configuration in `pyproject.toml`
-(`[tool.coverage.*]`) and writes `coverage.json`. This script reads that file
+(`[tool.coverage.*]`), and `python_coverage_combine` merges them and writes
+`coverage.json`. This script reads that file
 and prints the total line and branch percentages and one row per package: each
 top-level subpackage of `supy` (`supy.data_model`, `supy.util`, ...), the
 modules directly under `supy`, and `suews_mcp`. Files are grouped by their

@@ -1,20 +1,20 @@
-"""Systematic ``{value: null}`` rejection on non-optional RefValue fields and Phase A hygiene.
+"""Systematic ``{value: null}`` rejection on non-optional RefValue fields.
 
 gh#2087 (part of gh#2083): ``RefValue.value`` stays ``Optional[T]`` so
 genuinely ``Optional[FlexibleRefValue(T)]`` fields can carry ``{value: null}``
 when their governing physics block is inactive. Non-optional
 ``FlexibleRefValue(T)`` fields inherit ``DataModelBase`` and reject both bare
 ``null`` and ``{value: null}`` automatically; active biogenic CO2 methods also
-reject explicit null on ``min_res_bioco2``; and ``suews validate`` Phase A
-skips defaulted null-rejecting fields instead of writing null placeholders over
-them.
+reject explicit null on ``min_res_bioco2``; and ``suews validate`` leaves
+omitted defaulted fields out of the updated YAML instead of writing null
+placeholders over them.
 """
 
 from __future__ import annotations
 
 import copy
 import importlib
-from importlib.resources import as_file, files
+from importlib.resources import files
 
 from pydantic import BaseModel
 import pytest
@@ -29,10 +29,9 @@ from supy.data_model.core.type import (
     Reference,
     RefValue,
 )
+from supy.data_model.validation import validate_config
 from supy.data_model.validation.pipeline.structure_checks import (
-    annotate_missing_parameters,
     create_clean_missing_param_annotation,
-    find_missing_parameters,
 )
 from supy.suews_sim import SUEWSSimulation
 
@@ -190,10 +189,10 @@ def test_min_res_bioco2_allows_null_when_biogenic_co2_is_disabled(sample_dict):
     assert cfg.sites[0].properties.land_cover.grass.min_res_bioco2.value is None
 
 
-def test_phase_a_skips_defaulted_non_optional_fields_and_empty_blocks(
+def test_updated_yaml_omits_defaulted_non_optional_fields_and_empty_blocks(
     sample_dict, tmp_path
 ):
-    """Phase A does not inject ``{value: null}`` over omitted defaulted core fields."""
+    """The updated YAML holds no ``{value: null}`` for omitted defaulted core fields."""
     # ARRANGE: remove core defaulted fields and entire LUMPS block (all defaulted)
     sparse = copy.deepcopy(sample_dict)
     paved = sparse["sites"][0]["properties"]["land_cover"]["paved"]
@@ -203,20 +202,10 @@ def test_phase_a_skips_defaulted_non_optional_fields_and_empty_blocks(
 
     user_yaml = tmp_path / "sparse.yml"
     uptodate_yaml = tmp_path / "updated_sparse.yml"
-    report_txt = tmp_path / "report_sparse.txt"
     user_yaml.write_text(yaml.safe_dump(sparse, sort_keys=False), encoding="utf-8")
 
     # ACT
-    with as_file(
-        files("supy").joinpath("sample_data", "sample_config.yml")
-    ) as sample_path:
-        annotate_missing_parameters(
-            user_file=str(user_yaml),
-            standard_file=str(sample_path),
-            uptodate_file=str(uptodate_yaml),
-            report_file=str(report_txt),
-            forcing="off",
-        )
+    validate_config(user_yaml, forcing="off", write_outputs=True)
     updated_data = yaml.safe_load(uptodate_yaml.read_text(encoding="utf-8"))
     reloaded = SUEWSConfig.from_yaml(str(uptodate_yaml))
 
@@ -231,46 +220,6 @@ def test_phase_a_skips_defaulted_non_optional_fields_and_empty_blocks(
     assert _unwrap(reloaded.sites[0].properties.land_cover.paved.alb) == pytest.approx(
         0.1
     )
-
-
-def test_phase_a_reports_public_names_for_missing_snow_and_ohm_inc_qf(
-    sample_dict, tmp_path
-):
-    """Phase A diagnostics report ``snow`` and ``storage_heat.ohm.include_qf``."""
-    # ARRANGE
-    sparse = copy.deepcopy(sample_dict)
-    sparse["model"]["physics"].pop("snow", None)
-    sparse["model"]["physics"].pop("snow_use", None)
-    sparse["model"]["physics"]["storage_heat"] = {"value": 1}
-    sparse["model"]["physics"].pop("ohm_inc_qf", None)
-
-    user_yaml = tmp_path / "missing_phys.yml"
-    uptodate_yaml = tmp_path / "updated_missing_phys.yml"
-    report_txt = tmp_path / "report_missing_phys.txt"
-    user_yaml.write_text(yaml.safe_dump(sparse, sort_keys=False), encoding="utf-8")
-
-    # ACT
-    missing = find_missing_parameters(copy.deepcopy(sparse), copy.deepcopy(sample_dict))
-    with as_file(
-        files("supy").joinpath("sample_data", "sample_config.yml")
-    ) as sample_path:
-        annotate_missing_parameters(
-            user_file=str(user_yaml),
-            standard_file=str(sample_path),
-            uptodate_file=str(uptodate_yaml),
-            report_file=str(report_txt),
-            forcing="off",
-        )
-    report = report_txt.read_text(encoding="utf-8")
-
-    # ASSERT
-    critical_paths = {p for p, _, is_phys in missing if is_phys}
-    assert "model.physics.snow_use" in critical_paths
-    assert "model.physics.ohm_inc_qf" in critical_paths
-    assert "-- snow has been added" in report
-    assert "-- storage_heat.ohm.include_qf has been added" in report
-    assert "-- snow_use has been added" not in report
-    assert "-- ohm_inc_qf has been added" not in report
 
 
 def test_create_clean_missing_param_annotation_skips_all_null_rejected_block():

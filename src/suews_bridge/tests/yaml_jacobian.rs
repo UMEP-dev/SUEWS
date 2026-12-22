@@ -112,17 +112,13 @@ const BATCH_RING_PHASE: f64 = 0.003498;
 ///
 /// Removing a defect from `yaml_config.rs` must remove its entry here; the
 /// bidirectional ratchet fails if any entry becomes stale.
-const KNOWN_DEAD_KEYS: &[&str] = &[
-    // Intentional precedence overrides (verified alive when the winner is
-    // removed in `precedence_fallbacks_and_spartacus_facet_isolation`).
-    "sites[0].properties.stebbs.temperature_air_annual_mean",
-];
+const KNOWN_DEAD_KEYS: &[&str] = &[];
 
 /// Former shared `BuildingLayer` cross-facet keys (`walls[i].roof_albedo_dir_mult_fact`
 /// and `roofs[i].wall_specular_frac`). Empty now that #2085 moved
 /// `roof_albedo_dir_mult_fact` onto `RoofLayer` only and `wall_specular_frac`
 /// onto `WallLayer` only; runtime invariance for legacy YAML inputs containing
-/// these cross-facet keys is exercised directly in check 7 below.
+/// these cross-facet keys is exercised directly in check 6 below.
 const NON_OWNING_FACET_KEYS: &[&str] = &[];
 
 /// Scheme-gated YAML keys whose owning scheme is inactive across all six
@@ -2051,11 +2047,11 @@ fn build_expected_receivers(
         "site.building_archtype.lightingpowerdensity".into(),
     );
     b.expect_one(
-        "sites[0].properties.stebbs.deep_soil_temperature".into(),
+        "sites[0].properties.temperature_air_annual_mean".into(),
         "state.stebbs_state.deep_soil_temperature".into(),
     );
     b.expect_one(
-        "sites[0].properties.stebbs.temperature_air_month_mean_diffmax".into(),
+        "sites[0].properties.temperature_air_month_mean_diffmax".into(),
         "state.stebbs_state.month_mean_air_temperature_diffmax".into(),
     );
     b.expect_many(
@@ -3699,44 +3695,7 @@ fn precedence_fallbacks_and_spartacus_facet_isolation() {
         "properties.spartacus.sw_dn_direct_frac must act as fallback when model.physics.sw_dn_direct_frac is absent"
     );
 
-    // 2. Removing `sites[0].properties.stebbs.deep_soil_temperature` hands
-    //    ownership of `state.stebbs_state.deep_soil_temperature` back to
-    //    `sites[0].properties.stebbs.temperature_air_annual_mean`.
-    let mut no_deep_soil = orig_sample.clone();
-    assert!(remove_mapping_key(
-        &mut no_deep_soil,
-        &[
-            Step::Key("sites".into()),
-            Step::Idx(0),
-            Step::Key("properties".into()),
-            Step::Key("stebbs".into()),
-        ],
-        "deep_soil_temperature",
-    ));
-    let mut base_no_ds = no_deep_soil.clone();
-    let base_ds_rc = load_run_config_from_value(&mut base_no_ds).expect("load without deep_soil");
-    let mut pert_no_ds = no_deep_soil;
-    let annual_mean_path = [
-        Step::Key("sites".into()),
-        Step::Idx(0),
-        Step::Key("properties".into()),
-        Step::Key("stebbs".into()),
-        Step::Key("temperature_air_annual_mean".into()),
-    ];
-    let expected_ds = base_ds_rc.state.stebbs_state.deep_soil_temperature + FLOAT_DELTA;
-    assert!(set_scalar_or_ref_value(
-        &mut pert_no_ds,
-        &annual_mean_path,
-        serde_yaml::to_value(expected_ds).unwrap(),
-    ));
-    let pert_ds_rc =
-        load_run_config_from_value(&mut pert_no_ds).expect("load perturbed annual_mean fallback");
-    assert!(
-        (pert_ds_rc.state.stebbs_state.deep_soil_temperature - expected_ds).abs() < DELTA_TOL,
-        "properties.stebbs.temperature_air_annual_mean must act as fallback when deep_soil_temperature is absent"
-    );
-
-    // 3. Removing `properties.spartacus.n_stream_lw_forest` hands ownership of
+    // 2. Removing `properties.spartacus.n_stream_lw_forest` hands ownership of
     //    `site.spartacus.n_stream_lw_forest` to `n_stream_lw_urban`.
     let mut no_lw_forest = orig_sample.clone();
     assert!(remove_mapping_key(
@@ -3764,7 +3723,7 @@ fn precedence_fallbacks_and_spartacus_facet_isolation() {
     assert_eq!(lw_rc.site.spartacus.n_stream_lw_urban, 6);
     assert_eq!(lw_rc.site.spartacus.n_stream_lw_forest, 6);
 
-    // 4. Removing `properties.stebbs.temperature_mains_water` hands DHW vessel
+    // 3. Removing `properties.stebbs.temperature_mains_water` hands DHW vessel
     //    initial temperatures to `setpoint_temperature_heating_water`.
     let mut no_mains = orig_sample.clone();
     assert!(remove_mapping_key(
@@ -3817,7 +3776,7 @@ fn precedence_fallbacks_and_spartacus_facet_isolation() {
             < DELTA_TOL
     );
 
-    // 5. Removing `model.physics.surface_conductance` hands `site.conductance.gs_model`
+    // 4. Removing `model.physics.surface_conductance` hands `site.conductance.gs_model`
     //    back to `properties.conductance.gsmodel`.
     let mut no_phys_gs = orig_sample.clone();
     assert!(remove_mapping_key(
@@ -3839,7 +3798,7 @@ fn precedence_fallbacks_and_spartacus_facet_isolation() {
     let gs_rc = load_run_config_from_value(&mut no_phys_gs).expect("load gsmodel fallback");
     assert_eq!(gs_rc.site.conductance.gs_model, 1);
 
-    // 6. Removing `initial_states.paved.tin` hands `site.ehc.tin_surf[0]` back
+    // 5. Removing `initial_states.paved.tin` hands `site.ehc.tin_surf[0]` back
     //    to `initial_states.paved.temperature[0]`.
     let mut no_tin = orig_sample.clone();
     assert!(remove_mapping_key(
@@ -3868,7 +3827,7 @@ fn precedence_fallbacks_and_spartacus_facet_isolation() {
     let tin_rc = load_run_config_from_value(&mut no_tin).expect("load tin fallback");
     assert!((tin_rc.site.ehc.tin_surf[0] - 17.25).abs() < DELTA_TOL);
 
-    // 7. SPARTACUS facet isolation (#2085) and `nspec = 1` layout on
+    // 6. SPARTACUS facet isolation (#2085) and `nspec = 1` layout on
     //    `stebbs_resolved.yml` (`n_stream_sw_urban = 8`):
     //    (a) Removing `roofs[0].roof_albedo_dir_mult_fact` leaves
     //        `walls[0].roof_albedo_dir_mult_fact` strictly invariant.
@@ -4918,14 +4877,16 @@ fn jacobian_negative_controls_and_batch_equivalence() {
 
     // 2. Negative control: fixing a known dead key without removing its
     //    allowlist entry fails the bidirectional stale-allowlist ratchet.
-    let mut stale_dead = clean.clone();
-    let fixed_key = "sites[0].properties.stebbs.temperature_air_annual_mean".to_string();
-    assert!(stale_dead.dead_keys.remove(&fixed_key));
-    let err = validate_sweep_report("neg_stale_dead", &stale_dead, &MASTER_ALLOWLIST)
+    let fixed_key = "sites[0].properties.lumps.raincover";
+    let stale_dead_allowlist = BaselineAllowlist {
+        dead_keys: &[fixed_key],
+        ..MASTER_ALLOWLIST
+    };
+    let err = validate_sweep_report("neg_stale_dead", &clean, &stale_dead_allowlist)
         .expect_err("stale KNOWN_DEAD_KEYS entry must fail immediately");
     assert!(
         err.iter()
-            .any(|m| m.contains("stale entries in KNOWN_DEAD_KEYS") && m.contains(&fixed_key)),
+            .any(|m| m.contains("stale entries in KNOWN_DEAD_KEYS") && m.contains(fixed_key)),
         "stale-dead error must name `{fixed_key}`, got: {err:#?}"
     );
 
@@ -5363,17 +5324,31 @@ fn jacobian_negative_controls_and_batch_equivalence() {
 
     // 10. Negative control on dead-batch verifier: mixing one live leaf with
     //     known-dead leaves must trigger automatic fallback and isolate the
-    //     exact live leaf while keeping truly dead leaves empty.
-    let dead_leaf = all_leaves
+    //     exact live leaf while keeping truly dead leaves empty. The baseline
+    //     has no dead key, so one the reader does not know is added.
+    let mut dead_root = stebbs_root.clone();
+    assert!(set_or_insert_mapping_key(
+        &mut dead_root,
+        &[
+            Step::Key("sites".into()),
+            Step::Idx(0),
+            Step::Key("properties".into()),
+            Step::Key("lumps".into()),
+        ],
+        "unread_probe",
+        serde_yaml::to_value(1.0_f64).unwrap(),
+    ));
+    let dead_root_leaves = collect_anchor_leaves(&dead_root);
+    let dead_leaf = dead_root_leaves
         .iter()
-        .find(|l| l.display == "sites[0].properties.stebbs.temperature_air_annual_mean")
-        .expect("temperature_air_annual_mean leaf present");
+        .find(|l| l.display == "sites[0].properties.lumps.unread_probe")
+        .expect("unread_probe leaf present");
     let live_leaf = all_leaves
         .iter()
         .find(|l| l.display == "sites[0].properties.lumps.raincover")
         .expect("raincover leaf present");
     let (mixed_outcomes, mixed_fell_back) =
-        probe_dead_batch(&stebbs_root, &layout, &base_map, &[dead_leaf, live_leaf]);
+        probe_dead_batch(&dead_root, &layout, &base_map, &[dead_leaf, live_leaf]);
     assert!(
         mixed_fell_back,
         "dead batch containing a wired leaf must fall back to 1-at-a-time"

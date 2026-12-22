@@ -1849,8 +1849,6 @@ STEBBS_REQUIRED_PARAMS = [
     "rate_ventilation",
     "temperature_air_outdoor_initial",
     "temperature_air_indoor_initial",
-    "temperature_air_annual_mean",
-    "temperature_air_month_mean_diffmax",
     "thickness_hot_water_tank_wall",
     "temperature_mains_water",
     "surface_area_hot_water_tank",
@@ -1979,7 +1977,7 @@ def check_stebbs_blocks(
         (
             f"stebbs.{key}",
             f"{site_name}: stebbs.{key} ({value!r}) must be a finite number "
-            "for active EHC/DyOHM boundary temperature",
+            "for the active EHC boundary temperature",
         )
         for key, value in shared.items()
         if finite_float(value) is None

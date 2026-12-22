@@ -1378,7 +1378,7 @@ def test_r12_dependent_cleanup(key, bad):
     data = _wwr_input({"enabled": False})
     props = data["sites"][0]["properties"]
     props.update(
-        stebbs={"temperature_air_annual_mean": 15},
+        stebbs={"depth_ground": 15},
         anthropogenic_emissions={"co2": {"x": 1}},
     )
     paths = [p.path for p in plan_model_dependent_nullification_patches(data).patches]

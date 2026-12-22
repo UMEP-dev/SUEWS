@@ -769,7 +769,10 @@ CONTAINS
                   z0m_zh = ((1 - zdm_zh/Zh)*EXP(-(0.5*1.0*1.2/0.4**2*(1 - zdm_zh/Zh)*FAI)**(-0.5)))*Zh
                CASE (Z0M_LAMBDAP_DEPENDENT) ! lambdaP dependent as in Fig.1a of G&O (1999)
                   ! these are derived using digitalised points
-                  zdm_zh = (-0.182 + 0.722*sigmoid(-1.16 + 3.89*PAI) + 0.493*sigmoid(-5.17 + 32.7*PAI))*Zh
+                  ! zdm: the curve in the figure starts at (0, 0) and ends at (1, 1); taking off the value of
+                  ! each sigmoid at PAI = 0 keeps the fit at or above zero (#3065)
+                  zdm_zh = (0.794D0*(sigmoid(-0.945D0 + 3.24D0*PAI) - sigmoid(-0.945D0)) + &
+                            0.503D0*(sigmoid(-5.09D0 + 31.6D0*PAI) - sigmoid(-5.09D0)))*Zh
                   z0m_zh = (0.00208 + &
                             0.0165*MIN(PAI, .7) + 2.52*MIN(PAI, .7)**2 + &
                             3.21*MIN(PAI, .7)**3 - 43.6*MIN(PAI, .7)**4 + &

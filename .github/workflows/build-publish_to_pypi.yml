@@ -875,11 +875,12 @@ jobs:
           fi
           gh run download "$run_id" --pattern 'ci-metrics-*-cp312-manylinux-x86_64*' --dir earlier
 
+      # The log gets the report too: the API returns a log, but not a summary.
       - name: Compare the CPU times and check the cost markers
         shell: bash
         run: >-
           python .github/scripts/nightly_test_time.py tonight --earlier earlier
-          >> "$GITHUB_STEP_SUMMARY"
+          | tee "$GITHUB_STEP_SUMMARY"
 
   # Standalone static lints over the test tree. Both use AST-based scripts
   # that never import supy, so CI can run them without building — that is

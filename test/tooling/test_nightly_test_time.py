@@ -395,9 +395,13 @@ def test_the_job_compares_with_the_green_night_closest_to_a_week_old(
             for artefact in (tmp_path / "this-run").glob(given["pattern"]):
                 shutil.copytree(artefact, work / given["path"] / artefact.name)
         elif "run" in step:
-            subprocess.run([*BASH, step["run"]], cwd=work, env=env, check=True)
+            assert step["shell"] == "bash"
+            text = subprocess.check_output(
+                [*BASH, step["run"]], cwd=work, env=env, encoding="utf-8"
+            )
 
-    text = summary.read_text(encoding="utf-8")
+    # The last step writes the report to the log and to the summary.
+    assert summary.read_text(encoding="utf-8") == text
     assert f"## Test CPU time on Linux, {now:%Y-%m-%d}\n" in text
     if chosen is None:
         assert "No earlier nightly run to compare with." in text

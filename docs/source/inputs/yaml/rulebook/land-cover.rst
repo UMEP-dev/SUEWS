@@ -8,7 +8,7 @@ Land cover checks
 
 Scheduled checks covering ``sites[*].properties.land_cover`` and related surface-level inputs.
 
-.. list-table:: Land cover checks (23 rules)
+.. list-table:: Land cover checks (24 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -24,6 +24,9 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Building frontal area for RSL <validation-rule-rsl-building-frontal-area>`
      - Require the building frontal area index under the variable RSL method.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`
+     - Refuse the forced RSL profile on a site with no buildings or trees.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`
      - Check the deciduous-tree porosity range.
@@ -165,6 +168,32 @@ site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.bldgs <landcover.bldgs>`
+
+.. _validation-rule-forced-rsl-canopy:
+
+Canopy for the forced RSL profile
+---------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``forced_rsl_canopy``
+
+*Applies when:* roughness_sublayer is 1 (HF08, the forced RSL profile).
+
+Refuse the forced RSL profile on a site with no buildings or trees.
+
+The canopy drag length of the RSL profile divides by the plan area index of
+buildings and trees, so it has no value where that index is zero.
+
+- The plan area index adds ``bldgs.sfr`` and the tree fractions weighted by
+  one minus their porosity.
+- A fraction that is null or not a number is left to the land-cover checks.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`scheme.incompatible`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].initial_states.dectr.porosity_id <initialstatedectr.porosity_id>`
 
 .. _validation-rule-deciduous-porosity-range:
 

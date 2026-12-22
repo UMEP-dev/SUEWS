@@ -54,7 +54,6 @@ from supy.data_model.validation import engine, readiness, validate_config
 from supy.data_model.validation.core.yaml_helpers import get_value_safe
 from supy.data_model.validation.pipeline import style_ledger
 from supy.data_model.validation.pipeline.document import ConfigDocument
-from supy.data_model.validation.rules.readonly_model import freeze_model
 from supy.data_model.validation.rules.typed_view import PhysicsView
 from supy.suews_checkpoint import CURRENT_CHECKPOINT_SCHEMA_VERSION, SUEWSCheckpoint
 from supy.util.converter import yaml_upgrade as yu
@@ -1749,6 +1748,7 @@ def test_pr2a_r5_merge_controls():
     assert data["g"] == {"<<": 5}
 
 
+@pytest.mark.medium
 def test_pr2a_r5_shared_anchor(tmp_path, monkeypatch):
     text = (_RELEASE_2026_4.parent / "2026.6.5.yml").read_text(encoding="utf-8")
     text = text.replace("file:\n        value: Kc_2012_data_60.txt",
@@ -1967,12 +1967,11 @@ def test_pr2a_r6_typed_label(label):
     assert not validate_config(model).errors
     mutated = model.model_copy(update={"schema_version": label})
     with _profile_calls(yu.apply_migration_handler) as calls:
-        for source in (mutated, freeze_model(mutated)):
-            for result in (validate_config(source), engine.ValidationEngine().validate(source)):
-                [issue] = result.errors
-                assert issue.rule_id == "schema_version"
-                assert issue.code == "document.schema_unsupported"
-                assert issue.yaml_path == "schema_version" and str(label) in issue.message
+        for result in (validate_config(mutated), engine.ValidationEngine().validate(mutated)):
+            [issue] = result.errors
+            assert issue.rule_id == "schema_version"
+            assert issue.code == "document.schema_unsupported"
+            assert issue.yaml_path == "schema_version" and str(label) in issue.message
         with pytest.raises(ValueError, match=str(label)):
             mutated.revalidate()
         with pytest.raises(ValueError, match=str(label)):
@@ -2225,12 +2224,11 @@ def test_pr2a_r7_skipped_migration():
 def test_pr2a_r7_deleted_label():
     model = cfg_mod.SUEWSConfig.from_dict(_load_sample())
     del model.schema_version
-    for source in (model, freeze_model(model)):
-        for result in (validate_config(source), engine.ValidationEngine().validate(source)):
-            [issue] = result.errors
-            assert issue.rule_id == "schema_version"
-            assert issue.code == "document.schema_unsupported"
-            assert issue.yaml_path == "schema_version" and "missing" in issue.message
+    for result in (validate_config(model), engine.ValidationEngine().validate(model)):
+        [issue] = result.errors
+        assert issue.rule_id == "schema_version"
+        assert issue.code == "document.schema_unsupported"
+        assert issue.yaml_path == "schema_version" and "missing" in issue.message
     with pytest.raises(ValueError, match=r"schema_version.*missing"):
         model.revalidate()
 

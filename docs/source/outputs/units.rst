@@ -98,15 +98,95 @@ plain pandas ``resample("ME")`` counts that row in February, even with
 ``closed="right"``. Calendar periods carry the right-hand pandas label
 (``label="right"``): January is ``2012-01-31`` for ``"ME"`` and ``2012-02-01``
 for ``"MS"``. Trailing partial bins are retained and rates are divided by
-actual covered seconds. Fixed-frequency resampled output can be saved directly
-(except ``DailyState`` resampled beyond one day). Calendar-resampled output
-cannot be saved to fixed-interval SUEWS files; write its DataFrame with pandas
-instead:
+actual covered seconds. Fixed-frequency resampled output can be saved directly,
+unless ``DailyState`` resampled beyond one day is among the groups to save:
+:meth:`~supy.SUEWSOutput.save` then stops with an error and writes no output.
+For text output, leave it out with ``groups=["SUEWS"]``. Calendar-resampled
+output cannot be saved to fixed-interval SUEWS files; write its DataFrame with
+pandas instead:
 
 .. code-block:: python
 
    monthly = output.resample("ME")    # calendar months; Rain_daily is summed
    monthly.df.to_csv("monthly.csv")
+
+.. _output_daily_degree_days:
+
+Daily heating and cooling degree days
+-------------------------------------
+
+``HDD_daily`` and ``CDD_daily`` in ``DailyState`` hold the heating and cooling
+degree days of each day in ``K d``. At every model step, SUEWS takes how far the
+air temperature :math:`T_i` is below the heating base :math:`T_h`, or above the
+cooling base :math:`T_c`, counts only positive differences, and adds them up
+over the day:
+
+.. math::
+
+   \mathrm{HDD} &= \sum_i \max(T_h - T_i, 0)\,\Delta t_i / 86400 \\
+   \mathrm{CDD} &= \sum_i \max(T_i - T_c, 0)\,\Delta t_i / 86400
+
+Here :math:`\Delta t_i` is the step length in seconds. The bases are
+:input:option:`baset_heating <anthropogenicheat.baset_heating>` and
+:input:option:`baset_cooling <anthropogenicheat.baset_cooling>`, each with a
+working-day value (Monday to Friday) and a holiday value (Saturday and Sunday).
+
+:input:option:`roughness_sublayer_level <modelphysics.roughness_sublayer_level>`
+selects the air temperature. At ``none`` it is the forcing air temperature. At
+``basic`` it is the modelled ``T2`` and at ``detailed`` the profile temperature
+``T_10``, both from the previous step, so the result differs from degree days
+worked out from the forcing file. The first step of a new run has no previous
+step and uses the forcing air temperature.
+
+Because the sum is taken step by step, a day can have both heating and cooling
+degree days. With both bases at 18 degC, 12 hours at 14 degC followed by 12
+hours at 22 degC give 2 K d of each, although the daily mean equals the base.
+
+Degree days add up when resampled, for example to monthly totals:
+
+.. code-block:: python
+
+   monthly = output.resample("ME")
+   print(monthly.df["DailyState"][["HDD_daily", "CDD_daily"]])
+
+**Partial days.** A day counts only the steps that were run. A 4 K difference
+gives 4 K d over a full day and 2 K d over half a day. The time covered is
+recorded in ``daily_coverage_s``, as for the water totals above. A run that ends
+part-way through a day writes no row for that day.
+
+**Missing values and zeros.** Heating degree days are calculated when
+:input:option:`emissions <modelphysics.emissions>` uses the ``l11``, ``j11`` or
+``l11_updated`` heat method (codes whose last digit is 1 to 6), and cooling
+degree days when it uses ``j11`` or ``l11_updated`` (last digit 2, 3, 5 or 6). A
+term that is not calculated is missing: ``NaN`` in memory, ``-999`` in text
+files and null in Parquet. Zero means that the term was calculated and no step
+was below the heating base (or above the cooling base).
+
+**Older output.** Releases up to 2026.6.5, and development versions up to output
+contract ``7.0.0``, wrote ``HDD1_h`` and ``HDD2_c`` instead. These hold the mean
+difference over the day in K, and resampling them keeps the last daily value.
+How they were calculated and dated changed between development versions, so run
+the model again rather than convert output from one of those. For output from a
+release:
+
+- For a complete day, the mean in K equals the degree days in K d, so daily
+  values can be added up after one correction. The releases divided by one step
+  too few: multiply their values by 287/288 for a 5-minute model timestep
+  (``tstep``, not the output frequency), or by 23/24 for an hourly one.
+- Corrected values still differ from a new run. The releases counted the step
+  labelled 00:00 in the day that begins then, not in the day that ends. At
+  ``basic`` and ``detailed`` the modelled air temperature may also have changed
+  between versions.
+- For a partial day, or the first day of a run, run the model again. That value
+  cannot be converted.
+- The releases calculated both terms whatever the ``emissions`` setting, so the
+  same configuration may now give missing values.
+- Each row is dated by the day itself. New output dates it 00:00 of the next day
+  (see :ref:`timestamp_convention`).
+
+Old files keep their old column names. On new output,
+:meth:`~supy.SUEWSOutput.get_variable` answers an old name with an error that
+names the replacement.
 
 Units in saved output
 ---------------------
@@ -139,9 +219,9 @@ tables.
 resampling. For example, hourly ``Rain`` has ``units: kg m-2 s-1``,
 ``interval: 1 hour`` and ``cell_methods: time: mean (interval: 1 hour)``.
 Native five-minute output uses ``5 minutes``. ``DailyState`` water totals
-describe the ``covered day``; other ``DailyState`` statistics retain ``1 day``
-and point values retain ``time: point``. An interval qualifies a time
-operation, not the physical unit string. When saving native-step Parquet
+and degree days describe the ``covered day``; other ``DailyState`` statistics
+retain ``1 day`` and point values retain ``time: point``. An interval qualifies a
+time operation, not the physical unit string. When saving native-step Parquet
 without model state or a stored interval attribute, the writer infers the
 interval from the regular cadence of the timestamps and raises ``ValueError``
 if no regular interval can be determined.
@@ -170,9 +250,11 @@ To read the sidecar of the text output saved at the top of this page:
 
 Parquet output needs a run of its own, saved with ``format: parquet``: the text
 run above writes none. The path below is one part of a run streamed with
-``stream_chunk`` set (see :ref:`output_stream_chunk`). Without ``stream_chunk``
-the run writes one file, ``Output/KCL_SUEWS_output.parquet``, which is read in
-the same way. Data fields are named by output group and variable:
+``stream_chunk`` set to a number of days, 1 to 366 (see
+:ref:`output_stream_chunk`). If ``stream_chunk`` is not set, the run writes one
+file, ``Output/KCL_SUEWS_output.parquet``, which is read in the same way.
+Writing Parquet without ``stream_chunk`` is deprecated. Data fields are named by
+output group and variable:
 
 .. code-block:: python
 

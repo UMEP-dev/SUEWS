@@ -24,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
+from enum import Enum
 from functools import lru_cache
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
@@ -71,12 +72,10 @@ from .source_values import NLAYER, REFUSED, _holders, read_source, source_view
 
 
 def thaw_for_source_view(value: Any) -> Any:
-    """Return a mutable copy with read-only proxies and ``RefValue`` wrappers unpacked.
+    """Return a mutable copy with read-only views and ``RefValue`` wrappers unpacked.
 
-    Converts read-only mappings and tuples into plain dicts and lists,
-    reads the snapshotted value of each ``ReadOnlyEnumProxy``, and turns
-    ``RefValue`` instances (whether bare or wrapped in ``ReadOnlyModelProxy``)
-    into plain ``{"value": ...}`` mappings without calling ``unwrap_copy()``.
+    Converts read-only mappings and tuples into plain dicts and lists, and
+    turns ``RefValue`` instances into plain ``{"value": ...}`` mappings.
     """
     if isinstance(value, (dict, list)) and type(value) not in {dict, list}:
         from .pipeline.document import (  # ruff: ignore[import-outside-top-level]
@@ -90,18 +89,15 @@ def thaw_for_source_view(value: Any) -> Any:
         return [thaw_for_source_view(item) for item in value]
     if value is None or type(value) in {bool, int, float, str, bytes}:
         return value
-    from .rules.readonly_model import (  # ruff: ignore[import-outside-top-level]
-        ReadOnlyEnumProxy,
-        _safe_snapshot_copy,
-        snapshot_reference,
+    from .pipeline.document import (  # ruff: ignore[import-outside-top-level]
+        _copy_snapshot_leaf,
+        canonical_wrapper,
     )
 
-    if isinstance(value, ReadOnlyEnumProxy):
-        return value.value
-    reference = snapshot_reference(value)
+    reference = canonical_wrapper(value)
     if reference is not value:
         return thaw_for_source_view(reference)
-    return _safe_snapshot_copy(value)
+    return value.value if isinstance(value, Enum) else _copy_snapshot_leaf(value)
 
 
 _thaw_copy = thaw_for_source_view

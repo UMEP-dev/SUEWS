@@ -50,7 +50,6 @@ from .problem_codes import FIELD_MISSING, PARSE_FAILURE_CODES
 if TYPE_CHECKING:
     from ...suews_sim import SUEWSSimulation
     from ..core.config import SUEWSConfig
-    from .rules.readonly_model import ReadOnlyModelProxy
 
 RUN_READY_RULE_IDS: tuple[str, ...] = (
     "forcing_data",
@@ -1153,15 +1152,14 @@ def evaluate_runtime_readiness_for_config(
 
 
 def _resolve_sim_config(
-    sim: SUEWSSimulation | SUEWSConfig | ReadOnlyModelProxy | Mapping[str, Any],
+    sim: SUEWSSimulation | SUEWSConfig | Mapping[str, Any],
     mode: str,
 ) -> tuple[Any | None, ValidationReport | None]:
     """Return ``(config_obj, error_report)`` for *sim*."""
     from ...suews_sim import SUEWSSimulation as _SimCls  # noqa: PLC0415
     from ..core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
-    from .rules.readonly_model import ReadOnlyModelProxy  # ruff: ignore[import-outside-top-level]
 
-    if isinstance(sim, (SUEWSConfig, ReadOnlyModelProxy, Mapping)):
+    if isinstance(sim, (SUEWSConfig, Mapping)):
         return sim, None
     config_obj = getattr(sim, "_config", None)
     df_state_init = getattr(sim, "_df_state_init", None)
@@ -1475,7 +1473,7 @@ def _merge_runtime_phase_records(
 
 
 def assess_simulation_readiness(
-    sim: SUEWSSimulation | SUEWSConfig | ReadOnlyModelProxy | Mapping[str, Any],
+    sim: SUEWSSimulation | SUEWSConfig | Mapping[str, Any],
     *,
     start_date: Any = None,
     end_date: Any = None,
@@ -1507,8 +1505,8 @@ def assess_simulation_readiness(
 
     # Capture original provenance before applying runtime-derived run bounds
     # so omitted or explicit-null start_time/end_time are never misclassified
-    # as user-authored dates (gh#2930). Only pass this override for live models
-    # or proxies; raw mapping inputs rely on prepared document provenance.
+    # as user-authored dates (gh#2930). Only pass this override for live
+    # models; raw mapping inputs rely on prepared document provenance.
     from ..core.resolution import capture_provenance_from_model  # ruff: ignore[import-outside-top-level]
 
     orig_provenance = (

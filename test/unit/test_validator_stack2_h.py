@@ -70,7 +70,6 @@ from supy.data_model.validation.pipeline.report_schema import (
     SEVERITY_WARNING,
     Issue,
 )
-from supy.data_model.validation.rules import readonly_model
 from supy.data_model.validation.rules.advisory import (
     check_irrigation_season_advisory,
     check_spartacus_lowest_layer_advisories,
@@ -706,26 +705,7 @@ def test_seasonal_planner_preserves_fully_specified_dst_and_fills_half_pair() ->
 
 
 # ---------------------------------------------------------------------------
-# 7. Read-only model accidental-mutation isolation
-# ---------------------------------------------------------------------------
-
-
-def test_readonly_model_proxy_blocks_accidental_mutations() -> None:
-    """ReadOnlyModelProxy blocks accidental top-level and nested mutations on SUEWSConfig."""
-    cfg = SUEWSConfig.from_dict(_load_sample_dict())
-    orig_name = cfg.name
-    orig_site_name = cfg.sites[0].name
-    proxy = readonly_model.freeze_model(cfg)
-    with pytest.raises(TypeError):
-        proxy.name = "mutated"
-    with pytest.raises(TypeError):
-        proxy.sites[0].name = "mutated"
-    assert cfg.name == orig_name
-    assert cfg.sites[0].name == orig_site_name
-
-
-# ---------------------------------------------------------------------------
-# 8. Residual #2363 validation/ scheme-gating items
+# 7. Residual #2363 validation/ scheme-gating items
 # ---------------------------------------------------------------------------
 
 

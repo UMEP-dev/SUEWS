@@ -206,7 +206,6 @@ py.install_sources(
             'data_model/validation/rules/snow_kernels.py',
             'data_model/validation/rules/site_kernels.py',
             'data_model/validation/rules/spartacus_ehc_kernels.py',
-            'data_model/validation/rules/readonly_model.py',
             'data_model/validation/rules/typed_view.py',
             'data_model/validation/catalogue/__init__.py',
             'data_model/validation/catalogue/rules_core.py',

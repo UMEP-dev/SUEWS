@@ -15,7 +15,6 @@ validation/
 |-- catalogue/                 # Unified validator rule catalogue and rules
 |-- rules/
 |   |-- typed_view.py          # Deeply immutable typed view over YAML mappings
-|   |-- readonly_model.py      # Deeply immutable proxy over Pydantic models
 |   |-- hard_invariants.py     # Tier-1 hard invariants shared with Pydantic models
 |   `-- advisory.py            # Tier-2 scientific advisories
 `-- pipeline/

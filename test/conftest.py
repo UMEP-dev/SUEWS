@@ -435,18 +435,6 @@ def reset_reference_run_counts() -> None:
     _REFERENCE_RUN_COUNTS.clear()
 
 
-@pytest.fixture(scope="session")
-def workflow_bash_and_jq() -> tuple[str, str]:
-    """Skip when POSIX bash or jq is unavailable for workflow shell-step tests."""
-    if sys.platform == "win32":
-        pytest.skip("Workflow shell steps execute under POSIX bash on Linux CI")
-    bash = shutil.which("bash")
-    jq = shutil.which("jq")
-    if bash is None or jq is None:
-        pytest.skip("Requires both bash and jq on PATH (as on Linux CI)")
-    return bash, jq
-
-
 @pytest.fixture
 def cru_data_available():
     """Skip the test when CRU climatology data is not available.

@@ -9,23 +9,17 @@ result equals a fresh one and is not reused once its inputs change.
 """
 
 from datetime import datetime
-from importlib.resources import files
 
-import annotated_types
-from pydantic import BaseModel, Field
-from pydantic.fields import FieldInfo
 import pytest
 import pytz
 
 from supy.data_model.core import profile
-from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.profile import (
     normalise_hourly_profile_mapping,
     normalise_ten_minute_profile_mapping,
 )
 from supy.data_model.validation.core import yaml_helpers
 from supy.data_model.validation.core.yaml_helpers import DLSCheck
-from supy.data_model.validation.rules import readonly_model
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID")]
 
@@ -93,82 +87,6 @@ def test_dst_year_scan_failure_is_not_kept(monkeypatch):
     schedule = DLSCheck(lat=51.5, lng=-0.1, year=2012).inspect_dst_schedule()
     assert schedule.scan_complete is True
     assert (schedule.start, schedule.end) == (85, 302)
-
-
-def test_field_declaration_snapshot_is_kept_until_a_declaration_changes():
-    """The frozen field declarations are reused, and rebuilt once a field is redeclared."""
-
-    class _Probe(BaseModel):
-        value: int = Field(default=1, description="first")
-
-    first = readonly_model._freeze_model_fields(_Probe)
-    assert readonly_model._freeze_model_fields(_Probe) is first
-    assert first["value"].default == 1
-
-    _Probe.__pydantic_fields__["value"] = FieldInfo.from_annotated_attribute(
-        int, Field(default=2, description="second")
-    )
-    second = readonly_model._freeze_model_fields(_Probe)
-    assert second is not first
-    assert (second["value"].default, second["value"].description) == (2, "second")
-    assert (first["value"].default, first["value"].description) == (1, "first")
-
-
-def test_field_declaration_snapshot_sees_a_new_default_factory():
-    """A field whose default factory is redeclared is frozen afresh."""
-
-    class _Probe(BaseModel):
-        items: list[int] = Field(default_factory=list)
-
-    first = readonly_model._freeze_model_fields(_Probe)
-    assert first["items"].is_required is False
-    _Probe.__pydantic_fields__["items"].default_factory = None
-    second = readonly_model._freeze_model_fields(_Probe)
-    assert second is not first
-    assert second["items"].is_required is True
-
-
-_FIELD_DECLARATION_CHANGES = [
-    ("annotation", lambda: float),
-    ("default", lambda: 2),
-    ("alias", lambda: "renamed"),
-    ("title", lambda: "Probe"),
-    ("description", lambda: "second"),
-    ("deprecated", lambda: "no longer read"),
-    ("metadata", lambda: [annotated_types.Ge(0)]),
-    ("json_schema_extra", lambda: {"unit": "m"}),
-]
-
-
-@pytest.mark.parametrize(
-    ("attribute", "new_value"),
-    _FIELD_DECLARATION_CHANGES,
-    ids=[name for name, _ in _FIELD_DECLARATION_CHANGES],
-)
-def test_field_declaration_snapshot_sees_each_declaration_part(attribute, new_value):
-    """Replacing any declaration part the snapshot reads, on the same field, rebuilds it."""
-
-    class _Probe(BaseModel):
-        value: int = Field(default=1, description="first")
-
-    first = readonly_model._freeze_model_fields(_Probe)
-    setattr(_Probe.__pydantic_fields__["value"], attribute, new_value())
-    second = readonly_model._freeze_model_fields(_Probe)
-    assert second is not first
-    assert second == readonly_model._build_frozen_model_fields(_Probe)
-
-
-def test_kept_declarations_of_the_configuration_classes_equal_fresh_ones():
-    """After a proxy over the sample configuration, every kept snapshot equals a fresh one."""
-    config = SUEWSConfig.from_yaml(
-        str(files("supy") / "sample_data" / "sample_config.yml")
-    )
-    readonly_model.ReadOnlyModelProxy(config)
-    readonly_model.ReadOnlyModelProxy(config)
-    kept = list(readonly_model._FROZEN_FIELDS_CACHE.items())
-    assert any(model_cls is SUEWSConfig for model_cls, _ in kept)
-    for model_cls, (_sources, frozen) in kept:
-        assert frozen == readonly_model._build_frozen_model_fields(model_cls), model_cls
 
 
 @pytest.mark.parametrize(

@@ -20,7 +20,6 @@ from supy.data_model.core import (
     exit_gate,
 )
 from supy.data_model.core.profile import TenMinuteProfile
-from supy.data_model.validation.rules.readonly_model import ReadOnlyModelProxy
 from supy.suews_sim import SUEWSSimulation
 
 pytestmark = [
@@ -56,7 +55,6 @@ def _assert_full_parity(
     cfg = SUEWSConfig.from_dict(deepcopy(raw_doc))
     doc_prov = capture_provenance_from_document(deepcopy(raw_doc), model=cfg)
     model_prov = capture_provenance_from_model(cfg)
-    proxy_prov = capture_provenance_from_model(ReadOnlyModelProxy(cfg))
 
     def _norm(b: dict[str, frozenset[str]]) -> dict[str, frozenset[str]]:
         if not ignore_containers:
@@ -66,7 +64,6 @@ def _assert_full_parity(
         return out
 
     assert _norm(_buckets(model_prov)) == _norm(_buckets(doc_prov))
-    assert _norm(_buckets(proxy_prov)) == _norm(_buckets(doc_prov))
     if tmp_path is not None:
         yaml_file = tmp_path / "cfg.yml"
         yaml_file.write_text(yaml.safe_dump(raw_doc, sort_keys=False), encoding="utf-8")

@@ -155,7 +155,7 @@ class SchemaMigrator:
             _migrate_resolved_document,
         )
 
-        # Preserve the converter's graph errors before copying any proxy.
+        # Preserve the converter's graph errors before copying anything.
         config = _detached(config_dict)
         if not isinstance(config, dict):
             raise YamlUpgradeError("root must be a mapping")

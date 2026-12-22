@@ -57,23 +57,10 @@ def test_tracker_reports_scheduled_runs_only_with_minimal_permissions() -> None:
     assert checkout["with"]["persist-credentials"] is False
 
 
-@pytest.mark.smoke
-@pytest.mark.core
-def test_in_run_report_no_longer_writes_issues() -> None:
-    caller = _load(WORKFLOWS / "build-publish_to_pypi.yml")
-    assert caller["jobs"]["report_scheduled_run"]["permissions"] == {}
-
-
-# Scheduled workflows whose business purpose writes to issues (not failure
-# alerts): build-publish_to_pypi.yml comments on PRs; duration-baseline-reminder
-# posts a weekly baseline-drift reminder issue. Both still rely on
+# Scheduled workflows that write to issues for another reason than a failure
+# alert: build-publish_to_pypi.yml comments on PRs. It still relies on
 # scheduled-run-tracker.yml for run-failure alerts.
-_ISSUE_WRITING_SCHEDULED_WORKFLOWS = frozenset(
-    {
-        "build-publish_to_pypi.yml",
-        "duration-baseline-reminder.yml",
-    }
-)
+_ISSUE_WRITING_SCHEDULED_WORKFLOWS = frozenset({"build-publish_to_pypi.yml"})
 
 
 @pytest.mark.smoke

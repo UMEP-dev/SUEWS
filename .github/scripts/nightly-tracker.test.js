@@ -78,7 +78,7 @@ test('verdict: success is green; failed, cancelled and timed out are red', () =>
 });
 
 test('recording jobs match by prefix, ignoring punctuation and case', () => {
-  assert.ok(isRecordingJob('Cost-marker drift (Linux cp312 CPU seconds)'));
+  assert.ok(isRecordingJob('Cost-marker drift and test time (Linux cp312 CPU seconds)'));
   assert.ok(isRecordingJob('python coverage · linux'));
   assert.ok(isRecordingJob('Python coverage'));
   assert.ok(isRecordingJob('RSS growth (Linux cp312)'));
@@ -95,7 +95,7 @@ test('recording jobs match nested reusable-workflow and sharded names without fa
     'Nightly / Linux / Python coverage (shard 1/2)',
     'Build and test (manylinux x86_64) / Python coverage summary',
     'Build and test (manylinux x86_64) / RSS growth (Linux cp312)',
-    'Nightly / Cost-marker drift (Linux cp312 CPU seconds)',
+    'Nightly / Cost-marker drift and test time (Linux cp312 CPU seconds)',
     'Nightly / Tolerance spread / cp312-manylinux x86_64',
   ]) {
     assert.ok(isRecordingJob(name), `expected recording job: ${name}`);

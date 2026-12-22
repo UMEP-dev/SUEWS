@@ -272,10 +272,8 @@ def _is_stebbs_nested_block(entry):
 
 
 def _unwrap_enum_scalar(raw):
-    """Unwrap an ``Enum`` or ``ReadOnlyEnumProxy`` to its underlying scalar value."""
-    if isinstance(raw, Enum) or (
-        type(raw).__name__ == "ReadOnlyEnumProxy" and hasattr(raw, "value")
-    ):
+    """Unwrap an ``Enum`` to its underlying scalar value."""
+    if isinstance(raw, Enum):
         return raw.value
     return raw
 

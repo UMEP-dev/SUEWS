@@ -8,7 +8,9 @@ document itself:
 
 - a rule whose inputs are valid runs and reports under its own ``rule_id``;
 - a rule that reads a field the model check found invalid is held back and
-  reported as skipped, naming that field; no default is put in its place.
+  reported as skipped, naming that field; no default is put in its place;
+- a rule that would read a schema default because the field is there only
+  under a misspelt key is held back in the same way, naming that key.
 
 When the configuration does build, ``validate_for_engine()`` still runs as a
 backstop, and only the findings not already reported are kept.
@@ -27,6 +29,7 @@ from pydantic_core import SchemaValidator, core_schema
 
 from ..core.field_names import spellings_of
 from ..core.profile import TEN_MINUTE_PROFILE_PATHS
+from ..core.provenance import _lookup_schema_field_info
 from ..core.surface import strip_vertical_layer_cross_facet_keys_in_raw_config
 from .applicability import RuleApplicability, thaw_for_source_view
 from .catalogue.rules_core import (
@@ -36,6 +39,7 @@ from .catalogue.rules_core import (
     RulesRegistry,
     ValidationContext,
     ValidationResult,
+    _split_field_path_segments,
     blocking_field_paths,
     field_label,
     normalise_field_path,
@@ -44,6 +48,7 @@ from .core.yaml_helpers import read_section
 from .pipeline.document import is_ref_wrapper
 from .pipeline.report_schema import (
     Issue,
+    _typo_distance,
     finding_identity_key,
     is_invalid_field_finding,
 )
@@ -233,7 +238,10 @@ _PREREQUISITES = {
     "forcing_height": ("model.physics.net_radiation",),
     "land_cover": (),
     "geographic": ("model.control.start_time",),
-    "morphology": ("model.physics.frontal_area_index", _FRACTIONS),
+    "morphology": (
+        "model.physics.frontal_area_index",
+        *(_SITE + f"land_cover.{name}.sfr" for name in ("bldgs", "evetr", "dectr")),
+    ),
     "irrigation_weekday_flags": ("model.physics.water_use",),
     "irrigation": ("model.physics.water_use", "model.control.start_time", *_WEEKDAYS),
     "veg_albedo": (
@@ -714,6 +722,54 @@ def _diagnoses(rule_id, path, view):
     return path[2:] in _DIAGNOSTIC_FIELDS.get(rule_id, ())
 
 
+class _UnknownKey(tuple):
+    """Location of a key the model does not have."""
+
+    __slots__ = ()
+
+
+def _has_default(path: str) -> bool:
+    """Whether the schema fills in a value when the field at *path* is left out."""
+    found = _lookup_schema_field_info(path)
+    if found is None or found[2].is_required():
+        return False
+    return found[2].get_default(call_default_factory=True) is not None
+
+
+def _misspelt_reads(reads, invalid, raw):
+    """Return the unknown keys that look like a field in *reads* with a default.
+
+    A value under a misspelt key never reaches the rule, which would judge the
+    schema default instead and report a value the user did not write. A field
+    without a default is simply missing, and its rules say so. A key from an
+    older schema is a rename, not a misspelling, and is reported as one.
+    """
+    from ..core.config import (  # ruff: ignore[import-outside-top-level]
+        _legacy_yaml_key_suggestion,
+    )
+
+    for path in invalid:
+        if (
+            not isinstance(path, _UnknownKey)
+            or _legacy_yaml_key_suggestion(path[-1]) is not None
+        ):
+            continue
+        *parent, key = path
+        block = raw
+        for part in parent:
+            block = block[int(part) if isinstance(block, (list, tuple)) else part]
+        for read in map(_split_field_path_segments, reads):
+            if (
+                len(read) > len(parent)
+                and all(a in {"*", b} for a, b in zip(read, parent, strict=False))
+                and (field := read[len(parent)]) not in block
+                and _typo_distance(key, field) is not None
+                and _has_default(field_label((*parent, field)))
+            ):
+                yield field_label(path)
+                break
+
+
 def _scope(meta, view, invalid):
     """Return blocked instances, the invalid fields and whether any can run."""
     if not invalid:
@@ -725,7 +781,10 @@ def _scope(meta, view, invalid):
     paths = {}
     runnable = False
     for key, reads in _instances(meta.rule_id, view, meta.reads):
-        held = blocking_field_paths(reads, invalid)
+        held = (
+            *blocking_field_paths(reads, invalid),
+            *_misspelt_reads(reads, invalid, view.raw),
+        )
         if held:
             blocked.append(key)
             for path in held:
@@ -915,6 +974,8 @@ def _build_model(
     ):
         for error in _recovery_errors(SUEWSConfig, cfg_data, errors):
             path = _location_segments(error.get("loc", ()), cfg_data, error)
+            if error.get("type") == "extra_forbidden":
+                path = _UnknownKey(path)
             if path:
                 paths[path] = None
     return None, tuple(paths)

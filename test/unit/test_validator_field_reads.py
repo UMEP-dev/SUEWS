@@ -11,7 +11,11 @@ from validator_field_reads import (
 )
 
 from supy.data_model.validation.catalogue.field_paths import field_paths
-from supy.data_model.validation.catalogue.rules_core import RulesRegistry
+from supy.data_model.validation.catalogue.rules_core import (
+    MAIN_PASS_LEVELS,
+    RulesRegistry,
+    ValidationContext,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -81,6 +85,37 @@ def test_a_check_is_held_back_only_by_fields_it_reads():
         )
     }
     assert not unrelated
+
+
+def _held_by(data):
+    """Return the checks held back on *data* and the keys that hold them."""
+    registry = RulesRegistry(
+        context=ValidationContext(yaml_data=data, profile="dev"),
+        levels=MAIN_PASS_LEVELS,
+    )
+    _, records = registry.run_validation_with_records(profile="dev")
+    return {r.rule_id: r.blocked_by for r in records if r.status == "blocked"}
+
+
+def test_a_misspelt_key_holds_back_checks_that_would_read_the_default():
+    """A check must not judge the schema default in place of a misspelt value."""
+    data = configurations()["ehc_spartacus"]
+    layers = data["sites"][0]["properties"]["vertical_layers"]
+    layers["veg_scalex"] = layers.pop("veg_scale")
+    held_by = _held_by(data)
+    assert held_by["spartacus_geometry"] == (
+        "sites[0].properties.vertical_layers.veg_scalex",
+    )
+    # Reads other fields of the same block, none of them misspelt.
+    assert "ehc_facet_inputs_present" not in held_by
+
+
+def test_a_misspelt_key_without_a_default_leaves_the_check_running():
+    """The field is then missing, which is for the check to say."""
+    data = configurations()["sample"]
+    conductance = data["sites"][0]["properties"]["conductance"]
+    conductance["g_kx"] = conductance.pop("g_k")
+    assert "conductance_parameters_present" not in _held_by(data)
 
 
 def test_patterns_expand_to_single_fields():

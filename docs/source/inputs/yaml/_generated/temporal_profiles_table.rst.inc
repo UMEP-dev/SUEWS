@@ -108,13 +108,13 @@
        (``profile_temperature_air_heating_setpoint``)
      - HeatingSetpointProfile
      - Raw heating setpoint (degrees Celsius) for scheduled setpoints
-       (``model.physics.stebbs.setpoint: 2``).
+       (``model.physics.stebbs.setpoint: scheduled``).
      - 0
    * - ``building_archetype.profile_setpoint_temperature_cooling_air``
        (``profile_temperature_air_cooling_setpoint``)
      - CoolingSetpointProfile
      - Raw cooling setpoint (degrees Celsius) for scheduled setpoints
-       (``model.physics.stebbs.setpoint: 2``).
+       (``model.physics.stebbs.setpoint: scheduled``).
      - 100
    * - ``stebbs.profile_flow_hot_water`` (``profile_hot_water_flow``)
      - TenMinuteProfile

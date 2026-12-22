@@ -2312,6 +2312,8 @@ class ValidationContext:
     effective_fixes: str = "suggest"
     profile: str = "public"
     written_switch_paths: Mapping[str, str] | None = None
+    # Paths the user set, as the resolution step records them; None if unknown.
+    user_set_paths: frozenset[str] | None = None
     blocked_instances: tuple[tuple[int, str], ...] = ()
     _cached_view: TypedConfigView = field(init=False, repr=False, compare=False)
 

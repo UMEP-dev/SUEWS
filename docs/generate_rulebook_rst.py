@@ -951,8 +951,9 @@ _RULE_TITLES: dict[str, str] = {
     "morphology": "Building and tree morphology",
     "land_cover_sum_kernel": "Surface fractions sum to one",
     "land_cover_fraction_fix": "Surface fraction rounding fix",
-    # --- building.rst (18)
+    # --- building.rst (19)
     "spartacus_geometry": "SPARTACUS geometry",
+    "building_tree_heights_agree": "Building and tree heights agree",
     "archetype_properties": "Building radiation properties",
     "occupants_metabolism": "Occupancy and metabolism",
     "daylight_control": "Daylight control settings",

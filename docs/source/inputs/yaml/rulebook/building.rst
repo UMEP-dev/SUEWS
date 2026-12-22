@@ -8,7 +8,7 @@ Building and STEBBS checks
 
 Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites[*].properties.stebbs``.
 
-.. list-table:: Building and STEBBS checks (18 rules)
+.. list-table:: Building and STEBBS checks (19 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -55,6 +55,9 @@ Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites
    * - :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`
      - Require uniform wall or roof layer values equal to the archetype.
      - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
+   * - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`
+     - Warn when the heights given for the same buildings, or trees, do not match.
+     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Clear unused setpoint inputs <validation-rule-setpoint-cleanup>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
      - When STEBBS is active, removes the setpoint inputs the selected ``model.physics.stebbs.setpoint`` option does not use: with ``setpoint`` 2 it proposes nulling the scalar ``setpoint_temperature_heating_air`` and ``setpoint_temperature_cooling_air``; with 0 or 1 it proposes nulling the corresponding ``profile_setpoint_temperature_*`` profiles.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
@@ -367,6 +370,55 @@ Require uniform wall or roof layer values equal to the archetype.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.same_value_archetype_differs`, :term:`building.same_value_layers_differ`, :term:`building.same_value_no_layers`, :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (5 settings), :input:option:`sites[*].properties.building_archetype.emissivity_roof_external <archetypeproperties.emissivity_roof_external>`, :input:option:`sites[*].properties.building_archetype.emissivity_wall_external <archetypeproperties.emissivity_wall_external>`, :input:option:`sites[*].properties.building_archetype.reflectivity_roof_external <archetypeproperties.reflectivity_roof_external>`, :input:option:`sites[*].properties.building_archetype.reflectivity_wall_external <archetypeproperties.reflectivity_wall_external>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.alb <rooflayer.alb>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.emis <rooflayer.emis>`, :input:option:`sites[*].properties.vertical_layers.walls.*.alb <walllayer.alb>`, :input:option:`sites[*].properties.vertical_layers.walls.*.emis <walllayer.emis>`
+
+.. _validation-rule-building-tree-heights-agree:
+
+Building and tree heights agree
+-------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``building_tree_heights_agree``
+
+*Applies when:* per site and per comparison: bldgh against vertical_layers where bldgs.sfr > 0 under SPARTACUS radiation or EHC storage heat; bldgh against archetype_height where bldgs.sfr > 0 with STEBBS on; each tree height (dectr, evetr) with sfr > 0 against the vegetated layers under SPARTACUS radiation.
+
+Warn when the heights given for the same buildings, or trees, do not match.
+
+The heights a configuration gives for the same buildings, and for the
+same trees, must match (#2931). The validator warns when the building
+height ``land_cover.bldgs.bldgh`` differs from the mean building height
+implied by ``vertical_layers``,
+``sum(building_frac[i] * (height[i+1] - height[i])) / building_frac[0]``,
+or, with STEBBS on, from ``building_archetype.archetype_height``. It also
+warns when a tree height is above the top of the highest vertical layer
+that holds vegetation (``veg_frac`` > 0). Values within 1e-6 m count as
+equal; there is no other tolerance. No value is changed, and the run is
+not stopped.
+
+- A null or ``-999`` entry in ``vertical_layers.height`` or
+  ``building_frac``, arrays of mismatched length, or ``building_frac[0]``
+  not above 0 leave the building profile uncompared. A null, ``-999`` or
+  non-positive ``archetype_height``, ``bldgh`` or tree height leaves that
+  comparison out.
+- The tree comparison is left out when no layer holds vegetation:
+  ``spartacus.lowest_layer_mismatch`` reports a ``veg_frac`` written as
+  zeros, but not one left to its schema default of zeros. It is also left
+  out when the tree is above the whole domain (``spartacus_geometry``
+  reports that). Trees below the vegetated layers are reported by
+  ``spartacus_geometry``.
+- Where a field holds a value it never allows (a wrong type, a null or a
+  number, such as a null in ``building_frac`` or a ``bldgh`` of -999), the
+  whole rule waits for that site until the value is corrected. An error
+  that depends on other fields or on the scheme (such as arrays of
+  mismatched length) does not hold the rule back.
+- An omitted ``vertical_layers`` array or ``archetype_height`` is compared
+  at its schema default, and the message says so.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.height_archetype_mismatch`, :term:`building.height_profile_mismatch`, :term:`spartacus.tree_above_vegetation`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.building_archetype.archetype_height <archetypeproperties.archetype_height>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings), :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.height <verticallayers.height>`, :input:option:`sites[*].properties.vertical_layers.veg_frac <verticallayers.veg_frac>`
 
 .. _validation-rule-setpoint-cleanup:
 

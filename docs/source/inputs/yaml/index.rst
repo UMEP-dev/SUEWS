@@ -42,7 +42,7 @@ Quick Start
    # Run simulation
    output = sim.run()
 
-See :ref:`EHC coupling and heat diagnostics <outputs_ehc>` for method-5 defaults, initial temperatures and explicit compatibility settings.
+See :ref:`EHC coupling and heat diagnostics <outputs_ehc>` for the defaults of ``storage_heat: ehc``, initial temperatures and explicit compatibility settings.
 
 Configuration Structure
 -----------------------

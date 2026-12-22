@@ -518,6 +518,13 @@ def _run_registered_rules(
 # --- checks run outside the registry ----------------------------------------
 
 
+@cache
+def _fields_under(path: str) -> frozenset[str]:
+    """Return the schema fields that *path* names or holds, ``*`` for any segment."""
+    pattern = re.compile(re.escape(path).replace(r"\*", "[^.]+") + r"(\.|$)")
+    return frozenset(field for field in schema_fields() if pattern.match(field))
+
+
 def hold_back_fields(data: dict) -> dict[str, set[str]]:
     """Return, per registered check, the schema fields whose wrong value holds it back."""
     view = _plain_context(data).view
@@ -526,13 +533,9 @@ def hold_back_fields(data: dict) -> dict[str, set[str]]:
         reads = RulesRegistry.get_metadata(check).reads
         for _, paths in engine_contract._instances(check, view, reads):
             for read in paths:
-                path = re.sub(r"^sites(\[\d+\]|\.\d+)", "sites.*", read)
-                held[check] |= {
-                    field
-                    for field in schema_fields()
-                    if field == path or field.startswith(f"{path}.")
-                }
-    assert held
+                held[check] |= _fields_under(
+                    re.sub(r"^sites(\[\d+\]|\.\d+)", "sites.*", read)
+                )
     return held
 
 

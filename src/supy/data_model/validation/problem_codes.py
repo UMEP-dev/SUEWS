@@ -59,6 +59,13 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
         "Building facet reflectivity, absorptivity, and transmissivity do not "
         "sum to 1.0."
     ),
+    "building.height_archetype_mismatch": (
+        "Building height differs from the STEBBS building archetype height."
+    ),
+    "building.height_profile_mismatch": (
+        "Building height differs from the mean building height implied by the "
+        "vertical layer profile."
+    ),
     "building.same_value_archetype_differs": (
         "Building archetype facet property differs from the uniform vertical "
         "layer value while same-value mode is enabled."
@@ -309,6 +316,10 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
     "spartacus.lowest_layer_mismatch": (
         "Lowest SPARTACUS vertical layer fraction does not match the surface "
         "plan fraction."
+    ),
+    "spartacus.tree_above_vegetation": (
+        "Tree height lies above the top of the highest SPARTACUS vertical "
+        "layer that holds vegetation."
     ),
     "spartacus.veg_above_canopy": (
         "SPARTACUS layer contains nonzero vegetation fraction above the "

@@ -12,7 +12,7 @@ _NET = "model.physics.net_radiation"
 _STORAGE = "model.physics.storage_heat"
 
 
-def _inputs(site, *, states=False):
+def _inputs(site, *, states=False, user_set_paths=None):
     """Adapt one site; ``states`` adds its ``initial_states`` block."""
     initial = None
     if states and site.raw.get("initial_states", {}) is not None:
@@ -23,6 +23,7 @@ def _inputs(site, *, states=False):
         site.properties,
         initial,
         strict=False,
+        user_set_paths=user_set_paths,
     )
 
 
@@ -168,6 +169,110 @@ def validate_geometry(context):
             findings.extend(checks.canopy(inputs))
             results.extend(_result(site, f, "PHYSICS") for f in findings)
     return results
+
+
+def _stebbs(view: TypedConfigView) -> bool:
+    return view.physics.stebbs_method in {1, 2}
+
+
+def _reads_layers(view: TypedConfigView) -> bool:
+    return _spartacus(view) or view.physics.code("storage_heat", 1) == 5
+
+
+def _warning(site, finding):
+    return ValidationResult(
+        status="WARNING",
+        category="PHYSICS",
+        parameter=finding.path,
+        path=f"sites[{site.index}].{finding.path}",
+        site_index=site.index,
+        site_gridid=site.model_gridiv,
+        message=finding.message,
+        code=finding.code,
+        verdict="notice",
+    )
+
+
+@RulesRegistry.add_rule(
+    "building_tree_heights_agree",
+    category="PHYSICS",
+    blocking_class="advisory",
+    reads=(
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.stebbs.enabled",
+            "model.physics.{net_radiation,storage_heat}",
+        ),
+        *property_paths(
+            "building_archetype.archetype_height",
+            "land_cover.bldgs.{bldgh,sfr}",
+            "land_cover.dectr.{height_deciduous_tree,sfr}",
+            "land_cover.evetr.{height_evergreen_tree,sfr}",
+            "vertical_layers.{building_frac,height,veg_frac}",
+        ),
+    ),
+    switch_paths=(_NET, _STORAGE, "model.physics.stebbs.enabled"),
+    when=lambda view: _reads_layers(view) or _stebbs(view),
+    when_description=(
+        "per site and per comparison: bldgh against vertical_layers where "
+        "bldgs.sfr > 0 under SPARTACUS radiation or EHC storage heat; bldgh "
+        "against archetype_height where bldgs.sfr > 0 with STEBBS on; each tree "
+        "height (dectr, evetr) with sfr > 0 against the vegetated layers under "
+        "SPARTACUS radiation"
+    ),
+    codes=(
+        "building.height_archetype_mismatch",
+        "building.height_profile_mismatch",
+        "spartacus.tree_above_vegetation",
+    ),
+)
+def validate_heights_agree(context):
+    """Warn when the heights given for the same buildings, or trees, do not match.
+
+    The heights a configuration gives for the same buildings, and for the
+    same trees, must match (#2931). The validator warns when the building
+    height ``land_cover.bldgs.bldgh`` differs from the mean building height
+    implied by ``vertical_layers``,
+    ``sum(building_frac[i] * (height[i+1] - height[i])) / building_frac[0]``,
+    or, with STEBBS on, from ``building_archetype.archetype_height``. It also
+    warns when a tree height is above the top of the highest vertical layer
+    that holds vegetation (``veg_frac`` > 0). Values within 1e-6 m count as
+    equal; there is no other tolerance. No value is changed, and the run is
+    not stopped.
+
+    Notes
+    -----
+    - A null or ``-999`` entry in ``vertical_layers.height`` or
+      ``building_frac``, arrays of mismatched length, or ``building_frac[0]``
+      not above 0 leave the building profile uncompared. A null, ``-999`` or
+      non-positive ``archetype_height``, ``bldgh`` or tree height leaves that
+      comparison out.
+    - The tree comparison is left out when no layer holds vegetation:
+      ``spartacus.lowest_layer_mismatch`` reports a ``veg_frac`` written as
+      zeros, but not one left to its schema default of zeros. It is also left
+      out when the tree is above the whole domain (``spartacus_geometry``
+      reports that). Trees below the vegetated layers are reported by
+      ``spartacus_geometry``.
+    - Where a field holds a value it never allows (a wrong type, a null or a
+      number, such as a null in ``building_frac`` or a ``bldgh`` of -999), the
+      whole rule waits for that site until the value is corrected. An error
+      that depends on other fields or on the scheme (such as arrays of
+      mismatched length) does not hold the rule back.
+    - An omitted ``vertical_layers`` array or ``archetype_height`` is compared
+      at its schema default, and the message says so.
+    """
+    view = context.view
+    layers, stebbs, sp = _reads_layers(view), _stebbs(view), _spartacus(view)
+    return [
+        _warning(site, finding)
+        for site in view.sites
+        for finding in checks.height_agreement(
+            _inputs(site, user_set_paths=context.user_set_paths),
+            layers=layers,
+            stebbs=stebbs,
+            spartacus=sp,
+        )
+    ]
 
 
 @RulesRegistry.add_rule(

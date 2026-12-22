@@ -6,7 +6,7 @@
 Problem codes
 =============
 
-Every finding in a validation report carries one of the 89
+Every finding in a validation report carries one of the 92
 lowercase ``domain.problem`` codes below (for example ``field.missing``).
 Prefixes are grouped by topic below for easier browsing. The shared code
 :term:`validator.rule_failed` can be emitted if any rule fails to run,
@@ -635,6 +635,20 @@ Building and radiation codes
 
       *Related settings:* :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
 
+   building.height_archetype_mismatch
+      Building height differs from the STEBBS building archetype height.
+
+      *Reported by:* :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`
+
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
+
+   building.height_profile_mismatch
+      Building height differs from the mean building height implied by the vertical layer profile.
+
+      *Reported by:* :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`
+
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
+
    building.same_value_archetype_differs
       Building archetype facet property differs from the uniform vertical layer value while same-value mode is enabled.
 
@@ -695,6 +709,13 @@ Building and radiation codes
       Lowest SPARTACUS vertical layer fraction does not match the surface plan fraction.
 
       *Reported by:* :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+
+   spartacus.tree_above_vegetation
+      Tree height lies above the top of the highest SPARTACUS vertical layer that holds vegetation.
+
+      *Reported by:* :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`
+
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
 
    spartacus.veg_above_canopy
       SPARTACUS layer contains nonzero vegetation fraction above the tallest configured tree height.

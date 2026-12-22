@@ -354,6 +354,20 @@ def test_a_failed_replacement_keeps_the_backups(tmp_path, monkeypatch):
     assert not result.written
     (workspace,) = [n for n in os.listdir(tmp_path) if n.startswith(".suews-validate-")]
     assert (tmp_path / workspace / "previous_0").is_file()
+    assert result.evidence_dir == tmp_path / workspace
+    assert f"Evidence preserved at: {tmp_path / workspace}" in result.failure.message
+
+
+def test_an_interruption_before_replacing_leaves_no_workspace(tmp_path, monkeypatch):
+    report = validate(_write(tmp_path / "cfg.yml"), _RENDER)
+
+    def interrupt(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(renderers, "render_text_report", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        publish(report)
+    assert not [n for n in os.listdir(tmp_path) if n.startswith(".suews-validate-")]
 
 
 def test_a_workspace_left_behind_is_a_warning_after_publishing(tmp_path, monkeypatch):

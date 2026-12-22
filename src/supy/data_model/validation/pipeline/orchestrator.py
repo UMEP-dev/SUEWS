@@ -1522,12 +1522,18 @@ def _write_outputs(
                 setattr(report, name, value)
         if isinstance(exc, OSError):
             raise ABCOutputError(exc, workspace) from exc
-        if isinstance(exc, Exception) and not replacing:
+        if not replacing:
             # Nothing was replaced yet, so the workspace holds only staged
-            # copies. Once replacing has begun it may hold the only backups
-            # of earlier outputs, and an interruption may leave it mid-way:
-            # both keep it.
+            # copies.
             shutil.rmtree(workspace, ignore_errors=True)
+        else:
+            # It may hold the only backups of earlier outputs: keep it, and
+            # say where it is.
+            exc.add_note(f"Evidence preserved at: {workspace}")
+            try:
+                exc.evidence_dir = workspace
+            except AttributeError:  # An exception type that takes no attributes.
+                pass
         raise
     cleanup_warning = None
     try:
@@ -1617,7 +1623,8 @@ def publish(report: ValidationReport) -> PublicationResult:
 
     *report* must come from :func:`~supy.data_model.validation.engine.validate`
     with ``render_document=True``. A failure is returned, not raised, and
-    leaves the earlier outputs as they were; an interruption propagates. A
+    leaves the earlier outputs as they were, unless restoring them also
+    failed, which its message says; an interruption propagates. A
     report whose run stopped before any document existed publishes nothing,
     which is not a failure.
 

@@ -225,17 +225,15 @@ def read_as_closest_release(
     for field in outermost:
         for place in fields.today(field):
             _put(converted, place, _ABSENT)
-    # A misspelt name makes the model refuse the block that holds it, instead of
-    # judging its default for the field meant. Any other unknown one is left out.
-    # So is a time zone: the model reports it at its block, a second time.
-    left_out = unknown - set(misspelt.values())
+    # An unknown name makes the model refuse the block that holds it, as in a
+    # current file, instead of judging its default for the field meant. The
+    # model reports two things a second time, at the block: an unknown name at
+    # the root, and a time zone.
     for field, value in written_values.items():
+        if value is _ABSENT or (len(field) == 1 and field in unknown):
+            continue
         for place in fields.today(field):
-            if (
-                value is not _ABSENT
-                and field not in left_out
-                and place[-1] != "timezone"
-            ):
+            if place[-1] != "timezone":
                 _put(converted, place, thaw_copy(value))
     written = _written_paths(fields, converted, version)
     written |= {

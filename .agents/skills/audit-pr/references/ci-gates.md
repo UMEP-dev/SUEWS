@@ -37,12 +37,12 @@ paraphrasing from memory. Some failure paths print only the cause -- there, deri
 the remedy from the catalogue below, or say plainly that it needs a maintainer.
 
 Also read the `<!-- ci-build-plan -->` bot comment and any other CI bot comments
-(such as `<!-- cost-markers:start -->`) on the PR. `<!-- ci-build-plan -->`
-states which platforms, Python versions, and test tier this PR's paths selected,
-which explains why a check some other PR ran is absent here; check against
-`.claude/rules/review-convergence.md` ("Pre-enqueue CI coverage and advisory
-audit") whether any target platform the PR claims to fix was skipped, and list
-any non-gating advisory findings explicitly rather than dropping them silently.
+on the PR. `<!-- ci-build-plan -->` states which platforms, Python versions, and
+test tier this PR's paths selected, which explains why a check some other PR ran
+is absent here; check against `.claude/rules/review-convergence.md`
+("Pre-enqueue CI coverage and advisory audit") whether any target platform the
+PR claims to fix was skipped, and list any non-gating advisory findings
+explicitly rather than dropping them silently.
 
 ## Step 2 -- required is not the same as blocking
 

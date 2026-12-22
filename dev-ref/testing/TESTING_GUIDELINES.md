@@ -86,7 +86,7 @@ Markers compose across the 4+1 dependency-axis topology (`GATE_AXIS_SCHEMA=2`, g
   - `cfg`: Configuration and schema validation tests.
   - `util`: Non-critical utility tests.
   - `medium`: Test body takes 10 to 30 CPU seconds on the Linux `cp312` reference runner.
-  - `slow`: Test body takes 30+ CPU seconds on the reference runner, or carries `slow(reason="...")` for a non-CPU reason; audited by `scripts/lint/check_cost_markers.py` (`cost_markers_pr` on PRs, `cost_markers` nightly).
+  - `slow`: Test body takes 30+ CPU seconds on the reference runner, or carries `slow(reason="...")` for a non-CPU reason; the nightly `cost_markers` job lists the markers that are clearly wrong or missing.
   - `qgis`: UMEP/QGIS plugin tests in `test/native/umep/` (Windows + Python 3.12 target).
 
 ### Tier -> CI Mapping

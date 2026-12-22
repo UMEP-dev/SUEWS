@@ -35,7 +35,7 @@ static and contract linters under `scripts/lint/`, `scripts/suews/`, and
    python scripts/lint/check_physics_tier_delta.py
    ```
 4. **Path, contract, and diff checks** (run all cheap tree checks; run diff-based
-   or CI-artefact checks when relevant paths or metrics are in scope):
+   checks when relevant paths are in scope):
    ```bash
    python scripts/lint/check_pathlib_encoding.py src test scripts mcp docs .claude plugins
    python scripts/lint/check_rust_yaml_aliases.py
@@ -44,8 +44,6 @@ static and contract linters under `scripts/lint/`, `scripts/suews/`, and
    python scripts/lint/check_forcing_contract_artefacts.py
    python scripts/lint/check_output_contract_artefacts.py
    python scripts/lint/check_knowledge_pack_freshness.py --base origin/master
-   # When auditing pytest cost markers against downloaded nightly CI metrics:
-   # python scripts/lint/check_cost_markers.py <ci-metrics-dir-or-file>
    ```
 5. **Fortran, bridge manifest, and agent-governance checks**
    ```bash

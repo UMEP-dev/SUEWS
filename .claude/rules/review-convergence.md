@@ -90,7 +90,7 @@ Recognised from the agent's actions when reading PR workflow runs and bot commen
 
 - A green `statusCheckRollup` alone is insufficient before enqueueing:
   1. Inspect workflow runs and the `<!-- ci-build-plan -->` PR comment to confirm every platform or execution path the PR claims to fix actually ran rather than being skipped by PR matrix or path filters; if a claimed target platform was skipped, run the needed workflow check or escalate with that unconfirmed gap rather than enqueueing silently.
-  2. Read every CI bot comment on the PR (including non-gating sections such as `<!-- cost-markers:start -->`), resolve author-fixable advisories in scope, or record an explicit disposition in the PR body or verification record.
+  2. Read every CI bot comment on the PR (including its non-gating sections), resolve author-fixable advisories in scope, or record an explicit disposition in the PR body or verification record.
 
 ## No silent termination
 

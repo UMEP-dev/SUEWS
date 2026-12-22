@@ -3200,7 +3200,9 @@ def validate(
     try:
         source_path = _source_path(source) if is_path else None
         if structural is not None:
-            report = _structural_report(source_path, structural, mode_norm, fixes_norm)
+            report = _structural_report(
+                source, source_path, structural, mode_norm, fixes_norm
+            )
             report._source_path = source_path
             return report
         report, document = ValidationEngine()._validate_in_memory(
@@ -3231,14 +3233,27 @@ def validate(
 
 
 def _structural_report(
+    source: str | Path,
     path: Path,
     schema: Mapping[str, Any] | str,
     mode_norm: str,
     fixes_norm: str,
 ) -> ValidationReport:
-    """Check the file at *path* against an older saved schema only."""
+    """Check the file at *path* against an older saved schema only.
+
+    The file is admitted as on every other route: an existing file not
+    named ``.yml`` or ``.yaml`` (judged on *source*, the name as given) is
+    refused with ``read_error``, before any schema is generated.
+    """
     from . import older_schema  # ruff: ignore[import-outside-top-level]
 
+    refused = _refused_file_name(source, "A")
+    if refused is not None:
+        return ValidationReport(
+            phases=[older_schema.structural_phase(path, None, refusal=refused.issues[0])],
+            _render_mode=mode_norm,
+            _render_science_fixes=fixes_norm,
+        )
     generation_error = None
     if isinstance(schema, str):
         try:

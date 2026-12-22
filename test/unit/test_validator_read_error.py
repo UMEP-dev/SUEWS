@@ -260,3 +260,100 @@ def test_a_very_long_numeric_site_key_is_reported(tmp_path: Path, key: str) -> N
 
     assert report.has_errors
     assert "incomplete" not in {issue.verdict for issue in report.issues}
+
+
+# --- every command route admits a file the same way (gh#2874) ---------------
+
+_ROUTES = {
+    "full": [],
+    "dry-run": ["--dry-run"],
+    "older-schema": ["--dry-run", "--schema-version", "2000.1"],
+}
+
+
+@pytest.fixture
+def _older_schema(monkeypatch):
+    """Let ``--schema-version 2000.1`` generate a schema any mapping satisfies."""
+    from supy.data_model.configuration import publisher  # ruff: ignore[import-outside-top-level]
+    from supy.data_model.validation.older_schema import schema_for_version  # ruff: ignore[import-outside-top-level]
+
+    monkeypatch.setattr(
+        publisher,
+        "generate_json_schema",
+        lambda version=None, include_internal=False: {"type": "object"},
+    )
+    schema_for_version.cache_clear()
+    yield
+    schema_for_version.cache_clear()
+
+
+def _unreadable(tmp_path: Path, case: str) -> Path:
+    if case == "missing":
+        return tmp_path / "missing.yml"
+    if case == "not-yaml":
+        return _write(tmp_path / "config.txt")
+    if case == "loop":
+        return _loop(tmp_path / "loop.yml")
+    if case == "directory":
+        path = tmp_path / "config.yml"
+        path.mkdir()
+        return path
+    return _write(tmp_path / "config.yml", b"name: \xff\n")
+
+
+_ADMISSION_CASES = {
+    "missing": ("FILE_NOT_FOUND", "file_not_found"),
+    "not-yaml": ("FILE_READ_ERROR", "read_error"),
+    "loop": ("FILE_READ_ERROR", "read_error"),
+    "directory": ("FILE_READ_ERROR", "read_error"),
+    "not-utf8": ("INVALID_YAML", "read_error"),
+}
+
+
+@pytest.mark.usefixtures("_older_schema")
+@pytest.mark.parametrize("case", list(_ADMISSION_CASES))
+@pytest.mark.parametrize("route", list(_ROUTES))
+def test_every_route_reports_a_file_it_cannot_read(
+    tmp_path: Path, route: str, case: str
+) -> None:
+    """A missing or unreadable file is an entry with exit 1, not a usage error."""
+    path = _unreadable(tmp_path, case)
+    before = sorted(tmp_path.iterdir())
+
+    result = CliRunner().invoke(cli, [*_ROUTES[route], "--format", "json", str(path)])
+
+    assert result.exit_code == 1, result.output
+    payload = json.loads(result.stdout)
+    assert [(e["code_name"], e["rule_id"], e["file"]) for e in payload["errors"]] == [
+        (*_ADMISSION_CASES[case], str(path))
+    ]
+    assert sorted(tmp_path.iterdir()) == before
+
+
+@pytest.mark.parametrize("route", ["full", "dry-run"])
+def test_a_missing_file_in_table_output_exits_1(tmp_path: Path, route: str) -> None:
+    result = CliRunner().invoke(cli, [*_ROUTES[route], str(tmp_path / "missing.yml")])
+
+    assert result.exit_code == 1, result.output
+    assert "Usage:" not in result.output
+
+
+@pytest.mark.usefixtures("_older_schema")
+@pytest.mark.parametrize("route", ["dry-run", "older-schema"])
+def test_a_batch_checks_the_files_after_one_it_cannot_read(
+    tmp_path: Path, route: str
+) -> None:
+    missing = tmp_path / "missing.yml"
+    present = _write(tmp_path / "config.yml")
+
+    result = CliRunner().invoke(
+        cli, [*_ROUTES[route], "--format", "json", str(missing), str(present)]
+    )
+
+    assert result.exit_code == 1, result.output
+    payload = json.loads(result.stdout)
+    assert [(f["file"], f["valid"]) for f in payload["data"]["files"]] == [
+        (str(missing), False),
+        (str(present), True),
+    ]
+    assert [e["code_name"] for e in payload["errors"]] == ["FILE_NOT_FOUND"]

@@ -1055,6 +1055,103 @@ def test_experimental_features_decided_by_a_valid_switch_that_is_on(
     ), clashes
 
 
+# E24 (gh#2993, gh#2874): on the full command with ``--stop-on-error`` the
+# stop follows the ``experimental_features`` rule, with no separate start-up
+# gate. Each case: (id, edit, finding codes expected at their YAML paths,
+# whether the run stops before writing anything).
+_E24_CLI_CASES: tuple[tuple[Any, ...], ...] = (
+    (
+        "stebbs-on-snow-invalid",
+        _physics_edit(stebbs_enabled=True, snow=999),
+        (
+            ("experimental_features", "scheme.experimental", "model.physics"),
+            ("invalid_field_value", "scheme.unknown_name", _SNOW),
+        ),
+        True,
+    ),
+    (
+        "snow-on-stebbs-invalid",
+        _physics_edit(stebbs_enabled="maybe", snow="enabled"),
+        (
+            ("experimental_features", "scheme.experimental", "model.physics"),
+            ("invalid_field_value", "value.wrong_type", _STEBBS),
+        ),
+        True,
+    ),
+    # No valid switch is on, so the rule is blocked by the invalid one
+    # (``_any_valid_switch_on``) and does not stop the run: the invalid
+    # switch is reported and the outputs are written.
+    (
+        "stebbs-off-snow-invalid",
+        _physics_edit(stebbs_enabled=False, snow=999),
+        (("invalid_field_value", "scheme.unknown_name", _SNOW),),
+        False,
+    ),
+)
+
+
+@pytest.mark.parametrize("out_format", ["json", "table"])
+@pytest.mark.parametrize(
+    ("edit", "expected", "stops"),
+    [case[1:] for case in _E24_CLI_CASES],
+    ids=[case[0] for case in _E24_CLI_CASES],
+)
+def test_full_command_stop_on_error_follows_the_experimental_features_rule(
+    tmp_path: Path, edit: Any, expected: tuple, stops: bool, out_format: str
+) -> None:
+    """The full command stops on a restriction only as the rule decides it (E24)."""
+    from click.testing import CliRunner  # ruff: ignore[import-outside-top-level]
+
+    from supy.cmd.suews_cli import cli  # ruff: ignore[import-outside-top-level]
+
+    cfg = _fresh_sample()
+    edit(cfg)
+    yaml_path = tmp_path / "config.yml"
+    yaml_path.write_text(_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "validate",
+            "--forcing",
+            "off",
+            "--stop-on-error",
+            "--format",
+            out_format,
+            str(yaml_path),
+        ],
+    )
+
+    assert result.exit_code == 1, result.output
+    written = sorted(
+        p.name for p in tmp_path.iterdir() if p.name.startswith(("report_", "updated_"))
+    )
+    assert written == (
+        [] if stops else ["report_config.json", "report_config.txt", "updated_config.yml"]
+    ), written
+    if out_format == "table":
+        for _rule_id, code, path in expected:
+            assert f"{code} {path}:" in result.output, result.output
+        assert ("Report:" in result.output) is not stops, result.output
+        return
+    envelope = json.loads(result.output)
+    errors = [
+        (err["rule_id"], err["issue_code"], err["yaml_path"])
+        for err in envelope["errors"]
+    ]
+    assert errors == list(expected), envelope["errors"]
+    data = envelope["data"]
+    if stops:
+        assert data["report_file"] is None and data["updated_yaml"] is None, data
+    else:
+        assert data["report_file"] == str(tmp_path / "report_config.txt"), data
+        assert data["updated_yaml"] == str(tmp_path / "updated_config.yml"), data
+    record = {
+        rec["rule_id"]: rec for rec in data["validation_report"]["rule_evaluations"]
+    }["experimental_features"]
+    assert record["status"] == ("completed" if stops else "blocked"), record
+
+
 def test_experimental_features_any_switch_table_matches_rule_body() -> None:
     """The applicability table's idea of "on" agrees with the rule body for each spelling."""
     from supy.data_model.validation import (  # ruff: ignore[import-outside-top-level]

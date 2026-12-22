@@ -204,7 +204,7 @@ def _load(path: Path) -> Any:
     with open(path, encoding="utf-8") as stream:
         try:
             return load_user_yaml(stream)
-        except (yaml.YAMLError, GraphError):
+        except (yaml.YAMLError, GraphError, UnicodeDecodeError):
             raise
         except ValueError as exc:
             raise yaml.YAMLError(str(exc)) from exc
@@ -214,8 +214,10 @@ def _check(path: Path, schema: Mapping[str, Any], issues: list[Issue]) -> str:
     """Check *path* against *schema*, appending findings to *issues*.
 
     Returns how the check ended: ``"completed"``, or ``"parse_failed"`` when
-    the file could not be found or read as YAML. An unexpected error is
-    raised, after the findings gathered before it were appended.
+    the file could not be found, read or parsed as YAML. A file that cannot
+    be read is ``read_error``, as on every other route: ``INVALID_YAML``
+    when it is not UTF-8 text, else ``FILE_READ_ERROR``. An unexpected error
+    is raised, after the findings gathered before it were appended.
     """
     try:
         config = _load(path)
@@ -229,6 +231,26 @@ def _check(path: Path, schema: Mapping[str, Any], issues: list[Issue]) -> str:
     except FileNotFoundError:
         issues.append(
             _issue("document.not_found", f"File not found: {path}", "file_not_found")
+        )
+        return "parse_failed"
+    except UnicodeDecodeError as exc:
+        issues.append(
+            _issue(
+                "document.unreadable",
+                f"File is not valid UTF-8 text: {path} ({exc})",
+                "read_error",
+                _envelope_error="INVALID_YAML",
+            )
+        )
+        return "parse_failed"
+    except OSError as exc:
+        issues.append(
+            _issue(
+                "document.unreadable",
+                str(exc),
+                "read_error",
+                _envelope_error="FILE_READ_ERROR",
+            )
         )
         return "parse_failed"
     flatten_physics_in_config(config)
@@ -259,10 +281,16 @@ def _record(issues: list[Issue], ended: str, error: str | None) -> dict[str, Any
 
 
 def structural_phase(
-    path: Path, schema: Mapping[str, Any] | None, *, generation_error: str | None = None
+    path: Path,
+    schema: Mapping[str, Any] | None,
+    *,
+    generation_error: str | None = None,
+    refusal: Issue | None = None,
 ) -> PhaseReport:
     """Check the file at *path* against an older *schema* as one phase report.
 
+    *refusal* is the finding that refused the file before it was read (a
+    name that is not ``.yml`` or ``.yaml``); the check is then blocked.
     *generation_error* says why the schema could not be generated; the file
     is then not read. An unexpected error inside the check is reported as a
     ``validator.internal_error`` finding after the findings gathered before
@@ -271,7 +299,10 @@ def structural_phase(
     """
     issues: list[Issue] = []
     error: str | None = None
-    if generation_error is not None:
+    if refusal is not None:
+        issues.append(refusal)
+        ended = "parse_failed"
+    elif generation_error is not None:
         error = generation_error
         issues.append(internal_error_issue(error))
         ended = "incomplete"

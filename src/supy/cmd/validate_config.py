@@ -31,14 +31,6 @@ except ImportError:
 from .json_envelope import Envelope, _now_iso, silent_supy_logger
 from .validate_render import render
 
-# Input check of the YAML processor
-try:
-    from ..data_model.validation.pipeline.orchestrator import (
-        validate_input_file as _processor_validate_input_file,
-    )
-except Exception:
-    _processor_validate_input_file = None
-
 # Import from supy modules
 try:
     from ..data_model.configuration.version import CURRENT_SCHEMA_VERSION
@@ -188,18 +180,20 @@ def validate_single_file(
     return (not errors, errors)
 
 
+def _entry_line(error: dict | str) -> str:
+    """Return one envelope entry as a line: problem code, YAML path, message."""
+    if not isinstance(error, dict):
+        return error
+    path = error.get("yaml_path")
+    message = error.get("message", "")
+    code = error.get("issue_code") or error.get("code")
+    line = f"{path}: {message}" if path else message
+    return f"{code} {line}" if code else line
+
+
 def _validation_issues_text(errors: list[dict | str]) -> Text:
     """Render issue paths and reasons literally, retaining the summary limit."""
-    lines = []
-    for error in errors[:3]:
-        if isinstance(error, dict):
-            path = error.get("yaml_path")
-            message = error.get("message", "")
-            code = error.get("issue_code") or error.get("code")
-            line = f"{path}: {message}" if path else message
-            lines.append(f"{code} {line}" if code else line)
-        else:
-            lines.append(error)
+    lines = [_entry_line(error) for error in errors[:3]]
     if len(errors) > 3:
         lines.append(
             f"... and {len(errors) - 3} more (--format json lists every finding)"
@@ -259,7 +253,10 @@ def _emit_validation_envelope(
 
 
 @click.command(name="validate")
-@click.argument("files", nargs=-1, type=click.Path(exists=True))
+# Each file is admitted by the validator itself, so a file that is missing
+# or cannot be read is reported in its own entry and the others are still
+# checked (gh#2874).
+@click.argument("files", nargs=-1, type=click.Path(readable=False))
 @click.option(
     "--mode",
     "-m",
@@ -417,285 +414,6 @@ def cli(
     ctx.exit(code)
 
 
-_PRELOADED_YAML_UNSET = object()
-
-
-def _experimental_features_restriction_with_data(
-    user_yaml_file,
-    mode,
-    source_text: str | None = None,
-    *,
-    declash: bool = False,
-    first_phase: str = "A",
-    clash_issues_out: list | None = None,
-    prepared_entry_out: list | None = None,
-):
-    """Return public-mode experimental-feature violations and parsed YAML data.
-
-    *source_text* is the file's text when the caller has already read it;
-    the file is then parsed from that text and not opened again (gh#2671).
-    With *declash* (the unified run) the violations are judged on the
-    document without the duplicates of any value written in two places,
-    as the engine judges them, and each such clash is appended as an issue
-    to *clash_issues_out* (when given) so a stop here can list it (gh#2671).
-    When *prepared_entry_out* is given alongside *declash*, the converted
-    document and clash scan are stored there so ``validate_for_publication``
-    reuses them without converting or scanning a second time (gh#2690).
-
-    Consults ``CANONICAL_BLOCKING_TABLE`` via ``blocking_for_profile`` so
-    staged CLI execution enforces the exact same blocking profile gate as
-    ``ValidationEngine`` and ``--dry-run`` (Decision 35 / Decision 37).
-
-    Returns
-    -------
-    tuple
-        ``(ok, restrictions, read_error, parsed_data)`` where ``parsed_data`` is
-        the unmutated parsed YAML document when checked (so a single CLI
-        invocation can hand it to Phase A without re-parsing the same file), or
-        ``_PRELOADED_YAML_UNSET`` when experimental features do not block in
-        *mode*.
-    """
-    from ..data_model.validation.engine import (
-        PreparedEntry,
-        _load_source_in_memory,
-        _prepare_validation_entry,
-        blocking_for_profile,
-        check_public_mode_restrictions,
-    )
-
-    if not declash and not blocking_for_profile("experimental_feature", mode):
-        return True, [], None, _PRELOADED_YAML_UNSET
-
-    user_yaml_data, _, error = _load_source_in_memory(
-        user_yaml_file, first_phase=first_phase, source_text=source_text
-    )
-    if error is not None:
-        graph_error = any(issue.code == "document.invalid" for issue in error.issues)
-        if (graph_error and prepared_entry_out is not None) or not blocking_for_profile(
-            "experimental_feature", mode
-        ):
-            if prepared_entry_out is not None:
-                prepared_entry_out.append(PreparedEntry(refusal=error))
-            return True, [], None, _PRELOADED_YAML_UNSET
-        if prepared_entry_out is not None:
-            prepared_entry_out.append(PreparedEntry(refusal=error))
-        message = error.issues[0].message
-        return False, [], f"Error reading YAML file: {message}", _PRELOADED_YAML_UNSET
-
-    if declash:
-        prepared = _prepare_validation_entry(
-            user_yaml_data, user_yaml_file, Path(user_yaml_file), first_phase=first_phase
-        )
-        if prepared_entry_out is not None:
-            prepared_entry_out.append(prepared)
-        checked_data = prepared.document
-        if prepared.refusal is not None:
-            return True, [], None, user_yaml_data
-        clash_issues = prepared.entry_issues(first_phase)
-    else:
-        checked_data, clash_issues = user_yaml_data, []
-    if clash_issues_out is not None:
-        clash_issues_out.extend(clash_issues)
-    restrictions_violated = check_public_mode_restrictions(checked_data)
-    if restrictions_violated and blocking_for_profile("experimental_feature", mode):
-        return False, restrictions_violated, None, user_yaml_data
-
-    return True, [], None, user_yaml_data
-
-
-def _experimental_features_restriction(user_yaml_file, mode):
-    """Return public-mode experimental-feature violations.
-
-    Returns:
-        tuple: ``(ok, restrictions, read_error)`` where ``ok`` is false
-        when validation should halt.
-    """
-    ok, restrictions, read_error, _ = _experimental_features_restriction_with_data(
-        user_yaml_file, mode
-    )
-    return ok, restrictions, read_error
-
-
-def _print_experimental_features_restriction(restrictions_violated, clash_errors=()):
-    """Print the legacy table-mode experimental-feature restriction message.
-
-    *clash_errors* (``yaml_path``/``message`` mappings) are values written in two
-    places, listed beside the restriction because the run stops here.
-    """
-    console.print(
-        _status_text("Configuration contains experimental features restricted in public mode:", ok=False)
-    )
-    console.print(_console_text("Readiness: cannot_run"))
-    for restriction in restrictions_violated:
-        console.print(_console_text(f"  - {restriction}"))
-    if clash_errors:
-        console.print(_console_text("Values written in two places:"))
-        for error in clash_errors:
-            console.print(
-                _console_text(f"  - {error['code']} {error['yaml_path']}: {error['message']}"),
-                soft_wrap=True,
-            )
-    console.print("\n[yellow]Options to resolve:[/yellow]")
-    console.print("  1. Switch to dev mode: [cyan]--mode dev[/cyan]")
-    console.print("  2. Disable experimental features in your YAML file and rerun")
-    console.print("     Example: Set [cyan]stebbs.enabled: {value: false}[/cyan]")
-
-
-def _check_experimental_features_restriction(user_yaml_file, mode):
-    """Check for experimental features that are restricted in public mode.
-
-    Returns:
-        bool: True if validation passes (can proceed), False if should halt
-    """
-    ok, restrictions_violated, read_error = _experimental_features_restriction(
-        user_yaml_file, mode
-    )
-    if ok:
-        return True
-    if read_error:
-        console.print(_status_text(read_error, ok=False))
-        console.print(_console_text("Readiness: cannot_run"))
-    else:
-        _print_experimental_features_restriction(restrictions_violated)
-    return False
-
-
-def _render_pipeline_result(
-    phases: list, report_path, yaml_path, *, out_format: str = "table",
-    command: str = "suews validate", started_at: str | None = None,
-    evidence_dir: Path | None = None, cleanup_warning: str | None = None,
-) -> int:
-    """Render this invocation's result without reading or writing published files."""
-    from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
-        ValidationReport,
-        json_safe,
-    )
-
-    ok = not any(phase.has_errors for phase in phases)
-    validation_report = ValidationReport(phases=list(phases))
-    verdict = validation_report.verdict
-    if out_format == "json":
-        data = {
-            "validation_report": validation_report.to_dict(),
-            "findings": validation_report.findings,
-            "verdict": verdict,
-            "report_file": str(report_path),
-            "updated_yaml": str(yaml_path) if yaml_path else None,
-        }
-        error_issues, warning_issues = validation_report.partition_findings()
-        warnings = [issue.to_finding_dict() for issue in warning_issues]
-        if evidence_dir:
-            data["evidence_dir"] = str(evidence_dir)
-        if cleanup_warning:
-            warnings.append({
-                "code": "validator.cleanup_warning",
-                "rule_id": "temporary_cleanup_failed",
-                "message": f"Outputs published; temporary cleanup failed: {cleanup_warning}",
-                "path": str(evidence_dir) if evidence_dir else None,
-            })
-        if ok:
-            Envelope.success(
-                data=json_safe(data),
-                command=command,
-                warnings=json_safe(warnings),
-                started_at=started_at,
-            ).emit(ensure_ascii=True)
-        else:
-            errors = [
-                {
-                    **issue.to_finding_dict(),
-                    **(
-                        {"field": issue.yaml_path, "schema_path": issue.yaml_path}
-                        if issue.code == "document.schema_unsupported"
-                        else {}
-                    ),
-                    **(
-                        {"code_name": ErrorCode.INVALID_YAML.name, "issue_code": issue.code}
-                        if issue.code == "document.yaml_syntax"
-                        else {}
-                    ),
-                }
-                for issue in error_issues
-            ]
-            Envelope.error(
-                errors=json_safe(errors) or [{"message": "Pipeline reported errors"}],
-                command=command,
-                data=json_safe(data),
-                started_at=started_at,
-            ).emit(ensure_ascii=True)
-        return 0 if ok else 1
-
-    console.print(_status_text("Validation completed" if ok else "Validation failed", ok))
-    console.print(_console_text(f"Readiness: {verdict}"))
-    for phase in phases:
-        for issue in phase.issues:
-            if issue.code in {
-                "document.invalid",
-                "document.schema_unsupported",
-                "field.spelling_clash",
-            }:
-                console.print(_console_text(f"{issue.rule_id}: {issue.message}"), soft_wrap=True)
-    if cleanup_warning:
-        console.print(_console_text(
-            f"Warning: Outputs published; temporary cleanup failed: {cleanup_warning}"
-        ))
-    if evidence_dir:
-        console.print(_console_text(f"Validation evidence: {evidence_dir}"), soft_wrap=True)
-    if report_path:
-        console.print(_console_text(f"Report: {report_path}"), soft_wrap=True)
-    if yaml_path:
-        console.print(_console_text(f"Updated YAML: {yaml_path}"), soft_wrap=True)
-    return 0 if ok else 1
-
-
-def _emit_pipeline_startup_error(
-    message: str,
-    *,
-    out_format: str,
-    command: str,
-    started_at: Optional[str],
-    code: str,
-    data: Optional[dict] = None,
-    verdict: str = "cannot_run",
-    extra_errors: Optional[list[dict]] = None,
-    issue_code: str | None = None,
-    rule_id: str | None = None,
-    findings: list[dict] | None = None,
-) -> int:
-    """Emit an early pipeline error before validation reports exist.
-
-    *extra_errors* are further errors found before the stop (JSON only;
-    the table route prints its own), listed after the main one.
-    """
-    payload_data = dict(data) if data else {}
-    payload_data.setdefault("verdict", verdict)
-    if findings is not None:
-        payload_data["findings"] = findings
-    if out_format == "json":
-        error = {"message": message, "code": code}
-        if rule_id:
-            error["rule_id"] = rule_id
-        if issue_code == "document.yaml_syntax":
-            error["code_name"] = ErrorCode.INVALID_YAML.name
-            error["issue_code"] = issue_code
-        Envelope.error(
-            errors=[error, *(extra_errors or [])],
-            command=command,
-            data=payload_data,
-            started_at=started_at,
-        ).emit(ensure_ascii=True)
-    else:
-        # Soft wrap keeps long output paths intact for copying.
-        console.print(_status_text(message, ok=False), soft_wrap=True)
-        console.print(_console_text(f"Readiness: {payload_data['verdict']}"))
-        if payload_data.get("evidence_dir"):
-            console.print(
-                _console_text(f"Validation evidence: {payload_data['evidence_dir']}"),
-                soft_wrap=True,
-            )
-    return 1
-
-
 def _interrupted_publication_message(exc) -> str:
     """Describe outputs an interrupted publication could not restore."""
     lines = [str(exc)]
@@ -708,6 +426,113 @@ def _interrupted_publication_message(exc) -> str:
     return "\n".join(lines)
 
 
+def _interrupted_publication(exc):
+    """Return the publication result for an interruption that left outputs unrestored.
+
+    The finding is the one a failed write gives (2003), with the recovery
+    sentence for each output the rollback could not put back.
+    """
+    from dataclasses import replace  # ruff: ignore[import-outside-top-level]
+
+    from ..data_model.validation.pipeline.orchestrator import (  # ruff: ignore[import-outside-top-level]
+        PublicationResult,
+        publication_issue,
+    )
+
+    failure = replace(
+        publication_issue(exc, write=True),
+        message=_interrupted_publication_message(exc),
+    )
+    return PublicationResult(
+        evidence_dir=exc.evidence_dir, failure=failure, exception=exc
+    )
+
+
+def _emit_full_result(
+    report,
+    file,
+    publication,
+    *,
+    out_format: str,
+    command: str,
+    started_at: str,
+    unrestored=None,
+) -> int:
+    """Present the full command's report and what publishing it wrote.
+
+    Returns the exit status: 1 when the report has a blocking finding or
+    the outputs could not be published, otherwise 0.
+    """
+    rendered = render(report, str(file), publication)
+    ok = rendered["record"]["valid"]
+    failed = publication.failure is not None
+    verdict = "incomplete" if failed else report.verdict
+    if out_format == "json":
+        from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+            json_safe,
+        )
+
+        data = {
+            "file": str(file),
+            "validation_report": report.to_dict(),
+            "findings": rendered["record"]["findings"],
+            "verdict": verdict,
+            "report_file": str(publication.report_path) if publication.report_path else None,
+            "updated_yaml": str(publication.yaml_path) if publication.yaml_path else None,
+        }
+        if publication.evidence_dir:
+            data["evidence_dir"] = str(publication.evidence_dir)
+        if unrestored is not None:
+            data["unrestored_outputs"] = [
+                {
+                    "path": str(item.path),
+                    "error": item.error,
+                    "backup": str(item.backup) if item.backup else None,
+                }
+                for item in unrestored
+            ]
+        if ok:
+            Envelope.success(
+                data=json_safe(data),
+                warnings=rendered["warnings"] or None,
+                command=command,
+                started_at=started_at,
+            ).emit(ensure_ascii=True)
+        else:
+            Envelope.error(
+                errors=rendered["errors"],
+                warnings=rendered["warnings"] or None,
+                command=command,
+                data=json_safe(data),
+                started_at=started_at,
+            ).emit(ensure_ascii=True)
+        return 0 if ok else 1
+
+    # Soft wrap keeps long output paths and messages intact for copying.
+    console.print(_status_text("Validation completed" if ok else "Validation failed", ok))
+    console.print(_console_text(f"Readiness: {verdict}"))
+    for error in rendered["errors"]:
+        console.print(_console_text(_entry_line(error)), soft_wrap=True)
+    if publication.cleanup_issue is not None:
+        console.print(
+            _console_text(
+                "Warning: Outputs published; temporary cleanup failed: "
+                f"{publication.cleanup_issue.message}"
+            ),
+            soft_wrap=True,
+        )
+    if publication.evidence_dir:
+        console.print(
+            _console_text(f"Validation evidence: {publication.evidence_dir}"),
+            soft_wrap=True,
+        )
+    if publication.report_path:
+        console.print(_console_text(f"Report: {publication.report_path}"), soft_wrap=True)
+    if publication.yaml_path:
+        console.print(_console_text(f"Updated YAML: {publication.yaml_path}"), soft_wrap=True)
+    return 0 if ok else 1
+
+
 def _execute_pipeline(
     file,
     mode,
@@ -716,16 +541,18 @@ def _execute_pipeline(
     out_format: str = "table",
     continue_on_error: bool = True,
 ):
-    """Run YAML validation pipeline to validate and generate reports/YAML.
+    """Validate *file*, publish its outputs beside it and present the result.
 
-    The validation system runs structure, scientific, and model consistency
-    checks and consolidates all findings into a single report and updated YAML
-    file.
+    The report is the producer's (:func:`~supy.data_model.validation.engine.validate`),
+    for the same file and options as the dry run, so a file that cannot be
+    read, a policy stop and an engine failure are findings in it. The
+    updated YAML, the text report and its JSON sidecar are then written as
+    one set (:func:`~supy.data_model.validation.pipeline.orchestrator.publish`);
+    nothing is written when the run stopped before any document existed.
 
-    When ``out_format == "json"`` the function emits the canonical SUEWS
-    envelope on stdout (via :func:`_render_pipeline_result`) instead of the
-    legacy text banner; the report file and updated YAML are still
-    produced on disk in both modes (gh#1409 follow-up).
+    When ``out_format == "json"`` the result is the canonical SUEWS envelope
+    on stdout; otherwise a short summary. An interruption while publishing
+    that leaves outputs unrestored is presented, then re-raised.
     """
     started_at = _now_iso()
     command_str = f"suews validate {file} --format {out_format}"
@@ -736,232 +563,61 @@ def _execute_pipeline(
         print(f"[DEBUG]   mode: {mode}", file=sys.stderr)
         print(f"[DEBUG]   science_fixes: {science_fixes}", file=sys.stderr)
 
-    # Ensure processor is importable
-    if _processor_validate_input_file is None:
-        return _emit_pipeline_startup_error(
-            "YAML processor is unavailable. Ensure supy.data_model.validation.pipeline is present.",
-            out_format=out_format,
-            command=command_str,
-            started_at=started_at,
-            code="yaml_processor_unavailable",
-            verdict="incomplete",
-        )
-
-    # Validate input and prepare paths
-    # The file is read once, here; every later check uses this text.
-    entry_text: list[str] = []
-    try:
-        user_yaml_file = _processor_validate_input_file(file, text_out=entry_text)
-    except Exception as e:
-        from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
-            catalogue_category,
-        )
-
-        not_found = isinstance(e, FileNotFoundError)
-        finding_rule = "file_not_found" if not_found else "read_error"
-        return _emit_pipeline_startup_error(
-            str(e),
-            out_format=out_format,
-            command=command_str,
-            started_at=started_at,
-            code="invalid_input_file",
-            rule_id=finding_rule,
-            findings=[
-                {
-                    "code": "document.not_found" if not_found else "document.unreadable",
-                    "rule_id": finding_rule,
-                    "severity": "ERROR",
-                    "message": str(e),
-                    "yaml_path": None,
-                    "category": catalogue_category(finding_rule),
-                }
-            ],
-            data={"file": str(file)},
-        )
-    source_text = entry_text[0] if entry_text else None
-
-    from ..data_model.validation.engine import validate_for_publication
-    from ..data_model.validation.pipeline.orchestrator import (
-        ABCOutputError,
+    from ..data_model.validation.engine import (  # ruff: ignore[import-outside-top-level]
+        ValidationOptions,
+        validate,
+    )
+    from ..data_model.validation.pipeline.orchestrator import (  # ruff: ignore[import-outside-top-level]
         ABCPublicationInterrupted,
-        publish_validation_outputs,
+        publish,
     )
 
     logger = logging.getLogger("SuPy")
     was_disabled = logger.disabled
+    report = None
     try:
         if out_format == "json":
             # The configured handler may hold the original stdout stream,
             # beyond redirect_stdout. Typed reports carry these diagnostics.
             logger.disabled = True
-        gate_clash_issues: list = []
-        gate_prepared_entry: list = []
-        (
-            ok_experimental,
-            restrictions_violated,
-            read_error,
-            preloaded_user_data,
-        ) = _experimental_features_restriction_with_data(
-            user_yaml_file,
-            mode,
-            source_text=source_text,
-            declash=True,
-            first_phase="A",
-            clash_issues_out=gate_clash_issues,
-            prepared_entry_out=gate_prepared_entry,
-        )
-
-        prepared = gate_prepared_entry[0] if gate_prepared_entry else None
-        if not ok_experimental:
-            if read_error:
-                refusal_issue = (
-                    prepared.refusal.issues[0]
-                    if prepared and prepared.refusal and prepared.refusal.issues
-                    else None
-                )
-                return _emit_pipeline_startup_error(
-                    read_error,
-                    out_format=out_format,
-                    command=command_str,
-                    started_at=started_at,
-                    code="yaml_read_failed",
-                    issue_code=refusal_issue.code if refusal_issue else None,
-                    rule_id=refusal_issue.rule_id if refusal_issue else None,
-                    findings=(
-                        [refusal_issue.to_finding_dict()]
-                        if refusal_issue is not None
-                        else []
-                    ),
-                    data={"file": str(user_yaml_file)},
-                )
-            if not continue_on_error:
-                # The run stops here, so each value written in two places is
-                # listed beside the policy error, as the library lists it.
-                clash_errors = [
-                    issue.to_finding_dict() for issue in gate_clash_issues
-                ]
-                if out_format == "json":
-                    from ..data_model.validation.engine import (  # ruff: ignore[import-outside-top-level]
-                        build_experimental_feature_issues,
-                    )
-
-                    startup_policy_issues = build_experimental_feature_issues(
-                        prepared.document if prepared else preloaded_user_data,
-                        mode=mode,
-                        phase="A",
-                    )
-                    notice_findings = [
-                        issue.to_finding_dict()
-                        for issue in (
-                            prepared.notice if prepared and prepared.notice else ()
-                        )
-                    ]
-                    startup_findings = [
-                        *notice_findings,
-                        *clash_errors,
-                        *(issue.to_finding_dict() for issue in startup_policy_issues),
-                    ]
-                    return _emit_pipeline_startup_error(
-                        "Configuration contains experimental features restricted in public mode.",
-                        out_format=out_format,
-                        command=command_str,
-                        started_at=started_at,
-                        code="experimental_features_restricted",
-                        rule_id="experimental_features",
-                        findings=startup_findings,
-                        data={
-                            "file": str(user_yaml_file),
-                            "mode": mode,
-                            "restrictions": restrictions_violated,
-                        },
-                        extra_errors=clash_errors,
-                    )
-                _print_experimental_features_restriction(
-                    restrictions_violated, clash_errors
-                )
-                return 1
-
         # Reports carry the diagnostics. Internal progress must never
         # contaminate the one public JSON envelope on stdout.
         with silent_supy_logger(), redirect_stdout(io.StringIO()):
-            # One in-memory run; the outputs are written once, at the
-            # end. Policy findings come from the engine's own check.
-            report, document = validate_for_publication(
-                user_yaml_file,
-                mode=mode,
-                forcing=forcing,
-                science_fixes=science_fixes,
-                continue_on_error=continue_on_error,
-                source_text=source_text,
-                _prepared_entry=prepared,
+            report = validate(
+                file,
+                ValidationOptions(
+                    mode=mode,
+                    forcing=forcing,
+                    science_fixes=science_fixes,
+                    continue_on_error=continue_on_error,
+                    render_document=True,
+                ),
             )
-            result = publish_validation_outputs(
-                user_yaml_file,
-                report.phases,
-                document.text if document is not None else None,
-                document.phases if document is not None else (),
-                mode=mode,
-                science_fixes=science_fixes,
-            )
+            publication = publish(report)
     except ABCPublicationInterrupted as exc:
         # Name the outputs left inconsistent before the interrupt
         # propagates; Click would otherwise print only "Aborted!".
         logger.disabled = was_disabled
-        _emit_pipeline_startup_error(
-            _interrupted_publication_message(exc),
+        _emit_full_result(
+            report,
+            file,
+            _interrupted_publication(exc),
             out_format=out_format,
             command=command_str,
             started_at=started_at,
-            code="output_publication_interrupted",
-            data={
-                "file": user_yaml_file,
-                "evidence_dir": str(exc.evidence_dir),
-                "unrestored_outputs": [
-                    {
-                        "path": str(item.path),
-                        "error": item.error,
-                        "backup": str(item.backup) if item.backup else None,
-                    }
-                    for item in exc.unrestored
-                ],
-            },
-            verdict="incomplete",
+            unrestored=exc.unrestored,
         )
         raise
-    except ABCOutputError as exc:
-        return _emit_pipeline_startup_error(
-            str(exc),
-            out_format=out_format,
-            command=command_str,
-            started_at=started_at,
-            code="output_write_failed",
-            data={"file": user_yaml_file, "evidence_dir": str(exc.evidence_dir)},
-            verdict="incomplete",
-        )
-    except Exception as exc:
-        # Keep rollback-failure notes a non-OSError publication failure carries.
-        notes = [str(note) for note in getattr(exc, "__notes__", ())]
-        return _emit_pipeline_startup_error(
-            "; ".join([str(exc), *notes]),
-            out_format=out_format,
-            command=command_str,
-            started_at=started_at,
-            code="pipeline_execution_failed",
-            data={"file": user_yaml_file},
-            verdict="incomplete",
-        )
     finally:
         logger.disabled = was_disabled
 
-    return _render_pipeline_result(
-        result.phases,
-        result.report_path,
-        result.yaml_path,
+    return _emit_full_result(
+        report,
+        file,
+        publication,
         out_format=out_format,
         command=command_str,
         started_at=started_at,
-        evidence_dir=result.evidence_dir,
-        cleanup_warning=result.cleanup_warning,
     )
 
 

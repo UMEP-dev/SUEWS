@@ -7,6 +7,7 @@ from ...core.state import SOILSTORE_DRY_START_MM, SurfaceInitialState
 from ...core.type import (
     is_biogenic_co2_active,
     is_ohm_active_for_storage_heat,
+    resolve_snow_use_code,
 )
 from ..applicability import (
     decide_rule_applicability,
@@ -472,12 +473,18 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
       the capacity is below 10 mm, zero included, a null value or one above
       the capacity (including the 150 mm default of an omitted value) is an
       error that needs user input.
+    - The soil store capacity of a surface with cover must not be negative.
+      This applies to the paved, building, evergreen, deciduous, grass and
+      bare soil surfaces, not to water, whose soil store is not used.
+    - With snow on, the soil store that a paved or building surface starts
+      with must not exceed the capacity of that surface.
     """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
     results = []
     spartacus_enabled = view.physics.is_spartacus_enabled
+    snow_on = resolve_snow_use_code(view.physics.read("snow_use", 0)) == 1
     complete = not view.physics.rejected
     specialist_errors = _specialist_errors(context, view) if complete else set()
 
@@ -685,6 +692,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                             site_idx,
                             site_gridid,
                             sfr_value,
+                            snow_on=snow_on,
                         )
                     )
 
@@ -1515,10 +1523,24 @@ SOILSTORE_OMITTED_DEFAULT_MM = float(
 )
 
 
+#: Surfaces that keep an initial ``soilstore`` above the capacity with snow on;
+#: without snow, and on the vegetated surfaces, the excess goes to runoff.
+_SNOW_KEEPS_EXCESS_SOILSTORE = frozenset({"paved", "bldgs"})
+
+
 def _check_initial_soilstore(
-    site, surface_type: str, surface_props: Mapping, site_idx: int, site_gridid, sfr: float
+    site,
+    surface_type: str,
+    surface_props: Mapping,
+    site_idx: int,
+    site_gridid,
+    sfr: float,
+    *,
+    snow_on: bool,
 ) -> list[ValidationResult]:
     """Check one active non-water surface's initial ``soilstore`` against capacity.
+
+    A negative ``soil_store_capacity`` is an error on the capacity itself.
 
     Any initial ``soilstore`` from zero to ``soil_store_capacity`` is valid
     (gh#2697). Below 10 mm on a positive capacity, an explicit value is kept
@@ -1526,8 +1548,10 @@ def _check_initial_soilstore(
     10 mm (zero included), a null value or one above the capacity, including
     the 150 mm default of an omitted value, cannot be repaired automatically
     and is reported as ``needs_input``; capacities of at least 10 mm are left
-    to the ``soilstore_initialisation`` planner. The omitted default is
-    evaluated so YAML and materialised model inputs agree.
+    to the ``soilstore_initialisation`` planner, except on paved and building
+    surfaces with *snow_on*, where a store above the capacity stops the run
+    and is an error too. The omitted default is evaluated so YAML and
+    materialised model inputs agree.
     """
     cap_entry = next(
         (
@@ -1540,11 +1564,32 @@ def _check_initial_soilstore(
     cap_val = read_field(
         {"soil_store_capacity": cap_entry}, "soil_store_capacity"
     ).or_none()
-    if cap_val is None or cap_val < 0.0:
+    if cap_val is None:
         return []
+    results = []
+    if cap_val < 0.0:
+        results.append(
+            ValidationResult(
+                status="ERROR",
+                category="LAND_COVER",
+                code="value.out_of_range",
+                parameter=f"land_cover.{surface_type}.soil_store_capacity",
+                path=(
+                    f"sites[{site_idx}].properties.land_cover.{surface_type}"
+                    ".soil_store_capacity"
+                ),
+                site_index=site_idx,
+                site_gridid=site_gridid,
+                message=(
+                    f"Surface '{surface_type}' has soil_store_capacity="
+                    f"{cap_val:g} mm; the smallest value is 0 mm (no soil store)."
+                ),
+                verdict="needs_input",
+            )
+        )
     surf_state = read_section(site.raw, "initial_states", surface_type).or_default()
     if surf_state is None:
-        return []
+        return results
     if "soilstore" in surf_state:
         state_key = "soilstore"
         cur_entry = surf_state.get(state_key)
@@ -1559,21 +1604,22 @@ def _check_initial_soilstore(
         omitted = True
     current = read_field({"soilstore": cur_entry}, "soilstore")
     if current.state in {"placeholder", "malformed"}:
-        return []
+        return results
     cur_val = current.or_none()
     parameter = f"initial_states.{surface_type}.{state_key}"
 
     condition = initial_soilstore_condition(
         sfr=sfr, capacity=cap_val, store=cur_val, dry_start_mm=SOILSTORE_DRY_START_MM
     )
+    provenance_note = (
+        f" (omitted {state_key} defaults to {SOILSTORE_OMITTED_DEFAULT_MM:g} mm)"
+        if omitted
+        else ""
+    )
     if condition in {"needs_input", "zero_capacity"}:
-        provenance_note = (
-            f" (omitted {state_key} defaults to {SOILSTORE_OMITTED_DEFAULT_MM:g} mm)"
-            if omitted
-            else ""
-        )
         current_label = "null" if current.state == "null" else f"{cur_val:g} mm"
         return [
+            *results,
             ValidationResult(
                 status="ERROR",
                 category="INITIAL_STATES",
@@ -1601,8 +1647,39 @@ def _check_initial_soilstore(
             )
         ]
 
+    if (
+        snow_on
+        and surface_type in _SNOW_KEEPS_EXCESS_SOILSTORE
+        and cur_val is not None
+        and cur_val > cap_val
+    ):
+        return [
+            *results,
+            ValidationResult(
+                status="ERROR",
+                category="INITIAL_STATES",
+                code="value.out_of_range",
+                parameter=parameter,
+                site_index=site_idx,
+                site_gridid=site_gridid,
+                message=(
+                    f"Surface '{surface_type}' has initial {state_key} "
+                    f"{cur_val:g} mm{provenance_note} above soil_store_capacity="
+                    f"{cap_val:g} mm. With snow on, the model does not move the "
+                    "excess on this surface to runoff, and the run stops."
+                ),
+                suggested_value=(
+                    f"Set {state_key} to at most {cap_val:g} mm."
+                    if cap_val >= 0.0
+                    else "Correct soil_store_capacity first."
+                ),
+                verdict="needs_input",
+            )
+        ]
+
     if not omitted and condition == "dry":
         return [
+            *results,
             ValidationResult(
                 status="WARNING",
                 category="INITIAL_STATES",
@@ -1622,7 +1699,7 @@ def _check_initial_soilstore(
                 ),
             )
         ]
-    return []
+    return results
 
 
 def _output(view: TypedConfigView) -> Mapping | None:

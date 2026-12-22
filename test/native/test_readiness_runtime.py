@@ -337,9 +337,8 @@ def test_checkpoint_timestep_mismatch_rejected_across_readiness_and_run(
         sim_600.run(start_date=first_600, end_date=end_600, n_jobs=1)
 
 
-def _shrink_ehc_layers_to_two(data: dict) -> None:
-    """Configure valid EHC (storage_heat=5) with nlayer=2 instead of sample's 3."""
-    data["model"]["physics"]["storage_heat"] = {"value": "ehc"}
+def _shrink_layers_to_two(data: dict) -> None:
+    """Configure valid layer inputs with nlayer=2 instead of the sample's 3."""
     site = data["sites"][0]
     vl = site["properties"]["vertical_layers"]
     vl["nlayer"] = {"value": 2}
@@ -363,7 +362,8 @@ def test_checkpoint_ehc_dimension_mismatch_rejected_across_readiness_and_run(
     _, ckpt_3layer, part2_contiguous, _ = _build_short_checkpoint(tmp_path)
 
     def _mutate_ehc_2layer(data: dict) -> None:
-        _shrink_ehc_layers_to_two(data)
+        _shrink_layers_to_two(data)
+        data["model"]["physics"]["storage_heat"] = {"value": "ehc"}
         data["model"]["control"].update({
             "start_time": str(part2_contiguous.index[0]),
             "end_time": str(part2_contiguous.index[-1]),
@@ -402,6 +402,63 @@ def test_checkpoint_ehc_dimension_mismatch_rejected_across_readiness_and_run(
             end_date=part2_contiguous.index[-1],
             n_jobs=1,
         )
+
+
+def test_checkpoint_layer_mismatch_rejected_without_a_scheme_that_reads_layers(
+    tmp_path: Path,
+) -> None:
+    """A saved state with 3 layers cannot continue with 2 under OHM either (#3046).
+
+    OHM reads no layers, but the saved state still carries them. The check and
+    the run give both numbers.
+    """
+    _, ckpt_3layer, part2_contiguous, _ = _build_short_checkpoint(tmp_path)
+
+    def _mutate_2layer(data: dict) -> None:
+        _shrink_layers_to_two(data)
+        data["model"]["control"].update({
+            "start_time": str(part2_contiguous.index[0]),
+            "end_time": str(part2_contiguous.index[-1]),
+        })
+
+    cfg_2layer = _copy_sample_case(tmp_path / "ckpt_layers", mutator=_mutate_2layer)
+    rep = supy.validate_config(cfg_2layer, forcing="on", checkpoint=ckpt_3layer)
+    assert rep.verdict == "cannot_run"
+    (message,) = [i.message for i in rep.errors if i.rule_id == "restart_readiness"]
+    assert "nlayer = 3" in message and "nlayer = 2" in message
+
+    sim = SUEWSSimulation.from_checkpoint(cfg_2layer, ckpt_3layer)
+    sim.update_forcing(part2_contiguous)
+    with pytest.raises(RuntimeError, match=r"nlayer = 3.*nlayer = 2"):
+        sim.run(
+            start_date=part2_contiguous.index[0],
+            end_date=part2_contiguous.index[-1],
+            n_jobs=1,
+        )
+
+
+def test_unread_layer_block_never_stops_a_run(tmp_path: Path) -> None:
+    """A block no scheme reads changes neither the run nor its output (#3046)."""
+
+    def _break_layers(data: dict) -> None:
+        data["sites"][0]["properties"]["vertical_layers"].update({
+            "nlayer": 0,
+            "ndepth": 4,
+            "height": [0, 1, 2, 3, 4, 5],
+            "building_frac": [None],
+            "roofs": None,
+            "walls": [],
+        })
+
+    outputs = []
+    for name, mutator in (("sample", None), ("broken", _break_layers)):
+        cfg_path = _copy_sample_case(tmp_path / name, mutator=mutator)
+        assert supy.validate_config(cfg_path, forcing="on").verdict == "run_ready"
+        sim = SUEWSSimulation(cfg_path)
+        start = sim.forcing.df.index[0]
+        output = sim.run(start_date=start, end_date=start + pd.Timedelta(hours=2))
+        outputs.append(output.df)
+    pd.testing.assert_frame_equal(outputs[1], outputs[0], check_exact=True)
 
 
 def test_check_readiness_matches_run_for_omitted_storage_heat_default(

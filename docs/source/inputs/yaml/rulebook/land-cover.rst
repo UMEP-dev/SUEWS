@@ -383,6 +383,11 @@ enables biogenic CO2.
   the capacity is below 10 mm, zero included, a null value or one above
   the capacity (including the 150 mm default of an omitted value) is an
   error that needs user input.
+- The soil store capacity of a surface with cover must not be negative.
+  This applies to the paved, building, evergreen, deciduous, grass and
+  bare soil surfaces, not to water, whose soil store is not used.
+- With snow on, the soil store that a paved or building surface starts
+  with must not exceed the capacity of that surface.
 
 .. container:: rulebook-refs
 

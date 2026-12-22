@@ -8957,6 +8957,31 @@ class SUEWSConfig(DataModelBase):
 
         return df
 
+    def _to_run_df_state(self) -> pd.DataFrame:
+        """Return the state a run starts from.
+
+        As :meth:`to_df_state`, but a ``vertical_layers`` block that no active
+        scheme reads and that ``df_state`` cannot represent is left out, as the
+        engine export does, so it never stops a run. The configuration itself
+        keeps the block.
+        """
+        sites = [
+            site.model_copy(
+                update={
+                    "properties": site.properties.model_copy(
+                        update={"vertical_layers": None}
+                    )
+                }
+            )
+            if (layers := getattr(site.properties, "vertical_layers", None)) is not None
+            and layers.is_unread_and_unexportable()
+            else site
+            for site in self.sites
+        ]
+        if all(new is old for new, old in zip(sites, self.sites, strict=True)):
+            return self.to_df_state()
+        return self.model_copy(update={"sites": sites}).to_df_state()
+
     @classmethod
     def from_df_state(cls, df: pd.DataFrame) -> "SUEWSConfig":
         """Create config from DataFrame state format.

@@ -181,7 +181,7 @@ CONTAINS
                ! Compute PAI considering only bldg and paved (impervious) surface types
                PAI_canyon = sfr_surf(BldgSurf)/(sfr_surf(PavSurf) + sfr_surf(BldgSurf))
 
-               ! Normalise the building FAI by the paved + bldg surface fractions, 
+               ! Normalise the building FAI by the paved + bldg surface fractions,
                ! so that computed relative to impervious surfaces only, rather than the whole grid
                ! (for consistency with PAI above)
                FAI_canyon = fai_bldg_use/(sfr_surf(PavSurf) + sfr_surf(BldgSurf))

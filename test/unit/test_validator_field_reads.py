@@ -119,6 +119,32 @@ def test_a_misspelt_key_without_a_default_leaves_the_check_running():
 
 
 @pytest.mark.parametrize(
+    "written",
+    [
+        pytest.param({"veg_scale": [1.0, 1.0, 1.0], "veg_scalex": 2.0}, id="beside"),
+        pytest.param({"vegetation_scale": 2.0}, id="unlike"),
+    ],
+)
+def test_other_unknown_keys_hold_nothing_back(written):
+    """The field is in the file, or nothing says that the key stands for it."""
+    data = configurations()["ehc_spartacus"]
+    layers = data["sites"][0]["properties"]["vertical_layers"]
+    del layers["veg_scale"]
+    layers |= written
+    assert "spartacus_geometry" not in _held_by(data)
+
+
+def test_a_key_from_an_older_schema_is_not_a_misspelling():
+    data = configurations()["sample"]
+    surface = data["sites"][0]["properties"]["land_cover"]["evetr"]
+    surface["beta_bioco2"] = surface.pop("beta_bio_co2")
+    held_by = _held_by(data)
+    assert "sites[0].properties.land_cover.evetr.beta_bioco2" not in {
+        key for keys in held_by.values() for key in keys
+    }
+
+
+@pytest.mark.parametrize(
     ("option", "written"),
     [
         ("leaf_area_index", {"value": 1, "valuee": 2}),

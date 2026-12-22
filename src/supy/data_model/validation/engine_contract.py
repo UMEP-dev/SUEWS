@@ -876,11 +876,7 @@ def _shadowed_fields(root, path, data):
     *parent, key = path
     model = _model_at(root, parent)
     block = read_raw_path(data, field_label(tuple(parent))) if parent else data
-    if (
-        model is None
-        or not isinstance(block, Mapping)
-        or _legacy_yaml_key_suggestion(key) is not None
-    ):
+    if model is None or not isinstance(block, Mapping):
         return
     for name, field in model.model_fields.items():
         if (
@@ -888,6 +884,7 @@ def _shadowed_fields(root, path, data):
             or any(spelling in block for spelling in spellings_of(None, name))
             or field.is_required()
             or field.get_default(call_default_factory=True) is None
+            or _legacy_yaml_key_suggestion(key) is not None
         ):
             continue
         shadowed = _ShadowedField((*parent, name))

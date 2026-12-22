@@ -23,6 +23,7 @@ def function_name(context):
 
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
+from functools import lru_cache
 import logging
 from types import MappingProxyType
 from typing import Any, Literal, Optional
@@ -640,6 +641,7 @@ _COMPACT_SITE_ENTRY_FIELDS: frozenset[str] = frozenset({
 })
 
 
+@lru_cache(maxsize=8192)
 def _split_field_path_segments(path: str) -> tuple[str, ...]:
     """Split a dotted/bracketed schema field pattern into non-empty segments.
 
@@ -698,6 +700,8 @@ def _field_paths_overlap(path_a: str, path_b: str | tuple[str, ...]) -> bool:
     segs_b = path_b if concrete else _split_field_path_segments(path_b)
     if not segs_a or not segs_b:
         return False
+    if concrete and "**" not in segs_a:
+        return all(a in {"*", b} for a, b in zip(segs_a, segs_b, strict=False))
 
     memo: dict[tuple[int, int], bool] = {}
 

@@ -1141,7 +1141,7 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
     model_config = ConfigDict(title="Evergreen Trees")
     fai_evergreen_tree: Optional[FlexibleRefValue(float)] = Field(
         default=None,
-        description="Frontal area index of evergreen trees",
+        description="Frontal area index of evergreen trees, referenced to the full grid area",
         json_schema_extra={
             "unit": "1",
             "display_name": "Evergreen Tree Frontal Area Index",
@@ -1235,7 +1235,7 @@ class DectrProperties(VegetatedSurfaceProperties):
     model_config = ConfigDict(title="Deciduous Trees")
     fai_deciduous_tree: Optional[FlexibleRefValue(float)] = Field(
         default=None,
-        description="Frontal area index of deciduous trees",
+        description="Frontal area index of deciduous trees, referenced to the full grid area",
         json_schema_extra={
             "unit": "1",
             "display_name": "Deciduous Tree Frontal Area Index",

@@ -1656,7 +1656,7 @@ class BldgsProperties(
     faibldg: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         default=None,
-        description="Frontal area index of buildings",
+        description="Frontal area index of buildings, referenced to the full grid area",
         json_schema_extra={
             "unit": "1",
             "display_name": "Building Frontal Area Index",

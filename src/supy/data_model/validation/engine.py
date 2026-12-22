@@ -54,6 +54,7 @@ from ..core.physics_orthogonal import (
     include_qf_token,
     storage_heat_qf_paths,
 )
+from ..core.physics_written import find_numeric_option_codes, respell_options
 from ..core.profile import (
     normalise_hourly_profile_keys_in_raw_config,
     normalise_ten_minute_profile_keys_in_raw_config,
@@ -1293,9 +1294,16 @@ def _prepare_validation_entry(
         if error is None and not isinstance(source, (BaseModel, ReadOnlyModelProxy))
         else None
     )
+    # A live configuration dumps codes that no user wrote.
+    numeric_codes = (
+        find_numeric_option_codes(document)
+        if error is None and not isinstance(source, (BaseModel, ReadOnlyModelProxy))
+        else ()
+    )
     entry = PreparedEntry(
         captured=raw_data, ranked=ranked.document, document=document, source_label=label,
-        notice=tuple(notices), clashes=clashes, refusal=error, invalid=ranked.invalid,
+        notice=tuple(notices), clashes=clashes, refusal=error,
+        invalid=(*ranked.invalid, *numeric_codes),
         written_switch_paths=written_switch,
         written_paths=written_all,
         provenance=doc_provenance,
@@ -1909,6 +1917,9 @@ def _restore_publication_physics(data: Any, publication_input: Any) -> Any:
     out_model = dict(data_model)
     out_model["physics"] = thaw_copy(pub_model["physics"])
     out["model"] = out_model
+    # A live configuration carries option codes, which a file cannot (gh#2913).
+    if find_numeric_option_codes(out):
+        respell_options(out)
     return out
 
 

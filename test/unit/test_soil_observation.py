@@ -182,7 +182,7 @@ def test_confirmed_migration_preserves_units_references_and_method(observed_conf
     assert obs["bulk_density"] == {"value": 1250.0, "ref": ref}
     assert obs["soil_not_rocks"] == 0.8
     assert "smcap" not in obs
-    assert migrated["model"]["physics"]["soil_moisture"]["value"] == "observed"
+    assert migrated["model"]["physics"]["soil_moisture"] == "observed"
     assert SchemaMigrator().migrate(migrated) == migrated
     captured = capsys.readouterr()
     assert f"original method {method}" in captured.out + captured.err

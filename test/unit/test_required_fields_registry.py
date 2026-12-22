@@ -942,7 +942,7 @@ def test_validate_for_engine_enforces_non_null_ref_values_and_waterdist() -> Non
     """SUEWSConfig.validate_for_engine owns both RefValue null and waterdist checks."""
     # ARRANGE: mutate min_res_bioco2.value = None under active biogenic CO2 (method 22).
     raw = _load_sample_raw()
-    raw["model"]["physics"]["emissions"] = {"value": 22}
+    raw["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "bellucco_local"}}
     cfg = SUEWSConfig.from_dict(raw)
     cfg.sites[0].properties.land_cover.grass.min_res_bioco2.value = None
 

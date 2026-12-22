@@ -1,0 +1,328 @@
+"""Physics options are written by name; the converter names old codes (gh#2913).
+
+A configuration file or mapping gives each physics option by its written form
+(``stability: CN98``). A numeric code is refused with a message that shows the
+form to write and names the converter, and the converter writes the names for
+every code of every published schema. The model itself, ``df_state`` and Python
+construction still hold the codes.
+"""
+
+import copy
+from importlib.resources import files
+from pathlib import Path
+
+import jsonschema
+import pytest
+import yaml
+
+from supy.data_model.configuration.publisher import generate_json_schema
+from supy.data_model.configuration.version import (
+    CURRENT_SCHEMA_VERSION,
+    SCHEMA_VERSIONS,
+)
+from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.model import ModelPhysics
+from supy.data_model.core.physics_families import (
+    MODEL_PHYSICS_ENUM_FIELDS,
+    STEBBS_PHYSICS_ENUM_FIELDS,
+)
+import supy.data_model.core.physics_written as written
+from supy.data_model.validation import validate_config
+from supy.suews_sim import SUEWSSimulation
+from supy.util.converter.yaml_upgrade import (
+    YamlUpgradeError,
+    to_current_schema,
+    upgrade_yaml,
+)
+
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.cfg,
+    pytest.mark.contract("C-MIGRATE", "C-STRICT", "C-SAVE"),
+]
+
+FORMS = written.WRITTEN_FORMS
+REFUSED = {("storage_heat", 3), ("storage_heat", 4)}  # AnOHM, ESTM
+CASES = [
+    pytest.param(field, code, id=f"{field}-{code}")
+    for field, forms in FORMS.items()
+    for code in forms
+    if (field, code) not in REFUSED
+]
+REF = {"desc": "site survey"}
+RELEASES = Path(__file__).resolve().parents[1] / "fixtures" / "release_configs"
+
+
+def _document(field, value, label=CURRENT_SCHEMA_VERSION):
+    """A document that gives only *field*, in the block it belongs to."""
+    block = {field: value}
+    if field in STEBBS_PHYSICS_ENUM_FIELDS:
+        block = {"stebbs": block}
+    return {"schema_version": label, "model": {"physics": block}}
+
+
+def _code(physics, field):
+    """The code *physics* (a mapping or model) holds for *field*."""
+    if not isinstance(physics, ModelPhysics):
+        physics = ModelPhysics(**physics)
+    owner = physics.stebbs if field in STEBBS_PHYSICS_ENUM_FIELDS else physics
+    value = getattr(owner, field)
+    return int(getattr(value, "value", value))
+
+
+@pytest.fixture
+def sample():
+    text = files("supy").joinpath("sample_data", "sample_config.yml").read_text(encoding="utf-8")
+    return yaml.safe_load(text)
+
+
+def _set(document, field, value):
+    physics = document["model"]["physics"]
+    owner = physics["stebbs"] if field in STEBBS_PHYSICS_ENUM_FIELDS else physics
+    if field == "snow_use":
+        owner.pop("snow", None)
+    if field == "laimethod":
+        owner.pop("leaf_area_index", None)
+    if field == "ohm_inc_qf":
+        owner["storage_heat"] = "dyohm"  # ``ohm`` holds the choice itself
+    owner[field] = value
+
+
+# -- The converter -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("field", "code"), CASES)
+def test_converted_code_selects_the_same_option(field, code):
+    """Every code of every option converts to a name that reads as that code."""
+    for value in (code, {"value": code}, {"value": code, "ref": REF}):
+        source = _document(field, value, "2026.6.dev32")
+        before = copy.deepcopy(source)
+
+        converted = to_current_schema(source).document
+
+        assert source == before
+        assert not written.find_numeric_option_codes(converted)
+        physics = converted["model"]["physics"]
+        assert _code(physics, field) == _code(before["model"]["physics"], field) == code
+        if isinstance(value, dict) and "ref" in value:
+            assert REF["desc"] in yaml.safe_dump(physics)
+
+
+@pytest.mark.parametrize(
+    "label",
+    [v for v in SCHEMA_VERSIONS if v not in {"0.1", CURRENT_SCHEMA_VERSION}],
+)
+def test_every_published_schema_converts_every_code(label):
+    """The dev33 step runs on the route from each published schema version."""
+    source = "2026.6.5" if label == "2026.5" else None  # two shapes share 2026.5
+    for field, forms in FORMS.items():
+        for code in forms:
+            # An older file with observed soil moisture converts only together
+            # with its forcing (gh#2042), so that option is left out here.
+            if (field, code) in REFUSED or (field == "soil_moisture" and code):
+                continue
+            converted = to_current_schema(
+                _document(field, {"value": code}, label), from_ver=source
+            )
+            physics = converted.document["model"]["physics"]
+            assert not written.find_numeric_option_codes(converted.document), (
+                field,
+                code,
+                physics,
+            )
+            assert _code(physics, field) == code, (field, code, physics)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [*sorted(RELEASES.glob("*.yml")), *sorted((RELEASES / "saved").glob("*.yml"))],
+    ids=lambda p: f"{p.parent.name}-{p.stem}",
+)
+def test_release_configurations_convert_to_names(path, tmp_path):
+    """The configurations each release shipped and saved leave no code behind."""
+    target = tmp_path / "current.yml"
+    upgrade_yaml(path, target, from_ver=path.stem)
+    document = yaml.safe_load(target.read_text(encoding="utf-8"))
+
+    assert not written.find_numeric_option_codes(document)
+    assert written.respell_options(document) == []
+
+
+def test_converting_a_current_file_names_its_codes(sample, tmp_path):
+    """The loader's message sends a current file with codes to the converter."""
+    _set(sample, "stability", {"value": 4, "ref": REF})
+    source = tmp_path / "coded.yml"
+    source.write_text(yaml.safe_dump(sample, sort_keys=False), encoding="utf-8")
+    target = tmp_path / "named.yml"
+
+    upgrade_yaml(source, target)
+
+    physics = yaml.safe_load(target.read_text(encoding="utf-8"))["model"]["physics"]
+    assert physics["stability"] == {"value": "BH71", "ref": REF}
+    assert _code(SUEWSConfig.from_yaml(str(target)).model.physics, "stability") == 4
+
+
+@pytest.mark.parametrize("label", ["2026.4", "2026.6.dev32", CURRENT_SCHEMA_VERSION],
+                         ids=["release", "previous", "current"])
+@pytest.mark.parametrize(
+    ("field", "code", "name"),
+    [
+        ("stability", 0, "CN98"),
+        ("stability", 1, "CN98"),
+        ("roughness_length_momentum", 5, "macdonald"),
+    ],
+)
+def test_reserved_code_is_not_converted(label, field, code, name, tmp_path):
+    """A reserved code has no name: only the author can say what was meant."""
+    source = tmp_path / "reserved.yml"
+    source.write_text(yaml.safe_dump(_document(field, code, label)), encoding="utf-8")
+    target = tmp_path / "out.yml"
+
+    with pytest.raises(YamlUpgradeError, match=f"reserved code {code}") as error:
+        upgrade_yaml(source, target)
+
+    assert f"model.physics.{field}" in str(error.value)
+    assert name in str(error.value)
+    assert not target.exists()
+
+
+def test_no_ohm_choice_is_lost_when_the_two_options_fold():
+    """``ohm_inc_qf`` folds under ``ohm`` and stays flat for any other method."""
+    ohm = {"storage_heat": {"value": 1}, "ohm_inc_qf": {"value": 1}}
+    dyohm = {"storage_heat": {"value": 6}, "ohm_inc_qf": {"value": 1}}
+    for physics in (ohm, dyohm):
+        written.respell_options({"model": {"physics": physics}})
+
+    assert ohm == {"storage_heat": {"ohm": {"include_qf": True}}}
+    assert dyohm == {
+        "storage_heat": "dyohm",
+        "ohm_inc_qf": "include",
+    }
+
+
+# -- The loader ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("wrapped", [False, True], ids=["bare", "wrapped"])
+@pytest.mark.parametrize("field", list(FORMS))
+def test_loader_refuses_a_code(sample, field, wrapped, tmp_path):
+    """Both layouts are refused, with the name to write and the converter."""
+    code = max(c for c in FORMS[field] if (field, c) not in REFUSED)
+    _set(sample, field, {"value": code} if wrapped else code)
+    path = tmp_path / "coded.yml"
+    path.write_text(yaml.safe_dump(sample, sort_keys=False), encoding="utf-8")
+
+    for load in (
+        lambda: SUEWSConfig.from_yaml(str(path)),
+        lambda: SUEWSConfig.from_dict(copy.deepcopy(sample)),
+    ):
+        with pytest.raises(ValueError, match="codes are no longer read") as error:
+            load()
+        message = str(error.value)
+        assert f"{field}: {code}" in message
+        assert written._flow(FORMS[field][code]) in message
+        assert "`suews convert`" in message
+
+
+def test_loader_names_every_code_at_once(sample):
+    _set(sample, "stability", 3)
+    _set(sample, "setpoint", {"value": 2})
+    with pytest.raises(ValueError, match="codes are no longer read") as error:
+        SUEWSConfig.from_dict(sample)
+    assert "model.physics.stability: 3 -> `stability: CN98`" in str(error.value)
+    assert "model.physics.stebbs.setpoint: 2 -> `setpoint: scheduled`" in str(
+        error.value
+    )
+
+
+def test_validate_reports_each_code(sample):
+    """``validate_config`` gives one finding per code, at the option's path."""
+    _set(sample, "stability", 3)
+    _set(sample, "setpoint", {"value": 2})
+
+    report = validate_config(sample, mode="dev", forcing="off")
+
+    assert not report.is_valid
+    found = [f for f in report.findings if "no longer read" in f["message"]]
+    assert {f["yaml_path"] for f in found} == {
+        "model.physics.stability",
+        "model.physics.stebbs.setpoint",
+    }
+    assert {f["code"] for f in found} == {"scheme.unknown_name"}
+    assert len(found) == 2
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "refused"),
+    [
+        ("snow", True, False),
+        ("snow", False, False),
+        ("same_albedo_wall", False, False),
+        ("control_ehc_stability", False, False),
+        ("control_ehc_stability", True, True),
+        ("water_use", True, True),
+        ("soil_moisture", False, True),
+    ],
+)
+def test_boolean_is_read_only_where_it_is_the_options_own_state(
+    field, value, refused
+):
+    """YAML reads an unquoted ``off`` as false; elsewhere it stands for a code."""
+    block = {field: value}
+    if field in STEBBS_PHYSICS_ENUM_FIELDS:
+        block = {"stebbs": block}
+    found = written.find_numeric_option_codes({"model": {"physics": block}})
+    assert bool(found) is refused
+
+
+def test_older_file_with_codes_still_loads(sample):
+    """A file labelled with an older schema is converted in memory, as before."""
+    sample["schema_version"] = "2026.6.dev32"
+    _set(sample, "stability", 4)
+    assert _code(SUEWSConfig.from_dict(sample).model.physics, "stability") == 4
+
+
+# -- Saved configurations --------------------------------------------------------
+
+
+def test_saved_configuration_names_its_options(sample, tmp_path):
+    """``to_yaml`` writes names, and the file reads back as the same options."""
+    config = SUEWSConfig.from_dict(sample)
+    path = tmp_path / "saved.yml"
+    config.to_yaml(str(path))
+
+    saved = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert not written.find_numeric_option_codes(saved)
+    reloaded = SUEWSConfig.from_yaml(str(path))
+    for name in (*MODEL_PHYSICS_ENUM_FIELDS, *STEBBS_PHYSICS_ENUM_FIELDS):
+        assert _code(reloaded.model.physics, name) == _code(config.model.physics, name)
+
+
+def test_update_config_takes_names_and_refuses_codes():
+    sim = SUEWSSimulation.from_sample_data()
+    sim.update_config({"model": {"physics": {"stability": "BH71"}}})
+    assert _code(sim.config.model.physics, "stability") == 4
+    with pytest.raises(ValueError, match="codes are no longer read"):
+        sim.update_config({"model": {"physics": {"stability": 3}}})
+    assert _code(sim.config.model.physics, "stability") == 4
+
+
+# -- The published JSON schema ---------------------------------------------------
+
+
+def test_json_schema_lists_names_and_refuses_codes(sample):
+    current = jsonschema.Draft7Validator(generate_json_schema())
+    previous = jsonschema.Draft7Validator(generate_json_schema("2026.6.dev32"))
+    current.validate(sample)
+    _set(sample, "stability", {"value": 3})
+    assert [list(e.path) for e in current.iter_errors(sample)] == [
+        ["model", "physics", "stability"]
+    ]
+    stability = current.schema["$defs"]["ModelPhysics"]["properties"]["stability"]
+    assert stability["anyOf"][0] == {"enum": ["hoegstrom", "CN98", "BH71"]}
+    assert stability["default"] == "CN98"
+    assert not [
+        e
+        for e in previous.iter_errors(_document("stability", {"value": 3}))
+        if "stability" in e.path
+    ]

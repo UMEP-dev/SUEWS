@@ -1347,12 +1347,13 @@ def test_old_schema_clashes_survive_conversion(tmp_path, label, kind, ranked_mod
         f"model.{expected}"
     ]
     [checked] = ranked_models
-    for model in (checked, yaml.safe_load(document.text)["model"]):
+    published = yaml.safe_load(document.text)["model"]
+    for model, emissions in ((checked, 0), (published, "observed")):
         if kind == "forcing":
             assert model["control"]["forcing"]["file"] == "winner.txt"
             assert "forcing_file" not in model["control"]
         else:
-            assert model["physics"]["emissions"] == 0
+            assert model["physics"]["emissions"] == emissions
             assert "emissions_method" not in model["physics"]
     assert not any(
         i.rule_id == "schema_version"
@@ -1492,7 +1493,7 @@ def test_pr2a_r5_rejected_checkpoint(tmp_path, label, monkeypatch, mismatch):
     cfg = _model_sample()
     cfg["schema_version"] = label
     cfg["model"]["control"]["tstep"] = "invalid"
-    cfg["model"]["physics"].update(snow=0, snow_use=1)
+    cfg["model"]["physics"].update(snow="disabled", snow_use="enabled")
     path = _clash_path(tmp_path, cfg)
     checkpoint = SUEWSCheckpoint(
         checkpoint_schema_version=CURRENT_CHECKPOINT_SCHEMA_VERSION,
@@ -1509,7 +1510,7 @@ def test_pr2a_r5_rejected_checkpoint(tmp_path, label, monkeypatch, mismatch):
     assert snapshot["schema_version"] == CURRENT_SCHEMA_VERSION
     assert snapshot["model"]["control"]["tstep"] == "invalid"
     physics = snapshot["model"]["physics"]
-    assert physics["snow"] == 0
+    assert physics["snow"] == "disabled"
     assert {"snow_use", "snowuse"}.isdisjoint(physics)
     assert any(
         issue.code == "runtime.restart_grid_mismatch"
@@ -1767,7 +1768,7 @@ def test_pr2a_r5_shared_anchor(tmp_path, monkeypatch):
 
     def check(document):
         model = document["model"]
-        assert model["physics"]["frontal_area_index"] == {"value": "observed"}
+        assert model["physics"]["frontal_area_index"] == "observed"
         assert model["control"]["forcing"]["file"] == {"value": "provided"}
 
     yu.upgrade_yaml(source, target, from_ver="2026.6.5")
@@ -1798,7 +1799,7 @@ def test_pr2a_r5_shared_anchor(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("reverse", [True, False])
-@pytest.mark.parametrize("nested", [None, {"enabled": False}, {"capacitance": 1}])
+@pytest.mark.parametrize("nested", [None, {"enabled": False}, {"capacitance": "provided"}])
 def test_pr2a_r5_master(tmp_path, nested, reverse, monkeypatch):
     keys = ["stebbs_method", "stebbsmethod"]
     preferred = "stebbs_method"
@@ -2044,7 +2045,7 @@ def test_pr2a_r5_wrapped_master_and_scalar_selector(value):
 
 def test_pr2a_r6_ohm_winner_in_losing_parent():
     cfg = {"model": {"physics": {
-        "storage_heat": {"scheme": 1},
+        "storage_heat": {"scheme": "ohm"},
         "storage_heat_method": {"ohm": {"include_qf": False}},
         "ohm_inc_qf": True,
     }}}
@@ -2061,9 +2062,9 @@ def test_pr2a_r6_ohm_winner_in_losing_parent():
     assert not report.errors
     assert report.issues == validate_config(control).issues
     assert ranked["model"]["physics"] == {
-        "storage_heat": {"value": 1}, "ohm_inc_qf": "exclude"
+        "storage_heat": {"value": "ohm"}, "ohm_inc_qf": "exclude"
     }
-    assert cfg["model"]["physics"]["storage_heat"] == {"scheme": 1}
+    assert cfg["model"]["physics"]["storage_heat"] == {"scheme": "ohm"}
 
 
 @pytest.mark.parametrize("schema", ["2026.5", "2026.6.dev24"])
@@ -2174,7 +2175,7 @@ def test_pr2a_r6_scalar_alias_marks():
     assert bounded.value.__cause__.duplicate_mark.line == 1
 
 
-@pytest.mark.parametrize("parent", [1, {"value": 1}, {"scheme": 1}, {"ohm": {}}])
+@pytest.mark.parametrize("parent", ["ohm", {"value": "ohm"}, {"scheme": "ohm"}, {"ohm": {}}])
 def test_pr2a_r7_ohm_parent(parent):
     control = _load_sample()
     control["model"]["physics"]["storage_heat"] = {"ohm": {"include_qf": False}}
@@ -2320,6 +2321,7 @@ def test_pr2a_r8_document_mapping(method):
 @pytest.mark.parametrize("parent", [{"ohm": {"value": 1}}, {"ohm": {"value": 1, "ref": {"desc": "test"}}}])
 def test_pr2a_r8_ohm_numeric(parent):
     control = _load_sample()
+    control["schema_version"] = "2026.6.dev32"  # the last label whose files hold codes
     control["model"]["physics"].update(storage_heat=parent, ohm_inc_qf="exclude")
     cfg = deepcopy(control)
     cfg["model"]["physics"].update(
@@ -2352,7 +2354,7 @@ def test_pr2a_r8_displaced_ohm(historical, flat):
     physics = cfg["model"]["physics"]
     physics.pop("storage_heat", None)
     physics.pop("ohm_inc_qf", None)
-    physics[parent] = {"ohm": {}} if historical else 1
+    physics[parent] = {"ohm": {}} if historical else "ohm"
     physics[older] = {"ohm": {"include_qf": True}}
     if flat:
         physics["ohm_inc_qf"] = "exclude"
@@ -2558,11 +2560,11 @@ def test_pr2b_dimension_repair_preserves_readable_physics_and_clashes(
         for k in ("net_radiation", "kdown_split_method", "emissions")
     }
     # Activate vertical_layers (EHC) and shorten height so Phase A pads with null.
-    cfg["model"]["physics"]["storage_heat"] = {"value": 5}
+    cfg["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     cfg["sites"][0]["properties"]["vertical_layers"]["height"]["value"] = [0.0, 10.0]
     # Add a current-schema spelling clash alongside readable physics spellings
     # AND a nested vertical_layers thermal-layer clash (cp + rho_cp) in roofs[0].
-    cfg["model"]["physics"].update(snow=0, snow_use=1)
+    cfg["model"]["physics"].update(snow="disabled", snow_use="enabled")
     cfg["sites"][0]["properties"]["vertical_layers"]["roofs"][0]["thermal_layers"][
         "cp"
     ] = {"value": [1200000.0, 1200000.0, 1200000.0, 1200000.0, 1200000.0]}
@@ -2605,14 +2607,14 @@ def test_pr2b_dimension_repair_preserves_readable_physics_and_clashes(
     for key, expected_val in expected.items():
         assert pub_physics[key] == expected_val
     assert "sw_dn_direct_frac" not in pub_physics
-    assert pub_physics["snow"] == 0
-    assert pub_physics["snow_use"] == 1
+    assert pub_physics["snow"] == "disabled"
+    assert pub_physics["snow_use"] == "enabled"
 
 
 def test_pr2b_dimension_repair_preserves_migrated_ohmincqf_and_spartacus_storage(
     tmp_path: Path,
 ) -> None:
-    """Post-migration dimension repair retains migrated ohm_inc_qf and readable selectors."""
+    """Post-migration dimension repair retains the migrated ohm_inc_qf choice and readable selectors."""
     cfg = _load_sample()
     cfg["schema_version"] = "2026.6.dev24"
     expected_kdown = deepcopy(cfg["model"]["physics"]["kdown_split_method"])
@@ -2638,8 +2640,8 @@ def test_pr2b_dimension_repair_preserves_migrated_ohmincqf_and_spartacus_storage
     ]
     pub_physics = published["model"]["physics"]
     assert pub_physics["kdown_split_method"] == expected_kdown
-    assert pub_physics["ohm_inc_qf"] == {"value": 0}
-    assert "ohmincqf" not in pub_physics
+    assert pub_physics["storage_heat"] == {"ohm": {"include_qf": False}}
+    assert {"ohm_inc_qf", "ohmincqf"}.isdisjoint(pub_physics)
 
 
 def test_pr2b_unified_publication_preserves_readable_physics_spellings(

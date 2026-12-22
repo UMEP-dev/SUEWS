@@ -1,16 +1,17 @@
 """Readable and family-tagged physics option registry (gh#972 follow-up).
 
-Users may supply ``model.physics`` fields with a family tag::
+The canonical internal representation of a ``model.physics`` option is flat
+(``{value: N}``). Python code may still build a model from codes, with or
+without a family tag, which is checked against the codes it covers and then
+discarded::
 
     net_radiation:
       spartacus:
         value: 1001
 
-The family tag is validated against the numeric codes it covers, then
-discarded so the canonical internal representation stays flat
-(``{value: N}``). YAML round-trip emits the flat form.
-
-Users may also supply registered human-readable method names::
+A configuration file names its options instead: the loader refuses numeric
+codes, and saved files carry the written forms (``physics_written``,
+gh#2913). Files may use any registered human-readable method name::
 
     storage_heat: ohm
     stability: cn98
@@ -503,10 +504,15 @@ def resolve_scalar_name(field_name: str, name: str) -> int:
     if families and key in families:
         # The name is a scheme *family* (e.g. net_radiation: narp / spartacus)
         # that spans several codes, so it cannot resolve to a single scalar.
-        # Point the user at the nested family form instead of a bare scalar.
+        # Point the user at the nested form instead of a bare scalar.
+        nested = (
+            f"{{{key}: {{ldown: air}}}}"
+            if field_name == "net_radiation"
+            else "{heat: J11, co2: {anthropogenic: detailed, biogenic: rectangular}}"
+        )
         hint = (
             f" {name!r} is a scheme family for '{field_name}'; give it in the "
-            f"nested form, e.g. {field_name}: {{{key}: {{value: <code>}}}}."
+            f"nested form, e.g. {field_name}: {nested}."
         )
     elif field_name in {"net_radiation", "emissions"}:
         hint = " Orthogonal decomposed mappings are also accepted for this field."
@@ -515,6 +521,24 @@ def resolve_scalar_name(field_name: str, name: str) -> int:
         f"'{field_name}' got unknown scheme name {name!r}; valid names: {valid}.{hint}",
         code="scheme.unknown_name",
     )
+
+
+def refuse_unknown_code(field_name: str, value: Any) -> None:
+    """Refuse an integer that was never a code of *field_name*, by its names.
+
+    The enum's own error would list the codes, which a configuration file can
+    no longer use (gh#2913). Anything that is not a whole number is left to it.
+    """
+    code = value.get("value") if isinstance(value, Mapping) else value
+    if isinstance(code, bool) or not isinstance(code, Integral):
+        return
+    if int(code) not in _CODE_TO_CANONICAL[field_name]:
+        raise InvalidFieldValue(
+            _physics_field_path(field_name),
+            f"'{field_name}' got {code}, which is not one of its options; "
+            f"valid names: {sorted(_ALIAS_TO_CODE[field_name])}.",
+            code="scheme.unknown_name",
+        )
 
 
 def _coerce_scalar_name(field_name: str, value: Any) -> Any:

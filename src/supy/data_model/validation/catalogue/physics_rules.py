@@ -277,8 +277,8 @@ def validate_rslmethod_dependency(rslmethod, stabilitymethod):
             message=(
                 f"stability ({chosen}) cannot be used with "
                 f"roughness_sublayer ({rslmethod}): the roughness sublayer "
-                "profile needs stability 3 or 4. Choose one of them, or MOST "
-                "(roughness_sublayer 0)."
+                "profile needs stability CN98 or BH71. Choose one of them, or "
+                "roughness_sublayer: most."
             ),
         )
 
@@ -460,8 +460,8 @@ def validate_storageheatmethod_dependencies(
                         "NetRadiationMethod (1001, 1002, or 1003)."
                     ),
                     suggested_value=(
-                        "Set net_radiation to a SPARTACUS method such as 1003 "
-                        "or net_radiation.spartacus.ldown=air."
+                        "Set net_radiation to a SPARTACUS method, such as "
+                        "net_radiation: {spartacus: {ldown: air}}."
                     ),
                 )
             )
@@ -1597,7 +1597,7 @@ def validate_forced_rsl_canopy(context) -> List[ValidationResult]:
                 message=(
                     f"Site '{site.name}': roughness_sublayer (1) forces the RSL "
                     "profile, but the site has no buildings or trees (plan area "
-                    "index 0). Use roughness_sublayer 2 (variable) or 0 (MOST)."
+                    "index 0). Use roughness_sublayer: variable or most."
                 ),
             )
         )

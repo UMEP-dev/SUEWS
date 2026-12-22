@@ -16,6 +16,7 @@ import yaml
 from supy._env import trv_supy_module
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 from supy.util.converter.yaml_upgrade import upgrade_yaml
 
 pytestmark = [
@@ -49,6 +50,7 @@ def _config(sample_dict, method, point_source):
     """
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"]["emissions"] = {"value": method}
+    respell_options(data)
     co2 = _co2(data)
     co2.pop(FIELD, None)
     if point_source is not ...:

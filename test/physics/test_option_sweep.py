@@ -167,7 +167,7 @@ OPTION_VALUES_REFUSED = {
     ("ohm_inc_qf", 1): "You should switch to OhmIncQf=0",
     # Variable RSL (rslmethod=2, the sample default) needs a stability method
     # with phi functions, 3 or 4, per option_dependencies (#2623, #2996).
-    ("stability", 2): "profile needs stability 3 or 4",
+    ("stability", 2): "profile needs stability CN98 or BH71",
 }
 
 # Values that run and then violate one of the sweep's invariants.

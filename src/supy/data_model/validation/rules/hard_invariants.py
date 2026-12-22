@@ -199,8 +199,8 @@ def check_spartacus_storage_heat(
         if site_name is not None:
             msg = (
                 f"{site_name}: observed storage heat fluxes (storage_heat 0) "
-                "are not supported with SPARTACUS; use storage_heat 5 (EHC) "
-                "or 7 (STEBBS)"
+                "are not supported with SPARTACUS; use storage_heat: ehc "
+                "or storage_heat: stebbs"
             )
         else:
             msg = (
@@ -215,8 +215,8 @@ def check_spartacus_storage_heat(
                 path="model.physics.storage_heat",
                 message=msg,
                 suggested_value=(
-                    "Set model.physics.storage_heat=7 (STEBBS, with "
-                    "model.physics.stebbs.enabled=true) or 5 (EHC)."
+                    "Set model.physics.storage_heat to stebbs (with "
+                    "model.physics.stebbs.enabled: true) or ehc."
                 ),
             )
         )
@@ -238,8 +238,8 @@ def check_spartacus_storage_heat(
             msg = (
                 f"{site_name}: SPARTACUS with buildings "
                 f"({sfr_label}) requires a facet-resolved "
-                "storage heat method: storage_heat 7 (STEBBS, with "
-                "model.physics.stebbs.enabled=true) or 5 (EHC); got "
+                "storage heat method: storage_heat stebbs (with "
+                "model.physics.stebbs.enabled: true) or ehc; got "
                 f"storage_heat {storage_heat_code}"
             )
         else:
@@ -257,8 +257,8 @@ def check_spartacus_storage_heat(
                 path="model.physics.storage_heat",
                 message=msg,
                 suggested_value=(
-                    "Set model.physics.storage_heat=7 (STEBBS, with "
-                    "model.physics.stebbs.enabled=true) or 5 (EHC)."
+                    "Set model.physics.storage_heat to stebbs (with "
+                    "model.physics.stebbs.enabled: true) or ehc."
                 ),
             )
         )

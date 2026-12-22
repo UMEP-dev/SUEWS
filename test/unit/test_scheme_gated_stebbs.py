@@ -655,7 +655,7 @@ def test_active_stebbs_same_albedo_and_emissivity_checks_remain_strict(
     """When STEBBS is active, ``same_albedo_*`` / ``same_emissivity_*`` mismatches are rejected."""
     data = copy.deepcopy(sample_dict)
     _enable_stebbs(data)
-    data["model"]["physics"]["stebbs"]["same_albedo_wall"] = 1
+    data["model"]["physics"]["stebbs"]["same_albedo_wall"] = "enabled"
     data["sites"][0]["properties"]["vertical_layers"]["walls"][0]["alb"] = {
         "value": 0.1
     }
@@ -781,7 +781,7 @@ def test_live_refvalue_guard_and_deepcopy_isolation(sample_dict: dict) -> None:
     """Live ``RefValue.value = None`` respects parent ``stebbs.enabled`` and isolates deep copies."""
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
-    data["model"]["physics"]["stebbs"]["capacitance"] = {"value": 0}
+    data["model"]["physics"]["stebbs"]["capacitance"] = {"value": "default"}
     data["sites"][0]["properties"]["building_archetype"]["hhs0"] = {"value": 0.0}
 
     cfg = SUEWSConfig.from_dict(data)
@@ -899,7 +899,7 @@ def test_active_stebbs_capacitance_dependent_nulls_rejected(sample_dict: dict) -
     """Active capacitance=1/2 rejects null roof-fraction / outer-layer parameters."""
     data_rc1 = copy.deepcopy(sample_dict)
     _enable_stebbs(data_rc1)
-    data_rc1["model"]["physics"]["stebbs"]["capacitance"] = 1
+    data_rc1["model"]["physics"]["stebbs"]["capacitance"] = "provided"
     data_rc1["sites"][0]["properties"]["building_archetype"][
         "fraction_heat_capacity_roof_external"
     ] = None
@@ -910,7 +910,7 @@ def test_active_stebbs_capacitance_dependent_nulls_rejected(sample_dict: dict) -
 
     data_rc2 = copy.deepcopy(sample_dict)
     _enable_stebbs(data_rc2)
-    data_rc2["model"]["physics"]["stebbs"]["capacitance"] = 2
+    data_rc2["model"]["physics"]["stebbs"]["capacitance"] = "parameterise"
     data_rc2["sites"][0]["properties"]["building_archetype"]["thickness_roof_outer"] = (
         None
     )
@@ -1066,8 +1066,8 @@ def test_ehc_implicit_and_dyohm_protect_shared_stebbs_temperatures_when_stebbs_o
     # EHC implicit consumes all three boundary temperatures even with STEBBS off.
     data_ehc = copy.deepcopy(sample_dict)
     _disable_stebbs(data_ehc)
-    data_ehc["model"]["physics"]["storage_heat"] = 5
-    data_ehc["model"]["physics"]["ehc_surface_coupling"] = 1
+    data_ehc["model"]["physics"]["storage_heat"] = "ehc"
+    data_ehc["model"]["physics"]["ehc_surface_coupling"] = "implicit"
     _block(data_ehc)[field_name] = bad_value
     with pytest.raises((ValidationError, ValueError), match=field_name):
         SUEWSConfig.from_dict(data_ehc)
@@ -1075,8 +1075,8 @@ def test_ehc_implicit_and_dyohm_protect_shared_stebbs_temperatures_when_stebbs_o
     # Pure-STEBBS fields (depth_ground, building_archetype) remain relaxed under EHC implicit.
     data_ehc_pure = copy.deepcopy(sample_dict)
     _disable_stebbs(data_ehc_pure)
-    data_ehc_pure["model"]["physics"]["storage_heat"] = 5
-    data_ehc_pure["model"]["physics"]["ehc_surface_coupling"] = 1
+    data_ehc_pure["model"]["physics"]["storage_heat"] = "ehc"
+    data_ehc_pure["model"]["physics"]["ehc_surface_coupling"] = "implicit"
     data_ehc_pure["sites"][0]["properties"]["stebbs"]["depth_ground"] = "TBD"
     data_ehc_pure["sites"][0]["properties"]["building_archetype"] = None
     cfg_ehc_pure = SUEWSConfig.from_dict(data_ehc_pure)
@@ -1090,8 +1090,8 @@ def test_ehc_implicit_and_dyohm_protect_shared_stebbs_temperatures_when_stebbs_o
     # 1 (ordinary OHM) and 8 (gh#2309).
     data_ehc_exp = copy.deepcopy(sample_dict)
     _disable_stebbs(data_ehc_exp)
-    data_ehc_exp["model"]["physics"]["storage_heat"] = 5
-    data_ehc_exp["model"]["physics"]["ehc_surface_coupling"] = 0
+    data_ehc_exp["model"]["physics"]["storage_heat"] = "ehc"
+    data_ehc_exp["model"]["physics"]["ehc_surface_coupling"] = "explicit"
     _block(data_ehc_exp)[field_name] = bad_value
     if field_name == "temperature_air_annual_mean":
         with pytest.raises((ValidationError, ValueError), match=field_name):
@@ -1105,7 +1105,7 @@ def test_ehc_implicit_and_dyohm_protect_shared_stebbs_temperatures_when_stebbs_o
     if field_name == "temperature_air_annual_mean":
         data_dyohm = copy.deepcopy(sample_dict)
         _disable_stebbs(data_dyohm)
-        data_dyohm["model"]["physics"]["storage_heat"] = 6
+        data_dyohm["model"]["physics"]["storage_heat"] = "dyohm"
         _block(data_dyohm)[field_name] = bad_value
         with pytest.raises((ValidationError, ValueError), match=field_name):
             SUEWSConfig.from_dict(data_dyohm)
@@ -1257,7 +1257,7 @@ def test_active_capacitance_2_requires_wall_outer_even_when_wwr_is_one(
     """``capacitance=2`` rejects null wall-outer params even when ``ratio_window_to_wall == 1.0``."""
     data = copy.deepcopy(sample_dict)
     _enable_stebbs(data)
-    data["model"]["physics"]["stebbs"]["capacitance"] = 2
+    data["model"]["physics"]["stebbs"]["capacitance"] = "parameterise"
     data["sites"][0]["properties"]["building_archetype"]["ratio_window_to_wall"] = 1.0
     data["sites"][0]["properties"]["building_archetype"]["thickness_wall_outer"] = None
     with pytest.raises((ValidationError, ValueError), match="thickness_wall_outer"):
@@ -1297,7 +1297,7 @@ def test_boolean_explicit_ehc_coupling_consistent_across_constructors(
     """``ehc_surface_coupling=False`` is classified as explicit (0) by both ``SUEWSConfig`` and ``from_dict``."""
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
-    data["model"]["physics"]["storage_heat"] = 5
+    data["model"]["physics"]["storage_heat"] = "ehc"
     data["model"]["physics"]["ehc_surface_coupling"] = False
     data["sites"][0]["properties"]["stebbs"]["temperature_air_indoor_initial"] = "TBD"
 
@@ -1342,7 +1342,7 @@ def test_live_ehc_implicit_activation_enforces_shared_temperature_bounds(
     """Switching ``storage_heat`` 1 -> 5 (implicit EHC) revalidates ``gt=0`` on diffmax."""
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
-    data["model"]["physics"]["storage_heat"] = 1
+    data["model"]["physics"]["storage_heat"] = "ohm"
     data["sites"][0]["properties"][
         "temperature_air_month_mean_diffmax"
     ] = -999.0
@@ -1366,7 +1366,7 @@ def test_dyohm_building_method_8_allows_inactive_null_stebbs_and_annual_mean(
     """Method 8 (``dyohm_building``) does not consume ``deep_soil_temperature``."""
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
-    data["model"]["physics"]["storage_heat"] = 8
+    data["model"]["physics"]["storage_heat"] = "dyohm_building"
     data["sites"][0]["properties"]["temperature_air_annual_mean"] = None
     cfg = SUEWSConfig.from_dict(data)
     assert cfg.sites[0].properties.temperature_air_annual_mean is None
@@ -1374,7 +1374,7 @@ def test_dyohm_building_method_8_allows_inactive_null_stebbs_and_annual_mean(
 
     data_null_block = copy.deepcopy(sample_dict)
     _disable_stebbs(data_null_block)
-    data_null_block["model"]["physics"]["storage_heat"] = 8
+    data_null_block["model"]["physics"]["storage_heat"] = "dyohm_building"
     data_null_block["sites"][0]["properties"]["stebbs"] = None
     cfg_null = SUEWSConfig.from_dict(data_null_block)
     assert cfg_null.sites[0].properties.stebbs is None
@@ -1476,7 +1476,7 @@ def test_live_numeric_string_mutation_coerced_on_ehc_and_dyohm_activation(
     """Mutating wrapped ``temperature_air_annual_mean.value = '12.5'`` coerces on EHC/DyOHM activation."""
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
-    data["model"]["physics"]["storage_heat"] = 1
+    data["model"]["physics"]["storage_heat"] = "ohm"
     data["sites"][0]["properties"]["temperature_air_annual_mean"] = {
         "value": "TBD"
     }
@@ -1573,7 +1573,7 @@ def test_active_constant_setpoint_with_null_setpoint_profiles_roundtrips_df_stat
     """Active STEBBS with ``setpoint=0`` and null setpoint profiles round-trips cleanly via df_state."""
     data = copy.deepcopy(sample_dict)
     _enable_stebbs(data)
-    data["model"]["physics"]["stebbs"]["setpoint"] = 0
+    data["model"]["physics"]["stebbs"]["setpoint"] = "constant"
     data["sites"][0]["properties"]["building_archetype"][
         "profile_setpoint_temperature_heating_air"
     ] = None
@@ -1782,7 +1782,7 @@ def test_active_scheduled_setpoint_rejects_null_and_incomplete_setpoint_profiles
     # Null slot rejected
     data_null = copy.deepcopy(sample_dict)
     _enable_stebbs(data_null)
-    data_null["model"]["physics"]["stebbs"]["setpoint"] = 2
+    data_null["model"]["physics"]["stebbs"]["setpoint"] = "scheduled"
     data_null["sites"][0]["properties"]["building_archetype"][profile_field][
         "working_day"
     ]["1"] = None
@@ -1792,7 +1792,7 @@ def test_active_scheduled_setpoint_rejects_null_and_incomplete_setpoint_profiles
     # Incomplete (< 144 slots) rejected
     data_sparse = copy.deepcopy(sample_dict)
     _enable_stebbs(data_sparse)
-    data_sparse["model"]["physics"]["stebbs"]["setpoint"] = 2
+    data_sparse["model"]["physics"]["stebbs"]["setpoint"] = "scheduled"
     data_sparse["sites"][0]["properties"]["building_archetype"][profile_field][
         "holiday"
     ].pop("144")
@@ -1806,7 +1806,7 @@ def test_active_constant_setpoint_explicit_null_profiles_survive_yaml_roundtrip(
     """Explicit ``None`` setpoint profiles stay ``None`` across ``to_yaml()`` and reject live ``setpoint=2``."""
     data = copy.deepcopy(sample_dict)
     _enable_stebbs(data)
-    data["model"]["physics"]["stebbs"]["setpoint"] = 0
+    data["model"]["physics"]["stebbs"]["setpoint"] = "constant"
     arch = data["sites"][0]["properties"]["building_archetype"]
     arch["profile_setpoint_temperature_heating_air"] = None
     arch["profile_setpoint_temperature_cooling_air"] = None
@@ -1862,7 +1862,7 @@ def test_to_yaml_enforces_same_surface_checks_after_live_stebbs_activation(
     """Live STEBBS activation enforces ``same_albedo_wall`` during ``to_yaml()``."""
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
-    data["model"]["physics"]["stebbs"]["same_albedo_wall"] = 1
+    data["model"]["physics"]["stebbs"]["same_albedo_wall"] = "enabled"
     walls = data["sites"][0]["properties"]["vertical_layers"]["walls"]
     walls[0]["alb"] = {"value": 0.2}
     walls[1]["alb"] = {"value": 0.5}

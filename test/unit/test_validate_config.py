@@ -258,7 +258,7 @@ def test_validate_c_valid_mapping_executes_phase(tmp_path, mode):
 
 @lru_cache(maxsize=1)
 def _resolved_sample_dict_template():
-    """Use the supported model dump, not human-facing physics shorthand."""
+    """Use the supported model dump, which gives physics options as codes."""
     from supy.data_model.core.config import SUEWSConfig
 
     return SUEWSConfig.from_dict(_load_sample_dict()).model_dump(
@@ -267,8 +267,12 @@ def _resolved_sample_dict_template():
 
 
 def _resolved_sample_dict():
-    """Return a fresh copy of the supported model dump."""
-    return copy.deepcopy(_resolved_sample_dict_template())
+    """Return a fresh copy of the supported model dump, its options named (gh#2913)."""
+    from supy.data_model.core.physics_written import respell_options
+
+    data = copy.deepcopy(_resolved_sample_dict_template())
+    respell_options(data)
+    return data
 
 
 @pytest.mark.parametrize("spelling", ["canonical", "alias", "duplicate"])
@@ -620,7 +624,7 @@ def test_historical_file_stamp_does_not_enable_current_longitude_fold(
     from supy.cmd import schema_cli
     from supy.data_model.core.config import SUEWSConfig
 
-    data = _resolved_sample_dict()
+    data = copy.deepcopy(_resolved_sample_dict_template())  # an older file gives codes
     data["schema_version"] = "2026.5.dev5"
     path = tmp_path / "historical.yml"
     generate = schema_cli.generate_json_schema
@@ -670,7 +674,7 @@ def test_explicit_historical_target_skips_longitude_fold(
     from supy.data_model.configuration.publisher import generate_json_schema
     from supy.data_model.core.config import SUEWSConfig
 
-    data = _resolved_sample_dict()
+    data = copy.deepcopy(_resolved_sample_dict_template())  # an older file gives codes
     target = "2026.5.dev5"
     props = data["sites"][0]["properties"]
     if spelling == "alias":
@@ -1387,7 +1391,7 @@ def test_validate_flat_stebbs_form_refused_as_loader_refuses(tmp_path: Path) -> 
     payload = _load_sample_dict()
     physics = payload["model"]["physics"]
     physics["stebbs"] = {"value": 1}
-    physics["capacitance"] = {"value": 1}
+    physics["capacitance"] = {"value": "provided"}
     config_path = tmp_path / "flat_stebbs.yml"
     _write_yaml(config_path, payload)
 
@@ -1418,7 +1422,7 @@ def test_validate_pipeline_refuses_legacy_flat_stebbs_in_current_file(
     physics = payload["model"]["physics"]
     physics["stebbs"] = {"value": 0}
     physics["outer_cap_fraction"] = {"value": 0}
-    physics["setpoint"] = {"value": 1}
+    physics["setpoint"] = {"value": "dependent"}
 
     config_path = tmp_path / "legacy_stebbs.yml"
     _write_yaml(config_path, payload)
@@ -1672,7 +1676,7 @@ def test_public_mode_restriction_leaves_older_nested_stebbs_spelling_to_model_ch
             "physics": {
                 "stebbs": {
                     "enabled": {"value": False},
-                    "capacitance": {"value": 1},
+                    "capacitance": {"value": "provided"},
                     "outer_cap_fraction": {"value": 2},
                 }
             }

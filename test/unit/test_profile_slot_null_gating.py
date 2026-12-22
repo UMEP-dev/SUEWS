@@ -28,6 +28,7 @@ import pytest
 import yaml
 
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -75,6 +76,7 @@ def _build(anchors, anchor, path, value, emissions=None):
     data = copy.deepcopy(anchors[anchor])
     if emissions is not None:
         data["model"]["physics"]["emissions"] = {"value": emissions}
+        respell_options(data)
     parent, key = _parent_and_key(data, path)
     parent[key] = copy.deepcopy(value)
     return data
@@ -299,6 +301,7 @@ def test_fully_nulled_traffic_profile_follows_units_digit(
     data = copy.deepcopy(anchors[anchor])
     if emissions is not None:
         data["model"]["physics"]["emissions"] = {"value": emissions}
+        respell_options(data)
     profile = data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
         "profile_traffic_24hr"
     ]
@@ -317,7 +320,7 @@ def test_fully_nulled_traffic_profile_follows_units_digit(
 def test_live_traffic_edit_rejected_by_engine_handoff(anchors):
     """A traffic slot nulled after construction under a detailed method cannot reach the engine."""
     data = copy.deepcopy(anchors[BASELINE])
-    data["model"]["physics"]["emissions"] = {"value": 4}
+    data["model"]["physics"]["emissions"] = {"heat": "L11", "co2": {"anthropogenic": "detailed"}}
     config = SUEWSConfig.from_dict(data)
     config.sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr.holiday[
         "5"
@@ -332,7 +335,7 @@ def test_live_traffic_edit_rejected_by_engine_handoff(anchors):
 def test_live_non_numeric_slot_rejected_by_engine_handoff(anchors, value):
     """A slot edited in place to a non-number cannot reach the engine, active or not."""
     data = copy.deepcopy(anchors[BASELINE])
-    data["model"]["physics"]["emissions"] = {"value": 0}
+    data["model"]["physics"]["emissions"] = {"value": "observed"}
     for anchor_data in (anchors[BASELINE], data):
         config = SUEWSConfig.from_dict(copy.deepcopy(anchor_data))
         config.sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr.working_day[

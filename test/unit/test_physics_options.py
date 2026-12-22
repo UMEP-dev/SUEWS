@@ -531,10 +531,10 @@ def test_model_physics_accepts_orthogonal_narp_default_variant():
     assert int(_unwrap(phys.net_radiation)) == 3
 
 
-@pytest.mark.parametrize("name", ["HF08", "hf08", " Hf08 ", 1, "rst", "T19"])
+@pytest.mark.parametrize("name", ["HF08", "hf08", " Hf08 ", "rst", "T19"])
 @pytest.mark.parametrize("wrapped", [False, True])
 def test_roughness_sublayer_current_yaml(sample_yaml_path, tmp_path, name, wrapped):
-    """Only migration translates legacy RSL names. Code 1 still selects HF08."""
+    """Only migration translates legacy RSL names."""
     sample_dir = shutil.copytree(sample_yaml_path.parent, tmp_path / "sample")
     path = sample_dir / sample_yaml_path.name
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -998,7 +998,7 @@ def test_stebbs_heat_config_accepts_no_legacy_sources(
 
 @pytest.mark.parametrize(
     "emissions, rejected",
-    [({"heat": "stebbs"}, False), (2, True)],
+    [({"heat": "stebbs"}, False), ({"heat": "J11"}, True)],
     ids=["stebbs-heat", "j11-control"],
 )
 def test_stebbs_heat_accepts_null_legacy_heat_values(
@@ -1033,9 +1033,9 @@ def test_stebbs_heat_accepts_null_legacy_heat_values(
 @pytest.mark.parametrize(
     "field, value, message",
     [
-        ("storage_heat", 1, "emissions=7.*STEBBS.*storage_heat=7"),
+        ("storage_heat", "ohm", "emissions=7.*STEBBS.*storage_heat=7"),
         ("stebbs", {"enabled": False}, "emissions=7.*STEBBS.*enabled"),
-        ("net_radiation", 3, "emissions=7.*STEBBS.*SPARTACUS"),
+        ("net_radiation", {"narp": {"ldown": "air"}}, "emissions=7.*STEBBS.*SPARTACUS"),
     ],
 )
 def test_stebbs_heat_requires_coupled_buildings(
@@ -1161,8 +1161,7 @@ class TestEstmRejected:
     def test_message_names_the_supported_successors(self):
         with pytest.raises(ValidationError, match=re.escape(self.MESSAGE)) as exc:
             ModelPhysics(storage_heat=4)
-        assert "EHC (5)" in str(exc.value)
-        assert "DyOHM (6)" in str(exc.value)
+        assert "Use ehc or dyohm instead" in str(exc.value)
 
     def test_from_dict_rejected(self, sample_yaml_path):
         config = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
@@ -1208,8 +1207,7 @@ class TestAnohmRejected:
     def test_message_names_the_supported_successors(self):
         with pytest.raises(ValidationError, match=re.escape(self.MESSAGE)) as exc:
             ModelPhysics(storage_heat=3)
-        for successor in ("OHM (1)", "EHC (5)", "DyOHM (6)"):
-            assert successor in str(exc.value)
+        assert "Use ohm, ehc or dyohm instead" in str(exc.value)
 
     def test_from_dict_rejected(self, sample_yaml_path):
         config = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
@@ -1257,13 +1255,13 @@ class TestReservedStabilityRejected:
     def test_implemented_codes_accepted(self, code):
         assert int(_unwrap(ModelPhysics(stability=code).stability)) == code
 
-    def test_message_names_the_allowed_codes(self):
+    def test_message_names_the_allowed_options(self):
         with pytest.raises(ValidationError) as exc:
             ModelPhysics(stability=0)
         for allowed in (
-            "3 (Campbell & Norman",
-            "2 (Hoegstrom)",
-            "4 (Businger-Hoegstrom)",
+            "CN98 (Campbell & Norman",
+            "hoegstrom",
+            "BH71 (Businger-Hoegstrom)",
         ):
             assert allowed in str(exc.value)
 
@@ -1356,14 +1354,14 @@ class TestUnsupportedMomentumRoughnessRejected:
             == code
         )
 
-    def test_message_names_the_allowed_codes(self):
+    def test_message_names_the_allowed_options(self):
         with pytest.raises(ValidationError, match=re.escape(self.MESSAGE)) as exc:
             ModelPhysics(roughness_length_momentum=5)
         for allowed in (
-            "1 (fixed)",
-            "2 (variable, Grimmond & Oke 1999)",
-            "3 (MacDonald et al. 1998)",
-            "4 (lambda_p-dependent, Grimmond & Oke 1999)",
+            "fixed",
+            "variable (Grimmond & Oke 1999)",
+            "macdonald (MacDonald et al. 1998)",
+            "lambdap_dependent (Grimmond & Oke",
         ):
             assert allowed in str(exc.value)
 

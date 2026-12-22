@@ -120,8 +120,8 @@ def validate_model_option_dependencies(yaml_data: dict) -> List[ValidationResult
             message=(
                 f"stability ({stabilitymethod}) cannot be used with "
                 f"roughness_sublayer ({rslmethod}): the roughness sublayer "
-                "profile needs stability 3 or 4. Choose one of them, or MOST "
-                "(roughness_sublayer 0)."
+                "profile needs stability CN98 or BH71. Choose one of them, or "
+                "roughness_sublayer: most."
             ),
         ))
 
@@ -442,7 +442,7 @@ Phase B generates comprehensive reports with two main sections:
 
 ## ACTION NEEDED
 - Found (2) critical scientific parameter error(s):
--- rslmethod-stabilitymethod: stability (2) cannot be used with roughness_sublayer (2): the roughness sublayer profile needs stability 3 or 4. Choose one of them, or MOST (roughness_sublayer 0).
+-- rslmethod-stabilitymethod: stability (2) cannot be used with roughness_sublayer (2): the roughness sublayer profile needs stability CN98 or BH71. Choose one of them, or roughness_sublayer: most.
    Location: model.physics.stability
 -- storageheatmethod-ohmincqf: StorageHeatMethod is set to 1 and OhmIncQf is set to 1. You should switch to OhmIncQf=0.
    Location: model.physics.ohmincqf

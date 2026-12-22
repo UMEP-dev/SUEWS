@@ -9,9 +9,7 @@ import yaml
 from supy import validate_config
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core.model import (
-    NetRadiationMethod,
     StebbsPhysics,
-    StorageHeatMethod,
 )
 from supy.data_model.core.read_when import never
 from supy.data_model.core.site import StebbsProperties
@@ -33,16 +31,14 @@ def _site_properties(data):
     return data["sites"][0]["properties"]
 
 
-def _enable_spartacus(data, storage_heat=StorageHeatMethod.EHC.value):
+def _enable_spartacus(data, storage_heat="ehc"):
     """Enable SPARTACUS on the packaged sample.
 
     SPARTACUS with buildings needs a facet-resolved storage heat method
     (gh#1834), so the sample's OHM is replaced by ``storage_heat``: EHC by
     default, which leaves the sample's STEBBS switch untouched.
     """
-    data["model"]["physics"]["net_radiation"] = {
-        "value": NetRadiationMethod.LDOWN_SS_OBSERVED.value
-    }
+    data["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "observed"}}
     data["model"]["physics"]["storage_heat"] = {"value": storage_heat}
 
 
@@ -58,7 +54,7 @@ def _assert_public_rejection(data, *expected_fragments):
 
 def test_rsl_requires_building_frontal_area_index():
     data = _sample_config()
-    data["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    data["model"]["physics"]["roughness_sublayer"] = {"value": "variable"}
     _site_properties(data)["land_cover"]["bldgs"]["faibldg"] = {"value": None}
 
     _assert_public_rejection(data, "bldgs.faibldg must be set")
@@ -66,7 +62,7 @@ def test_rsl_requires_building_frontal_area_index():
 
 def test_stebbs_storage_heat_requires_spartacus_radiation():
     data = _sample_config()
-    data["model"]["physics"]["storage_heat"] = {"value": StorageHeatMethod.STEBBS.value}
+    data["model"]["physics"]["storage_heat"] = {"value": "stebbs"}
 
     _assert_public_rejection(
         data,
@@ -76,7 +72,7 @@ def test_stebbs_storage_heat_requires_spartacus_radiation():
 
 def test_stebbs_storage_heat_loads_with_spartacus_radiation():
     data = _sample_config()
-    _enable_spartacus(data, storage_heat=StorageHeatMethod.STEBBS.value)
+    _enable_spartacus(data, storage_heat="stebbs")
     data["model"]["physics"]["stebbs"] = {
         "enabled": True,
     }
@@ -85,7 +81,7 @@ def test_stebbs_storage_heat_loads_with_spartacus_radiation():
 
 
 @pytest.mark.parametrize(
-    "method", [StorageHeatMethod.DyOHM.value, StorageHeatMethod.DyOHM_BUILDING.value]
+    "method", ["dyohm", "dyohm_building"]
 )
 def test_dyohm_variants_load_without_spartacus(method):
     data = _sample_config()
@@ -447,8 +443,8 @@ SAME_SURFACE_CASES = [
 def _enable_same_surface(data, flag, value="enabled"):
     data["model"]["physics"]["stebbs"] = {
         "enabled": True,
-        "capacitance": 0,
-        "setpoint": 0,
+        "capacitance": "default",
+        "setpoint": "constant",
         flag: value,
     }
 
@@ -458,7 +454,7 @@ def _enable_same_surface(data, flag, value="enabled"):
     SAME_SURFACE_CASES,
 )
 @pytest.mark.parametrize(
-    "enabled_value", [1, "enabled", True, {"value": 1}, {"value": True}]
+    "enabled_value", ["enabled", True, {"value": "enabled"}, {"value": True}]
 )
 def test_same_surface_requires_identical_values(
     enabled_value,
@@ -602,21 +598,21 @@ def _remove_buildings(data):
 
 
 @pytest.mark.parametrize(
-    "method",
+    ("method", "code"),
     [
-        StorageHeatMethod.OHM_WITHOUT_QF.value,
-        StorageHeatMethod.DyOHM.value,
-        StorageHeatMethod.DyOHM_BUILDING.value,
+        ("ohm", 1),
+        ("dyohm", 6),
+        ("dyohm_building", 8),
     ],
 )
-def test_spartacus_with_buildings_rejects_non_facet_storage_heat(method):
+def test_spartacus_with_buildings_rejects_non_facet_storage_heat(method, code):
     data = _sample_config()
     _enable_spartacus(data, storage_heat=method)
 
     _assert_public_rejection(
         data,
         "SPARTACUS with buildings",
-        f"got storage_heat {method}",
+        f"got storage_heat {code}",
     )
 
 
@@ -631,21 +627,21 @@ def test_spartacus_with_buildings_rejects_sample_readable_ohm_form():
 
 def test_spartacus_rejects_observed_storage_heat():
     data = _sample_config()
-    _enable_spartacus(data, storage_heat=StorageHeatMethod.OBSERVED.value)
+    _enable_spartacus(data, storage_heat="observed")
 
     _assert_public_rejection(data, "observed storage heat fluxes")
 
 
 def test_spartacus_stebbs_storage_heat_requires_stebbs_enabled():
     data = _sample_config()
-    _enable_spartacus(data, storage_heat=StorageHeatMethod.STEBBS.value)
+    _enable_spartacus(data, storage_heat="stebbs")
 
     _assert_public_rejection(data, "requires STEBBS to be enabled")
 
 
 def test_spartacus_without_buildings_allows_non_facet_storage_heat():
     data = _sample_config()
-    _enable_spartacus(data, storage_heat=StorageHeatMethod.OHM_WITHOUT_QF.value)
+    _enable_spartacus(data, storage_heat="ohm")
     _remove_buildings(data)
 
     SUEWSConfig.from_dict(data)
@@ -653,17 +649,17 @@ def test_spartacus_without_buildings_allows_non_facet_storage_heat():
 
 def test_spartacus_without_buildings_still_rejects_observed_storage_heat():
     data = _sample_config()
-    _enable_spartacus(data, storage_heat=StorageHeatMethod.OBSERVED.value)
+    _enable_spartacus(data, storage_heat="observed")
     _remove_buildings(data)
 
     _assert_public_rejection(data, "observed storage heat fluxes")
 
 
-@pytest.mark.parametrize("value", ["omitted", None, {"value": None}, 0, "disabled", False])
+@pytest.mark.parametrize("value", ["omitted", None, {"value": None}, "disabled", False])
 def test_optional_same_switches_load_and_validate_without_deprecation(value, tmp_path):
     """Unread switches may be omitted, null or disabled even with STEBBS enabled."""
     data = _sample_config()
-    stebbs = {"enabled": True, "capacitance": 0, "setpoint": 0}
+    stebbs = {"enabled": True, "capacitance": "default", "setpoint": "constant"}
     if value != "omitted":
         for case in SAME_SURFACE_CASES:
             stebbs[case.values[0]] = value
@@ -698,7 +694,7 @@ def test_optional_same_switches_load_and_validate_without_deprecation(value, tmp
     "flag,surfaces_field,property_field,archetype_field,_property_name",
     SAME_SURFACE_CASES,
 )
-@pytest.mark.parametrize("enabled_value", [1, "enabled", True])
+@pytest.mark.parametrize("enabled_value", ["enabled", True])
 def test_deprecated_same_switch_warns_and_accepts_consistent_layers(
     flag, surfaces_field, property_field, archetype_field, _property_name, enabled_value
 ):
@@ -738,7 +734,7 @@ def test_optional_same_switches_accept_live_null_assignments(enabled):
     data = _sample_config()
     data["model"]["physics"]["stebbs"]["enabled"] = enabled
     for case in SAME_SURFACE_CASES:
-        data["model"]["physics"]["stebbs"][case.values[0]] = {"value": 0}
+        data["model"]["physics"]["stebbs"][case.values[0]] = {"value": "disabled"}
     config = SUEWSConfig.from_dict(data)
     for case in SAME_SURFACE_CASES:
         name = case.values[0]

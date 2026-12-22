@@ -63,6 +63,7 @@ from supy.data_model.validation.read_conditions import (
     compile_activation_graph,
 )
 from supy.data_model.validation.source_values import source_view
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.unit,
@@ -106,6 +107,8 @@ def _properties(mapping: dict) -> dict:
 
 
 def _report(mapping: dict):
+    mapping = copy.deepcopy(mapping)
+    respell_options(mapping)  # the cases set codes; a file gives names (gh#2913)
     return validate_config(mapping, mode="dev", science_fixes="off")
 
 

@@ -25,6 +25,7 @@ import yaml
 
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core.human_activity import IrrigationParams
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID", "C-ERROR")]
 
@@ -45,6 +46,7 @@ def _with_daywat(
 ) -> dict:
     cfg = copy.deepcopy(template)
     cfg["model"]["physics"]["water_use"] = {"value": water_use}
+    respell_options(cfg)
     cfg["sites"][0]["properties"]["irrigation"]["daywat"][day] = value
     return cfg
 

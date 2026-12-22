@@ -24,6 +24,11 @@ from ...constants import SEC_PER_HOUR
 from ..core import SUEWSConfig
 from ..core._yaml_io import load_user_yaml
 from ..core.hydro import DRAINAGE_COEFFICIENT_REQUIREMENT
+from ..core.physics_families import (
+    MODEL_PHYSICS_ENUM_FIELDS,
+    STEBBS_PHYSICS_ENUM_FIELDS,
+)
+from ..core.physics_written import WRITTEN_FORMS
 from .version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
 
@@ -163,10 +168,55 @@ def generate_json_schema(
     if version in SCHEMA_VERSIONS and Version(version) < Version("2026.6.dev29"):
         _restore_historical_site_scalar_defaults(schema["$defs"])
 
+    # Physics options are written by name, not by code, from dev33 (gh#2913).
+    # A collapsed label such as 2026.5.dev5 is unlisted but older all the same.
+    if Version(version) >= Version("2026.6.dev33"):
+        _describe_named_physics_options(schema["$defs"])
+
     # Add examples
     schema["examples"] = [_get_minimal_example(version)]
 
     return schema
+
+
+def _describe_named_physics_options(definitions: Dict[str, Any]) -> None:
+    """Describe each physics option by its written forms instead of its codes.
+
+    The models hold an option as an integer code, so their own schema lists
+    integers, which a configuration may no longer give. ``enum`` lists the
+    written forms for editors to offer; any other name or mapping is left to
+    the loader, which also reads aliases. A number is refused. The code
+    definitions nothing refers to any more are dropped.
+    """
+    replaced = set()
+    for model, fields in (
+        ("ModelPhysics", MODEL_PHYSICS_ENUM_FIELDS),
+        ("StebbsPhysics", STEBBS_PHYSICS_ENUM_FIELDS),
+    ):
+        properties = definitions.get(model, {}).get("properties", {})
+        for field in fields:
+            entry = properties.get(field)
+            if entry is None:
+                continue
+            forms = WRITTEN_FORMS[field]
+            for option in entry["anyOf"]:
+                name = option.get("$ref", "").rpartition("/")[2]
+                replaced |= {name, name.removeprefix("RefValue_").removesuffix("_")}
+            entry["anyOf"] = [
+                {"enum": deepcopy(list(forms.values()))},
+                {"type": ["string", "boolean"]},
+                {
+                    "type": "object",
+                    "properties": {"value": {"not": {"type": "number"}}},
+                },
+                *(option for option in entry["anyOf"] if option == {"type": "null"}),
+            ]
+            if entry.get("default") in forms:
+                entry["default"] = deepcopy(forms[entry["default"]])
+    kept = json.dumps({k: v for k, v in definitions.items() if k not in replaced})
+    for name in replaced & definitions.keys():
+        if f'"#/$defs/{name}"' not in kept:
+            del definitions[name]
 
 
 def _restore_historical_narp_trans_site(definitions: Dict[str, Any]) -> None:

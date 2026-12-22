@@ -329,7 +329,7 @@ def _check_observed_lai_nonneg(
         f"NaN, -999 and other sentinels are not permitted on this path. "
         f"Found {n_invalid} invalid row(s): "
         f"{'; '.join(parts)}. First offenders: {sample_note}. "
-        f"Use 'laimethod=1' or gap-fill the effective LAI source with non-negative "
+        f"Use 'leaf_area_index: modelled' or gap-fill the effective LAI source with non-negative "
         f"observations. See documentation: "
         f"https://docs.suews.io/stable/inputs/tables/RunControl/scheme_options.html"
     )

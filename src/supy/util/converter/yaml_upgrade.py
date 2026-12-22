@@ -64,6 +64,7 @@ from ...data_model.core.field_names import (
     SpellingClashError,
 )
 from ...data_model.core.physics_families import STEBBS_PUBLIC_KEY_ALIASES, coerce_nested_to_flat
+from ...data_model.core.physics_written import reserved_option_codes, respell_options
 from ...data_model.core.surface import (
     collect_and_clear_vertical_layer_optical_nulls_in_raw_config,
     strip_vertical_layer_cross_facet_keys_in_raw_config,
@@ -4816,6 +4817,50 @@ _HANDLERS["2026.6.dev31", CURRENT_SCHEMA_VERSION] = (
 )
 
 
+def _name_option_codes(cfg: dict) -> None:
+    """Write every physics option of a detached document by name (gh#2913).
+
+    Numeric codes, and registered names other than the written form, become
+    the written form of the option; a ``ref`` stays with it. A reserved code
+    has no method behind it and so no name: the file is refused, because only
+    its author can choose the option that was meant. A number that was never a
+    code is left for the loader to report.
+    """
+    reserved = reserved_option_codes(cfg)
+    if reserved:
+        raise YamlUpgradeError("; ".join(f"{item.path}: {item}" for item in reserved))
+    for path in respell_options(cfg):
+        _log(f"[yaml-upgrade]   renamed option value of {path!r}")
+
+
+def _with_named_options_delta(handler):
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, _detached(cfg), migration_context=migration_context
+        )
+        _name_option_codes(cfg)
+        return cfg
+
+    return migrate
+
+
+# Unlike dev31 and dev32, converting a current-labelled file rewrites it too:
+# the loader refuses its numeric codes and sends the user to the converter.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev32"] = _handler
+        _HANDLERS[_source, _target] = _with_named_options_delta(_handler)
+_prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+_HANDLERS["2026.6.dev32", "2026.6.dev32"] = _prev_same_version
+_HANDLERS["2026.6.dev32", CURRENT_SCHEMA_VERSION] = _with_named_options_delta(
+    _prev_same_version
+)
+_HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = _with_named_options_delta(
+    _prev_same_version
+)
+
+
 def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:
     """Copy 2025.10 ``building_archetype.Wallx1`` to ``Roofx1`` when absent (gh#2742).
 
@@ -5412,7 +5457,11 @@ def _resolve_handler_chain(
     land alongside structural schema changes. For now this raises when a
     non-trivial upgrade is asked for.
     """
-    if from_schema == to_schema and to_schema in _PACKAGE_TO_SCHEMA.values():
+    if (
+        from_schema == to_schema
+        and to_schema in _PACKAGE_TO_SCHEMA.values()
+        and to_schema != CURRENT_SCHEMA_VERSION
+    ):
         return
     if from_schema == "0.0" and to_schema == CURRENT_SCHEMA_VERSION:
         # Legacy version/config_version files used the same raw checks as

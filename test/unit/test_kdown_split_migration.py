@@ -70,11 +70,13 @@ def test_legacy_shortwave_selector_migrates_to_perez(
                  {"constant": {"sw_dn_direct_frac": 0.42}}]
 )
 def test_shortwave_migration_preserves_other_selections(selector):
-    """A version bump must not change numeric or already-current selections."""
+    """The dev5 step leaves other selections alone; dev33 names a code (gh#2913)."""
     config = {"schema_version": "2026.6.dev4",
               "model": {"physics": {"kdown_split_method": selector}}}
     expected = deepcopy(config)
     expected["schema_version"] = CURRENT_SCHEMA_VERSION
+    if selector in (3, {"value": 3}):
+        expected["model"]["physics"]["kdown_split_method"] = "perez"
 
     assert SchemaMigrator().migrate(config) == expected
 

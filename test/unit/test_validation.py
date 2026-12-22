@@ -2259,7 +2259,7 @@ def test_is_physics_explicitly_configured_false_for_unknown_option():
 def test_explicit_rsl_method_gates_rsl_validation_contract():
     """Explicit roughness_sublayer=2 triggers the RSL faibldg check; omitted does not."""
     data_explicit = _load_sample_config_dict()
-    data_explicit["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    data_explicit["model"]["physics"]["roughness_sublayer"] = {"value": "variable"}
     data_explicit["sites"][0]["properties"]["land_cover"]["bldgs"]["faibldg"] = {
         "value": None
     }
@@ -2281,14 +2281,14 @@ def test_explicit_rsl_method_gates_rsl_validation_contract():
 def test_explicit_storage_heat_dyohm_gates_storage_validation_contract():
     """Explicit storage_heat=6 enables DyOHM storage validation through from_dict."""
     data = _load_sample_config_dict()
-    data["model"]["physics"]["storage_heat"] = {"value": 6}
+    data["model"]["physics"]["storage_heat"] = {"value": "dyohm"}
     cfg = SUEWSConfig.from_dict(data)
     assert cfg._is_physics_explicitly_configured("storage_heat") is True
     assert cfg._needs_storage_validation() is True
 
     # Removing building thermal layers under explicit DyOHM must fail validation.
     data_missing_layers = _load_sample_config_dict()
-    data_missing_layers["model"]["physics"]["storage_heat"] = {"value": 6}
+    data_missing_layers["model"]["physics"]["storage_heat"] = {"value": "dyohm"}
     data_missing_layers["sites"][0]["properties"]["land_cover"]["bldgs"][
         "thermal_layers"
     ] = {"dz": {"value": []}, "k": {"value": []}, "rho_cp": {"value": []}}
@@ -2988,7 +2988,7 @@ def test_phase_b_rsl_stabilitymethod_validation(registry):
     assert len(rsl_results) == 1
     assert rsl_results[0].status == "ERROR"
     assert "roughness_sublayer (2)" in rsl_results[0].message
-    assert "needs stability 3 or 4" in rsl_results[0].message
+    assert "needs stability CN98 or BH71" in rsl_results[0].message
 
 
 def test_phase_b_model_option_dependencies_comprehensive(registry):
@@ -4630,27 +4630,27 @@ model:
       freq: 3600
       dir: ./out
   physics:
-    net_radiation: {value: 3}
-    emissions: {value: 2}
-    storage_heat: {value: 1}
-    ohm_inc_qf: {value: 0}
-    roughness_length_momentum: {value: 1}
-    roughness_length_heat: {value: 2}
-    stability: {value: 3}
-    soil_moisture: {value: 0}
-    water_use: {value: 0}
-    roughness_sublayer: {value: 1}
-    roughness_sublayer_level: {value: 1}
-    surface_conductance: {value: 2}
-    snow_use: {value: 0}
+    net_radiation: {narp: {ldown: air}}
+    emissions: {heat: J11}
+    storage_heat: {value: ohm}
+    ohm_inc_qf: {value: exclude}
+    roughness_length_momentum: {value: fixed}
+    roughness_length_heat: {value: K09}
+    stability: {value: CN98}
+    soil_moisture: {value: modelled}
+    water_use: {value: modelled}
+    roughness_sublayer: {value: HF08}
+    roughness_sublayer_level: {value: basic}
+    surface_conductance: {value: W16}
+    snow_use: {value: disabled}
     stebbs:
       enabled: {value: false}
-      capacitance: {value: 0}
-      setpoint: {value: 0}
-      same_albedo_wall: {value: 0}
-      same_albedo_roof: {value: 0}
-      same_emissivity_wall: {value: 0}
-      same_emissivity_roof: {value: 0}
+      capacitance: {value: default}
+      setpoint: {value: constant}
+      same_albedo_wall: {value: disabled}
+      same_albedo_roof: {value: disabled}
+      same_emissivity_wall: {value: disabled}
+      same_emissivity_roof: {value: disabled}
 sites:
   - name: site
     gridiv: 1
@@ -4711,28 +4711,28 @@ model:
       freq: 3600
       dir: ./out
   physics:
-    net_radiation: {value: 3}
-    emissions: {value: 2}
-    storage_heat: {value: 1}
-    ohm_inc_qf: {value: 0}
-    roughness_length_momentum: {value: 1}
-    roughness_length_heat: {value: 2}
-    stability: {value: 3}
-    soil_moisture: {value: 0}
-    water_use: {value: 0}
-    roughness_sublayer: {value: 1}
-    frontal_area_index: {value: 1}
-    roughness_sublayer_level: {value: 1}
-    surface_conductance: {value: 2}
-    snow_use: {value: 0}
+    net_radiation: {narp: {ldown: air}}
+    emissions: {heat: J11}
+    storage_heat: {value: ohm}
+    ohm_inc_qf: {value: exclude}
+    roughness_length_momentum: {value: fixed}
+    roughness_length_heat: {value: K09}
+    stability: {value: CN98}
+    soil_moisture: {value: modelled}
+    water_use: {value: modelled}
+    roughness_sublayer: {value: HF08}
+    frontal_area_index: {value: modelled}
+    roughness_sublayer_level: {value: basic}
+    surface_conductance: {value: W16}
+    snow_use: {value: disabled}
     stebbs:
       enabled: {value: false}
-      capacitance: {value: 0}
-      setpoint: {value: 0}
-      same_albedo_wall: {value: 0}
-      same_albedo_roof: {value: 0}
-      same_emissivity_wall: {value: 0}
-      same_emissivity_roof: {value: 0}
+      capacitance: {value: default}
+      setpoint: {value: constant}
+      same_albedo_wall: {value: disabled}
+      same_albedo_roof: {value: disabled}
+      same_emissivity_wall: {value: disabled}
+      same_emissivity_roof: {value: disabled}
 sites:
   - name: site
     gridiv: 1
@@ -4803,29 +4803,29 @@ model:
       freq: 3600
       dir: ./out
   physics:
-    net_radiation: {value: 3}
-    emissions: {value: 2}
-    storage_heat: {value: 1}
-    ohm_inc_qf: {value: 0}
-    roughness_length_momentum: {value: 1}
-    roughness_length_heat: {value: 2}
-    stability: {value: 3}
-    soil_moisture: {value: 0}
-    water_use: {value: 0}
-    roughness_sublayer: {value: 1}
-    frontal_area_index: {value: 1}
-    roughness_sublayer_level: {value: 1}
-    surface_conductance: {value: 2}
-    laimethod: {value: 0}
-    snow_use: {value: 0}
+    net_radiation: {narp: {ldown: air}}
+    emissions: {heat: J11}
+    storage_heat: {value: ohm}
+    ohm_inc_qf: {value: exclude}
+    roughness_length_momentum: {value: fixed}
+    roughness_length_heat: {value: K09}
+    stability: {value: CN98}
+    soil_moisture: {value: modelled}
+    water_use: {value: modelled}
+    roughness_sublayer: {value: HF08}
+    frontal_area_index: {value: modelled}
+    roughness_sublayer_level: {value: basic}
+    surface_conductance: {value: W16}
+    laimethod: {value: observed}
+    snow_use: {value: disabled}
     stebbs:
       enabled: {value: false}
-      capacitance: {value: 0}
-      setpoint: {value: 0}
-      same_albedo_wall: {value: 0}
-      same_albedo_roof: {value: 0}
-      same_emissivity_wall: {value: 0}
-      same_emissivity_roof: {value: 0}
+      capacitance: {value: default}
+      setpoint: {value: constant}
+      same_albedo_wall: {value: disabled}
+      same_albedo_roof: {value: disabled}
+      same_emissivity_wall: {value: disabled}
+      same_emissivity_roof: {value: disabled}
 sites:
   - name: site
     gridiv: 1

@@ -229,7 +229,9 @@ def test_a_rendering_failure_is_a_failed_publication(tmp_path, monkeypatch):
     assert result.failure.rule_id == "pipeline_exception"
     assert result.failure.verdict == "incomplete"
     assert result.failure._envelope_error is None
-    assert result.failure.message == "Publishing the validation outputs failed: RuntimeError: boom"
+    assert result.failure.message == (
+        "Validation could not finish: publishing the outputs failed: RuntimeError: boom"
+    )
     assert _outputs(tmp_path) == []
 
 
@@ -265,6 +267,36 @@ def test_a_policy_stop_without_a_document_writes_nothing(tmp_path):
     assert _outputs(tmp_path) == []
 
 
+def test_a_failed_publication_is_a_finding_of_the_result_report(tmp_path, monkeypatch):
+    report = validate(_write(tmp_path / "cfg.yml"), _RENDER)
+    before = report.to_dict()
+
+    def refuse(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(orchestrator, "_publish_abc_outputs", refuse)
+    result = publish(report)
+
+    final = result.report
+    assert final.findings == [*before["findings"], result.failure.to_finding_dict()]
+    assert final.rule_evaluations == before["rule_evaluations"]
+    assert final.verdict == "incomplete"
+    assert final.overall_status == "FAILED"
+    assert final.incomplete_rules == ["pipeline_exception"]
+    # The report given is left as it was.
+    assert report.to_dict() == before
+
+
+def test_a_rendering_failure_is_a_finding_of_the_result_report(tmp_path, monkeypatch):
+    monkeypatch.setattr(engine, "_render_structure_document", _boom)
+    report = validate(_write(tmp_path / "cfg.yml"), _RENDER)
+
+    result = publish(report)
+
+    assert result.report.findings == [*report.findings, result.failure.to_finding_dict()]
+    assert result.report.verdict == "incomplete"
+
+
 def test_a_clean_run_publishes_the_three_files(tmp_path):
     path = _write(tmp_path / "cfg.yml")
 
@@ -275,6 +307,7 @@ def test_a_clean_run_publishes_the_three_files(tmp_path):
     assert result.yaml_path == tmp_path / "updated_cfg.yml"
     assert result.failure is None and result.cleanup_issue is None
     assert result.evidence_dir is None
+    assert result.report is not None and result.report.verdict != "incomplete"
     assert _outputs(tmp_path) == ["report_cfg.json", "report_cfg.txt", "updated_cfg.yml"]
     assert not [name for name in os.listdir(tmp_path) if name.startswith(".suews-validate-")]
 
@@ -293,7 +326,9 @@ def test_a_workspace_that_cannot_be_made_is_a_write_failure(tmp_path, monkeypatc
     assert isinstance(result.exception, PermissionError)
     assert result.failure.code == "validator.internal_error"
     assert result.failure._envelope_error == "FILE_WRITE_ERROR"
-    assert result.failure.message == "no room"
+    assert result.failure.message == (
+        "Validation could not finish: the outputs could not be written: no room"
+    )
     assert _outputs(tmp_path) == []
 
 

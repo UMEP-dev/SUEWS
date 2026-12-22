@@ -417,55 +417,6 @@ def cli(
     ctx.exit(code)
 
 
-def _interrupted_publication_message(exc) -> str:
-    """Describe an interrupted publication and what it left behind.
-
-    *exc* is an :class:`ABCPublicationInterrupted`, which names the outputs
-    rollback could not restore, or a bare ``KeyboardInterrupt``, after which
-    the earlier outputs are as they were.
-    """
-    unrestored = getattr(exc, "unrestored", None)
-    if not unrestored:
-        reason = str(exc) or type(exc).__name__
-        return (
-            f"Validation interrupted during output publication ({reason}); "
-            "the earlier outputs were left as they were."
-        )
-    lines = [str(exc)]
-    for item in unrestored:
-        recovery = (
-            f"previous copy kept at {item.backup}" if item.backup
-            else "no previous copy existed; delete it"
-        )
-        lines.append(f"  {item.path}: {item.error} ({recovery})")
-    return "\n".join(lines)
-
-
-def _interrupted_publication(exc):
-    """Return the publication result for an interruption while publishing.
-
-    The finding is the one a failed write gives (2003), with the recovery
-    sentence for each output the rollback could not put back, or the
-    sentence that the earlier outputs were left as they were.
-    """
-    from dataclasses import replace  # ruff: ignore[import-outside-top-level]
-
-    from ..data_model.validation.pipeline.orchestrator import (  # ruff: ignore[import-outside-top-level]
-        PublicationResult,
-        publication_issue,
-    )
-
-    failure = replace(
-        publication_issue(exc, write=True),
-        message=_interrupted_publication_message(exc),
-    )
-    return PublicationResult(
-        evidence_dir=getattr(exc, "evidence_dir", None),
-        failure=failure,
-        exception=exc,
-    )
-
-
 def _emit_full_result(
     report,
     file,
@@ -478,13 +429,15 @@ def _emit_full_result(
 ) -> int:
     """Present the full command's report and what publishing it wrote.
 
-    Returns the exit status: 1 when the report has a blocking finding or
-    the outputs could not be published, otherwise 0.
+    *report* is the publisher's (``publication.report``): the run's outcome
+    once publishing is known, a failed publication included, so the
+    envelope, its validation report and the table all read the same one.
+    Returns the exit status: 1 when the report has a blocking finding,
+    otherwise 0.
     """
     rendered = render(report, str(file), publication)
     ok = rendered["record"]["valid"]
-    failed = publication.failure is not None
-    verdict = "incomplete" if failed else report.verdict
+    verdict = report.verdict
     if out_format == "json":
         from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
             json_safe,
@@ -565,8 +518,9 @@ def _execute_pipeline(
     for the same file and options as the dry run, so a file that cannot be
     read, a policy stop and an engine failure are findings in it. The
     updated YAML, the text report and its JSON sidecar are then written as
-    one set (:func:`~supy.data_model.validation.pipeline.orchestrator.publish`);
-    nothing is written when the run stopped before any document existed.
+    one set (:func:`~supy.data_model.validation.pipeline.orchestrator.publish`,
+    which says what is written when the run stopped early), and the
+    publisher's report, with any failure to publish, is presented.
 
     When ``out_format == "json"`` the result is the canonical SUEWS envelope
     on stdout; otherwise a short summary. An interruption while publishing
@@ -588,6 +542,7 @@ def _execute_pipeline(
         validate,
     )
     from ..data_model.validation.pipeline.orchestrator import (  # ruff: ignore[import-outside-top-level]
+        interrupted_publication,
         publish,
     )
 
@@ -624,10 +579,11 @@ def _execute_pipeline(
     if interrupted is not None:
         # Say what the interruption left before it propagates; Click would
         # otherwise print only "Aborted!".
+        publication = interrupted_publication(report, interrupted)
         _emit_full_result(
-            report,
+            publication.report,
             file,
-            _interrupted_publication(interrupted),
+            publication,
             out_format=out_format,
             command=command_str,
             started_at=started_at,
@@ -636,7 +592,7 @@ def _execute_pipeline(
         raise interrupted
 
     return _emit_full_result(
-        report,
+        publication.report,
         file,
         publication,
         out_format=out_format,

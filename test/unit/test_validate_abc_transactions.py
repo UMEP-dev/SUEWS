@@ -361,6 +361,19 @@ def test_public_abc_concurrent_results_match_isolated_controls(source, hooks, tm
         _stop(processes)
 
 
+def _assert_report_holds_the_failure(envelope, error):
+    """The envelope reads one report: the run after publishing, *error* in it once."""
+    data = envelope["data"]
+    for findings in (data["findings"], data["validation_report"]["findings"]):
+        (finding,) = [f for f in findings if f["rule_id"] == "pipeline_exception"]
+        assert (finding["code"], finding["message"]) == (
+            error["issue_code"],
+            error["message"],
+        )
+    assert data["validation_report"]["verdict"] == "incomplete"
+    assert data["verdict"] == "incomplete"
+
+
 @pytest.mark.e2e
 @pytest.mark.medium  # Four full command runs plus a concurrent pair: about 20 CPU-s.
 @pytest.mark.parametrize("routes", [("suews", "suews-validate"), ("suews-validate", "suews")])
@@ -385,6 +398,7 @@ def test_public_abc_concurrent_write_failure_preserves_good_set_and_retries(sour
             "pipeline_exception",
         )
         assert "injected final JSON publication failure" in envelope["errors"][0]["message"]
+        _assert_report_holds_the_failure(envelope, envelope["errors"][0])
         assert _products(source) == good_control
         evidence = Path(envelope["data"]["evidence_dir"])
         # The run's one staged output set is kept, not per-phase files.
@@ -684,6 +698,7 @@ def test_public_abc_interrupt_with_failed_rollback_names_unrestored_outputs(
         assert str(report_txt) in error["message"]
         assert "injected interrupt during JSON publication" in error["message"]
         assert "injected rollback failure on the text report" in error["message"]
+        _assert_report_holds_the_failure(envelope, error)
         assert Path(envelope["data"]["evidence_dir"]) == evidence
         unrestored, = envelope["data"]["unrestored_outputs"]
         assert Path(unrestored["path"]) == report_txt
@@ -745,7 +760,7 @@ def test_public_abc_interrupt_with_clean_rollback_reports_2003_and_stops(
         )
         assert "injected interrupt during JSON publication" in error["message"]
         assert "the earlier outputs were left as they were" in error["message"]
-        assert envelope["data"]["verdict"] == "incomplete"
+        _assert_report_holds_the_failure(envelope, error)
         assert envelope["data"]["unrestored_outputs"] == []
         assert envelope["data"]["report_file"] is None
         assert envelope["data"]["updated_yaml"] is None

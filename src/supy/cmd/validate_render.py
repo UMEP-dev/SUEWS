@@ -81,20 +81,22 @@ def render(
 ) -> dict[str, Any]:
     """Present *report* for *file*, and *publication* when the outputs were written.
 
+    On the full command *report* is the publisher's (``publication.report``),
+    which holds a failed publication as one of its findings; only the
+    warning for a failed clean-up after publishing is taken from
+    *publication*.
+
     Returns
     -------
     dict
         ``record``, the file's entry in the envelope's ``data`` (``file``,
         ``valid``, ``error_count``, ``verdict``, ``findings`` and
-        ``rule_evaluations``); ``errors``, the blocking findings and then a
-        failed publication; and ``warnings``, the warnings and then a failed
-        clean-up after publishing. Everything is JSON-safe.
+        ``rule_evaluations``); ``errors``, the blocking findings; and
+        ``warnings``, the warnings and then a failed clean-up after
+        publishing. Everything is JSON-safe.
     """
     blocking, warning_issues = report.partition_findings()
     errors = [entry(issue, file) for issue in blocking]
-    failure = getattr(publication, "failure", None)
-    if failure is not None:
-        errors.append(entry(failure, file))
     if not errors and report.has_errors:
         errors.append(_no_cause_entry(file))
     warnings = [entry(issue, file) for issue in warning_issues]

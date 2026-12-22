@@ -317,8 +317,13 @@ def test_output_error_names_unrestored_outputs_in_both_cli_renderers(
             e for e in envelope["errors"] if e["code_name"] == "FILE_WRITE_ERROR"
         ]
         assert failure == envelope["errors"][-1]
+        assert failure["message"].startswith(
+            "Validation could not finish: the outputs could not be written: "
+        )
+        _assert_one_report_holds_the_failure(envelope, failure)
         message = failure["message"]
     else:
+        assert "Readiness: incomplete" in result.stdout
         message = result.stdout
 
     def squash(text):
@@ -560,6 +565,30 @@ def _full_command_json(source):
     return result.exit_code, json.loads(result.stdout)
 
 
+def _assert_one_report_holds_the_failure(envelope, failure):
+    """The envelope's report is the run after publishing, *failure* included once.
+
+    ``data.verdict``, ``data.validation_report`` and ``data.findings`` read
+    the same report, so none of them shows the run before publishing.
+    """
+    data = envelope["data"]
+    finding = {key: failure[key] for key in ("code", "rule_id", "message")}
+    finding["code"] = failure["issue_code"]
+    for findings in (data["findings"], data["validation_report"]["findings"]):
+        matches = [
+            f for f in findings if f["rule_id"] == "pipeline_exception"
+        ]
+        assert [
+            {key: f[key] for key in ("code", "rule_id", "message")} for f in matches
+        ] == [finding]
+    assert data["validation_report"]["verdict"] == "incomplete"
+    assert data["validation_report"]["overall_status"] == "FAILED"
+    assert data["verdict"] == "incomplete"
+    assert [e for e in envelope["errors"] if e["rule_id"] == "pipeline_exception"] == [
+        failure
+    ]
+
+
 def test_counter_example_cx18_a_rendering_failure_is_1001_not_2003(
     tmp_path, monkeypatch
 ):
@@ -585,7 +614,10 @@ def test_counter_example_cx18_a_rendering_failure_is_1001_not_2003(
     failures = [e for e in envelope["errors"] if e["rule_id"] == "pipeline_exception"]
     assert [(e["code"], e["code_name"]) for e in failures] == [(1001, "VALIDATION_FAILED")]
     assert "injected rendering failure" in failures[0]["message"]
-    assert envelope["data"]["verdict"] == "incomplete"
+    assert failures[0]["message"].startswith(
+        "Validation could not finish: publishing the outputs failed: RuntimeError: "
+    )
+    _assert_one_report_holds_the_failure(envelope, failures[0])
     assert envelope["data"]["report_file"] is None
     assert {name: (tmp_path / name).read_bytes() for name in names} == before
 
@@ -614,3 +646,4 @@ def test_counter_example_cx19a_a_failed_cleanup_is_not_pipeline_exception(
     ]
     assert not [e for e in entries if e["rule_id"] == "pipeline_exception"]
     assert envelope["data"]["verdict"] != "incomplete"
+

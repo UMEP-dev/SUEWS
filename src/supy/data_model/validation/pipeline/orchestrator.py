@@ -15,7 +15,7 @@ import shutil
 import tempfile
 from contextlib import contextmanager
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .report_writer import REPORT_WRITER
@@ -361,6 +361,11 @@ class PublicationResult:
 
     Attributes
     ----------
+    report : ValidationReport or None
+        The run's report once publishing is known, which every presenter
+        reads: the report given to :func:`publish`, or, when publishing
+        failed, a copy of it with *failure* as one more finding, so that its
+        verdict is ``incomplete``.
     report_path, yaml_path : pathlib.Path or None
         The published text report and updated YAML.
     evidence_dir : pathlib.Path or None
@@ -368,17 +373,18 @@ class PublicationResult:
     cleanup_issue : Issue or None
         A warning that the workspace could not be removed after publishing.
     failure : Issue or None
-        The finding for a failed publication.
+        The finding for a failed publication; it is also in *report*.
     exception : Exception or None
         The exception behind *failure*.
     """
 
+    report: ValidationReport | None = None
     report_path: Path | None = None
     yaml_path: Path | None = None
     evidence_dir: Path | None = None
     cleanup_issue: Issue | None = None
     failure: Issue | None = None
-    exception: Exception | None = None
+    exception: BaseException | None = None
 
     @property
     def written(self) -> bool:
@@ -390,11 +396,18 @@ def publication_issue(exc: BaseException, *, write: bool) -> Issue:
     """Return the finding for a publication stopped by *exc*.
 
     *write* says that writing the files failed, rather than rendering them.
+    The message says that validation could not finish and gives the error,
+    with any note the rollback attached to it.
     """
     notes = [str(note) for note in getattr(exc, "__notes__", ())]
-    message = "; ".join([str(exc) or type(exc).__name__, *notes])
-    if not write:
-        message = f"Publishing the validation outputs failed: {type(exc).__name__}: {message}"
+    error = "; ".join([str(exc) or type(exc).__name__, *notes])
+    if write:
+        message = f"Validation could not finish: the outputs could not be written: {error}"
+    else:
+        message = (
+            "Validation could not finish: publishing the outputs failed: "
+            f"{type(exc).__name__}: {error}"
+        )
     return Issue(
         phase="C",
         severity=SEVERITY_ERROR,
@@ -405,6 +418,79 @@ def publication_issue(exc: BaseException, *, write: bool) -> Issue:
         rule_id="pipeline_exception",
         _envelope_error="FILE_WRITE_ERROR" if write else None,
     )
+
+
+def _with_failure(report: ValidationReport, failure: Issue) -> ValidationReport:
+    """Return a copy of *report* whose last check also reports *failure*.
+
+    The finding's ``incomplete`` verdict makes the report's verdict
+    ``incomplete``, as an error inside the validator does; no rule's
+    evaluation record is changed, since every check ran. *report* itself
+    is left as it is.
+    """
+    if not report.phases:
+        return replace(report, phases=[PhaseReport(phase=failure.phase, issues=[failure])])
+    last = report.phases[-1]
+    return replace(
+        report,
+        phases=[*report.phases[:-1], replace(last, issues=[*last.issues, failure])],
+    )
+
+
+def _failed(
+    report: ValidationReport,
+    failure: Issue,
+    exception: BaseException,
+    evidence_dir: Path | None = None,
+) -> PublicationResult:
+    """Return the result of a publication stopped by *exception*."""
+    return PublicationResult(
+        report=_with_failure(report, failure),
+        evidence_dir=evidence_dir,
+        failure=failure,
+        exception=exception,
+    )
+
+
+def _interrupted_message(exc: BaseException) -> str:
+    """Describe an interrupted publication and what it left behind.
+
+    *exc* is an :class:`ABCPublicationInterrupted`, which names the outputs
+    rollback could not restore, or a bare ``KeyboardInterrupt``, after which
+    the earlier outputs are as they were.
+    """
+    unrestored = getattr(exc, "unrestored", None)
+    if not unrestored:
+        reason = str(exc) or type(exc).__name__
+        return (
+            f"Validation interrupted during output publication ({reason}); "
+            "the earlier outputs were left as they were."
+        )
+    lines = [str(exc)]
+    for item in unrestored:
+        recovery = (
+            f"previous copy kept at {item.backup}" if item.backup
+            else "no previous copy existed; delete it"
+        )
+        lines.append(f"  {item.path}: {item.error} ({recovery})")
+    return "\n".join(lines)
+
+
+def interrupted_publication(
+    report: ValidationReport, exc: BaseException
+) -> PublicationResult:
+    """Return the result of publishing *report* when *exc* interrupted it.
+
+    :func:`publish` lets an interruption propagate; this is what a caller
+    presents before letting it go on. The finding is the one a failed write
+    gives (2003), with the recovery sentence for each output the rollback
+    could not put back, or the sentence that the earlier outputs were left
+    as they were.
+    """
+    failure = replace(
+        publication_issue(exc, write=True), message=_interrupted_message(exc)
+    )
+    return _failed(report, failure, exc, getattr(exc, "evidence_dir", None))
 
 
 def _cleanup_issue(result: ABCPipelineResult) -> Issue | None:
@@ -430,7 +516,8 @@ def publish(report: ValidationReport) -> PublicationResult:
     *report* must come from :func:`~supy.data_model.validation.engine.validate`
     with ``render_document=True``. A failure is returned, not raised, and
     leaves the earlier outputs as they were, unless restoring them also
-    failed, which its message says; an interruption propagates. A
+    failed, which its message says; an interruption propagates. The
+    result's ``report`` is the run's report with any failure added. A
     report whose run stopped before any document existed publishes nothing,
     which is not a failure.
 
@@ -446,13 +533,14 @@ def publish(report: ValidationReport) -> PublicationResult:
     # A document that could not be rendered is a failure even when the run
     # also stopped early, so it is looked at first.
     if report._document_error is not None:
-        return PublicationResult(
-            failure=publication_issue(report._document_error, write=False),
-            exception=report._document_error,
+        return _failed(
+            report,
+            publication_issue(report._document_error, write=False),
+            report._document_error,
         )
     document = report._document
     if document is None and report._stopped_early:
-        return PublicationResult()
+        return PublicationResult(report=report)
     try:
         result = _write_outputs(
             report._source_path,
@@ -463,12 +551,14 @@ def publish(report: ValidationReport) -> PublicationResult:
             science_fixes=report._render_science_fixes,
         )
     except Exception as exc:
-        return PublicationResult(
-            evidence_dir=getattr(exc, "evidence_dir", None),
-            failure=publication_issue(exc, write=isinstance(exc, OSError)),
-            exception=exc,
+        return _failed(
+            report,
+            publication_issue(exc, write=isinstance(exc, OSError)),
+            exc,
+            getattr(exc, "evidence_dir", None),
         )
     return PublicationResult(
+        report=report,
         report_path=result.report_path,
         yaml_path=result.yaml_path,
         evidence_dir=result.evidence_dir,

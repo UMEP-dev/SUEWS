@@ -356,8 +356,10 @@ class _Publication:
 
 
 def test_render_lists_findings_then_the_publication():
-    report = _report(_issue("field.unknown"), _issue("land_cover.frontal_area", "WARNING"), _issue("field.omitted", "INFO"))
+    # The publisher's report holds a failed publication as its last finding
+    # (orchestrator.publish); render lists it once, from the report.
     failure = _issue("validator.internal_error", rule_id="pipeline_exception", _envelope_error="FILE_WRITE_ERROR")
+    report = _report(_issue("field.unknown"), _issue("land_cover.frontal_area", "WARNING"), _issue("field.omitted", "INFO"), failure)
     cleanup = _issue("validator.cleanup_warning", "WARNING", rule_id="cleanup_warning")
 
     rendered = render(report, "cfg.yml", _Publication(failure, cleanup))
@@ -378,7 +380,8 @@ def test_render_lists_findings_then_the_publication():
 
 
 def test_a_failed_publication_alone_makes_the_file_invalid():
-    rendered = render(_report(), "cfg.yml", _Publication(_issue("validator.internal_error")))
+    failure = _issue("validator.internal_error")
+    rendered = render(_report(failure), "cfg.yml", _Publication(failure))
 
     assert rendered["record"]["valid"] is False
     assert rendered["record"]["error_count"] == 1

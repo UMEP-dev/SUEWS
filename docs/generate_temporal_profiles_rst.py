@@ -186,14 +186,14 @@ _PROFILE_FIELD_DOCS: dict[str, _ProfileFieldDoc] = {
         former_name="profile_temperature_air_heating_setpoint",
         treatment=(
             "Raw heating setpoint (degrees Celsius) for scheduled setpoints "
-            "(``model.physics.stebbs.setpoint: 2``)."
+            "(``model.physics.stebbs.setpoint: scheduled``)."
         ),
     ),
     "building_archetype.profile_setpoint_temperature_cooling_air": _ProfileFieldDoc(
         former_name="profile_temperature_air_cooling_setpoint",
         treatment=(
             "Raw cooling setpoint (degrees Celsius) for scheduled setpoints "
-            "(``model.physics.stebbs.setpoint: 2``)."
+            "(``model.physics.stebbs.setpoint: scheduled``)."
         ),
     ),
     "stebbs.profile_flow_hot_water": _ProfileFieldDoc(

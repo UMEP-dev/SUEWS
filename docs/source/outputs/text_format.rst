@@ -136,7 +136,7 @@ lists, units, and descriptions.
 
    .. note::
 
-      With ordinary OHM (storage heat method 1), the ``SUEWS`` group retains all
+      With ordinary OHM (``storage_heat: ohm``), the ``SUEWS`` group retains all
       seven ``Ts_*_dyohm`` columns, but their values are missing because OHM skips
       the DyOHM temperature calculation. The kernel and text files use ``-999``,
       SuPy DataFrames use ``NaN``, and Parquet files use null. Surface
@@ -211,7 +211,7 @@ lists, units, and descriptions.
    .. note::
 
       ESTM is not available in the current version: ``storage_heat: estm``
-      (method 4) is rejected at validation. The group remains in the output
+      is rejected at validation. The group remains in the output
       contract, but its values are all missing, so no ESTM file is written even
       when ``ESTM`` is listed in ``groups``.
 

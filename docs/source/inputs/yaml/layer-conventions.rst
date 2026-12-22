@@ -97,19 +97,19 @@ represent the physical construction chosen for that surface.
    ``IndexError``). Always provide five entries per property and note how each
    method uses them:
 
-   - EHC (``5``) uses all five material layers of its conducting facets:
+   - ``ehc`` uses all five material layers of its conducting facets:
      roof, wall, and non-building land covers (water included) with
      SPARTACUS-Surface radiation, or every land cover's ``thermal_layers``
      (lumped into one plan-area slab) otherwise.
-   - DyOHM (``6``) uses material layer ``0`` of every SUEWS land-cover surface.
-   - Method ``7`` uses material layer ``0`` only for non-building DyOHM
+   - ``dyohm`` uses material layer ``0`` of every SUEWS land-cover surface.
+   - ``stebbs`` uses material layer ``0`` only for non-building DyOHM
      surfaces. STEBBS represents the building, so
      ``land_cover.bldgs.thermal_layers`` is not used.
-   - Building-only DyOHM (``8``) uses material layer ``0`` of
-     ``land_cover.bldgs``; non-building surfaces use ordinary OHM.
-   - Ordinary OHM (``1``) does not use material-layer properties in the
+   - ``dyohm_building`` uses material layer ``0`` of ``land_cover.bldgs``;
+     non-building surfaces use ordinary OHM.
+   - ``ohm`` does not use material-layer properties in the
      storage-heat calculation.
-   - ESTM (``4``) is not available and is rejected at validation; its legacy
+   - ``estm`` is not available and is rejected at validation; its legacy
      implementation used separate five-layer element inputs, not the YAML
      ``thermal_layers`` described on this page.
 
@@ -144,22 +144,22 @@ not use them.
    * - Storage-heat method
      - Thermal properties that affect the calculation
      - What to provide
-   * - Observed storage heat (``0``) or ordinary OHM (``1``)
+   * - Observed storage heat (``observed``) or ordinary OHM (``ohm``)
      - Roof, wall, and land-cover ``dz``, ``k``, and ``rho_cp`` do not affect
        the storage-heat calculation. Ordinary OHM uses prescribed OHM
        coefficients.
      - Thermal properties may remain in the common configuration but are
        ignored by these storage-heat paths.
-   * - ESTM (``4``; not available)
+   * - ESTM (``estm``; not available)
      - ESTM does not consume the YAML roof, wall, or land-cover
        ``thermal_layers`` described on this page. Its legacy implementation
        used separate five-layer inputs for the internal building, wall,
        roof, and ground elements, which the YAML interface does not carry.
-     - Selecting ``storage_heat: 4`` is rejected at validation. Use EHC or
+     - Selecting ``storage_heat: estm`` is rejected at validation. Use EHC or
        DyOHM; their rows below say which thermal-layer properties each uses.
-   * - EHC (``5``)
-     - With SPARTACUS-Surface radiation (``net_radiation`` 1001--1003), all
-       five material layers are used for every roof and wall vertical layer
+   * - EHC (``ehc``)
+     - With SPARTACUS-Surface radiation (``net_radiation: {spartacus: ...}``),
+       all five material layers are used for every roof and wall vertical layer
        and for the non-building land covers (paved, vegetation, bare soil and
        water, which has its own conduction step); the ``land_cover.bldgs``
        thermal arrays are not used, because the roof and wall facets represent
@@ -173,25 +173,25 @@ not use them.
        buildings under SPARTACUS and for covers with zero fraction too, although
        the calculation does not use those. With SPARTACUS, also provide them
        for all roof and wall facets.
-   * - DyOHM for all surfaces (``6``)
+   * - DyOHM for all surfaces (``dyohm``)
      - Only the outermost material layer, index ``0``, affects the dynamic OHM
        coefficients. Buildings use ``land_cover.bldgs.thermal_layers``; each
        non-building land cover uses its own ``thermal_layers``. Roof and wall
        material properties are not used by DyOHM.
      - Keep the five-entry arrays for a consistent configuration, but only
        element ``0`` affects DyOHM results.
-   * - STEBBS buildings with DyOHM non-building surfaces (``7``)
+   * - STEBBS buildings with DyOHM non-building surfaces (``stebbs``)
      - STEBBS supplies the building storage heat and roof/wall temperatures, so
        ``land_cover.bldgs.thermal_layers`` is not used. Each non-building land
        cover uses its outermost material layer for dynamic OHM coefficients and
        its DyOHM surface-temperature update. This method requires
-       SPARTACUS-Surface net radiation (``1001``, ``1002``, or ``1003``), which
-       uses the separate STEBBS roof and wall temperatures.
+       SPARTACUS-Surface net radiation, which uses the separate STEBBS roof and
+       wall temperatures.
      - Provide five-entry ``dz``, ``k``, and ``rho_cp`` arrays for the
        non-building surfaces. Material layer ``0`` supplies the properties used
        by this path. No building material-layer properties are required by
-       method 7.
-   * - Building-only DyOHM (``8``)
+       this method.
+   * - Building-only DyOHM (``dyohm_building``)
      - Only the outermost material layer of
        ``land_cover.bldgs.thermal_layers`` affects the building dynamic OHM
        coefficients. Roof and wall material properties are not used, and
@@ -221,13 +221,13 @@ of the roof and wall facets:
      - Used by SPARTACUS-Surface to derive direct-beam roof albedo, only when
        ``properties.spartacus.use_sw_direct_albedo`` is on (default off). Declared
        only on ``roofs[*]`` (``RoofLayer``); legacy copies on ``walls[*]`` are
-       deprecated and stripped on load with a ``DeprecationWarning``.
+       deprecated and stripped on load, with a ``DeprecationWarning`` or, for a
+       file with an older ``schema_version``, a log message.
    * - ``wall_specular_frac``
      - Wall only
      - Used by SPARTACUS-Surface as the specular fraction of wall shortwave
        reflection. Declared only on ``walls[*]`` (``WallLayer``); legacy copies
-       on ``roofs[*]`` are deprecated and stripped on load with a
-       ``DeprecationWarning``.
+       on ``roofs[*]`` are deprecated and stripped on load in the same way.
 
 If SPARTACUS-Surface is not selected, the height-dependent roof and wall
 optical properties do not control the standard aggregate radiation calculation.

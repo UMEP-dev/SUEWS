@@ -16,13 +16,13 @@
       "path": "docs/source/inputs/transition_guide.rst",
       "start": ".. _yaml_schema_migrations:",
       "end": ".. _schema_dev28_stebbs_parameters_retired:",
-      "sha256": "f314ff97248aa1fdb60a2ce2e12c546ff9eed41af95f7c8ad6dcb4d914a3c1ac"
+      "sha256": "c5f4c42273542256b2a7d2a2f9c1532131229d130178b220b1f23cc99b2fbdcb"
     },
     {
       "path": "docs/source/inputs/transition_guide.rst",
       "start": ".. _schema_dev12_water_routing:",
       "end": ".. _schema_dev11_soil_parameters:",
-      "sha256": "16422f06c3cc2d098f646e39112a2cdc99a653bb9511d568dba607a7ae9042e3"
+      "sha256": "859a2699b7649aa072380a24f4cb7d47930b919eb5280d24984e6cd1aa15e125"
     }
   ],
   "historical_guides": {

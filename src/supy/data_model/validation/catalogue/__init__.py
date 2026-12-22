@@ -17,7 +17,6 @@ from .rules_core import (
     ValidationProfile,
     ValidationResult,
     blocking_for_profile,
-    build_recheck_dependency_graph,
     build_rule_dependency_graph,
     compute_config_verdict,
     compute_rule_verdict,
@@ -36,8 +35,6 @@ from . import spartacus_ehc_rules as _spartacus_ehc_rules  # ruff: ignore[unused
 from .other_rules import validate_irrigation_doy
 from .physics_rules import (
     validate_rslmethod_dependency,
-    validate_smdmethod_dependency,
-    validate_storageheatmethod_dependency,
 )
 
 
@@ -127,13 +124,10 @@ __all__ = (
     "ValidationProfile",
     "ValidationResult",
     "blocking_for_profile",
-    "build_recheck_dependency_graph",
     "build_rule_dependency_graph",
     "compute_config_verdict",
     "compute_rule_verdict",
     "resolve_rule_execution_order",
     "validate_irrigation_doy",
     "validate_rslmethod_dependency",
-    "validate_smdmethod_dependency",
-    "validate_storageheatmethod_dependency",
 )

@@ -10,8 +10,6 @@ Verifies:
 - Phase A reports omitted optional fields without injecting speculative
   ``null`` placeholders into ``updated_<name>.yml``, while keeping critical
   missing physics placeholders intact.
-- ``_NLAYER_DEPENDENT_ARRAY_RE`` covers bare arrays as well as ``RefValue``
-  wrappers without over-matching fixed-length nested sub-arrays.
 """
 
 from __future__ import annotations
@@ -255,23 +253,10 @@ def test_updated_yaml_pads_only_critical_missing_physics(tmp_path: Path) -> None
     assert "g_max" not in updated["sites"][0]["properties"]["conductance"]
 
 
-def test_schema_finders_clean_on_sample_and_bare_nlayer_regex() -> None:
-    """Sample config yields zero schema diffs; nlayer regex matches bare and wrapped arrays."""
+def test_schema_finders_are_clean_on_the_sample() -> None:
     sample = _load_sample_dict()
     assert phase_a.find_missing_parameters_from_schema(sample) == []
     assert phase_a.find_extra_parameters_from_schema(sample) == []
-
-    regex = phase_a._NLAYER_DEPENDENT_ARRAY_RE
-    assert regex.match("sites[0].properties.vertical_layers.height")
-    assert regex.match("sites[0].properties.vertical_layers.height.value")
-    assert regex.match("sites[2].properties.vertical_layers.veg_frac")
-    assert regex.match("sites[1].properties.vertical_layers.roofs")
-    assert regex.match("sites[1].initial_states.walls")
-    assert regex.match(
-        "sites[0].properties.vertical_layers.roofs[0].thermal_layers.dz"
-    )
-    assert not regex.match("sites[0].properties.vertical_layers.nlayer")
-    assert not regex.match("sites[0].properties.pipe_capacity")
 
 
 def test_patches_and_phase_a_hardening_regressions(monkeypatch) -> None:

@@ -363,10 +363,10 @@ def reject_null_value(value, field_name: str, *, expected_kind: str = "number"):
 
 
 # Names of defaulted non-optional RefValue fields that reject ``{value: null}``,
-# populated automatically by ``DataModelBase.__pydantic_init_subclass__`` (and
-# ``null_rejecting_validator``) as models are defined. The validation pipeline
-# reads it so Phase A never writes a null placeholder over a field whose
-# omission already supplies a model default (gh#2001, gh#2087).
+# populated automatically by ``DataModelBase.__pydantic_init_subclass__`` as
+# models are defined. The validator reads it, so that it never writes a null
+# placeholder over a field whose omission already supplies a model default
+# (gh#2001, gh#2087).
 NULL_REJECTED_FIELDS: set[str] = set()
 
 
@@ -571,62 +571,6 @@ def _validate_non_null_ref_container(value: Any, path: str) -> None:
             _validate_non_null_ref_container(item, f"{path}.{key}")
 
 
-def null_rejecting_validator(field_name: str):
-    """Return a validator that rejects ``{value: null}`` on ``field_name``.
-
-    Assign the result in the model body, e.g.
-    ``_sdd_id_not_null = null_rejecting_validator("sdd_id")``. The field is
-    recorded in ``NULL_REJECTED_FIELDS``.
-    """
-    NULL_REJECTED_FIELDS.add(field_name)
-
-    def _reject(cls, v):
-        return reject_null_value(v, field_name)
-
-    _reject.__name__ = f"_{field_name}_not_null"
-    return field_validator(field_name, mode="after")(_reject)
-
-
-# pandas 2.x sorts unioned columns in DataFrame.combine_first(), while pandas 3.x
-# preserves left-then-right column order. Probe the active runtime once so
-# combine_df_states() matches DataFrame.combine_first() across both major versions.
-_COMBINE_FIRST_COLUMN_SORT: Literal[False] | None = (
-    None
-    if pd.DataFrame({"z": [1]}).combine_first(pd.DataFrame({"a": [2]})).columns[0]
-    == "a"
-    else False
-)
-
-
-def combine_df_states(left: pd.DataFrame, right: pd.DataFrame) -> pd.DataFrame:
-    """Fill missing state values without aligning every disjoint profile column.
-
-    State components normally share an index and only the grid identifier.
-    Keep pandas' null and dtype resolution for shared columns; columns present
-    on just one side need no element-wise combination. Unusual axes retain the
-    general pandas operation. No input frame is mutated or cached.
-    """
-    if (
-        not left.index.equals(right.index)
-        or not left.columns.is_unique
-        or not right.columns.is_unique
-        or left.empty
-        or right.empty
-    ):
-        return left.combine_first(right)
-    sort = _COMBINE_FIRST_COLUMN_SORT
-    shared = left.columns.intersection(right.columns, sort=sort)
-    left_only = left.columns.difference(right.columns, sort=sort)
-    right_only = right.columns.difference(left.columns, sort=sort)
-    parts = [left.loc[:, left_only]]
-    if len(shared):
-        parts.append(left.loc[:, shared].combine_first(right.loc[:, shared]))
-    parts.append(right.loc[:, right_only])
-    return pd.concat(parts, axis=1).reindex(
-        columns=left.columns.union(right.columns, sort=sort)
-    )
-
-
 def merge_df_state_cols(
     target: dict, source: dict, *, fill_na: bool = False
 ) -> None:
@@ -635,7 +579,7 @@ def merge_df_state_cols(
     With ``fill_na=False`` (default), preserves first-seen values matching
     ``pd.concat(..., axis=1)`` followed by ``~columns.duplicated(keep="first")``.
     With ``fill_na=True``, fills missing or NA values matching
-    ``combine_df_states`` on aligned single-row frames.
+    ``DataFrame.combine_first`` on aligned single-row frames.
     """
     if not fill_na:
         for k, v in source.items():
@@ -689,14 +633,6 @@ def df_from_cols(
     df_state.columns = pd.MultiIndex.from_tuples(
         df_state.columns, names=column_names
     )
-    return df_state
-
-
-def init_df_state(grid_id: int) -> pd.DataFrame:
-    idx = pd.Index([grid_id], name="grid")
-    col = pd.MultiIndex.from_tuples([("gridiv", "0")], names=["var", "ind_dim"])
-    df_state = pd.DataFrame(index=idx, columns=col)
-    df_state.loc[grid_id, ("gridiv", "0")] = grid_id
     return df_state
 
 
@@ -1558,14 +1494,6 @@ def site_runoff_to_water_active(land_cover: Any) -> bool:
         sfr_map[s] > 0.0 for s in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")
     )
     return non_water and sfr_map["water"] > float(np.float32(1e-7))
-
-
-def site_any_veg_active(land_cover: Any) -> bool:
-    """Return True when any vegetated surface has ``sfr > 0`` (or ``sfr`` unresolved)."""
-    sfr_map = _extract_sfr_map(land_cover)
-    if sfr_map is None:
-        return True
-    return any(sfr_map[s] > 0.0 for s in ("evetr", "dectr", "grass"))
 
 
 # Single-precision literals of the RSL kernel, promoted to double as the kernel

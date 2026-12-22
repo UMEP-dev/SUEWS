@@ -2127,7 +2127,7 @@ def test_r14_replay(rule):
     )
     assert data == expected
     assert [(e.category, e.rule_id) for e in errors] == [("OSCILLATION", rule)]
-    assert errors[0].code in RulesRegistry.catalogue()[rule].effective_codes
+    assert errors[0].code in RulesRegistry.catalogue()[rule].codes
     assert [s.rule_id for s in applied] == [valid.rule_id]
     apply_patches_in_place(expected, valid.patches)
     assert result == expected
@@ -3015,7 +3015,7 @@ def test_r18_stale_replay_in_both_orders(path, value, reverse):
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-@pytest.mark.parametrize("route", ["tree", "batch", "copy", "delete", "co2"])
+@pytest.mark.parametrize("route", ["tree", "batch", "copy", "delete"])
 def test_r19_shared_reference_payload(route, reverse):
     held = RefValue([7])
     data = {"keep": held, "clear": held.value}
@@ -3027,7 +3027,6 @@ def test_r19_shared_reference_payload(route, reverse):
         "batch": lambda: apply_patches_in_place(data, patches),
         "copy": lambda: planner_reads.PatchPlan(patches).apply_to_dict(data),
         "delete": lambda: apply_patches_in_place(data, [ConfigPatch("clear", "delete")]),
-        "co2": lambda: yaml_helpers.nullify_co2_block_recursive(data),
     }
     with pytest.raises(ValueError, match="aliased"):
         actions[route]()

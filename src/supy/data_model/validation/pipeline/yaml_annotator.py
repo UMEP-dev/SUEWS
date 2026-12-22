@@ -434,20 +434,6 @@ class JsonYamlAnnotator:
         items = [f"{k}: {self._format_value(v)}" for k, v in d.items()]
         return "{" + ", ".join(items) + "}"
 
-    def _format_list_item(self, item: Dict, base_indent: int) -> str:
-        """Format list item."""
-        if len(item) == 1 and "name" in item:
-            return f"name: {item['name']}"
-        lines = []
-        first = True
-        for k, v in item.items():
-            if first:
-                lines.append(f"{k}: {self._format_value(v)}")
-                first = False
-            else:
-                lines.append(f"{' ' * base_indent}{k}: {self._format_value(v)}")
-        return "\n".join(lines)
-
     def _format_value(self, value: Any) -> str:
         """Format a single value for YAML."""
         if isinstance(value, str):

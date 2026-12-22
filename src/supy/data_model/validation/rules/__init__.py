@@ -22,10 +22,8 @@ from .hard_invariants import (
 )
 from .typed_view import (
     ControlView,
-    LandCoverView,
     PhysicsView,
     SiteView,
-    SurfaceView,
     TypedConfigView,
     VerticalLayersView,
 )
@@ -35,10 +33,8 @@ __all__ = [
     "SPARTACUS_METHODS",
     "ControlView",
     "InvariantViolation",
-    "LandCoverView",
     "PhysicsView",
     "SiteView",
-    "SurfaceView",
     "TypedConfigView",
     "VerticalLayersView",
     "check_dls_doy_pair",

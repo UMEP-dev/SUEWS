@@ -1259,7 +1259,7 @@ _NOT_GIVEN = object()
 
 
 def format_pydantic_loc(
-    loc_tuple: Sequence[Any], data: Any = _NOT_GIVEN, *, error_type: str | None = None
+    loc_tuple: Sequence[Any], data: Any, *, error_type: str | None = None
 ) -> str:
     """Convert a Pydantic error location tuple to a public finding path.
 
@@ -1267,19 +1267,19 @@ def format_pydantic_loc(
     (gh#2871). Example: ``("sites", 0, "properties", "lat")`` becomes
     ``"sites[0].properties.lat"``.
 
-    Given *data*, the input the model was validated from, the location is
-    walked through it: a list index is written in brackets, and the union arm
-    names Pydantic adds after a field
-    (``lat.RefValue[float]``, ``lat.float``) are dropped, so the path ends at
-    the key the user wrote, or below it (``lat.value``). A key the input does
-    not hold is kept only where *error_type* says it is missing; a key the
-    user wrote that the schema does not know is in the input, so it stays.
+    The location is walked through *data*, the input the model was validated
+    from: a list index is written in brackets, and the union arm names Pydantic
+    adds after a field (``lat.RefValue[float]``, ``lat.float``) are dropped, so
+    the path ends at the key the user wrote, or below it (``lat.value``). A key
+    the input does not hold is kept only where *error_type* says it is missing;
+    a key the user wrote that the schema does not know is in the input, so it
+    stays.
     """
     if not loc_tuple:
         return ""
     parts: list[str] = []
     node = data
-    tracking = data is not _NOT_GIVEN
+    tracking = True
     for idx, part in enumerate(loc_tuple):
         if isinstance(part, int) and parts == ["sites"]:
             parts[-1] = f"sites[{part}]"

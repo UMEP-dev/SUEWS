@@ -10,7 +10,7 @@ is frozen via ``deep_freeze``.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, auto
 import math
 from numbers import Integral, Real
@@ -460,11 +460,6 @@ class ControlView:
         return get_value_safe(self.raw, "start_time")
 
     @property
-    def end_time(self) -> Any:
-        """Unwrapped ``model.control.end_time``, or None."""
-        return get_value_safe(self.raw, "end_time")
-
-    @property
     def tstep(self) -> float | None:
         """Unwrapped ``model.control.tstep`` as float, or None."""
         return as_float(get_value_safe(self.raw, "tstep"))
@@ -583,86 +578,6 @@ class PhysicsView:
 
 @_forbid_reinit
 @dataclass(frozen=True, slots=True, weakref_slot=True)
-class SurfaceView:
-    """Deeply immutable typed view over one land-cover surface mapping."""
-
-    name: str
-    raw: Mapping[str, Any] = _EMPTY_MAPPING
-
-    def __post_init__(self) -> None:
-        """Deep-freeze the backing surface mapping."""
-        object.__setattr__(self, "raw", _freeze_mapping(self.raw))
-
-    @property
-    def sfr(self) -> float | None:
-        """Surface fraction as a finite float, or None."""
-        return surface_fraction(self.raw)
-
-    @property
-    def raw_sfr(self) -> Any:
-        """Unwrapped raw ``sfr`` entry before float coercion."""
-        return read_scalar(self.raw, "sfr")
-
-    def scalar(self, key: str, default: Any = None) -> Any:
-        """Read a rename-aware unwrapped scalar from this surface."""
-        return get_value_safe(self.raw, key, default)
-
-
-@_forbid_reinit
-@dataclass(frozen=True, slots=True, weakref_slot=True)
-class LandCoverView:
-    """Deeply immutable typed view over ``site.properties.land_cover``."""
-
-    raw: Mapping[str, Any] = _EMPTY_MAPPING
-
-    def __post_init__(self) -> None:
-        """Deep-freeze the backing land-cover mapping."""
-        object.__setattr__(self, "raw", _freeze_mapping(self.raw))
-
-    @property
-    def surfaces(self) -> Mapping[str, SurfaceView]:
-        """Read-only mapping of surface name to :class:`SurfaceView`."""
-        views: dict[str, SurfaceView] = {}
-        for name, raw_surface in self.raw.items():
-            surface_props = model_mapping(raw_surface)
-            if isinstance(surface_props, Mapping):
-                views[str(name)] = SurfaceView(name=str(name), raw=surface_props)
-        return MappingProxyType(views)
-
-    def surface(self, name: str) -> SurfaceView | None:
-        """Return the :class:`SurfaceView` for *name*, or None."""
-        raw_surface = model_mapping(self.raw.get(name))
-        if not isinstance(raw_surface, Mapping):
-            return None
-        return SurfaceView(name=name, raw=raw_surface)
-
-    def sfr(self, name: str) -> float | None:
-        """Return the numeric surface fraction for *name*, or None."""
-        surf = self.surface(name)
-        return surf.sfr if surf is not None else None
-
-    def fraction_map(self) -> Mapping[str, Any]:
-        """Return a read-only mapping of non-null ``{surface: raw_sfr}`` pairs."""
-        out: dict[str, Any] = {}
-        for name, raw_surface in self.raw.items():
-            surface_props = model_mapping(raw_surface)
-            if isinstance(surface_props, Mapping):
-                sfr_val = read_scalar(surface_props, "sfr")
-                if sfr_val is not None:
-                    out[str(name)] = sfr_val
-        return MappingProxyType(out)
-
-    def active_surfaces(self, tol: float = 0.0) -> tuple[str, ...]:
-        """Return names of surfaces with numeric ``sfr > tol``."""
-        active: list[str] = []
-        for name, surf in self.surfaces.items():
-            if surf.sfr is not None and surf.sfr > tol:
-                active.append(name)
-        return tuple(active)
-
-
-@_forbid_reinit
-@dataclass(frozen=True, slots=True, weakref_slot=True)
 class VerticalLayersView:
     """Deeply immutable typed view over ``site.properties.vertical_layers``."""
 
@@ -767,11 +682,6 @@ class SiteView:
         )
 
     @property
-    def raw_gridiv(self) -> Any:
-        """Raw ``gridiv`` field as stored on the site mapping."""
-        return self.raw.get("gridiv")
-
-    @property
     def properties(self) -> Mapping[str, Any]:
         """Deeply frozen site ``properties`` mapping (empty mapping when absent)."""
         return read_section(self.raw, "properties").mapping or _EMPTY_MAPPING
@@ -787,11 +697,6 @@ class SiteView:
         return (
             read_section(self.raw, "properties", "land_cover").mapping or _EMPTY_MAPPING
         )
-
-    @property
-    def land_cover_view(self) -> LandCoverView:
-        """Typed read-only :class:`LandCoverView` for this site."""
-        return LandCoverView(self.land_cover)
 
     @property
     def building_archetype(self) -> Mapping[str, Any]:
@@ -845,19 +750,9 @@ class SiteView:
         return as_float(self.scalar(self.properties, "lng"))
 
     @property
-    def alt(self) -> float | None:
-        """Site altitude as a finite float, or None."""
-        return as_float(self.scalar(self.properties, "alt"))
-
-    @property
     def timezone(self) -> float | None:
         """Site timezone offset as a finite float, or None."""
         return as_float(self.scalar(self.properties, "timezone"))
-
-    @property
-    def z(self) -> float | None:
-        """Site forcing measurement height ``z`` as a finite float, or None."""
-        return as_float(self.scalar(self.properties, "z"))
 
     @staticmethod
     def scalar(section: Mapping[str, Any], key: str, default: Any = None) -> Any:
@@ -895,17 +790,6 @@ class SiteView:
         """Return the building/surface fraction for *surface_name* as float."""
         surface = self.model_surface(surface_name)
         return surface_fraction(surface) if surface is not None else None
-
-    def surface_fractions(self) -> list[tuple[str, Any]]:
-        """Return ``(surface_type, sfr_value)`` for every non-null land-cover surface."""
-        out: list[tuple[str, Any]] = []
-        for surface_type, raw_surface in self.land_cover.items():
-            surface_props = model_mapping(raw_surface)
-            if isinstance(surface_props, Mapping):
-                sfr_value = read_scalar(surface_props, "sfr")
-                if sfr_value is not None:
-                    out.append((surface_type, sfr_value))
-        return out
 
     def has_buildings(self, tol: float = BUILDING_PRESENT_SFR_TOL) -> bool | None:
         """Return True if ``land_cover.bldgs.sfr > tol``."""
@@ -983,9 +867,6 @@ class SiteView:
         return out
 
 
-_UNSET_CONTROL: Any = object()
-
-
 @_forbid_reinit
 @dataclass(frozen=True, slots=True, weakref_slot=True)
 class TypedConfigView:
@@ -995,10 +876,10 @@ class TypedConfigView:
     physics: PhysicsView
     sites: tuple[SiteView, ...]
     site_structure_errors: tuple[tuple[int | None, str, str], ...] = ()
-    control: ControlView = _UNSET_CONTROL
+    control: ControlView = field(init=False)
 
     def __post_init__(self) -> None:
-        """Deep-freeze the backing root mapping and derive ``control`` if omitted."""
+        """Deep-freeze the backing root mapping and derive ``control`` from it."""
         physics = read_section(self.raw, "model", "physics")
         control = read_section(self.raw, "model", "control")
         object.__setattr__(self, "raw", _freeze_mapping(self.raw))
@@ -1011,15 +892,14 @@ class TypedConfigView:
                     physics.rejected,
                 ),
             )
-        if control.rejected or self.control is _UNSET_CONTROL:
-            object.__setattr__(
-                self,
-                "control",
-                ControlView(
-                    control.mapping if control.mapping is not None else _EMPTY_MAPPING,
-                    control.rejected,
-                ),
-            )
+        object.__setattr__(
+            self,
+            "control",
+            ControlView(
+                control.mapping if control.mapping is not None else _EMPTY_MAPPING,
+                control.rejected,
+            ),
+        )
 
     @classmethod
     def from_mapping(cls, yaml_data: Any) -> TypedConfigView:
@@ -1071,11 +951,6 @@ class TypedConfigView:
     def start_time(self) -> Any:
         """Unwrapped ``model.control.start_time``, or None."""
         return self.control.start_time
-
-    @property
-    def end_time(self) -> Any:
-        """Unwrapped ``model.control.end_time``, or None."""
-        return self.control.end_time
 
     def any_buildings_present(
         self, tol: float = BUILDING_PRESENT_SFR_TOL

@@ -60,7 +60,6 @@ from .type import (
     unwrap_df_state_cell,
 )
 from ..validation.required_fields import WATER_DISTRIBUTION_REQUIRED
-from ..validation.core.utils import warn_missing_params, validate_only_when_complete
 from ..._env import logger_supy
 
 from .ohm import OHM_Coefficient_season_wetness
@@ -895,9 +894,6 @@ class SurfaceProperties(DataModelBase):
             surface_type, normalise_zero_disallowed=True
         )
 
-    def get_surface_type(self) -> SurfaceType:
-        return self._surface_type
-
     def get_surface_name(self) -> str:
         return self._surface_type.value
 
@@ -1694,33 +1690,6 @@ class BldgsProperties(
     )
 
     ref: Optional[Reference] = None
-
-    def validate_rsl_zd_range(self) -> "BldgsProperties":
-        """Validate FAI to warn about potential negative displacement height.
-
-        Issues a warning if FAI < 0.25 * (1 - PAI) which may cause negative
-        displacement height (zd) in the RSL calculations.
-        See https://github.com/UMEP-dev/SUEWS/issues/326 for details.
-        """
-        # Extract values from RefValue if needed
-        sfr_value = self.sfr.value if isinstance(self.sfr, RefValue) else self.sfr
-        faibldg_value = (
-            self.faibldg.value if isinstance(self.faibldg, RefValue) else self.faibldg
-        )
-
-        # Check the FAI validation rule
-        min_fai = 0.25 * (1 - sfr_value)
-        if faibldg_value < min_fai:
-            warnings.warn(
-                f"Frontal Area Index (FAI={faibldg_value:.3f}) is below the recommended lower limit of 0.25 * (1 - PAI) = {min_fai:.3f}, "
-                f"which is likely to cause a negative displacement height (zd) in the RSL. "
-                f"Consider increasing FAI to at least {min_fai:.3f} to avoid this issue. "
-                f"(Building PAI = {sfr_value:.3f}). "
-                f"For more details, see: https://github.com/UMEP-dev/SUEWS/issues/326",
-                UserWarning,
-            )
-
-        return self
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
         items = super()._to_df_state_items(grid_id)

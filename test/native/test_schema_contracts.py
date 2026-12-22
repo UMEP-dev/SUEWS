@@ -99,7 +99,6 @@ VALIDATOR_DECORATORS = frozenset({
     "validator",
     "root_validator",
 })
-WARN_CALL_NAMES = frozenset({"warn", "warn_missing_params"})
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 
@@ -1783,9 +1782,9 @@ def _is_warn_call(node: ast.AST) -> bool:
         return False
     func = node.func
     if isinstance(func, ast.Attribute):
-        return func.attr in WARN_CALL_NAMES
+        return func.attr == "warn"
     if isinstance(func, ast.Name):
-        return func.id in WARN_CALL_NAMES
+        return func.id == "warn"
     return False
 
 

@@ -84,10 +84,6 @@ from pydantic import TypeAdapter, ValidationError
 SFR_FRACTION_TOL = LAND_COVER_SUM_AUTO_FIX_TOL
 
 
-def _is_spartacus_enabled(yaml_data: Mapping) -> bool:
-    return TypedConfigView.from_mapping(yaml_data).physics.is_spartacus_enabled
-
-
 _OHM_SURFACE_FIELDS: frozenset[str] = frozenset({
     "ohm_coef",
     *spellings_of("SurfaceProperties", "ohm_threshold_summer_winter"),

@@ -12,13 +12,11 @@ from ..required_fields import (
 )
 from ..rules import snow_kernels as checks
 from ..rules.typed_view import model_block, model_number, surface_fraction
+from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationResult
 
 _SWITCH = "model.physics.snow_use"
 _STORAGE = "model.physics.storage_heat"
-_SITE = (_SWITCH, "sites.*.name", "sites.*.gridiv")
-_SNOW = "sites.*.properties.snow"
-_COVER = "sites.*.properties.land_cover"
 
 
 def _active(view):
@@ -49,7 +47,10 @@ def _findings(site, parameter, errors):
     "snow_block_present",
     category="MODEL_OPTIONS",
     blocking_class="experimental_feature",
-    reads=(*_SITE, _SNOW, _COVER),
+    reads=(
+        *field_paths("sites.*.{name,gridiv}", "model.physics.snow_use"),
+        *property_paths("snow.snow_profile_24hr", "land_cover.<surface>.sfr"),
+    ),
     switch_paths=(_SWITCH,),
     when=_active,
     when_description="snow_use is enabled",
@@ -87,7 +88,16 @@ def validate_snow_block(context):
     "snow_parameter_order",
     category="MODEL_OPTIONS",
     blocking_class="experimental_feature",
-    reads=(*_SITE, _SNOW),
+    reads=(
+        *field_paths("sites.*.{name,gridiv}", "model.physics.snow_use"),
+        *property_paths(
+            "snow.{narp_emissivity_snow,precipitation_threshold_albedo_reset,"
+            "radiation_melt_factor,snow_albedo_max,snow_albedo_min,"
+            "snow_depth_limit_building,snow_depth_limit_paved,tau_cold_snow,"
+            "tau_melting_snow,tau_refreezing_snow,temperature_melt_factor,"
+            "water_holding_capacity_max,water_holding_capacity_min}",
+        ),
+    ),
     switch_paths=(_SWITCH,),
     when=_active,
     when_description="snow_use is enabled",
@@ -122,7 +132,13 @@ def validate_snow_parameters(context):
     "snow_initial_states_range",
     category="MODEL_OPTIONS",
     blocking_class="experimental_feature",
-    reads=(*_SITE, "sites.*.initial_states"),
+    reads=field_paths(
+        "sites.*.{name,gridiv}",
+        "model.physics.snow_use",
+        "sites.*.initial_states.<surface>.{icefrac,snowdens,snowfrac,snowpack,"
+        "snowwater}",
+        "sites.*.initial_states.snowalb",
+    ),
     switch_paths=(_SWITCH,),
     when=_active,
     when_description="snow_use is enabled",
@@ -162,7 +178,14 @@ def validate_snow_states(context):
     "snow_engine_inputs_present",
     category="MODEL_OPTIONS",
     blocking_class="experimental_feature",
-    reads=(*_SITE, _STORAGE, _SNOW, _COVER),
+    reads=(
+        *field_paths("sites.*.{name,gridiv}", "model.physics.{snow_use,storage_heat}"),
+        *property_paths(
+            "land_cover.<land>.{sfr,snowpack_limit}",
+            "snow.ohm_coef.winter_wet.{a1,a2,a3}",
+            "snow.{snow_density_max,snow_density_min,temperature_rain_snow_threshold}",
+        ),
+    ),
     switch_paths=(_SWITCH, _STORAGE),
     when=_active,
     when_description="snow_use is enabled",

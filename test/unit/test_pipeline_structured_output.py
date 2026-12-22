@@ -14,11 +14,8 @@ from click.testing import CliRunner
 import pytest
 import yaml
 
-from supy.cmd.validate_config import (
-    _dry_run_older_schema_result,
-    _dry_run_result,
-    cli as validate_cli,
-)
+from supy.cmd.validate_config import cli as validate_cli
+from supy.data_model.validation import ValidationOptions, validate
 from supy.data_model.validation.catalogue import RulesRegistry
 from supy.data_model.validation.engine import validate_config
 from supy.data_model.validation.pipeline.report_schema import (
@@ -230,15 +227,9 @@ def test_findings_exclude_pass_and_use_catalogue_category(tmp_path, sample_yaml_
     assert pass_only.findings == []
     assert "All validation checks passed" in pass_only.to_text()
 
-    # Hand-built dry-run CLI findings also populate category from the catalogue.
-    missing_res = _dry_run_result(
-        str(tmp_path / "does_not_exist.yml"),
-        mode="public",
-        forcing="off",
-        science_fixes="suggest",
-        continue_on_error=True,
-    )
-    missing_finding = missing_res["findings"][0]
+    # Refusals before any check also populate category from the catalogue.
+    missing_res = validate(str(tmp_path / "does_not_exist.yml"))
+    missing_finding = missing_res.findings[0]
     assert missing_finding["rule_id"] == "file_not_found"
     assert missing_finding["category"] == catalogue["file_not_found"].category
 
@@ -260,9 +251,9 @@ def test_findings_exclude_pass_and_use_catalogue_category(tmp_path, sample_yaml_
         "additionalProperties": False,
         "properties": {"model": {"type": "object"}},
     }
-    older_res = _dry_run_older_schema_result(older_cfg, older_schema)
-    assert older_res["findings"]
-    for finding in older_res["findings"]:
+    older_res = validate(older_cfg, ValidationOptions(structural_schema=older_schema))
+    assert older_res.findings
+    for finding in older_res.findings:
         rid = finding.get("rule_id")
         assert rid in catalogue, finding
         assert finding["category"] == catalogue[rid].category

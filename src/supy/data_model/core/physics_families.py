@@ -37,6 +37,7 @@ from .field_names import (
     public_aliases,
     raw_reader_renames,
     raw_reader_reverse_names,
+    spellings_of,
 )
 from .physics_orthogonal import (
     SpellingClashError,
@@ -824,6 +825,16 @@ def unwrap_read_entry(
     return entry
 
 
+def _copy_physics_keys(physics: Mapping[str, Any], *names: str) -> dict[str, Any]:
+    """Copy the entries written under any spelling of *names*, and no others."""
+    return {
+        key: physics[key]
+        for name in names
+        for key in spellings_of("ModelPhysics", name)
+        if key in physics
+    }
+
+
 def read_physics_key(
     physics: Mapping[str, Any], new_name: str, default: Any = None
 ):
@@ -831,12 +842,20 @@ def read_physics_key(
     if new_name in {"storage_heat", "ohm_inc_qf"} and isinstance(
         physics, Mapping
     ):
-        physics = dict(physics)
+        copied = _copy_physics_keys(physics, "storage_heat")
+        storage = copied.get("storage_heat")
+        # The flat switch matters only where it is asked for, or where a nested
+        # ``ohm`` block states the same choice.
+        if new_name == "ohm_inc_qf" or (
+            isinstance(storage, Mapping) and "ohm" in storage
+        ):
+            copied |= _copy_physics_keys(physics, "ohm_inc_qf")
+        physics = copied
         fold_storage_heat_ohm_inc_qf(
             physics, "ModelPhysics", legacy_nested=False
         )
     if new_name == "kdown_split_method" and isinstance(physics, Mapping):
-        physics = dict(physics)
+        physics = _copy_physics_keys(physics, "kdown_split_method")
         fold_kdown_split_constant_direct_fraction(
             physics, "ModelPhysics", store_fraction=False
         )

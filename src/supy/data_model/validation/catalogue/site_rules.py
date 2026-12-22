@@ -11,7 +11,6 @@ site scalars without a default (``lat``, ``lng``, ``alt``, ``timezone``,
 """
 
 from collections.abc import Mapping
-from contextlib import suppress
 from dataclasses import dataclass
 from functools import cache
 import math
@@ -20,7 +19,6 @@ from typing import Any
 from pydantic import TypeAdapter, ValidationError
 
 from ...core.field_names import spellings_of
-from ...core.physics_families import flatten_physics_in_config
 from ...core.type import (
     POROSITY_EVETR,
     SITE_AIR_TEMPERATURE_FIELDS,
@@ -36,7 +34,6 @@ from ...core.type import (
     site_rsl_may_run,
     site_runoff_to_water_active,
 )
-from ..applicability import thaw_for_source_view
 from ..core.yaml_helpers import DLSCheck, DSTSchedule, resolve_dst_schedule
 from ..pipeline.document import is_ref_only, is_ref_wrapper, unwrap_entry
 from ..read_conditions import absent_field_code, absent_fields_code
@@ -79,6 +76,7 @@ from ..rules.site_kernels import (
 )
 from ..rules.typed_view import SiteView, TypedConfigView, as_float, surface_fraction
 from .physics_rules import initial_dectr_porosity, seasonal_dectr_porosities
+from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationContext, ValidationResult
 
 _FLOAT = TypeAdapter(float)
@@ -103,15 +101,6 @@ def _view(context: ValidationContext) -> TypedConfigView:
     )
 
 
-def _flat_physics(view: TypedConfigView) -> Mapping[str, Any]:
-    """Return ``model.physics`` with nested families folded to flat selectors."""
-    doc = {"model": {"physics": thaw_for_source_view(view.physics.raw)}}
-    with suppress(TypeError, ValueError):
-        flatten_physics_in_config(doc)
-    physics = doc["model"]["physics"]
-    return physics if isinstance(physics, Mapping) else {}
-
-
 @dataclass(frozen=True)
 class _SchemeActivity:
     """Physics-level activity shared by every site."""
@@ -123,16 +112,20 @@ class _SchemeActivity:
     air_temperatures_read: frozenset[str]
 
 
+def _roughness_inputs_read(view: TypedConfigView) -> bool:
+    physics = view.physics.raw
+    return is_roughness_in_active(
+        resolve_roughness_mom_code(physics), resolve_rsl_code(physics)
+    )
+
+
 def _scheme_activity(view: TypedConfigView) -> _SchemeActivity:
-    physics = _flat_physics(view)
+    physics = view.physics.raw
     sh_code = resolve_storage_heat_code(physics)
-    rsl_code = resolve_rsl_code(physics)
     return _SchemeActivity(
         sh_code=sh_code,
-        rsl_code=rsl_code,
-        roughness_in_active=is_roughness_in_active(
-            resolve_roughness_mom_code(physics), rsl_code
-        ),
+        rsl_code=resolve_rsl_code(physics),
+        roughness_in_active=_roughness_inputs_read(view),
         lambda_c_active=is_lambda_c_active(sh_code),
         # An unusable STEBBS switch or EHC coupling is reported by its own check
         # and counts as off here, so no temperature is refused on a guess.
@@ -302,9 +295,15 @@ _SCHEME_SWITCHES = (
     blocking_class="invariant",
     fix="none",
     reads=(
-        *_SCHEME_SWITCHES,
-        "sites.*.properties",
-        *_SITE_IDENTITY_READS,
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.{roughness_length_momentum,roughness_sublayer}",
+        ),
+        *property_paths(
+            "{anthropogenic_emissions,conductance,irrigation,lumps}",
+            "land_cover.<surface>.sfr",
+            "{alt,pipecapacity,runofftowater,surfacearea,z,z0m_in,zdm_in}",
+        ),
     ),
     switch_paths=_SCHEME_SWITCHES,
     when_description="always; scheme blocks only where their scheme reads them",
@@ -348,7 +347,7 @@ def validate_site_required_scheme_fields(
     - ``lat``, ``lng`` and ``timezone`` are reported by ``geographic``.
     """
     view = _view(context)
-    activity = _scheme_activity(view)
+    roughness_in_active = _roughness_inputs_read(view)
     results: list[ValidationResult] = []
     for site in view.sites:
         props = _properties(site)
@@ -364,7 +363,7 @@ def validate_site_required_scheme_fields(
             continue
         land_cover = _land_cover_fractions(props)
         required = site_required_field_names(
-            roughness_in_active=activity.roughness_in_active,
+            roughness_in_active=roughness_in_active,
             # Dedicated catalogue rules own these blocks and their severity.
             spartacus_active=False,
             vertical_layers_active=False,
@@ -382,10 +381,6 @@ def validate_site_required_scheme_fields(
             )
             results.append(_error(site, name, absent_field_code(name), message))
     return results
-
-
-def _roughness_inputs_read(view: TypedConfigView) -> bool:
-    return _scheme_activity(view).roughness_in_active
 
 
 @RulesRegistry.add_rule(
@@ -452,7 +447,7 @@ def validate_roughness_length_order(
 
 
 def _fixed_roughness(view: TypedConfigView) -> bool:
-    return resolve_roughness_mom_code(_flat_physics(view)) == 1
+    return resolve_roughness_mom_code(view.physics.raw) == 1
 
 
 @RulesRegistry.add_rule(
@@ -609,7 +604,7 @@ def _check_computed_roughness(
 
 
 def _roughness_is_computed(view: TypedConfigView) -> bool:
-    return resolve_roughness_mom_code(_flat_physics(view)) in {2, 3, 4}
+    return resolve_roughness_mom_code(view.physics.raw) in {2, 3, 4}
 
 
 @RulesRegistry.add_rule(
@@ -618,13 +613,20 @@ def _roughness_is_computed(view: TypedConfigView) -> bool:
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics.roughness_length_momentum",
-        "model.physics.frontal_area_index",
-        "sites.*.properties.z",
-        "sites.*.properties.surfacearea",
-        "sites.*.properties.land_cover",
-        "sites.*.initial_states.dectr.porosity_id",
-        *_SITE_IDENTITY_READS,
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.{frontal_area_index,roughness_length_momentum}",
+            "sites.*.initial_states.dectr.porosity_id",
+        ),
+        *property_paths(
+            "land_cover.<surface>.sfr",
+            "land_cover.bldgs.{bldgh,faibldg}",
+            "land_cover.dectr.lai.{lai_max,lai_min}",
+            "land_cover.dectr.{fai_deciduous_tree,height_deciduous_tree,"
+            "porosity_max_deciduous,porosity_min_deciduous}",
+            "land_cover.evetr.{fai_evergreen_tree,height_evergreen_tree}",
+            "{surfacearea,z}",
+        ),
     ),
     depends_on=("land_cover",),
     switch_paths=("model.physics.roughness_length_momentum",),
@@ -668,7 +670,7 @@ def validate_forcing_height_above_computed_roughness(
       them is judged both as given and as kept.
     """
     view = _view(context)
-    method = resolve_roughness_mom_code(_flat_physics(view))
+    method = resolve_roughness_mom_code(view.physics.raw)
     fai_modelled = view.physics.code("frontal_area_index", 0) == 1
     results: list[ValidationResult] = []
     for site in view.sites:
@@ -688,16 +690,24 @@ def validate_forcing_height_above_computed_roughness(
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics.roughness_length_momentum",
-        "model.physics.frontal_area_index",
-        "sites.*.properties.surfacearea",
-        "sites.*.properties.land_cover",
-        "sites.*.initial_states.dectr.porosity_id",
-        *_SITE_IDENTITY_READS,
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.{frontal_area_index,roughness_length_momentum}",
+            "sites.*.initial_states.dectr.porosity_id",
+        ),
+        *property_paths(
+            "land_cover.<surface>.sfr",
+            "land_cover.bldgs.{bldgh,faibldg}",
+            "land_cover.dectr.lai.{lai_max,lai_min}",
+            "land_cover.dectr.{fai_deciduous_tree,height_deciduous_tree,"
+            "porosity_max_deciduous,porosity_min_deciduous}",
+            "land_cover.evetr.{fai_evergreen_tree,height_evergreen_tree}",
+            "surfacearea",
+        ),
     ),
     depends_on=("land_cover",),
     switch_paths=("model.physics.roughness_length_momentum",),
-    when=lambda view: resolve_roughness_mom_code(_flat_physics(view)) == 3,
+    when=lambda view: resolve_roughness_mom_code(view.physics.raw) == 3,
     when_description="roughness_length_momentum is macdonald",
     level="config_runnable",
     codes=("scheme.incompatible",),
@@ -770,26 +780,18 @@ def validate_macdonald_roughness_length(
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics.storage_heat",
-        "model.physics.roughness_length_momentum",
-        "model.physics.roughness_sublayer",
-        "model.physics.ehc_surface_coupling",
-        "model.physics.stebbs",
-        "sites.*.properties.land_cover",
-        *(
-            f"sites.*.properties.{name}"
-            for name in (
-                "z0m_in",
-                "zdm_in",
-                "lambda_c",
-                "pipecapacity",
-                "runofftowater",
-                "n_buildings",
-                "h_std",
-                *SITE_AIR_TEMPERATURE_FIELDS,
-            )
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.stebbs.enabled",
+            "model.physics.{ehc_surface_coupling,roughness_length_momentum,"
+            "roughness_sublayer,storage_heat}",
         ),
-        *_SITE_IDENTITY_READS,
+        *property_paths(
+            "land_cover.<surface>.sfr",
+            "{h_std,lambda_c,n_buildings,pipecapacity,runofftowater,"
+            "temperature_air_annual_mean,temperature_air_month_mean_diffmax,z0m_in,"
+            "zdm_in}",
+        ),
     ),
     switch_paths=(
         "model.physics.storage_heat",
@@ -873,9 +875,7 @@ def validate_site_scheme_scalars_present(
                 {name: value}, active, site.model_name
             ):
                 results.append(
-                    _error(
-                        site, name, site_scheme_scalar_code(name, value), message
-                    )
+                    _error(site, name, site_scheme_scalar_code(name, value), message)
                 )
     return results
 
@@ -1062,10 +1062,12 @@ def _null_fraction_surfaces(props: Mapping[str, Any]) -> list[str]:
     blocking_class="invariant",
     fix="none",
     reads=(
-        "model.physics.water_use",
-        "sites.*.properties.irrigation",
-        "sites.*.properties.land_cover",
-        *_SITE_IDENTITY_READS,
+        *field_paths("sites.*.{name,gridiv}", "model.physics.water_use"),
+        *property_paths(
+            "irrigation.daywat.<weekday>",
+            "irrigation.{faut,h_maintain,internalwateruse_h}",
+            "land_cover.<surface>.irrigation_fraction",
+        ),
     ),
     depends_on=("irrigation",),
     switch_paths=("model.physics.water_use",),
@@ -1195,7 +1197,10 @@ def validate_irrigation_engine_inputs_present(
     category="CONDUCTANCE",
     blocking_class="advisory",
     fix="none",
-    reads=("sites.*.properties.conductance", *_SITE_IDENTITY_READS),
+    reads=(
+        *field_paths("sites.*.{name,gridiv}"),
+        *property_paths("conductance.{g_k,g_max,g_sm,s1,s2}"),
+    ),
     when_description="always",
     level="config_runnable",
     codes=(

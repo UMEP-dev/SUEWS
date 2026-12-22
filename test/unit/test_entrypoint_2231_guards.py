@@ -83,7 +83,7 @@ def test_2204_suews_validate_rejects_roughlenmommethod_5_with_report_and_exit_st
     assert env["data"]["verdict"] == "cannot_run"
     assert any(
         "roughness_length_momentum" in str(err.get("message", "")).lower()
-        or "roughness_length_momentum" in str(err.get("schema_path", "")).lower()
+        or "roughness_length_momentum" in str(err.get("yaml_path", "")).lower()
         or "alternative" in str(err.get("message", "")).lower()
         for err in env["errors"]
     ), env["errors"]
@@ -194,7 +194,7 @@ def test_2145_drainage_coefficient_errors_rejected_by_suews_validate_and_suews_r
     assert env_dry["data"]["verdict"] == "cannot_run"
     assert any(
         "drain_coef_1" in str(err.get("message", ""))
-        or "storage_drain_params" in str(err.get("schema_path", ""))
+        or "storage_drain_params" in str(err.get("yaml_path", ""))
         for err in env_dry["errors"]
     ), env_dry["errors"]
 

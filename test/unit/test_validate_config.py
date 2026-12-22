@@ -2,7 +2,8 @@
 
 Acceptance for gh#1360:
 - ``--format json`` output validates against the canonical SUEWS Envelope.
-- Validation errors surface a ``schema_path`` and a ``hint``.
+- Validation errors surface a path and a message (the dry run's entries are
+  the findings themselves, named by ``yaml_path``, since gh#2874).
 - Per ``.claude/rules/tests/patterns.md`` (Validation Edge Cases): every
   tightened input contract carries explicit regressions for negative
   values, the ``-999`` sentinel, and ``NaN`` — and at least one
@@ -306,7 +307,7 @@ def test_site_longitude_source_compatibility(tmp_path, spelling):
         assert errors
         assert all(error["file"] == str(path) for error in errors)
         assert any(
-            "lon" in f"{error.get('schema_path')} {error['message']}"
+            "lon" in f"{error.get('yaml_path')} {error['message']}"
             for error in errors
         ), errors
     else:
@@ -1004,7 +1005,7 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
             # Independent expected field and reason, not just a non-empty error
             # or parity with another output produced by the same implementation.
             assert any(
-                issue["schema_path"] == expected_path
+                issue["yaml_path"] == expected_path
                 and (
                     issue["message"].startswith(expected_reason)
                     if case == "unknown-property"
@@ -1193,9 +1194,11 @@ def test_validate_invalid_sfr_returns_error_envelope(
     envelope = json.loads(result.stdout)
     assert envelope["status"] == "error"
     assert envelope["errors"], "expected non-empty errors array"
-    # At least one error must surface a schema path and a hint.
+    # At least one error must surface a path and a message; the dry run's
+    # entries carry the finding's own yaml_path and message, without the
+    # duplicated schema_path and hint (gh#2874).
     assert any(
-        err.get("schema_path") and err.get("hint") for err in envelope["errors"]
+        err.get("yaml_path") and err.get("message") for err in envelope["errors"]
     ), envelope["errors"]
 
 
@@ -1246,7 +1249,7 @@ def test_dry_run_rejects_storage_value_plus_nested_qf(
 
     assert not is_valid
     assert any(
-        "storage_heat" in f"{error.get('schema_path')} {error['message']}"
+        "storage_heat" in f"{error.get('yaml_path')} {error['message']}"
         for error in errors
     ), errors
 
@@ -1335,9 +1338,9 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
     assert not is_valid
 
     flagged = {
-        err["schema_path"]
+        err["yaml_path"]
         for err in errors
-        if (err.get("schema_path") or "").startswith("model.physics.")
+        if (err.get("yaml_path") or "").startswith("model.physics.")
     }
     # gh#1456 + gh#2363: when STEBBS is off/omitted, only the non-STEBBS
     # critical physics options are required; enabling STEBBS also requires the
@@ -1360,9 +1363,9 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
     is_valid_on, errors_on = _dry_run_errors(config_stebbs_on)
     assert not is_valid_on
     flagged_on = {
-        err["schema_path"]
+        err["yaml_path"]
         for err in errors_on
-        if (err.get("schema_path") or "").startswith("model.physics.")
+        if (err.get("yaml_path") or "").startswith("model.physics.")
     }
     expected_stebbs_on = {
         (
@@ -1402,7 +1405,7 @@ def test_validate_flat_stebbs_form_refused_as_loader_refuses(tmp_path: Path) -> 
     # The model check names the key by its path (gh#2680).
     assert any(
         e.get("rule_id") == "pydantic_model"
-        and "capacitance" in (e.get("schema_path") or "")
+        and "capacitance" in (e.get("yaml_path") or "")
         for e in errors
     ), errors
 
@@ -1531,21 +1534,18 @@ def test_validate_abc_malformed_input_envelope(tmp_path, content, mode):
     assert result.exit_code == 1, result.output
     envelope = json.loads(result.stdout)
     assert envelope["status"] == "error"
-    if mode == "public" and "unterminated" in content:
-        # The public feature gate already has a documented YAML-read envelope.
-        assert envelope["errors"][0]["code"] == "yaml_read_failed"
-        assert "Error reading YAML" in envelope["errors"][0]["message"]
-        assert not (tmp_path / "updated_malformed.yml").exists()
-        return
     data = envelope["data"]
     report = data["validation_report"]
     if "unterminated" in content:
+        # In both modes the file is not YAML: the run stops at the read,
+        # before any document exists, so nothing is written.
+        assert [(e["code_name"], e["issue_code"]) for e in envelope["errors"]] == [
+            ("INVALID_YAML", "document.yaml_syntax")
+        ]
         assert "phases_run" not in data
         assert report["overall_status"] == "FAILED"
-        text = Path(data["report_file"]).read_text(encoding="utf-8")
-        assert "# Validation stopped after a check reported an error;" in text
-        assert "Completeness Check" not in text
-        assert all(issue["message"] in text for issue in report["findings"])
+        assert data["report_file"] is None and data["updated_yaml"] is None
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["malformed.yml"]
         return
     # A null model is well-formed YAML: the command runs the library's
     # in-memory checks and rejects it at the model check with a typed error,
@@ -1599,38 +1599,38 @@ def test_validate_full_pipeline_experimental_restriction_emits_json_envelope(
     assert result.exit_code == 1, result.output
     envelope = json.loads(result.stdout)
     assert envelope["status"] == "error"
-    assert envelope["errors"][0]["code"] == "experimental_features_restricted"
+    restriction = next(
+        e for e in envelope["errors"] if e["rule_id"] == "experimental_features"
+    )
+    assert restriction["issue_code"] == "scheme.experimental"
     # gh#1456: master toggle is now model.physics.stebbs.enabled; the
     # restriction message reflects the new nested surface.
-    assert "STEBBS is enabled" in envelope["data"]["restrictions"][0]
+    assert "STEBBS is enabled" in restriction["message"]
+
+
+def _public_mode_restrictions(path: Path) -> list[str]:
+    """The public-mode restrictions of the configuration written at *path*."""
+    from supy.data_model.validation import check_public_mode_restrictions
+
+    return check_public_mode_restrictions(
+        yaml.safe_load(path.read_text(encoding="utf-8"))
+    )
 
 
 def test_public_mode_restriction_honours_nested_stebbs_bool_strings(
     tmp_path: Path,
 ) -> None:
-    from supy.cmd.validate_config import _experimental_features_restriction
-
     payload = {"model": {"physics": {"stebbs": {"enabled": {"value": "off"}}}}}
     config_path = tmp_path / "public-ok.yml"
     _write_yaml(config_path, payload)
 
-    ok, restrictions, read_error = _experimental_features_restriction(
-        str(config_path), "public"
-    )
-
-    assert ok is True
-    assert restrictions == []
-    assert read_error is None
+    assert _public_mode_restrictions(config_path) == []
 
     payload["model"]["physics"]["stebbs"]["enabled"]["value"] = "yes"
     _write_yaml(config_path, payload)
-    ok, restrictions, read_error = _experimental_features_restriction(
-        str(config_path), "public"
-    )
+    restrictions = _public_mode_restrictions(config_path)
 
-    assert ok is False
     assert "STEBBS is enabled" in restrictions[0]
-    assert read_error is None
 
 
 @pytest.mark.parametrize(
@@ -1648,19 +1648,11 @@ def test_public_mode_restriction_does_not_read_older_stebbs_master_spellings(
     physics: dict,
 ) -> None:
     """gh#2671: older spellings of the master toggle are keys the model check
-    refuses; the public gate neither reads them nor fails on them."""
-    from supy.cmd.validate_config import _experimental_features_restriction
-
+    refuses; the public-mode check neither reads them nor fails on them."""
     config_path = tmp_path / "public-legacy.yml"
     _write_yaml(config_path, {"model": {"physics": physics}})
 
-    ok, restrictions, read_error = _experimental_features_restriction(
-        str(config_path), "public"
-    )
-
-    assert ok is True
-    assert restrictions == []
-    assert read_error is None
+    assert _public_mode_restrictions(config_path) == []
 
 
 def test_public_mode_restriction_leaves_older_nested_stebbs_spelling_to_model_check(
@@ -1669,8 +1661,6 @@ def test_public_mode_restriction_leaves_older_nested_stebbs_spelling_to_model_ch
     """gh#2671: the public gate reads the block as written and does not fold
     ``outer_cap_fraction`` onto ``capacitance``; with STEBBS disabled nothing is
     restricted, and the model check refuses the older spelling instead."""
-    from supy.cmd.validate_config import _experimental_features_restriction
-
     payload = {
         "model": {
             "physics": {
@@ -1685,22 +1675,17 @@ def test_public_mode_restriction_leaves_older_nested_stebbs_spelling_to_model_ch
     config_path = tmp_path / "public-duplicate-nested.yml"
     _write_yaml(config_path, payload)
 
-    ok, restrictions, read_error = _experimental_features_restriction(
-        str(config_path), "public"
-    )
-
-    assert ok is True
-    assert restrictions == []
-    assert read_error is None
+    assert _public_mode_restrictions(config_path) == []
 
 
 def test_pre_pipeline_input_error_does_not_claim_stopping_phase(tmp_path: Path) -> None:
-    """A Click input-path failure occurs before any A/B/C result exists."""
+    """A missing file is reported before any check runs, and names no stopping phase."""
     from supy.cmd.validate_config import cli as validate_cli
 
     result = CliRunner().invoke(validate_cli, [str(tmp_path / "missing.yml")])
 
-    assert result.exit_code == 2
+    assert result.exit_code == 1, result.output
+    assert "document.not_found" in result.output
     assert "Validation stopped at:" not in result.output
 
 
@@ -1718,7 +1703,7 @@ def test_validate_passes_when_critical_physics_present(tmp_path: Path) -> None:
     physics_findings = [
         err
         for err in errors
-        if (err.get("schema_path") or "").startswith("model.physics.")
+        if (err.get("yaml_path") or "").startswith("model.physics.")
     ]
     assert is_valid, f"sample config should be valid; got errors: {errors}"
     assert physics_findings == [], (
@@ -2434,7 +2419,9 @@ def test_self_referencing_merge_does_not_break_the_command(tmp_path: Path) -> No
     assert result.exit_code == 1, result.output
     envelope = json.loads(result.stdout)
     assert envelope["status"] == "error"
-    assert "pipeline_execution_failed" not in result.stdout
+    assert not any(
+        e.get("rule_id") == "pipeline_exception" for e in envelope["errors"]
+    ), envelope["errors"]
     assert (tmp_path / "updated_selfmerge.yml").is_file()
 
 
@@ -2649,14 +2636,17 @@ def test_dry_run_reports_an_engine_that_could_not_finish(
     bad.write_text(_RECURSIVE_ALIAS, encoding="utf-8")
     expected = "document.invalid"
     if engine_failure:
-        validate = engine.validate_for_publication
+        # The fault is injected in the producer's run, which every route
+        # shares since gh#2874 (the dry run no longer calls
+        # validate_for_publication).
+        run = engine.ValidationEngine._validate_in_memory
 
-        def fail_one(path, **kwargs):
-            if Path(path) == bad:
+        def fail_one(self, source, **kwargs):
+            if Path(source) == bad:
                 raise RuntimeError("injected engine failure")
-            return validate(path, **kwargs)
+            return run(self, source, **kwargs)
 
-        monkeypatch.setattr(engine, "validate_for_publication", fail_one)
+        monkeypatch.setattr(engine.ValidationEngine, "_validate_in_memory", fail_one)
         expected = "validator.internal_error"
 
     good = tmp_path / "sample.yml"
@@ -2742,12 +2732,13 @@ def test_legacy_version_metadata_beside_schema_version_reports_blocking_finding(
     assert full_env["status"] == "error"
     assert full_env["data"]["verdict"] == "cannot_run"
     assert [f["yaml_path"] for f in full_env["data"]["findings"]] == expected_keys
-    assert [e["field"] for e in full_env["errors"]] == expected_keys
-    assert [e["schema_path"] for e in full_env["errors"]] == expected_keys
     assert [e["yaml_path"] for e in full_env["errors"]] == expected_keys
     assert all(
-        e.get("code") == "document.schema_unsupported"
+        e.get("issue_code") == "document.schema_unsupported"
+        and e.get("code_name") == "SCHEMA_VERSION_MISMATCH"
         and e.get("rule_id") == "schema_version"
+        and "field" not in e
+        and "schema_path" not in e
         for e in full_env["errors"]
     )
 
@@ -2772,8 +2763,9 @@ def test_legacy_version_metadata_beside_schema_version_reports_blocking_finding(
     assert [
         f["yaml_path"] for f in dry_env["data"]["files"][0]["findings"]
     ] == expected_keys
-    assert [e["field"] for e in dry_env["errors"]] == expected_keys
-    assert [e["schema_path"] for e in dry_env["errors"]] == expected_keys
+    # A dry-run entry is the finding itself (gh#2874): its path is yaml_path.
+    assert [e["yaml_path"] for e in dry_env["errors"]] == expected_keys
+    assert not any("field" in e or "schema_path" in e for e in dry_env["errors"])
     assert all(
         e.get("code_name") == ErrorCode.SCHEMA_VERSION_MISMATCH.name
         and e.get("issue_code") == "document.schema_unsupported"

@@ -914,24 +914,24 @@ def test_older_schema_errors_distinguish_schema_keywords(tmp_path) -> None:
     by_path = {f["yaml_path"]: f["code"] for f in findings}
 
     expected = {
-        "model -> physics -> net_radiation": "field.unknown",
-        "model -> physics -> storage_heat": "scheme.unknown_name",
-        "model -> physics -> emissions": "scheme.unknown_name",
-        "model -> physics -> water_use": "value.wrong_type",
-        "model -> physics -> snow_use": "value.wrong_type",
-        "model -> physics -> stability": "value.wrong_type",
-        "model -> physics -> surface_conductance": "value.wrong_type",
-        "model -> physics -> roughness_length_heat": "value.wrong_type",
-        "model -> physics -> roughness_sublayer": "scheme.unknown_name",
-        "model -> physics -> soil_moisture": "scheme.unknown_name",
-        "model -> physics -> roughness_length_momentum": "field.missing",
+        "model.physics.net_radiation": "field.unknown",
+        "model.physics.storage_heat": "scheme.unknown_name",
+        "model.physics.emissions": "scheme.unknown_name",
+        "model.physics.water_use": "value.wrong_type",
+        "model.physics.snow_use": "value.wrong_type",
+        "model.physics.stability": "value.wrong_type",
+        "model.physics.surface_conductance": "value.wrong_type",
+        "model.physics.roughness_length_heat": "value.wrong_type",
+        "model.physics.roughness_sublayer": "scheme.unknown_name",
+        "model.physics.soil_moisture": "scheme.unknown_name",
+        "model.physics.roughness_length_momentum": "field.missing",
         "sites": "value.out_of_range",
     }
     for yaml_path, code in expected.items():
         assert by_path.get(yaml_path) == code, (yaml_path, by_path)
 
     # Integer envelope code_name stays INVALID_VALUE for non-required/non-type errors.
-    by_error_path = {e.get("schema_path"): e for e in envelope["errors"]}
+    by_error_path = {e.get("yaml_path"): e for e in envelope["errors"]}
     for yaml_path, code in expected.items():
         assert by_error_path[yaml_path]["issue_code"] == code, (
             yaml_path,
@@ -1427,10 +1427,6 @@ def _scan_call_node(
             call.args[0], rel, call.lineno, bindings, unregistered, emitted
         )
         return
-    if fn == "_emit_pipeline_startup_error":
-        _record_keyword_code(
-            call, rel, bindings, unregistered, emitted, kw_name="issue_code"
-        )
 
 
 def _scan_finding_dict(
@@ -1573,7 +1569,6 @@ def test_ast_guard_negative_patterns_and_comparison_exclusion() -> None:
         '    s = ScienceSuggestion("p", "bogus.suggestion")\n'
         '    adj = ScientificAdjustment("p", "bogus.adjustment")\n'
         '    r = ValidationResult("ERROR", "CAT", "p", 0, 1, "m", None, False, "bogus.result")\n'
-        '    _emit_pipeline_startup_error("msg", issue_code="bogus.startup_kw")\n'
         '    return d, x, v, a, p, s, adj, r\n'
     )
     bad, _ = _scan_validator_source_codes(snippet_bad, "cmd/validate_config.py")
@@ -1587,7 +1582,6 @@ def test_ast_guard_negative_patterns_and_comparison_exclusion() -> None:
         "bogus.suggestion",
         "bogus.adjustment",
         "bogus.result",
-        "bogus.startup_kw",
     } <= bad_codes
 
     snippet_snow_bad = (

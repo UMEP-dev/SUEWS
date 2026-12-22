@@ -5,9 +5,11 @@ from dataclasses import dataclass
 from functools import lru_cache
 from importlib.resources import files
 import io
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import subprocess
 import sys
 import time
@@ -361,6 +363,19 @@ def test_public_abc_concurrent_results_match_isolated_controls(source, hooks, tm
         _stop(processes)
 
 
+def _assert_report_holds_the_failure(envelope, error):
+    """The envelope reads one report: the run after publishing, *error* in it once."""
+    data = envelope["data"]
+    for findings in (data["findings"], data["validation_report"]["findings"]):
+        (finding,) = [f for f in findings if f["rule_id"] == "pipeline_exception"]
+        assert (finding["code"], finding["message"]) == (
+            error["issue_code"],
+            error["message"],
+        )
+    assert data["validation_report"]["verdict"] == "incomplete"
+    assert data["verdict"] == "incomplete"
+
+
 @pytest.mark.e2e
 @pytest.mark.medium  # Four full command runs plus a concurrent pair: about 20 CPU-s.
 @pytest.mark.parametrize("routes", [("suews", "suews-validate"), ("suews-validate", "suews")])
@@ -380,8 +395,12 @@ def test_public_abc_concurrent_write_failure_preserves_good_set_and_retries(sour
         assert failed.returncode == 1, failed.stdout + failed.stderr
         envelope = json.loads(failed.stdout)
         assert envelope["status"] == "error"
-        assert envelope["errors"][0]["code"] == "output_write_failed"
+        assert (envelope["errors"][0]["code_name"], envelope["errors"][0]["rule_id"]) == (
+            "FILE_WRITE_ERROR",
+            "pipeline_exception",
+        )
         assert "injected final JSON publication failure" in envelope["errors"][0]["message"]
+        _assert_report_holds_the_failure(envelope, envelope["errors"][0])
         assert _products(source) == good_control
         evidence = Path(envelope["data"]["evidence_dir"])
         # The run's one staged output set is kept, not per-phase files.
@@ -632,9 +651,8 @@ def test_installed_validator_legacy_stream_usage_and_public_restriction(source):
     source.write_text(yaml.dump(payload, Dumper=_YAML_DUMPER, sort_keys=False), encoding="utf-8")
     restricted = _encoded_validate(source, [source, "--stop-on-error"], "cp1252")
     assert restricted.returncode == 1
-    assert "[X] Configuration contains experimental features restricted in public mode:" in restricted.stdout
-    assert "  - STEBBS is enabled" in restricted.stdout
-    assert "--mode dev" in restricted.stdout
+    assert "[X] Validation failed" in restricted.stdout
+    assert "scheme.experimental model.physics: STEBBS is enabled" in restricted.stdout
     assert "Traceback" not in usage.stderr + restricted.stderr
 
 
@@ -675,10 +693,14 @@ def test_public_abc_interrupt_with_failed_rollback_names_unrestored_outputs(
         envelope = json.loads(result.stdout)  # Exactly one envelope on stdout.
         assert envelope["status"] == "error"
         error, = envelope["errors"]
-        assert error["code"] == "output_publication_interrupted"
+        assert (error["code_name"], error["rule_id"]) == (
+            "FILE_WRITE_ERROR",
+            "pipeline_exception",
+        )
         assert str(report_txt) in error["message"]
         assert "injected interrupt during JSON publication" in error["message"]
         assert "injected rollback failure on the text report" in error["message"]
+        _assert_report_holds_the_failure(envelope, error)
         assert Path(envelope["data"]["evidence_dir"]) == evidence
         unrestored, = envelope["data"]["unrestored_outputs"]
         assert Path(unrestored["path"]) == report_txt
@@ -696,3 +718,181 @@ def test_public_abc_interrupt_with_failed_rollback_names_unrestored_outputs(
     assert after[report_txt.name] != before[report_txt.name]  # Left unrestored.
     for name in (f"updated_{source.name}", f"report_{source.stem}.json"):
         assert after[name] == before[name]  # Restored by the rollback.
+
+
+@pytest.mark.parametrize("route", ["suews", "suews-validate"])
+@pytest.mark.parametrize("out_format", [None, "json"])
+def test_public_abc_interrupt_with_clean_rollback_reports_2003_and_stops(
+    source, monkeypatch, route, out_format,
+):
+    """Ctrl-C while publishing is reported as 2003 even when rollback is clean.
+
+    The ``pipeline_exception`` section posted on #2874: an interruption
+    while publishing "is reported with code 2003 and the recovery note and
+    then stops the command". Here the rollback restores every output, so
+    nothing is unrestored and the note says the earlier outputs were left
+    as they were (CX19b in the PR's counter-examples).
+    """
+    from supy.data_model.validation.pipeline import orchestrator as engine
+
+    _success(_run(route, source, "suggest"), "suggest")
+    before = _products(source)
+    original_replace = engine.os.replace
+
+    def interrupt_replace(src, dst):
+        if Path(src).name == "publish_2":
+            raise KeyboardInterrupt("injected interrupt during JSON publication")
+        return original_replace(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(engine.os, "replace", interrupt_replace)
+        result = _run(route, source, "off", out_format=out_format)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "Traceback" not in result.stdout + result.stderr
+    assert "Aborted!" in result.stderr  # The command stops after reporting.
+    evidence, = source.parent.glob(".suews-validate-*")
+    if out_format == "json":
+        envelope = json.loads(result.stdout)  # Exactly one envelope on stdout.
+        assert envelope["status"] == "error"
+        error, = envelope["errors"]
+        assert (error["code"], error["code_name"], error["rule_id"]) == (
+            2003,
+            "FILE_WRITE_ERROR",
+            "pipeline_exception",
+        )
+        assert "injected interrupt during JSON publication" in error["message"]
+        assert "the earlier outputs were left as they were" in error["message"]
+        _assert_report_holds_the_failure(envelope, error)
+        assert envelope["data"]["unrestored_outputs"] == []
+        assert envelope["data"]["report_file"] is None
+        assert envelope["data"]["updated_yaml"] is None
+        assert Path(envelope["data"]["evidence_dir"]) == evidence
+    else:
+        assert "Readiness: incomplete" in result.stdout
+        assert "validator.internal_error Validation interrupted" in result.stdout
+        assert "Validation interrupted during output publication" in result.stdout
+        assert "the earlier outputs were left as they were" in result.stdout
+        assert f"Validation evidence: {evidence}" in result.stdout
+    assert _products(source) == before  # Every earlier output restored.
+
+
+def test_an_interrupt_during_the_clean_up_says_the_new_outputs_are_in_place(
+    source, monkeypatch
+):
+    """Ctrl-C after the outputs were replaced must not say they were left alone."""
+    from supy.data_model.validation.pipeline import orchestrator as engine
+
+    _success(_run("suews", source, "suggest"), "suggest")
+    before = _products(source)
+
+    def interrupt_rmtree(*args, **kwargs):
+        raise KeyboardInterrupt("injected interrupt during clean-up")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(engine.shutil, "rmtree", interrupt_rmtree)
+        result = _run("suews", source, "off", out_format="json")
+
+    assert "Aborted!" in result.stderr
+    envelope = json.loads(result.stdout)
+    error, = envelope["errors"]
+    assert (error["code"], error["rule_id"]) == (2003, "pipeline_exception")
+    assert "the new outputs were written" in error["message"]
+    assert "left as they were" not in error["message"]
+    after = _products(source)
+    assert after != before
+    published = [envelope["data"][key] for key in ("report_file", "updated_yaml")]
+    assert {Path(path).name for path in published} <= set(after)
+
+
+@pytest.mark.parametrize(
+    "when", ["staging", "waiting-for-the-lock", "releasing-the-lock"]
+)
+def test_an_interrupt_around_the_lock_says_what_is_on_disk(source, monkeypatch, when):
+    """Before the lock nothing was replaced; at its release everything was."""
+    from supy.data_model.validation.pipeline import orchestrator as engine
+
+    _success(_run("suews", source, "suggest"), "suggest")
+    before = _products(source)
+
+    @contextmanager
+    def interrupted_lock(report_path):
+        if when == "waiting-for-the-lock":
+            raise KeyboardInterrupt("injected interrupt")
+        yield
+        raise KeyboardInterrupt("injected interrupt")
+
+    def interrupted_write(*args, **kwargs):
+        raise KeyboardInterrupt("injected interrupt")
+
+    with monkeypatch.context() as patch:
+        if when == "staging":
+            patch.setattr(
+                engine, "JSON_REPORT_WRITER", SimpleNamespace(write=interrupted_write)
+            )
+        else:
+            patch.setattr(engine, "_abc_publication_lock", interrupted_lock)
+        result = _run("suews", source, "off", out_format="json")
+
+    envelope = json.loads(result.stdout)
+    error, = envelope["errors"]
+    assert (error["code"], error["rule_id"]) == (2003, "pipeline_exception")
+    if when != "releasing-the-lock":
+        assert "the earlier outputs were left as they were" in error["message"]
+        assert _products(source) == before
+        assert envelope["data"]["report_file"] is None
+    else:
+        assert "the new outputs were written" in error["message"]
+        assert _products(source) != before
+        assert envelope["data"]["report_file"] is not None
+
+
+def test_a_second_interrupt_during_rollback_claims_nothing_about_the_outputs(
+    source, monkeypatch
+):
+    """An interrupted rollback may leave a mix, so neither state is claimed."""
+    from supy.data_model.validation.pipeline import orchestrator as engine
+
+    _success(_run("suews", source, "suggest"), "suggest")
+    original_replace = engine.os.replace
+
+    def interrupt_replace(src, dst):
+        if Path(src).name == "publish_2" or Path(src).name.startswith("previous_"):
+            raise KeyboardInterrupt("injected interrupt")
+        return original_replace(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(engine.os, "replace", interrupt_replace)
+        result = _run("suews", source, "off", out_format="json")
+
+    error, = json.loads(result.stdout)["errors"]
+    assert (error["code"], error["rule_id"]) == (2003, "pipeline_exception")
+    assert "may be a mix of earlier and new files" in error["message"]
+    assert "left as they were" not in error["message"]
+
+
+@pytest.mark.parametrize("out_format", [None, "json"])
+def test_interrupt_while_validating_propagates_without_an_entry(
+    source, monkeypatch, out_format,
+):
+    """Only an interruption while publishing becomes a 2003 entry.
+
+    An interruption before publishing starts propagates as it did before:
+    Click prints "Aborted!", nothing is printed on stdout and nothing is
+    written.
+    """
+    from supy.data_model.validation import engine
+
+    _success(_run("suews-validate", source, "suggest"), "suggest")
+    before = _products(source)
+
+    def interrupted_validate(*_args, **_kwargs):
+        raise KeyboardInterrupt("injected interrupt while validating")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(engine, "validate", interrupted_validate)
+        result = _run("suews-validate", source, "off", out_format=out_format)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "Aborted!" in result.stderr
+    assert not result.stdout
+    assert not list(source.parent.glob(".suews-validate-*"))
+    assert _products(source) == before

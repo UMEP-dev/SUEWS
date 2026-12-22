@@ -439,7 +439,8 @@ def test_staged_cli_public_blocks_and_dev_warns_for_experimental_features(
     )
     assert res_staged_pub.exit_code == 1, res_staged_pub.output
     env_staged_pub = json.loads(res_staged_pub.stdout)
-    assert env_staged_pub["errors"][0]["code"] == "experimental_features_restricted"
+    assert [e["rule_id"] for e in env_staged_pub["errors"]] == ["experimental_features"]
+    assert env_staged_pub["data"]["report_file"] is None
 
     dev_dir = tmp_path / "staged_dev"
     dev_dir.mkdir()
@@ -3016,7 +3017,10 @@ def test_builtin_catalogue_footprints_overlap_indexed_wildcard_and_compact_site_
         rule_id="custom_init_writer",
         blocking_class="advisory",
         fix="unique",
-        writes=("sites[0].initial_states.paved.state",),
+        writes=(
+            "sites[0].initial_states.grass.alb_id",
+            "sites[0].initial_states.roofs",
+        ),
     )
     base_cat["custom_site1_reader"] = RuleMetadata(
         rule_id="custom_site1_reader",

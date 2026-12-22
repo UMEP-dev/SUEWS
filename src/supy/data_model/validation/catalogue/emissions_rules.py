@@ -36,12 +36,11 @@ from ..rules.emissions import (
 from ..rules.hard_invariants import is_modelled_irrigation_active
 from ..rules.land_cover_kernels import NON_WATER_SURFACE_NAMES
 from ..rules.typed_view import model_block, model_number, surface_fraction
+from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationResult
 
 _SWITCH = "model.physics.emissions"
 _SITES = ("sites.*.name", "sites.*.gridiv")
-_ANTHRO = "sites.*.properties.anthropogenic_emissions"
-_LAND = "sites.*.properties.land_cover"
 
 
 def _section(parent, path):
@@ -167,14 +166,21 @@ def _when_hourly(view):
     category="EMISSIONS",
     blocking_class="invariant",
     reads=(
-        *_SITES,
-        _SWITCH,
-        "model.physics.snow_use",
-        "model.physics.water_use",
-        _LAND,
-        _ANTHRO,
-        "sites.*.properties.irrigation",
-        "sites.*.properties.snow",
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.{emissions,snow_use,water_use}",
+        ),
+        *property_paths(
+            "anthropogenic_emissions.co2.profile_human_activity_24hr.<day>",
+            "anthropogenic_emissions.co2.profile_traffic_24hr.<day>",
+            "anthropogenic_emissions.heat.ahprof_24hr.<day>",
+            "anthropogenic_emissions.heat.popprof_24hr.<day>",
+            "irrigation.daywat.<weekday>",
+            "irrigation.wuprofa_24hr.<day>",
+            "irrigation.wuprofm_24hr.<day>",
+            "land_cover.<land>.sfr",
+            "snow.snow_profile_24hr.<day>",
+        ),
     ),
     switch_paths=(_SWITCH, "model.physics.snow_use", "model.physics.water_use"),
     when=_when_hourly,
@@ -253,7 +259,18 @@ def _when_emissions(view):
     "anthropogenic_emission_inputs_present",
     category="EMISSIONS",
     blocking_class="invariant",
-    reads=(*_SITES, _SWITCH, _ANTHRO),
+    reads=(
+        *field_paths("sites.*.{name,gridiv}", "model.physics.emissions"),
+        *property_paths(
+            "anthropogenic_emissions.co2.profile_human_activity_24hr.<day>",
+            "anthropogenic_emissions.co2.profile_traffic_24hr.<day>",
+            "anthropogenic_emissions.co2.{fraction_fossil_fuel_heating,"
+            "fraction_fossil_fuel_non_heating}",
+            "anthropogenic_emissions.heat.ahprof_24hr.<day>",
+            "anthropogenic_emissions.heat.popdensnighttime",
+            "anthropogenic_emissions.heat.popprof_24hr.<day>",
+        ),
+    ),
     switch_paths=(_SWITCH,),
     when=_when_emissions,
     when_description="Anthropogenic emissions are active or a supplied input is non-finite.",
@@ -304,7 +321,9 @@ def validate_traffic_rate_basis(context):
         co2 = _section(site.properties, "anthropogenic_emissions.co2")
         if co2 is None:
             continue
-        basis = model_number(unwrap_entry(co2.get("type_traffic_rate")), allow_bool=True)
+        basis = model_number(
+            unwrap_entry(co2.get("type_traffic_rate")), allow_bool=True
+        )
         if isinstance(basis, str):
             # Only NaN and infinity are still text here; the model reads neither.
             with suppress(ValueError):
@@ -321,7 +340,13 @@ def validate_traffic_rate_basis(context):
     "co2_parameters_present",
     category="EMISSIONS",
     blocking_class="advisory",
-    reads=(*_SITES, _SWITCH, _ANTHRO),
+    reads=(
+        *field_paths("sites.*.{name,gridiv}", "model.physics.emissions"),
+        *property_paths(
+            "anthropogenic_emissions.co2.{emission_factor_co2_fuel,"
+            "fraction_fossil_fuel_heating,fraction_fossil_fuel_non_heating}",
+        ),
+    ),
     switch_paths=(_SWITCH,),
     when=_emissions_active,
     when_description="Anthropogenic emissions are active.",
@@ -381,7 +406,15 @@ def _when_vegetated(view):
     "biogenic_co2_inputs_present",
     category="EMISSIONS",
     blocking_class="invariant",
-    reads=(*_SITES, _SWITCH, "model.physics.laimethod", _LAND),
+    reads=(
+        *field_paths("sites.*.{name,gridiv}", "model.physics.{emissions,laimethod}"),
+        *property_paths(
+            "land_cover.<vegetated>.lai.lai_power.{growth_gdd,growth_lai,"
+            "senescence_lai,senescence_sdd}",
+            "land_cover.<vegetated>.{alpha_bio_co2,beta_bio_co2,resp_a,resp_b,sfr,"
+            "theta_bio_co2}",
+        ),
+    ),
     switch_paths=(_SWITCH, "model.physics.laimethod"),
     when=_when_vegetated,
     when_description="Vegetation is present and biogenic CO2 or modelled LAI reads its parameters.",

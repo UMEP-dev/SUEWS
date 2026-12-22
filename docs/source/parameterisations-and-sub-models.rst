@@ -398,7 +398,7 @@ SUEWS generates surface runoff through two primary mechanisms, both calculated a
 
    Runoff is generated when soil or water-body storage is exceeded, and by drainage of impervious surfaces:
 
-   - **Impervious surfaces** (paved, buildings): The part of the water drained from the surface store that the water-distribution settings send to runoff. With EHC and SPARTACUS-Surface, building runoff comes from the water stores of the roof and wall facets instead
+   - **Impervious surfaces** (paved, buildings): The part of the water drained from the surface store that the water-distribution settings send to runoff. With EHC and SPARTACUS-Surface, building runoff is instead what the roof and wall facets shed, and the water-distribution settings for buildings have no effect
    - **Pervious surfaces** (vegetation, bare soil): When soil moisture storage exceeds the soil storage capacity
    - **Water bodies**: When water level exceeds the defined state limit
 
@@ -598,7 +598,7 @@ SUEWS-SS Characteristics
 
 -  When calculating building perimeters it is assumed that buildings do not touch (analogous to crown shyness) as building fraction increases towards 1.
 
--  Vegetation extinction coefficients (calculated from leaf area index, LAI) are the same in all vegetated layers of equal thickness, unless ``vertical_layers.veg_ext`` gives a value for a layer. If the vegetated layers differ in thickness, set ``veg_ext`` for each of them: the calculated coefficient of a layer currently grows with its thickness.
+-  Vegetation extinction coefficients (calculated from leaf area index, LAI) are the same in all vegetated layers of equal thickness, unless ``vertical_layers.veg_ext`` gives a value for a layer. If the vegetated layers differ in thickness, the calculated coefficient of a layer currently grows with its thickness. Use vegetated layers of equal thickness, or set ``veg_ext`` for each of them (uniform foliage gives LAI divided by twice the total depth of the vegetated layers); a value set there is fixed and does not follow LAI through the year.
 
 -  SPARTACUS receives SUEWS heat-state surface-temperature arrays: ground temperature is calculated from the area-weighted non-building surface temperatures, while roof and wall temperatures are supplied from layer-resolved roof and wall surface-temperature arrays. These arrays depend on the selected storage-heat and temperature scheme, for example EHC, DyOHM, or STEBBS where enabled.
 
@@ -659,7 +659,7 @@ To run SUEWS-SS, set in the YAML configuration:
 
 - ``model.physics.net_radiation`` to one of the SPARTACUS options (``ldown_ss_observed``, ``ldown_ss_cloud`` or ``ldown_ss_air``; see the generated :ref:`net_radiation <net_radiation>` reference);
 
-- with buildings present, ``model.physics.storage_heat`` to a facet-resolved method: ``ehc`` (method 5), or ``stebbs`` (method 7) with STEBBS enabled; validation rejects other methods. ``suews validate`` also asks for ``model.physics.ohm_inc_qf`` (for example ``exclude``), which these methods do not use;
+- with buildings present, ``model.physics.storage_heat`` to a facet-resolved method: ``ehc`` (method 5), or ``stebbs`` (method 7) with STEBBS enabled, which passes only ``suews validate --mode dev``; validation rejects other methods. ``suews validate`` also asks for ``model.physics.ohm_inc_qf`` (for example ``exclude``), which these methods do not use;
 
 - the SS parameters under ``sites[].properties.spartacus`` and the vertical structure under ``sites[].properties.vertical_layers``.
 

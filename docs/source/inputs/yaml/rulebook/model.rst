@@ -187,7 +187,7 @@ forcing checks are enabled and ``forcing_data`` passed.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`forcing.run_period`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.forcing.file <forcingcontrol.file>`, :input:option:`model.control.end_time <modelcontrol.end_time>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.control.tstep <modelcontrol.tstep>`, :input:option:`model.physics <model.physics>` (7 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>` (7 settings), :input:option:`model.control.forcing.file <forcingcontrol.file>`, :input:option:`model.control.end_time <modelcontrol.end_time>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.control.tstep <modelcontrol.tstep>`
 
 .. _validation-rule-forcing-data:
 
@@ -212,7 +212,7 @@ reason ``deferred_input``).
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`forcing.invalid`, :term:`forcing.runtime_warning`, :term:`forcing.timestep_mismatch`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.forcing.file <forcingcontrol.file>`, :input:option:`model.control.end_time <modelcontrol.end_time>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.control.tstep <modelcontrol.tstep>`, :input:option:`model.physics <model.physics>` (7 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>` (7 settings), :input:option:`model.control.forcing.file <forcingcontrol.file>`, :input:option:`model.control.end_time <modelcontrol.end_time>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.control.tstep <modelcontrol.tstep>`
 
 .. _validation-rule-output-frequency-timestep:
 
@@ -267,7 +267,7 @@ Report zero offsets and missing daylight-saving dates together.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`output.timestamp_reference`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.output.timestamp_reference <outputcontrol.timestamp_reference>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].properties.timezone <siteproperties.timezone>`, :input:option:`sites[*].properties.anthropogenic_emissions.startdls <anthropogenicemissions.startdls>`, :input:option:`sites[*].properties.anthropogenic_emissions.enddls <anthropogenicemissions.enddls>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`model.control.output.timestamp_reference <outputcontrol.timestamp_reference>`, :input:option:`sites[*].properties.timezone <siteproperties.timezone>`, :input:option:`sites[*].properties.anthropogenic_emissions.startdls <anthropogenicemissions.startdls>`, :input:option:`sites[*].properties.anthropogenic_emissions.enddls <anthropogenicemissions.enddls>`
 
 .. _validation-rule-restart-readiness:
 
@@ -387,7 +387,7 @@ buildings and trees, so it has no value where that index is zero.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`scheme.incompatible`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].initial_states.dectr.porosity_id <initialstatedectr.porosity_id>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].initial_states.dectr.porosity_id <initialstatedectr.porosity_id>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`
 
 .. _validation-rule-option-dependencies:
 
@@ -420,7 +420,7 @@ that need supporting inputs.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`scheme.incompatible`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics <model.physics>` (8 settings), :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`model.physics <model.physics>` (8 settings)
 
 .. _validation-rule-critical-physics-nulls:
 

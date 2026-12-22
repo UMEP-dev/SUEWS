@@ -21,6 +21,9 @@ New to validation reports? Start with
 :ref:`Reading the rulebook <validation-rulebook-reading>` for blocking
 levels, badges, and what each verdict means.
 
+To see every check on one setting, and the settings that have none, use
+:ref:`Checks by configuration field <validation-rulebook-field-coverage>`.
+
 .. toctree::
    :maxdepth: 1
    :caption: Guide
@@ -35,6 +38,7 @@ levels, badges, and what each verdict means.
    rulebook/site
    rulebook/land-cover
    rulebook/building
+   rulebook/field-coverage
 
 .. toctree::
    :maxdepth: 1

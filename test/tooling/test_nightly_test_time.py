@@ -9,6 +9,7 @@ import itertools
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -84,7 +85,7 @@ def _rows(report: str, heading: str) -> list[dict[str, str]]:
     first = next(i for i, line in enumerate(lines) if line.startswith("|"))
     table = itertools.takewhile(lambda line: line.startswith("|"), lines[first:])
     titles, _, *rows = (
-        [cell.strip() for cell in line.strip("|").split("|")] for line in table
+        [cell.strip() for cell in re.split(r"(?<!\\)\|", line)[1:-1]] for line in table
     )
     return [dict(zip(titles, row, strict=True)) for row in rows]
 
@@ -117,13 +118,11 @@ def test_a_slower_runner_is_not_growth(report) -> None:
             "unit_shard_1_of_2": _suite(20.0, _record(quick, 0.1)),
             "unit_shard_2_of_2": _suite(5.0, file="test/b.py"),
             "native": _suite(0.4),
-            "physics": _suite(0.01),
         },
         {
             "unit_shard_1_of_2": _suite(10.0, file="test/b.py"),
             "unit_shard_2_of_2": _suite(10.0, _record(quick, 0.0)),
             "native": _suite(0.2),
-            "physics": _suite(0.01),
         },
     )
 
@@ -134,6 +133,67 @@ def test_a_slower_runner_is_not_growth(report) -> None:
     assert factors == ["1.00", "2.00 / 0.50", "2.00", "1.00"]
     assert "None grew by a second or more." in text
     assert "Left out" not in text
+
+
+def test_a_change_in_the_number_of_shards_is_not_growth(report) -> None:
+    """Tests that come to one runner from two are converted by the runner they left."""
+    a, b, c, d = (f"test/{name}.py" for name in "abcd")
+    text = report(
+        {
+            "unit_shard_1_of_2": _suite(4.0, *_suite(4.0, file=c), file=a),
+            "unit_shard_2_of_2": _suite(1.0, *_suite(1.0, file=d), file=b),
+        },
+        {
+            "unit_shard_1_of_3": _suite(1.0, *_suite(1.0, file=b), file=a),
+            "unit_shard_2_of_3": _suite(2.0, file=c),
+            # Too short to tell this runner's speed: takes the middle of the factors.
+            "unit_shard_3_of_3": [_record(f"{d}::test_1", 0.0, setup=3.0)],
+        },
+    )
+
+    unit = _rows(text, "Test CPU time")[1]
+    assert unit["Runner factor"] == "4.00 / 2.00 / 1.00"
+    # a and b, 6 s each, at 4 and 1; c, 12 s, at 2; d, 3 s, at the middle factor of 2
+    assert unit["Earlier"] == f"{6 * 4 + 6 * 1 + 12 * 2 + 3 * 2}"
+
+
+def test_a_removed_test_is_converted_by_the_runner_it_left(report) -> None:
+    a, b = "test/a.py", "test/b.py"
+    gone = _record("test/old.py::test_gone", 10.0)
+    text = report(
+        {
+            "unit_shard_1_of_2": _suite(1.0, file=b),
+            "unit_shard_2_of_2": _suite(4.0, file=a),
+        },
+        {
+            "unit_shard_1_of_2": _suite(1.0, gone, file=a),
+            "unit_shard_2_of_2": _suite(1.0, file=b),
+        },
+    )
+
+    assert _rows(text, "Test CPU time")[1]["Removed tests"] == "-40"
+
+
+@pytest.mark.parametrize(
+    ("now", "then"),
+    [
+        (_suite(file="test/new.py"), _suite(file="test/old.py")),
+        # Too short to tell a slower runner from the ticks of the CPU clock.
+        (_suite(0.03), _suite(0.01)),
+    ],
+    ids=["renamed", "short"],
+)
+def test_a_lane_without_a_factor_is_not_compared(report, now, then) -> None:
+    text = report({"unit": now}, {"unit": then})
+
+    unit = _rows(text, "Test CPU time")[1]
+    assert unit["Earlier"] == "no test in common"
+    assert not unit["Growth"]
+    assert not unit["Runner factor"]
+    files, markers = text.split("### Cost markers that do not fit")
+    assert "test/new.py" not in files
+    assert "Left out: unit (no test in common)." in files
+    assert "Left out" not in markers
 
 
 def test_growth_is_split_into_new_removed_and_other_tests(report) -> None:
@@ -193,11 +253,18 @@ def test_a_lane_is_pointed_out_above_ten_per_cent(report, new, gone, growth) -> 
 
 
 def test_only_the_ten_files_that_grew_most_are_listed(report) -> None:
-    grown = [_record(f"test/f{i:02}.py::test_x", float(i)) for i in range(1, 13)]
-    text = report(
-        {"unit": _suite(1.0, *grown[::2]), "native": _suite(1.0, *grown[1::2])},
-        {"unit": _suite(), "native": _suite()},
-    )
+    """Growth counts in seconds, whatever the size of the file."""
+
+    def files(grown: int) -> dict[str, list[dict]]:
+        tests = [
+            _record(
+                f"test/f{i:02}.py::test_x", 100.0 * (i % 5 + 1), setup=float(i * grown)
+            )
+            for i in range(1, 13)
+        ]
+        return {"unit": _suite(1.0, *tests[::2]), "native": _suite(1.0, *tests[1::2])}
+
+    text = report(files(grown=1), files(grown=0))
 
     rows = _rows(text, "Test files that grew most")
     assert [(row["File"], row["Lane"]) for row in rows] == [
@@ -246,21 +313,23 @@ def test_wrong_cost_markers_are_listed_most_expensive_first(report) -> None:
         {
             "tooling": [_record("test/a.py::test_a", 25.0)],
             "unit_shard_1_of_2": [_record("test/b.py::test_b", 70.0)],
-            "unit_shard_2_of_2": [_record("test/c.py::test_c", 90.0)],
+            "unit_shard_2_of_2": [_record("test/c.py::test_c[1|2]", 90.0)],
         },
         {},
     )
 
     rows = _rows(text, "Cost markers that do not fit")
     assert [row["Test"] for row in rows] == [
-        f"`test/{name}.py::test_{name}`" for name in "cba"
+        r"`test/c.py::test_c[1\|2]`",
+        "`test/b.py::test_b`",
+        "`test/a.py::test_a`",
     ]
 
 
 def test_without_an_earlier_night_the_report_still_lists_tonight(report) -> None:
     text = report({"unit": _suite()}, {})
 
-    assert "No earlier nightly run to compare with." in text
+    assert "No records of an earlier nightly run to compare with." in text
     unit = _rows(text, "Test CPU time")[1]
     assert list(unit.values()) == ["unit", "3", "6", "no complete records", *[""] * 5]
     assert "Test files that grew most" not in text
@@ -282,7 +351,7 @@ def test_a_lane_without_all_its_records_is_named_and_not_compared(report, part) 
     unit = _rows(text, "Test CPU time")[1]
     assert list(unit.values()) == ["unit", "**no complete records**", *[""] * 7]
     # Neither of the other tables may read as if the lane had been looked at.
-    assert text.count("Left out (no complete records): unit.") == 2
+    assert text.count("Left out: unit (no complete records).") == 2
 
 
 def test_a_lane_that_had_lost_a_shard_is_not_compared(report) -> None:
@@ -294,7 +363,7 @@ def test_a_lane_that_had_lost_a_shard_is_not_compared(report) -> None:
     assert lanes[2]["Growth"] == "+0%"
     files, markers = text.split("### Cost markers that do not fit")
     assert "None grew by a second or more." in files
-    assert "Left out (no complete records): unit." in files
+    assert "Left out: unit (no complete records)." in files
     assert "Left out" not in markers
 
 
@@ -404,7 +473,7 @@ def test_the_job_compares_with_the_green_night_closest_to_a_week_old(
     assert summary.read_text(encoding="utf-8") == text
     assert f"## Test CPU time on Linux, {now:%Y-%m-%d}\n" in text
     if chosen is None:
-        assert "No earlier nightly run to compare with." in text
+        assert "No records of an earlier nightly run to compare with." in text
     else:
         date = now - timedelta(days=chosen)
         assert f"Compared with the nightly run of {date:%Y-%m-%d}." in text

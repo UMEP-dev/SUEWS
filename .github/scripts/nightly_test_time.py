@@ -10,17 +10,19 @@ pull request waits for it, and nothing it finds makes the job fail.
 
 Hosted runners differ: the same tests have taken from 0.6 to 2 times the CPU
 time from one night to the next. Raw totals therefore say little. Each record
-file comes from one runner, so the median ratio of its tests, tonight to
-earlier, tells how much slower that runner is, and the earlier times are
-multiplied by this factor before they are compared. Two limits follow. A change
+file comes from one runner, so the tests that ran on one runner then and on one
+tonight changed speed alike: the median of their ratios, tonight to earlier,
+tells how much slower tonight's is, and their earlier times are multiplied by
+this factor before they are compared. Two limits follow. A change
 that slows every test alike looks the same as a slow runner, so it shows in the
 factor and not in the growth. And a slow runner does not slow every test
 equally, so a lane can seem to grow or shrink by up to about 10% when nothing
 has changed.
 
-A lane is compared only when both nights have complete records of all its shards.
-One whose session broke off on a runner, or left no records there, is named
-instead, because the tests that are missing would read as removed or as new.
+A lane is compared only when both nights have complete records of all its shards
+and share tests to take a factor from. One whose session broke off on a runner,
+or left no records there, is named instead, because the tests that are missing
+would read as removed or as new.
 
 Usage::
 
@@ -34,8 +36,8 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
-from collections.abc import Collection
 from dataclasses import dataclass, field
+from itertools import product
 import json
 from pathlib import Path
 import re
@@ -50,6 +52,7 @@ RECORDS_NAME = re.compile(
     r"(?:-shard-(\d+)-of-(\d+))?(?:-pytest)?\.json"
 )
 INCOMPLETE = "no complete records"
+NOTHING_SHARED = "no test in common"
 # A lane that grew by more than this in a week is worth a look.
 GROWTH_TO_CHECK = 0.10
 FILES_LISTED = 10
@@ -72,6 +75,8 @@ class Lane:
     tonight: dict[str, float] = field(default_factory=dict)
     earlier: dict[str, float] = field(default_factory=dict)
     factors: list[float] = field(default_factory=list)
+    # Why there is nothing to compare tonight with; empty when there is.
+    gap: str = ""
 
 
 def read_night(directory: Path) -> tuple[dict[str, list[Records]], str]:
@@ -103,28 +108,40 @@ def seconds(test: dict[str, Any], phase: str) -> float:
     return test["cpu_seconds"][phase]
 
 
+def runner_factor(now: Records, then: Records) -> float | None:
+    """Return how much slower one runner is than another, by the tests both ran."""
+    times = [
+        (seconds(now[node], "call"), seconds(then[node], "call"))
+        for node in now.keys() & then.keys()
+    ]
+    ratios = [new / old for new, old in times if min(new, old) >= SHORTEST_FOR_FACTOR]
+    return statistics.median(ratios) if ratios else None
+
+
 def compare_lane(tonight: list[Records], earlier: list[Records]) -> Lane:
     """Convert a lane's earlier CPU times to what tonight's runners would take."""
-    before = {node: test for runner in earlier for node, test in runner.items()}
-    lane = Lane()
-    for runner in tonight:
-        ratios = [
-            seconds(test, "call") / seconds(before[node], "call")
-            for node, test in runner.items()
-            if node in before
-            and min(seconds(test, "call"), seconds(before[node], "call"))
-            >= SHORTEST_FOR_FACTOR
-        ]
-        factor = statistics.median(ratios) if ratios else 1.0
-        lane.factors.append(factor)
-        for node, test in runner.items():
-            lane.tonight[node] = seconds(test, "total")
-            if node in before:
-                lane.earlier[node] = seconds(before[node], "total") * factor
-    # A removed test ran on none of tonight's runners; take the middle factor.
-    middle = statistics.median(lane.factors)
-    for node in before.keys() - lane.tonight.keys():
-        lane.earlier[node] = seconds(before[node], "total") * middle
+    # Each pair of runners has its own factor: when the number of shards changes,
+    # the tests of one runner come from several.
+    factors = {
+        (i, j): factor
+        for (i, now), (j, then) in product(enumerate(tonight), enumerate(earlier))
+        if (factor := runner_factor(now, then)) is not None
+    }
+    lane = Lane(factors=list(factors.values()))
+    for now in tonight:
+        lane.tonight |= {node: seconds(test, "total") for node, test in now.items()}
+    if not factors:
+        lane.gap = NOTHING_SHARED if earlier else INCOMPLETE
+        return lane
+    runner = {node: i for i, now in enumerate(tonight) for node in now}
+    for j, then in enumerate(earlier):
+        # A test that is gone has no runner tonight: take the usual factor of the
+        # runner it left, or of the lane when nothing tells that runner's speed.
+        of_runner = [factor for (_, left), factor in factors.items() if left == j]
+        usual = statistics.median(of_runner or lane.factors)
+        for node, test in then.items():
+            factor = factors.get((runner.get(node), j), usual)
+            lane.earlier[node] = seconds(test, "total") * factor
     return lane
 
 
@@ -158,9 +175,9 @@ def lane_rows(lanes: dict[str, Lane]) -> list[str]:
             continue
         lane = lanes[name]
         now, before = sum(lane.tonight.values()), sum(lane.earlier.values())
-        if not before:
+        if lane.gap:
             rows.append(
-                f"| {name} | {len(lane.tonight):,} | {now:,.0f} | {INCOMPLETE} "
+                f"| {name} | {len(lane.tonight):,} | {now:,.0f} | {lane.gap} "
                 "| | | | | |"
             )
             continue
@@ -183,7 +200,7 @@ def file_rows(lanes: dict[str, Lane]) -> list[str]:
     """Return one table row for each of the test files that grew most."""
     files: dict[tuple[str, str], list[float]] = defaultdict(lambda: [0, 0, 0.0, 0.0])
     for name, lane in lanes.items():
-        if not lane.earlier:
+        if lane.gap:
             continue
         for side, tests in enumerate((lane.earlier, lane.tonight)):
             for node, cpu in tests.items():
@@ -210,15 +227,16 @@ def marker_rows(tonight: dict[str, list[Records]]) -> list[str]:
         if test["outcome"] in {"passed", "xpassed"} and (advice := marker_advice(test))
     ]
     return [
-        f"| `{node}` | {cpu:.0f} | {advice} |"
+        # A bar in a test's name would end the cell.
+        "| `{}` | {:.0f} | {} |".format(node.replace("|", "\\|"), cpu, advice)
         for cpu, node, advice in sorted(found, reverse=True)
     ]
 
 
-def left_out(lanes: Collection[str]) -> list[str]:
+def left_out(gaps: dict[str, str]) -> list[str]:
     """Return a line that names the lanes a table does not cover, if there are any."""
-    missing = [name for name in LANES if name not in lanes]
-    return ["", f"Left out ({INCOMPLETE}): {', '.join(missing)}."] if missing else []
+    named = ", ".join(f"{lane} ({gap})" for lane, gap in gaps.items())
+    return ["", f"Left out: {named}."] if gaps else []
 
 
 def report(tonight_dir: Path, earlier_dir: Path) -> str:
@@ -231,19 +249,21 @@ def report(tonight_dir: Path, earlier_dir: Path) -> str:
         name: compare_lane(runners, earlier.get(name, []))
         for name, runners in tonight.items()
     }
+    missing = {name: INCOMPLETE for name in LANES if name not in lanes}
 
     lines = [f"## Test CPU time on Linux, {date}", ""]
     if earlier:
         lines.append(
             f"Compared with the nightly run of {earlier_date}. The earlier times are "
-            "converted to what tonight's runners would take: the last column gives "
-            "the factor for each runner, above 1 where tonight's is slower. A change "
-            "that slows every test alike shows there and not in the growth. Growth of "
-            "up to about 10% can come from the runners alone: in December 2026, lanes "
-            "whose tests had hardly changed moved by up to 8% from one night to the next."
+            "converted to what tonight's runners would take: the last column gives a "
+            "factor for each pair of runners that share tests, above 1 where tonight's "
+            "is slower. A change that slows every test alike shows there and not in the "
+            "growth. Growth of up to about 10% can come from the runners alone: in "
+            "December 2026, lanes whose tests had hardly changed moved by up to 8% from "
+            "one night to the next."
         )
     else:
-        lines.append("No earlier nightly run to compare with.")
+        lines.append("No records of an earlier nightly run to compare with.")
     lines += [
         "",
         "| Lane | Tests | CPU s | Earlier | Growth | New tests | Removed tests "
@@ -256,19 +276,22 @@ def report(tonight_dir: Path, earlier_dir: Path) -> str:
         lines += ["### Test files that grew most", ""]
         if rows := file_rows(lanes):
             lines += [
+                "A file that was moved or renamed counts as new.",
+                "",
                 "| File | Lane | Tests | CPU s | Growth |",
                 "|---|---|---:|---:|---:|",
                 *rows,
             ]
         else:
             lines.append("None grew by a second or more.")
-        lines += [*left_out([name for name in lanes if lanes[name].earlier]), ""]
+        not_compared = {name: lane.gap for name, lane in lanes.items() if lane.gap}
+        lines += [*left_out(missing | not_compared), ""]
     lines += ["### Cost markers that do not fit", ""]
     if rows := marker_rows(tonight):
         lines += ["| Test | CPU s | Change |", "|---|---:|---|", *rows]
     else:
         lines.append("None.")
-    lines += left_out(lanes)
+    lines += left_out(missing)
     return "\n".join(lines) + "\n"
 
 

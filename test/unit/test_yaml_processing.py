@@ -484,20 +484,36 @@ def _keeps(published, written):
     return published == written
 
 
+_KEPT_AND_REPORTED = {
+    _older_control_keys: {"model.control.forcing_file", "model.control.output_file"},
+    _older_control_keys_beside_current_blocks: {
+        "model.control.forcing_file",
+        "model.control.output_file",
+    },
+    _older_output_beside_an_empty_block: {"model.control.output_file"},
+    _older_output_beside_an_invalid_block: {
+        "model.control.output",
+        "model.control.output_file",
+    },
+    _flat_stebbs_switches: {
+        "model.physics.outer_cap_fraction",
+        "model.physics.same_albedo_wall",
+        "model.physics.setpoint",
+        "model.physics.stebbs.value",
+    },
+    _several_sites_with_unknown_keys: {
+        f"sites[{index}].properties.custom_param_{index + 1}" for index in range(3)
+    },
+}
+
+
 @pytest.mark.parametrize(
-    "edit",
-    [
-        _older_control_keys,
-        _older_control_keys_beside_current_blocks,
-        _older_output_beside_an_empty_block,
-        _older_output_beside_an_invalid_block,
-        _flat_stebbs_switches,
-        _several_sites_with_unknown_keys,
-    ],
-    ids=lambda edit: edit.__name__.strip("_"),
+    ("edit", "reported"),
+    list(_KEPT_AND_REPORTED.items()),
+    ids=[edit.__name__.strip("_") for edit in _KEPT_AND_REPORTED],
 )
-def test_updated_yaml_keeps_everything_the_user_wrote(tmp_path, edit):
-    """Older and unknown keys are reported, but never renamed, folded or dropped."""
+def test_updated_yaml_keeps_everything_the_user_wrote(tmp_path, edit, reported):
+    """Each older or unknown key is reported by path, and none is renamed or dropped."""
     data = yaml.safe_load(
         (trv_supy_module / "sample_data" / "sample_config.yml").read_text(
             encoding="utf-8"
@@ -509,7 +525,7 @@ def test_updated_yaml_keeps_everything_the_user_wrote(tmp_path, edit):
 
     report = validate_config(path, write_outputs=True)
 
-    assert report.errors
+    assert {issue.yaml_path for issue in report.errors} == reported
     updated = yaml.safe_load(
         (tmp_path / "updated_user.yml").read_text(encoding="utf-8")
     )
@@ -1269,36 +1285,6 @@ class TestPhaseBScienceCheck(TestProcessorFixtures):
         assert any(
             "null" in msg.lower() or "empty" in msg.lower() for msg in error_messages
         )
-
-    @patch(
-        "supy.data_model.validation.pipeline.science_checks.get_mean_monthly_air_temperature"
-    )
-    def test_cru_temperature_integration(self, mock_cru):
-        """Test CRU temperature data integration."""
-        mock_cru.return_value = 15.2  # Mock temperature value
-
-        yaml_input = {
-            "model": {"control": {"start_time": "2025-07-01"}},
-            "sites": [
-                {
-                    "properties": {"lat": {"value": 51.5}, "lng": {"value": -0.12}},
-                    "initial_states": {
-                        "paved": {
-                            "tsfc": {"value": 0},
-                            "temperature": {"value": [0, 0, 0, 0, 0]},
-                        }
-                    },
-                }
-            ],
-        }
-
-        # This would be called internally by run_science_check
-        mock_cru.assert_not_called()  # Haven't called science check yet
-
-        # Verify CRU function would be called with correct parameters
-        lat, lng, month = 51.5, -0.12, 7
-        expected_temp = mock_cru(lat, lng, month)
-        assert expected_temp == 15.2
 
     def test_land_cover_fraction_validation(self, registry):
         """Test land cover fraction sum validation."""

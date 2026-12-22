@@ -265,7 +265,7 @@ sites:
 
 ## Output Files Structure
 
-### Updated YAML File (`updatedA_<filename>.yml`)
+### Updated YAML File (`updated_<filename>.yml`)
 
 ```yaml
 # ==============================================================================

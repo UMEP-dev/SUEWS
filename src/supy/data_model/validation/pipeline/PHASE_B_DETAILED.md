@@ -391,7 +391,7 @@ class ValidationResult:
 
 ## Output Files Structure
 
-### Updated YAML File (`updatedB_<filename>.yml`)
+### Updated YAML File (`updated_<filename>.yml`)
 
 ```yaml
 # ==============================================================================

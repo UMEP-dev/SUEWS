@@ -1962,14 +1962,13 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     "cleanup_warning": RuleMetadata(
         rule_id="cleanup_warning",
         description=(
-            "Emits a non-blocking warning when the staged validation engine "
-            "cannot remove its temporary working directory after publishing "
-            "outputs."
+            "Emits a non-blocking warning when the validator cannot remove its "
+            "temporary working directory after publishing outputs."
         ),
         category="PIPELINE",
         blocking_class="advisory",
         fix="none",
-        when_description="staged engine cannot remove temporary working files",
+        when_description="the temporary working files cannot be removed",
         level="config_runnable",
         kind="diagnostic",
         codes=("validator.cleanup_warning",),

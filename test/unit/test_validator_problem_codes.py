@@ -1059,7 +1059,6 @@ _PRODUCER_CALLS = frozenset({
     "_control_result",
     "_make_restart_issue",
     "_restart_error_result",
-    "_phase_a_failure_report",
     "_error",
     "_warning",
 })

@@ -535,8 +535,8 @@ Phase C validation is **identical** in both public and developer modes. The mode
 
 ### Output Generation Behaviour
 
-- **Success**: Produces `updatedC_<filename>.yml` with Pydantic-compliant configuration
-- **Failure**: No updated YAML generated, comprehensive error report produced as `reportC_<filename>.txt`
+- **Success**: Produces `updated_<filename>.yml` with Pydantic-compliant configuration
+- **Failure**: No updated YAML generated, comprehensive error report produced as `report_<filename>.txt`
 
 ## Integration with SUEWS Configuration System
 
@@ -565,7 +565,7 @@ When Phase C passes, the configuration is **guaranteed** to load successfully in
 
 ## Output Files Structure
 
-### Updated YAML File (`updatedC_<filename>.yml`)
+### Updated YAML File (`updated_<filename>.yml`)
 
 ```yaml
 # ==============================================================================
@@ -591,7 +591,7 @@ sites:
       InternalMassConvectionCoefficient: 5.0
 ```
 
-### Validation Report (`reportC_<filename>.txt`)
+### Validation Report (`report_<filename>.txt`)
 
 #### When Phase C Fails (Conditional Validation Error)
 

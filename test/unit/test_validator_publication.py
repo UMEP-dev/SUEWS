@@ -435,7 +435,7 @@ def test_linked_outputs_are_replaced_without_touching_their_targets(tmp_path):
 
 
 def test_run_without_a_document_removes_the_previous_updated_yaml(tmp_path):
-    """A rejected input must not leave the last good YAML looking like its result."""
+    """With no document to publish, the previous updated YAML goes."""
     published = _publish(tmp_path).yaml_path
     assert published.is_file()
 

@@ -342,7 +342,12 @@ def _structure_and_forcing_messages(tmp_path, yaml_name):
     )
 
 
-def test_legacy_yaml_and_xsmd_forcing_report_the_convert_hint_once(tmp_path):
+def test_structure_and_forcing_checks_share_one_convert_hint(tmp_path):
+    """The two checks give the conversion command once between them.
+
+    The model check refuses the same file with a message of its own that
+    repeats the command, so the whole report still shows it twice.
+    """
     from supy.util._forcing import SOIL_CONVERT_HINT, UNITS_MIGRATION_GUIDE
 
     messages = _structure_and_forcing_messages(tmp_path, "legacy_method1.yml")

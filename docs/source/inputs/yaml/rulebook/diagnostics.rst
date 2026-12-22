@@ -618,7 +618,7 @@ All diagnostics in this section are :bdg-info:`Advisory; Guidance only. Errors d
    * - :ref:`Temporary files left after output <validation-rule-temporary-cleanup-failed>`
      - Emits a non-blocking warning in the CLI JSON envelope when outputs were published but removing the temporary working directory failed.
    * - :ref:`Temporary files not removed <validation-rule-cleanup-warning>`
-     - Emits a non-blocking warning when the staged validation engine cannot remove its temporary working directory after publishing outputs.
+     - Emits a non-blocking warning when the validator cannot remove its temporary working directory after publishing outputs.
    * - :ref:`Validation summary message <validation-rule-validation-summary>`
      - Emits informational summary messages attached to a validated ``SUEWSConfig`` once consistency checks finish with no errors.
 
@@ -649,10 +649,10 @@ Temporary files not removed
 
    :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``cleanup_warning``
 
-*Applies when:* staged engine cannot remove temporary working files.
+*Applies when:* the temporary working files cannot be removed.
 
-Emits a non-blocking warning when the staged validation engine cannot remove
-its temporary working directory after publishing outputs.
+Emits a non-blocking warning when the validator cannot remove its temporary
+working directory after publishing outputs.
 
 .. container:: rulebook-refs
 

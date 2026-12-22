@@ -9,7 +9,7 @@ day inclusive, and tracks the day's minimum and maximum temperature.
 Two defects are pinned here:
 
 - gh#1878: the count, ``(it*60 + imin)*60/tstep``, used to be one short, so
-  ``HDD1_h``, ``HDD2_c`` and ``Tmean`` came out a factor ``n/(n-1)`` too
+  the historical ``HDD1_h`` / ``HDD2_c`` means and ``Tmean`` came out a factor ``n/(n-1)`` too
   high (288/287 with five-minute steps, 24/23 with hourly ones).
 - gh#1919: a run whose first step is after 00:00 (the sample forcing starts
   at 00:05) never reset its first day, so that day's ``Tmin``/``Tmax`` and
@@ -21,6 +21,9 @@ Which forcing rows make up a model day follows SUEWS's right-closed convention
 resolution, emitting day ``D`` at ``D+1 00:00``). The forcing temperature
 drives DailyState directly (``roughness_sublayer_level: none``), so each day's
 statistics can be computed from the forcing.
+Output contract 8.0.0-dev.1 (heading for 8.0.0) reports the first two positions
+as ``HDD_daily`` and ``CDD_daily`` amounts in ``K d``; the internal means and
+their count are unchanged.
 """
 
 import numpy as np

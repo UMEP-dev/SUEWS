@@ -21,9 +21,6 @@ from supy.data_model.core.profile import (
     normalise_hourly_profile_mapping,
 )
 from supy.data_model.validation import validate_config
-from supy.data_model.validation.pipeline.structure_checks import (
-    annotate_missing_parameters,
-)
 
 pytestmark = [
     pytest.mark.unit,
@@ -411,36 +408,9 @@ def _prepare_zero_padded_sample_dir(tmp_path: Path) -> Path:
     return cfg_path
 
 
-def test_validation_pipeline_phases_normalise_zero_padded_keys(tmp_path: Path) -> None:
+def test_published_yaml_carries_canonical_hour_keys(tmp_path: Path) -> None:
     """Validation exports canonical '1'..'24' keys with no false alerts."""
     cfg_path = _prepare_zero_padded_sample_dir(tmp_path)
-    out_a_yaml = tmp_path / "out_a.yml"
-    out_a_report = tmp_path / "report_a.txt"
-
-    report_a = annotate_missing_parameters(
-        user_file=str(cfg_path),
-        uptodate_file=str(out_a_yaml),
-        report_file=str(out_a_report),
-        forcing="off",
-    )
-    assert not report_a.has_errors, report_a.issues
-    data_a = yaml.safe_load(out_a_yaml.read_text(encoding="utf-8"))
-    assert (
-        tuple(
-            data_a["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
-                "ahprof_24hr"
-            ]["working_day"].keys()
-        )
-        == CANONICAL_HOUR_KEYS
-    )
-    assert (
-        tuple(
-            data_a["sites"][0]["properties"]["snow"]["snow_profile_24hr"][
-                "holiday"
-            ].keys()
-        )
-        == CANONICAL_HOUR_KEYS
-    )
 
     report = validate_config(
         str(cfg_path),
@@ -451,15 +421,12 @@ def test_validation_pipeline_phases_normalise_zero_padded_keys(tmp_path: Path) -
     )
     assert not report.has_errors, report.issues
     updated_path = Path(report.phases[-1].yaml_out)
-    data_out = yaml.safe_load(updated_path.read_text(encoding="utf-8"))
-    assert (
-        tuple(
-            data_out["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
-                "ahprof_24hr"
-            ]["working_day"].keys()
-        )
-        == CANONICAL_HOUR_KEYS
-    )
+    props = yaml.safe_load(updated_path.read_text(encoding="utf-8"))["sites"][0][
+        "properties"
+    ]
+    heat = props["anthropogenic_emissions"]["heat"]
+    assert tuple(heat["ahprof_24hr"]["working_day"]) == CANONICAL_HOUR_KEYS
+    assert tuple(props["snow"]["snow_profile_24hr"]["holiday"]) == CANONICAL_HOUR_KEYS
     report_path = Path(report.phases[-1].text_report_path)
     assert (
         "found missing in user YAML at level sites.1.properties.anthropogenic_emissions.heat.ahprof_24hr"
@@ -495,58 +462,34 @@ def test_cli_validate_rejects_malformed_and_colliding_hour_keys(
     assert result.exit_code != 0, f"CLI must fail on {label} hour keys"
 
 
-def test_phase_a_to_c_rejects_missing_hour_without_null_padding(
-    tmp_path: Path,
+@pytest.mark.parametrize("missing", ["hour", "day type"])
+def test_incomplete_profile_is_refused_and_not_padded_with_null(
+    tmp_path: Path, missing: str
 ) -> None:
-    """Structure check must not pad a missing 24-hour slot with null before model validation."""
+    """A missing hour or day type is an error; the published YAML does not fill it with null."""
     raw = _load_sample_dict()
-    raw["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]["ahprof_24hr"][
-        "working_day"
-    ].pop("24")
-    in_yaml = tmp_path / "missing_hour.yml"
+    rel_path = ("anthropogenic_emissions", "heat", "ahprof_24hr")
+    profile = _get_nested(raw["sites"][0]["properties"], rel_path)
+    if missing == "hour":
+        del profile["working_day"]["24"]
+    else:
+        del profile["holiday"]
+    in_yaml = tmp_path / "incomplete.yml"
     in_yaml.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
 
-    out_a_yaml = tmp_path / "updatedA_missing_hour.yml"
-    annotate_missing_parameters(
-        user_file=str(in_yaml),
-        uptodate_file=str(out_a_yaml),
-        report_file=str(tmp_path / "reportA_missing_hour.txt"),
-        forcing="off",
+    report = validate_config(
+        str(in_yaml), mode="public", forcing="off", write_outputs=True
     )
-    data_a = yaml.safe_load(out_a_yaml.read_text(encoding="utf-8"))
-    ahprof_wd = data_a["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
-        "ahprof_24hr"
-    ]["working_day"]
-    assert "24" not in ahprof_wd
 
-    report = validate_config(str(out_a_yaml), mode="public", forcing="off")
-    assert report.has_errors
-    assert any("missing hours: [24]" in issue.message for issue in report.issues)
-
-
-def test_phase_a_to_c_rejects_missing_day_type_without_null_padding(
-    tmp_path: Path,
-) -> None:
-    """Structure check must not pad a missing day-type block with 24 null slots."""
-    raw = _load_sample_dict()
-    raw["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]["ahprof_24hr"].pop(
-        "holiday"
-    )
-    in_yaml = tmp_path / "missing_day.yml"
-    in_yaml.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
-
-    out_a_yaml = tmp_path / "updatedA_missing_day.yml"
-    annotate_missing_parameters(
-        user_file=str(in_yaml),
-        uptodate_file=str(out_a_yaml),
-        report_file=str(tmp_path / "reportA_missing_day.txt"),
-        forcing="off",
-    )
-    data_a = yaml.safe_load(out_a_yaml.read_text(encoding="utf-8"))
-    ahprof = data_a["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
-        "ahprof_24hr"
+    errors = [
+        issue
+        for issue in report.issues
+        if issue.severity == "ERROR" and "ahprof_24hr" in (issue.yaml_path or "")
     ]
-    assert "holiday" not in ahprof
-
-    report = validate_config(str(out_a_yaml), mode="public", forcing="off")
-    assert report.has_errors
+    assert errors, report.issues
+    if missing == "hour":
+        assert any("missing hours: [24]" in issue.message for issue in errors)
+    published = yaml.safe_load(
+        (tmp_path / "updated_incomplete.yml").read_text(encoding="utf-8")
+    )
+    assert _get_nested(published["sites"][0]["properties"], rel_path) == profile

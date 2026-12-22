@@ -12,8 +12,12 @@ import pandas as pd
 from . import units as unit_conversion
 from ._misc import infer_freq_offset
 from .constants import SEC_PER_DAY, SEC_PER_HOUR
+from .data_model.output.former_names import former_name_hint
 from .data_model.output.registry import get_output_contract_catalogue
 from .data_model.output.version import CURRENT_OUTPUT_VERSION
+
+# Historical names identify daily means, never aliases for the K d amounts.
+_LEGACY_DEGREE_DAYS = {"HDD1_h": "HDD_daily", "HDD2_c": "CDD_daily"}
 
 
 def _supy_version() -> str:
@@ -116,9 +120,21 @@ def output_covered_seconds(df_output, interval_s=None):
     return pd.Series(output_interval_seconds(df_output, interval_s), index=df_output.index)
 
 
+def _resumed_day_steps(state_json: str, count: int, elapsed: pd.Timedelta) -> int:
+    """Include prior steps of the first resumed day, capped as in daily_step_count."""
+    # The validated checkpoint timer points at the end of the next step.
+    timer = json.loads(state_json)["timer"]
+    prior = timer["dt_since_start"] // timer["tstep"] - 1
+    available = elapsed // pd.Timedelta(seconds=timer["tstep"]) + 1
+    return min(available, count + prior)
+
+
 def with_daily_coverage(
-    df_output: pd.DataFrame, interval_s: Optional[float] = None,
-    *, daily_steps: Optional[pd.Series] = None,
+    df_output: pd.DataFrame,
+    interval_s: float | None = None,
+    *,
+    daily_steps: pd.Series | None = None,
+    initial_grid_states: Mapping[int, str] | None = None,
 ) -> pd.DataFrame:
     """Attach daily coverage before native rows are selected or resampled.
 
@@ -130,7 +146,8 @@ def with_daily_coverage(
     a declared interval, or the regular cadence pandas finds in the index),
     never a cadence reconstructed from gaps. Streaming callers supply
     daily_steps from the complete forcing slice so days split across chunks
-    still report their full step count. Without a held interval, mark coverage
+    still report their full step count. A restart carries the earlier steps
+    of its first day in the incoming checkpoint. Without a held interval, mark coverage
     as unknown (None) so later calls with an output interval cannot fabricate
     it; amount conversion remains available.
     """
@@ -140,28 +157,29 @@ def with_daily_coverage(
     if "DailyState" not in df_output.columns.get_level_values(0):
         return df_output
     step_s = output_interval_seconds(df_output, interval_s, required=False)
-    if step_s is None:
+    # Historical means alone do not establish their covered duration.
+    if step_s is None or any(("DailyState", name) in df_output.columns for name in _LEGACY_DEGREE_DAYS):
         result = df_output.copy(deep=False)
         result.attrs[key] = None
         return result
-    attrs_source = df_output.attrs
     df_bare = strip_attrs(df_output)
     dates = df_bare.index.get_level_values("datetime")
     grids = df_bare.index.get_level_values("grid")
     tick = pd.Timedelta(1, dates.unit)
     day_keys = (dates - tick).normalize()
-    counts = pd.Series(
-        1, index=pd.MultiIndex.from_arrays([grids, day_keys])
-    ).groupby(level=[0, 1]).sum()
+    counts = pd.Series(1, index=pd.MultiIndex.from_arrays([grids, day_keys])).groupby(level=[0, 1]).sum()
     daily = df_bare["DailyState"].notna().any(axis=1)
+    first_day = daily_steps.index.min() if daily_steps is not None else day_keys.min()
     coverage = {}
     for grid, date in df_bare.index[daily]:
         day_key = (date - tick).normalize()
         count = counts.loc[grid, day_key] if daily_steps is None else daily_steps[day_key]
+        if initial_grid_states and day_key == first_day:
+            count = _resumed_day_steps(initial_grid_states[grid], count, date - tick - day_key)
         coverage[f"{grid}|{date.isoformat()}"] = float(count * step_s)
     result = df_bare.copy(deep=False)
-    if attrs_source:
-        result.attrs = copy_attrs_except(attrs_source, {key})
+    if df_output.attrs:
+        result.attrs = copy_attrs_except(df_output.attrs, {key})
     result.attrs[key] = coverage
     return result
 
@@ -290,6 +308,30 @@ def resolve_held_interval(
     return HeldInterval("unknown")
 
 
+def _unit_request_column(columns, key, group):
+    """Resolve one explicit unit request without aliasing a retired column."""
+    matches = [
+        column
+        for column in columns
+        if column == key or (isinstance(column, tuple) and column[1] == key)
+    ]
+    if not matches:
+        key_group, name = (
+            key if isinstance(key, tuple) and len(key) == 2 else (group, key)
+        )
+        hint = (
+            former_name_hint(name, key_group)
+            if isinstance(name, str)
+            and (key_group is None or isinstance(key_group, str))
+            else None
+        )
+        message = f"Output variable {key!r} is not present"
+        raise ValueError(f"{message}. {hint}" if hint else message)
+    if len(matches) > 1:
+        raise ValueError(f"Output variable {key!r} is ambiguous; use (group, variable)")
+    return matches[0]
+
+
 def prepare_output(
     df_output: pd.DataFrame, units: Optional[Mapping] = None, group: Optional[str] = None,
     *, interval_s: Optional[int] = None, write: bool = False,
@@ -340,14 +382,7 @@ def prepare_output(
                 dict_targets[column] = df_output.attrs.get("supy_output_units", {}).get(identity[0], {}).get(identity[1], "kg m-2 s-1")
     declared = set()
     for key, target in (units or {}).items():
-        matches = [
-            column for column in df_output.columns
-            if column == key or (isinstance(column, tuple) and column[1] == key)
-        ]
-        if len(matches) != 1:
-            reason = "ambiguous; use (group, variable)" if matches else "not present"
-            raise ValueError(f"Output variable {key!r} is {reason}")
-        column = matches[0]
+        column = _unit_request_column(df_output.columns, key, group)
         if column in declared:
             raise ValueError(f"Multiple unit requests for output variable {column!r}")
         declared.add(column)
@@ -420,7 +455,7 @@ def project_output_metadata(
 ) -> dict:
     """Project metadata for the supplied column identities and written interval.
 
-    DailyState water totals describe the covered day. Unknown columns are marked explicitly;
+    DailyState amounts describe the covered day. Unknown columns are marked explicitly;
     no unit or aggregation is inferred from a name or from the data values.
     """
     dict_registry = {
@@ -430,23 +465,37 @@ def project_output_metadata(
     dict_result = {}
     for column in columns:
         identity = column if isinstance(column, tuple) else (group, column)
+        if identity[0] == "DailyState" and identity[1] in _LEGACY_DEGREE_DAYS:
+            # Preserve the historical mean contract without assuming a full
+            # day's coverage or treating its name as a new degree-day amount.
+            dict_result[column] = {
+                "units": (units or {}).get(identity[0], {}).get(identity[1], "degC"),
+                "units_metadata": "temperature: difference",
+                "cell_methods": "time: mean",
+                "description": "Historical daily mean temperature departure. Covered duration is not inferred.",
+            }
+            continue
         entry = dict_registry.get(identity)
         if entry is None and group is not None:
             entry = dict_registry.get(("datetime", column))
         if entry is None:
             dict_result[column] = {"status": "unknown"}
             continue
-        daily_water = identity in daily_water_variables()
+        daily_amount = identity in daily_water_variables() or (
+            identity[0] == "DailyState"
+            and entry.unit == "K d"
+            and entry.cell_methods == "time: sum"
+        )
         interval = (
             "covered day"
-            if daily_water
+            if daily_amount
             else _interval(SEC_PER_DAY if identity[0] == "DailyState" else interval_s)
         )
         unit = (units or {}).get(identity[0], {}).get(identity[1])
         if unit is None:
             unit = "mm" if native and identity in water_flux_variables() else entry.unit
         methods = "time: sum" if identity in water_flux_variables() and unit == "mm" else entry.cell_methods
-        if interval and not daily_water and methods and methods != "time: point":
+        if interval and not daily_amount and methods and methods != "time: point":
             methods = f"{methods} (interval: {interval})"
         dict_metadata = {
             "units": unit,
@@ -497,10 +546,13 @@ class OutputUnits(Mapping):
 def write_text_metadata(path, columns, group: str, interval_s: int, units=None, coverage=None, append=False) -> None:
     """Write a JSON sidecar next to a text output file."""
     payload = {
-        "output_contract_version": CURRENT_OUTPUT_VERSION,
         "supy_version": _supy_version(),
         "columns": project_output_metadata(columns, interval_s, group, units),
     }
+    # Several historical contracts share these names. Retain their original
+    # mean units without claiming a version we cannot identify from the frame.
+    if group != "DailyState" or not (_LEGACY_DEGREE_DAYS.keys() & set(columns)):
+        payload = {"output_contract_version": CURRENT_OUTPUT_VERSION, **payload}
     if coverage is not None:
         path_sidecar = path.with_name(path.name + ".units.json")
         previous = {}
@@ -533,7 +585,8 @@ def write_output_parquet(df_output, path, interval_s: Optional[int]) -> None:
             for key, value in metadata.items()
         })
     dict_schema = dict(table.schema.metadata or {})
-    dict_schema[b"output_contract_version"] = CURRENT_OUTPUT_VERSION.encode("utf-8")
+    if not any(("DailyState", name) in df_output.columns for name in _LEGACY_DEGREE_DAYS):
+        dict_schema[b"output_contract_version"] = CURRENT_OUTPUT_VERSION.encode("utf-8")
     dict_schema[b"supy_version"] = _supy_version().encode("utf-8")
     # Table.from_pandas preserves axes, but does not write the PANDAS_ATTRS
     # key that pandas.read_parquet uses to restore DataFrame attributes.

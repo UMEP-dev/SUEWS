@@ -407,20 +407,15 @@ def resample_sum(data_raw_precip, tstep_in, tstep_mod):
     ]
 
     ratio_precip = 1.0 * tstep_mod / tstep_in
-    data_tstep_precip_adj = ratio_precip * data_raw_precip.copy().shift(
-        -tstep_in + tstep_mod,
-        freq="s",
-    ).resample(f"{tstep_mod}{str_second}").mean().interpolate(
-        method="polynomial", order=0
-    )
-    # assign a new start with nan
-    # t_start = data_raw_precip.index.shift(-tstep_in + tstep_mod, freq='S')[0]
     t_end = data_raw_precip.index[-1]
-    # data_tstep_precip_adj.loc[t_start, :] = np.nan
-    data_tstep_precip_adj.loc[t_end] = np.nan
-    data_tstep_precip_adj = data_tstep_precip_adj.sort_index()
-    data_tstep_precip_adj = data_tstep_precip_adj.asfreq(f"{tstep_mod}{str_second}")
-    data_tstep_precip_adj = data_tstep_precip_adj.fillna(value=0.0)
+    # A total stamped at an interval's end covers the whole interval, so stamp
+    # each share at the interval's first model step and hold it to the last.
+    data_share = ratio_precip * data_raw_precip.shift(-tstep_in + tstep_mod, freq="s")
+    # Totals missing after a column's last valid record count as zero; without
+    # this the forward fill below would repeat the previous interval's depth.
+    data_share = data_share.where(data_share.bfill().notna(), 0.0)
+    idx_tstep = pd.date_range(data_share.index[0], t_end, freq=f"{tstep_mod}s")
+    data_tstep_precip_adj = data_share.reindex(idx_tstep).ffill().fillna(0.0)
     # Restore sentinel for columns that were entirely missing on input.
     for col in sentinel_columns:
         data_tstep_precip_adj[col] = FORCING_OPTIONAL_FILL

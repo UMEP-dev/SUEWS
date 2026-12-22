@@ -133,15 +133,20 @@ def public_yaml_path(
     string, a rule label such as ``storageheatmethod-ohmincqf``), a relative
     path the schema places nowhere or in more than one place, or a site field
     with no site gives ``None``: the finding then names no field, and its
-    message says what it is about.
+    message says what it is about. So does a site key with too many digits to
+    be a list index, unless the path is *rooted*, which keeps it as written.
     """
     raw = (yaml_path or "").strip()
     if not raw:
         return None
     head = _SITE_HEAD_RE.match(raw)
     if head is not None:
-        written = int(head.group(1) or head.group(2))
-        index = site_index if site_index is not None else written
+        index = site_index
+        if index is None:
+            try:
+                index = int(head.group(1) or head.group(2))
+            except ValueError:  # Past Python's integer digit limit.
+                return raw if rooted else None
         return f"sites[{index}]{raw[head.end():]}"
     if rooted:
         return raw
@@ -691,6 +696,43 @@ class ValidationReport:
         }
 
 
+def json_safe(value: Any) -> Any:
+    """Return *value* as ``json.loads(json.dumps(value))`` would, without failing.
+
+    Tuples become lists and keys become the strings JSON gives them. A value
+    or key that ``json.dumps`` rejects (bytes, or an integer past Python's
+    digit limit) becomes ``"<unserialisable TYPE>"``. When two keys come to
+    the same string, one that was a string keeps it and each other one gets
+    a ``#2``, ``#3`` suffix. ``NaN`` is kept, as ``json.dumps`` keeps it.
+    """
+    if isinstance(value, dict):
+        taken = {key for key in value if isinstance(key, str)}
+        out = {}
+        for key, item in value.items():
+            name = key
+            if not isinstance(key, str):
+                try:
+                    name = base = next(iter(json.loads(json.dumps({key: None}))))
+                except (TypeError, ValueError):
+                    name = base = f"<unserialisable {type(key).__name__}>"
+                count = 1
+                while name in taken:
+                    count += 1
+                    name = f"{base}#{count}"
+                taken.add(name)
+            out[name] = json_safe(item)
+        return out
+    if isinstance(value, (list, tuple)):
+        return [json_safe(item) for item in value]
+    if value is None or isinstance(value, (str, bool, float)):
+        return value
+    try:
+        json.dumps(value)
+    except (TypeError, ValueError):
+        return f"<unserialisable {type(value).__name__}>"
+    return value
+
+
 @dataclass(frozen=True)
 class JSONReportWriter:
     """Writes a ``PhaseReport`` or ``ValidationReport`` to a JSON sidecar file."""
@@ -702,7 +744,9 @@ class JSONReportWriter:
         self, filepath: PathLike, report: Union[PhaseReport, ValidationReport]
     ) -> None:
         path = Path(filepath)
-        text = json.dumps(report.to_dict(), indent=self.indent, ensure_ascii=True)
+        text = json.dumps(
+            json_safe(report.to_dict()), indent=self.indent, ensure_ascii=True
+        )
         with path.open("w", encoding=self.encoding, newline="\n") as handle:
             handle.write(text)
             handle.write("\n")

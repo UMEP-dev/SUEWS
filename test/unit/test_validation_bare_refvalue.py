@@ -16,11 +16,10 @@ from supy.data_model.validation.core.yaml_helpers import (
     nullify_co2_block_recursive,
     set_ref_or_bare,
 )
+from supy.data_model.validation.engine import validate_config
 from supy.data_model.validation.normalise import normalise_config
 from supy.data_model.validation.pipeline import science_checks as phase_b
-from supy.data_model.validation.pipeline.orchestrator import detect_pydantic_defaults
 from supy.data_model.validation.pipeline.structure_checks import (
-    annotate_missing_parameters,
     create_null_roof_wall_template,
     find_extra_parameters,
     find_missing_parameters,
@@ -519,16 +518,6 @@ def test_stebbs_and_building_archetype_option_adjustments_bare_and_ref():
     assert len(wwr1_adj) == 4
 
 
-def test_orchestrator_detect_pydantic_defaults_accepts_bare_scalars():
-    """Bare user scalars must not be falsely flagged as 'found null' when Pydantic wraps them."""
-    original = {"sfr": 0.4, "alb": None}
-    processed = {"sfr": {"value": 0.4}, "alb": {"value": 0.15}}
-    critical, defaults = detect_pydantic_defaults(original, processed)
-    assert critical == []
-    assert [d["field_name"] for d in defaults] == ["alb"]
-    assert defaults[0]["status"] == "found null"
-
-
 def test_stebbs_radiation_sum_handles_null_refvalue():
     """RefValue dicts with None payloads return None cleanly instead of raising TypeError."""
     result = check_archetype_radiation_properties(
@@ -998,10 +987,10 @@ def test_nlayer_dimensions_follow_each_site():
     }
 
 
-def test_phase_a_file_run_reports_and_inserts_under_later_site(tmp_path):
-    """Through the Phase A entry point, a second site is diffed and padded on its own terms."""
-    standard = files("supy").joinpath("sample_data", "sample_config.yml")
-    data = yaml.safe_load(standard.read_text(encoding="utf-8"))
+def test_file_run_reports_and_keeps_a_later_site_on_its_own_terms(tmp_path):
+    """Through the validator's entry point, a second site is checked against its own layers."""
+    sample = files("supy").joinpath("sample_data", "sample_config.yml")
+    data = yaml.safe_load(sample.read_text(encoding="utf-8"))
     second = deepcopy(data["sites"][0])
     second["gridiv"] = 2
     second["name"] = "second"
@@ -1019,20 +1008,11 @@ def test_phase_a_file_run_reports_and_inserts_under_later_site(tmp_path):
     data["sites"].append(second)
     user_file = tmp_path / "user.yml"
     user_file.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-    updated_file = tmp_path / "updated.yml"
-    report_file = tmp_path / "report.txt"
 
-    annotate_missing_parameters(
-        str(user_file),
-        str(standard),
-        str(updated_file),
-        str(report_file),
-        forcing="off",
-        detect_nlayer=True,
-    )
+    validate_config(str(user_file), forcing="off", write_outputs=True)
 
-    updated = yaml.safe_load(updated_file.read_text(encoding="utf-8"))
-    report = report_file.read_text(encoding="utf-8")
+    updated = yaml.safe_load((tmp_path / "updated_user.yml").read_text(encoding="utf-8"))
+    report = (tmp_path / "report_user.txt").read_text(encoding="utf-8")
     g_max = updated["sites"][0]["properties"]["conductance"]["g_max"]
     assert g_max["value"] == 3.5
     # Omitted optional fields are reported without injecting null placeholders.

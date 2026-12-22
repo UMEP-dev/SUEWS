@@ -30,6 +30,7 @@ import yaml
 
 from supy.data_model.core._yaml_io import safe_dump_yaml, safe_load_yaml
 from supy.data_model.core.physics_families import flatten_physics_in_config
+from supy.data_model.validation import validate_config
 from supy.data_model.validation.pipeline import (
     patches,
     science_checks as phase_b,
@@ -224,90 +225,33 @@ def test_plan_patches_are_pure_and_apply_via_config_document() -> None:
     )
 
 
-def test_schema_driven_phase_a_needs_no_sample_config_and_does_not_pad_optional_fields(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Phase A uses SUEWSConfig schema, reports omitted optionals, and skips null padding."""
-    data = _load_sample_dict()
-    del data["model"]["control"]["start_time"]
-    del data["sites"][0]["properties"]["conductance"]["g_max"]
-    data["sites"][0]["properties"]["bogus_extra_field"] = 99
-
-    user_file = tmp_path / "user.yml"
-    updated_file = tmp_path / "updated.yml"
-    report_file = tmp_path / "report.txt"
-    user_file.write_text(
-        safe_dump_yaml(data, default_flow_style=False, sort_keys=False),
-        encoding="utf-8",
-    )
-
-    def _forbid_standard_load(*args, **kwargs):
-        raise AssertionError("Phase A must not load sample_config.yml")
-
-    monkeypatch.setattr(phase_a, "_load_normalised_standard_data", _forbid_standard_load)
-
-    report = phase_a.annotate_missing_parameters(
-        user_file=str(user_file),
-        uptodate_file=str(updated_file),
-        report_file=str(report_file),
-        forcing="off",
-        detect_nlayer=True,
-    )
-
-    assert not report.has_errors
-    missing_paths = {
-        i.yaml_path
-        for i in report.issues
-        if i.rule_id == "schema_completeness"
-        and i.code == "field.missing"
-        and i.severity == "WARNING"
-    }
-    extra_paths = {i.yaml_path for i in report.issues if i.code == "field.unknown"}
-    assert "model.control.start_time" not in missing_paths
-    assert "sites[0].properties.conductance.g_max" in missing_paths
-    assert "sites[0].properties.bogus_extra_field" in extra_paths
-
-    updated = yaml.safe_load(updated_file.read_text(encoding="utf-8"))
-    assert "start_time" not in updated["model"]["control"]
-    assert "g_max" not in updated["sites"][0]["properties"]["conductance"]
-
-
-def test_schema_driven_phase_a_pads_only_critical_missing_physics(
-    tmp_path: Path,
-) -> None:
-    """Critical missing physics still gets null placeholders; optionals do not."""
+def test_updated_yaml_pads_only_critical_missing_physics(tmp_path: Path) -> None:
+    """A missing critical option gets a null placeholder; other omitted fields do not."""
     data = _load_sample_dict()
     del data["model"]["physics"]["net_radiation"]
     del data["model"]["control"]["start_time"]
-
-    user_file = tmp_path / "crit.yml"
-    updated_file = tmp_path / "updated_crit.yml"
-    report_file = tmp_path / "report_crit.txt"
+    del data["sites"][0]["properties"]["conductance"]["g_max"]
+    data["sites"][0]["properties"]["bogus_extra_field"] = 99
+    user_file = tmp_path / "user.yml"
     user_file.write_text(
         safe_dump_yaml(data, default_flow_style=False, sort_keys=False),
         encoding="utf-8",
     )
 
-    report = phase_a.annotate_missing_parameters(
-        user_file=str(user_file),
-        uptodate_file=str(updated_file),
-        report_file=str(report_file),
-        forcing="off",
-        detect_nlayer=True,
-    )
+    report = validate_config(str(user_file), forcing="off", write_outputs=True)
 
-    assert report.has_errors
-    assert any(
-        i.code == "field.missing"
-        and i.severity == "ERROR"
-        and i.rule_id == "schema_completeness"
-        and i.yaml_path == "model.physics.net_radiation"
-        for i in report.issues
-    )
-    updated = yaml.safe_load(updated_file.read_text(encoding="utf-8"))
+    missing = {i.yaml_path: i.severity for i in report.issues if i.code == "field.missing"}
+    assert missing["model.physics.net_radiation"] == "ERROR"
+    assert missing["sites[0].properties.conductance.g_max"] == "WARNING"
+    assert "model.control.start_time" not in missing
+    assert "sites[0].properties.bogus_extra_field" in {
+        i.yaml_path for i in report.issues if i.code == "field.unknown"
+    }
+
+    updated = yaml.safe_load((tmp_path / "updated_user.yml").read_text(encoding="utf-8"))
     assert updated["model"]["physics"]["net_radiation"] == {"value": None}
     assert "start_time" not in updated["model"]["control"]
+    assert "g_max" not in updated["sites"][0]["properties"]["conductance"]
 
 
 def test_schema_finders_clean_on_sample_and_bare_nlayer_regex() -> None:
@@ -327,18 +271,6 @@ def test_schema_finders_clean_on_sample_and_bare_nlayer_regex() -> None:
     )
     assert not regex.match("sites[0].properties.vertical_layers.nlayer")
     assert not regex.match("sites[0].properties.pipe_capacity")
-
-
-def test_get_allowed_nested_sections_uses_schema_graph() -> None:
-    """Cached schema graph returns sorted extra-allowing nested sections without sharing mutable state.
-
-    Every configuration block refuses undeclared keys, so the list is empty.
-    """
-    first = phase_a.get_allowed_nested_sections_in_properties()
-    second = phase_a.get_allowed_nested_sections_in_properties()
-    assert first == second == sorted(first) == []
-    first.append("mutated_caller_copy")
-    assert "mutated_caller_copy" not in phase_a.get_allowed_nested_sections_in_properties()
 
 
 def test_patches_and_phase_a_hardening_regressions(monkeypatch) -> None:

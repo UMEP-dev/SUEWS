@@ -71,7 +71,18 @@
     "Determine build matrix",
     "Build and test (win AMD64) / test layout"
   ],
-  "Build and test (manylinux x86_64) / Python coverage *": [
+  "Build and test (manylinux x86_64) / Python coverage (Linux cp312)": [
+    "Build and test (manylinux x86_64) / wheel | *",
+    "Build MCP package",
+    "Determine build matrix"
+  ],
+  "Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard *)": [
+    "Build and test (manylinux x86_64) / wheel | *",
+    "Build MCP package",
+    "Determine build matrix"
+  ],
+  "Build and test (manylinux x86_64) / Python coverage combine (Linux cp312)": [
+    "Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard *)",
     "Build and test (manylinux x86_64) / wheel | *",
     "Build MCP package",
     "Determine build matrix"

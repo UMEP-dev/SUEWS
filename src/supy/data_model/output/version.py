@@ -1,6 +1,6 @@
 """Output data-contract version management."""
 
-CURRENT_OUTPUT_VERSION: str | None = "7.0.0"
+CURRENT_OUTPUT_VERSION: str | None = "8.0.0-dev.1"
 
 # Version -> contract digest: frozen releases, then at most one development
 # version (MAJOR.MINOR.PATCH-dev.N), which is packaged but never published.
@@ -24,4 +24,5 @@ OUTPUT_VERSIONS: dict[str, str] = {
     "5.0.0": "sha256:cf2d880d44d0666c39bc06213b6cf365087c4cbe9f621adfe37c49b812324b3a",
     "6.0.0": "sha256:8f38f63b773734331a3eb19be235818cdf47147b66db93c9091ee5dbd9d0b2bc",
     "7.0.0": "sha256:aba9c46a0d6d46858451a3cd4efd2112de9008e617e4e9669d75fd127f9d4338",
+    "8.0.0-dev.1": "sha256:787d4f726cea3f3551ad079a6386ba48f8d20ae6e3d0f8a8a44ed699f7aa5711",
 }

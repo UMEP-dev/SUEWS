@@ -5,7 +5,7 @@ Components
 - ``structure_checks``: configuration structure, completeness, and forcing checks
 - ``science_checks``: scientific validation checks and fix planners
 - ``consistency_checks``: data-model consistency checks and reporting
-- ``orchestrator``: pipeline orchestrator and compatibility runners
+- ``orchestrator``: input file check and publication of the outputs
 - ``yaml_helpers``: shared validation utilities
 """
 

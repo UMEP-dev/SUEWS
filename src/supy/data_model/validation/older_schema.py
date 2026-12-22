@@ -228,9 +228,10 @@ def _check(path: Path, schema: Mapping[str, Any], issues: list[Issue]) -> str:
         # A duplicated key stays pathless here, as it always was.
         issues.append(_issue("document.yaml_syntax", str(exc), "yaml_parse_error"))
         return "parse_failed"
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
+        # Worded as the current-schema routes word it (engine).
         issues.append(
-            _issue("document.not_found", f"File not found: {path}", "file_not_found")
+            _issue("document.not_found", f"File not found: {exc}", "file_not_found")
         )
         return "parse_failed"
     except UnicodeDecodeError as exc:

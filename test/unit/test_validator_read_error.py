@@ -330,6 +330,23 @@ def test_every_route_reports_a_file_it_cannot_read(
     assert sorted(tmp_path.iterdir()) == before
 
 
+@pytest.mark.usefixtures("_older_schema")
+def test_every_route_words_a_missing_file_alike(tmp_path: Path) -> None:
+    """The not-found message is the same on every route, older schema included."""
+    path = tmp_path / "missing.yml"
+    messages = {}
+    for route, args in _ROUTES.items():
+        result = CliRunner().invoke(cli, [*args, "--format", "json", str(path)])
+        assert result.exit_code == 1, result.output
+        (error,) = json.loads(result.stdout)["errors"]
+        assert (error["code"], error["code_name"]) == (2001, "FILE_NOT_FOUND"), error
+        messages[route] = error["message"]
+
+    assert messages["full"].startswith("File not found: [Errno 2] "), messages
+    assert str(path) in messages["full"], messages
+    assert set(messages.values()) == {messages["full"]}, messages
+
+
 @pytest.mark.parametrize("route", ["full", "dry-run"])
 def test_a_missing_file_in_table_output_exits_1(tmp_path: Path, route: str) -> None:
     result = CliRunner().invoke(cli, [*_ROUTES[route], str(tmp_path / "missing.yml")])

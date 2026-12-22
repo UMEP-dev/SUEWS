@@ -10502,10 +10502,10 @@ mod tests {
             assert!(err.contains(expected), "missing {expected}: {err}");
         }
 
-        // Unread ohm_inc_qf (storage_heat 0=Observed, 5=EHC or 6=DyOHM) may be
-        // omitted/null; OHM (1) and DyOHM for buildings (8) strictly require it
-        // (#2363, #3054).
-        for inactive_sh in [0_i32, 5_i32, 6_i32] {
+        // Unread ohm_inc_qf (storage_heat 0=Observed, 5=EHC, 6=DyOHM or 7=STEBBS)
+        // may be omitted/null; OHM (1) and DyOHM for buildings (8) strictly
+        // require it (#2363, #3054).
+        for inactive_sh in [0_i32, 5_i32, 6_i32, 7_i32] {
             let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
             root["model"]["physics"]["storage_heat"] = Value::from(inactive_sh);
             let phys = root["model"]["physics"].as_mapping_mut().unwrap();

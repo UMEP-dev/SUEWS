@@ -382,8 +382,8 @@ class OhmIncQf(Enum):
     """
     Controls inclusion of anthropogenic heat flux in OHM storage heat calculations.
 
-    0: EXCLUDE - Use Q* only (required when storage_heat is ohm)
-    1: INCLUDE - Use Q*+QF (for other OHM-based storage heat methods)
+    0: EXCLUDE - Use Q* only (required when storage_heat is ohm or dyohm_building)
+    1: INCLUDE - Use Q*+QF (not accepted with ohm or dyohm_building; no effect with other storage heat methods)
     """
 
     EXCLUDE = 0

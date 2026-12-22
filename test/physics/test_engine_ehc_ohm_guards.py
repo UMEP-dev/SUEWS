@@ -114,7 +114,7 @@ def test_native_inactive_ehc_spartacus_vl_lambda_c_snow_bit_identical(
     pdt.assert_frame_equal(df_relaxed, df_base, check_exact=True)
 
 
-def test_native_inactive_ohm_inc_qf_under_observed_and_ehc_bit_identical(
+def test_native_unread_ohm_inc_qf_bit_identical(
     _base_sample_dict: dict, _base_ehc_dict: dict, _short_forcing_df
 ) -> None:
     """Nulling ``ohm_inc_qf`` where storage heat does not read it is bit-identical (#2363, #3054)."""
@@ -141,16 +141,23 @@ def test_native_inactive_ohm_inc_qf_under_observed_and_ehc_bit_identical(
         check_exact=True,
     )
 
-    # storage_heat = 6 (DyOHM): neither a null nor the other option matters.
+    # storage_heat = 6 (DyOHM) and 7 (STEBBS): neither a null nor the other
+    # option matters.
     dyohm_base = deepcopy(_base_sample_dict)
     dyohm_base["model"]["physics"]["storage_heat"] = "dyohm"
-    expected = _run_df(dyohm_base, _short_forcing_df)
-    for unread in (None, "include"):
-        dyohm_other = deepcopy(dyohm_base)
-        dyohm_other["model"]["physics"]["ohm_inc_qf"] = unread
-        pdt.assert_frame_equal(
-            _run_df(dyohm_other, _short_forcing_df), expected, check_exact=True
-        )
+    stebbs_base = deepcopy(_base_sample_dict)
+    stebbs_physics = stebbs_base["model"]["physics"]
+    stebbs_physics["storage_heat"] = "stebbs"
+    stebbs_physics["net_radiation"] = {"spartacus": {"ldown": "air"}}
+    stebbs_physics["stebbs"]["enabled"] = True
+    for base in (dyohm_base, stebbs_base):
+        expected = _run_df(base, _short_forcing_df)
+        for unread in (None, "include"):
+            other = deepcopy(base)
+            other["model"]["physics"]["ohm_inc_qf"] = unread
+            pdt.assert_frame_equal(
+                _run_df(other, _short_forcing_df), expected, check_exact=True
+            )
 
 
 def test_native_inactive_emissions_irrigation_roughness_bit_identical(

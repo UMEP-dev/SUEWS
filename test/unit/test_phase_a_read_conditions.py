@@ -613,13 +613,17 @@ def test_presence_initial_temperature_outside_ehc(sample, surface):
 
 
 @pytest.mark.parametrize("storage_heat", [0, 1, 5])
-def test_presence_all_core_switches_are_authored_even_when_unread(sample, storage_heat):
+def test_presence_core_switches_are_authored_even_when_unread(sample, storage_heat):
+    """``ohm_inc_qf`` is the exception: it is asked for only where it is read (#3054)."""
     for name in REQUIRED_PHYSICS_OPTIONS:
         mapping = copy.deepcopy(sample)
         _set(mapping["model"]["physics"], "storage_heat", storage_heat)
         mapping["model"]["physics"].pop(name)
         missing = {p: critical for p, _, critical in find_missing_parameters_from_schema(mapping)}
-        assert missing[f"model.physics.{name}"] is True
+        if name == "ohm_inc_qf" and storage_heat != 1:
+            assert f"model.physics.{name}" not in missing
+        else:
+            assert missing[f"model.physics.{name}"] is True
 
 
 def test_presence_authored_compiler_rejects_unknown_source_and_dropped_metadata():

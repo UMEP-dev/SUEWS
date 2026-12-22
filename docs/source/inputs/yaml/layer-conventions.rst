@@ -39,8 +39,9 @@ Changing the radiation selector alone fails validation, because SPARTACUS with
 buildings also needs a storage-heat method that resolves roofs and walls:
 ``storage_heat: ehc``, or ``storage_heat: stebbs`` with
 ``model.physics.stebbs.enabled: true``. With
-``net_radiation: {spartacus: {ldown: air}}`` and ``storage_heat: ehc``, the
-sample configuration loads and completes a short regression run. This does not
+``net_radiation: {spartacus: {ldown: air}}``, ``storage_heat: ehc`` and
+``ohm_inc_qf: exclude``, the sample configuration passes validation and
+completes a short regression run. This does not
 establish observational validity for the resulting configuration.
 
 **Material layers** (``thermal_layers`` in YAML) are five layers ordered from

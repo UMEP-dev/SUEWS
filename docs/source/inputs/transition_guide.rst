@@ -341,9 +341,12 @@ and units are unchanged. ``temperature_air_indoor_initial`` stays under
 
 - **Migration**: ``suews schema migrate`` moves both fields together with any
   ``ref``. If a file gives a field in both places with different values, the
-  migration stops; remove the value you do not want and run it again. This step
-  does not move the fields in a file that has no ``schema_version`` or already
-  says ``2026.6.dev32``, so move them yourself there.
+  migration stops; remove the value you do not want and run it again. A file
+  without ``schema_version`` is treated the same way once its source release or
+  schema is inferred or named with ``--from``. A file that already says
+  ``2026.6.dev32`` or later is expected to have the fields in their new place,
+  so move them yourself there, and in an unlabelled file that is otherwise
+  current.
 - **Smaller configurations**: DyOHM, and EHC with explicit coupling, no longer
   need a ``properties.stebbs`` block when STEBBS is off.
 
@@ -390,7 +393,8 @@ storage-heat method are unchanged.
   for it, because the replacement is a modelling choice. In your original file,
   select OHM (``1``), EHC (``5``) or DyOHM (``6``); see :ref:`layer_conventions`
   for the material inputs that EHC and DyOHM need. OHM must also leave out the
-  anthropogenic heat flux: write ``storage_heat: {ohm: {include_qf: false}}``.
+  anthropogenic heat flux: write ``storage_heat: {ohm: {include_qf: false}}``
+  and delete any separate ``ohm_inc_qf`` (``ohmincqf`` in older files).
 - **Removed parameters**: the land-cover fields ``ch_anohm``, ``rho_cp_anohm``
   and ``k_anohm``, which only AnOHM read, are gone. Both commands drop them from
   every land cover and log each removal.
@@ -614,8 +618,8 @@ Both owning fields take a number. An explicit ``null`` or ``{value: null}``
 stops migration to ``2026.6.dev22`` or later with a ``YamlUpgradeError``, and
 loading a file labelled with an older schema stops in the same way. In a file
 with no label or the current label, it is an error only when ``net_radiation``
-selects SPARTACUS, the one scheme that reads these fields. Legacy YAML files carrying the ignored
-cross-facet keys (``roofs[*].wall_specular_frac`` or
+selects SPARTACUS, the one scheme that reads these fields. Legacy YAML files
+carrying the ignored cross-facet keys (``roofs[*].wall_specular_frac`` or
 ``walls[*].roof_albedo_dir_mult_fact``) still load without them: a file
 labelled with an older schema logs each removal, and a file with no label or
 the current label gives a ``DeprecationWarning``. ``suews schema migrate``
@@ -657,8 +661,8 @@ pipeline and runtime engine handoff:
 Upgrading through ``2026.6.dev21`` preserves surface fractions and
 daylight-saving values unchanged and logs an advisory for any site with
 off-sum land-cover fractions. A half-specified daylight-saving window stops
-the upgrade to the installed schema, and no file is written: supply the missing bound, or remove the
-lone one, and then migrate:
+the upgrade to the installed schema, and no file is written: supply the missing
+bound, or remove the lone one, and then migrate:
 
 .. code-block:: bash
 
@@ -758,8 +762,8 @@ disabled. Migration checks both windows, and so does loading a file labelled
 with an older schema. Loading a file with no label or the current label always
 checks the daylight-saving days, but checks the irrigation days only when
 modelled irrigation is active (``water_use`` is ``modelled`` and at least one
-``daywat`` flag is ``1``). Earlier versions declared float fields and could silently
-truncate fractional values or turn invalid native inputs into zero.
+``daywat`` flag is ``1``). Earlier versions declared float fields and could
+silently truncate fractional values or turn invalid native inputs into zero.
 
 Migrating through ``2026.6.dev17`` normalises exact whole-number floats such as
 ``86.0`` to ``86`` (preserving reference metadata) and leaves ``null``, empty
@@ -1606,7 +1610,9 @@ Preserving Your Values Through Renames
 The rename handlers preserve the user's value. When both the old and
 the new key are present in the same YAML (for example after a partial
 hand edit), loading and migration stop with an error that names both
-keys. Remove the old one and run the command again.
+keys. Remove the old one and run the command again. The two site air
+temperatures that moved in ``2026.6.dev32`` are an exception: the same value in
+both places is accepted.
 
 For a dry-run that shows every rename and drop without writing the
 upgraded file, pass ``--dry-run``:

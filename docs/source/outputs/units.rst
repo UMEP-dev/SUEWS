@@ -100,9 +100,10 @@ plain pandas ``resample("ME")`` counts that row in February, even with
 for ``"MS"``. Trailing partial bins are retained and rates are divided by
 actual covered seconds. Fixed-frequency resampled output can be saved directly,
 unless ``DailyState`` resampled beyond one day is among the groups to save:
-``save`` then stops with an error and writes no output. For text output, leave
-it out with ``groups=["SUEWS"]``. Calendar-resampled output cannot be saved to
-fixed-interval SUEWS files; write its DataFrame with pandas instead:
+:meth:`~supy.SUEWSOutput.save` then stops with an error and writes no output.
+For text output, leave it out with ``groups=["SUEWS"]``. Calendar-resampled
+output cannot be saved to fixed-interval SUEWS files; write its DataFrame with
+pandas instead:
 
 .. code-block:: python
 
@@ -163,23 +164,27 @@ was below the heating base (or above the cooling base).
 
 **Older output.** Releases up to 2026.6.5, and development versions up to output
 contract ``7.0.0``, wrote ``HDD1_h`` and ``HDD2_c`` instead. These hold the mean
-difference over the day in K, and resampling them keeps the last daily value:
+difference over the day in K, and resampling them keeps the last daily value.
+How they were calculated and dated changed between development versions, so run
+the model again rather than convert output from one of those. For output from a
+release:
 
 - For a complete day, the mean in K equals the degree days in K d, so daily
-  values can be added up. The releases divided by one step too few: multiply
-  their values by 287/288 for a 5-minute model timestep (``tstep``, not the
-  output frequency), or by 23/24 for an hourly one. A small difference from new
-  output remains, because the releases counted the step labelled 00:00 in the day
-  that begins then, not in the day that ends.
-- For a partial day, or the first day of a run made with a release, run the model
-  again. That value cannot be converted without knowing how it was calculated.
+  values can be added up after one correction. The releases divided by one step
+  too few: multiply their values by 287/288 for a 5-minute model timestep
+  (``tstep``, not the output frequency), or by 23/24 for an hourly one.
+- Corrected values still differ from a new run. The releases counted the step
+  labelled 00:00 in the day that begins then, not in the day that ends. At
+  ``basic`` and ``detailed`` the modelled air temperature may also have changed
+  between versions.
+- For a partial day, or the first day of a run, run the model again. That value
+  cannot be converted.
 - The releases calculated both terms whatever the ``emissions`` setting, so the
-  same configuration may now give missing values. In development versions, a
-  zero can also mean that the term was not calculated.
+  same configuration may now give missing values.
+- Each row is dated by the day itself. New output dates it 00:00 of the next day
+  (see :ref:`timestamp_convention`).
 
-Old files keep their old column names, and the releases dated each row by the day
-itself. New output dates it 00:00 of the next day (see
-:ref:`timestamp_convention`). On new output,
+Old files keep their old column names. On new output,
 :meth:`~supy.SUEWSOutput.get_variable` answers an old name with an error that
 names the replacement.
 

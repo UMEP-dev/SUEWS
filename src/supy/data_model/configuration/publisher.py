@@ -224,7 +224,11 @@ def _describe_named_physics_options(definitions: Dict[str, Any]) -> None:
             entry = properties.get(field)
             if entry is None:
                 continue
-            forms = WRITTEN_FORMS[field]
+            forms = {
+                code: form
+                for code, form in WRITTEN_FORMS[field].items()
+                if code not in REFUSED_CODES.get(field, ())
+            }
             for option in entry["anyOf"]:
                 name = option.get("$ref", "").rpartition("/")[2]
                 replaced |= {name, name.removeprefix("RefValue_").removesuffix("_")}

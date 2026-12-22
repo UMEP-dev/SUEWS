@@ -1671,7 +1671,7 @@ class ModelPhysics(DataModelBase):
                 "does not use land_cover.bldgs material layers, and applies DyOHM "
                 "to non-building surfaces; it requires SPARTACUS-Surface net "
                 "radiation (1001--1003). Method 8 applies DyOHM only to "
-                "the building surface and requires OhmIncQf=0."
+                "the building surface and requires ohm_inc_qf: exclude."
             ),
         },
     )

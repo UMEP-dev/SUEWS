@@ -426,6 +426,14 @@ def test_update_config_takes_names_and_refuses_codes():
     assert _code(sim.config.model.physics, "stability") == 4
 
 
+def test_update_config_converts_a_mapping_with_an_older_label(sample):
+    sim = SUEWSSimulation.from_sample_data()
+    sample["schema_version"] = "2026.6.dev32"
+    _set(sample, "stability", {"value": 4})
+    sim.update_config(sample)
+    assert _code(sim.config.model.physics, "stability") == 4
+
+
 # -- The published JSON schema ---------------------------------------------------
 
 
@@ -480,6 +488,10 @@ def test_json_schema_lists_names_and_refuses_codes(sample):
     stability = current.schema["$defs"]["ModelPhysics"]["properties"]["stability"]
     assert stability["anyOf"][0] == {"enum": ["hoegstrom", "CN98", "BH71"]}
     assert stability["default"] == "CN98"
+    storage = current.schema["$defs"]["ModelPhysics"]["properties"]["storage_heat"]
+    assert storage["anyOf"][0]["enum"] == [
+        "observed", "ohm", "ehc", "dyohm", "stebbs", "dyohm_building",
+    ]
     assert not [
         e
         for e in previous.iter_errors(_document("stability", {"value": 3}))

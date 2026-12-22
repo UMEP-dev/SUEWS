@@ -268,7 +268,7 @@ def _check_observed_lai_nonneg(
     strictly negative value, or sentinel placeholder — including ``NaN``
     and the ``-999`` missing sentinel
     (and anything at or below ``SUEWS_MISSING_THRESHOLD``) — is refused:
-    users who cannot observe every timestep should use ``laimethod=1``
+    users who cannot observe every timestep should use ``leaf_area_index: modelled``
     or gap-fill their forcing.
 
     Parameters

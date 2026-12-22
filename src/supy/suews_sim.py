@@ -54,6 +54,7 @@ from ._save import (
 from ._supy_module import _save_supy
 from .constants import SEC_PER_HOUR
 from .data_model import RefValue
+from .data_model.configuration.version import CURRENT_SCHEMA_VERSION
 from .data_model.core import SUEWSConfig
 from .data_model.core.df_column_renames import ANOHM_COLUMNS
 from .data_model.core.model import OutputControl, check_stream_chunk
@@ -298,7 +299,9 @@ class SUEWSSimulation:
                 patched_paths: set[str] = set()
                 seeded_containers: set[str] = set()
                 derived_alb_refs: dict[str, bool] = {}
-                refuse_numeric_option_codes(config, is_patch=True)
+                # A patch with an older label is converted below, codes included.
+                if config.get("schema_version") in (None, CURRENT_SCHEMA_VERSION):
+                    refuse_numeric_option_codes(config, is_patch=True)
                 merged = self._merge_config_updates(
                     self._config,
                     config,

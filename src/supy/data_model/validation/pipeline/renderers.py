@@ -8,6 +8,7 @@ scraping intermediate ``.txt`` files via regular expressions or line parsers.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
+import math
 from typing import Any
 
 from ..problem_codes import ABSENT_FIELD_CODES, INTERNAL_ERROR
@@ -80,11 +81,12 @@ def _scalar_text(value: Any, digits: int) -> str:
         return f"{value:.0f}" if 10**digits <= abs(float(text)) < 1e15 else text
     text = " ".join(str(value).split())
     if isinstance(value, str):
+        # Quote text that would read as a number, null or a boolean, or as nothing.
         try:
-            float(text or 0)
+            quoted = math.isfinite(float(text))
         except ValueError:
-            return text
-        return f"'{text}'"  # Text that would read as a number, or as nothing.
+            quoted = text.lower() in {"", "null", "true", "false"}
+        return f"'{text}'" if quoted else text
     return text
 
 
@@ -103,9 +105,14 @@ def _value_text(value: Any, digits: int = _DISPLAY_DIGITS) -> str:
     return f"[{', '.join(_scalar_text(v, digits) for v in leaves)}]"
 
 
+def _distinct_items(texts: Sequence[str]) -> int:
+    return len({item for text in texts for item in text.strip("[]").split(", ")})
+
+
 def _value_pair(current: Any, proposed: Any) -> tuple[str, str]:
     """Return both values with enough digits to show the size of the change."""
-    if _value_text(current, 17) == _value_text(proposed, 17):  # Only the shape changes.
+    exact = _value_text(current, 17), _value_text(proposed, 17)
+    if exact[0] == exact[1]:  # Only the type or the length changes.
         texts = _value_text(current), _value_text(proposed)
         sizes = len(list(_leaves(current))), len(list(_leaves(proposed)))
         return tuple(
@@ -118,9 +125,11 @@ def _value_pair(current: Any, proposed: Any) -> tuple[str, str]:
             continue
         try:
             shown = float(pair[1]) - float(pair[0])
-            change = float(_value_text(proposed, 17)) - float(_value_text(current, 17))
-        except ValueError:  # Not two numbers.
-            break
+            change = float(exact[1]) - float(exact[0])
+        except ValueError:  # Not two numbers: keep the items of a list apart.
+            if _distinct_items(pair) == _distinct_items(exact):
+                break
+            continue
         if not abs(shown - change) > 0.1 * abs(change):
             break
     return pair
@@ -160,8 +169,13 @@ def _changes_text(changes: Sequence[Mapping[str, Any]]) -> str:
         removed = change["action"] == "delete"
         proposed = change["suggested_value"]
         if change["action"] == "nullify_tree":
-            current, new = f"{len(change.get('current_value') or ())} values", "null"
-        elif "current_value" in change:
+            # The change lists what is cleared, not what else the block holds.
+            count = len(change.get("current_value") or ())
+            entries.setdefault(" -> null", []).append(
+                f"{count} values in {field} (any others are kept)"
+            )
+            continue
+        if "current_value" in change:
             current, new = _value_pair(change["current_value"], proposed)
         else:
             current, new = "not set", _value_text(proposed)

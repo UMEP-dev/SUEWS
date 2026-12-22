@@ -1863,7 +1863,7 @@
    ],
    "written": {
     "report_legacy_and_current.json": "3df74e87be",
-    "report_legacy_and_current.txt": "61467b3820",
+    "report_legacy_and_current.txt": "96a4feec8d",
     "updated_legacy_and_current.yml": "3856db1cd3"
    }
   },
@@ -3043,7 +3043,7 @@
    ],
    "written": {
     "report_legacy_spellings.json": "545d468692",
-    "report_legacy_spellings.txt": "eda64df69d",
+    "report_legacy_spellings.txt": "a8d7d1df42",
     "updated_legacy_spellings.yml": "8543c13d3a"
    }
   },
@@ -10598,7 +10598,7 @@
    ],
    "written": {
     "report_release_2026.6.5.json": "7417b7d3f9",
-    "report_release_2026.6.5.txt": "4f3e344a97",
+    "report_release_2026.6.5.txt": "065a98cf17",
     "updated_release_2026.6.5.yml": "31b24296dc"
    }
   },
@@ -12945,7 +12945,7 @@
    ],
    "written": {
     "report_sample.json": "04c1c57a30",
-    "report_sample.txt": "07221a426c",
+    "report_sample.txt": "3f9bb3e513",
     "updated_sample.yml": "8fe83df7c4"
    }
   },
@@ -13711,7 +13711,7 @@
    ],
    "written": {
     "report_sample.json": "a15732539e",
-    "report_sample.txt": "4c86a130e3",
+    "report_sample.txt": "4bfa304fd3",
     "updated_sample.yml": "9c80754a15"
    }
   },
@@ -14450,7 +14450,7 @@
    ],
    "written": {
     "report_sample.json": "04c1c57a30",
-    "report_sample.txt": "e21530a639",
+    "report_sample.txt": "2feb773ee9",
     "updated_sample.yml": "8fe83df7c4"
    }
   },
@@ -15189,7 +15189,7 @@
    ],
    "written": {
     "report_sample.json": "af0d9fd5ab",
-    "report_sample.txt": "04bfb71525",
+    "report_sample.txt": "14dfc35c0a",
     "updated_sample.yml": "8fe83df7c4"
    }
   },
@@ -16435,7 +16435,7 @@
    ],
    "written": {
     "report_stebbs_on.json": "6df6994549",
-    "report_stebbs_on.txt": "012871dc59",
+    "report_stebbs_on.txt": "6edf0429d9",
     "updated_stebbs_on.yml": "d504a3a1a4"
    }
   },
@@ -18243,7 +18243,7 @@
    ],
    "written": {
     "report_unknown_model_key.json": "8da70bf530",
-    "report_unknown_model_key.txt": "c67ba2a986",
+    "report_unknown_model_key.txt": "886c837630",
     "updated_unknown_model_key.yml": "efccea3937"
    }
   },
@@ -18720,7 +18720,7 @@
    ],
    "written": {
     "report_unknown_model_key.json": "fd699735b6",
-    "report_unknown_model_key.txt": "e0d762c1d1",
+    "report_unknown_model_key.txt": "abc944bf23",
     "updated_unknown_model_key.yml": "8ff6c26359"
    }
   },
@@ -19170,7 +19170,7 @@
    ],
    "written": {
     "report_unknown_model_key.json": "8da70bf530",
-    "report_unknown_model_key.txt": "ea2391379a",
+    "report_unknown_model_key.txt": "7830cf3d41",
     "updated_unknown_model_key.yml": "efccea3937"
    }
   },

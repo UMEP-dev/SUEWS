@@ -380,10 +380,11 @@ def _update_lines(*issues):
             {"current_value": 0.9999, "suggested_value": 0.9999500000000001},
             "x 0.9999 -> 0.99995",
         ),
-        ({"current_value": "nan", "suggested_value": 4.5}, "x 'nan' -> 4.5"),
+        ({"current_value": "nan", "suggested_value": 4.5}, "x nan -> 4.5"),
         ({"current_value": float("nan"), "suggested_value": 4.5}, "x nan -> 4.5"),
         ({"current_value": "ten", "suggested_value": 4.5}, "x ten -> 4.5"),
         ({"current_value": "", "suggested_value": 4.5}, "x '' -> 4.5"),
+        ({"current_value": "true", "suggested_value": 4.5}, "x 'true' -> 4.5"),
         ({"current_value": 9999.7, "suggested_value": 9.0}, "x 10000 -> 9"),
         # A change of type or length alone is still visible as a change.
         ({"current_value": "0", "suggested_value": 0}, "x '0' -> 0"),
@@ -399,6 +400,10 @@ def _update_lines(*issues):
         ({"current_value": [1, 2.5], "suggested_value": 3}, "x [1, 2.5] -> 3"),
         ({"current_value": [1, True], "suggested_value": 3}, "x [1, true] -> 3"),
         ({"current_value": [*range(6)], "suggested_value": 3}, "x 6 values -> 3"),
+        (
+            {"current_value": [4.7928, 4.7932], "suggested_value": 4.793333530426025},
+            "x [4.7928, 4.7932] -> 4.7933",
+        ),
         ({"current_value": 0.96, "unit": "mm"}, "x (0.96 mm) -> null"),
         (
             {"current_value": {"working_day": {"1": 5}}, "suggested_value": {"1": None}},
@@ -410,7 +415,7 @@ def _update_lines(*issues):
         ),
         (
             {"current_value": dict.fromkeys("abcdef", 1), "action": "nullify_tree"},
-            "x (6 values) -> null",
+            "6 values in x (any others are kept) -> null",
         ),
     ],
 )
@@ -503,6 +508,13 @@ def test_guidance_is_told_apart_from_a_change_a_tool_makes(severity) -> None:
     assert (by_hand in lines) == (severity == SEVERITY_ERROR)
 
 
+def _positions(line):
+    """Return the full paths that a line of changes names."""
+    where = line.strip().split(" at site ")[0]
+    prefix, brace, names = where.partition("{")
+    return [prefix + n for n in names.rstrip("}").split(", ")] if brace else [where]
+
+
 @pytest.mark.parametrize("science_fixes", ["suggest", "apply"])
 def test_sample_updates_are_short_and_name_every_position(science_fixes) -> None:
     """The report of the sample repeats nothing and leaves no changed position out."""
@@ -521,12 +533,14 @@ def test_sample_updates_are_short_and_name_every_position(science_fixes) -> None
         assert "\n".join(lines).count(source) == 1
     for issue in updates:
         for change in issue.changes:
-            *_, position, field = change["yaml_path"].split(".")
+            position, field = change["yaml_path"].rsplit(".", 1)
             proposed = change["suggested_value"]
             shown = "null" if proposed is None else ""
             if isinstance(proposed, list):  # The temperature profiles.
                 shown = f"{proposed[0]:.4g} {change['unit']}"
             assert any(
-                position in line and field in line and line.endswith(shown)
+                position in _positions(line)
+                and field in line
+                and line.endswith(shown)
                 for line in lines
             )

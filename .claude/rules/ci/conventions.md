@@ -302,11 +302,11 @@ Mitigate by:
 
 ## Multi-Axis CI Topology
 
-`build-publish_to_pypi.yml` runs the `4+1` dependency-axis topology under
-`GATE_AXIS_SCHEMA: '2'` (#2349), with canonical per-lane marker expressions in
+`build-publish_to_pypi.yml` runs the `4+1` dependency-axis topology (#2349),
+with canonical per-lane marker expressions in
 `scripts/suews/ci_tiers.py`, mirrored inline for the wheel-build
 physics step in `.github/actions/build-suews/action.yml` and checked for parity
-by `test/tooling/test_core_guard.py`. [fact: git grep -n "GATE_AXIS_SCHEMA: '2'" .github/workflows/build-publish_to_pypi.yml && git grep -n '^AXES = ("tooling", "unit", "native", "physics")' scripts/suews/ci_tiers.py && git grep -n "inputs.test_tier == 'physics-core'" .github/actions/build-suews/action.yml]
+by `test/tooling/test_core_guard.py`. [fact: git grep -n '^AXES = ("tooling", "unit", "native", "physics")' scripts/suews/ci_tiers.py && git grep -n "inputs.test_tier == 'physics-core'" .github/actions/build-suews/action.yml]
 
 - **One required check.** Every axis reports through the existing required
   check `PR build validation`; no required check is added or renamed. [decision: software maintainer, 2026-11-26] [fact: git grep -n "name: PR build validation" .github/workflows/build-publish_to_pypi.yml]
@@ -358,8 +358,8 @@ by `test/tooling/test_core_guard.py`. [fact: git grep -n "GATE_AXIS_SCHEMA: '2'"
 
 ## Test Tier Definitions
 
-Test tiers control which pytest markers run in each lane under
-`GATE_AXIS_SCHEMA=2`. Markers are declared in `pyproject.toml`; per-lane marker
+Test tiers control which pytest markers run in each lane.
+Markers are declared in `pyproject.toml`; per-lane marker
 expressions live in `scripts/suews/ci_tiers.py` and are consumed
 by `test-source-lane-reusable.yml`, `test-wheel-lane-reusable.yml`,
 `build-wheels-reusable.yml`, and `.github/actions/build-suews/action.yml`. [fact: git grep -n 'ci_tiers.py "$LANE" "$TIER"' .github/workflows/test-source-lane-reusable.yml .github/workflows/test-wheel-lane-reusable.yml]
@@ -413,14 +413,14 @@ The thresholds and their reasoning are in `.claude/rules/tests/patterns.md`.
 ## Test Tier Assignment by Event
 
 The `determine_matrix` job (`build-publish_to_pypi.yml`, invoking
-`.github/scripts/determine-matrix.sh` with `GATE_AXIS_SCHEMA=2`) assigns
+`.github/scripts/determine-matrix.sh`) assigns
 platforms, Python versions, and tiers based on event type and change
 categories:
 
 ### Pull requests (draft and ready)
 
-Under `GATE_AXIS_SCHEMA=2`, pull requests (both draft and ready) follow the
-same automatic trigger rules with no draft exemption: [fact: git grep -n "PR_KIND=" .github/scripts/determine-matrix.sh]
+Pull requests (both draft and ready) follow the
+same automatic trigger rules, with no draft exemption: [fact: git grep -n "PR_KIND=" .github/scripts/determine-matrix.sh]
 
 - **Platform matrix:** `MINIMAL_PLATFORMS` (1: Linux x86_64) by default; adding
   the `0-ci:full-matrix` label opts the PR into `PR_PLATFORMS` (3: Linux
@@ -454,7 +454,7 @@ same automatic trigger rules with no draft exemption: [fact: git grep -n "PR_KIN
   **physics-full** -- wheels are byte-for-byte identical to what `master`
   already validated across OS families, so one Linux build runs the new tests
   while the nightly still covers every platform. [fact: git grep -n 'MERGE_PLATFORMS="$MINIMAL_PLATFORMS"' .github/scripts/determine-matrix.sh]
-- Under `GATE_AXIS_SCHEMA=2`, the merge queue is one of the four automatic
+- The merge queue is one of the four automatic
   full-physics coverage triggers (`MERGE_TIER=physics-full`); `abi3_smoke` is
   skipped (`abi3_smoke_buildplat=[]`) because ready-PR CI already exercises the
   newest Python bookend, while `tooling`, `unit`, `native`, `os_compat` (on
@@ -538,7 +538,7 @@ The merge queue deliberately uses a reduced platform/Python matrix rather than t
 duplicates coverage already performed on ready PRs or the nightly while
 lengthening queue latency. The queue keeps Linux and Windows wheel builds plus
 full Linux physics on the combined tree; nightly and release CI retain full
-four-platform and cross-version coverage. [decision: software maintainer, 2026-11-17; updated for GATE_AXIS_SCHEMA=2, 2026-11-26]
+four-platform and cross-version coverage. [decision: software maintainer, 2026-11-17; updated for the four axes, 2026-11-26]
 
 **Safety net:**
 
@@ -597,8 +597,8 @@ night too, where the earlier in-run alert finished before it and stayed silent.
 The same tracker covers every scheduled workflow, each with its own issue.
 [fact: git grep -n "workflow_run" .github/workflows/scheduled-run-tracker.yml]
 
-The recording jobs -- `tolerance_spread`, `cost_markers`, `python_coverage`
-and `python_coverage_combine` -- carry `continue-on-error: true`, so a failing
+The recording jobs -- `tolerance_spread`, `cost_markers`, `rss_growth`,
+`python_coverage` and `python_coverage_combine` -- carry `continue-on-error: true`, so a failing
 recording job still leaves the run `success` and never opens the issue: a wide
 spread, a drifted marker or lower coverage is information to act on, not a red
 night. For the two coverage jobs: [fact: git grep -n -A 6 "^  python_coverage:" .github/workflows/build-wheels-reusable.yml | grep "continue-on-error: true" && git grep -n -A 6 "^  python_coverage_combine:" .github/workflows/build-wheels-reusable.yml | grep "continue-on-error: true"]

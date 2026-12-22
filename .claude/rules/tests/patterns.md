@@ -139,8 +139,10 @@ Two orthogonal markers compose with any primary axis: [decision: software mainta
   selection picks them (`.claude/rules/ci/conventions.md`, "Multi-Axis CI
   Topology").
 - `e2e` -- marks a test that starts a subprocess (the CLI entry points or the
-  `suews-engine` binary); a static gate capping subprocess `e2e` counts is
-  planned in #2349 (`W1-8`).
+  `suews-engine` binary). No check looks for a missing `e2e` marker or limits
+  the number of such tests, although #2349 asked for both: no CI job selects by
+  the marker, and between 1 and 21 December 2026 neither check failed a run.
+  Overturn this if a CI job starts to select by the marker. [decision: software maintainer, 2026-12-22]
 
 When two primary axes fit a file, pick the more expensive one (`native` over
 `unit`, `physics` over `native`); do not declare two primary axes on one file. [decision: software maintainer, 2026-11-26]
@@ -399,7 +401,7 @@ simulation windows to what the assertion actually requires:
    via `(core or not slow)`, while on the `physics` axis full `-m physics`
    (including `core` and `slow`) runs on the four automatic full-physics
    coverage triggers in `.claude/rules/ci/conventions.md` ("Multi-Axis CI
-   Topology") rather than on Python-only `physics-core` PRs. [decision: software maintainer, 2026-11-22; aligned with GATE_AXIS_SCHEMA=2 decision, 2026-11-26]
+   Topology") rather than on Python-only `physics-core` PRs. [decision: software maintainer, 2026-11-22; aligned with the four axes, 2026-11-26]
 
 **How to recognise violations.**
 - *From a diff (reviewers)*: a new `SUEWSSimulation.from_sample_data().run(...)`

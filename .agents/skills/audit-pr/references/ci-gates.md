@@ -263,14 +263,20 @@ workflow's `on:` / `paths:` rather than assuming.
     `benchmark/regression_thresholds.json` sweep invariants; infrastructure when
     Zenodo sandbox is unreachable.
 - **`Check pytest marker axis`** (`check_test_markers` in `build-publish_to_pypi.yml`)
-  - Enforces four standalone static lints (`needs:` of `PR build validation`):
-    `scripts/lint/check_test_markers.py` (physics/api marker coverage),
+  - Enforces six standalone static lints (`needs:` of `PR build validation`):
+    `scripts/lint/check_test_markers.py` (each test file names one axis and lies
+    in its directory; a parametrised test that starts a simulation itself is
+    listed in `scripts/lint/parametrised_simulation_baseline.json`),
     `scripts/lint/check_packaged_data_paths.py` (no `<module>.__file__` data
     access), `scripts/lint/check_saved_fortran_locals.py` (no implicit/explicit
-    Fortran `SAVE` locals), and `scripts/lint/check_fortran_literals.py`
-    (per-file physical-constant literal counts equal
-    `scripts/lint/fortran_literals_baseline.json`).
-  - Author-fixable: add the missing pytest marker, switch to `importlib.resources`,
+    Fortran `SAVE` locals), `scripts/lint/check_fortran_literals.py` and
+    `scripts/lint/check_python_literals.py` (per-file physical-constant literal
+    counts equal `scripts/lint/fortran_literals_baseline.json` and
+    `scripts/lint/python_literals_baseline.json`), and
+    `scripts/lint/check_rust_optional_reads.py` (optional YAML readers in the
+    Rust bridge equal `scripts/lint/rust_optional_reads_baseline.json`).
+  - Author-fixable: add the missing pytest marker or move the file, take the output
+    of a simulation from a shared fixture, switch to `importlib.resources`,
     split declaration-initialised Fortran locals into executable assignments, or
     replace a new constant literal with a named `PARAMETER` in
     `suews_ctrl_const.f95` (lower the baseline with `--write-baseline` when a
@@ -296,12 +302,13 @@ workflow's `on:` / `paths:` rather than assuming.
 - **`Build MCP package`** (`build_mcp` in `build-publish_to_pypi.yml`)
   - Enforces (`needs:` of `build_wheels` and `PR build validation`): runs
     `python3 get_ver_git.py` and `python -m build mcp` to produce the
-    `suews-mcp-dist` artefact installed by the cross-CPython `api` test lane.
+    `suews-mcp-dist` artefact that the lanes behind each wheel build install
+    (`native`, `os_compat`, `abi3_smoke`).
   - Author-fixable: fix packaging metadata or imports under `mcp/` (`mcp/pyproject.toml`,
     `mcp/src/suews_mcp/**`).
 - **`PR build validation`** and the wheel/test matrix
   (`build-publish_to_pypi.yml`, `build-wheels-reusable.yml`,
-  `test-api-cross-python-reusable.yml`)
+  `test-source-lane-reusable.yml`, `test-wheel-lane-reusable.yml`)
   - The build and test lanes proper. A red one is ordinary review substance: read
     the failing job log and treat it as a code finding, not a gate finding.
 

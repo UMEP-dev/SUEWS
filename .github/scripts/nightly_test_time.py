@@ -13,11 +13,12 @@ time from one night to the next. Raw totals therefore say little. Each record
 file comes from one runner, so the tests that ran on one runner then and on one
 tonight changed speed alike: the median of their ratios, tonight to earlier,
 tells how much slower tonight's is, and their earlier times are multiplied by
-this factor before they are compared. Two limits follow. A change
-that slows every test alike looks the same as a slow runner, so it shows in the
-factor and not in the growth. And a slow runner does not slow every test
-equally, so a lane can seem to grow or shrink by up to about 10% when nothing
-has changed.
+this factor before they are compared. Three limits follow. A change that slows
+every test alike looks the same as a slow runner, so it shows in the factor and
+not in the growth. A slow runner does not slow every test equally, so a lane can
+seem to grow or shrink by up to about 10% when nothing has changed. And a factor
+from a handful of tests is rough, as after nearly all tests of a lane were
+renamed.
 
 A lane is compared only when both nights have complete records of all its shards
 and share tests to take a factor from. One whose session broke off on a runner,
@@ -52,7 +53,7 @@ RECORDS_NAME = re.compile(
     r"(?:-shard-(\d+)-of-(\d+))?(?:-pytest)?\.json"
 )
 INCOMPLETE = "no complete records"
-NOTHING_SHARED = "no test in common"
+NOTHING_SHARED = "no test to take a factor from"
 # A lane that grew by more than this in a week is worth a look.
 GROWTH_TO_CHECK = 0.10
 FILES_LISTED = 10
@@ -135,10 +136,10 @@ def compare_lane(tonight: list[Records], earlier: list[Records]) -> Lane:
         return lane
     runner = {node: i for i, now in enumerate(tonight) for node in now}
     for j, then in enumerate(earlier):
-        # A test that is gone has no runner tonight: take the usual factor of the
-        # runner it left, or of the lane when nothing tells that runner's speed.
+        # A test that is gone could be on any runner tonight: take the mean factor
+        # of the runner it left, or of the lane when nothing tells that one's speed.
         of_runner = [factor for (_, left), factor in factors.items() if left == j]
-        usual = statistics.median(of_runner or lane.factors)
+        usual = statistics.fmean(of_runner or lane.factors)
         for node, test in then.items():
             factor = factors.get((runner.get(node), j), usual)
             lane.earlier[node] = seconds(test, "total") * factor

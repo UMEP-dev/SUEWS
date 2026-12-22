@@ -146,32 +146,40 @@ def test_a_change_in_the_number_of_shards_is_not_growth(report) -> None:
         {
             "unit_shard_1_of_3": _suite(1.0, *_suite(1.0, file=b), file=a),
             "unit_shard_2_of_3": _suite(2.0, file=c),
-            # Too short to tell this runner's speed: takes the middle of the factors.
+            # Too short to tell this runner's speed: takes the mean of the factors.
             "unit_shard_3_of_3": [_record(f"{d}::test_1", 0.0, setup=3.0)],
         },
     )
 
     unit = _rows(text, "Test CPU time")[1]
     assert unit["Runner factor"] == "4.00 / 2.00 / 1.00"
-    # a and b, 6 s each, at 4 and 1; c, 12 s, at 2; d, 3 s, at the middle factor of 2
-    assert unit["Earlier"] == f"{6 * 4 + 6 * 1 + 12 * 2 + 3 * 2}"
+    # a and b, 6 s each, at 4 and 1; c, 12 s, at 2; d, 3 s, at their mean of 7 / 3
+    assert unit["Earlier"] == f"{6 * 4 + 6 * 1 + 12 * 2 + 7}"
+    assert "None grew by a second or more." in text
 
 
 def test_a_removed_test_is_converted_by_the_runner_it_left(report) -> None:
-    a, b = "test/a.py", "test/b.py"
+    a, b, c, d = (f"test/{name}.py" for name in "abcd")
     gone = _record("test/old.py::test_gone", 10.0)
     text = report(
         {
-            "unit_shard_1_of_2": _suite(1.0, file=b),
-            "unit_shard_2_of_2": _suite(4.0, file=a),
+            "unit_shard_1_of_4": _suite(1.0, file=a),
+            "unit_shard_2_of_4": _suite(1.0, file=b),
+            "unit_shard_3_of_4": _suite(4.0, file=c),
+            "unit_shard_4_of_4": _suite(1.0, file=d),
         },
         {
-            "unit_shard_1_of_2": _suite(1.0, gone, file=a),
-            "unit_shard_2_of_2": _suite(1.0, file=b),
+            "unit_shard_1_of_2": _suite(1.0, file=a),
+            "unit_shard_2_of_2": [
+                *_suite(1.0, gone, file=b),
+                *_suite(1.0, file=c),
+                *_suite(1.0, file=d),
+            ],
         },
     )
 
-    assert _rows(text, "Test CPU time")[1]["Removed tests"] == "-40"
+    # 10 s at the mean of 1, 4 and 1, the factors of the runner it left
+    assert _rows(text, "Test CPU time")[1]["Removed tests"] == "-20"
 
 
 @pytest.mark.parametrize(
@@ -187,12 +195,12 @@ def test_a_lane_without_a_factor_is_not_compared(report, now, then) -> None:
     text = report({"unit": now}, {"unit": then})
 
     unit = _rows(text, "Test CPU time")[1]
-    assert unit["Earlier"] == "no test in common"
+    assert unit["Earlier"] == "no test to take a factor from"
     assert not unit["Growth"]
     assert not unit["Runner factor"]
     files, markers = text.split("### Cost markers that do not fit")
     assert "test/new.py" not in files
-    assert "Left out: unit (no test in common)." in files
+    assert "Left out: unit (no test to take a factor from)." in files
     assert "Left out" not in markers
 
 

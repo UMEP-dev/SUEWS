@@ -44,13 +44,11 @@ no failed tests) or 1 (with a failed test or a collection error recorded) or 5
 (having collected nothing); every inventory node has a record with a terminal outcome
 and a logged teardown; the records' outcomes add up to `result.outcomes`;
 `phases` holds exactly `collection`, `session` and `tests`; there is no
-top-level `kind` (the lint readers skip a document whose top-level `kind` is
-one of the sidecar values they recognise; the validator refuses any `kind`);
-and every field that `check_core_guard.py`, `check_cost_markers.py`,
-`check_test_duration.py` and the step summary read is present with the type
-they expect, counts being non-negative integers (never `true` or `1.0`) and
-durations finite numbers. Each check in `validate_lane_document` names the
-consumer function that reads its field.
+top-level `kind`, which marks a sidecar file; and every field that
+`check_core_guard.py`, `.github/scripts/nightly_test_time.py` and the step
+summary read is present with the type they expect, counts being non-negative
+integers (never `true` or `1.0`) and durations finite numbers. Each check in
+`validate_lane_document` names what reads its field.
 
 Certification and the merge below guard against accidental incompleteness of
 the two pytest passes the source-lane step runs in a fresh runner: a pass that

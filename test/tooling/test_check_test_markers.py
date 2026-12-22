@@ -3150,8 +3150,6 @@ def test_main_enforces_wave3_directory_bijection_unconditionally(
 @pytest.mark.parametrize(
     ("script_rel", "has_help"),
     [
-        ("scripts/lint/check_cost_markers.py", True),
-        ("scripts/lint/check_test_duration.py", True),
         ("scripts/lint/check_test_markers.py", True),
         ("scripts/lint/check_physics_tier_delta.py", False),
         ("scripts/lint/check_test_debt.py", True),
@@ -3167,14 +3165,6 @@ def test_lint_scripts_load_without_test_layout_paths(
     target.write_text(
         (REPO_ROOT / script_rel).read_text(encoding="utf-8"), encoding="utf-8"
     )
-    if script_rel == "scripts/lint/check_test_duration.py":
-        cm = isolated / "scripts/lint/check_cost_markers.py"
-        cm.write_text(
-            (REPO_ROOT / "scripts/lint/check_cost_markers.py").read_text(
-                encoding="utf-8"
-            ),
-            encoding="utf-8",
-        )
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     cmd = (
         [sys.executable, str(target), "--help"]

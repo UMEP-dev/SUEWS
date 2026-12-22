@@ -215,6 +215,7 @@ class Issue:
     ``changes`` lists the writes that carry out a suggestion, one mapping per
     field, and ``source`` says where the values come from. A suggestion with
     changes is one a tool can apply; any other is guidance (``action_kind``).
+    On an applied fix, ``changes`` lists what was written.
     """
 
     phase: str
@@ -319,14 +320,14 @@ class Issue:
     def action_kind(self) -> str | None:
         """``"tool_apply"``, ``"guidance"``, or ``None`` when nothing is suggested.
 
-        A ``default_applied`` finding states the default in use; it suggests
-        nothing.
+        A fix already applied, or a ``default_applied`` finding (which states
+        the default in use), leaves nothing to suggest.
         """
+        if self.applied_fix or self.rule_id == "default_applied":
+            return None
         if self.changes:
             return "tool_apply"
-        if self.suggested_value is None or self.rule_id == "default_applied":
-            return None
-        return "guidance"
+        return None if self.suggested_value is None else "guidance"
 
     def to_finding_dict(self) -> dict:
         """Return the phase-free unified finding representation (gh#2681, gh#2624)."""

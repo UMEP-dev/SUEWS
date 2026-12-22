@@ -6,6 +6,7 @@ import functools
 from importlib.resources import files
 import json
 
+import numpy as np
 import pytest
 import yaml
 
@@ -31,7 +32,9 @@ _ABSENT = object()
 
 def _config(*edits, stebbs=False):
     """Return the packaged sample with each ``(path, value)`` of *edits* written."""
-    text = (files("supy") / "sample_data" / "sample_config.yml").read_text("utf-8")
+    text = (files("supy") / "sample_data" / "sample_config.yml").read_text(
+        encoding="utf-8"
+    )
     config = yaml.safe_load(text)
     config["model"]["physics"]["stebbs"]["enabled"] = stebbs
     for path, value in edits:
@@ -49,7 +52,7 @@ def _config(*edits, stebbs=False):
 def _suggestions(config, mode="public"):
     """Return the findings that a tool can apply, as read back from JSON."""
     report = validate_config(config, mode=mode, science_fixes="suggest")
-    findings = json.loads(json.dumps(json_safe(report.findings)))
+    findings = json.loads(json.dumps(json_safe(report.findings), allow_nan=False))
     return [f for f in findings if f.get("action_kind") == "tool_apply"]
 
 
@@ -199,6 +202,35 @@ def test_change_of_several_fields():
     ]
 
 
+@pytest.mark.parametrize(
+    "written,reported",
+    [
+        (float("nan"), "nan"),
+        (float("-inf"), "-inf"),
+        (np.float32(3), 3.0),
+        (np.int64(3), 3),
+        ("3.0", "3.0"),
+    ],
+)
+@pytest.mark.parametrize(
+    "path,change_at",
+    [
+        (f"{_STATES}.paved.tsfc", f"{_STATES}.paved.tsfc"),
+        (f"{_PROPS}.stebbs.depth_ground", f"{_PROPS}.stebbs"),
+    ],
+)
+def test_current_value_is_what_the_document_holds(path, change_at, written, reported):
+    """Unusual values stay readable by any JSON parser, alone or in a cleared block."""
+    findings = _suggestions(_config((path, {"value": written})))
+    (change,) = (
+        c for f in findings for c in f["changes"] if c["yaml_path"] == change_at
+    )
+    current = change["current_value"]
+    if change["action"] == "nullify_tree":
+        current = current["depth_ground"]
+    assert (current, type(current)) == (reported, type(reported))
+
+
 def test_soil_store_source_is_not_the_climatology():
     config = _config((f"{_STATES}.paved.soilstore", {"value": None}))
     sources = {f["rule_id"]: f["source"] for f in _suggestions(config)}
@@ -227,6 +259,8 @@ _CHANGE = {"yaml_path": f"{_PROPS}.lat", "action": "set", "suggested_value": Non
         ({"suggested_value": "Set a latitude"}, "guidance"),
         ({"suggested_value": 0}, "guidance"),
         ({}, None),
+        # A change that is already made is not a suggestion either.
+        ({"changes": (_CHANGE,), "applied_fix": True}, None),
         # The value of a default in use is not a suggestion.
         ({"suggested_value": 1.0, "rule_id": "default_applied"}, None),
     ],
@@ -234,7 +268,7 @@ _CHANGE = {"yaml_path": f"{_PROPS}.lat", "action": "set", "suggested_value": Non
 def test_action_kind(fields, kind):
     finding = _issue(**fields).to_finding_dict()
     assert finding.get("action_kind") == kind
-    assert ("changes" in finding) is (kind == "tool_apply")
+    assert finding.get("changes", []) == list(fields.get("changes", ()))
 
 
 @pytest.mark.parametrize("applicable_first", [True, False])

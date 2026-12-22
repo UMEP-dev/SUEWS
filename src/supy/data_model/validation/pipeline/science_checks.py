@@ -20,8 +20,11 @@ from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 import json
+import math
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
+
+import numpy as np
 
 # Import from validation package
 from .. import logger_supy
@@ -353,6 +356,23 @@ class ScienceSuggestion:
         )
 
 
+def _plain(value: Any) -> Any:
+    """Return a copy of *value* that JSON can hold.
+
+    NumPy scalars become Python ones, and ``nan`` or ``inf``, for which JSON
+    has no number, becomes its text.
+    """
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_plain(item) for item in value]
+    if isinstance(value, np.generic):
+        value = value.item()
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    return value
+
+
 def _proposal(
     patches: tuple[ConfigPatch, ...], site_index: int | None, fallback: Any
 ) -> dict:
@@ -362,7 +382,8 @@ def _proposal(
     writes and the unit the schema declares for the field. ``current_value``
     is left out when the document does not hold the field. For
     ``nullify_tree`` it maps each path below ``yaml_path`` that would become
-    null to its value. Paths need no ``rewrite_written_paths``: the public
+    null to its value; a list keeps its length and each item becomes null.
+    Paths need no ``rewrite_written_paths``: the public
     aliases it restores are all under ``model.physics``, which no planner
     writes.
 
@@ -375,14 +396,14 @@ def _proposal(
     changes = []
     proposed = []
     for patch in patches:
-        value = thaw_copy(patch.new_value)
+        value = _plain(thaw_copy(patch.new_value))
         change = {
             "yaml_path": public_yaml_path(patch.path, site_index=site_index),
             "action": patch.action,
             "suggested_value": value,
         }
         if patch.had_original:
-            change["current_value"] = thaw_copy(patch.old_value)
+            change["current_value"] = _plain(thaw_copy(patch.old_value))
         unit = schema_unit(patch.path)
         if unit is not None:
             change["unit"] = unit

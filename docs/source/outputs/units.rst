@@ -251,9 +251,10 @@ To read the sidecar of the text output saved at the top of this page:
 Parquet output needs a run of its own, saved with ``format: parquet``: the text
 run above writes none. The path below is one part of a run streamed with
 ``stream_chunk`` set to a number of days, 1 to 366 (see
-:ref:`output_stream_chunk`). Without ``stream_chunk``, which is deprecated for
-Parquet, the run writes one file, ``Output/KCL_SUEWS_output.parquet``, which is
-read in the same way. Data fields are named by output group and variable:
+:ref:`output_stream_chunk`). If ``stream_chunk`` is not set, the run writes one
+file, ``Output/KCL_SUEWS_output.parquet``, which is read in the same way.
+Writing Parquet without ``stream_chunk`` is deprecated. Data fields are named by
+output group and variable:
 
 .. code-block:: python
 

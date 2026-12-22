@@ -127,13 +127,13 @@ over the day:
 Here :math:`\Delta t_i` is the step length in seconds. The bases are
 :input:option:`baset_heating <anthropogenicheat.baset_heating>` and
 :input:option:`baset_cooling <anthropogenicheat.baset_cooling>`, each with a
-working-day and a holiday value.
+working-day value (Monday to Friday) and a holiday value (Saturday and Sunday).
 
 :input:option:`roughness_sublayer_level <modelphysics.roughness_sublayer_level>`
 selects the air temperature. At ``none`` it is the forcing air temperature. At
-``basic`` or ``detailed`` it is the modelled temperature near the surface from
-the previous step, so the result differs from degree days worked out from the
-forcing file.
+``basic`` it is the modelled ``T2`` and at ``detailed`` the profile temperature
+``T_10``, both from the previous step, so the result differs from degree days
+worked out from the forcing file.
 
 Because the sum is taken step by step, a day can have both heating and cooling
 degree days. With both bases at 18 degC, 12 hours at 14 degC followed by 12
@@ -150,22 +150,25 @@ top of this page:
 
 **Partial days.** A day counts only the steps that were run. A 4 K difference
 gives 4 K d over a full day and 2 K d over half a day. The time covered is
-recorded in the same way as for the water totals above. A run that ends part-way
-through a day writes no row for that day.
+recorded in ``daily_coverage_s``, as for the water totals above. A run that ends
+part-way through a day writes no row for that day.
 
 **Missing values and zeros.** Heating degree days are calculated for
 :input:option:`emissions <modelphysics.emissions>` codes whose last digit is 1
 to 6, and cooling degree days for those whose last digit is 2, 3, 5 or 6. A term
 that is not calculated is missing: ``NaN`` in memory, ``-999`` in text files and
-null in Parquet. Zero means that the term was calculated and no step was below the
-heating base (or above the cooling base).
+null in Parquet. Zero means that the term was calculated and no step was below
+the heating base (or above the cooling base).
 
-**Files with** ``HDD1_h`` **and** ``HDD2_c``. Before output contract
-``8.0.0-dev.1``, these two columns held the mean difference over the day instead
-of the degree days:
+**Older output.** Releases up to 2026.6.5, and development versions up to output
+contract ``7.0.0``, wrote ``HDD1_h`` and ``HDD2_c`` instead. These hold the mean
+difference over the day, not an amount to add up:
 
-- For a complete day, the old mean and the new amount are the same number. For a
-  partial day, multiply the old mean by the fraction of the day that was run.
+- For a complete day, the old mean and the new amount are the same number, except
+  that the releases divided by one step too few. Their values are 0.35% too high
+  with a 5-minute step and 4.3% too high with an hourly step.
+- For a partial day, run the model again. The old mean cannot be converted
+  without knowing which version wrote it, because the divisor has changed.
 - Resampling the old columns keeps the last daily value and does not add them up.
 - An old zero can also mean that the term was not calculated. Check the
   ``emissions`` setting of that run.

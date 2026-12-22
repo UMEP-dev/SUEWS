@@ -346,6 +346,11 @@ def _write_outputs(
         shutil.rmtree(workspace)
     except OSError as exc:
         cleanup_warning = str(exc)
+    except KeyboardInterrupt as exc:
+        # The new outputs are all in place: only the clean-up was stopped.
+        exc.outputs_replaced = True
+        exc.evidence_dir = workspace if workspace.exists() else None
+        raise
     return ABCPipelineResult(
         phases=phases,
         report_path=final_report,
@@ -456,16 +461,19 @@ def _interrupted_message(exc: BaseException) -> str:
     """Describe an interrupted publication and what it left behind.
 
     *exc* is an :class:`ABCPublicationInterrupted`, which names the outputs
-    rollback could not restore, or a bare ``KeyboardInterrupt``, after which
-    the earlier outputs are as they were.
+    rollback could not restore, or a bare ``KeyboardInterrupt``. After a bare
+    one the earlier outputs are as they were, unless it came while the
+    temporary files were being removed, when the new ones are in place.
     """
     unrestored = getattr(exc, "unrestored", None)
     if not unrestored:
         reason = str(exc) or type(exc).__name__
-        return (
-            f"Validation interrupted during output publication ({reason}); "
-            "the earlier outputs were left as they were."
+        left = (
+            "the new outputs were written, but temporary files may remain."
+            if getattr(exc, "outputs_replaced", False)
+            else "the earlier outputs were left as they were."
         )
+        return f"Validation interrupted during output publication ({reason}); {left}"
     lines = [str(exc)]
     for item in unrestored:
         recovery = (

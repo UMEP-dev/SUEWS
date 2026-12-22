@@ -774,6 +774,30 @@ def test_public_abc_interrupt_with_clean_rollback_reports_2003_and_stops(
     assert _products(source) == before  # Every earlier output restored.
 
 
+def test_an_interrupt_during_the_clean_up_says_the_new_outputs_are_in_place(
+    source, monkeypatch
+):
+    """Ctrl-C after the outputs were replaced must not say they were left alone."""
+    from supy.data_model.validation.pipeline import orchestrator as engine
+
+    _success(_run("suews", source, "suggest"), "suggest")
+    before = _products(source)
+
+    def interrupt_rmtree(*args, **kwargs):
+        raise KeyboardInterrupt("injected interrupt during clean-up")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(engine.shutil, "rmtree", interrupt_rmtree)
+        result = _run("suews", source, "off", out_format="json")
+
+    assert "Aborted!" in result.stderr
+    error, = json.loads(result.stdout)["errors"]
+    assert (error["code"], error["rule_id"]) == (2003, "pipeline_exception")
+    assert "the new outputs were written" in error["message"]
+    assert "left as they were" not in error["message"]
+    assert _products(source) != before
+
+
 @pytest.mark.parametrize("out_format", [None, "json"])
 def test_interrupt_while_validating_propagates_without_an_entry(
     source, monkeypatch, out_format,

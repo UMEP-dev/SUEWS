@@ -1057,26 +1057,98 @@ def test_experimental_features_decided_by_a_valid_switch_that_is_on(
 
 # E24 (gh#2993, gh#2874): on the full command with ``--stop-on-error`` the
 # stop follows the ``experimental_features`` rule, with no separate start-up
-# gate. Each case: (id, edit, finding codes expected at their YAML paths,
-# whether the run stops before writing anything).
+# gate. Each case: (id, edit, mode, errors expected as (rule_id, code, YAML
+# path), the rule's own findings among the warnings as (code, YAML path),
+# the scheme its finding names, whether the run stops before writing
+# anything, the rule's evaluation status).
 _E24_CLI_CASES: tuple[tuple[Any, ...], ...] = (
     (
         "stebbs-on-snow-invalid",
         _physics_edit(stebbs_enabled=True, snow=999),
+        "public",
         (
             ("experimental_features", "scheme.experimental", "model.physics"),
             ("invalid_field_value", "scheme.unknown_name", _SNOW),
         ),
+        (),
+        _STEBBS_MSG,
         True,
+        "completed",
+    ),
+    # Rule example 1 in dev mode: the rule's finding is a warning and does
+    # not stop the run; the invalid snow value is still an error (exit 1),
+    # but an invalid value does not stop the run before the document
+    # exists, so the outputs are written, as for ``stebbs-off-snow-invalid``.
+    (
+        "dev-stebbs-on-snow-invalid",
+        _physics_edit(stebbs_enabled=True, snow=999),
+        "dev",
+        (("invalid_field_value", "scheme.unknown_name", _SNOW),),
+        (("scheme.experimental", "model.physics"),),
+        _STEBBS_MSG,
+        False,
+        "completed",
     ),
     (
         "snow-on-stebbs-invalid",
         _physics_edit(stebbs_enabled="maybe", snow="enabled"),
+        "public",
         (
             ("experimental_features", "scheme.experimental", "model.physics"),
             ("invalid_field_value", "value.wrong_type", _STEBBS),
         ),
+        (),
+        _SNOW_MSG,
         True,
+        "completed",
+    ),
+    # Rule example 3: ``null`` on ``stebbs.enabled`` is an invalid switch,
+    # so it does not hide snow, which is validly on.
+    (
+        "snow-on-stebbs-null",
+        _physics_edit(stebbs_enabled=None, snow="enabled"),
+        "public",
+        (
+            ("experimental_features", "scheme.experimental", "model.physics"),
+            ("invalid_field_value", "field.missing", _STEBBS),
+        ),
+        (),
+        _SNOW_MSG,
+        True,
+        "completed",
+    ),
+    # A missing ``stebbs.enabled`` or ``stebbs`` block takes the default,
+    # off and valid, so snow alone is reported and nothing else is.
+    (
+        "snow-on-stebbs-enabled-absent",
+        _physics_edit(snow="enabled", _drop=("stebbs.enabled",)),
+        "public",
+        (("experimental_features", "scheme.experimental", "model.physics"),),
+        (),
+        _SNOW_MSG,
+        True,
+        "completed",
+    ),
+    (
+        "snow-on-stebbs-block-absent",
+        _physics_edit(snow="enabled", _drop=("stebbs",)),
+        "public",
+        (("experimental_features", "scheme.experimental", "model.physics"),),
+        (),
+        _SNOW_MSG,
+        True,
+        "completed",
+    ),
+    # Rule example 4: STEBBS on with snow valid and disabled.
+    (
+        "stebbs-on-alone",
+        _physics_edit(stebbs_enabled=True),
+        "public",
+        (("experimental_features", "scheme.experimental", "model.physics"),),
+        (),
+        _STEBBS_MSG,
+        True,
+        "completed",
     ),
     # No valid switch is on, so the rule is blocked by the invalid one
     # (``_any_valid_switch_on``) and does not stop the run: the invalid
@@ -1084,20 +1156,32 @@ _E24_CLI_CASES: tuple[tuple[Any, ...], ...] = (
     (
         "stebbs-off-snow-invalid",
         _physics_edit(stebbs_enabled=False, snow=999),
+        "public",
         (("invalid_field_value", "scheme.unknown_name", _SNOW),),
+        (),
+        None,
         False,
+        "blocked",
     ),
 )
 
 
 @pytest.mark.parametrize("out_format", ["json", "table"])
 @pytest.mark.parametrize(
-    ("edit", "expected", "stops"),
+    ("edit", "mode", "expected", "policy_warnings", "scheme", "stops", "status"),
     [case[1:] for case in _E24_CLI_CASES],
     ids=[case[0] for case in _E24_CLI_CASES],
 )
 def test_full_command_stop_on_error_follows_the_experimental_features_rule(
-    tmp_path: Path, edit: Any, expected: tuple, stops: bool, out_format: str
+    tmp_path: Path,
+    edit: Any,
+    mode: str,
+    expected: tuple,
+    policy_warnings: tuple,
+    scheme: str | None,
+    stops: bool,
+    status: str,
+    out_format: str,
 ) -> None:
     """The full command stops on a restriction only as the rule decides it (E24)."""
     from click.testing import CliRunner  # ruff: ignore[import-outside-top-level]
@@ -1115,6 +1199,8 @@ def test_full_command_stop_on_error_follows_the_experimental_features_rule(
             "validate",
             "--forcing",
             "off",
+            "--mode",
+            mode,
             "--stop-on-error",
             "--format",
             out_format,
@@ -1132,6 +1218,9 @@ def test_full_command_stop_on_error_follows_the_experimental_features_rule(
     if out_format == "table":
         for _rule_id, code, path in expected:
             assert f"{code} {path}:" in result.output, result.output
+        if policy_warnings:
+            # The table lists errors only; the rule's warning is not one.
+            assert "scheme.experimental" not in result.output, result.output
         assert ("Report:" in result.output) is not stops, result.output
         return
     envelope = json.loads(result.output)
@@ -1140,6 +1229,22 @@ def test_full_command_stop_on_error_follows_the_experimental_features_rule(
         for err in envelope["errors"]
     ]
     assert errors == list(expected), envelope["errors"]
+    rule_warnings = [
+        warn
+        for warn in envelope["warnings"]
+        if warn["rule_id"] == "experimental_features"
+    ]
+    assert [
+        (warn["issue_code"], warn["yaml_path"]) for warn in rule_warnings
+    ] == list(policy_warnings), envelope["warnings"]
+    # One finding, naming only the scheme that is validly on.
+    rule_findings = [
+        *(e for e in envelope["errors"] if e["rule_id"] == "experimental_features"),
+        *rule_warnings,
+    ]
+    assert [f["message"].startswith(scheme) for f in rule_findings] == (
+        [] if scheme is None else [True]
+    ), rule_findings
     data = envelope["data"]
     if stops:
         assert data["report_file"] is None and data["updated_yaml"] is None, data
@@ -1149,7 +1254,7 @@ def test_full_command_stop_on_error_follows_the_experimental_features_rule(
     record = {
         rec["rule_id"]: rec for rec in data["validation_report"]["rule_evaluations"]
     }["experimental_features"]
-    assert record["status"] == ("completed" if stops else "blocked"), record
+    assert record["status"] == status, record
 
 
 def test_experimental_features_any_switch_table_matches_rule_body() -> None:

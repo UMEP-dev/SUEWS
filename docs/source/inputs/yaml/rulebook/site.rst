@@ -11,7 +11,7 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
 ``properties``
 --------------
 
-.. list-table:: properties (10 rules)
+.. list-table:: properties (11 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -33,6 +33,9 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Site location <validation-rule-geographic>`
      - Validate site coordinates and related location parameters.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Traffic rate basis <validation-rule-traffic-rate-basis>`
+     - Require a traffic-rate basis of 1 (per area) or 2 (per capita).
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
      - Check snow water retention, albedo, emissivity and reset thresholds.
@@ -197,6 +200,30 @@ is reported.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`geography.dls_incomplete`, :term:`geography.dls_lookup_unavailable`, :term:`geography.dls_unsupported_schedule`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.lng <siteproperties.lng>`, :input:option:`sites[*].properties.timezone <siteproperties.timezone>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`
+
+.. _validation-rule-traffic-rate-basis:
+
+Traffic rate basis
+~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``traffic_rate_basis``
+
+*Applies when:* emissions is a detailed method (4-6, 14-16, 24-26, 34-36 or 44-46).
+
+Require a traffic-rate basis of 1 (per area) or 2 (per capita).
+
+The detailed emissions methods read
+``anthropogenic_emissions.co2.type_traffic_rate`` and stop the run for any
+other number, infinity and NaN included, quoted or not. A missing or null
+value is left to ``active_scheme_nulls``, and other text to its field check.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.not_allowed`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`sites[*].properties.anthropogenic_emissions.co2.type_traffic_rate <co2params.type_traffic_rate>`
 
 .. _validation-rule-snow-parameter-order:
 

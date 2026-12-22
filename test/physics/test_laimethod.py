@@ -56,7 +56,8 @@ def lai_runtime_inputs(lai_sample_inputs):
     config = sample_config.model_copy(deep=True)
     for surf_type in ("evetr", "dectr", "grass"):
         surf = getattr(config.sites[0].properties.land_cover, surf_type)
-        surf.lai.lai_min = 0.0
+        # Above zero, because the sample's LAI exponents are negative (#2997).
+        surf.lai.lai_min = 0.01
         surf.lai.lai_max = 10.0
     return config, df_forcing
 

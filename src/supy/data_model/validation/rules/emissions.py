@@ -208,6 +208,26 @@ def check_hourly_profile(site_name, profile_name, profile, *, active, em_code):
     return errors, days
 
 
+def detailed_emissions(method):
+    """Return True when an emissions code uses the detailed traffic branch.
+
+    Mirrors ``emissions_is_packed`` and ``emissions_qf_detailed`` in
+    ``suews_ctrl_const.f95``: codes 4-6, 14-16, 24-26, 34-36 and 44-46.
+    """
+    return isinstance(method, int) and method // 10 in range(5) and method % 10 in {4, 5, 6}
+
+
+def traffic_basis_error(site, basis):
+    """Return the message for a traffic-rate basis the kernel does not handle."""
+    if not isinstance(basis, float) or basis in {1.0, 2.0}:
+        return None
+    return (
+        f"{site}: anthropogenic_emissions.co2.type_traffic_rate ({basis:g}) must "
+        "be 1 (traffic rate per area) or 2 (traffic rate per capita) when a "
+        "detailed emissions method reads it"
+    )
+
+
 def biogenic_family(method):
     """Return the biogenic family of a supported emissions code."""
     if (

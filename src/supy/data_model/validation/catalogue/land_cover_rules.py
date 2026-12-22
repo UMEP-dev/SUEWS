@@ -25,6 +25,7 @@ from ..rules.land_cover_kernels import (
     check_lai_ranges,
     check_soil_observation,
     check_surface_water_distribution,
+    check_veg_lai_exponents,
     check_vegetation_albedo_range,
     check_zero_soil_depth,
     format_site_label,
@@ -33,10 +34,12 @@ from ..rules.land_cover_kernels import (
 from ..rules.typed_view import (
     WAVE1_FIELD_KINDS,
     TypedConfigView,
+    as_float,
     classify_entry,
     read_field,
     surface_fraction,
 )
+from .emissions_rules import modelled_lai
 from .rules_core import RulesRegistry, ValidationResult
 
 _VEGETATED_NAMES: tuple[str, ...] = tuple(name for name, _ in VEGETATED_SURFACES)
@@ -510,6 +513,109 @@ def validate_vegetation_lai_max_positive(context) -> list[ValidationResult]:
                     issue,
                     site,
                     surface=f"{surface}.lai",
+                )
+            )
+    return results
+
+
+def _when_modelled_lai(view: TypedConfigView) -> bool:
+    """Guard: modelled LAI and some active (``sfr > 0``) vegetated surface."""
+    return modelled_lai(view) and _when_active_vegetation(view)
+
+
+@RulesRegistry.add_rule(
+    "vegetation_lai_min_positive",
+    category="LAND_COVER",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        "sites.*.name",
+        "sites.*.gridiv",
+        "model.physics.laimethod",
+        *(
+            f"sites.*.properties.land_cover.{name}.{key}"
+            for name in _VEGETATED_NAMES
+            for key in ("sfr", "lai")
+        ),
+        *(f"sites.*.initial_states.{name}.lai_id" for name in _VEGETATED_NAMES),
+    ),
+    switch_paths=("model.physics.laimethod",),
+    when=_when_modelled_lai,
+    when_description=(
+        "modelled LAI on active vegetated surfaces (sfr > 0) with a negative LAI "
+        "growth or senescence exponent"
+    ),
+    level="config_runnable",
+    codes=("value.out_of_range",),
+)
+def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
+    """Require LAI above zero where an LAI growth or senescence exponent is negative.
+
+    When ``lai_power.growth_lai`` or ``lai_power.senescence_lai`` of an active
+    evergreen-tree, deciduous-tree or grass surface is negative, ``lai_min``
+    must be above zero. An initial ``lai_id`` below zero is reported too, and
+    one of zero when ``lai_min`` is not above zero either.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
+
+    Notes
+    -----
+    Missing or null exponents, ``lai_min`` and ``lai_id`` are left to the
+    missing-parameter checks. An initial ``lai_id`` of zero with a positive
+    ``lai_min`` can still stop the run when growth or senescence is under way
+    on the first day (``gdd_id`` or ``sdd_id`` reaches its base that day).
+    """
+    from ...core.site import LAIParams  # ruff: ignore[import-outside-top-level]
+    from ...core.state import InitialStateVeg  # ruff: ignore[import-outside-top-level]
+
+    results: list[ValidationResult] = []
+    for site, surface, props, sfr in _iter_active_surfaces(context, _VEGETATED_NAMES):
+        if sfr is None or sfr <= 0.0:
+            continue
+        lai = read_section(props, "lai").mapping
+        if not isinstance(lai, Mapping):
+            continue
+        power = read_section(lai, "lai_power").mapping or {}
+        state = read_section(site.initial_states, surface).mapping or {}
+        found = check_veg_lai_exponents(
+            site_label=_site_label(site),
+            surface=surface,
+            growth_lai=as_float(power.get("growth_lai"), allow_bool=True),
+            senescence_lai=as_float(power.get("senescence_lai"), allow_bool=True),
+            lai_min=read_field(
+                lai, "lai_min", default=LAIParams.model_fields["lai_min"].default
+            ).or_none(),
+            lai_id=as_float(
+                state.get("lai_id", InitialStateVeg.model_fields["lai_id"].default),
+                allow_bool=True,
+            ),
+        )
+        for field_name, message in found:
+            parameter = (
+                f"properties.land_cover.{surface}.lai.lai_min"
+                if field_name == "lai_min"
+                else f"initial_states.{surface}.lai_id"
+            )
+            results.append(
+                ValidationResult(
+                    status="ERROR",
+                    category="LAND_COVER",
+                    parameter=parameter,
+                    path=f"sites[{site.index}].{parameter}",
+                    site_index=site.index,
+                    site_gridid=site.model_gridiv,
+                    message=message,
+                    code="value.out_of_range",
+                    verdict="needs_input",
                 )
             )
     return results

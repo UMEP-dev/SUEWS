@@ -8,7 +8,7 @@ Land cover checks
 
 Scheduled checks covering ``sites[*].properties.land_cover`` and related surface-level inputs.
 
-.. list-table:: Land cover checks (20 rules)
+.. list-table:: Land cover checks (23 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -27,6 +27,9 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`
      - Check the deciduous-tree porosity range.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`
+     - Keep each albedo times its direct-albedo multiplier between 0 and 1.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`
      - Check the drainage block of active non-water surfaces.
@@ -51,6 +54,12 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`
      - Require a positive finite ``lai_max`` on active vegetated surfaces.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Positive minimum LAI <validation-rule-vegetation-lai-min-positive>`
+     - Require LAI above zero where an LAI growth or senescence exponent is negative.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Positive thermal layer values <validation-rule-thermal-layers-positive>`
+     - Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
      - Require finite SPARTACUS inputs and valid stream and vegetation counts.
@@ -176,6 +185,35 @@ Check the deciduous-tree porosity range.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_order`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.dectr <landcover.dectr>`
+
+.. _validation-rule-spartacus-direct-albedo:
+
+Direct-beam albedo multipliers
+------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``spartacus_direct_albedo``
+
+*Applies when:* SPARTACUS active with use_sw_direct_albedo on.
+
+Keep each albedo times its direct-albedo multiplier between 0 and 1.
+
+With ``spartacus.use_sw_direct_albedo`` on, SPARTACUS multiplies the
+albedo of every ground surface present (all but buildings and trees) by
+``ground_albedo_dir_mult_fact``, and the albedo of every layer with an
+exposed roof by that roof's ``roof_albedo_dir_mult_fact``.
+
+The check uses the albedos a run starts with. For grass that is
+``initial_states.grass.alb_id``, or the value the model derives from the
+initial LAI when it is omitted. Snow and seasonal changes can still raise a
+product above 1 during a run.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`sites[*].properties.spartacus <siteproperties.spartacus>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.roofs <verticallayers.roofs>`, :input:option:`sites[*].initial_states.grass.alb_id <initialstategrass.alb_id>`, :input:option:`sites[*].initial_states.grass.lai_id <initialstategrass.lai_id>`
 
 .. _validation-rule-drainage-coefficients:
 
@@ -397,6 +435,71 @@ missing value is left to the missing-parameter checks.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`
+
+.. _validation-rule-vegetation-lai-min-positive:
+
+Positive minimum LAI
+--------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``vegetation_lai_min_positive``
+
+*Applies when:* modelled LAI on active vegetated surfaces (sfr > 0) with a negative LAI growth or senescence exponent.
+
+Require LAI above zero where an LAI growth or senescence exponent is negative.
+
+When ``lai_power.growth_lai`` or ``lai_power.senescence_lai`` of an active
+evergreen-tree, deciduous-tree or grass surface is negative, ``lai_min``
+must be above zero. An initial ``lai_id`` below zero is reported too, and
+one of zero when ``lai_min`` is not above zero either.
+
+Missing or null exponents, ``lai_min`` and ``lai_id`` are left to the
+missing-parameter checks. An initial ``lai_id`` of zero with a positive
+``lai_min`` can still stop the run when growth or senescence is under way
+on the first day (``gdd_id`` or ``sdd_id`` reaches its base that day).
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.laimethod <modelphysics.laimethod>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.evetr.lai <evetrproperties.lai>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.lai <dectrproperties.lai>`, :input:option:`sites[*].properties.land_cover.grass.sfr <grassproperties.sfr>`, :input:option:`sites[*].properties.land_cover.grass.lai <grassproperties.lai>`, :input:option:`sites[*].initial_states.evetr.lai_id <initialstateevetr.lai_id>`, :input:option:`sites[*].initial_states.dectr.lai_id <initialstatedectr.lai_id>`, :input:option:`sites[*].initial_states.grass.lai_id <initialstategrass.lai_id>`
+
+.. _validation-rule-thermal-layers-positive:
+
+Positive thermal layer values
+-----------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``thermal_layers_positive``
+
+*Applies when:* storage_heat is EHC, DyOHM, DyOHM building or STEBBS.
+
+Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
+
+- EHC reads all layers of every land-cover surface, whatever its fraction.
+  With SPARTACUS radiation it reads the roof and wall facets instead of
+  ``bldgs``.
+- DyOHM reads the outermost layer of every surface, DyOHM building the
+  outermost layer of ``bldgs``, and STEBBS the outermost layer of every
+  surface except ``bldgs``.
+- Under EHC, a column with ``dz`` of ``-999`` or ``rho_cp`` of 0 in every
+  layer counts as absent: that surface or facet stores no heat, and the
+  column is not judged. With explicit surface coupling, ``-999`` in the
+  first ``dz`` is enough. One exception: with explicit coupling and
+  SPARTACUS radiation, ``rho_cp`` of 0 in every layer of ``water`` is
+  refused, because the run would never end.
+- Anywhere else, ``-999`` is refused like any other non-positive value.
+- With explicit EHC surface coupling the model gives no error for such a
+  layer, but the layer is refused there too. With SPARTACUS radiation, a bad
+  layer in ``water`` can keep the run from ever ending.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, ``sites[*].properties.land_cover.*.thermal_layers`` (see :input:option:`land_cover <siteproperties.land_cover>`), :input:option:`sites[*].properties.vertical_layers.roofs <verticallayers.roofs>`, :input:option:`sites[*].properties.vertical_layers.walls <verticallayers.walls>`
 
 .. _validation-rule-spartacus-inputs-present:
 

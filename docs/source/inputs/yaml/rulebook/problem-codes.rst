@@ -273,7 +273,7 @@ Field and value codes
    scheme.incompatible
       Selected physics or model options are incompatible with each other.
 
-      *Reported by:* :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Compatible physics options <validation-rule-option-dependencies>`, :ref:`Unsupported schema version <validation-rule-schema-version>`
+      *Reported by:* :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Compatible physics options <validation-rule-option-dependencies>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Unsupported schema version <validation-rule-schema-version>`
 
    scheme.section_empty
       Physics configuration section is empty or missing required scheme selectors.

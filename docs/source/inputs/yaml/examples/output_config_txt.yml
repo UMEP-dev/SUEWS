@@ -21,8 +21,8 @@ model:
         # Omitted groups: snow, BL, ESTM
       
   physics:
-    net_radiation: 3
-    emissions: 2
+    net_radiation: {narp: {ldown: air}}
+    emissions: {heat: J11}
 
 sites:
   - name: "Urban_Site"

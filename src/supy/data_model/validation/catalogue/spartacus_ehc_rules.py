@@ -281,17 +281,17 @@ def validate_heights_agree(context):
     reads=(
         *field_paths("sites.*.{name,gridiv}", "model.physics.net_radiation"),
         *property_paths(
-            "land_cover.{paved,grass,bsoil,water}.sfr",
+            "land_cover.<surface>.sfr",
             "spartacus.use_sw_direct_albedo",
             "vertical_layers.building_frac",
         ),
     ),
     judges_together=(
-        *field_paths("sites.*.initial_states.grass.{alb_id,lai_id}"),
+        *field_paths("sites.*.initial_states.<vegetated>.{alb_id,lai_id}"),
         *property_paths(
-            "land_cover.grass.lai.{lai_max,lai_min}",
-            "land_cover.grass.{alb_max,alb_min}",
-            "land_cover.{paved,bsoil,water}.alb",
+            "land_cover.<vegetated>.lai.{lai_max,lai_min}",
+            "land_cover.<vegetated>.{alb_max,alb_min}",
+            "land_cover.{paved,bldgs,bsoil,water}.alb",
             "spartacus.ground_albedo_dir_mult_fact",
             "vertical_layers.roofs.*.{alb,roof_albedo_dir_mult_fact}",
         ),
@@ -311,10 +311,14 @@ def validate_direct_albedo(context):
 
     Notes
     -----
-    The check uses the albedos a run starts with. For grass that is
-    ``initial_states.grass.alb_id``, or the value the model derives from the
-    initial LAI when it is omitted. Snow and seasonal changes can still raise a
-    product above 1 during a run.
+    - The albedo of grass changes with its leaf area, up to ``alb_max``, so
+      ``alb_max`` is the value checked, whatever the season of the run and
+      also where the leaf area is observed. Where ``lai_max`` is not greater
+      than ``lai_min`` the albedo does not change and the value at the start
+      counts.
+    - On a site of buildings and trees only, the multiplier applies to the
+      mean albedo of the site, with the trees at their highest albedo.
+    - SPARTACUS does not use the albedo of snow.
     """
     view = context.view
     return [

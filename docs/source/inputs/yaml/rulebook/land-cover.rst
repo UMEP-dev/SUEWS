@@ -204,16 +204,20 @@ albedo of every ground surface present (all but buildings and trees) by
 ``ground_albedo_dir_mult_fact``, and the albedo of every layer with an
 exposed roof by that roof's ``roof_albedo_dir_mult_fact``.
 
-The check uses the albedos a run starts with. For grass that is
-``initial_states.grass.alb_id``, or the value the model derives from the
-initial LAI when it is omitted. Snow and seasonal changes can still raise a
-product above 1 during a run.
+- The albedo of grass changes with its leaf area, up to ``alb_max``, so
+  ``alb_max`` is the value checked, whatever the season of the run and
+  also where the leaf area is observed. Where ``lai_max`` is not greater
+  than ``lai_min`` the albedo does not change and the value at the start
+  counts.
+- On a site of buildings and trees only, the multiplier applies to the
+  mean albedo of the site, with the trees at their highest albedo.
+- SPARTACUS does not use the albedo of snow.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (11 settings), :input:option:`sites[*].properties.spartacus.use_sw_direct_albedo <spartacusparams.use_sw_direct_albedo>`, :input:option:`sites[*].properties.spartacus.ground_albedo_dir_mult_fact <spartacusparams.ground_albedo_dir_mult_fact>`, :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.alb <rooflayer.alb>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.roof_albedo_dir_mult_fact <rooflayer.roof_albedo_dir_mult_fact>`, :input:option:`sites[*].initial_states.grass.alb_id <initialstategrass.alb_id>`, :input:option:`sites[*].initial_states.grass.lai_id <initialstategrass.lai_id>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (23 settings), :input:option:`sites[*].properties.spartacus.use_sw_direct_albedo <spartacusparams.use_sw_direct_albedo>`, :input:option:`sites[*].properties.spartacus.ground_albedo_dir_mult_fact <spartacusparams.ground_albedo_dir_mult_fact>`, :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.alb <rooflayer.alb>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.roof_albedo_dir_mult_fact <rooflayer.roof_albedo_dir_mult_fact>`, :input:option:`sites[*].initial_states <site.initial_states>` (6 settings)
 
 .. _validation-rule-drainage-coefficients:
 

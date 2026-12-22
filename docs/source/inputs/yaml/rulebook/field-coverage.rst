@@ -420,12 +420,12 @@ Rules on ``walls``: :ref:`Vertical layer dimensions <validation-rule-vertical-la
      - always
      - :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`
-   * - ``grass.alb_id``
+   * - ``{evetr,dectr,grass}.alb_id``
      - number: ``>= 0`` and ``<= 1``
      - always
      - :ref:`Initial vegetation albedo set <validation-rule-veg-albedo>`
      - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
-   * - ``grass.lai_id``
+   * - ``{evetr,grass}.lai_id``
      - number
      - always
      - -
@@ -440,31 +440,21 @@ Rules on ``walls``: :ref:`Vertical layer dimensions <validation-rule-vertical-la
      - always
      - -
      - -
-   * - ``{evetr,dectr}.alb_id``
-     - number: ``>= 0`` and ``<= 1``
-     - always
-     - :ref:`Initial vegetation albedo set <validation-rule-veg-albedo>`
-     - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
    * - ``dectr.lai_id``
      - number
      - always
      - -
-     - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Positive minimum LAI <validation-rule-vegetation-lai-min-positive>`
+     - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Positive minimum LAI <validation-rule-vegetation-lai-min-positive>`
    * - ``dectr.porosity_id``
      - number: ``>= 0`` and ``<= 1``
      - always
      - -
-     - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`
+     - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`
    * - ``dectr.decidcap_id``
      - number: ``>= 0``
      - always
      - -
      - -
-   * - ``evetr.lai_id``
-     - number
-     - always
-     - -
-     - :ref:`Positive minimum LAI <validation-rule-vegetation-lai-min-positive>`
 
 Fields of ``sites[*].properties``
 ---------------------------------
@@ -503,7 +493,7 @@ Fields of ``sites[*].properties``
      - number: ``> 0``
      - always
      - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
-     - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Building and tree morphology <validation-rule-morphology>`
+     - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Building and tree morphology <validation-rule-morphology>`
    * - ``z``
      - number: ``> 0``
      - always
@@ -691,7 +681,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number: ``>= 0`` and ``<= 1``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
-     - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
+     - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`
    * - ``<surface>.emis``
      - number: ``>= 0`` and ``<= 1``
      - always
@@ -752,7 +742,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - always
      - :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
-   * - ``{paved,bsoil,water}.alb``
+   * - ``{paved,bldgs,bsoil,water}.alb``
      - number: ``>= 0`` and ``<= 1``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
@@ -861,7 +851,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number: ``>= 0`` and ``<= 1``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
-     - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
+     - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
    * - ``{evetr,dectr,grass,bsoil}.ohm_threshold_wet_dry``
      - number
      - storage_heat is not observed or ehc, and own soil_store_capacity > 0
@@ -952,12 +942,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - own sfr > 0
      - :ref:`Water routing between surfaces <validation-rule-water-distribution-routing>`
      - :ref:`Water routing between surfaces <validation-rule-water-distribution-routing>`
-   * - ``grass.alb_min``
+   * - ``{evetr,dectr,grass}.alb_min``
      - number: ``>= 0`` and ``<= 1``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
      - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
-   * - ``grass.alb_max``
+   * - ``{evetr,dectr,grass}.alb_max``
      - number: ``>= 0`` and ``<= 1``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
@@ -1037,12 +1027,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
-   * - ``grass.lai.lai_min``
+   * - ``{evetr,grass}.lai.lai_min``
      - number: ``>= 0`` and ``<= 20``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Positive minimum LAI <validation-rule-vegetation-lai-min-positive>`
-   * - ``grass.lai.lai_max``
+   * - ``{evetr,grass}.lai.lai_max``
      - number: ``>= 0`` and ``<= 20``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`
@@ -1096,17 +1086,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number: ``>= 0`` and ``<= 1``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
-     - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
-   * - ``{evetr,dectr}.alb_min``
-     - number: ``>= 0`` and ``<= 1``
-     - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
-     - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
-   * - ``{evetr,dectr}.alb_max``
-     - number: ``>= 0`` and ``<= 1``
-     - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
-     - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
+     - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
    * - ``dectr.beta_bio_co2``
      - number
      - emissions.co2.biogenic is rectangular or bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and land_cover.evetr.sfr + own sfr + land_cover.grass.sfr > 0; or emissions.co2.biogenic is conductance
@@ -1151,22 +1131,22 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`
-     - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`
+     - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`
    * - ``dectr.height_deciduous_tree``
      - number
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`
-     - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
+     - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
    * - ``dectr.porosity_min_deciduous``
      - number: ``>= 0.1`` and ``<= 0.9``
      - always
      - :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`
+     - :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`
    * - ``dectr.porosity_max_deciduous``
      - number: ``>= 0.1`` and ``<= 0.9``
      - always
      - :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`
+     - :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`
    * - ``dectr.capacity_max_deciduous``
      - number
      - always
@@ -1181,12 +1161,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number: ``>= 0`` and ``<= 20``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Positive minimum LAI <validation-rule-vegetation-lai-min-positive>`
+     - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Positive minimum LAI <validation-rule-vegetation-lai-min-positive>`
    * - ``dectr.lai.lai_max``
      - number: ``>= 0`` and ``<= 20``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`
-     - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`
+     - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`
    * - ``dectr.waterdist.to_dectr``
      - number: ``>= 0`` and ``<= 1``
      - never
@@ -1236,22 +1216,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`
-     - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`
+     - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`
    * - ``evetr.height_evergreen_tree``
      - number
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`
-     - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
-   * - ``evetr.lai.lai_min``
-     - number: ``>= 0`` and ``<= 20``
-     - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Positive minimum LAI <validation-rule-vegetation-lai-min-positive>`
-   * - ``evetr.lai.lai_max``
-     - number: ``>= 0`` and ``<= 20``
-     - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`
-     - :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`
+     - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
    * - ``evetr.waterdist.to_evetr``
      - number: ``>= 0`` and ``<= 1``
      - never
@@ -1261,27 +1231,22 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number: ``>= 0`` and ``<= 1``
      - always
      - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
-     - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
+     - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
    * - ``bldgs.ohm_threshold_summer_winter``
      - number
      - storage_heat is not observed, ehc or stebbs
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
-   * - ``bldgs.alb``
-     - number: ``>= 0`` and ``<= 1``
-     - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - -
    * - ``bldgs.faibldg``
      - number: ``>= 0``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Building frontal area for RSL <validation-rule-rsl-building-frontal-area>`
-     - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Building and tree morphology <validation-rule-morphology>`
+     - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Building and tree morphology <validation-rule-morphology>`
    * - ``bldgs.bldgh``
      - number: ``>= 0``
      - always
      - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`
-     - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
+     - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
    * - ``bldgs.thermal_layers.dz``
      - list (number)
      - storage_heat is not observed, ohm or stebbs
@@ -2544,7 +2509,7 @@ Fields of ``model.physics``
      - option: one of 5 options
      - always
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Required physics options <validation-rule-physics-params>`
-     - -
+     - :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`
    * - ``roughness_length_heat``
      - option: one of 5 options
      - always

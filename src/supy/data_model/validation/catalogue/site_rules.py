@@ -56,6 +56,7 @@ from ..rules.site_kernels import (
     CROWN_FRONTAL_RATIO,
     FIELD_MISSING,
     FIELD_NO_VALUE,
+    SMALLEST_ROUGHNESS_LENGTH,
     check_dls_schedule_mismatch,
     check_forcing_height_gap,
     check_irrigation_engine_inputs,
@@ -675,6 +676,94 @@ def validate_forcing_height_above_computed_roughness(
         finding = _check_computed_roughness(site, z, method, fai_modelled)
         if finding is not None:
             results.append(finding)
+    return results
+
+
+@RulesRegistry.add_rule(
+    "macdonald_roughness_length",
+    category="MODEL_OPTIONS",
+    blocking_class="invariant",
+    fix="none",
+    reads=field_paths("sites.*.{name,gridiv}", "model.physics.frontal_area_index"),
+    judges_together=(
+        "model.physics.roughness_length_momentum",
+        "sites.*.initial_states.dectr.porosity_id",
+        *property_paths(
+            "land_cover.<surface>.sfr",
+            "land_cover.bldgs.{bldgh,faibldg}",
+            "land_cover.dectr.lai.{lai_max,lai_min}",
+            "land_cover.dectr.{fai_deciduous_tree,height_deciduous_tree,"
+            "porosity_max_deciduous,porosity_min_deciduous}",
+            "land_cover.evetr.{fai_evergreen_tree,height_evergreen_tree}",
+            "surfacearea",
+        ),
+    ),
+    depends_on=("land_cover",),
+    switch_paths=("model.physics.roughness_length_momentum",),
+    when=lambda view: resolve_roughness_mom_code(view.physics.raw) == 3,
+    when_description="roughness_length_momentum is macdonald",
+    level="config_runnable",
+    codes=("scheme.incompatible",),
+)
+def validate_macdonald_roughness_length(
+    context: ValidationContext,
+) -> list[ValidationResult]:
+    """Refuse the MacDonald method where it gives a roughness length of zero.
+
+    The method lowers the roughness length towards zero as the building
+    fraction nears 1 or the frontal area index nears zero. Paved, grass, bare
+    soil and water surfaces add their own roughness; without them nothing is
+    left, and the wind profile has no value.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        At most one result per site.
+
+    Notes
+    -----
+    - The porosity of deciduous trees changes with their leaves. The roughness
+      length is judged at the porosity they start with and at both limits they
+      can reach.
+    - A missing, null or non-numeric input is left to its own checks.
+    """
+    view = _view(context)
+    fai_modelled = view.physics.code("frontal_area_index", 0) == 1
+    results: list[ValidationResult] = []
+    for site in view.sites:
+        porosities = (initial_dectr_porosity(site), *seasonal_dectr_porosities(site))
+        computed = [
+            _computed_roughness(site, 3, fai_modelled, porosity)
+            for porosity in porosities
+        ]
+        if not any(
+            heights is not None and heights[1] < SMALLEST_ROUGHNESS_LENGTH
+            for heights in computed
+        ):
+            continue
+        results.append(
+            ValidationResult(
+                status="ERROR",
+                category="MODEL_OPTIONS",
+                code="scheme.incompatible",
+                parameter="roughness_length_momentum",
+                path="model.physics.roughness_length_momentum",
+                site_index=site.index,
+                site_gridid=site.model_gridiv,
+                message=(
+                    f"{site.model_name}: roughness_length_momentum: macdonald gives "
+                    "a roughness length of zero for the buildings and trees of this "
+                    f"site (land_cover.bldgs.sfr {site.surface_sfr('bldgs'):.10g}). "
+                    "Use roughness_length_momentum: variable or fixed."
+                ),
+            )
+        )
     return results
 
 

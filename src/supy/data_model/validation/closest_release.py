@@ -3,9 +3,8 @@
 The entry refuses such a file and names each place where it departs from the
 closest release. The other checks read only the current schema, so a copy of
 the file is converted as that release without the fields named, and their
-written values are then put back under today's names, except those of fields
-that the release does not know. The checks meet them there as they do in a
-current file: a rule that reads one is held back.
+written values are then put back under today's names. The checks meet them
+there as they do in a current file: a rule that reads one is held back.
 """
 
 from __future__ import annotations
@@ -123,7 +122,7 @@ def _stand_in(field: Steps, today: list[Steps], document: Mapping[str, Any]) -> 
     if field == ("model", "control", "tstep"):
         # A saved state repeats the time step, and has to agree with it.
         for site in document["sites"]:
-            saved = site.get("initial_states", {}).get("tstep_prev")
+            saved = (site.get("initial_states") or {}).get("tstep_prev")
             if saved:
                 return saved
     name = today[0][-1] if today else None
@@ -205,6 +204,8 @@ def read_as_closest_release(
             meant = fields.meant(found, version)
             if meant is not None and not fields.is_written(meant):
                 misspelt[meant] = found.steps
+    if any(meant in {("model",), ("sites",)} for meant in misspelt):
+        return None  # Without either, the copy would hold little of the file.
     outermost = [
         field
         for field in (*named, *misspelt)
@@ -221,14 +222,21 @@ def read_as_closest_release(
         written_values[field] = _put(copy, field, stand_in)
     converted = to_current_schema(copy, from_ver=refusal.release).document
     # What stands there now is a stand-in, or a default of the conversion.
-    for field, value in written_values.items():
-        if field in unknown:
-            continue
+    for field in outermost:
         for place in fields.today(field):
-            # The model refuses a time zone at the block that holds it: that would
-            # report it a second time and end the check of the block.
-            absent = value is _ABSENT or place[-1] == "timezone"
-            _put(converted, place, _ABSENT if absent else thaw_copy(value))
+            _put(converted, place, _ABSENT)
+    # A misspelt name makes the model refuse the block that holds it, instead of
+    # judging its default for the field meant. Any other unknown one is left out.
+    # So is a time zone: the model reports it at its block, a second time.
+    left_out = unknown - set(misspelt.values())
+    for field, value in written_values.items():
+        for place in fields.today(field):
+            if (
+                value is not _ABSENT
+                and field not in left_out
+                and place[-1] != "timezone"
+            ):
+                _put(converted, place, thaw_copy(value))
     written = _written_paths(fields, converted, version)
     written |= {
         path_text(place): path_text(steps)

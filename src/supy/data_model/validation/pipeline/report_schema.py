@@ -924,6 +924,7 @@ def drop_findings_within(phases: Sequence[PhaseReport], places: Iterable[str]) -
 
     def steps(path: str) -> list[str]:
         # The switch of a block, as in ``stebbs.enabled``, has a name of its own.
+        path = path.encode("ascii", "backslashreplace").decode("ascii")
         return _BRACKET_INDEX_RE.sub(r".\1", canonical_switch_path(path)).split(".")
 
     reported = [steps(place) for place in places]
@@ -987,12 +988,14 @@ def rewrite_written_paths(
                 blocked_by = rec.get("blocked_by")
                 if not blocked_by:
                     continue
-                rewritten_paths = [
-                    rewrite_path(path, written_paths, site_index=None)
-                    if isinstance(path, str) and path
-                    else path
-                    for path in blocked_by
-                ]
+                rewritten_paths = list(
+                    dict.fromkeys(
+                        rewrite_path(path, written_paths, site_index=None)
+                        if isinstance(path, str) and path
+                        else path
+                        for path in blocked_by
+                    )
+                )
                 if rewritten_paths != list(blocked_by):
                     rec["blocked_by"] = rewritten_paths
 

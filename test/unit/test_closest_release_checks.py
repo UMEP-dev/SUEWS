@@ -10,8 +10,12 @@ import pytest
 import yaml
 
 from supy.cmd.suews_cli import cli
+from supy.data_model.configuration.departures import Departure, path_text
 from supy.data_model.validation import engine
-from supy.data_model.validation.closest_release import OlderFields
+from supy.data_model.validation.closest_release import (
+    OlderFields,
+    read_as_closest_release,
+)
 from supy.data_model.validation.engine import validate_config
 from supy.util.converter.yaml_upgrade import NoReleaseFitsError, to_current_schema
 
@@ -207,6 +211,32 @@ CASES = {
             FRACTION_SUM,
         ],
         {"soil_depth_capacity": "sites[0].properties.land_cover.grass.soil_depth"},
+    ),
+    # The model has a default of 0.3 for the field meant, which nobody wrote.
+    "misspelt limit of a value that is right": (
+        JUNE,
+        _renamed(
+            (*LAND_COVER, "grass", "alb_max"),
+            "alb_maxx",
+            ((*LAND_COVER, "grass", "alb_min"), {"value": 0.4}),
+            ((*LAND_COVER, "grass", "alb_max"), {"value": 0.5}),
+            (("sites", 0, "initial_states", "grass", "alb_id"), {"value": 0.45}),
+        ),
+        [("field.unknown", "sites[0].properties.land_cover.grass.alb_maxx")],
+        {"vegetation_albedo_range": "sites[0].properties.land_cover.grass.alb_maxx"},
+    ),
+    "time step, and no initial states": (
+        JUNE,
+        _file(
+            ((*CONTROL, "tstep"), "5 min"),
+            (("sites", 0, "initial_states"), None),
+            FRACTIONS,
+        ),
+        [
+            ("value.wrong_type", "model.control.tstep"),
+            ("value.wrong_type", "sites[0].initial_states"),
+            FRACTION_SUM,
+        ],
     ),
     "unknown key at the root": (
         JUNE,
@@ -407,6 +437,18 @@ def test_a_held_rule_names_the_misspelt_field_it_waits_for():
     assert _held(report)["forcing_height_above_roughness"] == {"sites[0].properties.zz"}
 
 
+def test_a_held_rule_names_a_field_once():
+    report = _check(_renamed((*LAND_COVER, "water"), "watr"))
+
+    waiting = [
+        record["blocked_by"]
+        for phase in report.phases
+        for record in phase.rule_evaluations
+        if record["rule_id"] == "site_required_scheme_fields"
+    ]
+    assert waiting == [["sites[0].properties.land_cover.watr"]]
+
+
 @pytest.mark.parametrize("release", [JUNE, "2026.4.3", "2025.11.20"])
 def test_a_suggested_change_names_the_field_as_the_file_has_it(release):
     snow = _saved(release)["sites"][0]["properties"]["snow"]
@@ -427,6 +469,7 @@ UNCLEAR = {
     "two releases are equally close": _file(NOT_A_SCHEME, release="2025.10.15")
     | {"model": {**_saved("2025.10.15")["model"], "contrl": 1}},
     "far from every candidate": _file(FRACTIONS) | {"schema_version": "0.1"},
+    "the sites are under another name": _renamed(("sites",), "site"),
     # Its one fault is not the only thing that stops the conversion.
     "the rest cannot be converted": _file(
         NOT_A_SCHEME, (("sites", 0, "initial_states", "tstep_prev"), 7)
@@ -490,6 +533,25 @@ ADDED = {
     ("model", "physics", "stebbs"),
     (*PROPERTIES, "building_archetype", "fraction_heat_capacity_roof_external"),
 }
+
+
+@pytest.mark.parametrize("release", LABELS)
+def test_no_faulty_field_stops_the_conversion_of_the_copy(release):
+    document = _file(release=release)
+    fields = OlderFields(document)
+    blocks = {steps[:end] for steps in fields.nodes for end in range(len(steps) + 1)}
+    faults = [
+        Departure(path_text(field), "value.wrong_type", "", field)
+        for field in fields
+        if field not in blocks and field != ("schema_version",)
+    ]
+    refusal = NoReleaseFitsError("", release, faults)
+    refusal.departures, refusal.release_is_clear = faults, True
+
+    copy = read_as_closest_release(document, refusal)
+
+    # Each is held, but for the few that have been retired since.
+    assert len(copy.held) > 0.9 * len(faults) > 700
 
 
 @pytest.mark.parametrize("release", LABELS)

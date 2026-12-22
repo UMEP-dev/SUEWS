@@ -931,7 +931,7 @@ def test_older_schema_errors_distinguish_schema_keywords(tmp_path) -> None:
         assert by_path.get(yaml_path) == code, (yaml_path, by_path)
 
     # Integer envelope code_name stays INVALID_VALUE for non-required/non-type errors.
-    by_error_path = {e.get("schema_path"): e for e in envelope["errors"]}
+    by_error_path = {e.get("yaml_path"): e for e in envelope["errors"]}
     for yaml_path, code in expected.items():
         assert by_error_path[yaml_path]["issue_code"] == code, (
             yaml_path,

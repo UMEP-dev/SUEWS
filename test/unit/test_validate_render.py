@@ -1,9 +1,11 @@
-"""The integer codes of ``suews validate --dry-run`` and ``validate_single_file``.
+"""The renderer, and the dry run and ``validate_single_file`` that use it.
 
-gh#2874 moves both routes onto the one producer, ``validate``. The envelope's
-integer ``code`` and its ``code_name`` are what tools dispatch on, so every
-case below pins the pairs each route gave before the move, together with the
-finding's problem code (``issue_code``), and the exit status or validity.
+gh#2874 moves both routes onto the one producer, ``validate``, and presents
+its report with ``supy.cmd.validate_render``. The envelope's integer
+``code`` and its ``code_name`` are what tools dispatch on, so the
+compatibility matrix first pins the pairs each route gave before the move,
+together with the finding's problem code (``issue_code``), and the exit
+status or validity.
 """
 
 from __future__ import annotations
@@ -16,8 +18,16 @@ from click.testing import CliRunner
 import pytest
 import yaml
 
+from supy.cmd import validate_config
 from supy.cmd.validate_config import cli, validate_single_file
+from supy.cmd.validate_render import entry, envelope_code, render
 from supy.data_model.validation import engine
+from supy.data_model.validation.catalogue.rules_core import RuleEvaluationRecord
+from supy.data_model.validation.pipeline.report_schema import (
+    Issue,
+    PhaseReport,
+    ValidationReport,
+)
 
 pytestmark = [
     pytest.mark.unit,
@@ -289,3 +299,244 @@ def test_validate_single_file_keeps_its_older_schema_codes(tmp_path, case):
     ok, codes = _single_file(path, _SMALL_SCHEMA, _OLDER_VERSION)
     expected = SINGLE_FILE_OLDER[case]
     assert (ok, codes) == (expected[0], sorted(expected[1]))
+
+
+# --- the renderer -------------------------------------------------------------
+
+def _issue(code: str = "field.unknown", severity: str = "ERROR", **kwargs) -> Issue:
+    return Issue(phase="A", severity=severity, code=code, message=code, **kwargs)
+
+
+def _report(*issues: Issue, records=()) -> ValidationReport:
+    phase = PhaseReport(phase="A", issues=list(issues))
+    phase.extra["rule_evaluations"] = [record.to_dict() for record in records]
+    return ValidationReport(phases=[phase])
+
+
+@pytest.mark.parametrize(
+    ("issue", "expected"),
+    [
+        (_issue("document.yaml_syntax"), _INVALID_YAML),
+        (_issue("document.not_mapping"), _INVALID_YAML),
+        (_issue("document.not_found"), (2001, "FILE_NOT_FOUND")),
+        (_issue("document.schema_unsupported"), (4001, "SCHEMA_VERSION_MISMATCH")),
+        (_issue("document.unreadable", _envelope_error="FILE_READ_ERROR"), _READ_ERROR),
+        (_issue("value.wrong_type", _envelope_error="TYPE_ERROR"), _TYPE_ERROR),
+        (_issue("validator.internal_error", _envelope_error="FILE_WRITE_ERROR"), (2003, "FILE_WRITE_ERROR")),
+        (_issue("field.unknown"), _FAILED),
+        (None, _FAILED),
+    ],
+)
+def test_envelope_code(issue, expected):
+    assert envelope_code(issue) == {"code": expected[0], "code_name": expected[1]}
+
+
+def test_an_entry_is_the_finding_with_its_file_and_codes():
+    issue = _issue("value.wrong_type", yaml_path="model.control.tstep", rule_id="pydantic_model", _envelope_error="TYPE_ERROR")
+
+    assert entry(issue, "cfg.yml") == {
+        **issue.to_finding_dict(),
+        "file": "cfg.yml",
+        "code": 1004,
+        "code_name": "TYPE_ERROR",
+        "issue_code": "value.wrong_type",
+    }
+
+
+class _Publication:
+    def __init__(self, failure=None, cleanup_issue=None):
+        self.failure = failure
+        self.cleanup_issue = cleanup_issue
+
+
+def test_render_lists_findings_then_the_publication():
+    report = _report(_issue("field.unknown"), _issue("land_cover.frontal_area", "WARNING"), _issue("field.omitted", "INFO"))
+    failure = _issue("validator.internal_error", rule_id="pipeline_exception", _envelope_error="FILE_WRITE_ERROR")
+    cleanup = _issue("validator.cleanup_warning", "WARNING", rule_id="cleanup_warning")
+
+    rendered = render(report, "cfg.yml", _Publication(failure, cleanup))
+
+    assert [(e["issue_code"], e["code"]) for e in rendered["errors"]] == [
+        ("field.unknown", 1001),
+        ("validator.internal_error", 2003),
+    ]
+    assert [e["issue_code"] for e in rendered["warnings"]] == [
+        "land_cover.frontal_area",
+        "validator.cleanup_warning",
+    ]
+    record = rendered["record"]
+    assert (record["file"], record["valid"], record["error_count"]) == ("cfg.yml", False, 2)
+    assert record["verdict"] == report.verdict
+    assert record["findings"] == report.findings
+    assert record["rule_evaluations"] == report.rule_evaluations
+
+
+def test_a_failed_publication_alone_makes_the_file_invalid():
+    rendered = render(_report(), "cfg.yml", _Publication(_issue("validator.internal_error")))
+
+    assert rendered["record"]["valid"] is False
+    assert rendered["record"]["error_count"] == 1
+
+
+def test_an_invalid_report_that_names_no_cause_gets_an_entry_only():
+    report = _report(records=[RuleEvaluationRecord(rule_id="pydantic_model", status="incomplete")])
+    findings_before = report.findings
+
+    rendered = render(report, "cfg.yml")
+
+    (error,) = rendered["errors"]
+    assert error["message"] == "Pipeline reported errors"
+    assert error["rule_id"] is None
+    assert (error["code"], error["code_name"], error["issue_code"]) == (*_FAILED, "validator.internal_error")
+    assert error["file"] == "cfg.yml"
+    assert report.findings == findings_before
+    assert rendered["record"]["valid"] is False
+
+
+def test_render_is_json_safe():
+    rendered = render(_report(_issue("field.unknown", suggested_value=b"raw")), "cfg.yml")
+
+    assert rendered["errors"][0]["suggested_value"] == "<unserialisable bytes>"
+    json.dumps(rendered)
+
+
+# --- the dry run and validate_single_file on the producer ----------------------
+
+
+def _loop(path: Path) -> Path:
+    try:
+        path.symlink_to(path)
+    except OSError:
+        pytest.skip("this account cannot create symbolic links")
+    return path
+
+
+def _dry_run_file(path, **options):
+    settings = {"mode": "public", "forcing": "off", "science_fixes": "suggest", "continue_on_error": True}
+    return validate_config._dry_run_file(str(path), **{**settings, **options})
+
+
+@pytest.mark.os_compat
+def test_the_dry_run_reports_a_link_loop_as_unreadable(tmp_path):
+    """Each file of a dry run is the producer's: a link loop is ``read_error``.
+
+    The command's file argument still refuses a path where nothing can be
+    followed before the dry run sees it (gh#2874 moves that check into the
+    producer with the full command), so this asks the per-file step.
+    """
+    path = _loop(tmp_path / "loop.yml")
+
+    rendered = _dry_run_file(path)
+
+    (error,) = rendered["errors"]
+    assert (error["code"], error["code_name"], error["rule_id"]) == (*_READ_ERROR, "read_error")
+    assert rendered["record"]["verdict"] == "cannot_run"
+
+
+def test_a_missing_file_in_a_dry_run_is_not_found(tmp_path):
+    rendered = _dry_run_file(tmp_path / "nothere.yml")
+
+    (error,) = rendered["errors"]
+    assert (error["code"], error["code_name"], error["rule_id"]) == (2001, "FILE_NOT_FOUND", "file_not_found")
+
+
+def test_a_dry_run_batch_checks_every_file(tmp_path):
+    unreadable = tmp_path / "dir.yml"
+    unreadable.mkdir()
+    wrong_name = _make(tmp_path / "b", "cfg.txt", _SAMPLE)
+    clean = _make(tmp_path / "c", "cfg.yml", _SAMPLE)
+
+    result = CliRunner().invoke(
+        cli, ["--dry-run", "--format", "json", str(unreadable), str(wrong_name), str(clean)]
+    )
+
+    assert result.exit_code == 1
+    payload = json.loads(result.stdout)
+    assert [(e["file"], e["code"]) for e in payload["errors"]] == [
+        (str(unreadable), 2002),
+        (str(wrong_name), 2002),
+    ]
+    files_ = payload["data"]["files"]
+    assert [(f["file"], f["valid"], f["verdict"]) for f in files_] == [
+        (str(unreadable), False, "cannot_run"),
+        (str(wrong_name), False, "cannot_run"),
+        (str(clean), True, "config_runnable"),
+    ]
+    assert all("rule_evaluations" in f for f in files_)
+
+
+def test_a_dry_run_internal_error_is_the_producer_s_finding(tmp_path, break_on):
+    path = _make(tmp_path / "cfg", "cfg.yml", _SAMPLE)
+    break_on("internal_error")
+
+    result = CliRunner().invoke(cli, ["--dry-run", "--format", "json", str(path)])
+
+    (error,) = json.loads(result.stdout)["errors"]
+    assert error["rule_id"] == "pipeline_exception"
+    assert error["message"] == "Validation could not finish: RuntimeError: boom"
+    (record,) = json.loads(result.stdout)["data"]["files"]
+    assert record["verdict"] == "incomplete"
+    assert record["rule_evaluations"]
+
+
+def test_dry_run_entries_carry_the_finding_fields(tmp_path):
+    path = _make(tmp_path / "cfg", "cfg.yml", _CURRENT["type_error"][1])
+
+    result = CliRunner().invoke(cli, ["--dry-run", "--format", "json", str(path)])
+
+    for error in json.loads(result.stdout)["errors"]:
+        assert error["yaml_path"] == "model.control.tstep"
+        assert error["file"] == str(path)
+        assert "schema_path" not in error
+        assert "hint" not in error
+
+
+@pytest.mark.parametrize(
+    ("case", "field"),
+    [("type_error", "model.control.tstep"), ("suffix", ""), ("directory", ""), ("graph_refusal", "")],
+)
+def test_validate_single_file_field_is_the_yaml_path(tmp_path, case, field):
+    name, content = _CURRENT[case]
+    path = _make(tmp_path / case, name, content)
+
+    _ok, errors = validate_single_file(path, _SMALL_SCHEMA)
+
+    assert errors
+    assert {e.field for e in errors} == {field}
+    assert {e.location for e in errors} == {str(path)}
+
+
+@pytest.mark.parametrize(
+    ("text", "fields"),
+    [("model: {}\nsites: x\n", {"sites"}), ("model: {}\nsites: [1]\n", set()), ("other: 1\n", {""})],
+)
+def test_validate_single_file_older_field_is_the_yaml_path(tmp_path, text, fields):
+    schema = {**_SMALL_SCHEMA, "properties": {**_SMALL_SCHEMA["properties"], "sites": {"type": "array", "items": {"type": "object"}}}}
+    path = _make(tmp_path / "old", "old.yml", text)
+
+    _ok, errors = validate_single_file(path, schema, schema_version=_OLDER_VERSION)
+
+    expected = fields or {"sites[0]"}
+    assert {e.field for e in errors} == expected
+
+
+def test_validate_single_file_warnings_are_entries(tmp_path):
+    path = _make(tmp_path / "cfg", "cfg.yml", _SAMPLE)
+    warnings: list = []
+
+    ok, _ = validate_single_file(path, _SMALL_SCHEMA, warnings=warnings)
+
+    assert ok
+    assert warnings
+    for warning in warnings:
+        assert warning["file"] == str(path)
+        assert warning["severity"] == "WARNING"
+        assert {"code", "code_name", "issue_code", "yaml_path", "rule_id"} <= set(warning)
+
+
+def test_validate_single_file_still_warns_about_ignored_arguments(tmp_path):
+    path = _make(tmp_path / "cfg", "cfg.yml", "a: [1, 2\n")
+
+    with pytest.warns(FutureWarning, match="run_schema"):
+        ok, _ = validate_single_file(path, _SMALL_SCHEMA, run_schema=True)
+    assert not ok

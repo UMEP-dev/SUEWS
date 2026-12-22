@@ -1786,11 +1786,20 @@ def _diag_older_schema(valid: bool) -> DiagnosticRunner:
     }
 
     def _run(tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
-        cmd_mod = import_module("supy.cmd.validate_config")
+        from supy.cmd.validate_render import render  # ruff: ignore[import-outside-top-level]
+        from supy.data_model.validation import (  # ruff: ignore[import-outside-top-level]
+            ValidationOptions,
+            validate,
+        )
+
         tmp_path.mkdir(parents=True, exist_ok=True)
         cfg_file = tmp_path / ("ok.yml" if valid else "bad.yml")
         cfg_file.write_text("model: {}\n" if valid else "other: 1\n", encoding="utf-8")
-        result = cmd_mod._dry_run_older_schema_result(cfg_file, schema)
+        rendered = render(
+            validate(cfg_file, ValidationOptions(structural_schema=schema)),
+            str(cfg_file),
+        )
+        result = {**rendered["record"], "errors": rendered["errors"]}
         assert result["valid"] is valid, result
         assert result["error_count"] == (0 if valid else len(result["errors"])), result
         findings = tuple(

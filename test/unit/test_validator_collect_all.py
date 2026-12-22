@@ -544,7 +544,8 @@ def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_
     """The command and both dry runs report the same two faults, the clash once.
 
     The full run since gh#2671; the dry runs, which carry the validator's
-    code as ``issue_code`` and its path as ``schema_path``, since gh#2680.
+    code as ``issue_code`` since gh#2680, and its path as ``yaml_path`` since
+    gh#2874.
     """
     case = (keep, remove)
     path = _clash_file(tmp_path, case)
@@ -553,7 +554,7 @@ def test_a_spelling_clash_is_reported_once_beside_a_missing_forcing_file_by_the_
     errors = _command_errors(path, extra)
 
     code_key, path_key = (
-        ("issue_code", "schema_path") if extra else ("code", "yaml_path")
+        ("issue_code", "yaml_path") if extra else ("code", "yaml_path")
     )
     _assert_each_message_once(errors, [message])
     [clash] = [e for e in errors if message in e.get("message", "")]
@@ -1156,7 +1157,7 @@ def test_a_dry_run_stops_at_the_stage_the_library_stops_at(
     dry_errors = json.loads(result.stdout)["errors"]
     assert all("phase" not in err for err in dry_errors)
     dry_run = {
-        (err.get("issue_code"), err.get("schema_path")) for err in dry_errors
+        (err.get("issue_code"), err.get("yaml_path")) for err in dry_errors
     }
     assert dry_run == {(issue.code, issue.yaml_path) for issue in library.errors}
     assert len({issue.phase for issue in library.errors}) == 1

@@ -948,7 +948,7 @@ def test_older_schema_graph(tmp_path):
     assert result.exit_code == 1
     errors = json.loads(result.stdout)["errors"]
     # A refused document names no field (gh#2874); the file is the entry's own.
-    assert [(i["issue_code"], i["schema_path"], i["code_name"]) for i in errors] == [
+    assert [(i["issue_code"], i["yaml_path"], i["code_name"]) for i in errors] == [
         (
             "document.invalid",
             None,
@@ -2512,8 +2512,13 @@ def test_r23_authored_version_path(tmp_path, key, case):
         result = CliRunner().invoke(cli, ["--format", "json", *options, str(path)])
         assert result.exit_code == 1, result.output
         [error] = json.loads(result.stdout)["errors"]
-        assert error["field"] == error["schema_path"] == key
-        if not options:
+        if options:
+            # A dry-run entry is the finding itself, named by its yaml_path
+            # (gh#2874); the full command keeps its own entry until it moves.
+            assert error["yaml_path"] == key
+            assert "field" not in error and "schema_path" not in error
+        else:
+            assert error["field"] == error["schema_path"] == key
             assert error["yaml_path"] == key
 
 

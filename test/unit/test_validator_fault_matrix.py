@@ -228,10 +228,12 @@ def _run(route: str, path, *, stop: bool) -> Outcome:
     entries = []
     for error in json.loads(result.stdout)["errors"]:
         if isinstance(error, dict):
-            # A dry run carries the validator's code as ``issue_code``.
+            # A dry run carries the validator's code as ``issue_code`` and,
+            # since gh#2874, the finding's path as ``yaml_path``.
             code = str(error.get("issue_code") or error.get("code") or "")
             location = str(
-                error.get("schema_path")
+                error.get("yaml_path")
+                or error.get("schema_path")
                 or error.get("field")
                 or error.get("path")
                 or ""

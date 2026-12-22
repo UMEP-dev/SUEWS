@@ -836,7 +836,7 @@ def test_phase_c_and_suews_config_reject_omitted_required_physics(
     assert cli_res.exit_code == 1, cli_res.output
     cli_env = json.loads(cli_res.stdout)
     assert any(
-        expected_path in str(err.get("schema_path", "")) for err in cli_env["errors"]
+        expected_path in str(err.get("yaml_path", "")) for err in cli_env["errors"]
     ), cli_env["errors"]
 
 

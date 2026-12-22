@@ -16,7 +16,8 @@ from click.testing import CliRunner
 import pytest
 
 import supy
-from supy.cmd.validate_config import _envelope_code, cli
+from supy.cmd.validate_config import cli
+from supy.cmd.validate_render import envelope_code
 from supy.data_model.core._yaml_io import safe_dump_yaml, safe_load_yaml
 from supy.data_model.core.config import SUEWSConfig
 
@@ -60,7 +61,7 @@ def _assert_name_refused(findings: list, name: str) -> None:
     assert finding.suggested_value is None
     for fact in (name, ".yml", ".yaml"):
         assert fact in finding.message
-    assert _envelope_code(finding)["code_name"] == "FILE_READ_ERROR"
+    assert envelope_code(finding)["code_name"] == "FILE_READ_ERROR"
 
 
 @pytest.mark.parametrize("name", ["config.yml", "config.YAML", "config.txt.yaml"])
@@ -165,7 +166,7 @@ def test_only_utf8_text_is_accepted(tmp_path: Path) -> None:
     (finding,) = _findings(latin1)
     assert finding.severity == "ERROR"
     assert "latin1.yml" in finding.message
-    assert _envelope_code(finding)["code_name"] == "INVALID_YAML"
+    assert envelope_code(finding)["code_name"] == "INVALID_YAML"
 
 
 def test_a_directory_is_not_a_readable_file(tmp_path: Path) -> None:
@@ -174,7 +175,7 @@ def test_a_directory_is_not_a_readable_file(tmp_path: Path) -> None:
 
     (finding,) = _findings(path)
     assert "config.yml" in finding.message
-    assert _envelope_code(finding)["code_name"] == "FILE_READ_ERROR"
+    assert envelope_code(finding)["code_name"] == "FILE_READ_ERROR"
 
 
 @pytest.mark.skipif(
@@ -187,7 +188,7 @@ def test_a_file_without_read_permission_is_reported(tmp_path: Path) -> None:
 
     (finding,) = _findings(path)
     assert "config.yml" in finding.message
-    assert _envelope_code(finding)["code_name"] == "FILE_READ_ERROR"
+    assert envelope_code(finding)["code_name"] == "FILE_READ_ERROR"
 
 
 def _loop(path: Path) -> Path:
@@ -217,7 +218,7 @@ def test_a_link_that_cannot_be_followed_is_a_read_error(
     assert finding.rule_id == "read_error"
     assert finding.code == "document.unreadable"
     assert name in finding.message
-    assert _envelope_code(finding)["code_name"] == "FILE_READ_ERROR"
+    assert envelope_code(finding)["code_name"] == "FILE_READ_ERROR"
     assert report.verdict == "cannot_run"
     assert sorted(p.name for p in tmp_path.iterdir()) == [name]
 

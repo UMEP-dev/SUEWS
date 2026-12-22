@@ -42,6 +42,7 @@ py.install_sources(
             'cmd/summarise_output.py',
             'cmd/table_converter.py',
             'cmd/validate_config.py',
+            'cmd/validate_render.py',
             'cmd/schema_cli.py',
             'cmd/inspect_config.py',
         ],

@@ -60,6 +60,8 @@ from .patch_normaliser import (
     detect_patch_conflicts,
 )
 from .patches import (
+    DAYLIGHT_SAVING_SOURCE,
+    SOILSTORE_SOURCE,
     PatchPlan,
     SiteIdentityIndex,
     _at_target_temperature,
@@ -352,7 +354,7 @@ class ScienceSuggestion:
             verdict=self.verdict,
             rule_id=self.rule_id or "science_suggestion",
             source=self.source or None,
-            **_proposal(self.patches, self.site_index, self.suggested_value),
+            **patch_proposal(self.patches, self.site_index, self.suggested_value),
         )
 
 
@@ -373,14 +375,15 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def _proposal(
+def patch_proposal(
     patches: tuple[ConfigPatch, ...], site_index: int | None, fallback: Any
 ) -> dict:
     """Return the ``suggested_value`` and ``changes`` of a finding from its *patches*.
 
     There is one change per patch, holding the values the patch reads and
     writes and the unit the schema declares for the field. ``current_value``
-    is left out when the document does not hold the field. For
+    is the value as the planner reads it (some read a number written as text)
+    and is left out when the document does not hold the field. For
     ``nullify_tree`` it maps each path below ``yaml_path`` that would become
     null to its value; a list keeps its length and each item becomes null.
     Paths need no ``rewrite_written_paths``: the public
@@ -473,7 +476,7 @@ def _adjustment_to_issue(adj: "ScientificAdjustment"):
         verdict=rule_verdict,
         rule_id=adj.rule_id or "scientific_adjustment",
         source=_science_source(adj),
-        **_proposal(adj.patches, adj.site_index, adj.new_value),
+        **patch_proposal(adj.patches, adj.site_index, adj.new_value),
     )
 
 
@@ -482,10 +485,7 @@ def _science_source(adjustment: ScientificAdjustment) -> str:
     reason_lower = adjustment.reason.lower()
 
     if adjustment.rule_id == "soilstore_initialisation":
-        return (
-            "Initialisation heuristic based on the surface's soil store capacity; "
-            "review against observed soil moisture and spin-up workflows."
-        )
+        return SOILSTORE_SOURCE
     if (
         parameter_lower.startswith("initial_states")
         or "air_temperature" in parameter_lower
@@ -510,10 +510,7 @@ def _science_source(adjustment: ScientificAdjustment) -> str:
         "anthropogenic_emissions.startdls",
         "anthropogenic_emissions.enddls",
     }:
-        return (
-            "Timezone and daylight-saving calculation from site coordinates; review for "
-            "historical timezone settings, policy changes, and local case-study choices."
-        )
+        return DAYLIGHT_SAVING_SOURCE
     if parameter_lower.endswith(".lai_id"):
         return (
             "Seasonal deciduous LAI initialisation based on start date and configured "

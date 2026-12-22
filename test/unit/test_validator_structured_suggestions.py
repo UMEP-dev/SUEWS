@@ -49,10 +49,15 @@ def _config(*edits, stebbs=False):
     return config
 
 
+def _findings(config, mode="public", science_fixes="suggest"):
+    """Return the findings, as read back from JSON."""
+    report = validate_config(config, mode=mode, science_fixes=science_fixes)
+    return json.loads(json.dumps(json_safe(report.findings), allow_nan=False))
+
+
 def _suggestions(config, mode="public"):
-    """Return the findings that a tool can apply, as read back from JSON."""
-    report = validate_config(config, mode=mode, science_fixes="suggest")
-    findings = json.loads(json.dumps(json_safe(report.findings), allow_nan=False))
+    """Return the findings that a tool can apply."""
+    findings = _findings(config, mode)
     return [f for f in findings if f.get("action_kind") == "tool_apply"]
 
 
@@ -219,7 +224,7 @@ def test_change_of_several_fields():
         (f"{_PROPS}.stebbs.depth_ground", f"{_PROPS}.stebbs"),
     ],
 )
-def test_current_value_is_what_the_document_holds(path, change_at, written, reported):
+def test_unusual_current_value_is_valid_json(path, change_at, written, reported):
     """Unusual values stay readable by any JSON parser, alone or in a cleared block."""
     findings = _suggestions(_config((path, {"value": written})))
     (change,) = (
@@ -229,6 +234,43 @@ def test_current_value_is_what_the_document_holds(path, change_at, written, repo
     if change["action"] == "nullify_tree":
         current = current["depth_ground"]
     assert (current, type(current)) == (reported, type(reported))
+
+
+_EMISSIONS = f"{_PROPS}.anthropogenic_emissions"
+
+
+@pytest.mark.usefixtures("cru_read_once")
+@pytest.mark.parametrize(
+    "path,edits",
+    [
+        (f"{_EMISSIONS}.enddls", [(f"{_EMISSIONS}.enddls", _ABSENT)]),
+        (f"{_EMISSIONS}.startdls", [(f"{_EMISSIONS}.startdls", {"value": None})]),
+        (
+            f"{_STATES}.paved.soilstore",
+            [
+                ("model.physics.snow", "enabled"),
+                (f"{_STATES}.paved.soilstore", {"value": 9999.0}),
+            ],
+        ),
+    ],
+)
+def test_error_that_apply_mode_resolves_carries_its_change(path, edits):
+    """An error keeps the planners from running, so it states the change itself."""
+    config = _config(*edits)
+    (error,) = _suggestions(config, "dev")  # The public mode refuses snow.
+    assert error["severity"] == "ERROR"
+
+    findings = _findings(config, "dev", science_fixes="apply")
+    (applied,) = (f for f in findings if f["applied_fix"] and f["yaml_path"] == path)
+    keys = ("suggested_value", "source", "changes")
+    assert [error[k] for k in keys] == [applied[k] for k in keys]
+    assert error["changes"][0]["yaml_path"] == path
+    # Nothing about the field is left to do.
+    assert not [
+        f
+        for f in findings
+        if f.get("action_kind") and path.startswith(f["yaml_path"] or "-")
+    ]
 
 
 def test_soil_store_source_is_not_the_climatology():

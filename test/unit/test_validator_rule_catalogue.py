@@ -703,6 +703,14 @@ def _trees_above_buildings(data: dict[str, Any]) -> None:
     cover["dectr"]["height_deciduous_tree"] = {"value": 60.0}
 
 
+def _macdonald_on_buildings_only(data: dict[str, Any]) -> None:
+    """Compute a roughness length of zero (#3069) from buildings alone."""
+    _physics(data)["roughness_length_momentum"] = "macdonald"
+    for name, surface in _props(data)["land_cover"].items():
+        if isinstance(surface, dict) and "sfr" in surface:
+            surface["sfr"] = {"value": 1.0 if name == "bldgs" else 0.0}
+
+
 def _detailed_traffic(basis: float) -> Mutation:
     """Select detailed emissions (#2998) with traffic-rate basis *basis*."""
 
@@ -902,6 +910,18 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         code="forcing.height_below_canopy",
         verdict="cannot_run",
         yaml_path="sites[0].properties.z",
+        applies_quiet=_run_in_memory(
+            _set(("roughness_length_momentum",), "macdonald", _physics),
+            cacheable=True,
+        ),
+        not_applicable=_QUIET_DEFAULT,
+    ),
+    "macdonald_roughness_length": RuleCaseSpec(
+        reports=_run_in_memory(_macdonald_on_buildings_only),
+        severity="ERROR",
+        code="scheme.incompatible",
+        verdict="cannot_run",
+        yaml_path="model.physics.roughness_length_momentum",
         applies_quiet=_run_in_memory(
             _set(("roughness_length_momentum",), "macdonald", _physics),
             cacheable=True,

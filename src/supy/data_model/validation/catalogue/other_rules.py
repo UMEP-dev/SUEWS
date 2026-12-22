@@ -23,7 +23,14 @@ from ..core.yaml_helpers import (
     read_section,
     resolve_dst_schedule,
 )
-from ..pipeline.document import is_ref_only, is_ref_wrapper, read_scalar, unwrap_entry
+from ..pipeline.document import (
+    ConfigPatch,
+    is_ref_only,
+    is_ref_wrapper,
+    read_scalar,
+    unwrap_entry,
+)
+from ..pipeline.patches import DAYLIGHT_SAVING_SOURCE, SOILSTORE_SOURCE
 from ..read_conditions import absent_field_code, compile_activation_graph
 from ..required_fields import (
     DRAINAGE_REQUIRED_EQUATIONS,
@@ -814,6 +821,7 @@ def _half_configured_dls_result(
     site_gridid: object,
     startdls: object,
     enddls: object,
+    missing_is_written: bool,
     lat: object,
     lng: object,
     dls_year: Optional[int],
@@ -891,7 +899,6 @@ def _half_configured_dls_result(
                         f"{missing_key}={computed_val} will be calculated from "
                         "site coordinates"
                     ),
-                    suggested_value=computed_val,
                 )
             return ValidationResult(
                 status="ERROR",
@@ -907,6 +914,18 @@ def _half_configured_dls_result(
                     "/ omit both to disable daylight saving"
                 ),
                 suggested_value=computed_val,
+                source=DAYLIGHT_SAVING_SOURCE,
+                patches=(
+                    ConfigPatch(
+                        path=(
+                            f"sites[{site_idx}].properties"
+                            f".anthropogenic_emissions.{missing_key}"
+                        ),
+                        action="set",
+                        new_value=computed_val,
+                        had_original=missing_is_written,
+                    ),
+                ),
             )
 
         if schedule.has_no_dst:
@@ -1160,6 +1179,10 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                         site_gridid=site_gridid,
                         startdls=startdls,
                         enddls=enddls,
+                        missing_is_written=(
+                            "startdls" in anthro_emissions
+                            and "enddls" in anthro_emissions
+                        ),
                         lat=lat,
                         lng=lng,
                         dls_year=dls_year,
@@ -1732,6 +1755,20 @@ def _check_initial_soilstore(
                     else cap_val
                     if planned
                     else "Correct soil_store_capacity first."
+                ),
+                source=SOILSTORE_SOURCE,
+                patches=(
+                    (
+                        ConfigPatch(
+                            path=f"sites[{site_idx}].{parameter}",
+                            action="set",
+                            new_value=cap_val,
+                            old_value=None if omitted else cur_val,
+                            had_original=not omitted,
+                        ),
+                    )
+                    if planned and not fixes_applied
+                    else ()
                 ),
                 verdict="suggest" if planned else "needs_input",
             ),

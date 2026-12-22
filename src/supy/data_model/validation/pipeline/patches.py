@@ -81,6 +81,17 @@ from .patch_normaliser import (
     collect_nullifiable_values,
 )
 
+#: Where the values of a planner come from, for the planners whose change a rule
+#: in the catalogue also reports.
+DAYLIGHT_SAVING_SOURCE = (
+    "Timezone and daylight-saving calculation from site coordinates; review for "
+    "historical timezone settings, policy changes, and local case-study choices."
+)
+SOILSTORE_SOURCE = (
+    "Initialisation heuristic based on the surface's soil store capacity; "
+    "review against observed soil moisture and spin-up workflows."
+)
+
 SURFACE_TYPES: tuple[str, ...] = (
     "paved",
     "bldgs",

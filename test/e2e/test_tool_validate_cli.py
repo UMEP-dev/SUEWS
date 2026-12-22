@@ -205,3 +205,71 @@ def test_real_cli_validate_config_rejects_omitted_drainage_block_under_default_f
         "storage_drain_params" in str(err.get("message", ""))
         for err in drain_env["errors"]
     ), drain_env["errors"]
+
+
+@pytest.mark.medium
+@_require_installed_cli
+@pytest.mark.parametrize(
+    ("name", "content", "code_name", "rule_id"),
+    [
+        ("missing.yml", None, "FILE_NOT_FOUND", "file_not_found"),
+        ("not_utf8.yml", b"name: \xff\n", "INVALID_YAML", "read_error"),
+    ],
+    ids=["missing", "not-utf8"],
+)
+def test_real_cli_validate_config_reports_a_file_it_cannot_read(
+    tmp_path: Path, name: str, content: bytes | None, code_name: str, rule_id: str
+) -> None:
+    """A missing or undecodable file is a finding in the CLI's envelope (gh#2874)."""
+    from suews_mcp.tools import validate_config
+
+    path = tmp_path / name
+    if content is not None:
+        path.write_bytes(content)
+
+    envelope = validate_config(str(path), project_root=str(tmp_path))
+
+    assert envelope["status"] == "error", envelope
+    assert [(e["code_name"], e["rule_id"]) for e in envelope["errors"]] == [
+        (code_name, rule_id)
+    ], envelope["errors"]
+    assert "--dry-run" in envelope["meta"]["command"]
+
+
+@pytest.mark.medium
+@_require_installed_cli
+def test_counter_example_cx11_real_cli_reports_a_directory_as_read_error(
+    tmp_path: Path,
+) -> None:
+    """CX11b: a directory named ``dir.yml`` is the command's read_error, not a tool error."""
+    from suews_mcp.tools import validate_config  # ruff: ignore[import-outside-top-level]
+
+    (tmp_path / "dir.yml").mkdir()
+
+    envelope = validate_config("dir.yml", project_root=str(tmp_path))
+
+    assert [(e["code_name"], e["rule_id"]) for e in envelope["errors"]] == [
+        ("FILE_READ_ERROR", "read_error")
+    ], envelope["errors"]
+
+
+@pytest.mark.medium
+@_require_installed_cli
+def test_real_cli_judges_a_link_by_its_own_name(tmp_path: Path) -> None:
+    """A link is judged as on the command line, not by its target's name."""
+    from suews_mcp.tools import validate_config  # ruff: ignore[import-outside-top-level]
+
+    _write_config(tmp_path / "config.txt", _load_sample_config_dict())
+    try:
+        (tmp_path / "named.yml").symlink_to("config.txt")
+        (tmp_path / "ghost.yml").symlink_to("none.yml")
+    except OSError:
+        pytest.skip("this account cannot create symbolic links")
+
+    named = validate_config("named.yml", project_root=str(tmp_path))
+    ghost = validate_config("ghost.yml", project_root=str(tmp_path))
+
+    assert named["errors"] == []
+    assert [(e["code_name"], e["rule_id"]) for e in ghost["errors"]] == [
+        ("FILE_READ_ERROR", "read_error")
+    ], ghost["errors"]

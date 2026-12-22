@@ -762,7 +762,7 @@ Validator operation codes
    validator.cleanup_warning
       Validator could not remove a temporary working artefact after a run.
 
-      *Reported by:* :ref:`Temporary files left after output <validation-rule-temporary-cleanup-failed>`, :ref:`Temporary files not removed <validation-rule-cleanup-warning>`
+      *Reported by:* :ref:`Temporary files not removed <validation-rule-cleanup-warning>`
 
    validator.fix_oscillation
       Iterative scientific fix planner detected oscillating patches and stopped.

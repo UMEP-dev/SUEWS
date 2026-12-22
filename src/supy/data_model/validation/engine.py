@@ -885,12 +885,56 @@ def _unreadable_file(
     )
 
 
+#: Entry findings that say the file was not read as YAML: nothing exists at
+#: the path, it cannot be read or its name is refused, or its text is not
+#: YAML.
+_UNREAD_CODES = frozenset(
+    {"document.not_found", "document.unreadable", "document.yaml_syntax"}
+)
+
+
+def _source_path(source: str | Path) -> Path:
+    """Return the absolute path the loader opens for *source*.
+
+    ``resolve()`` folds ``..`` and follows links. Where it cannot (a link
+    loop raises ``RuntimeError`` on Python 3.12 and ``OSError`` later), the
+    absolute path as given is used, so reading it reports why.
+    """
+    path = Path(source)
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return path.absolute()
+
+
+def _dangling_link_message(path: Path) -> str | None:
+    """Say why *path* is a link that cannot be followed to a file, or ``None``.
+
+    A link whose target does not exist is something existing at the path
+    given, so it is ``read_error``, not ``file_not_found``. A link loop is
+    left to the loader, which reports it as unreadable with the reason.
+    """
+    # ``os.path`` answers False where ``Path.is_symlink`` raises on Python
+    # 3.12 (a directory that cannot be searched, a name that is too long);
+    # reading the file then reports why.
+    if not os.path.islink(path):
+        return None
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return f"Cannot follow the link {path}: its target does not exist"
+    except OSError:
+        return None
+    return None
+
+
 def _refused_file_name(source: Any, first_phase: str) -> PhaseReport | None:
     """Refuse an existing file that is not named ``.yml`` or ``.yaml``.
 
     The name is judged as given, so a ``config.yml`` link to a file with
-    another name is accepted. A file that does not exist is left for the
-    loader to report as not found.
+    another name is accepted. A link whose target does not exist is
+    refused too, whatever its name. A file that does not exist is left for
+    the loader to report as not found.
     """
     if not isinstance(source, (str, Path)):
         return None
@@ -899,16 +943,18 @@ def _refused_file_name(source: Any, first_phase: str) -> PhaseReport | None:
     # folds ``..`` from the text, so ``config.txt/`` and
     # ``nosuchdir/../config.txt`` are judged, not let through.
     path = Path(source)
+    dangling = _dangling_link_message(path)
+    if dangling is not None:
+        return _unreadable_file(
+            first_phase, path.absolute(), dangling, "FILE_READ_ERROR"
+        )
     message = input_name_error(path)
     if message is None:
         return None
-    try:
-        resolved = path.resolve()
-    except (OSError, RuntimeError):  # A link loop: the loader reports it.
-        return None
-    # ``exists`` is False, not an error, where the directory cannot be
-    # searched; reading the file then reports why.
-    if not resolved.exists():
+    resolved = _source_path(path)
+    # ``os.path.exists`` is False, not an error, for a link loop or where the
+    # directory cannot be searched; reading the file then reports why.
+    if not os.path.exists(resolved):
         return None
     return _unreadable_file(first_phase, resolved, message, "FILE_READ_ERROR")
 
@@ -1013,7 +1059,7 @@ def _load_source_in_memory(
         return source, None, None
 
     if isinstance(source, (str, Path)):
-        path = Path(source).resolve()
+        path = _source_path(source)
         try:
             text = (
                 source_text
@@ -2706,7 +2752,7 @@ class ValidationEngine:
 
         entry = _prepared_entry
         if entry is not None:
-            source_path = Path(source).resolve() if isinstance(source, (str, Path)) else None
+            source_path = _source_path(source) if isinstance(source, (str, Path)) else None
             if source_text is not None:
                 entry_text.append(source_text)
         else:
@@ -2715,7 +2761,7 @@ class ValidationEngine:
                 _refused_file_name(source, first_phase) if source_text is None else None
             )
             captured, source_path, error = (
-                (None, Path(source).resolve(), refused_name)
+                (None, _source_path(source), refused_name)
                 if refused_name is not None
                 else _load_source_in_memory(
                     source,
@@ -2786,7 +2832,11 @@ class ValidationEngine:
                         error=err_msg,
                     ),
                     _document_error=document_error,
-                    _stopped_early=True,
+                    _stop=(
+                        "unread"
+                        if any(i.code in _UNREAD_CODES for i in load_error.issues)
+                        else "refused"
+                    ),
                 ),
                 PublishedDocument(entry_text[0], (first_phase,))
                 if want_document and clashes and entry_text and document_error is None
@@ -2866,7 +2916,7 @@ class ValidationEngine:
                         provenance=authored_provenance,
                     ),
                     _document_error=document_error,
-                    _stopped_early=True,
+                    _stop="policy",
                 ),
                 None,
             )
@@ -3103,9 +3153,14 @@ class ValidationOptions:
     ----------
     mode, forcing, science_fixes, continue_on_error, checkpoint
         As the :func:`validate_config` parameters of the same names.
+    structural_schema : Mapping or str, optional
+        Check the file as written against an older saved JSON Schema instead
+        of running the engine's checks: the schema itself, or the schema
+        version to generate it for (once per version). Needs a file path;
+        forcing and checkpoint are not checked.
     render_document : bool
         Also render the updated YAML, so that the report can be published.
-        Needs a file path.
+        Needs a file path, and cannot be combined with *structural_schema*.
     """
 
     mode: str = "public"
@@ -3113,6 +3168,7 @@ class ValidationOptions:
     science_fixes: str = "suggest"
     continue_on_error: bool = True
     checkpoint: Any = None
+    structural_schema: Mapping[str, Any] | str | None = None
     render_document: bool = False
 
 
@@ -3160,10 +3216,12 @@ def validate(
     Raises
     ------
     ValueError
-        If an option is not one of its accepted values, or
-        ``render_document`` is set for a source that is not a file path.
+        If an option is not one of its accepted values, ``render_document``
+        or ``structural_schema`` is set for a source that is not a file
+        path, or both are set.
     TypeError
-        If *source* is of an unsupported type.
+        If *source* is of an unsupported type, or ``structural_schema`` is
+        neither a mapping nor a version string.
     """
     from ..core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
 
@@ -3179,9 +3237,30 @@ def validate(
         raise ValueError(
             "render_document=True requires a YAML file path (str or Path)."
         )
+    structural = options.structural_schema
+    if structural is not None:
+        if not isinstance(structural, (Mapping, str)):
+            raise TypeError(
+                "structural_schema must be a JSON Schema mapping or a schema "
+                f"version string, not {type(structural).__name__}."
+            )
+        if not is_path:
+            raise ValueError(
+                "structural_schema requires a YAML file path (str or Path)."
+            )
+        if options.render_document:
+            raise ValueError(
+                "structural_schema cannot be combined with render_document=True."
+            )
     context = _context if _context is not None else _RunContext()
     try:
-        source_path = Path(source).resolve() if is_path else None
+        source_path = _source_path(source) if is_path else None
+        if structural is not None:
+            report = _structural_report(
+                source, source_path, structural, mode_norm, fixes_norm
+            )
+            report._source_path = source_path
+            return report
         report, document = ValidationEngine()._validate_in_memory(
             source,
             mode_norm=mode_norm,
@@ -3209,6 +3288,50 @@ def validate(
     return report
 
 
+def _structural_report(
+    source: str | Path,
+    path: Path,
+    schema: Mapping[str, Any] | str,
+    mode_norm: str,
+    fixes_norm: str,
+) -> ValidationReport:
+    """Check the file at *path* against an older saved schema only.
+
+    The file is admitted as on every other route: an existing file not
+    named ``.yml`` or ``.yaml`` (judged on *source*, the name as given) is
+    refused with ``read_error``, before any schema is generated.
+    """
+    from . import older_schema  # ruff: ignore[import-outside-top-level]
+
+    refused = _refused_file_name(source, "A")
+    if refused is not None:
+        return ValidationReport(
+            phases=[older_schema.structural_phase(path, None, refusal=refused.issues[0])],
+            _render_mode=mode_norm,
+            _render_science_fixes=fixes_norm,
+        )
+    generation_error = None
+    if isinstance(schema, str):
+        try:
+            schema = older_schema.schema_for_version(schema)
+        except Exception as exc:
+            logger_supy.debug("Schema generation failed", exc_info=True)
+            generation_error = (
+                f"the JSON Schema for version {schema} could not be generated: "
+                f"{type(exc).__name__}: {exc}"
+            )
+            schema = None
+    return ValidationReport(
+        phases=[
+            older_schema.structural_phase(
+                path, schema, generation_error=generation_error
+            )
+        ],
+        _render_mode=mode_norm,
+        _render_science_fixes=fixes_norm,
+    )
+
+
 def _internal_error_report(
     exc: Exception,
     source: str | Path | None,
@@ -3220,12 +3343,7 @@ def _internal_error_report(
     """Report an exception that no check handled as one incomplete finding."""
     detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
     message = f"Validation could not finish: {detail}"
-    yaml_in = None
-    if source is not None:
-        try:
-            yaml_in = str(Path(source).resolve())
-        except (OSError, RuntimeError):  # The failure may be the path itself.
-            yaml_in = str(source)
+    yaml_in = str(_source_path(source)) if source is not None else None
     phase = PhaseReport(
         phase="A",
         issues=[
@@ -3252,7 +3370,7 @@ def _internal_error_report(
         _render_science_fixes=fixes_norm,
         resolution_report=ResolutionReport(status="unavailable", error=message),
         _render_requested=options.render_document,
-        _stopped_early=True,
+        _stop="internal",
     )
 
 
@@ -3271,12 +3389,12 @@ def validate_for_publication(
     The report is the one :func:`validate_config` returns for the same
     arguments, except that an internal error is raised; the document is what ``suews validate`` writes as
     ``updated_<name>.yml`` (``None`` when no check produced one). Nothing is
-    written: :func:`~supy.data_model.validation.pipeline.orchestrator.publish_validation_outputs`
-    writes the files, and ``suews validate --dry-run`` reports the same
-    report without writing them.
+    written. ``suews validate`` itself now uses :func:`validate` with
+    ``render_document=True`` and
+    :func:`~supy.data_model.validation.pipeline.orchestrator.publish`.
 
-    *source_text* is the file's text when the caller has already read it
-    (the command does, once, at entry); the file is then not opened again.
+    *source_text* is the file's text when the caller has already read it;
+    the file is then not opened again.
     An error while rendering the document is raised too.
     """
     report, document = ValidationEngine()._validate_in_memory(
@@ -3339,8 +3457,10 @@ def validate_config(
     write_outputs : bool, default False
         When ``True`` (with a file path), also write ``updated_<name>.yml``,
         ``report_<stem>.txt`` and ``report_<stem>.json`` beside the
-        configuration, replacing earlier ones as one set. A run that stopped
-        before producing a document writes nothing.
+        configuration, replacing earlier ones as one set. A file that
+        cannot be read as YAML, a run stopped by a policy and an error inside
+        the validator write nothing; a document refused at entry gets its two
+        reports, and an earlier ``updated_<name>.yml`` is removed.
     checkpoint : str, pathlib.Path, or SUEWSCheckpoint, optional
         Optional checkpoint to validate for restart readiness.
 

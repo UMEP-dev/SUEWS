@@ -555,7 +555,10 @@ def test_staged_cli_startup_failures_emit_verdict_and_readiness_line(
     assert res_yaml_json.exit_code == 1
     env_yaml = json.loads(res_yaml_json.stdout)
     assert env_yaml["status"] == "error"
-    assert env_yaml["errors"][0]["code"] == "yaml_read_failed"
+    assert (env_yaml["errors"][0]["code_name"], env_yaml["errors"][0]["rule_id"]) == (
+        "INVALID_YAML",
+        "yaml_parse_error",
+    )
     assert env_yaml["data"]["verdict"] == "cannot_run"
 
     res_yaml_text = runner.invoke(validate_cli, ["--mode", "public", str(bad_yaml)])
@@ -574,24 +577,27 @@ def test_staged_cli_startup_failures_emit_verdict_and_readiness_line(
     assert res_exp_json.exit_code == 1
     env_exp = json.loads(res_exp_json.stdout)
     assert env_exp["status"] == "error"
-    assert env_exp["errors"][0]["code"] == "experimental_features_restricted"
+    assert [e["rule_id"] for e in env_exp["errors"]] == ["experimental_features"]
     assert env_exp["data"]["verdict"] == "cannot_run"
-    assert env_exp["data"]["restrictions"]
+    assert "STEBBS is enabled" in env_exp["errors"][0]["message"]
 
     res_exp_text = runner.invoke(
         validate_cli, ["--mode", "public", "--stop-on-error", str(exp_cfg)]
     )
     assert res_exp_text.exit_code == 1
     assert "Readiness: cannot_run" in res_exp_text.output
-    assert "Options to resolve:" in res_exp_text.output
+    assert "scheme.experimental model.physics: STEBBS is enabled" in res_exp_text.output
 
-    # 3. Non-YAML input file (passes Click exists=True, fails validate_input_file).
+    # 3. Non-YAML input file (refused by the producer's entry check).
     non_yaml = tmp_path / "not_a_yaml.txt"
     non_yaml.write_text("model: {}\n", encoding="utf-8")
     res_missing_json = runner.invoke(validate_cli, ["--format", "json", str(non_yaml)])
     assert res_missing_json.exit_code == 1
     env_missing = json.loads(res_missing_json.stdout)
-    assert env_missing["errors"][0]["code"] == "invalid_input_file"
+    assert (env_missing["errors"][0]["code_name"], env_missing["errors"][0]["rule_id"]) == (
+        "FILE_READ_ERROR",
+        "read_error",
+    )
     assert env_missing["data"]["verdict"] == "cannot_run"
 
     res_missing_text = runner.invoke(validate_cli, [str(non_yaml)])

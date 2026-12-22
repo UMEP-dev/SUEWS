@@ -29,7 +29,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, List, Optional, Union
+from typing import TYPE_CHECKING, Any, List, Literal, Optional, Union
 
 from ..problem_codes import (
     ABSENT_FIELD_CODES,
@@ -45,6 +45,9 @@ if TYPE_CHECKING:  # pragma: no cover - import only for annotations (cycle at ru
     from ..readiness import ReadinessSummary
 
 PathLike = Union[str, Path]
+
+#: Why a run ended before its checks (``ValidationReport._stop``).
+StopReason = Literal["unread", "refused", "policy", "internal"]
 
 SEVERITY_ERROR = "ERROR"
 SEVERITY_WARNING = "WARNING"
@@ -517,9 +520,11 @@ class ValidationReport:
     )
     #: The exception that stopped the updated YAML from being rendered.
     _document_error: Exception | None = field(default=None, repr=False, compare=False)
-    #: Set when the run ended before its checks (a refused input, a policy
-    #: stop or an internal error).
-    _stopped_early: bool = field(default=False, repr=False, compare=False)
+    #: Why the run ended before its checks, or ``None`` when they ran:
+    #: ``"unread"`` (the file could not be read, or parsed as YAML),
+    #: ``"refused"`` (the entry refused the document it read), ``"policy"``
+    #: (a policy stop) or ``"internal"`` (an error inside the validator).
+    _stop: StopReason | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if (

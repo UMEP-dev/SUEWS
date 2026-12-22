@@ -491,7 +491,7 @@ def test_validate_command_names_both_spellings(tmp_path, monkeypatch):
     result = CliRunner().invoke(cli, ["validate", str(path)])
 
     assert result.exit_code == 1
-    assert f"schema_version: {PROPERTIES}.building_archetype." in result.output
+    assert f"field.spelling_clash {PROPERTIES}.building_archetype." in result.output
     assert "names the same field as 'HeatingSetpointTemperature'" in result.output
 
 
@@ -502,8 +502,8 @@ def test_validate_command_prints_each_place(tmp_path, monkeypatch):
     result = CliRunner().invoke(cli, ["validate", str(path)])
 
     assert result.exit_code == 1
-    for place, _ in FAULTY_PLACES:
-        assert f"schema_version: {place}: " in result.output
+    for place, code in FAULTY_PLACES:
+        assert f"{code} {place}: " in result.output
 
 
 def test_a_file_far_from_every_candidate_lists_the_first_places():

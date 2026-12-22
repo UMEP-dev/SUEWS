@@ -298,8 +298,8 @@ def test_output_error_names_unrestored_outputs_in_both_cli_renderers(
         .read_text(encoding="utf-8"),
         encoding="utf-8",
     )
-    # The command publishes through publish_validation_outputs, which hands
-    # the final replacement to _publish_abc_outputs.
+    # The command publishes through publish(), which hands the final
+    # replacement to _publish_abc_outputs.
     monkeypatch.setattr(
         orchestrator, "_publish_abc_outputs", _publication_failure_with_rollback_note
     )
@@ -312,9 +312,18 @@ def test_output_error_names_unrestored_outputs_in_both_cli_renderers(
     assert "Traceback" not in result.output
     if out_format == "json":
         envelope = json.loads(result.stdout)
-        assert envelope["errors"][0]["code"] == "output_write_failed"
-        message = envelope["errors"][0]["message"]
+        # The publication failure follows the report's own findings.
+        (failure,) = [
+            e for e in envelope["errors"] if e["code_name"] == "FILE_WRITE_ERROR"
+        ]
+        assert failure == envelope["errors"][-1]
+        assert failure["message"].startswith(
+            "Validation could not finish: the outputs could not be written: "
+        )
+        _assert_one_report_holds_the_failure(envelope, failure)
+        message = failure["message"]
     else:
+        assert "Readiness: incomplete" in result.stdout
         message = result.stdout
 
     def squash(text):
@@ -374,34 +383,47 @@ def test_failed_publication_leaves_the_outputs_as_they_were(
     assert all(source.is_file() for source in outputs.values())
 
 
+def _report(user_yaml, phases, document):
+    """A report of *user_yaml* made for publishing, with *document* as its YAML."""
+    from supy.data_model.validation.engine import PublishedDocument
+    from supy.data_model.validation.pipeline.report_schema import ValidationReport
+
+    return ValidationReport(
+        phases=list(phases),
+        _source_path=user_yaml.resolve(),
+        _render_requested=True,
+        _document=None if document is None else PublishedDocument(document, ("A",)),
+    )
+
+
 def _publish(directory, document="model: {}\n"):
     """Publish a run of ``sample.yml`` in *directory* and return the result."""
-    from supy.data_model.validation.pipeline.orchestrator import (
-        publish_validation_outputs,
-    )
+    from supy.data_model.validation.pipeline.orchestrator import publish
     from supy.data_model.validation.pipeline.report_schema import PhaseReport
 
     user_yaml = directory / "sample.yml"
     user_yaml.write_text("model: {}\n", encoding="utf-8")
-    return publish_validation_outputs(
-        user_yaml, [PhaseReport(phase="A")], document, ("A",)
-    )
+    return publish(_report(user_yaml, [PhaseReport(phase="A")], document))
 
 
 def test_directory_in_place_of_an_output_keeps_the_staged_files(tmp_path):
     """A directory where an output belongs fails the write before any file is replaced."""
+    from supy.cmd.validate_render import envelope_code
     from supy.data_model.validation.pipeline.orchestrator import ABCOutputError
 
     blocked = tmp_path / "report_sample.json"
     blocked.mkdir()
 
-    with pytest.raises(ABCOutputError, match=r"report_sample\.json") as exc_info:
-        _publish(tmp_path)
+    result = _publish(tmp_path)
 
+    assert not result.written
+    assert isinstance(result.exception, ABCOutputError)
+    assert "report_sample.json" in result.failure.message
+    assert envelope_code(result.failure)["code_name"] == "FILE_WRITE_ERROR"
     names = {"updated_sample.yml", "report_sample.txt", "report_sample.json"}
     assert blocked.is_dir()
     assert not any((tmp_path / name).is_file() for name in names)
-    assert names <= {path.name for path in exc_info.value.evidence_dir.iterdir()}
+    assert names <= {path.name for path in result.evidence_dir.iterdir()}
 
 
 def test_failed_cleanup_still_reports_the_published_outputs(tmp_path):
@@ -411,7 +433,9 @@ def test_failed_cleanup_still_reports_the_published_outputs(tmp_path):
     with patch.object(orchestrator.shutil, "rmtree", side_effect=OSError("in use")):
         result = _publish(tmp_path)
 
-    assert result.cleanup_warning == "in use"
+    assert result.cleanup_issue.code == "validator.cleanup_warning"
+    assert result.cleanup_issue.rule_id == "cleanup_warning"
+    assert result.cleanup_issue.message.startswith("in use")
     assert result.evidence_dir.is_dir()
     assert result.yaml_path.read_text(encoding="utf-8") == "model: {}\n"
     assert result.report_path.is_file()
@@ -448,27 +472,251 @@ def test_run_without_a_document_removes_the_previous_updated_yaml(tmp_path):
 
 def test_report_paths_name_only_files_that_outlive_the_run(tmp_path):
     """The phases point at published files, never at staged copies (gh#1467)."""
-    from supy.data_model.validation.pipeline.orchestrator import (
-        publish_validation_outputs,
-    )
+    from supy.data_model.validation.pipeline.orchestrator import publish
     from supy.data_model.validation.pipeline.report_schema import PhaseReport
 
     user_yaml = tmp_path / "sample.yml"
     user_yaml.write_text("model: {}\n", encoding="utf-8")
     first = PhaseReport(phase="A", yaml_in=str(user_yaml))
     later = PhaseReport(phase="B", yaml_in=str(tmp_path / "staged.yml"))
+    report = _report(user_yaml, [first, later], "model: {}\n")
 
-    result = publish_validation_outputs(
-        user_yaml, [first, later], "model: {}\n", ("A",)
-    )
+    assert publish(report).written
 
     # Only the first check reads the user's file, and only a check that
     # produced a document names the updated YAML.
-    assert [phase.yaml_in for phase in result.phases] == [str(user_yaml), None]
-    assert [phase.yaml_out for phase in result.phases] == [
+    assert [phase.yaml_in for phase in report.phases] == [str(user_yaml), None]
+    assert [phase.yaml_out for phase in report.phases] == [
         str(tmp_path / "updated_sample.yml"),
         None,
     ]
-    for phase in result.phases:
+    for phase in report.phases:
         assert phase.text_report_path == str(tmp_path / "report_sample.txt")
         assert phase.json_report_path == str(tmp_path / "report_sample.json")
+
+
+def test_command_reports_a_failed_cleanup_as_a_cleanup_warning(tmp_path, monkeypatch):
+    """The full command lists a workspace it could not remove as cleanup_warning."""
+    import importlib.resources
+    import json
+
+    from click.testing import CliRunner
+
+    import supy
+    from supy.cmd.suews_cli import cli
+    from supy.data_model.validation.pipeline import orchestrator
+
+    source = tmp_path / "sample.yml"
+    source.write_text(
+        (importlib.resources.files(supy) / "sample_data" / "sample_config.yml")
+        .read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    real_rmtree = orchestrator.shutil.rmtree
+
+    def rmtree(path, *args, **kwargs):
+        if Path(path).name.startswith(".suews-validate-"):
+            raise OSError("in use")
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(orchestrator.shutil, "rmtree", rmtree)
+
+    result = CliRunner().invoke(
+        cli, ["validate", "--forcing", "off", "--format", "json", str(source)]
+    )
+
+    assert result.exit_code == 0, result.output
+    envelope = json.loads(result.stdout)
+    (cleanup,) = [w for w in envelope["warnings"] if w["rule_id"] == "cleanup_warning"]
+    assert cleanup["issue_code"] == "validator.cleanup_warning"
+    assert cleanup["message"].startswith("in use")
+    assert envelope["warnings"][-1] == cleanup
+    assert Path(envelope["data"]["evidence_dir"]).is_dir()
+    assert Path(envelope["data"]["report_file"]).is_file()
+
+
+# --- independent counter-examples (CX<n>, reviewer of the #3047 sections) ----
+
+
+def _sample_source(directory):
+    import importlib.resources  # ruff: ignore[import-outside-top-level]
+
+    import supy  # ruff: ignore[import-outside-top-level]
+
+    source = directory / "sample.yml"
+    source.write_text(
+        (importlib.resources.files(supy) / "sample_data" / "sample_config.yml")
+        .read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    return source
+
+
+def _full_command_json(source):
+    import json  # ruff: ignore[import-outside-top-level]
+
+    from click.testing import CliRunner  # ruff: ignore[import-outside-top-level]
+
+    from supy.cmd.suews_cli import cli  # ruff: ignore[import-outside-top-level]
+
+    result = CliRunner().invoke(
+        cli, ["validate", "--forcing", "off", "--format", "json", str(source)]
+    )
+    return result.exit_code, json.loads(result.stdout)
+
+
+def _assert_one_report_holds_the_failure(envelope, failure):
+    """The envelope's report is the run after publishing, *failure* included once.
+
+    ``data.verdict``, ``data.validation_report`` and ``data.findings`` read
+    the same report, so none of them shows the run before publishing.
+    """
+    data = envelope["data"]
+    finding = {key: failure[key] for key in ("code", "rule_id", "message")}
+    finding["code"] = failure["issue_code"]
+    for findings in (data["findings"], data["validation_report"]["findings"]):
+        matches = [
+            f for f in findings if f["rule_id"] == "pipeline_exception"
+        ]
+        assert [
+            {key: f[key] for key in ("code", "rule_id", "message")} for f in matches
+        ] == [finding]
+    assert data["validation_report"]["verdict"] == "incomplete"
+    assert data["validation_report"]["overall_status"] == "FAILED"
+    assert data["verdict"] == "incomplete"
+    assert [e for e in envelope["errors"] if e["rule_id"] == "pipeline_exception"] == [
+        failure
+    ]
+
+
+def test_counter_example_cx18_a_rendering_failure_is_1001_not_2003(
+    tmp_path, monkeypatch
+):
+    """CX18: a report that cannot be rendered is pipeline_exception 1001.
+
+    The run is incomplete and the entry gives the error; the earlier outputs
+    are as they were.
+    """
+    from supy.data_model.validation.pipeline import renderers  # ruff: ignore[import-outside-top-level]
+
+    source = _sample_source(tmp_path)
+    assert _full_command_json(source)[0] == 0
+    names = ("updated_sample.yml", "report_sample.txt", "report_sample.json")
+    before = {name: (tmp_path / name).read_bytes() for name in names}
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("injected rendering failure")
+
+    monkeypatch.setattr(renderers, "render_text_report", boom)
+    code, envelope = _full_command_json(source)
+
+    assert code == 1
+    failures = [e for e in envelope["errors"] if e["rule_id"] == "pipeline_exception"]
+    assert [(e["code"], e["code_name"]) for e in failures] == [(1001, "VALIDATION_FAILED")]
+    assert "injected rendering failure" in failures[0]["message"]
+    assert failures[0]["message"].startswith(
+        "Validation could not finish: publishing the outputs failed: RuntimeError: "
+    )
+    _assert_one_report_holds_the_failure(envelope, failures[0])
+    assert envelope["data"]["report_file"] is None
+    assert {name: (tmp_path / name).read_bytes() for name in names} == before
+
+
+def test_counter_example_cx19a_a_failed_cleanup_is_not_pipeline_exception(
+    tmp_path, monkeypatch
+):
+    """CX19a: a workspace left after publishing is cleanup_warning only; not incomplete."""
+    from supy.data_model.validation.pipeline import orchestrator  # ruff: ignore[import-outside-top-level]
+
+    source = _sample_source(tmp_path)
+    real_rmtree = orchestrator.shutil.rmtree
+
+    def rmtree(path, *args, **kwargs):
+        if Path(path).name.startswith(".suews-validate-"):
+            raise OSError("in use")
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(orchestrator.shutil, "rmtree", rmtree)
+    code, envelope = _full_command_json(source)
+
+    assert code == 0
+    entries = envelope["errors"] + envelope["warnings"]
+    assert [e["rule_id"] for e in entries if e["rule_id"] == "cleanup_warning"] == [
+        "cleanup_warning"
+    ]
+    assert not [e for e in entries if e["rule_id"] == "pipeline_exception"]
+    assert envelope["data"]["verdict"] != "incomplete"
+
+
+# --- a document refused at entry still gets its reports (master behaviour) ---
+
+_SAMPLE_SCHEMA_LINE = "schema_version: '2026.6.dev33'\n"
+_REFUSED_AT_ENTRY = {
+    "recursive alias": (
+        lambda sample: "model: &m\n  self: *m\n",
+        "invalid_document",
+        "recursive alias",
+    ),
+    "unsupported schema_version": (
+        lambda sample: sample.replace(
+            _SAMPLE_SCHEMA_LINE, "schema_version: '9999.1'\n", 1
+        ),
+        "schema_version",
+        "9999.1",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_REFUSED_AT_ENTRY))
+def test_a_document_refused_at_entry_rewrites_the_reports_and_removes_the_old_yaml(
+    tmp_path, case
+):
+    """A refused document replaces an earlier run's reports; its updated YAML goes.
+
+    The document parses as YAML, so the reports say why it was refused, and
+    no earlier passing report or ``updated_<name>.yml`` is left beside it.
+    """
+    import json  # ruff: ignore[import-outside-top-level]
+
+    edit, rule_id, fact = _REFUSED_AT_ENTRY[case]
+    source = _sample_source(tmp_path)
+    sample = source.read_text(encoding="utf-8")
+    assert _SAMPLE_SCHEMA_LINE in sample
+    code, clean = _full_command_json(source)
+    assert code == 0, clean
+    updated = Path(clean["data"]["updated_yaml"])
+    report_txt = Path(clean["data"]["report_file"])
+    report_json = report_txt.with_suffix(".json")
+    assert updated.is_file()
+
+    source.write_text(edit(sample), encoding="utf-8")
+    code, envelope = _full_command_json(source)
+
+    assert code == 1, envelope
+    (refusal,) = [e for e in envelope["errors"] if e["rule_id"] == rule_id]
+    assert fact in refusal["message"]
+    assert envelope["data"]["report_file"] == str(report_txt)
+    assert envelope["data"]["updated_yaml"] is None
+    assert not updated.exists()
+    written = json.loads(report_json.read_text(encoding="utf-8"))
+    assert written["verdict"] == envelope["data"]["validation_report"]["verdict"]
+    assert [f["rule_id"] for f in written["findings"]] == [
+        f["rule_id"] for f in envelope["data"]["findings"]
+    ]
+    assert fact in report_txt.read_text(encoding="utf-8")
+
+
+def test_a_yaml_syntax_error_leaves_the_earlier_outputs_as_they_were(tmp_path):
+    """Nothing was parsed, so nothing is written, and an earlier run's files stay."""
+    source = _sample_source(tmp_path)
+    assert _full_command_json(source)[0] == 0
+    names = ("updated_sample.yml", "report_sample.txt", "report_sample.json")
+    before = {name: (tmp_path / name).read_bytes() for name in names}
+
+    source.write_text("invalid: yaml: content: [unclosed\n", encoding="utf-8")
+    code, envelope = _full_command_json(source)
+
+    assert code == 1
+    assert [e["rule_id"] for e in envelope["errors"]] == ["yaml_parse_error"]
+    assert envelope["data"]["report_file"] is None
+    assert {name: (tmp_path / name).read_bytes() for name in names} == before

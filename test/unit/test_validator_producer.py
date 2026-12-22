@@ -103,7 +103,7 @@ def test_an_internal_error_becomes_one_incomplete_finding(monkeypatch):
     assert finding.message == "Validation could not finish: RuntimeError: boom"
     assert report.verdict == "incomplete"
     assert not report.is_config_runnable
-    assert report._stopped_early
+    assert report._stop == "internal"
     assert report.phases[0].extra["rule_evaluations"]
 
 
@@ -114,6 +114,45 @@ def test_an_error_without_a_message_is_named_by_its_class(monkeypatch):
     monkeypatch.setattr(engine, "_ranked_copy", fail)
     (finding,) = validate({}).errors
     assert finding.message == "Validation could not finish: LookupError"
+
+
+def test_the_text_report_says_validation_could_not_finish(monkeypatch):
+    """An internal error is not a configuration structure error."""
+    monkeypatch.setattr(engine, "_ranked_copy", _boom)
+
+    text = validate({}).to_text()
+
+    assert "- Validation could not finish: RuntimeError: boom" in text
+    assert "structure error" not in text
+
+
+def test_the_text_report_keeps_an_internal_error_out_of_the_counts():
+    from supy.data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        Issue,
+        PhaseReport,
+        ValidationReport,
+    )
+
+    issues = [
+        Issue(phase="A", severity="ERROR", code="field.unknown", message="bad key"),
+        Issue(
+            phase="A",
+            severity="ERROR",
+            code="validator.internal_error",
+            message="older schema check failed",
+            rule_id="older_schema_validation",
+        ),
+    ]
+    text = renderers.render_text_report(
+        ValidationReport(phases=[PhaseReport(phase="A", issues=issues)])
+    )
+
+    body = text.split("## ACTION NEEDED\n", 1)[1].splitlines()
+    assert body[:3] == [
+        "- Validation could not finish: older schema check failed",
+        "- Found (1) configuration structure error(s):",
+        "-- bad key",
+    ]
 
 
 def test_a_run_with_a_context_raises_instead(monkeypatch):
@@ -165,7 +204,7 @@ def test_a_rendering_failure_ends_the_rendering_not_the_checks(tmp_path, monkeyp
     assert report.verdict == clean.verdict
     assert isinstance(report._document_error, RuntimeError)
     assert report._document is None
-    assert not report._stopped_early
+    assert report._stop is None
 
 
 # --- publish: the decision order ---------------------------------------------
@@ -190,7 +229,9 @@ def test_a_rendering_failure_is_a_failed_publication(tmp_path, monkeypatch):
     assert result.failure.rule_id == "pipeline_exception"
     assert result.failure.verdict == "incomplete"
     assert result.failure._envelope_error is None
-    assert result.failure.message == "Publishing the validation outputs failed: RuntimeError: boom"
+    assert result.failure.message == (
+        "Validation could not finish: publishing the outputs failed: RuntimeError: boom"
+    )
     assert _outputs(tmp_path) == []
 
 
@@ -203,7 +244,7 @@ def test_a_rendering_failure_wins_over_a_policy_stop(tmp_path, monkeypatch):
         _stebbs_on(tmp_path / "cfg.yml", older),
         ValidationOptions(render_document=True, continue_on_error=False),
     )
-    assert report._stopped_early
+    assert report._stop == "policy"
 
     result = publish(report)
 
@@ -217,13 +258,99 @@ def test_a_policy_stop_without_a_document_writes_nothing(tmp_path):
         _stebbs_on(tmp_path / "cfg.yml"),
         ValidationOptions(render_document=True, continue_on_error=False),
     )
-    assert report._stopped_early and report._document is None
+    assert report._stop == "policy" and report._document is None
 
     result = publish(report)
 
     assert not result.written
     assert result.failure is None and result.exception is None
     assert _outputs(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("model: &m\n  self: *m\n", id="recursive-alias"),
+        pytest.param(
+            _SAMPLE.replace("schema_version: '2026.6.dev33'", "schema_version: '9999.1'", 1),
+            id="unsupported-schema-version",
+        ),
+    ],
+)
+def test_a_document_refused_at_entry_publishes_its_reports(tmp_path, text):
+    path = _write(tmp_path / "cfg.yml")
+    assert publish(validate(path, _RENDER)).written
+    path.write_text(text, encoding="utf-8")
+    report = validate(path, _RENDER)
+    assert report._stop == "refused" and report._document is None
+
+    result = publish(report)
+
+    assert result.written and result.yaml_path is None
+    assert result.failure is None and result.report is report
+    assert _outputs(tmp_path) == ["report_cfg.json", "report_cfg.txt"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("invalid: yaml: content: [unclosed\n", id="syntax"),
+        pytest.param("a: 1\na: 2\n", id="duplicate-key"),
+    ],
+)
+def test_a_file_not_read_as_yaml_publishes_nothing(tmp_path, text):
+    path = _write(tmp_path / "cfg.yml")
+    assert publish(validate(path, _RENDER)).written
+    before = {name: (tmp_path / name).read_bytes() for name in _outputs(tmp_path)}
+    path.write_text(text, encoding="utf-8")
+    report = validate(path, _RENDER)
+    assert report._stop == "unread"
+
+    result = publish(report)
+
+    assert not result.written
+    assert result.failure is None and result.report is report
+    assert {name: (tmp_path / name).read_bytes() for name in _outputs(tmp_path)} == before
+
+
+def test_a_missing_file_publishes_nothing(tmp_path):
+    report = validate(tmp_path / "cfg.yml", _RENDER)
+    assert report._stop == "unread"
+
+    result = publish(report)
+
+    assert not result.written and result.failure is None
+    assert sorted(os.listdir(tmp_path)) == []
+
+
+def test_a_failed_publication_is_a_finding_of_the_result_report(tmp_path, monkeypatch):
+    report = validate(_write(tmp_path / "cfg.yml"), _RENDER)
+    before = report.to_dict()
+
+    def refuse(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(orchestrator, "_publish_abc_outputs", refuse)
+    result = publish(report)
+
+    final = result.report
+    assert final.findings == [*before["findings"], result.failure.to_finding_dict()]
+    assert final.rule_evaluations == before["rule_evaluations"]
+    assert final.verdict == "incomplete"
+    assert final.overall_status == "FAILED"
+    assert final.incomplete_rules == ["pipeline_exception"]
+    # The report given is left as it was.
+    assert report.to_dict() == before
+
+
+def test_a_rendering_failure_is_a_finding_of_the_result_report(tmp_path, monkeypatch):
+    monkeypatch.setattr(engine, "_render_structure_document", _boom)
+    report = validate(_write(tmp_path / "cfg.yml"), _RENDER)
+
+    result = publish(report)
+
+    assert result.report.findings == [*report.findings, result.failure.to_finding_dict()]
+    assert result.report.verdict == "incomplete"
 
 
 def test_a_clean_run_publishes_the_three_files(tmp_path):
@@ -236,6 +363,7 @@ def test_a_clean_run_publishes_the_three_files(tmp_path):
     assert result.yaml_path == tmp_path / "updated_cfg.yml"
     assert result.failure is None and result.cleanup_issue is None
     assert result.evidence_dir is None
+    assert result.report is not None and result.report.verdict != "incomplete"
     assert _outputs(tmp_path) == ["report_cfg.json", "report_cfg.txt", "updated_cfg.yml"]
     assert not [name for name in os.listdir(tmp_path) if name.startswith(".suews-validate-")]
 
@@ -254,7 +382,9 @@ def test_a_workspace_that_cannot_be_made_is_a_write_failure(tmp_path, monkeypatc
     assert isinstance(result.exception, PermissionError)
     assert result.failure.code == "validator.internal_error"
     assert result.failure._envelope_error == "FILE_WRITE_ERROR"
-    assert result.failure.message == "no room"
+    assert result.failure.message == (
+        "Validation could not finish: the outputs could not be written: no room"
+    )
     assert _outputs(tmp_path) == []
 
 

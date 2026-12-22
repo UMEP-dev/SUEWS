@@ -15,7 +15,7 @@ import shutil
 import tempfile
 from contextlib import contextmanager
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .report_writer import REPORT_WRITER
@@ -126,64 +126,82 @@ def _publish_abc_outputs(
     covers backups through rollback, so a failed invocation cannot restore
     its backups over a later successful publisher's files.
     """
-    with _abc_publication_lock(report_path):
-        backups = {}
-        for index, destination in enumerate(outputs):
-            if destination.is_dir() and not destination.is_symlink():
-                raise IsADirectoryError(destination)
-            if os.path.lexists(destination):
-                backup = workspace / f"previous_{index}"
-                shutil.copy2(destination, backup, follow_symlinks=False)
-                backups[destination] = backup
-        published = []
-        try:
-            for index, (destination, source) in enumerate(outputs.items()):
-                if source is None:
-                    published.append(destination)
-                    destination.unlink(missing_ok=True)
+    left = "unchanged"
+    try:
+        with _abc_publication_lock(report_path):
+            backups = {}
+            for index, destination in enumerate(outputs):
+                if destination.is_dir() and not destination.is_symlink():
+                    raise IsADirectoryError(destination)
+                if os.path.lexists(destination):
+                    backup = workspace / f"previous_{index}"
+                    shutil.copy2(destination, backup, follow_symlinks=False)
+                    backups[destination] = backup
+            left = None  # Until every replacement is done, or undone.
+            _replace_outputs(outputs, backups, workspace)
+            left = "replaced"
+    except KeyboardInterrupt as exc:
+        # What the interruption left on disk, for the caller's message.
+        if not hasattr(exc, "outputs_left"):
+            exc.outputs_left = left
+        raise
+
+
+def _replace_outputs(
+    outputs: dict[Path, Path | None], backups: dict[Path, Path], workspace: Path
+) -> None:
+    """Replace each output, putting *backups* back if one replacement fails."""
+    published = []
+    try:
+        for index, (destination, source) in enumerate(outputs.items()):
+            if source is None:
+                published.append(destination)
+                destination.unlink(missing_ok=True)
+            else:
+                # Keep the staged evidence even if a later replacement fails.
+                candidate = workspace / f"publish_{index}"
+                shutil.copy2(source, candidate)
+                published.append(destination)
+                os.replace(candidate, destination)
+    except BaseException as exc:
+        restore_errors: list[tuple[Path, OSError]] = []
+        for destination in reversed(published):
+            try:
+                if destination in backups:
+                    os.replace(backups[destination], destination)
                 else:
-                    # Keep the staged evidence even if a later replacement fails.
-                    candidate = workspace / f"publish_{index}"
-                    shutil.copy2(source, candidate)
-                    published.append(destination)
-                    os.replace(candidate, destination)
-        except BaseException as exc:
-            restore_errors: list[tuple[Path, OSError]] = []
-            for destination in reversed(published):
-                try:
-                    if destination in backups:
-                        os.replace(backups[destination], destination)
-                    else:
-                        destination.unlink(missing_ok=True)
-                except OSError as restore_exc:
-                    # Continue best-effort restoration of remaining outputs
-                    # without masking the original publication failure.
-                    restore_errors.append((destination, restore_exc))
-            if not restore_errors:
-                raise
-            details = "; ".join(
-                f"{destination}: {restore_exc}"
-                for destination, restore_exc in restore_errors
-            )
-            note = f"Rollback failed for {details}"
-            exc.add_note(note)
+                    destination.unlink(missing_ok=True)
+            except OSError as restore_exc:
+                # Continue best-effort restoration of remaining outputs
+                # without masking the original publication failure.
+                restore_errors.append((destination, restore_exc))
+        if not restore_errors:
             if isinstance(exc, KeyboardInterrupt):
-                # Click reduces a bare interrupt to "Aborted!", which would
-                # hide outputs left in an inconsistent state. Carry them, with
-                # the retained backups, to the CLI renderer.
-                interrupted = ABCPublicationInterrupted(
-                    exc,
-                    [
-                        UnrestoredOutput(
-                            destination, str(restore_exc), backups.get(destination)
-                        )
-                        for destination, restore_exc in restore_errors
-                    ],
-                    workspace,
-                )
-                interrupted.add_note(note)
-                raise interrupted from exc
+                exc.outputs_left = "unchanged"
             raise
+        details = "; ".join(
+            f"{destination}: {restore_exc}"
+            for destination, restore_exc in restore_errors
+        )
+        note = f"Rollback failed for {details}"
+        exc.add_note(note)
+        if isinstance(exc, KeyboardInterrupt):
+            # Click reduces a bare interrupt to "Aborted!", which would
+            # hide outputs left in an inconsistent state. Carry them, with
+            # the retained backups, to the CLI renderer.
+            interrupted = ABCPublicationInterrupted(
+                exc,
+                [
+                    UnrestoredOutput(
+                        destination, str(restore_exc), backups.get(destination)
+                    )
+                    for destination, restore_exc in restore_errors
+                ],
+                workspace,
+            )
+            interrupted.add_note(note)
+            raise interrupted from exc
+        raise
 
 
 @dataclass(frozen=True)
@@ -248,58 +266,6 @@ class ABCOutputError(OSError):
         self.evidence_dir = evidence_dir
 
 
-def publish_validation_outputs(
-    user_yaml_file: str | Path,
-    phases: Sequence[PhaseReport],
-    document: str | None,
-    document_phases: Sequence[str] = (),
-    *,
-    mode: str = "public",
-    science_fixes: str = "suggest",
-) -> ABCPipelineResult:
-    """Write the outputs of an in-memory validation run beside the input, once.
-
-    Publishes ``report_<stem>.txt``, its JSON sidecar and, when *document* is
-    given, ``updated_<name>.yml``. A stale ``updated_<name>.yml`` is removed
-    when there is no document to publish. The three files are replaced as one
-    set: if any replacement fails, earlier files are restored.
-
-    Parameters
-    ----------
-    user_yaml_file : str or pathlib.Path
-        The configuration that was validated.
-    phases : sequence of PhaseReport
-        The run's phase reports. Their output paths are set to the published
-        files.
-    document : str or None
-        The updated YAML text, or ``None``.
-    document_phases : sequence of str
-        The phases that produced a document; their reports name the published
-        YAML.
-    mode, science_fixes : str
-        Rendering options for the text report.
-
-    Returns
-    -------
-    ABCPipelineResult
-        The phases and the published paths. ``evidence_dir`` is set only when
-        publication fails and the private workspace is kept.
-
-    Raises
-    ------
-    ABCOutputError
-        If writing or publishing a file fails.
-    """
-    return _write_outputs(
-        Path(user_yaml_file),
-        ValidationReport(phases=list(phases)),
-        document,
-        document_phases,
-        mode=mode,
-        science_fixes=science_fixes,
-    )
-
-
 def _write_outputs(
     user_path: Path,
     validation_report: ValidationReport,
@@ -309,7 +275,21 @@ def _write_outputs(
     mode: str,
     science_fixes: str,
 ) -> ABCPipelineResult:
-    """Stage and replace the output files; see :func:`publish_validation_outputs`."""
+    """Write the outputs of *validation_report* beside *user_path*, once.
+
+    Publishes ``report_<stem>.txt``, its JSON sidecar and, when *document*
+    is given, ``updated_<name>.yml``; a stale ``updated_<name>.yml`` is
+    removed when there is no document. The three files are replaced as one
+    set: if any replacement fails, earlier files are restored. The phases
+    of *document_phases* name the published YAML. :func:`publish` is the
+    caller.
+
+    Raises
+    ------
+    ABCOutputError
+        If writing or publishing a file fails; ``evidence_dir`` names the
+        kept workspace.
+    """
     from .renderers import render_text_report
 
     final_yaml = user_path.parent / f"updated_{user_path.name}"
@@ -361,14 +341,20 @@ def _write_outputs(
         replacing = True
         _publish_abc_outputs(publish_map, workspace, final_report)
     except BaseException as exc:
-        for report, before in zip(phases, named_before):
-            for name, value in before.items():
-                setattr(report, name, value)
+        if getattr(exc, "outputs_left", None) == "replaced":
+            # Interrupted while releasing the lock: the new files are in place.
+            exc.published = (final_report, final_yaml if document is not None else None)
+        else:
+            for report, before in zip(phases, named_before):
+                for name, value in before.items():
+                    setattr(report, name, value)
         if isinstance(exc, OSError):
             raise ABCOutputError(exc, workspace) from exc
         if not replacing:
             # Nothing was replaced yet, so the workspace holds only staged
             # copies.
+            if isinstance(exc, KeyboardInterrupt):
+                exc.outputs_left = "unchanged"
             shutil.rmtree(workspace, ignore_errors=True)
         else:
             # It may hold the only backups of earlier outputs: keep it, and
@@ -384,6 +370,12 @@ def _write_outputs(
         shutil.rmtree(workspace)
     except OSError as exc:
         cleanup_warning = str(exc)
+    except KeyboardInterrupt as exc:
+        # The new outputs are all in place: only the clean-up was stopped.
+        exc.outputs_left = "replaced"
+        exc.published = (final_report, final_yaml if document is not None else None)
+        exc.evidence_dir = workspace if workspace.exists() else None
+        raise
     return ABCPipelineResult(
         phases=phases,
         report_path=final_report,
@@ -399,6 +391,11 @@ class PublicationResult:
 
     Attributes
     ----------
+    report : ValidationReport or None
+        The run's report once publishing is known, which every presenter
+        reads: the report given to :func:`publish`, or, when publishing
+        failed, a copy of it with *failure* as one more finding, so that its
+        verdict is ``incomplete``.
     report_path, yaml_path : pathlib.Path or None
         The published text report and updated YAML.
     evidence_dir : pathlib.Path or None
@@ -406,17 +403,18 @@ class PublicationResult:
     cleanup_issue : Issue or None
         A warning that the workspace could not be removed after publishing.
     failure : Issue or None
-        The finding for a failed publication.
+        The finding for a failed publication; it is also in *report*.
     exception : Exception or None
         The exception behind *failure*.
     """
 
+    report: ValidationReport | None = None
     report_path: Path | None = None
     yaml_path: Path | None = None
     evidence_dir: Path | None = None
     cleanup_issue: Issue | None = None
     failure: Issue | None = None
-    exception: Exception | None = None
+    exception: BaseException | None = None
 
     @property
     def written(self) -> bool:
@@ -428,11 +426,18 @@ def publication_issue(exc: BaseException, *, write: bool) -> Issue:
     """Return the finding for a publication stopped by *exc*.
 
     *write* says that writing the files failed, rather than rendering them.
+    The message says that validation could not finish and gives the error,
+    with any note the rollback attached to it.
     """
     notes = [str(note) for note in getattr(exc, "__notes__", ())]
-    message = "; ".join([str(exc) or type(exc).__name__, *notes])
-    if not write:
-        message = f"Publishing the validation outputs failed: {type(exc).__name__}: {message}"
+    error = "; ".join([str(exc) or type(exc).__name__, *notes])
+    if write:
+        message = f"Validation could not finish: the outputs could not be written: {error}"
+    else:
+        message = (
+            "Validation could not finish: publishing the outputs failed: "
+            f"{type(exc).__name__}: {error}"
+        )
     return Issue(
         phase="C",
         severity=SEVERITY_ERROR,
@@ -442,6 +447,91 @@ def publication_issue(exc: BaseException, *, write: bool) -> Issue:
         verdict="incomplete",
         rule_id="pipeline_exception",
         _envelope_error="FILE_WRITE_ERROR" if write else None,
+    )
+
+
+def _with_failure(report: ValidationReport, failure: Issue) -> ValidationReport:
+    """Return a copy of *report* whose last check also reports *failure*.
+
+    The finding's ``incomplete`` verdict makes the report's verdict
+    ``incomplete``, as an error inside the validator does; no rule's
+    evaluation record is changed, since every check ran. *report* itself
+    is left as it is.
+    """
+    if not report.phases:
+        return replace(report, phases=[PhaseReport(phase=failure.phase, issues=[failure])])
+    last = report.phases[-1]
+    return replace(
+        report,
+        phases=[*report.phases[:-1], replace(last, issues=[*last.issues, failure])],
+    )
+
+
+def _failed(
+    report: ValidationReport,
+    failure: Issue,
+    exception: BaseException,
+    evidence_dir: Path | None = None,
+) -> PublicationResult:
+    """Return the result of a publication stopped by *exception*."""
+    return PublicationResult(
+        report=_with_failure(report, failure),
+        evidence_dir=evidence_dir,
+        failure=failure,
+        exception=exception,
+    )
+
+
+def _interrupted_message(exc: BaseException) -> str:
+    """Describe an interrupted publication and what it left behind.
+
+    *exc* is an :class:`ABCPublicationInterrupted`, which names the outputs
+    rollback could not restore, or a bare ``KeyboardInterrupt``, whose
+    ``outputs_left`` says that the earlier outputs are as they were
+    (``"unchanged"``) or that the new ones are all in place
+    (``"replaced"``). When it is absent or None (a second interruption
+    stopped the rollback, for example) neither is claimed.
+    """
+    unrestored = getattr(exc, "unrestored", None)
+    if not unrestored:
+        reason = str(exc) or type(exc).__name__
+        left = {
+            "unchanged": "the earlier outputs were left as they were.",
+            "replaced": "the new outputs were written, but temporary files may remain.",
+        }.get(
+            getattr(exc, "outputs_left", None),
+            "the outputs may be a mix of earlier and new files; check them or run again.",
+        )
+        return f"Validation interrupted during output publication ({reason}); {left}"
+    lines = [str(exc)]
+    for item in unrestored:
+        recovery = (
+            f"previous copy kept at {item.backup}" if item.backup
+            else "no previous copy existed; delete it"
+        )
+        lines.append(f"  {item.path}: {item.error} ({recovery})")
+    return "\n".join(lines)
+
+
+def interrupted_publication(
+    report: ValidationReport, exc: BaseException
+) -> PublicationResult:
+    """Return the result of publishing *report* when *exc* interrupted it.
+
+    :func:`publish` lets an interruption propagate; this is what a caller
+    presents before letting it go on. The finding is the one a failed write
+    gives (2003), with the recovery sentence for each output the rollback
+    could not put back, or a sentence saying what the interruption left. The
+    published paths are given when the new outputs are all in place.
+    """
+    failure = replace(
+        publication_issue(exc, write=True), message=_interrupted_message(exc)
+    )
+    report_path, yaml_path = getattr(exc, "published", (None, None))
+    return replace(
+        _failed(report, failure, exc, getattr(exc, "evidence_dir", None)),
+        report_path=report_path,
+        yaml_path=yaml_path,
     )
 
 
@@ -462,15 +552,28 @@ def _cleanup_issue(result: ABCPipelineResult) -> Issue | None:
     )
 
 
+#: Runs that publish nothing when they produced no document: the file was not
+#: read as YAML, a policy stopped the run, or the validator failed. A
+#: document the entry read and refused still gets its reports.
+_PUBLISHES_NOTHING = frozenset({"unread", "policy", "internal"})
+
+
 def publish(report: ValidationReport) -> PublicationResult:
     """Write the outputs of *report* beside its input, and say what happened.
 
     *report* must come from :func:`~supy.data_model.validation.engine.validate`
     with ``render_document=True``. A failure is returned, not raised, and
     leaves the earlier outputs as they were, unless restoring them also
-    failed, which its message says; an interruption propagates. A
-    report whose run stopped before any document existed publishes nothing,
-    which is not a failure.
+    failed, which its message says; an interruption propagates. The
+    result's ``report`` is the run's report with any failure added.
+
+    A run that read no YAML (a missing or unreadable file, a refused name, a
+    syntax error), that a policy stopped or that failed inside the validator
+    publishes nothing, which is not a failure. A document the entry read
+    and refused (an unsupported schema version, an alias that refers to
+    itself) gets its two reports, and an earlier ``updated_<name>.yml`` is
+    removed, so no earlier output is left beside a file it no longer
+    describes.
 
     Raises
     ------
@@ -484,13 +587,14 @@ def publish(report: ValidationReport) -> PublicationResult:
     # A document that could not be rendered is a failure even when the run
     # also stopped early, so it is looked at first.
     if report._document_error is not None:
-        return PublicationResult(
-            failure=publication_issue(report._document_error, write=False),
-            exception=report._document_error,
+        return _failed(
+            report,
+            publication_issue(report._document_error, write=False),
+            report._document_error,
         )
     document = report._document
-    if document is None and report._stopped_early:
-        return PublicationResult()
+    if document is None and report._stop in _PUBLISHES_NOTHING:
+        return PublicationResult(report=report)
     try:
         result = _write_outputs(
             report._source_path,
@@ -501,12 +605,14 @@ def publish(report: ValidationReport) -> PublicationResult:
             science_fixes=report._render_science_fixes,
         )
     except Exception as exc:
-        return PublicationResult(
-            evidence_dir=getattr(exc, "evidence_dir", None),
-            failure=publication_issue(exc, write=isinstance(exc, OSError)),
-            exception=exc,
+        return _failed(
+            report,
+            publication_issue(exc, write=isinstance(exc, OSError)),
+            exc,
+            getattr(exc, "evidence_dir", None),
         )
     return PublicationResult(
+        report=report,
         report_path=result.report_path,
         yaml_path=result.yaml_path,
         evidence_dir=result.evidence_dir,

@@ -833,7 +833,6 @@ _DIAGNOSTIC_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "validation_summary",
             "cleanup_warning",
-            "temporary_cleanup_failed",
             "pipeline_exception",
         ),
     ),
@@ -975,7 +974,6 @@ _RULE_TITLES: dict[str, str] = {
     "fix_loop_fingerprint": "Failure tracking fix progress",
     "validation_summary": "Validation summary message",
     "cleanup_warning": "Temporary files not removed",
-    "temporary_cleanup_failed": "Temporary files left after output",
     "pipeline_exception": "Unexpected validator error",
 }
 

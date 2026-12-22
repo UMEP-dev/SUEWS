@@ -130,8 +130,8 @@ def cru_read_once(monkeypatch):
         (_config(stebbs=True), "dev"),
         (
             _config(
-                ("model.physics.stebbs.capacitance", 0),
-                ("model.physics.stebbs.setpoint", 2),
+                ("model.physics.stebbs.capacitance", "default"),
+                ("model.physics.stebbs.setpoint", "scheduled"),
                 (f"{_PROPS}.building_archetype.ratio_window_to_wall", {"value": 0.0}),
                 (
                     f"{_PROPS}.building_archetype.fraction_heat_capacity_roof_external",
@@ -240,6 +240,7 @@ _EMISSIONS = f"{_PROPS}.anthropogenic_emissions"
 
 
 @pytest.mark.usefixtures("cru_read_once")
+@pytest.mark.parametrize("planners", ["off", "blocked"])
 @pytest.mark.parametrize(
     "path,edits",
     [
@@ -252,25 +253,35 @@ _EMISSIONS = f"{_PROPS}.anthropogenic_emissions"
                 (f"{_STATES}.paved.soilstore", {"value": 9999.0}),
             ],
         ),
+        (
+            f"{_PROPS}.land_cover.paved.sfr",
+            [(f"{_PROPS}.land_cover.paved.sfr", {"value": 0.43003})],
+        ),
     ],
+    ids=["enddls", "startdls", "soilstore", "sfr"],
 )
-def test_error_that_apply_mode_resolves_carries_its_change(path, edits):
-    """An error keeps the planners from running, so it states the change itself."""
-    config = _config(*edits)
-    (error,) = _suggestions(config, "dev")  # The public mode refuses snow.
-    assert error["severity"] == "ERROR"
-
-    findings = _findings(config, "dev", science_fixes="apply")
-    (applied,) = (f for f in findings if f["applied_fix"] and f["yaml_path"] == path)
-    keys = ("suggested_value", "source", "changes")
-    assert [error[k] for k in keys] == [applied[k] for k in keys]
-    assert error["changes"][0]["yaml_path"] == path
-    # Nothing about the field is left to do.
+def test_rule_states_the_change_of_a_planner_that_did_not_run(path, edits, planners):
+    """The rules that report a planner's problem carry the change apply mode makes."""
+    applied_findings = _findings(_config(*edits), "dev", science_fixes="apply")
+    (applied,) = (
+        f for f in applied_findings if f["applied_fix"] and f["yaml_path"] == path
+    )
+    # Nothing about the field is left to do once the change is made.
     assert not [
         f
-        for f in findings
+        for f in applied_findings
         if f.get("action_kind") and path.startswith(f["yaml_path"] or "-")
     ]
+
+    if planners == "blocked":
+        edits = [*edits, (f"{_PROPS}.z", {"value": -5.0})]
+    findings = _findings(
+        _config(*edits), "dev", science_fixes="off" if planners == "off" else "suggest"
+    )
+    (stated,) = (f for f in findings if f.get("action_kind") == "tool_apply")
+    keys = ("suggested_value", "source", "changes")
+    assert [stated[k] for k in keys] == [applied[k] for k in keys]
+    assert stated["changes"][0]["yaml_path"] == path
 
 
 def test_soil_store_source_is_not_the_climatology():

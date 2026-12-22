@@ -61,6 +61,7 @@ from .patch_normaliser import (
 )
 from .patches import (
     DAYLIGHT_SAVING_SOURCE,
+    LAND_COVER_SOURCE,
     SOILSTORE_SOURCE,
     PatchPlan,
     SiteIdentityIndex,
@@ -84,7 +85,6 @@ from .patches import (
 )
 from .structure_checks import forcing_date_bounds
 from ..catalogue import (
-    SFR_FRACTION_TOL,
     RuleEvaluationRecord,
     ValidationContext,
     ValidationResult,
@@ -527,10 +527,7 @@ def _science_source(adjustment: ScientificAdjustment) -> str:
             "cold-season spin-up, and unusual local conditions."
         )
     if parameter_lower.endswith(".sfr"):
-        return (
-            f"Land-cover fractions must sum to 1.0 for SUEWS runtime consistency; "
-            f"this suggestion only covers rounding drift within {SFR_FRACTION_TOL:g}."
-        )
+        return LAND_COVER_SOURCE
     if "stebbs" in parameter_lower or "wwr" in reason_lower:
         return (
             "Model-option dependency for STEBBS and window-to-wall-ratio parameters; "

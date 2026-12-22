@@ -30,7 +30,12 @@ from ..pipeline.document import (
     read_scalar,
     unwrap_entry,
 )
-from ..pipeline.patches import DAYLIGHT_SAVING_SOURCE, SOILSTORE_SOURCE
+from ..pipeline.patches import (
+    DAYLIGHT_SAVING_SOURCE,
+    LAND_COVER_SOURCE,
+    SOILSTORE_SOURCE,
+    land_cover_drift_patch,
+)
 from ..read_conditions import absent_field_code, compile_activation_graph
 from ..required_fields import (
     DRAINAGE_REQUIRED_EQUATIONS,
@@ -643,6 +648,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                         )
                     )
                 else:
+                    drift_patch = land_cover_drift_patch(site_idx, fractions, sum_check)
                     results.append(
                         ValidationResult(
                             status=sum_check.severity,
@@ -655,6 +661,8 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                             suggested_value=sum_check.violation.suggested_value,
                             code=sum_check.violation.code,
                             verdict="auto_fix",
+                            source=LAND_COVER_SOURCE,
+                            patches=(drift_patch,) if drift_patch else (),
                         )
                     )
             elif sum_check.band == "error" and sum_check.violation is not None:

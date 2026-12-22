@@ -41,6 +41,8 @@ from ..core.yaml_helpers import (
 )
 from ..required_fields import STEBBS_PARAMETERISED_WALL_BULK_REQUIRED
 from ..rules.hard_invariants import (
+    LAND_COVER_SUM_AUTO_FIX_TOL,
+    LandCoverSumResult,
     check_land_cover_fraction_sum,
 )
 from ..rules.typed_view import (
@@ -82,7 +84,9 @@ from .patch_normaliser import (
 )
 
 #: Where the values of a planner come from, for the planners whose change a rule
-#: in the catalogue also reports.
+#: in the catalogue also reports. Those are the rules that read
+#: ``context.effective_fixes``: they must state the change themselves, because
+#: the planners do not run when fixes are off or another check has an error.
 DAYLIGHT_SAVING_SOURCE = (
     "Timezone and daylight-saving calculation from site coordinates; review for "
     "historical timezone settings, policy changes, and local case-study choices."
@@ -90,6 +94,11 @@ DAYLIGHT_SAVING_SOURCE = (
 SOILSTORE_SOURCE = (
     "Initialisation heuristic based on the surface's soil store capacity; "
     "review against observed soil moisture and spin-up workflows."
+)
+
+LAND_COVER_SOURCE = (
+    "Land-cover fractions must sum to 1.0 for SUEWS runtime consistency; this "
+    f"suggestion only covers rounding drift within {LAND_COVER_SUM_AUTO_FIX_TOL:g}."
 )
 
 SURFACE_TYPES: tuple[str, ...] = (
@@ -1115,6 +1124,30 @@ def _site_properties(site):
     return read_section(site, "properties").or_default()
 
 
+def land_cover_drift_patch(
+    site_idx: int, fractions, sum_check: LandCoverSumResult
+) -> ConfigPatch | None:
+    """Return the write that removes a rounding drift in one site's *fractions*.
+
+    *fractions* is what ``model_land_cover_fractions`` returns. ``None`` when
+    *sum_check* names no surface that can absorb the drift.
+    """
+    if sum_check.band != "auto_fix" or sum_check.correction is None:
+        return None
+    surface = sum_check.max_surface
+    entry, props = next(
+        (entry, props) for name, entry, props in fractions if name == surface
+    )
+    return ConfigPatch(
+        path=f"sites[{site_idx}].properties.land_cover.{surface}.sfr",
+        action="set",
+        new_value=entry.value + sum_check.correction,
+        old_value=unwrap_entry(entry.raw),
+        source="land_cover_fraction",
+        had_original="sfr" in props,
+    )
+
+
 @_guard_science_plan
 def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
     """Plan auto-correction patches for small floating-point ``sfr`` sum drift."""
@@ -1131,51 +1164,29 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
 
         # Judge the same total the ``land_cover`` rule and the model see,
         # including default fractions of omitted surfaces.
-        fractions = {
-            name: entry
-            for name, entry, _ in model_land_cover_fractions(land_cover) or ()
-        }
-        if any(
-            entry.state in {"malformed", "placeholder"} for entry in fractions.values()
-        ):
+        fractions = model_land_cover_fractions(land_cover) or ()
+        if any(entry.state in {"malformed", "placeholder"} for _, entry, _ in fractions):
             continue
         surface_fractions = {
-            name: entry.value
-            for name, entry in fractions.items()
-            if entry.state == "value"
+            name: entry.value for name, entry, _ in fractions if entry.state == "value"
         }
         if not surface_fractions:
             continue
 
         sum_check = check_land_cover_fraction_sum(surface_fractions)
-        if (
-            sum_check.band != "auto_fix"
-            or sum_check.max_surface is None
-            or sum_check.correction is None
-        ):
+        patch = land_cover_drift_patch(site_idx, fractions, sum_check)
+        if patch is None:
             continue
 
         max_surface = sum_check.max_surface
-        old_value = surface_fractions[max_surface]
-        original = fractions[max_surface]
-        new_value = old_value + sum_check.correction
-
-        plan.patches.append(
-            ConfigPatch(
-                path=f"sites[{site_idx}].properties.land_cover.{max_surface}.sfr",
-                action="set",
-                new_value=new_value,
-                old_value=unwrap_entry(original.raw),
-                source="land_cover_fraction",
-            )
-        )
+        plan.patches.append(patch)
         plan.record(
             PlannedAdjustment(
                 parameter=f"{max_surface}.sfr",
                 site_index=site_idx,
                 site_gridid=gid,
-                old_value=f"{old_value:.6f}",
-                new_value=f"{new_value:.6f}",
+                old_value=f"{surface_fractions[max_surface]:.6f}",
+                new_value=f"{patch.new_value:.6f}",
                 reason=(
                     f"Auto-corrected {max_surface}.sfr to have sum from "
                     f"{sum_check.total:.6f} to 1.0 (small floating point error)"

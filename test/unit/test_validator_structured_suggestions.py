@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import functools
 from importlib.resources import files
 import json
@@ -234,6 +235,27 @@ def test_unusual_current_value_is_valid_json(path, change_at, written, reported)
     if change["action"] == "nullify_tree":
         current = current["depth_ground"]
     assert (current, type(current)) == (reported, type(reported))
+
+
+@pytest.mark.parametrize(
+    "field,written,reported",
+    [
+        ("tsfc", datetime.date(2012, 1, 1), "2012-01-01"),
+        ("temperature", np.full(5, 3.0), [3.0] * 5),
+        ("temperature", (3.0,) * 5, [3.0] * 5),
+    ],
+)
+def test_report_with_unusual_current_value_dumps_to_json(field, written, reported):
+    """The Python report needs no ``json_safe`` before ``json.dumps``."""
+    config = _config((f"{_STATES}.paved.{field}", {"value": written}))
+    report = validate_config(config, science_fixes="suggest").to_dict()
+    current = [
+        change["current_value"]
+        for finding in json.loads(json.dumps(report))["findings"]
+        for change in finding.get("changes", ())
+        if change["yaml_path"] == f"{_STATES}.paved.{field}"
+    ]
+    assert current == [reported]
 
 
 _EMISSIONS = f"{_PROPS}.anthropogenic_emissions"

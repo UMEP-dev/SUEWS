@@ -361,18 +361,20 @@ class ScienceSuggestion:
 def _plain(value: Any) -> Any:
     """Return a copy of *value* that JSON can hold.
 
-    NumPy scalars become Python ones, and ``nan`` or ``inf``, for which JSON
-    has no number, becomes its text.
+    NumPy values become Python ones. Anything JSON has no form for, such as
+    ``nan``, ``inf`` or a date, becomes its text.
     """
+    if isinstance(value, (np.generic, np.ndarray)):
+        value = value.tolist()
     if isinstance(value, dict):
         return {key: _plain(item) for key, item in value.items()}
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [_plain(item) for item in value]
-    if isinstance(value, np.generic):
-        value = value.item()
     if isinstance(value, float) and not math.isfinite(value):
         return str(value)
-    return value
+    if value is None or isinstance(value, (str, int, float)):
+        return value
+    return str(value)
 
 
 def patch_proposal(

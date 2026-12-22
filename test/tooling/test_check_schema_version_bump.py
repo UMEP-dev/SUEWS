@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -324,6 +325,17 @@ def test_a_schema_change_needs_a_bump_and_a_bump_needs_a_guide_entry(
     Path(guide).write_text("From 1 to 2\n", encoding="utf-8")
     _commit("describe the migration")
     assert audit.main(["--base", "master"]) == 0
+
+
+def test_two_edits_within_a_second_are_both_seen(repo: Path) -> None:
+    """Python's bytecode cache knows a file only by its size and that second."""
+    _replace(CORE, "Full leaf-on value", "Largest value")
+    written = Path(CORE).stat().st_mtime
+    assert audit.main(["--base", "master"]) == 0
+
+    _replace(CORE, "ge=0", "ge=1")
+    os.utime(CORE, (written, written))
+    assert audit.main(["--base", "master"]) == 1
 
 
 def test_the_code_of_an_option_name_is_part_of_the_schema(

@@ -100,8 +100,9 @@ def _export(tree: Path) -> dict[str, list[str]]:
     """Return the configuration schema that the SuPy source in `tree` defines."""
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp, "schema.json")
+        # -B leaves no bytecode, which would hide another edit in the same second.
         subprocess.run(
-            [sys.executable, str(_EXPORTER), str(tree), str(output)],
+            [sys.executable, "-B", str(_EXPORTER), str(tree), str(output)],
             check=True,
             capture_output=True,
             text=True,

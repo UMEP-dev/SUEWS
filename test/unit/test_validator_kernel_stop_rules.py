@@ -505,6 +505,28 @@ _LAYER_CASES = _params(
 )
 
 
+def _cover(site: str = _SITE, **fractions: Any) -> dict[str, Any]:
+    """Give a site exactly these land covers, on roughness that suits a low canopy."""
+    names = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+    return {
+        f"{site}zdm_in.value": 0.2,
+        f"{site}z0m_in.value": 0.05,
+        **{
+            f"{site}land_cover.{name}.sfr.value": fractions.get(name, 0.0)
+            for name in names
+        },
+    }
+
+
+def _porosity(initial: float, low: float, high: float) -> dict[str, float]:
+    dectr = _SITE + "land_cover.dectr."
+    return {
+        "sites[0].initial_states.dectr.porosity_id.value": initial,
+        f"{dectr}porosity_min_deciduous.value": low,
+        f"{dectr}porosity_max_deciduous.value": high,
+    }
+
+
 _Z = _SITE + "z"
 _ZDM = _SITE + "zdm_in"
 _Z0M = _SITE + "z0m_in"
@@ -525,7 +547,6 @@ _HEIGHT_CASES = _params(
             "model.physics.roughness_length_momentum": "macdonald",
             f"{_ZDM}.value": 39.5,
         },
-        status="not_applicable",
     ),
     # Independent counter-examples.
     Case(
@@ -548,13 +569,236 @@ _HEIGHT_CASES = _params(
             "model.physics.roughness_length_momentum": "variable",
             f"{_ZDM}.value": 39.5,
         },
-        status="not_applicable",
     ),
     Case("roughness-omitted", {f"{_ZDM}.value": 39.5}, remove=(_Z0M,)),
     Case(
         "second-site",
         {**_SITE_2, "sites[1].properties.zdm_in.value": 38.5},
         ("sites[1].properties.z",),
+    ),
+)
+
+_MOMENTUM = "model.physics.roughness_length_momentum"
+_LAND = _SITE + "land_cover."
+
+# Few low buildings among many tall trees: the mean height of the buildings
+# alone says little about the displacement height.
+_TALL_EVERGREENS = {
+    **_cover(paved=0.11, bldgs=0.1, evetr=0.6, grass=0.19),
+    f"{_LAND}bldgs.bldgh.value": 5.0,
+    f"{_LAND}evetr.height_evergreen_tree.value": 25.0,
+    "model.physics.roughness_sublayer": "most",
+    f"{_Z}.value": 6.0,
+}
+_TALL_DECIDUOUS = {
+    **_cover(paved=0.2, bldgs=0.1, dectr=0.7),
+    f"{_LAND}bldgs.bldgh.value": 3.0,
+    f"{_LAND}dectr.height_deciduous_tree.value": 30.0,
+    **_porosity(0.6, 0.1, 0.6),
+    "model.physics.roughness_sublayer": "most",
+    _MOMENTUM: "variable",
+    f"{_Z}.value": 9.0,
+}
+# The RSL branch is chosen from these fractions and frontal areas.
+_RSL_DECIDUOUS = {
+    **_cover(paved=0.4, bldgs=0.3, dectr=0.3),
+    f"{_LAND}bldgs.bldgh.value": 5.0,
+    f"{_LAND}bldgs.faibldg.value": 0.2,
+    f"{_LAND}dectr.height_deciduous_tree.value": 25.0,
+    **_porosity(0.6, 0.1, 0.6),
+    "model.physics.roughness_sublayer": "variable",
+    f"{_Z}.value": 11.5,
+}
+
+_EVERGREEN_HALF = {
+    **_cover(paved=0.2, bldgs=0.1, evetr=0.5, grass=0.2),
+    f"{_LAND}bldgs.bldgh.value": 4.0,
+    f"{_LAND}evetr.height_evergreen_tree.value": 20.0,
+    "model.physics.roughness_sublayer": "most",
+    _MOMENTUM: "variable",
+}
+_MACDONALD = {
+    **_cover(paved=0.1, bldgs=0.4, evetr=0.5),
+    f"{_LAND}bldgs.bldgh.value": 6.0,
+    f"{_LAND}bldgs.faibldg.value": 0.1,
+    f"{_LAND}evetr.height_evergreen_tree.value": 30.0,
+    f"{_LAND}evetr.fai_evergreen_tree.value": 0.05,
+    _SITE + "surfacearea.value": 100.0,
+    "model.physics.roughness_sublayer": "most",
+    _MOMENTUM: "macdonald",
+}
+_POROSITY_ID = "sites[0].initial_states.dectr.porosity_id"
+_DEFAULT_POROSITY = {
+    path: value
+    for path, value in _TALL_DECIDUOUS.items()
+    if not path.startswith(_POROSITY_ID)
+}
+
+_COMPUTED_HEIGHT_CASES = _params(
+    "forcing_height_above_roughness",
+    # Issue examples (#3040).
+    Case("variable-below-computed", {**_TALL_EVERGREENS, _MOMENTUM: "variable"}, (_Z,)),
+    Case(
+        "lambdap-below-computed",
+        {**_TALL_EVERGREENS, _MOMENTUM: "lambdap_dependent"},
+        (_Z,),
+    ),
+    Case("macdonald-lower-heights", {**_TALL_EVERGREENS, _MOMENTUM: "macdonald"}),
+    Case(
+        "variable-high-enough",
+        {**_TALL_EVERGREENS, _MOMENTUM: "variable", f"{_Z}.value": 14.0},
+    ),
+    Case("too-low-in-leaf", _TALL_DECIDUOUS, (_Z,)),
+    Case("high-enough-in-leaf", {**_TALL_DECIDUOUS, f"{_Z}.value": 16.0}),
+    Case(
+        "porosity-hardly-changes",
+        {**_TALL_DECIDUOUS, **_porosity(0.6, 0.55, 0.6)},
+    ),
+    # Independent counter-examples; z lies close to the height it must exceed.
+    Case(
+        "evergreens-just-above-uncovered-trees-ignored",
+        {
+            **_EVERGREEN_HALF,
+            f"{_Z}.value": 5.8,
+            f"{_LAND}dectr.height_deciduous_tree.value": 500.0,
+            f"{_LAND}dectr.fai_deciduous_tree.value": 99.0,
+        },
+    ),
+    Case("evergreens-just-below", {**_EVERGREEN_HALF, f"{_Z}.value": 5.73}, (_Z,)),
+    Case(
+        "codes-and-plain-scalars",
+        {
+            _MOMENTUM: 4,
+            "model.physics.roughness_sublayer": 0,
+            **{
+                path.removesuffix(".value"): value
+                for path, value in {
+                    **_cover(paved=0.05, bldgs=0.1, dectr=0.85),
+                    f"{_LAND}bldgs.bldgh.value": 3.0,
+                    f"{_LAND}dectr.height_deciduous_tree.value": 20.0,
+                    **_porosity(0.7, 0.2, 0.7),
+                    f"{_Z}.value": 13.2,
+                }.items()
+            },
+        },
+        (_Z,),
+    ),
+    Case(
+        "modelled-frontal-area-uses-surfacearea",
+        {
+            **_MACDONALD,
+            "model.physics.frontal_area_index": "modelled",
+            f"{_Z}.value": 9.9,
+        },
+        (_Z,),
+    ),
+    Case(
+        "observed-frontal-area-just-above",
+        {
+            **_MACDONALD,
+            "model.physics.frontal_area_index": "observed",
+            f"{_Z}.value": 8.82,
+        },
+    ),
+    Case(
+        "null-height-of-uncovered-trees",
+        {
+            **_TALL_DECIDUOUS,
+            f"{_LAND}evetr.height_evergreen_tree.value": None,
+            f"{_Z}.value": 6.9,
+        },
+        (_Z,),
+    ),
+    Case(
+        "starts-at-lowest-porosity",
+        {**_TALL_DECIDUOUS, **_porosity(0.1, 0.1, 0.6), f"{_Z}.value": 15.2},
+        (_Z,),
+    ),
+    Case(
+        "default-porosity-at-the-start",
+        {**_DEFAULT_POROSITY, f"{_Z}.value": 13.0},
+        (_Z,),
+        remove=(_POROSITY_ID,),
+    ),
+    Case(
+        "default-porosity-in-leaf",
+        {**_DEFAULT_POROSITY, f"{_Z}.value": 14.5},
+        (_Z,),
+        remove=(_POROSITY_ID,),
+    ),
+    Case(
+        "second-site-in-leaf",
+        {
+            **{
+                path.replace("sites[0]", "sites[1]"): value
+                for path, value in _TALL_DECIDUOUS.items()
+            },
+            **_SITE_2,
+        },
+        ("sites[1].properties.z",),
+    ),
+    # Beyond both: the method does not read the frontal areas.
+    Case(
+        "null-frontal-area-not-read",
+        {
+            **_TALL_DECIDUOUS,
+            f"{_LAND}bldgs.faibldg.value": None,
+            f"{_Z}.value": 6.9,
+        },
+        (_Z,),
+    ),
+)
+
+_DENSE = {
+    **_RSL_DECIDUOUS,
+    **_cover(paved=0.05, bldgs=0.25, dectr=0.7),
+    f"{_LAND}bldgs.bldgh.value": 4.0,
+    f"{_LAND}bldgs.faibldg.value": 0.3,
+    f"{_LAND}dectr.height_deciduous_tree.value": 20.0,
+    f"{_Z}.value": 14.3,
+}
+
+_CANOPY_HEIGHT_CASES = _params(
+    "forcing_height",
+    # Issue examples (#3040).
+    Case("rsl-canopy-in-leaf", _RSL_DECIDUOUS, (_Z,)),
+    Case("rsl-canopy-cleared", {**_RSL_DECIDUOUS, f"{_Z}.value": 14.6}),
+    Case(
+        "rsl-canopy-at-the-start",
+        {**_RSL_DECIDUOUS, **_porosity(0.1, 0.1, 0.6)},
+        (_Z,),
+    ),
+    # Independent counter-examples.
+    Case(
+        "canopy-rises-as-low-trees-thin",
+        {
+            **_RSL_DECIDUOUS,
+            **_cover(paved=0.2, bldgs=0.1, evetr=0.3, dectr=0.4),
+            f"{_LAND}evetr.height_evergreen_tree.value": 25.0,
+            f"{_LAND}dectr.height_deciduous_tree.value": 5.0,
+            **_porosity(0.2, 0.1, 0.9),
+            f"{_Z}.value": 14.0,
+        },
+        (_Z,),
+    ),
+    Case(
+        "rsl-only-in-leaf",
+        {
+            **_RSL_DECIDUOUS,
+            **_cover(paved=0.65, bldgs=0.05, dectr=0.3),
+            f"{_LAND}bldgs.bldgh.value": 3.0,
+            f"{_LAND}dectr.height_deciduous_tree.value": 20.0,
+            **_porosity(0.9, 0.1, 0.9),
+            f"{_Z}.value": 8.0,
+        },
+        (_Z,),
+    ),
+    Case("rsl-not-in-dense-leaf", _DENSE),
+    # Beyond both: the RSL profile is active only between the limits.
+    Case(
+        "rsl-only-between-limits",
+        {**_DENSE, **_porosity(0.9, 0.1, 0.9), f"{_Z}.value": 13.5},
+        (_Z,),
     ),
 )
 
@@ -592,28 +836,6 @@ _PAIRING_CASES = _params(
         (_STABILITY,),
     ),
 )
-
-
-def _cover(site: str = _SITE, **fractions: Any) -> dict[str, Any]:
-    """Give a site exactly these land covers, on roughness that suits a low canopy."""
-    names = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
-    return {
-        f"{site}zdm_in.value": 0.2,
-        f"{site}z0m_in.value": 0.05,
-        **{
-            f"{site}land_cover.{name}.sfr.value": fractions.get(name, 0.0)
-            for name in names
-        },
-    }
-
-
-def _porosity(initial: float, low: float, high: float) -> dict[str, float]:
-    dectr = _SITE + "land_cover.dectr."
-    return {
-        "sites[0].initial_states.dectr.porosity_id.value": initial,
-        f"{dectr}porosity_min_deciduous.value": low,
-        f"{dectr}porosity_max_deciduous.value": high,
-    }
 
 
 _NO_CANOPY = _cover(paved=0.5, grass=0.5)
@@ -704,6 +926,8 @@ _CANOPY_CASES = _params(
         *_LAI_CASES,
         *_LAYER_CASES,
         *_HEIGHT_CASES,
+        *_COMPUTED_HEIGHT_CASES,
+        *_CANOPY_HEIGHT_CASES,
         *_PAIRING_CASES,
         *_CANOPY_CASES,
     ],
@@ -760,6 +984,39 @@ def test_messages_name_the_facts_the_issues_ask_for() -> None:
     ]
     assert "1.2 for paved" in message
     assert "2.16 for grass" in message
+
+
+@pytest.mark.parametrize(
+    ("rule_id", "edits", "facts"),
+    [
+        pytest.param(
+            "forcing_height_above_roughness",
+            _TALL_DECIDUOUS,
+            ("(9)", "displacement height (13.44 m)", "roughness length (1.921 m)")
+            + ("must exceed 15.36", "deciduous trees reaches 0.1"),
+            id="roughness",
+        ),
+        pytest.param(
+            "forcing_height",
+            _RSL_DECIDUOUS,
+            ("z=11.5", "zH_RSL=14.47", "deciduous trees reaches 0.1"),
+            id="rsl-canopy",
+        ),
+    ],
+)
+def test_message_says_when_the_trees_make_z_too_low(
+    rule_id: str, edits: dict[str, Any], facts: tuple[str, ...]
+) -> None:
+    """The heights of #3040, and that they are reached as the leaves change."""
+    report = supy.validate_config(_edited(edits), mode="public", forcing="off")
+    (message,) = [i.message for i in report.errors if i.rule_id == rule_id]
+    for fact in facts:
+        assert fact in message
+
+    start = {**edits, **_porosity(0.1, 0.1, 0.6)}
+    report = supy.validate_config(_edited(start), mode="public", forcing="off")
+    (message,) = [i.message for i in report.errors if i.rule_id == rule_id]
+    assert "porosity" not in message
 
 
 def test_messages_name_the_heights_and_the_missing_canopy() -> None:

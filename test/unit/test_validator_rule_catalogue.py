@@ -847,10 +847,6 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         verdict="cannot_run",
         yaml_path="sites[0].properties.z",
         applies_quiet=_QUIET_DEFAULT,
-        not_applicable=_run_in_memory(
-            _set(("roughness_length_momentum",), "macdonald", _physics),
-            cacheable=True,
-        ),
     ),
     "forced_rsl_canopy": RuleCaseSpec(
         reports=_run_in_memory(_forced_rsl(canopy=False)),

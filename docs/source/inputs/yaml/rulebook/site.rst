@@ -23,7 +23,7 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
      - Check population, fossil fuel fractions and emissions profile finiteness.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Forcing height above roughness <validation-rule-forcing-height-above-roughness>`
-     - Keep ``z`` above ``zdm_in`` by more than the roughness length ``z0m_in``.
+     - Keep ``z`` above the displacement height by more than the roughness length.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Forcing measurement height <validation-rule-forcing-height>`
      - Validate the forcing height against building and effective RSL canopy height.
@@ -84,22 +84,24 @@ Forcing height above roughness
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``forcing_height_above_roughness``
 
-*Applies when:* roughness_length_momentum is fixed (1).
+Keep ``z`` above the displacement height by more than the roughness length.
 
-Keep ``z`` above ``zdm_in`` by more than the roughness length ``z0m_in``.
+With ``roughness_length_momentum: fixed`` the two heights are ``zdm_in`` and
+``z0m_in``. With the other methods they are the heights the model computes
+from the land cover, the heights and frontal areas of buildings and trees,
+and the porosity of the trees. The porosity of deciduous trees changes with
+their leaves, so ``z`` must be high enough for every porosity they can reach
+during a run, whatever the season of the run.
 
-- The margin is the kernel's: ``z - zdm_in`` must exceed ``z0m_in`` times
-  ``exp(0.001)``.
-- Roughness methods that compute the two heights from morphology are not
-  checked.
-- A missing, null or non-numeric ``z``, ``zdm_in`` or ``z0m_in`` is left to
-  its own checks.
+- The margin is the kernel's: ``z`` minus the displacement height must
+  exceed the roughness length times ``exp(0.001)``.
+- A missing, null or non-numeric input is left to its own checks.
 
 .. container:: rulebook-refs
 
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.wrong_order`
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`forcing.height_below_canopy`, :term:`value.wrong_order`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`sites[*].properties.z <siteproperties.z>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`model.physics.frontal_area_index <modelphysics.frontal_area_index>`, :input:option:`sites[*].properties.z <siteproperties.z>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`, :input:option:`sites[*].properties.surfacearea <siteproperties.surfacearea>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>`, :input:option:`sites[*].initial_states.dectr.porosity_id <initialstatedectr.porosity_id>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`
 
 .. _validation-rule-forcing-height:
 
@@ -120,6 +122,9 @@ number strictly above the mean building height ``bldgh`` (``z <= 0`` or
 active (``roughness_sublayer`` is 1 or auto-selected under 2), ``z`` must
 also strictly exceed the porosity-weighted effective canopy height
 ``zH_RSL`` combining buildings and trees (matching kernel error 119).
+The canopy height changes with the leaves of deciduous trees, so it is the
+highest over the porosity they can reach during a run, whatever the season
+of the run.
 Recommended bounds lie between a lower and an upper multiple of ``bldgh``:
 the lower multiple is 2 when the building fraction ``sfr`` is below 0.35
 and 1.5 otherwise, and the upper multiple is 5. Values above the canopy

@@ -1459,30 +1459,63 @@ def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
 _RSL_ZH_MIN = 2.0  # Minimum effective RSL canopy height [m] (suews_phys_rslprof.f95)
 
 
-def _rsl_plan_areas(site) -> tuple[float, float, float]:
-    """Return the building, evergreen and deciduous shares of the RSL plan area.
+def initial_dectr_porosity(site) -> float:
+    """Return the deciduous porosity a run starts with.
 
-    Mirrors ``suews_phys_resist.f95``: tree fractions are weighted by one minus
-    their porosity. The kernel reads the deciduous porosity from the initial
-    state, so an omitted ``porosity_id`` takes the state schema default, as a
-    constructed model does. A fraction with no usable value counts as zero.
+    An omitted ``porosity_id`` takes the state schema default, as a constructed
+    model does.
     """
     init_dectr = unwrap_entry(site.initial_states.get("dectr"))
-    por_dectr = (
+    porosity = (
         _as_float(get_value_safe(init_dectr, "porosity_id"))
         if isinstance(init_dectr, Mapping)
         else None
     )
-    if por_dectr is None:
-        por_dectr = InitialStateDectr.model_fields["porosity_id"].default
-    return (
-        max(site.surface_sfr("bldgs") or 0.0, 0.0),
-        max(site.surface_sfr("evetr") or 0.0, 0.0) * (1.0 - POROSITY_EVETR),
-        max(site.surface_sfr("dectr") or 0.0, 0.0) * (1.0 - por_dectr),
+    if porosity is None:
+        porosity = InitialStateDectr.model_fields["porosity_id"].default
+    return porosity
+
+
+def seasonal_dectr_porosities(site) -> tuple[float, ...]:
+    """Return porosities deciduous trees can reach in a run, lowest to highest.
+
+    Mirrors ``update_Veg``, which keeps the porosity between
+    ``porosity_min_deciduous`` and ``porosity_max_deciduous``, and within 0.1
+    to 0.9. Values between the limits are returned too, because the RSL branch
+    can be active only there. Empty without deciduous trees or usable limits.
+    """
+    dectr = site.model_surface("dectr")
+    if not isinstance(dectr, Mapping) or not (site.surface_sfr("dectr") or 0.0) > 0.0:
+        return ()
+    lowest, highest = (
+        _as_float(site.surface_field("dectr", dectr, key))
+        for key in ("porosity_min_deciduous", "porosity_max_deciduous")
+    )
+    if lowest is None or highest is None or lowest > highest:
+        return ()
+    lowest, highest = max(lowest, 0.1), min(highest, 0.9)
+    steps = 16
+    return tuple(
+        lowest + (highest - lowest) * step / steps for step in range(steps + 1)
     )
 
 
-def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | None:
+def _rsl_plan_areas(site, porosity_dectr: float) -> tuple[float, float, float]:
+    """Return the building, evergreen and deciduous shares of the RSL plan area.
+
+    Mirrors ``suews_phys_resist.f95``: tree fractions are weighted by one minus
+    their porosity. A fraction with no usable value counts as zero.
+    """
+    return (
+        max(site.surface_sfr("bldgs") or 0.0, 0.0),
+        max(site.surface_sfr("evetr") or 0.0, 0.0) * (1.0 - POROSITY_EVETR),
+        max(site.surface_sfr("dectr") or 0.0, 0.0) * (1.0 - porosity_dectr),
+    )
+
+
+def _effective_rsl_canopy_height(
+    site, rslmethod_val: int | None, porosity_dectr: float
+) -> float | None:
     """Return effective RSL canopy height ``zH_RSL`` when the RSL branch is active.
 
     Mirrors ``suews_phys_resist.f95`` (PAI and porosity-weighted ``Zh``) and
@@ -1511,7 +1544,7 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
         else None
     )
 
-    w_bldg, w_evetr, w_dectr = _rsl_plan_areas(site)
+    w_bldg, w_evetr, w_dectr = _rsl_plan_areas(site, porosity_dectr)
     pai = min(max(w_bldg + w_evetr + w_dectr, 0.0), 1.0)
     if pai <= 0.0:
         return _RSL_ZH_MIN if rslmethod_val == 1 else None
@@ -1583,7 +1616,8 @@ def validate_forced_rsl_canopy(context) -> List[ValidationResult]:
     results: List[ValidationResult] = []
     for site in context.view.sites:
         fractions = [site.surface_sfr(name) for name in ("bldgs", "evetr", "dectr")]
-        if None in fractions or sum(_rsl_plan_areas(site)) > 0.0:
+        plan_areas = _rsl_plan_areas(site, initial_dectr_porosity(site))
+        if None in fractions or sum(plan_areas) > 0.0:
             continue
         results.append(
             ValidationResult(
@@ -1644,6 +1678,9 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     active (``roughness_sublayer`` is 1 or auto-selected under 2), ``z`` must
     also strictly exceed the porosity-weighted effective canopy height
     ``zH_RSL`` combining buildings and trees (matching kernel error 119).
+    The canopy height changes with the leaves of deciduous trees, so it is the
+    highest over the porosity they can reach during a run, whatever the season
+    of the run.
     Recommended bounds lie between a lower and an upper multiple of ``bldgh``:
     the lower multiple is 2 when the building fraction ``sfr`` is below 0.35
     and 1.5 otherwise, and the upper multiple is 5. Values above the canopy
@@ -1708,7 +1745,24 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
             )
             continue
 
-        zh_rsl = _effective_rsl_canopy_height(site, rslmethod_val)
+        # The highest canopy the trees can give, not only the one at the start.
+        zh_by_porosity = [
+            (height, porosity)
+            for porosity in (
+                initial_dectr_porosity(site),
+                *seasonal_dectr_porosities(site),
+            )
+            if (height := _effective_rsl_canopy_height(site, rslmethod_val, porosity))
+            is not None
+        ]
+        zh_rsl, porosity_zh = max(
+            zh_by_porosity, key=lambda pair: pair[0], default=(None, None)
+        )
+        zh_season = (
+            f" once the porosity of the deciduous trees reaches {porosity_zh:.2g}"
+            if porosity_zh not in {None, initial_dectr_porosity(site)}
+            else ""
+        )
 
         bldgs = site.model_surface("bldgs")
         bldgh = _as_float(bldgs.get("bldgh")) if isinstance(bldgs, Mapping) else None
@@ -1729,7 +1783,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                         site_gridid=site_gridid,
                         message=(
                             f"Site '{site_name}': forcing height z={z} must exceed "
-                            f"effective RSL canopy height zH_RSL={zh_rsl:.2f}."
+                            f"effective RSL canopy height zH_RSL={zh_rsl:.2f}{zh_season}."
                         ),
                         suggested_value=(
                             f"Increase z above effective RSL canopy height {zh_rsl:.2f} m."
@@ -1818,7 +1872,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                     site_gridid=site_gridid,
                     message=(
                         f"Site '{site_name}': forcing height z={z} must exceed "
-                        f"effective RSL canopy height zH_RSL={zh_rsl:.2f}."
+                        f"effective RSL canopy height zH_RSL={zh_rsl:.2f}{zh_season}."
                     ),
                     suggested_value=(
                         f"Increase z above effective RSL canopy height {zh_rsl:.2f} m."

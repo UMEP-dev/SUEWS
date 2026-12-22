@@ -58,9 +58,7 @@ def _indexed_site_mappings(raw_data: Any) -> list[tuple[int, Mapping[str, Any]]]
         ]
     if isinstance(sites, Sequence) and not isinstance(sites, (str, bytes)):
         return [
-            (idx, site)
-            for idx, site in enumerate(sites)
-            if isinstance(site, Mapping)
+            (idx, site) for idx, site in enumerate(sites) if isinstance(site, Mapping)
         ]
     return []
 
@@ -226,24 +224,131 @@ def check_roughness_length_order(z0m: Any, zdm: Any, site_name: str) -> str | No
     return None
 
 
+def forcing_height_gap_too_small(z: float, zdm: float, z0m: float) -> bool:
+    """Return True when the kernel stops on ``z`` for these two heights.
+
+    ``SUEWS_cal_RoughnessParameters`` stops when ``z - zdm`` is negative, and
+    ``cal_Stab`` when ``log((z - zdm) / z0m) < 0.001``.
+    """
+    return z - zdm <= max(z0m * math.exp(0.001), 0.0)
+
+
 def check_forcing_height_gap(z: Any, zdm: Any, z0m: Any, site_name: str) -> str | None:
     """Return the finding when ``z - zdm_in`` is not above ``z0m_in``.
 
-    Uses the kernel's own margin: ``cal_Stab`` stops when
-    ``log((z - zdm) / z0m) < 0.001``, and ``SUEWS_cal_RoughnessParameters``
-    stops when ``z - zdm`` is negative. Only finite real numbers are compared.
+    Only finite real numbers are compared.
     """
     if not all(_is_finite_real_number(value) for value in (z, zdm, z0m)):
         return None
-    gap = float(z) - float(zdm)
-    needed = float(z0m) * math.exp(0.001)
-    if gap > needed and gap > 0.0:
+    if not forcing_height_gap_too_small(float(z), float(zdm), float(z0m)):
         return None
+    needed = max(float(z0m) * math.exp(0.001), 0.0)
     return (
         f"{site_name}: forcing height z ({z}) must lie above the displacement "
         f"height zdm_in ({zdm}) by more than the roughness length z0m_in ({z0m}); "
-        f"z - zdm_in is {gap:g} and must exceed {max(needed, 0.0):g}"
+        f"z - zdm_in is {float(z) - float(zdm):g} and must exceed {needed:g}"
     )
+
+
+#: Roughness length [m] of the surfaces without buildings or trees
+#: (``SUEWS_cal_RoughnessParameters``).
+_SMOOTH_ROUGHNESS_LENGTH: Mapping[str, float] = {
+    "paved": 0.003,
+    "grass": 0.02,
+    "bsoil": 0.002,
+    "water": 0.0005,
+}
+#: Frontal to plan area of a tree crown: ``fai_coef_tree_crown`` in the kernel.
+_CROWN_FRONTAL_RATIO = 2.0 * 0.65 / (math.pi * 0.25)
+
+
+def modelled_frontal_area_index(
+    fractions: Mapping[str, float], height_bldgs: float, surface_area: float
+) -> dict[str, float]:
+    """Return the frontal area index per surface as ``frontal_area_index: modelled``.
+
+    Tree values are those of a solid crown, before the crown porosity.
+    """
+    return {
+        "bldgs": math.sqrt(fractions["bldgs"] / surface_area) * height_bldgs,
+        "evetr": _CROWN_FRONTAL_RATIO * fractions["evetr"],
+        "dectr": _CROWN_FRONTAL_RATIO * fractions["dectr"],
+    }
+
+
+def computed_roughness_heights(
+    method: int,
+    fractions: Mapping[str, float],
+    heights: Mapping[str, float],
+    frontal_area_index: Mapping[str, float],
+    solidity: Mapping[str, float],
+) -> tuple[float, float]:
+    """Return the displacement height and roughness length the kernel computes.
+
+    Mirrors ``SUEWS_cal_RoughnessParameters`` for ``roughness_length_momentum``
+    2, 3 and 4.
+
+    Parameters
+    ----------
+    method : int
+        ``roughness_length_momentum`` code: 2, 3 or 4.
+    fractions : mapping
+        Land cover fraction of each of the seven surfaces.
+    heights, frontal_area_index, solidity : mapping
+        Height [m], frontal area index and one minus porosity of ``bldgs``,
+        ``evetr`` and ``dectr``.
+
+    Returns
+    -------
+    tuple of float
+        Displacement height and roughness length [m].
+    """
+    plan = {name: fractions[name] * solidity[name] for name in solidity}
+    pai = min(max(sum(plan.values()), 0.0), 1.0)
+    smooth = sum(
+        length * fractions[name] for name, length in _SMOOTH_ROUGHNESS_LENGTH.items()
+    )
+    if pai <= 0.0:
+        return 0.0, smooth
+    zh = sum(heights[name] * area for name, area in plan.items()) / pai
+
+    if method == 2:
+        zdm, z0m = 0.7 * zh, 0.1 * zh
+    elif method == 3:
+        built = fractions["bldgs"]
+        relative = 1.0 + 4.43 ** (-built) * (built - 1.0)
+        fai = max(
+            sum(
+                frontal_area_index[name] * solidity[name]
+                for name in solidity
+                if fractions[name] > 0.0
+            ),
+            1e-5,
+        )
+        drag = 0.5 * 1.2 / 0.4**2 * (1.0 - relative) * fai
+        zdm = relative * zh
+        z0m = (1.0 - relative) * math.exp(-(drag**-0.5)) * zh if drag > 0.0 else 0.0
+    else:
+
+        def sigmoid(value: float) -> float:
+            return 1.0 / (1.0 + math.exp(-value))
+
+        zdm = zh * (
+            -0.182
+            + 0.722 * sigmoid(-1.16 + 3.89 * pai)
+            + 0.493 * sigmoid(-5.17 + 32.7 * pai)
+        )
+        dense = min(pai, 0.7)
+        z0m = zh * (
+            0.00208
+            + 0.0165 * dense
+            + 2.52 * dense**2
+            + 3.21 * dense**3
+            - 43.6 * dense**4
+            + 76.5 * dense**5
+            - 40.0 * dense**6
+        )
+    return zdm * pai, z0m * pai + smooth
 
 
 # ---------------------------------------------------------------------------

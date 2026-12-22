@@ -315,9 +315,7 @@ Run, forcing and output codes
    forcing.height_below_canopy
       Forcing measurement height lies at or below the urban canopy or displacement height.
 
-      *Reported by:* :ref:`Forcing measurement height <validation-rule-forcing-height>`
-
-      *Related settings:* :input:option:`sites[*].properties.z <siteproperties.z>`
+      *Reported by:* :ref:`Forcing height above roughness <validation-rule-forcing-height-above-roughness>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`
 
    forcing.height_unchecked
       Forcing measurement height could not be checked against canopy height from the supplied inputs.

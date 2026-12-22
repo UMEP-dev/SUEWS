@@ -29,20 +29,11 @@ kernel:
     stops: 3
     refused_by: [data_model, forcing_height_above_roughness, forcing_height]
     known_gap: >-
-      With a roughness length method other than fixed, and without the RSL
-      profile, z may lie below a displacement height that comes from trees.
-      The first rule covers fixed roughness only, and forcing_height then
-      compares z with the building height only. With method 4, the displacement
-      height itself is negative where buildings and trees cover about 1 % of
-      the site or less.
+      With roughness method 4, the displacement height itself is negative where
+      buildings and trees cover about 1 % of the site or less, whatever z is.
   17:  # z - zd not above the roughness length
     stops: 1
     refused_by: [forcing_height_above_roughness, forcing_height]
-    known_gap: >-
-      With a roughness length method other than fixed, z may lie above the
-      displacement height by less than the roughness length: under trees, as
-      for code 14, and with z just above the roofs of a site that buildings
-      cover completely (method 4).
   21:  # missing or NaN net radiation passed to OHM
     stops: 2
     refused_by: [forcing_check]
@@ -178,10 +169,6 @@ kernel:
   119:  # forcing height inside the canopy of the RSL scheme
     stops: 2
     refused_by: [forcing_height]
-    known_gap: >-
-      The rule uses the initial porosity of deciduous trees. Where they are
-      taller than the buildings, the canopy height of the scheme grows as their
-      leaves come out, and can pass z during the run.
   120:  # STEBBS anthropogenic heat without its required schemes
     stops: 2
     refused_by: [option_dependencies]

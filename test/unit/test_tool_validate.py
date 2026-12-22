@@ -76,3 +76,68 @@ def test_executable_missing_returns_error_envelope(
     monkeypatch.setattr(subprocess, "run", fake_run)
     result = validate_config(str(config), project_root=str(tmp_path))
     assert result["status"] == "error"
+
+
+def _record_cli(monkeypatch: pytest.MonkeyPatch) -> list:
+    calls: list = []
+
+    original_run = subprocess.run
+
+    def fake_run(cmd, **kwargs):
+        if cmd[0] == "git":  # Provenance for a tool-side error envelope.
+            return original_run(cmd, **kwargs)
+        calls.append(cmd)
+        return subprocess.CompletedProcess(
+            args=cmd, returncode=1, stdout=json.dumps({"status": "error"}), stderr=""
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    return calls
+
+
+@pytest.mark.parametrize(
+    "content",
+    [None, b"name: \xff\n", b"", b"model: [1, 2]\n", b"model:\n  control: 3\n"],
+    ids=["missing", "not-utf8", "empty", "model-not-mapping", "control-not-mapping"],
+)
+def test_a_document_problem_is_left_to_the_command(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: bytes | None
+) -> None:
+    """The command reports these in its own envelope (gh#2874)."""
+    from suews_mcp.tools import validate_config
+
+    config = tmp_path / "config.yml"
+    if content is not None:
+        config.write_bytes(content)
+    calls = _record_cli(monkeypatch)
+
+    result = validate_config(str(config), project_root=str(tmp_path))
+
+    assert result == {"status": "error"}
+    assert [cmd[-1] for cmd in calls] == [str(config)]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"model:\n  control:\n    forcing:\n      file: ../outside.txt\n",
+        b"model:\n  control:\n    forcing_file: ../outside.txt\n",
+    ],
+    ids=["forcing-file", "flat-spelling"],
+)
+def test_a_reference_outside_the_root_is_still_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: bytes
+) -> None:
+    from suews_mcp.tools import validate_config
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (tmp_path / "outside.txt").touch()
+    (project / "config.yml").write_bytes(content)
+    calls = _record_cli(monkeypatch)
+
+    result = validate_config("config.yml", project_root=str(project))
+
+    assert result["status"] == "error"
+    assert any("outside the project root" in str(e) for e in result["errors"])
+    assert calls == []

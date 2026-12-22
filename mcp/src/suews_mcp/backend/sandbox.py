@@ -162,13 +162,23 @@ class ProjectRoot:
                 pending.extend(current.iterdir())
         return resolved
 
-    def check_config(self, path: Path) -> None:
+    def check_config(self, path: Path, *, defer_document_errors: bool = False) -> None:
         """Confine forcing references using the inspector's config-relative base.
 
         The file is read with the converter's bounded loader, so an alias
         bomb or a recursive alias is refused before the document is built;
         a document the preflight cannot read safely is refused rather than
         passed on unconfined.
+
+        Malformed YAML is always left to the command. With
+        *defer_document_errors*, so is a file that cannot be read, is not
+        UTF-8 text, or does not hold ``model`` and ``control`` as mappings
+        (an empty file, for example): the command reports it in its own
+        envelope. Only a caller whose command reads no file the
+        configuration names may defer (``suews validate --dry-run`` with
+        forcing off). A document the bounded loader refuses as unsafe and a
+        reference that resolves outside the project root are refused
+        whatever the flag.
         """
         import yaml
 
@@ -198,17 +208,30 @@ class ProjectRoot:
             )
             if isinstance(value, dict):
                 value = value.get("value")
-            for reference in value if isinstance(value, list) else [value]:
-                if isinstance(reference, str):
-                    self.resolve(path.parent / reference)
         except yaml.YAMLError:
             # SUEWSConfig.from_yaml uses the same safe loader, so malformed
             # YAML cannot reach an embedded file read. Keep CLI diagnostics.
             return
         except (OSError, ValueError, AttributeError, YamlUpgradeError) as exc:
+            # A decode failure is a ValueError; an unsafe document (an alias
+            # bomb, a recursive alias, a duplicated key) is a ValueError or a
+            # YamlUpgradeError too, and is never deferred.
+            if defer_document_errors and isinstance(
+                exc, (OSError, UnicodeDecodeError, AttributeError)
+            ):
+                return
             raise SUEWSMCPSandboxError(
                 f"Cannot preflight config {path}: {exc}"
             ) from exc
+        # Confinement is never deferred.
+        for reference in value if isinstance(value, list) else [value]:
+            if isinstance(reference, str):
+                try:
+                    self.resolve(path.parent / reference)
+                except (OSError, ValueError) as exc:
+                    raise SUEWSMCPSandboxError(
+                        f"Cannot preflight config {path}: {exc}"
+                    ) from exc
 
     def check_runcontrol(self, path: Path, *, versioned: bool = False) -> None:
         """Check the canonical namelist and table paths used by conversion."""

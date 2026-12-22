@@ -19,7 +19,8 @@
 # when a run shows otherwise.
 #
 # Not counted: size mismatches inside the bridge (BadBuffer and BadState), a
-# bridge refusal with another code than -1, the single refusals of the YAML
+# bridge refusal with another code than -1, a saved state that cannot be read
+# or written (the checkpoint errors in error.rs), the single refusals of the YAML
 # reader (yaml_config.rs), which sim.rs passes on as one stop, and Fortran STOP
 # statements, which SUEWS code may not use.
 
@@ -65,7 +66,8 @@ kernel:
       checked.
     known_gap: >-
       With snow on, an initial soil store above the capacity is not moved to
-      runoff on paved and building surfaces.
+      runoff on paved and building surfaces. A negative soil_store_capacity
+      also passes the check.
   71:  # unknown conductance model
     stops: 1
     refused_by: [data_model]
@@ -114,7 +116,12 @@ kernel:
       under snow.
   110:  # non-finite input to the stability solve
     stops: 1
-    not_reachable: Inputs are finite, so this needs a numerical failure in the run.
+    not_reachable: >-
+      Inputs are finite, so this needs a numerical failure in the run.
+    known_gap: >-
+      Such failures have been seen with EHC storage heat, on a site that
+      buildings cover completely with momentum roughness 3, and with a very
+      small roughness length and heat roughness 3.
   111:  # SPARTACUS geometry, stream or region counts, or a failure in its solver
     stops: 19
     refused_by: [spartacus_geometry, vertical_layer_dimensions, spartacus_inputs_present]
@@ -131,6 +138,9 @@ kernel:
     not_reachable: >-
       The stability solve returns a finite value, and the functions that hold on
       one side of neutral only are called on that side.
+    known_gap: >-
+      A frontal area index far above any real one (1e6) with roughness_sublayer
+      1 makes z/L non-finite.
   113:  # unknown momentum roughness method
     stops: 2
     refused_by: [data_model]
@@ -159,7 +169,7 @@ kernel:
       An initial lai_id of 0 with a positive lai_min, when growth or senescence
       is under way on the first day; growth or senescence exponents so large
       that the result overflows; and a site that buildings cover completely,
-      with momentum roughness 3 and without the RSL profile.
+      with OHM storage heat, momentum roughness 3 and no RSL profile.
   118:  # timestep changed inside a day
     stops: 1
     not_reachable: >-

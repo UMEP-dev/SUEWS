@@ -30,8 +30,12 @@ LEDGER = Path(__file__).with_name("kernel_stop_ledger.yml")
 FORTRAN_DIRS = ("src/suews/src", "src/suews/ext_lib", "src/suews_bridge/c_api")
 ERROR_MODULE = "src/suews/src/suews_ctrl_error.f95"
 BRIDGE = "src/suews_bridge/src/sim.rs"
-# The SPARTACUS library's own command-line program is not part of SUEWS.
-STANDALONE = "src/suews/ext_lib/spartacus-surface/driver"
+# Parts of the SPARTACUS library that SUEWS does not compile: its command-line
+# program and its file access.
+NOT_COMPILED = {
+    "src/suews/ext_lib/spartacus-surface/driver",
+    "src/suews/ext_lib/spartacus-surface/utilities/easy_netcdf.F90",
+}
 
 # Checks that are not catalogue rules; the ledger's header explains them.
 OTHER_CHECKS = {"data_model", "forcing_check", "restart_readiness"}
@@ -90,9 +94,9 @@ def _kernel_stops() -> Stops:
     stops: Stops = defaultdict(list)
     for folder in FORTRAN_DIRS:
         for path in sorted((ROOT / folder).rglob("*")):
-            if (
-                path.suffix.lower() not in {".f95", ".f90"}
-                or ROOT / STANDALONE in path.parents
+            relative = path.relative_to(ROOT)
+            if path.suffix.lower() not in {".f95", ".f90"} or any(
+                relative.is_relative_to(part) for part in NOT_COMPILED
             ):
                 continue
             text = _fortran_code(path)

@@ -335,7 +335,7 @@ def test_review_advised_renders_absorbed_land_cover_fix_when_value_matches_sum()
     )
     assert "## REVIEW ADVISED" in rendered
     assert (
-        "   Suggested fix (made by --science-fixes apply): "
+        "   Suggested fix (--science-fixes apply can make it): "
         "sites[0].properties.land_cover.paved: sfr 0.9999 -> 0.99995"
     ) in rendered.splitlines()
 
@@ -380,8 +380,17 @@ def _update_lines(*issues):
             {"current_value": 0.9999, "suggested_value": 0.9999500000000001},
             "x 0.9999 -> 0.99995",
         ),
-        ({"current_value": "nan", "suggested_value": 4.5}, "x nan -> 4.5"),
+        ({"current_value": "nan", "suggested_value": 4.5}, "x 'nan' -> 4.5"),
+        ({"current_value": float("nan"), "suggested_value": 4.5}, "x nan -> 4.5"),
         ({"current_value": "ten", "suggested_value": 4.5}, "x ten -> 4.5"),
+        ({"current_value": "", "suggested_value": 4.5}, "x '' -> 4.5"),
+        ({"current_value": 9999.7, "suggested_value": 9.0}, "x 10000 -> 9"),
+        # A change of type or length alone is still visible as a change.
+        ({"current_value": "0", "suggested_value": 0}, "x '0' -> 0"),
+        (
+            {"current_value": 4.793333530426025, "suggested_value": [4.793333530426025] * 5},
+            "x 4.793 -> 5 values of 4.793",
+        ),
         ({"current_value": 785000.4, "suggested_value": 9.0}, "x 785000 -> 9"),
         ({"current_value": 86, "suggested_value": 85, "unit": "1"}, "x 86 -> 85"),
         ({"suggested_value": True}, "x not set -> true"),
@@ -452,17 +461,44 @@ def test_updates_are_grouped_by_source_reason_and_site() -> None:
     ]
 
 
+@pytest.mark.parametrize("gridid", [1, None])
+def test_sites_that_share_a_grid_id_keep_their_own_lines(gridid) -> None:
+    values = {"current_value": 2, "suggested_value": 1}
+    suffix = "" if gridid is None else " at site [1]"
+    assert _update_lines(
+        _suggested(("sites[0].a.x", values), gridid=gridid),
+        _suggested(("sites[1].a.x", values), gridid=gridid),
+    )[2:] == [f"   sites[{i}].a{suffix}: x 2 -> 1" for i in range(2)]
+
+
+def test_a_change_that_an_apply_run_did_not_make_is_not_reported_as_made() -> None:
+    """An error elsewhere stops the fixes; the report must not claim them."""
+    text = (files("supy") / "sample_data" / "sample_config.yml").read_text(
+        encoding="utf-8"
+    )
+    config = yaml.safe_load(text)
+    properties = config["sites"][0]["properties"]
+    properties["anthropogenic_emissions"]["enddls"] = None
+    config["model"]["physics"]["stebbs"]["enabled"] = True  # Not open to this mode.
+    report = validate_config(config, science_fixes="apply")
+    assert not report.applied_fixes
+    assert (
+        "   Suggested fix (--science-fixes apply can make it): "
+        "sites[0].properties.anthropogenic_emissions at site [1]: enddls null -> 302"
+    ) in report.to_text().splitlines()
+
+
 @pytest.mark.parametrize("severity", [SEVERITY_ERROR, SEVERITY_WARNING, SEVERITY_INFO])
 def test_guidance_is_told_apart_from_a_change_a_tool_makes(severity) -> None:
     change = ("sites[0].a.x", {"current_value": 9.0, "suggested_value": 7.0})
     tool = _suggested(change, severity=severity, suggested_value=7.0)
     guidance = _suggested(severity=severity, suggested_value="Set x by hand")
     lines = _update_lines(tool, guidance)
-    assert [line for line in lines if "made by --science-fixes apply" in line] == [
-        "   Suggested fix (made by --science-fixes apply): "
+    assert [line for line in lines if "--science-fixes apply can make it" in line] == [
+        "   Suggested fix (--science-fixes apply can make it): "
         "sites[0].a at site [1]: x 9 -> 7"
     ]
-    # Guidance is written for errors only; other findings say it in the message.
+    # Guidance is written for errors only, to keep the report short.
     by_hand = "   Suggested fix (guidance): Set x by hand"
     assert (by_hand in lines) == (severity == SEVERITY_ERROR)
 
@@ -486,4 +522,11 @@ def test_sample_updates_are_short_and_name_every_position(science_fixes) -> None
     for issue in updates:
         for change in issue.changes:
             *_, position, field = change["yaml_path"].split(".")
-            assert any(position in line and field in line for line in lines)
+            proposed = change["suggested_value"]
+            shown = "null" if proposed is None else ""
+            if isinstance(proposed, list):  # The temperature profiles.
+                shown = f"{proposed[0]:.4g} {change['unit']}"
+            assert any(
+                position in line and field in line and line.endswith(shown)
+                for line in lines
+            )

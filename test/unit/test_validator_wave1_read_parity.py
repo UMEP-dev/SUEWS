@@ -2721,7 +2721,7 @@ def test_r16_co2_display():
         "profile.holiday.a",
     ]
     assert item.old_value.endswith("4 related parameters - " + ", ".join(paths))
-    assert "4 related parameters" in item.message
+    assert item.message == "CO2 fluxes are switched off, so these parameters are not used"
     assert list(item.patches[0].old_value) == paths
     assert nullify_tree_in_place(deepcopy(block)) == paths
 

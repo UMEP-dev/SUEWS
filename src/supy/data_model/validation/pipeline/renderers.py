@@ -76,9 +76,16 @@ def _scalar_text(value: Any, digits: int) -> str:
     if isinstance(value, bool):
         return str(value).lower()
     if isinstance(value, float):
-        whole = 10**digits <= abs(value) < 1e15
-        return f"{value:.0f}" if whole else f"{value:.{digits}g}"
-    return " ".join(str(value).split())
+        text = f"{value:.{digits}g}"
+        return f"{value:.0f}" if 10**digits <= abs(float(text)) < 1e15 else text
+    text = " ".join(str(value).split())
+    if isinstance(value, str):
+        try:
+            float(text or 0)
+        except ValueError:
+            return text
+        return f"'{text}'"  # Text that would read as a number, or as nothing.
+    return text
 
 
 def _value_text(value: Any, digits: int = _DISPLAY_DIGITS) -> str:
@@ -87,7 +94,9 @@ def _value_text(value: Any, digits: int = _DISPLAY_DIGITS) -> str:
     if not leaves:
         return "empty"
     first = leaves[0]
-    if all(v == first and isinstance(v, bool) == isinstance(first, bool) for v in leaves):
+    if len(leaves) == 1 or all(
+        v == first and isinstance(v, bool) == isinstance(first, bool) for v in leaves
+    ):
         return _scalar_text(first, digits)
     if len(leaves) > _LISTED_VALUES:
         return f"{len(leaves)} values"
@@ -96,6 +105,13 @@ def _value_text(value: Any, digits: int = _DISPLAY_DIGITS) -> str:
 
 def _value_pair(current: Any, proposed: Any) -> tuple[str, str]:
     """Return both values with enough digits to show the size of the change."""
+    if _value_text(current, 17) == _value_text(proposed, 17):  # Only the shape changes.
+        texts = _value_text(current), _value_text(proposed)
+        sizes = len(list(_leaves(current))), len(list(_leaves(proposed)))
+        return tuple(
+            text if size == 1 else f"{size} values of {text}"
+            for text, size in zip(texts, sizes, strict=True)
+        )
     for digits in range(_DISPLAY_DIGITS, 18):
         pair = _value_text(current, digits), _value_text(proposed, digits)
         if pair[0] == pair[1]:
@@ -173,16 +189,16 @@ def _joined_paths(paths: Sequence[str]) -> str:
 def _change_lines(issues: Sequence[Issue]) -> list[str]:
     """Return one line per set of positions that *issues* change in the same way.
 
-    Every line belongs to one site.
+    Every line belongs to one site, also where two sites share a grid ID.
     """
-    by_site: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    by_site: dict[tuple[str, str], dict[str, list[dict[str, Any]]]] = {}
     for issue in issues:
         for change in _field_changes(issue.changes):
             parent = str(change["yaml_path"]).rpartition(".")[0]
-            site = by_site.setdefault(_site_suffix(issue), {})
+            site = by_site.setdefault((parent.split(".")[0], _site_suffix(issue)), {})
             site.setdefault(parent, []).append(change)
     lines: list[str] = []
-    for suffix, parents in by_site.items():
+    for (_, suffix), parents in by_site.items():
         alike: dict[str, list[str]] = {}
         for parent, changes in parents.items():
             alike.setdefault(_changes_text(changes), []).append(parent)
@@ -193,19 +209,23 @@ def _change_lines(issues: Sequence[Issue]) -> list[str]:
 
 
 def _render_tool_change(issue: Issue) -> list[str]:
-    """Return the change ``--science-fixes apply`` makes for *issue*, if there is one."""
+    """Return the change ``--science-fixes apply`` can make for *issue*, if any.
+
+    An apply run that stops at another error leaves the change unmade, so the
+    text does not say that it was made.
+    """
     if issue.action_kind != "tool_apply":
         return []
     return [
-        f"   Suggested fix (made by --science-fixes apply): {line}"
+        f"   Suggested fix (--science-fixes apply can make it): {line}"
         for line in _change_lines([issue])
     ]
 
 
 def _render_fix(issue: Issue) -> list[str]:
-    """Return what to do about *issue*: a change a tool makes, or guidance."""
+    """Return what to do about *issue*: a change a tool can make, or guidance."""
     if issue.action_kind == "guidance":
-        return [f"   Suggested fix (guidance): {_value_text(issue.suggested_value)}"]
+        return [f"   Suggested fix (guidance): {issue.suggested_value}"]
     return _render_tool_change(issue)
 
 

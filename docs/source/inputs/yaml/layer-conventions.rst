@@ -5,8 +5,7 @@
 Vertical and Material Layer Conventions
 =======================================
 
-SUEWS (Surface Urban Energy and Water Balance Scheme) uses the word *layer*
-for two independent coordinates: vertical position
+SUEWS uses the word *layer* for two independent coordinates: vertical position
 above ground and position from the exposed surface inward. Keeping these
 coordinates separate is important when defining roof and wall properties and
 when choosing a storage-heat or radiation method.
@@ -38,8 +37,8 @@ be zero in layers starting at or above the tallest tree crown.
 The default NARP sample is not a SPARTACUS reference configuration.
 Changing the radiation selector alone fails validation, because SPARTACUS with
 buildings also needs a storage-heat method that resolves roofs and walls: EHC
-(``5``) or STEBBS (``7``). With EHC selected as well, the sample's geometry
-passes validation and a short regression run; this does not establish
+(``5``) or STEBBS (``7``). With ``net_radiation`` ``1003`` and EHC, the sample's
+geometry passes validation and a short regression run; this does not establish
 observational validity for the resulting configuration.
 
 **Material layers** (``thermal_layers`` in YAML) are five layers ordered from

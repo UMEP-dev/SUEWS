@@ -341,7 +341,9 @@ and units are unchanged. ``temperature_air_indoor_initial`` stays under
 
 - **Migration**: ``suews schema migrate`` moves both fields together with any
   ``ref``. If a file gives a field in both places with different values, the
-  migration stops; remove the value you do not want and run it again.
+  migration stops; remove the value you do not want and run it again. A file
+  that has no ``schema_version`` or already says ``2026.6.dev32`` is not
+  converted when it is loaded, so move the fields yourself.
 - **Smaller configurations**: DyOHM, and EHC with explicit coupling, no longer
   need a ``properties.stebbs`` block when STEBBS is off.
 
@@ -608,9 +610,10 @@ configuration, and legacy tables:
   (``sites[*].properties.vertical_layers.walls[*]``, default ``0.0``).
 
 Both owning fields take a number. An explicit ``null`` or ``{value: null}``
-stops migration to ``2026.6.dev22`` or later with a ``YamlUpgradeError``. On
-direct loading it is an error only when ``net_radiation`` selects SPARTACUS,
-the one scheme that reads these fields. Legacy YAML files carrying the ignored
+stops migration to ``2026.6.dev22`` or later with a ``YamlUpgradeError``, and
+loading a file labelled with an older schema stops in the same way. In a file
+with no label or the current label, it is an error only when ``net_radiation``
+selects SPARTACUS, the one scheme that reads these fields. Legacy YAML files carrying the ignored
 cross-facet keys (``roofs[*].wall_specular_frac`` or
 ``walls[*].roof_albedo_dir_mult_fact``) still load without them: a file
 labelled with an older schema logs each removal, and a file with no label or
@@ -653,7 +656,7 @@ pipeline and runtime engine handoff:
 Upgrading through ``2026.6.dev21`` preserves surface fractions and
 daylight-saving values unchanged and logs an advisory for any site with
 off-sum land-cover fractions. A half-specified daylight-saving window stops
-the upgrade, and no file is written: supply the missing bound, or remove the
+the upgrade to the installed schema, and no file is written: supply the missing bound, or remove the
 lone one, and then migrate:
 
 .. code-block:: bash
@@ -750,10 +753,11 @@ Day-of-year windows for irrigation
 (``sites[].properties.irrigation.ie_start``, ``ie_end``) and daylight saving
 time (``sites[].properties.anthropogenic_emissions.startdls``, ``enddls``) now
 require whole integers between ``1`` and ``366``, or ``null`` / omission when
-disabled. Migration checks both windows. Loading always checks the
-daylight-saving days, but checks the irrigation days only when modelled
-irrigation is active (``water_use`` is ``modelled`` and at least one ``daywat``
-flag is ``1``). Earlier versions declared float fields and could silently
+disabled. Migration checks both windows, and so does loading a file labelled
+with an older schema. Loading a file with no label or the current label always
+checks the daylight-saving days, but checks the irrigation days only when
+modelled irrigation is active (``water_use`` is ``modelled`` and at least one
+``daywat`` flag is ``1``). Earlier versions declared float fields and could silently
 truncate fractional values or turn invalid native inputs into zero.
 
 Migrating through ``2026.6.dev17`` normalises exact whole-number floats such as
@@ -992,10 +996,12 @@ also stop on later-schema checks for
 :ref:`drainage coefficients (dev15) <schema_dev15_drainage_coefficients>`,
 :ref:`vegetation senescence (dev16) <schema_dev16_vegetation_senescence>`,
 :ref:`integer day-of-year windows (dev17) <schema_dev17_integer_doy>`,
+:ref:`ten-minute profile keys (dev20) <schema_dev20_ten_minute_profile_keys>`,
 :ref:`half-specified daylight saving (dev21) <schema_dev21_land_cover_sum_and_dst>`,
 :ref:`null roof and wall fields (dev22) <schema_dev22_building_layer_split>`,
-:ref:`24-hour profiles (dev24) <schema_dev24_day_night_profile_scale>`
-and :ref:`the retired AnOHM method (dev30) <schema_dev30_anohm_retired>`.
+:ref:`24-hour profiles (dev24) <schema_dev24_day_night_profile_scale>`,
+:ref:`the retired AnOHM method (dev30) <schema_dev30_anohm_retired>`
+and :ref:`two different values of a site air temperature (dev32) <schema_dev32_site_air_temperatures>`.
 
 Check each site and surface named in a validation error. An inapplicable
 non-zero fraction needs a decision about where that water should go. Within

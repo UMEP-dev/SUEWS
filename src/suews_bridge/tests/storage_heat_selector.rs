@@ -20,6 +20,8 @@ fn config_with_storage_heat(fixture: &str, key: &str, value_yaml: Option<&str>) 
     physics.remove("storage_heat");
     physics.remove("storage_heat_method");
     physics.remove("storageheatmethod");
+    // The sample keeps this choice inside `storage_heat`, which is replaced.
+    physics.insert("ohm_inc_qf".into(), "exclude".into());
     if let Some(yaml) = value_yaml {
         physics.insert(
             Value::String(key.to_string()),
@@ -141,14 +143,14 @@ fn storage_heat_unknown_strings_and_duplicate_spellings_are_rejected() {
             assert!(err.contains("storage_heat"), "{raw}: {err}");
         }
 
-        let mut dup = config_with_storage_heat(fixture, "storage_heat", Some("1"));
+        let mut dup = config_with_storage_heat(fixture, "storage_heat", Some("ohm"));
         dup["model"]["physics"]
             .as_mapping_mut()
             .unwrap()
-            .insert("storageheatmethod".into(), Value::Number(1.into()));
+            .insert("storageheatmethod".into(), "ohm".into());
         let err = load_run_config_from_value(&mut dup).unwrap_err();
         assert!(
-            err.contains("storage_heat") || err.contains("storageheatmethod"),
+            err.contains("Both 'storageheatmethod' (deprecated) and 'storage_heat' are present"),
             "duplicate spellings: {err}"
         );
     }
@@ -161,48 +163,20 @@ fn storage_heat_legitimate_selectors_aliases_and_names_decode() {
     fs::write(dir.path().join("forcing.txt"), "").unwrap();
 
     let cases: &[(&str, &str, i32)] = &[
-        ("storage_heat", "0", 0),
-        ("storage_heat", "{value: 0}", 0),
         ("storage_heat", "observed", 0),
-        ("storage_heat", "{observed: {value: 0}}", 0),
-        ("storage_heat", "1", 1),
-        ("storage_heat", "1.0", 1),
-        ("storage_heat", "{value: 1}", 1),
-        ("storage_heat", "{value: 1.0}", 1),
         ("storage_heat", "ohm", 1),
         ("storage_heat", "ohm_without_qf", 1),
         ("storage_heat", "{value: ohm}", 1),
-        ("storage_heat", "{ohm: {value: 1}}", 1),
-        ("storage_heat", "3", 3),
-        ("storage_heat", "anohm", 3),
-        ("storage_heat", "s17", 3),
-        ("storage_heat", "{anohm: {value: 3}}", 3),
-        ("storage_heat", "5", 5),
         ("storage_heat", "ehc", 5),
-        ("storage_heat", "{ehc: {value: 5}}", 5),
-        ("storage_heat", "6", 6),
         ("storage_heat", "dyohm", 6),
         ("storage_heat", "l25", 6),
-        ("storage_heat", "{dyohm: {value: 6}}", 6),
-        ("storage_heat", "7", 7),
         ("storage_heat", "stebbs", 7),
-        ("storage_heat", "{stebbs: {value: 7}}", 7),
-        ("storage_heat", "8", 8),
         ("storage_heat", "dyohm_building", 8),
         ("storage_heat", "dyohm_buildings", 8),
         ("storage_heat", "dyohm_bldg", 8),
         ("storage_heat", "dyohm_bldgs", 8),
-        ("storage_heat", "{dyohm_building: {value: 8}}", 8),
-        ("storageheatmethod", "{value: 1}", 1),
-        ("storageheatmethod", "6", 6),
-        ("storage_heat_method", "{value: 1}", 1),
         ("storage_heat_method", "dyohm", 6),
-        // Existing contract does not apply a YAML numeric range filter here:
-        // codes 2 and 4 decode as i32 (used by yaml_jacobian and rejected by Fortran error 106).
-        ("storage_heat", "2", 2),
-        ("storage_heat", "4", 4),
-        ("storage_heat", "estm", 4),
-        ("storage_heat", "o05", 4),
+        ("storageheatmethod", "ohm", 1),
     ];
 
     for fixture in FIXTURES {
@@ -221,6 +195,109 @@ fn storage_heat_legitimate_selectors_aliases_and_names_decode() {
                     "{key}={value_yaml}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn storage_heat_codes_are_refused_with_the_name_to_write() {
+    for (key, value_yaml, path, name) in [
+        ("storage_heat", "0", "storage_heat", "observed"),
+        ("storage_heat", "{value: 0}", "storage_heat", "observed"),
+        (
+            "storage_heat",
+            "{observed: {value: 0}}",
+            "storage_heat.observed",
+            "observed",
+        ),
+        ("storage_heat", "1", "storage_heat", "ohm"),
+        ("storage_heat", "1.0", "storage_heat", "ohm"),
+        ("storage_heat", "{value: 1}", "storage_heat", "ohm"),
+        ("storage_heat", "{value: 1.0}", "storage_heat", "ohm"),
+        (
+            "storage_heat",
+            "{ohm: {value: 1}}",
+            "storage_heat.ohm",
+            "ohm",
+        ),
+        ("storage_heat", "5", "storage_heat", "ehc"),
+        (
+            "storage_heat",
+            "{ehc: {value: 5}}",
+            "storage_heat.ehc",
+            "ehc",
+        ),
+        ("storage_heat", "6", "storage_heat", "dyohm"),
+        (
+            "storage_heat",
+            "{dyohm: {value: 6}}",
+            "storage_heat.dyohm",
+            "dyohm",
+        ),
+        ("storage_heat", "7", "storage_heat", "stebbs"),
+        (
+            "storage_heat",
+            "{stebbs: {value: 7}}",
+            "storage_heat.stebbs",
+            "stebbs",
+        ),
+        ("storage_heat", "8", "storage_heat", "dyohm_building"),
+        (
+            "storage_heat",
+            "{dyohm_building: {value: 8}}",
+            "storage_heat.dyohm_building",
+            "dyohm_building",
+        ),
+        (
+            "storageheatmethod",
+            "{value: 1}",
+            "storageheatmethod",
+            "ohm",
+        ),
+        ("storageheatmethod", "6", "storageheatmethod", "dyohm"),
+        (
+            "storage_heat_method",
+            "{value: 1}",
+            "storage_heat_method",
+            "ohm",
+        ),
+    ] {
+        let mut root = config_with_storage_heat(FIXTURES[0], key, Some(value_yaml));
+        let error = load_run_config_from_value(&mut root).unwrap_err();
+        assert!(
+            error.contains(&format!("model.physics.{path}: "))
+                && error.contains(&format!("-> `{key}: {name}`")),
+            "{key}={value_yaml}: {error}"
+        );
+    }
+}
+
+/// Codes 2 to 4 stand for no option the model runs, so there is no name to show.
+#[test]
+fn storage_heat_numbers_and_names_without_a_method_are_refused() {
+    let retired = "storage_heat=3 (AnOHM) has been retired";
+    let no_input = "storage_heat=4 (ESTM) is not available";
+    for (value_yaml, reason) in [
+        ("2", "'storage_heat' got 2, which is not one of its options"),
+        (
+            "-1",
+            "'storage_heat' got -1, which is not one of its options",
+        ),
+        ("3", retired),
+        ("anohm", retired),
+        ("s17", retired),
+        ("{anohm: {value: 3}}", retired),
+        ("4", no_input),
+        ("estm", no_input),
+        ("o05", no_input),
+    ] {
+        for fixture in FIXTURES {
+            let mut root = config_with_storage_heat(fixture, "storage_heat", Some(value_yaml));
+            let error = load_run_config_from_value(&mut root).unwrap_err();
+            assert!(
+                error.starts_with(&format!("{PATH}: {reason}")),
+                "{value_yaml}: {error}"
+            );
         }
     }
 }

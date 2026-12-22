@@ -55,9 +55,7 @@ def native_inputs():
     """Return the bridge module, a config JSON and a short forcing block."""
     with as_file(trv_supy_module / "sample_data") as path_sample_dir:
         simulation = SUEWSSimulation(str(path_sample_dir / "sample_config.yml"))
-    config_json = json.dumps(
-        simulation.config.model_dump(exclude_none=True, mode="json")
-    )
+    config_json = json.dumps(_run_rust._engine_document(simulation.config))
     df_forcing = simulation.forcing.df.iloc[:SHORT_RUN_STEPS]
     forcing_block = _prepare_forcing_block(df_forcing)
     return {

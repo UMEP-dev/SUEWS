@@ -30,6 +30,7 @@ from typing import Any, Literal, Optional
 
 from ..applicability import (
     RuleApplicability,
+    SwitchInspection,
     canonical_switch_path,
     decide_rule_applicability,
     display_switch_path,
@@ -46,7 +47,7 @@ from ..problem_codes import (
 from ..rules.typed_view import TypedConfigView, stebbs_switch as _switch
 from ..read_conditions import absent_field_code
 from ..rules.site_kernels import switch_value_code
-from ..pipeline.document import deep_freeze, thaw_copy
+from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
 from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
 
 
@@ -145,8 +146,9 @@ VALID_BLOCKING_CLASSES: frozenset[str] = frozenset({
 # Single source of truth for blocking-vs-warning policy across profiles
 # (Decision 37 / #2348 Open Decision 5 / #2363):
 # - ``invariant``: engine-crashing or invalidating invariants block in all profiles.
-# - ``experimental_feature``: experimental schemes (STEBBS, snow) block in
-#   ``public`` and warn in ``dev``.
+# - ``experimental_feature``: using an experimental scheme (STEBBS, snow) blocks
+#   in ``public`` and warns in ``dev``. A wrong value in active snow inputs is an
+#   ``invariant``: the model refuses it in every mode.
 # - ``inactive_scheme``: parameters belonging to inactive physical schemes are
 #   skipped across all profiles (#2363).
 # - ``advisory``: Tier-2 scientific guidance never blocks.
@@ -2191,6 +2193,9 @@ class ValidationResult:
     verdict: Optional[str] = None
     rule_id: Optional[str] = None
     covered_switches: tuple[str, ...] = ()
+    #: The writes of apply mode that resolve this finding, when *source* says
+    #: where their values come from.
+    patches: tuple[ConfigPatch, ...] = ()
     #: Carried to ``Issue._layer_check`` (see there).
     _layer_check: Optional[str] = field(default=None, repr=False, compare=False)
 
@@ -2298,6 +2303,7 @@ class ValidationResult:
         ``report_schema`` module's import order.
         """
         from ..pipeline.report_schema import Issue, SEVERITY_INFO
+        from ..pipeline.science_checks import patch_proposal  # ruff: ignore[import-outside-top-level]
 
         severity = (self.severity or self.status or SEVERITY_INFO).upper()
         # A passing check reports no fault in any one field, and its path
@@ -2314,13 +2320,14 @@ class ValidationResult:
             site_gridid=self.site_gridid,
             site_index=self.site_index,
             category=self.category,
-            suggested_value=self.suggested_value,
+            source=self.source if self.patches else None,
             applied_fix=bool(self.applied_fix),
             verdict=self.verdict,
             rule_id=self.rule_id,
             _source_path=source_path,
             _layer_check=self._layer_check,
             _covered_switches=self.covered_switches,
+            **patch_proposal(self.patches, self.site_index, self.suggested_value),
         )
 
 
@@ -2337,6 +2344,11 @@ class ValidationContext:
     # Paths the user set, as the resolution step records them; None if unknown.
     user_set_paths: frozenset[str] | None = None
     blocked_instances: tuple[tuple[int, str], ...] = ()
+    # The built model that ``yaml_data`` was dumped from, when it asks about
+    # itself (``..model_judge``). Its switches are then read as typed, it is not
+    # built again, and its values are judged as they are: nothing will convert
+    # the text "0.3" to a number, as the loader does for a document.
+    model: Any = None
     _cached_view: TypedConfigView = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
@@ -2352,7 +2364,7 @@ class ValidationContext:
                         f"expected one of {sorted(VALID_PROFILES)}"
                     )
                 object.__setattr__(self, f.name, norm)
-            else:
+            elif f.name != "model":
                 object.__setattr__(self, f.name, self._deep_freeze(value))
         view = TypedConfigView.from_mapping(self.yaml_data)
         excluded = {i for i, branch in self.blocked_instances if branch == "site"}
@@ -2386,8 +2398,13 @@ class RulesRegistry:
         rule_order=None,
         *,
         levels: Collection[str] | None = None,
+        rule_ids: Collection[str] | None = None,
     ):
         self.context = context
+        self.rule_ids = frozenset(rule_ids) if rule_ids is not None else None
+        unknown = (self.rule_ids or frozenset()).difference(self.rules)
+        if unknown:
+            raise ValueError(f"No such validation rule: {', '.join(sorted(unknown))}")
         self.rule_order = tuple(rule_order) if rule_order is not None else None
         self.levels = frozenset(levels) if levels is not None else None
         self.last_evaluations: list[RuleEvaluationRecord] = []
@@ -2398,12 +2415,14 @@ class RulesRegistry:
         With no ``levels`` every registered rule is selected. The science
         checks select :data:`MAIN_PASS_LEVELS`; a registered ``run_ready``
         rule is an engine-contract check, run by the readiness stage
-        (:mod:`..engine_contract`) beside other model errors.
+        (:mod:`..engine_contract`) beside other model errors. ``rule_ids``
+        narrows the selection to the named rules.
         """
-        if self.levels is None:
-            return tuple(self.rules)
         return tuple(
-            rid for rid in self.rules if self.get_metadata(rid).level in self.levels
+            rid
+            for rid in self.rules
+            if (self.rule_ids is None or rid in self.rule_ids)
+            and (self.levels is None or self.get_metadata(rid).level in self.levels)
         )
 
     def __getitem__(self, item):
@@ -2506,11 +2525,21 @@ class RulesRegistry:
     def _plan_instances(self, items, context, view, invalid_paths):
         from ..engine_contract import plan_instances  # ruff: ignore[import-outside-top-level]
 
-        inspection = inspect_switches(
-            view.raw, written_paths=getattr(context, "written_switch_paths", None)
-        )
+        model = getattr(context, "model", None)
+        if model is not None:
+            inspection = SwitchInspection.of_model(model)
+        else:
+            inspection = inspect_switches(
+                view.raw, written_paths=getattr(context, "written_switch_paths", None)
+            )
         return inspection, plan_instances(
-            items, view, inspection, self.get_metadata, self.levels, invalid_paths
+            items,
+            view,
+            inspection,
+            self.get_metadata,
+            self.levels,
+            invalid_paths,
+            build_model=model is None,
         )
 
     def run_validation_with_records(
@@ -2728,6 +2757,7 @@ class RulesRegistry:
                             else rule_id
                         ),
                         covered_switches=raw_result.covered_switches,
+                        patches=raw_result.patches,
                         _layer_check=raw_result._layer_check,
                     )
                     # Canonical blocking policy controls actual blocking across

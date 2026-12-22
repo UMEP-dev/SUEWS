@@ -120,7 +120,7 @@ def test_land_cover_fix_preserves_verdict_across_rsl_0p68_threshold(
         assert any(
             i.yaml_path == "sites[0].properties.land_cover.paved.sfr"
             and i.code == "land_cover.fraction_drift"
-            and i.suggested_value == "0.319960"
+            and i.suggested_value == pytest.approx(0.31996, abs=1e-12)
             and "land_cover_fraction_fix" in (i.rule_id, *i.also_reported_by)
             for i in suggest_report.issues
         ), suggest_report.issues
@@ -192,7 +192,7 @@ def test_land_cover_fix_preserves_verdict_across_forcing_height_0p35_threshold(
     assert _has_forcing_warning(suggest_report) is expect_forcing_warning
     assert _has_forcing_warning(apply_report) is expect_forcing_warning
 
-    expected_paved = f"{1.0 - bldgs_sfr - grass_sfr:.6f}"
+    expected_paved = pytest.approx(1.0 - bldgs_sfr - grass_sfr, abs=1e-12)
     assert any(
         i.yaml_path == "sites[0].properties.land_cover.paved.sfr"
         and i.code == "land_cover.fraction_drift"

@@ -61,6 +61,12 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
    * - :ref:`Positive thermal layer values <validation-rule-thermal-layers-positive>`
      - Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Snow model inputs <validation-rule-snow-engine-inputs-present>`
+     - Require the inputs without a usable default that the snow scheme reads.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Snow settings present <validation-rule-snow-block-present>`
+     - Require a snow block on every site, and a snow profile where land has an area.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
      - Require finite SPARTACUS inputs and valid stream and vegetation counts.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
@@ -73,12 +79,6 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
    * - :ref:`Water routing between surfaces <validation-rule-water-distribution-routing>`
      - Check each surface's within-grid water routing (``waterdist``).
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Snow model inputs <validation-rule-snow-engine-inputs-present>`
-     - Require active snow scalars, surface limits and winter wet OHM inputs.
-     - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
-   * - :ref:`Snow settings present <validation-rule-snow-block-present>`
-     - Require snow parameters and a profile where non-water surfaces are active.
-     - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
    * - :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`
      - Warn about inconsistent LAI parameters on vegetated surfaces.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
@@ -516,6 +516,48 @@ Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (21 settings), :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (6 settings)
 
+.. _validation-rule-snow-engine-inputs-present:
+
+Snow model inputs
+-----------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``snow_engine_inputs_present``
+
+*Applies when:* snow_use is enabled.
+
+Require the inputs without a usable default that the snow scheme reads.
+
+These are the rain-snow temperature threshold, the minimum and maximum snow
+density, the snowpack limit of each non-water surface with an area, and the
+winter wet OHM coefficients when the storage heat method calls OHM.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (12 settings), :input:option:`sites[*].properties.snow <siteproperties.snow>` (6 settings)
+
+.. _validation-rule-snow-block-present:
+
+Snow settings present
+---------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``snow_block_present``
+
+*Applies when:* snow_use is enabled.
+
+Require a snow block on every site, and a snow profile where land has an area.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (7 settings), :input:option:`sites[*].properties.snow.snow_profile_24hr <snowparams.snow_profile_24hr>`
+
 .. _validation-rule-spartacus-inputs-present:
 
 SPARTACUS inputs
@@ -615,44 +657,6 @@ accepted, as on load, and an omitted block takes the model's defaults.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`land_cover.water_routing`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (61 settings)
-
-.. _validation-rule-snow-engine-inputs-present:
-
-Snow model inputs
------------------
-
-.. container:: rulebook-meta
-
-   :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`  Rule ID: ``snow_engine_inputs_present``
-
-*Applies when:* snow_use is enabled.
-
-Require active snow scalars, surface limits and winter wet OHM inputs.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
-
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (12 settings), :input:option:`sites[*].properties.snow <siteproperties.snow>` (6 settings)
-
-.. _validation-rule-snow-block-present:
-
-Snow settings present
----------------------
-
-.. container:: rulebook-meta
-
-   :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`  Rule ID: ``snow_block_present``
-
-*Applies when:* snow_use is enabled.
-
-Require snow parameters and a profile where non-water surfaces are active.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
-
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (7 settings), :input:option:`sites[*].properties.snow.snow_profile_24hr <snowparams.snow_profile_24hr>`
 
 .. _validation-rule-land-cover-parameters-present:
 

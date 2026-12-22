@@ -40,12 +40,12 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
    * - :ref:`Site location <validation-rule-geographic>`
      - Validate site coordinates and related location parameters.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
+     - Check that the snow parameters are finite, in range and in order.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Traffic rate basis <validation-rule-traffic-rate-basis>`
      - Require a traffic-rate basis of 1 (per area) or 2 (per capita).
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
-     - Check snow water retention, albedo, emissivity and reset thresholds.
-     - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
    * - :ref:`CO2 fuel factors <validation-rule-co2-parameters-present>`
      - Warn about missing CO2 fuel factors and fossil fuel fractions.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
@@ -270,6 +270,30 @@ is reported.
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.lng <siteproperties.lng>`, :input:option:`sites[*].properties.timezone <siteproperties.timezone>`, :input:option:`sites[*].properties.anthropogenic_emissions.enddls <anthropogenicemissions.enddls>`, :input:option:`sites[*].properties.anthropogenic_emissions.startdls <anthropogenicemissions.startdls>`, :input:option:`model.control.start_time <modelcontrol.start_time>`
 
+.. _validation-rule-snow-parameter-order:
+
+Snow parameter limits
+~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``snow_parameter_order``
+
+*Applies when:* snow_use is enabled.
+
+Check that the snow parameters are finite, in range and in order.
+
+Every numeric snow parameter with a default holds a finite number, the
+minimum water holding capacity and albedo are below their maxima, these four
+values and the snow emissivity are in [0, 1], and the precipitation that
+resets the albedo is not negative.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_order`, :term:`value.wrong_type`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].properties.snow <siteproperties.snow>` (13 settings)
+
 .. _validation-rule-traffic-rate-basis:
 
 Traffic rate basis
@@ -293,25 +317,6 @@ value is left to ``active_scheme_nulls``, and other text to its field check.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.not_allowed`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`sites[*].properties.anthropogenic_emissions.co2.type_traffic_rate <co2params.type_traffic_rate>`
-
-.. _validation-rule-snow-parameter-order:
-
-Snow parameter limits
-~~~~~~~~~~~~~~~~~~~~~
-
-.. container:: rulebook-meta
-
-   :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`  Rule ID: ``snow_parameter_order``
-
-*Applies when:* snow_use is enabled.
-
-Check snow water retention, albedo, emissivity and reset thresholds.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_order`, :term:`value.wrong_type`
-
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].properties.snow <siteproperties.snow>` (13 settings)
 
 .. _validation-rule-co2-parameters-present:
 
@@ -597,12 +602,12 @@ short are padded with nulls for the user to fill in.
    * - Rule
      - What it checks
      - Level
+   * - :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`
+     - Check the initial snow albedo and the snow state of every surface.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
      - Check the albedo range of evergreen trees, deciduous trees and grass.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`
-     - Check initial snow albedo, fractions, stores and density.
-     - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
    * - :ref:`Initial soil water store <validation-rule-soilstore-initialisation>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
      - For each active non-water surface with a soil-store capacity of at least 10 mm, inspects the initial ``soilstore``.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
@@ -615,6 +620,28 @@ short are padded with nulls for the user to fill in.
    * - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
      - Works out the season at the start date from the site latitude.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
+
+.. _validation-rule-snow-initial-states-range:
+
+Initial snow state limits
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``snow_initial_states_range``
+
+*Applies when:* snow_use is enabled.
+
+Check the initial snow albedo and the snow state of every surface.
+
+The snow albedo, snow fractions and ice fractions are in [0, 1]; snowpack,
+snow water and snow density are not negative; no surface state is missing.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].initial_states <site.initial_states>` (36 settings)
 
 .. _validation-rule-vegetation-albedo-range:
 
@@ -637,25 +664,6 @@ an ``alb_id`` outside the range is a warning instead of an error.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`initial_state.albedo_relaxed_bound`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_order`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`strict_initial_state_bounds <suewsconfig.strict_initial_state_bounds>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings), :input:option:`sites[*].initial_states.evetr.alb_id <initialstateevetr.alb_id>`, :input:option:`sites[*].initial_states.dectr.alb_id <initialstatedectr.alb_id>`, :input:option:`sites[*].initial_states.grass.alb_id <initialstategrass.alb_id>`
-
-.. _validation-rule-snow-initial-states-range:
-
-Initial snow state limits
-~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. container:: rulebook-meta
-
-   :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`  Rule ID: ``snow_initial_states_range``
-
-*Applies when:* snow_use is enabled.
-
-Check initial snow albedo, fractions, stores and density.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
-
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].initial_states <site.initial_states>` (36 settings)
 
 .. _validation-rule-soilstore-initialisation:
 

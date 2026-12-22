@@ -187,7 +187,7 @@ def test_ci_workflows_wire_lowest_direct_resolution_and_smoke_tests() -> None:
     )
     # The floor job is chained inside the Linux build_wheels call, behind that
     # wheel only, so it starts when the wheel exists; its result rolls into
-    # build_wheels, which report_scheduled_run and pr-gate read.
+    # build_wheels, which pr-gate reads.
     wheels_wf = yaml.safe_load(
         (REPO_ROOT / ".github/workflows/build-wheels-reusable.yml").read_text(
             encoding="utf-8"
@@ -222,7 +222,7 @@ def test_ci_workflows_wire_lowest_direct_resolution_and_smoke_tests() -> None:
     assert "github.event_name == 'schedule'" in trigger
     assert "inputs.lowest_direct_deps == true" in trigger
     assert "lowest_direct_deps" not in build_wf["jobs"]
-    assert "build_wheels" in build_wf["jobs"]["report_scheduled_run"]["needs"]
+    assert "build_wheels" in build_wf["jobs"]["pr-gate"]["needs"]
 
     set_matrix_step = next(
         step

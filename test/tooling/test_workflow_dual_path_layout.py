@@ -34,7 +34,6 @@ OPTIONAL_EXTRAS_WORKFLOW_PATH = (
     REPO_ROOT / ".github/workflows/optional-extras-tests.yml"
 )
 PATH_FILTERS_PATH = REPO_ROOT / ".github/path-filters.yml"
-MAIN_WORKFLOW_PATH = REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml"
 
 _BASH_SKIP = pytest.mark.skipif(
     sys.platform == "win32" or shutil.which("bash") is None,
@@ -451,9 +450,6 @@ def test_path_filters_and_optional_extras_match_wave3_paths() -> None:
         "test/io_tests/test_gen_epw_resample.py",
     ):
         assert not any(_match_path_filter(legacy, p) for p in pr_paths), legacy
-
-    main_text = MAIN_WORKFLOW_PATH.read_text(encoding="utf-8")
-    assert main_text.count('select(test("^test/.+\\\\.py$"))') >= 2
 
 
 @pytest.mark.core

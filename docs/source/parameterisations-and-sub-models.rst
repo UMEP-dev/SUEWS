@@ -23,7 +23,7 @@ The first root is bracketed between the inner sample and the minimum, or between
 The root nearest neutral is selected; if there is no root before the branch limit, the calculation returns the stable clip of 0.5 or the unstable clip of -2.
 Zero sensible heat flux gives neutral stability.
 Friction velocity, temperature scale and Obukhov length are recomputed from the accepted stability parameter, including after relaxation.
-For :math:`| (z-d)/L | \leq 10^{-12}`, Obukhov length is the largest finite double-precision value with the sign of the stability parameter: downstream height-to-length ratios remain finite and effectively zero.
+For :math:`| (z-d)/L | \leq 10^{-12}`, Obukhov length is set to :math:`(z-d)/10^{-12}` with the sign of the stability parameter: downstream height-to-length ratios remain finite and effectively zero.
 This avoids a zero or stale Obukhov length at neutral cancellation.
 
 The clip bounds the product :math:`r_a U`, not :math:`r_a`, so resistance can exceed 120 s |m^-1| at light wind.
@@ -148,6 +148,9 @@ with buildings also needs a facet-resolved storage heat method, here EHC; see
        net_radiation: ldown_ss_air
        kdown_split_method: reindl
        storage_heat: ehc
+       ohm_inc_qf: exclude
+
+EHC does not use ``ohm_inc_qf``, but ``suews validate`` asks for it.
 
 The ``perez`` option retains method number 3 and the default calculation.
 It uses the no-time-series-correction DIRINT coefficients, without the
@@ -395,7 +398,7 @@ SUEWS generates surface runoff through two primary mechanisms, both calculated a
 
    Runoff is generated when soil or water-body storage is exceeded, and by drainage of impervious surfaces:
 
-   - **Impervious surfaces** (paved, buildings): The part of the water drained from the surface store that the water-distribution settings send to runoff
+   - **Impervious surfaces** (paved, buildings): The part of the water drained from the surface store that the water-distribution settings send to runoff. With EHC and SPARTACUS-Surface, building runoff comes from the water stores of the roof and wall facets instead
    - **Pervious surfaces** (vegetation, bare soil): When soil moisture storage exceeds the soil storage capacity
    - **Water bodies**: When water level exceeds the defined state limit
 
@@ -595,7 +598,7 @@ SUEWS-SS Characteristics
 
 -  When calculating building perimeters it is assumed that buildings do not touch (analogous to crown shyness) as building fraction increases towards 1.
 
--  Vegetation extinction coefficients (calculated from leaf area index, LAI) are assumed to be the same in all vegetated layers, unless ``vertical_layers.veg_ext`` gives a value for a layer.
+-  Vegetation extinction coefficients (calculated from leaf area index, LAI) are the same in all vegetated layers of equal thickness, unless ``vertical_layers.veg_ext`` gives a value for a layer. If the vegetated layers differ in thickness, set ``veg_ext`` for each of them: the calculated coefficient of a layer currently grows with its thickness.
 
 -  SPARTACUS receives SUEWS heat-state surface-temperature arrays: ground temperature is calculated from the area-weighted non-building surface temperatures, while roof and wall temperatures are supplied from layer-resolved roof and wall surface-temperature arrays. These arrays depend on the selected storage-heat and temperature scheme, for example EHC, DyOHM, or STEBBS where enabled.
 
@@ -656,7 +659,7 @@ To run SUEWS-SS, set in the YAML configuration:
 
 - ``model.physics.net_radiation`` to one of the SPARTACUS options (``ldown_ss_observed``, ``ldown_ss_cloud`` or ``ldown_ss_air``; see the generated :ref:`net_radiation <net_radiation>` reference);
 
-- with buildings present, ``model.physics.storage_heat`` to a facet-resolved method: ``ehc`` (method 5), or ``stebbs`` (method 7) with STEBBS enabled; validation rejects other methods;
+- with buildings present, ``model.physics.storage_heat`` to a facet-resolved method: ``ehc`` (method 5), or ``stebbs`` (method 7) with STEBBS enabled; validation rejects other methods. ``suews validate`` also asks for ``model.physics.ohm_inc_qf`` (for example ``exclude``), which these methods do not use;
 
 - the SS parameters under ``sites[].properties.spartacus`` and the vertical structure under ``sites[].properties.vertical_layers``.
 

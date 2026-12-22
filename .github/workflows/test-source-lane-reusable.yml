@@ -30,7 +30,7 @@ on:
         type: string
         default: ''
       shard_count:
-        description: 'Number of shards for shard_python (1 disables sharding; draft tiers never shard)'
+        description: 'Number of shards for shard_python (1 disables sharding; smoke, core and cfg never shard)'
         required: false
         type: number
         default: 1

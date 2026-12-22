@@ -5,8 +5,10 @@ name: Build and Publish Python wheels to PyPI and TestPyPI
 # Triggers:
 #   schedule  -- Nightly 2 AM UTC: tag YYYY.M.D.dev -> build -> TestPyPI
 #   tags      -- Any tag push: full matrix build -> PyPI (non-dev) or TestPyPI (dev)
-#   PR        -- Validation only with adaptive matrix (draft=minimal, ready=reduced)
-#   merge_group -- Merge queue validation (reduced matrix)
+#   PR        -- Validation only, on Linux (0-ci:full-matrix adds macOS arm64 and
+#                Windows)
+#   merge_group -- Merge queue validation (Linux, and Windows unless only tests
+#                changed)
 #   dispatch  -- Manual with configurable matrix, deploy target, test tier
 #
 # Build strategy:
@@ -1208,11 +1210,12 @@ jobs:
   # its tier selects (shards present, disjoint and complete), that every core
   # test passed (a skip passes only by exact node id in
   # scripts/suews/core_guard_allowlist.json), and names the exact sample-output
-  # reproduction test. It runs on ready tiers only; draft tiers run a subset
-  # by design. A run whose paths need no build (needs-build false and no
-  # physics or numerics label, in practice documentation-only changes)
-  # builds nothing and runs no tests: that is the single exemption, and this
-  # job is skipped there. pr-gate requires it whenever the ready tier ran.
+  # reproduction test. It runs on the ready tiers only; the smaller ones, which
+  # a manual run can ask for, leave core tests out on purpose. A run whose paths
+  # need no build (needs-build false and no physics or numerics label, in
+  # practice documentation-only changes) builds nothing and runs no tests: that
+  # is the single exemption, and this job is skipped there. pr-gate requires it
+  # whenever a ready tier ran.
   # The pr_api_lane dispatch runs it too, so the pull-request layout can be
   # checked on a branch.
   core_guard:

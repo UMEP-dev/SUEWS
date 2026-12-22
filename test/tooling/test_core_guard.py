@@ -461,7 +461,7 @@ def test_two_records_of_one_lane_are_named(
 def test_the_guard_judges_no_other_tier(
     judge: Callable[..., list[str]], tier: str
 ) -> None:
-    """The draft tiers leave core tests out on purpose."""
+    """Neither a pull request nor the merge queue runs one of these."""
     with pytest.raises(SystemExit):
         judge(Run(tier))
 

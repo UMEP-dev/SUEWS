@@ -24,9 +24,9 @@ collected (``pytest.importorskip``) contributes no node ids at all and is
 listed by path. An entry that no longer applies fails, so the list cannot go
 stale.
 
-The guard judges the ready tiers only, because draft tiers run a subset on
-purpose. A pull request whose paths need no build runs no tests, and the guard
-job is skipped there.
+The guard judges the ready tiers only, because the smaller ones, which a manual
+run can ask for, leave core tests out on purpose. A pull request whose paths need
+no build runs no tests, and the guard job is skipped there.
 """
 
 from __future__ import annotations

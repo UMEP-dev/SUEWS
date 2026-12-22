@@ -287,6 +287,7 @@ def test_an_unknown_answer_excuses_nothing() -> None:
     [
         pytest.param(platforms(LINUX, MACOS, WINDOWS, os_compat=[WINDOWS]), id="lost"),
         pytest.param(platforms(LINUX, os_compat=[WINDOWS]), id="never-built"),
+        pytest.param(platforms(LINUX, WINDOWS, os_compat=[MACOS]), id="another"),
         pytest.param({"OS_COMPAT_BUILDPLAT": "lost"}, id="unreadable"),
     ],
 )

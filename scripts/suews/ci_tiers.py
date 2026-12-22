@@ -52,7 +52,8 @@ LANE_TIERS: dict[str, dict[str, str]] = {
     "abi3_smoke": ABI3_SMOKE_TIERS,
 }
 
-# The tiers that may merge: every other one leaves core tests out.
+# The tiers that may merge: they run every core test. A manual run can also ask
+# for smoke, core or cfg, which leave some of them out.
 READY_TIERS = ("physics-core", "standard", "physics-full")
 
 

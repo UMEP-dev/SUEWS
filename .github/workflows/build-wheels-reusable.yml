@@ -78,7 +78,7 @@ on:
         type: boolean
         default: false
       native_shards:
-        description: 'Number of shards for the native lane on this call''s platform (draft tiers never shard)'
+        description: 'Number of shards for the native lane on this call''s platform (smoke, core and cfg never shard)'
         required: false
         type: number
         default: 1

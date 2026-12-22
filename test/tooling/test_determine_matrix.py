@@ -50,6 +50,12 @@ def job() -> dict[str, Any]:
     return workflow["jobs"]["determine_matrix"]
 
 
+def matrix_step(job: dict[str, Any]) -> dict[str, Any]:
+    """Return the step that runs the script."""
+    (step,) = (s for s in job["steps"] if "determine-matrix.sh" in s.get("run", ""))
+    return step
+
+
 @pytest.fixture
 def run(job: dict[str, Any], tmp_path: Path) -> Any:
     """Run the script as the job does, for a pull request that changed only tests.
@@ -57,7 +63,7 @@ def run(job: dict[str, Any], tmp_path: Path) -> Any:
     The returned function takes what is different in this run, and gives back the
     exit code, the outputs and the log.
     """
-    (step,) = (s for s in job["steps"] if "determine-matrix.sh" in s.get("run", ""))
+    step = matrix_step(job)
     pyproject = tmp_path / "pyproject.toml"
     output = tmp_path / "output"
 
@@ -300,6 +306,37 @@ def test_the_wheel_is_built_on_the_oldest_supported_python(run: Any) -> None:
 
     _, outputs, _ = run({}, requires_python=">=3.15")
     assert outputs == plan([LINUX], "physics-core", "none", [], floor="cp315")
+
+
+def test_the_job_passes_each_answer_under_its_own_name(job: dict[str, Any]) -> None:
+    """A value taken from another output or input would plan another run."""
+    env = {
+        name: value.removeprefix("${{ ").removesuffix(" }}")
+        for name, value in matrix_step(job)["env"].items()
+    }
+    (data_only,) = (
+        s["with"]["path"]
+        for s in job["steps"]
+        if s.get("with", {}).get("sparse-checkout") == "pyproject.toml"
+    )
+    assert env == {
+        "EVENT_NAME": "github.event_name",
+        "PHYSICS_CHANGE": "steps.physics-label.outputs.found || 'false'",
+        "FULL_MATRIX": "steps.full-matrix-label.outputs.found || 'false'",
+        "IS_DRAFT": "github.event.pull_request.draft",
+        "PR_PYPROJECT": f"{data_only}/pyproject.toml",
+        **{
+            name: f"needs.detect-changes.outputs.{name.lower().replace('_', '-')}"
+            " || 'false'"
+            for name in env
+            if name.endswith("_CHANGED")
+        },
+        **{
+            name: f"inputs.{name.removeprefix('INPUT_').lower()}"
+            for name in env
+            if name.startswith("INPUT_")
+        },
+    }
 
 
 def test_the_job_passes_on_everything_the_script_says(

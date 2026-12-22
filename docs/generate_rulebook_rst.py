@@ -928,6 +928,7 @@ _RULE_TITLES: dict[str, str] = {
     # --- land-cover.rst (24)
     "forced_rsl_canopy": "Canopy for the forced RSL profile",
     "macdonald_roughness_length": "Roughness length of the MacDonald method",
+    "macdonald_tree_frontal_area": "Tree frontal area for the MacDonald method",
     "rsl_building_frontal_area": "Building frontal area for RSL",
     "dyohm_storage_inputs": "DyOHM building inputs",
     "spartacus_inputs_present": "SPARTACUS inputs",

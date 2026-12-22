@@ -145,7 +145,7 @@ depend on the STEBBS ``setpoint`` option.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`stebbs.setpoint_unusual`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.setpoint <stebbsphysics.setpoint>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (6 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.setpoint <stebbsphysics.setpoint>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (6 settings)
 
 .. _validation-rule-stebbs-props:
 
@@ -439,7 +439,7 @@ reflectivity, because their consistency is then not checked.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.same_value_unchecked`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.same_albedo_roof <stebbsphysics.same_albedo_roof>`, :input:option:`model.physics.stebbs.same_albedo_wall <stebbsphysics.same_albedo_wall>`, :input:option:`sites[*].properties.building_archetype.reflectivity_roof_external <archetypeproperties.reflectivity_roof_external>`, :input:option:`sites[*].properties.building_archetype.reflectivity_wall_external <archetypeproperties.reflectivity_wall_external>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.alb <rooflayer.alb>`, :input:option:`sites[*].properties.vertical_layers.walls.*.alb <walllayer.alb>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.same_albedo_roof <stebbsphysics.same_albedo_roof>`, :input:option:`model.physics.stebbs.same_albedo_wall <stebbsphysics.same_albedo_wall>`, :input:option:`sites[*].properties.building_archetype.reflectivity_roof_external <archetypeproperties.reflectivity_roof_external>`, :input:option:`sites[*].properties.building_archetype.reflectivity_wall_external <archetypeproperties.reflectivity_wall_external>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.alb <rooflayer.alb>`, :input:option:`sites[*].properties.vertical_layers.walls.*.alb <walllayer.alb>`
 
 .. _validation-rule-same-emissivity:
 
@@ -463,7 +463,7 @@ external emissivity, because their consistency is then not checked.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.same_value_unchecked`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.same_emissivity_roof <stebbsphysics.same_emissivity_roof>`, :input:option:`model.physics.stebbs.same_emissivity_wall <stebbsphysics.same_emissivity_wall>`, :input:option:`sites[*].properties.building_archetype.emissivity_roof_external <archetypeproperties.emissivity_roof_external>`, :input:option:`sites[*].properties.building_archetype.emissivity_wall_external <archetypeproperties.emissivity_wall_external>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.emis <rooflayer.emis>`, :input:option:`sites[*].properties.vertical_layers.walls.*.emis <walllayer.emis>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.same_emissivity_roof <stebbsphysics.same_emissivity_roof>`, :input:option:`model.physics.stebbs.same_emissivity_wall <stebbsphysics.same_emissivity_wall>`, :input:option:`sites[*].properties.building_archetype.emissivity_roof_external <archetypeproperties.emissivity_roof_external>`, :input:option:`sites[*].properties.building_archetype.emissivity_wall_external <archetypeproperties.emissivity_wall_external>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.emis <rooflayer.emis>`, :input:option:`sites[*].properties.vertical_layers.walls.*.emis <walllayer.emis>`
 
 .. _validation-rule-wwr-wall-window-cleanup:
 

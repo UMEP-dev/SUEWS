@@ -535,7 +535,7 @@ def _unusual_setpoints(profile, *, heating):
     blocking_class="invariant",
     fix="none",
     reads=(
-        *field_paths("model.physics.stebbs.{enabled,setpoint}"),
+        *field_paths("sites.*.name", "model.physics.stebbs.{enabled,setpoint}"),
         *property_paths(
             "building_archetype.profile_setpoint_temperature_cooling_air.<day>",
             "building_archetype.profile_setpoint_temperature_heating_air.<day>",

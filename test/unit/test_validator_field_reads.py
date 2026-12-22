@@ -4,6 +4,7 @@ import pytest
 from validator_field_reads import (
     WHOLE_FILE_CHECKS,
     configurations,
+    hold_back_fields,
     observe,
     schema_blocks,
     schema_fields,
@@ -12,7 +13,7 @@ from validator_field_reads import (
 from supy.data_model.validation.catalogue.field_paths import field_paths
 from supy.data_model.validation.catalogue.rules_core import RulesRegistry
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
 CATALOGUE = RulesRegistry.catalogue()
 DECLARED = {
@@ -65,6 +66,21 @@ def test_blocks_are_declared_only_where_the_block_itself_is_asked_for(observed, 
         if not any(path == block or path.startswith(f"{block}.") for path in declared)
     }
     assert not uncovered, f"{check} asks for undeclared blocks: {sorted(uncovered)}"
+
+
+def test_a_check_is_held_back_only_by_fields_it_reads():
+    """A wrong value elsewhere in a block must not stop a check from running."""
+    unrelated = {
+        (check, field)
+        for data in configurations().values()
+        for check, fields in hold_back_fields(data).items()
+        for field in fields
+        if not any(
+            field == path or field.startswith(f"{path}.")
+            for path in CATALOGUE[check].reads
+        )
+    }
+    assert not unrelated
 
 
 def test_patterns_expand_to_single_fields():

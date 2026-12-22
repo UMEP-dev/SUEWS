@@ -230,7 +230,7 @@ _PREREQUISITES = {
     "option_dependencies": (),
     "physics_scheme_fields_present": (),
     "net_radiation_observed_ldown_sample_forcing": ("model.physics.net_radiation",),
-    "forcing_height": ("model.physics.net_radiation", "model.physics.storage_heat"),
+    "forcing_height": ("model.physics.net_radiation",),
     "land_cover": (),
     "geographic": ("model.control.start_time",),
     "morphology": ("model.physics.frontal_area_index", _FRACTIONS),
@@ -239,11 +239,6 @@ _PREREQUISITES = {
     "veg_albedo": (
         *(_SITE + f"land_cover.{name}.sfr" for name in _VEGETATED),
         *(f"sites.*.initial_states.{name}.alb_id" for name in _VEGETATED),
-    ),
-    "land_cover_parameters_present": tuple(
-        _SITE + f"land_cover.{name}.{key}"
-        for name in _VEGETATED
-        for key in ("sfr", "lai")
     ),
     "snow_parameter_order": ("model.physics.snow_use",),
     "snow_block_present": ("model.physics.snow_use", _FRACTIONS),
@@ -280,8 +275,16 @@ _PREREQUISITES = {
     "setpoint_cleanup": (_STEBBS,),
     "same_surface_property_uniform": (
         _STEBBS,
-        _SITE + "vertical_layers",
-        _SITE + "building_archetype",
+        *(
+            _SITE + f"building_archetype.{prop}_{facet}_external"
+            for facet in ("roof", "wall")
+            for prop in ("emissivity", "reflectivity")
+        ),
+        *(
+            _SITE + f"vertical_layers.{facet}.*.{prop}"
+            for facet in ("roofs", "walls")
+            for prop in ("alb", "emis")
+        ),
     ),
     "internal_shading": (_STEBBS, _SITE + "stebbs.internal_shading"),
     STATIC_RULE_CATALOGUE["rcmethod_capacity_fix"].depends_on[0]: (
@@ -328,7 +331,10 @@ def _site_reads(rule_id, site, reads, *, water_observed: bool = False):
             "model.physics.snow_use",
             "model.physics.storage_heat",
             *(
-                (_SITE + "snow.ohm_coef",)
+                tuple(
+                    _SITE + f"snow.ohm_coef.winter_wet.{coef}"
+                    for coef in ("a1", "a2", "a3")
+                )
                 if isinstance(site.properties.get("snow"), Mapping)
                 else ()
             ),
@@ -339,13 +345,6 @@ def _site_reads(rule_id, site, reads, *, water_observed: bool = False):
                 and surface_fraction(props) is not None
                 for key in ("sfr", "snowpack_limit")
             ),
-        )
-    elif rule_id == "vertical_layer_dimensions":
-        paths = (
-            "model.physics.net_radiation",
-            "model.physics.storage_heat",
-            _SITE + "vertical_layers",
-            "sites.*.initial_states",
         )
     return tuple(
         path.replace("sites.*.", f"sites.{site.index}.", 1)
@@ -534,6 +533,9 @@ def _instances(rule_id, view, reads):
         surfaces = _SURFACES.get(rule_id, NON_WATER_SURFACE_NAMES)
         for surface in surfaces:
             fields = _SURFACE_FIELDS[rule_id]
+            if rule_id == "water_distribution_routing" and surface == "water":
+                # Water takes no routing block, so its fraction is not looked at.
+                fields = ("waterdist",)
             props = surface_properties(site, surface)
             if (
                 "sfr" in fields

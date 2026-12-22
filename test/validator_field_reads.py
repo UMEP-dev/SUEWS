@@ -18,6 +18,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+import re
 import sys
 from types import SimpleNamespace
 from typing import Any
@@ -39,6 +40,7 @@ from supy.data_model.core.read_when import IRRIGATION_WEEKDAYS
 from supy.data_model.validation import (
     applicability,
     engine,
+    engine_contract,
     normalise,
     readiness,
     source_values,
@@ -63,6 +65,7 @@ from supy.data_model.validation.read_conditions import (
     _sources_of,
     compile_activation_graph,
 )
+from supy.data_model.validation.rules.typed_view import SiteView
 
 #: Helpers that turn every scheme option into a table before a check asks for
 #: some of them. What the check then asks the read conditions is recorded.
@@ -438,14 +441,21 @@ def configurations() -> dict[str, dict]:
 # --- registered rules -------------------------------------------------------
 
 
+class _RecordedSite(SiteView):
+    """Site view on which asking for the stored name is a read of that field."""
+
+    @property
+    def name(self) -> str:
+        self.recorder.add("sites.*.name")
+        return self.stored_name
+
+
 def _recorded_context(
     context: ValidationContext, recorder: _Recorder
 ) -> ValidationContext:
     """Return *context* with every raw mapping of its view recorded."""
     view = context.view
     copy = object.__new__(type(view))
-    for name in ("raw", "sites", "physics", "control"):
-        object.__setattr__(copy, name, getattr(view, name))
 
     def part(source, path):
         twin = object.__new__(type(source))
@@ -454,10 +464,21 @@ def _recorded_context(
         object.__setattr__(twin, "raw", _Recorded(source.raw, path, recorder))
         return twin
 
+    def recorded_site(source):
+        twin = object.__new__(_RecordedSite)
+        for name, value in {
+            "index": source.index,
+            "raw": _Recorded(source.raw, "sites.*", recorder),
+            "stored_name": source.name,
+            "recorder": recorder,
+        }.items():
+            object.__setattr__(twin, name, value)
+        return twin
+
     object.__setattr__(copy, "raw", _Recorded(view.raw, "", recorder))
     object.__setattr__(copy, "physics", part(view.physics, "model.physics"))
     object.__setattr__(copy, "control", part(view.control, "model.control"))
-    object.__setattr__(copy, "sites", tuple(part(s, "sites.*") for s in view.sites))
+    object.__setattr__(copy, "sites", tuple(map(recorded_site, view.sites)))
     object.__setattr__(context, "_cached_view", copy)
     object.__setattr__(context, "yaml_data", copy.raw)
     return context
@@ -495,6 +516,24 @@ def _run_registered_rules(
 
 
 # --- checks run outside the registry ----------------------------------------
+
+
+def hold_back_fields(data: dict) -> dict[str, set[str]]:
+    """Return, per registered check, the schema fields whose wrong value holds it back."""
+    view = _plain_context(data).view
+    held: dict[str, set[str]] = defaultdict(set)
+    for check in RulesRegistry.rules:
+        reads = RulesRegistry.get_metadata(check).reads
+        for _, paths in engine_contract._instances(check, view, reads):
+            for read in paths:
+                path = re.sub(r"^sites(\[\d+\]|\.\d+)", "sites.*", read)
+                held[check] |= {
+                    field
+                    for field in schema_fields()
+                    if field == path or field.startswith(f"{path}.")
+                }
+    assert held
+    return held
 
 
 def _seasonal(data):

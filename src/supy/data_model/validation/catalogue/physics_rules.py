@@ -1341,7 +1341,7 @@ def validate_model_option_same_albedo_facet(site_data, facet, *, site_view=None)
     fix="none",
     reads=(
         *field_paths(
-            "sites.*.gridiv",
+            "sites.*.{name,gridiv}",
             "model.physics.stebbs.{enabled,same_albedo_roof,same_albedo_wall}",
         ),
         *property_paths(
@@ -1414,7 +1414,7 @@ def validate_model_option_same_albedo(context) -> List[ValidationResult]:
     fix="none",
     reads=(
         *field_paths(
-            "sites.*.gridiv",
+            "sites.*.{name,gridiv}",
             "model.physics.stebbs.{enabled,same_emissivity_roof,same_emissivity_wall}",
         ),
         *property_paths(
@@ -1725,7 +1725,7 @@ def _highest_rsl_canopy(
     fix="none",
     reads=(
         *field_paths(
-            "sites.*.gridiv",
+            "sites.*.{name,gridiv}",
             "model.physics.stebbs.enabled",
             "model.physics.{net_radiation,roughness_sublayer}",
             "sites.*.initial_states.dectr.porosity_id",
@@ -2031,7 +2031,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     blocking_class="invariant",
     fix="none",
     reads=(
-        *field_paths("sites.*.gridiv", "model.physics.frontal_area_index"),
+        *field_paths("sites.*.{name,gridiv}", "model.physics.frontal_area_index"),
         *property_paths(
             "land_cover.bldgs.{bldgh,faibldg}",
             "land_cover.dectr.{fai_deciduous_tree,height_deciduous_tree}",

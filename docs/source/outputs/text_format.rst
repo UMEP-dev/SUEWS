@@ -157,7 +157,8 @@ lists, units, and descriptions.
    Coverage is recorded as information in ``daily_coverage_s`` in text sidecars and ``supy_output_daily_coverage_s`` in Parquet attrs; it never divides the totals.
    Requests for ``m`` or ``kg m-2`` convert the amounts; rate units are rejected.
    Resampling across days sums these totals.
-   ``HDD_daily`` and ``CDD_daily`` are daily heating and cooling degree days in ``K d`` and follow the same rules for partial days and resampling. A term that is not calculated is written as ``-999``; see :ref:`output_daily_degree_days`.
+   ``HDD_daily`` and ``CDD_daily`` are daily heating and cooling degree days in ``K d`` and follow the same rules for partial days and resampling.
+   A term that is not calculated is written as ``-999``; see :ref:`output_daily_degree_days`.
    Per-step water fluxes such as ``Rain``, ``Evap`` and ``RO`` remain ``kg m-2 s-1``.
 
    .. note::

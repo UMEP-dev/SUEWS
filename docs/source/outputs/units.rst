@@ -165,14 +165,17 @@ difference over the day in K, and resampling them keeps the last daily value:
 
 - For a complete day, the mean in K equals the degree days in K d, so daily
   values can be added up. The releases divided by one step too few: multiply
-  their values by 287/288 for a 5-minute step, or by 23/24 for an hourly step.
-- For a partial day, run the model again. The old value cannot be converted
-  without knowing which version wrote it.
+  their values by 287/288 for a 5-minute model timestep (``tstep``, not the
+  output frequency), or by 23/24 for an hourly one.
+- For a partial day, or the first day of a run made with a release, run the model
+  again. That value cannot be converted without knowing how it was calculated.
 - The releases calculated both terms whatever the ``emissions`` setting, so the
   same configuration may now give missing values. In development versions, a
   zero can also mean that the term was not calculated.
 
-Old files keep their old column names. On new output,
+Old files keep their old column names, and the releases dated each row by the day
+itself. New output dates it 00:00 of the next day (see
+:ref:`timestamp_convention`). On new output,
 :meth:`~supy.SUEWSOutput.get_variable` answers an old name with an error that
 names the replacement.
 

@@ -328,6 +328,63 @@ once the forcing it names is in place and covers the run period.
 If your file carries an unambiguous ``schema_version`` line,
 ``suews schema migrate`` upgrades it directly, as shown in the sections below.
 
+.. _schema_dev33_named_options:
+
+Upgrading to Schema 2026.6.dev33
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev33`` stops reading numeric codes for the options under
+``model.physics``, including those in its ``stebbs`` block. Give each option by
+name:
+
+.. code-block:: yaml
+
+   model:
+     physics:
+       net_radiation: {narp: {ldown: air}}
+       emissions: {heat: J11}
+       storage_heat: {ohm: {include_qf: false}}
+       stability: CN98
+
+The methods behind the names are unchanged, so an upgraded file gives the same
+results. The :ref:`physics options <physics_option_forms>` with settings of
+their own are described below; the :ref:`YAML configuration reference
+<yaml_config_reference>` describes the others. For most options, the message
+for a wrong name lists the valid ones.
+
+- **Files with an older** ``schema_version``: codes in them are converted in
+  memory on loading. To save the names in the file, migrate it. Any ``ref``
+  beside a code is kept:
+
+  .. code-block:: bash
+
+     suews schema migrate site.yml
+     suews validate --dry-run site.migrated.yml
+
+- **Files that already have the installed schema version**: a code is refused,
+  both bare (``stability: 3``) and as ``stability: {value: 3}``. The message
+  on loading lists every code that has a name, with the name to write instead.
+  The same two commands rewrite all of them at once. ``suews schema migrate``
+  writes a copy of such a file only if there is something to rewrite, such as a
+  code or a day of year given as ``86.0``; otherwise validate the original.
+- **Files with no** ``schema_version``: codes are refused as well. Name the
+  release or schema that wrote the file with ``--from`` (see
+  :ref:`yaml_unsigned_release_configs`):
+
+  .. code-block:: bash
+
+     suews convert -i site.yml -o site.migrated.yml --from 2026.6.dev32
+
+- **Codes without a method**: ``stability`` codes ``0`` and ``1`` and
+  ``roughness_length_momentum`` code ``5`` were reserved and never had a method
+  behind them. The upgrade stops on them without writing a file and lists the
+  names to choose from. It stops in the same way on ``storage_heat`` code ``4``
+  (ESTM), which is not available: choose ``ehc`` or ``dyohm``.
+- **Python**: ``SUEWSConfig.from_dict`` and ``SUEWSSimulation.update_config``
+  refuse codes in the same way. ``SUEWSConfig.to_yaml`` writes names.
+
+``evapmethod`` is not one of these options and keeps its numbers.
+
 .. _schema_dev32_site_air_temperatures:
 
 Upgrading to Schema 2026.6.dev32
@@ -360,9 +417,10 @@ and units are unchanged. ``temperature_air_indoor_initial`` stays under
 Upgrading to Schema 2026.6.dev31
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Use ``HF08`` for method 1 of ``model.physics.roughness_sublayer``. The old
-names ``rst`` and ``t19`` selected the same method. If your file declares
-``2026.6.dev30`` or an earlier schema, keep its original label and run
+Under ``model.physics.roughness_sublayer``, the Harman and Finnigan method is
+now named ``HF08``. The old names ``rst`` and ``t19`` selected the same method.
+If your file declares ``2026.6.dev30`` or an earlier schema, keep its original
+label and run
 
 .. code-block:: bash
 
@@ -370,31 +428,26 @@ names ``rst`` and ``t19`` selected the same method. If your file declares
    suews validate --dry-run site.migrated.yml
 
 The migration writes ``HF08`` in ``site.migrated.yml``, preserving any
-``ref`` alongside ``value``. Numeric codes stay unchanged. If your file
-already declares ``2026.6.dev31`` or has no schema label, replace either
-old name with ``HF08`` before loading it.
-
-The migration command may report ``Needs review`` for readable method
-names, including ``HF08``. Its JSON Schema check expects numeric codes
-for these selectors. Use the validation command above to check the
-migrated file with the SUEWS configuration reader.
+``ref`` alongside ``value``. If your file already declares ``2026.6.dev31`` or
+has no schema label, replace either old name with ``HF08`` before loading it.
 
 .. _schema_dev30_anohm_retired:
 
 Upgrading to Schema 2026.6.dev30
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``2026.6.dev30`` retires AnOHM, storage-heat method 3. Results for every other
+``2026.6.dev30`` retires the storage-heat method AnOHM. Results for every other
 storage-heat method are unchanged.
 
 - **Choose another method first**: a configuration that sets
-  ``model.physics.storage_heat`` to ``3``, ``anohm`` or ``s17`` is refused, and
+  ``model.physics.storage_heat`` to ``anohm`` or ``s17``, or to the code ``3``
+  that older files use for it, is refused, and
   ``suews schema migrate`` and ``suews convert`` do not write an upgraded file
   for it, because the replacement is a modelling choice. In your original file,
-  select OHM (``1``), EHC (``5``) or DyOHM (``6``); see :ref:`layer_conventions`
+  select ``ohm``, ``ehc`` or ``dyohm``; see :ref:`layer_conventions`
   for the material inputs that EHC and DyOHM need. OHM also needs
-  ``ohm_inc_qf`` (``ohmincqf`` in older files) set to ``0``, because it must
-  leave out the anthropogenic heat flux.
+  ``ohm_inc_qf`` (``ohmincqf`` in older files) set to ``exclude``, because it
+  must leave out the anthropogenic heat flux.
 - **Removed parameters**: the land-cover fields ``ch_anohm``, ``rho_cp_anohm``
   and ``k_anohm``, which only AnOHM read, are gone. Both commands drop them from
   every land cover and log each removal.
@@ -409,6 +462,40 @@ release that wrote it with ``--from`` (see :ref:`yaml_unsigned_release_configs`)
 
 Checkpoints saved before this change cannot be continued; see
 :ref:`suews_checkpoint`.
+
+.. _schema_dev29_site_values:
+
+Upgrading to Schema 2026.6.dev29
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev29`` no longer fills in a value for a site property that the file
+leaves out. Earlier versions used a value for central London without saying so.
+Under ``sites[*].properties``, give:
+
+- **Always**: ``lat``, ``lng``, ``alt``, ``timezone``, ``surfacearea`` and
+  ``z``.
+- ``z0m_in`` and ``zdm_in``: when ``roughness_length_momentum`` is ``fixed`` or
+  ``roughness_sublayer`` is anything other than ``HF08``.
+- ``pipecapacity``: when the site has any surface other than water.
+- ``runofftowater``: when the site has both water and other surfaces.
+
+Loading, ``suews schema migrate`` and ``suews convert`` all stop on a file that
+leaves out a value it needs, with a message such as ``Required field 'alt' is
+missing``, and no upgraded file is written. Add the values for your site to the
+original file and run the command again:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+   suews validate --dry-run site.migrated.yml
+
+To repeat an earlier run that relied on the old values, give them explicitly:
+``lat`` 51.5, ``lng`` -0.13, ``alt`` 40 m, ``timezone`` 0, ``surfacearea``
+10000 |m^2|, ``z`` 10 m, ``z0m_in`` 1 m, ``zdm_in`` 5 m, ``pipecapacity`` 100
+and ``runofftowater`` 0. Some sites cannot use a ``z`` of 10 m: ``suews validate``
+and ``suews run`` refuse it, for example, where the mean building height is 10 m
+or more, or where ``zdm_in`` is close to 10 m or above. Give the real height of
+the forcing data there; the results then differ from the earlier run.
 
 .. _schema_dev28_stebbs_parameters_retired:
 
@@ -453,9 +540,9 @@ switches under ``model.physics.stebbs``: ``same_albedo_wall``,
 ``same_albedo_roof``, ``same_emissivity_wall`` and ``same_emissivity_roof``.
 They are scheduled for removal via ``yaml_upgrade`` at the next formal release.
 
-- Omitting these keys or setting them to ``null`` or ``0`` (``disabled`` /
-  ``false``) is accepted without a deprecation ``FutureWarning``.
-- Setting any of them explicitly to ``1`` (``enabled`` / ``true``) emits a
+- Omitting these keys or setting them to ``null`` or ``disabled``
+  (``false``) is accepted without a deprecation ``FutureWarning``.
+- Setting any of them explicitly to ``enabled`` (``true``) emits a
   ``FutureWarning`` and retains the existing vertical-layer optical-consistency
   check until removal.
 - The ``2026.6.dev26`` -> ``2026.6.dev27`` step itself preserves all fields
@@ -727,7 +814,7 @@ weekday holds the intended value:
 Upgrading to Schema 2026.6.dev18
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-When ``model.physics.storage_heat`` selects EHC (method 5), ``2026.6.dev18``
+When ``model.physics.storage_heat`` selects EHC (``ehc``), ``2026.6.dev18``
 defaults ``model.physics.ehc_surface_coupling`` to ``implicit`` rather than
 ``explicit``, solving each facet's linearised surface energy balance together
 with backward Euler conduction. Four companion optional controls are added under
@@ -736,7 +823,7 @@ with backward Euler conduction. Four companion optional controls are added under
 ``resistance_ehc_indoor_roof`` (default ``0.10`` m2 K W-1), and
 ``resistance_ehc_indoor_wall`` (default ``0.13`` m2 K W-1).
 
-Existing method-5 YAML files that omit ``ehc_surface_coupling`` remain valid
+Existing EHC configurations that omit ``ehc_surface_coupling`` remain valid
 and now run with implicit coupling. To retain the legacy explicit coupling and
 boundary treatment, set ``model.physics.ehc_surface_coupling: explicit`` (other
 storage heat methods ignore these fields). To migrate an older configuration to
@@ -879,7 +966,7 @@ first command wrote ``site.migrated.yml``, then check the saved configuration:
    suews validate --dry-run site.migrated.yml --format json
 
 On a dev15 installation, a file already at ``2026.6.dev15`` needs no
-migration (``suews schema migrate`` creates no copy); validate ``site.yml``
+migration, and ``suews schema migrate`` writes no copy; validate ``site.yml``
 directly. The validation command checks current water-routing,
 radiation-memory, continuation-state and drainage requirements (along with
 any later-schema checks on newer installations). Explicitly selecting an older
@@ -890,10 +977,10 @@ historical structure check and fail model validation after migration.
 Migration preserves supplied coefficients, including legacy ``storedrainprm``
 input and reference metadata. For a declared equation 1, 2 or 3, a missing or
 null required coefficient stops migration with its path: supply the input and
-retry. When the entire block is absent, migration preserves that omission
-and the structural check above can pass. Before running that site, supply
-``storage_drain_params`` on each active non-water surface. Otherwise
-``suews run site.migrated.yml`` reports the missing block's path. Supplied
+retry. When the entire block is absent, migration preserves that omission, and
+the ``suews validate --dry-run`` command above reports the missing block; only a
+check against an older ``--schema-version`` can pass. Before running that site,
+supply ``storage_drain_params`` on each active non-water surface. Supplied
 malformed values remain subject to load-time validation.
 
 .. _schema_dev12_water_routing:
@@ -979,8 +1066,8 @@ source version if it differs from this example.
    suews validate --dry-run site.migrated.yml --format json
 
 **The file already says** ``schema_version: 2026.6.dev12``. On a dev12
-installation, ``suews schema migrate`` creates no copy because the file is
-already at the installed schema; validate the original directly:
+installation, the file is already at the installed schema and
+``suews schema migrate`` writes no copy; validate the original directly:
 
 .. code-block:: bash
 
@@ -1008,8 +1095,10 @@ also stop on later-schema checks for
 :ref:`null roof and wall fields (dev22) <schema_dev22_building_layer_split>`,
 :ref:`24-hour profiles (dev24) <schema_dev24_day_night_profile_scale>`,
 :ref:`unknown keys and direct fractions that differ between sites (dev25) <schema_dev25_strict_loader>`,
-:ref:`the retired AnOHM method (dev30) <schema_dev30_anohm_retired>`
-and :ref:`two different values of a site air temperature (dev32) <schema_dev32_site_air_temperatures>`.
+:ref:`site properties left out (dev29) <schema_dev29_site_values>`,
+:ref:`the retired AnOHM method (dev30) <schema_dev30_anohm_retired>`,
+:ref:`two different values of a site air temperature (dev32) <schema_dev32_site_air_temperatures>`
+and :ref:`option codes without a method (dev33) <schema_dev33_named_options>`.
 
 Check each site and surface named in a validation error. An inapplicable
 non-zero fraction needs a decision about where that water should go. Within
@@ -1070,7 +1159,7 @@ storage capacity from ``store_cap``. Earlier versions read ``store_max`` even
 when a different capacity was supplied. For example, with ``store_max`` of
 0.48 mm and ``store_cap`` of 2.0 mm, threshold drainage (``drain_eq`` 1) now
 uses 2.0 mm. This change can also affect evaporation method 1 and the building
-surface under storage heat method 5 with facets.
+surface under EHC with facets.
 
 Run the converter to update the version recorded in the file:
 
@@ -1088,8 +1177,9 @@ with ``store_cap`` set to the former ``store_max`` value.
 Upgrading to Schema 2026.6.dev9
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``soil_moisture_deficit`` becomes ``soil_moisture`` with ``modelled`` (0)
-and ``observed`` (1); method 2 is no longer a current-schema option.
+``soil_moisture_deficit`` becomes ``soil_moisture`` with the options
+``modelled`` and ``observed``. Gravimetric observations, method 2 in older
+files, are no longer an option.
 For modelled configurations, run:
 
 .. code-block:: bash
@@ -1101,8 +1191,8 @@ Alternatively run ``suews schema migrate old.yml`` to upgrade through
 blocks are removed with a logged reason. Current observation blocks are
 preserved. A second upgrade is a no-op.
 
-Active legacy observations (method 1 or 2) are converted together with their
-``xsmd`` forcing, by the same command with ``--forcing``:
+Active legacy observations (method 1 or 2 in the older file) are converted
+together with their ``xsmd`` forcing, by the same command with ``--forcing``:
 
 .. code-block:: bash
 
@@ -1172,9 +1262,9 @@ Upgrading to Schema 2026.6.dev7
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Schema ``2026.6.dev7`` requires the CO2 point source whenever the emissions
-method adds it to the CO2 flux: a biogenic CO2 method, ``11``-``16``,
-``21``-``26``, ``31``-``36`` or ``41``-``46`` under
-``model.physics.emissions``. Give ``0`` for a site without a point source:
+method adds it to the CO2 flux, that is, whenever the ``co2`` block under
+``model.physics.emissions`` names a ``biogenic`` method. Give ``0`` for a site
+without a point source:
 
 .. code-block:: yaml
 
@@ -1186,8 +1276,8 @@ method adds it to the CO2 flux: a biogenic CO2 method, ``11``-``16``,
                value: 0.0
 
 A configuration loaded from YAML that leaves it out now stops with an error
-naming the site. Methods ``0`` to ``6`` do not use the point source, because
-the model discards the CO2 flux they compute, so it stays optional there.
+naming the site. Without a ``biogenic`` method the model discards the CO2 flux,
+so the point source is not used and stays optional.
 
 Before this schema a missing point source reached the model as 0. The
 migration from ``2026.6.dev6`` writes that ``0.0`` explicitly wherever the
@@ -1242,13 +1332,13 @@ Use the schema converter to update an older YAML before loading it:
 The ``2026.6.dev4`` -> ``2026.6.dev5`` migration step rewrites the retired
 text selector in both bare and ``value``-wrapped forms under
 ``model.physics.kdown_split_method``. It preserves reference metadata and
-all other settings. Numeric option ``3`` and its calculations remain
-unchanged; numeric selections and omitted selectors require no content
-changes in this step. ``suews convert`` then continues through the migration
+all other settings. The method and its calculations are unchanged, and a file
+that selects another method or leaves the option out needs no change in this
+step. ``suews convert`` then continues through the migration
 chain and stamps the output with the current schema version. Merely changing
 the version stamp does not rename the old selector.
 
-The new ``reindl`` option (numeric ``4``) is opt-in and needs no additional
+The new ``reindl`` option is opt-in and needs no additional
 inputs. See :ref:`shortwave_partition` for both splitting methods.
 
 Upgrading to Schema 2026.6.dev4
@@ -1352,11 +1442,10 @@ Upgrading to Schema 2026.6.dev2
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Schema ``2026.6.dev2`` adds the opt-in
-``model.physics.storage_heat: dyohm_building`` selector
-(``StorageHeatMethod=8``). This method uses DyOHM to determine the
-building storage heat flux only. Other land-cover surfaces continue to use
-ordinary OHM, and DyOHM surface temperatures are not passed back to the
-radiation calculation.
+``model.physics.storage_heat: dyohm_building`` selector. This method uses
+DyOHM to determine the building storage heat flux only. Other land-cover
+surfaces continue to use ordinary OHM, and DyOHM surface temperatures are not
+passed back to the radiation calculation.
 
 Existing ``2026.6.dev1`` YAMLs do not need content edits for this step
 because the new selector is optional. The following command migrates to
@@ -1650,114 +1739,104 @@ Troubleshooting
    - Check the debug directory to identify which conversion step failed
    - Report issues with the specific version transition that failed
 
-Nested Physics Sub-Options
---------------------------
+.. _physics_option_forms:
 
-Three ``model.physics`` fields accept a family-tagged nested form
-alongside the existing flat ``{value: N}`` shape:
+Physics options with settings of their own
+------------------------------------------
 
-- ``net_radiation`` -- families ``forcing``, ``narp``, ``spartacus``.
-- ``storage_heat`` -- families ``observed``, ``ohm``, ``ehc``, ``dyohm``,
-  ``stebbs``, ``dyohm_building``. The ``anohm`` and ``estm`` tags are kept
-  only so that old files get a clear message; their options 3 and 4 are
-  rejected at validation.
-- ``emissions`` -- families ``observed``, ``simple``, ``stebbs``,
-  ``biogenic_rectangular``, ``biogenic_bellucco_local``,
-  ``biogenic_bellucco_general``, ``biogenic_conductance``.
+Most options under ``model.physics`` take one name, for example
+``stability: CN98``. Names are matched without regard to case; keys such as
+``narp`` and ``ldown`` are lower case. Four options can also carry settings of
+their own. A combination that does not exist is refused, with a message that
+names the option. To keep a source beside a name, write
+``stability: {value: CN98, ref: {desc: from the site report}}``.
 
-Family-tagged form:
-
-.. code-block:: yaml
-
-   model:
-     physics:
-       net_radiation:
-         spartacus:
-           value: 1001
-
-Equivalent flat form -- the canonical internal representation, and
-what ``SUEWSConfig.to_yaml`` emits:
+``net_radiation`` is ``observed``, to read net all-wave radiation from the
+forcing file, or names a radiation scheme and its source of incoming longwave
+radiation:
 
 .. code-block:: yaml
 
    model:
      physics:
        net_radiation:
-         value: 1001
+         narp:
+           ldown: air
 
-The family tag is a validation gate. Submitting a code that does
-not belong to the declared family raises a ``ValidationError``
-pointing at the correct family. For example, ``{narp: {value:
-1001}}`` is rejected because ``1001`` is a ``spartacus`` code.
+- The scheme is ``narp`` or ``spartacus``.
+- ``ldown`` is ``observed`` (read from the forcing file), ``cloud`` (modelled
+  with the observed cloud fraction ``fcld``) or ``air`` (modelled from air
+  temperature and relative humidity alone).
+- ``narp`` also takes an optional ``variant``, ``surface`` or ``zenith``.
+  Neither is recommended.
 
-Accept-only widening -- no schema version bump. Every previously
-valid YAML continues to validate and round-trips byte-identically.
-Writing in the nested form is optional and serves as in-file
-documentation of intent; YAMLs that round-trip through
-``suews schema migrate`` or ``SUEWSConfig.to_yaml`` are always
-emitted in the flat form.
-
-The Rust CLI (``suews run``) accepts the same two shapes via the
-bridge-side normaliser in ``src/suews_bridge/src/field_renames.rs``.
-
-``net_radiation`` also accepts an orthogonal decomposition of the
-same numeric codes:
+``kdown_split_method`` is ``perez`` (the default), ``reindl``, ``forcing``
+(measured ``kdir`` and ``kdiff``) or ``constant``; see
+:ref:`shortwave_partition`. ``constant`` takes the direct fraction of the
+incoming shortwave radiation:
 
 .. code-block:: yaml
 
    model:
      physics:
-       net_radiation:
-         scheme: narp
-         ldown: air
+       kdown_split_method:
+         constant:
+           sw_dn_direct_frac: 0.45
 
-This is equivalent to ``net_radiation: {value: 3}``. Supported
-schemes are ``forcing`` (no ``ldown`` or ``variant``), ``narp``
-(``ldown`` of ``observed``, ``cloud``, or ``air``; optional
-``variant`` of ``standard``, ``surface``, or ``zenith``), and
-``spartacus`` (``ldown`` of ``observed``, ``cloud``, or ``air``).
-As with the family-tagged form, the orthogonal form is accept-only:
-round-tripping emits the flat numeric form. Human-readable method
-aliases beyond this explicit decomposition remain out of scope.
+``storage_heat`` takes the name of a method. OHM must leave out the
+anthropogenic heat flux, which can be written in the same place:
 
-``emissions`` also accepts an orthogonal decomposition of the heat/QF
-and CO2 axes:
+.. code-block:: yaml
+
+   model:
+     physics:
+       storage_heat:
+         ohm:
+           include_qf: false
+
+``suews validate`` and ``suews run`` refuse OHM with ``include_qf: true``.
+``dyohm_building`` has the same limit and takes it as a separate option,
+``ohm_inc_qf: exclude``. If ``suews validate`` asks for ``ohm_inc_qf`` with
+another method, give ``exclude`` too.
+
+``emissions`` is ``observed``, to read the anthropogenic heat flux from the
+forcing file, or names the method for the heat flux and, if wanted, those for the
+CO2 flux:
 
 .. code-block:: yaml
 
    model:
      physics:
        emissions:
-         heat: j11
+         heat: J11
          co2:
            anthropogenic: detailed
            biogenic: conductance
 
-This is equivalent to ``emissions: {value: 45}``. Supported ``heat``
-values are ``observed``, ``l11``, ``j11``, ``l11_updated``, and ``stebbs``.
-When omitted, ``co2`` defaults to no CO2 calculation, so ``heat:
-j11`` is equivalent to ``emissions: {value: 2}``. Supported
-``co2.anthropogenic`` values are ``qf_linked`` and ``detailed``;
-supported ``co2.biogenic`` values are ``rectangular``,
-``bellucco_local``, ``bellucco_general``, and ``conductance``.
-The legacy Fortran code represents anthropogenic and biogenic CO2
-together in the ``11-16`` / ``21-26`` / ``31-36`` / ``41-46``
-families, so the orthogonal form rejects unsupported "CO2-only"
-combinations rather than assigning misleading semantics. Non-biogenic
-flat codes ``4-6`` remain accepted as legacy detailed-heat settings,
-but their CO2 fluxes are discarded by the driver.
+- ``heat`` is ``L11``, ``J11`` or ``L11_UPDATED``. The experimental ``stebbs`` is
+  described below.
+- ``co2.anthropogenic`` is ``qf_linked`` or ``detailed``, and ``co2.biogenic``
+  is ``rectangular``, ``bellucco_local``, ``bellucco_general`` or
+  ``conductance``. SUEWS calculates the two together, so a ``biogenic`` method
+  needs an ``anthropogenic`` one, and ``qf_linked`` needs a ``biogenic`` one.
+  Both also take ``none``, which is the same as leaving them out.
+- ``anthropogenic: detailed`` also changes the anthropogenic heat flux, because
+  SUEWS then calculates the heat from traffic, metabolism and buildings
+  separately. Without ``biogenic`` it is accepted and still changes the heat
+  flux, but SUEWS discards the CO2 flux it computes.
+- Without ``co2``, SUEWS calculates no CO2 flux.
 
 .. _stebbs_anthropogenic_heat:
 
-``heat: stebbs`` selects anthropogenic heat flux calculated by the building
-energy model STEBBS (code ``7``). SUEWS multiplies this flux by the building
+``emissions: stebbs`` selects anthropogenic heat flux calculated by the building
+energy model STEBBS. SUEWS multiplies this flux by the building
 surface fraction to supply |QF| per unit grid area. It requires
-``storage_heat: stebbs``, an enabled STEBBS model, and SPARTACUS net
-radiation (codes ``1001-1003``). This experimental option supplies building
+``storage_heat: stebbs``, an enabled STEBBS model, and ``spartacus`` net
+radiation. This experimental option supplies building
 heat only, including the sensible metabolism represented in STEBBS; no
-separate SUEWS traffic or metabolic heat is added. Method ``0`` remains
-available for prescribed |QF| from meteorological forcing. Both ``observed``
-and ``stebbs`` require the CO2 axes to remain ``none``.
+separate SUEWS traffic or metabolic heat is added. ``emissions: observed`` remains
+available for prescribed |QF| from meteorological forcing. Neither ``observed``
+nor ``stebbs`` can be combined with a CO2 method.
 
 .. _waterdist_yaml_rules:
 

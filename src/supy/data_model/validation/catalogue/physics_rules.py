@@ -828,8 +828,7 @@ def validate_rsl_building_frontal_area(context) -> list[ValidationResult]:
     """Require the building frontal area index under the variable RSL method.
 
     The variable roughness-sublayer method (``roughness_sublayer: variable``)
-    reads
-    the building frontal area index of every site with buildings, so each
+    reads the building frontal area index of every site with buildings, so each
     site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``.
 
     Parameters
@@ -907,12 +906,12 @@ def _when_building_dyohm(view: TypedConfigView) -> bool:
 def validate_dyohm_storage_inputs(context) -> list[ValidationResult]:
     """Require the building inputs of building DyOHM storage heat.
 
-    Building DyOHM (``storage_heat: dyohm`` or
-    ``storage_heat: dyohm_building``) computes its coefficients from
-    the building thermal layers and the building surface-to-plan-area ratio,
-    so every site needs a ``land_cover.bldgs`` block whose
-    ``thermal_layers`` ``dz``, ``k`` and ``rho_cp`` are non-empty lists of
-    finite numbers, and a ``properties.lambda_c`` above 0.
+    Building DyOHM (``storage_heat: dyohm`` or ``storage_heat:
+    dyohm_building``) computes its coefficients from the building thermal
+    layers and the building surface-to-plan-area ratio, so every site needs a
+    ``land_cover.bldgs`` block whose ``thermal_layers`` ``dz``, ``k`` and
+    ``rho_cp`` are non-empty lists of finite numbers, and a
+    ``properties.lambda_c`` above 0.
 
     Parameters
     ----------

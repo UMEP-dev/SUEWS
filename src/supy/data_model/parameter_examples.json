@@ -2185,7 +2185,7 @@
       },
       "selector": {
         "source_column": "gsModel",
-        "name": "gs_model"
+        "name": "surface_conductance"
       },
       "records": [
         {

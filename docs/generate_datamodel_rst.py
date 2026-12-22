@@ -359,7 +359,9 @@ class RSTGenerator:
         return [
             ".. rubric:: Public selector forms",
             "",
-            "The scalar ``{value: ...}`` form remains valid for each selector. "
+            "A name can also be given as ``{value: CN98}``, with an optional "
+            "``ref`` beside it. Numeric codes are refused; ``suews convert`` "
+            "rewrites them. "
             "The forms below are the public YAML names and nested families accepted "
             "by the configuration validators; they are folded to the existing "
             "method-code fields before SUEWS runs. Registered selector tokens are "
@@ -408,7 +410,7 @@ class RSTGenerator:
             "     - Choices",
             "     - Notes",
             "   * - :input:option:`emissions.heat <emissions>`",
-            "     - ``observed``; ``L11``; ``J11``; ``L11_updated``; ``stebbs``",
+            "     - ``observed``; ``L11``; ``J11``; ``L11_UPDATED``; ``stebbs``",
             "     - Observed and STEBBS heat require both CO2 axes to be ``none``.",
             "   * - :input:option:`emissions.co2.anthropogenic <emissions>`",
             "     - ``none``; ``qf_linked``; ``detailed``",
@@ -849,7 +851,12 @@ class RSTGenerator:
             if example.get("season"):
                 context_parts.append(example["season"])
             if selector := example.get("selector"):
-                context_parts.append(f"{selector['name']}={selector['value']}")
+                name, choice = selector["name"], selector["value"]
+                context_parts.append(
+                    f"``{name}: {option_text(name, choice)}``"
+                    if name in WRITTEN_FORMS
+                    else f"{name}={choice}"
+                )
             context = "; ".join(context_parts)
 
             reference = example["reference"]

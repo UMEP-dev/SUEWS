@@ -14,6 +14,7 @@ import pytest
 from supy.data_model.configuration.publisher import generate_json_schema
 from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.field_names import spellings_of
 from supy.data_model.core.human_activity import CO2Params
 from supy.data_model.core.hydro import StorageDrainParams, WaterDistribution
 from supy.data_model.core.model import ModelControl, OutputControl
@@ -135,16 +136,77 @@ def test_physics_options_are_listed_by_name(tmp_path: Path, model: str) -> None:
     assert not named_defaults
 
 
-# Ways a text can name a physics option by its integer code.
-NUMBERED_OPTION = re.compile(
-    r"codes? ending in"
-    r"|\b[Mm]ethods? \d"
-    r"|\bValues \d{3,4}\b"
-    r"|\b(?:EHC|DyOHM|STEBBS|SPARTACUS\S*|storage_heat|fixed|variable|observed|macdonald"
-    r"|lambdap_dependent|[Mm]ethod|Ldown)`* \(\d+(?:[-, ]+\d+)*\)"
-    r"|[Mm]ethod`*(?: ==| !=| equals to| set to) \d"
-    rf"|\b(?:{'|'.join(WRITTEN_FORMS)})`* (?:[!=]= |not |set to |equal to )?\d"
+# Ways a text can name a physics option by its integer code: the key with a
+# number, the name with its number in brackets, or the number of a "method".
+_OPTION_KEYS = "|".join(
+    # ``snow`` is also a plain word: "Snow [6]".
+    sorted(
+        {key for field in WRITTEN_FORMS for key in spellings_of(None, field)} - {"snow"}
+    )
 )
+_OPTION_WORDS = "|".join(
+    sorted(
+        {
+            word
+            for forms in WRITTEN_FORMS.values()
+            for form in forms.values()
+            for word in ([form] if isinstance(form, str) else form)
+        }
+        | {"ldown", "method"}
+    )
+)
+NUMBERED_OPTION = re.compile(
+    rf"\b(?:{_OPTION_KEYS})\b`*"
+    r"(?:\s*[=!<>:]=?|\s+(?:is|not|in|to|set|explicitly|equals?)\b)*[\s`\[{(]*"
+    r"(?:value: )?\d"
+    rf"|\b(?:{_OPTION_WORDS})`* \(`*\d+(?:[-, ]+\d+)*`*\)"
+    r"|\b(?:method|option)s?(?:\s+(?:is|not|equals?|set|to))*[\s`]*[=!]*\s*\d"
+    r"|\b(?:method|option|selector) codes?\b|\bcodes? (?:ending in|\d\b|\d+-)"
+    r"|\bvalues \d{3,4}--",
+    flags=re.IGNORECASE,
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "stability: 3",
+        "``stability: {value: 3}``",
+        "``storage_heat`` is ``6``",
+        "``roughness_sublayer`` 2",
+        "model.physics.emissions != 0",
+        "net_radiation > 1000",
+        "``net_radiation`` in [1, 11]",
+        "snow with ``snow_use`` not 0",
+        "gs_model=1",
+        "``capacitance`` set to 1",
+        "EHC (5)",
+        "variable (2), macdonald (3)",
+        "Method 8 applies DyOHM",
+        "Setpointmethod equals to 2",
+        "Use option 3",
+        "codes ending in 2 or 5",
+        "codes 11-16",
+        "Values 1001--1003",
+    ],
+)
+def test_numbered_option_pattern_finds_a_code(text: str) -> None:
+    assert NUMBERED_OPTION.search(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "``stability: CN98``",
+        "``storage_heat`` is ``ehc``",
+        "``HF08`` is the Harman and Finnigan (2007, 2008) scheme",
+        "sfr > 0",
+        "Code 201 x Multiplier; Codes 801, 802; Code 55",
+        "between 0.1 and 0.68",
+    ],
+)
+def test_numbered_option_pattern_leaves_other_text(text: str) -> None:
+    assert not NUMBERED_OPTION.search(text)
 
 
 def test_generated_pages_name_no_option_by_its_code(tmp_path: Path) -> None:
@@ -1536,8 +1598,8 @@ def test_selector_dependent_examples_keep_their_method_context() -> None:
         2,
         1,
     ]
-    assert "gs_model=1" in g_q_base_rendered
-    assert "gs_model=2" in g_q_base_rendered
+    assert "``surface_conductance: J11``" in g_q_base_rendered
+    assert "``surface_conductance: W16``" in g_q_base_rendered
     assert "``0.2163`` kg |g^-1|" in g_q_base_rendered
     assert "``0.13`` (dimensionless)" in g_q_base_rendered
     assert "model-dependent" not in g_q_base_rendered

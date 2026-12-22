@@ -160,8 +160,7 @@ Building frontal area for RSL
 Require the building frontal area index under the variable RSL method.
 
 The variable roughness-sublayer method (``roughness_sublayer: variable``)
-reads
-the building frontal area index of every site with buildings, so each
+reads the building frontal area index of every site with buildings, so each
 site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``.
 
 .. container:: rulebook-refs
@@ -309,12 +308,12 @@ DyOHM building inputs
 
 Require the building inputs of building DyOHM storage heat.
 
-Building DyOHM (``storage_heat: dyohm`` or
-``storage_heat: dyohm_building``) computes its coefficients from
-the building thermal layers and the building surface-to-plan-area ratio,
-so every site needs a ``land_cover.bldgs`` block whose
-``thermal_layers`` ``dz``, ``k`` and ``rho_cp`` are non-empty lists of
-finite numbers, and a ``properties.lambda_c`` above 0.
+Building DyOHM (``storage_heat: dyohm`` or ``storage_heat:
+dyohm_building``) computes its coefficients from the building thermal
+layers and the building surface-to-plan-area ratio, so every site needs a
+``land_cover.bldgs`` block whose ``thermal_layers`` ``dz``, ``k`` and
+``rho_cp`` are non-empty lists of finite numbers, and a
+``properties.lambda_c`` above 0.
 
 - The STEBBS storage-heat method (``stebbs``) reads none of these inputs; its
   SPARTACUS-Surface requirement is checked by ``option_dependencies``.

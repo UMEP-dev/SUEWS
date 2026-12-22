@@ -107,7 +107,7 @@ from typing import Any
 
 import numpy as np
 
-from .physics_families import canonical_physics_name
+from .physics_families import canonical_physics_name, resolve_scalar_name
 
 AUTHORED_WHEN_KEY = "authored_when"
 READ_WHEN_KEY = "read_when"
@@ -227,6 +227,22 @@ def _short_path(path: str) -> str:
     return path.lstrip(".")
 
 
+def _name_options(subject: str, values: list[Any]) -> tuple[str, list[Any]]:
+    """Give the *values* of a physics option the names a configuration uses."""
+    # Imported here: only the text needs the written forms.
+    from .physics_written import (  # ruff: ignore[import-outside-top-level]
+        WRITTEN_FORMS,
+        describe_options,
+    )
+
+    block, _, field = subject.rpartition(".")
+    if block not in {"", "stebbs"} or field not in WRITTEN_FORMS:
+        return subject, values
+    codes = [resolve_scalar_name(field, value) for value in values]
+    place, names = describe_options(field, codes)
+    return f"{block}.{place}".lstrip("."), names
+
+
 def _describe_atom(atom: dict[str, Any]) -> str:
     subject = (
         " + ".join(_short_path(p) for p in atom["sum"])
@@ -235,13 +251,14 @@ def _describe_atom(atom: dict[str, Any]) -> str:
     )
     for key, word in (("in", "is"), ("not_in", "is not")):
         if key in atom:
+            subject, listed = _name_options(subject, atom[key])
             values = " or ".join(
                 str(v).lower()
                 if isinstance(v, bool)
                 else f"{v:g}"
                 if isinstance(v, float)
                 else str(v)
-                for v in atom[key]
+                for v in listed
             )
             return f"{subject} {word} {values}"
     key = "gt" if "gt" in atom else "lt"

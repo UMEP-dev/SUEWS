@@ -4,6 +4,7 @@ import copy
 from importlib.resources import files
 
 import numpy as np
+import pandas as pd
 import pytest
 import yaml
 
@@ -11,6 +12,7 @@ from supy import validate_config
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.validation import engine_contract, readiness
 from supy.data_model.validation.catalogue import RulesRegistry, ValidationContext
+from supy.data_model.validation.model_judge import judge_model
 from supy.data_model.validation.required_fields import NON_WATER_SURFACES
 from supy.data_model.validation.rules import snow_kernels as checks
 
@@ -217,7 +219,14 @@ def _sample_with_snow():
 
 
 @pytest.mark.parametrize(
-    "value,refused", [("0.3", True), (True, True), (np.float32(0.3), False)]
+    "value,refused",
+    [
+        ("0.3", True),
+        (True, True),
+        ({"value": 0.3}, True),
+        (pd.NA, True),
+        (np.float32(0.3), False),
+    ],
 )
 def test_a_value_set_in_memory_is_judged_as_it_is(value, refused):
     # Text in a file is converted by the loader; nothing converts it here.
@@ -229,6 +238,19 @@ def test_a_value_set_in_memory_is_judged_as_it_is(value, refused):
     with pytest.raises(ValueError, match=r"radiation_melt_factor") as exc:
         cfg.validate_for_engine()
     assert {f.rule_id for f in exc.value.findings} == {ORDER}
+
+
+def test_a_value_deleted_in_memory_is_missing():
+    cfg = SUEWSConfig.from_dict(_sample_with_snow())
+    del cfg.sites[0].properties.land_cover.grass.snowpack_limit
+    with pytest.raises(ValueError, match=r"grass\.snowpack_limit"):
+        cfg.validate_for_engine()
+
+
+def test_a_model_asks_only_for_rules_that_exist():
+    cfg = SUEWSConfig.from_dict(_sample_with_snow())
+    with pytest.raises(ValueError, match="No such validation rule: snow_order"):
+        judge_model(cfg, ("snow_order",))
 
 
 def test_a_model_that_asks_the_catalogue_is_not_built_again(monkeypatch):
@@ -284,7 +306,7 @@ _EXAMPLES = {
         {
             **{f"{_COVER}.{s}.sfr.value": 0.0 for s in NON_WATER_SURFACES},
             f"{_COVER}.water.sfr.value": 1.0,
-            f"{_SNOW}.snow_profile_24hr": REMOVE,
+            f"{_SNOW}.snow_profile_24hr": None,
         },
         BLOCK,
         None,
@@ -369,7 +391,7 @@ _EXAMPLES = {
         None,
     ),
     "limit_without_area": (
-        {f"{_COVER}.{s}.snowpack_limit": REMOVE for s in ("evetr", "bsoil", "water")},
+        {f"{_COVER}.{s}.snowpack_limit": None for s in ("evetr", "bsoil", "water")},
         INPUTS,
         None,
     ),

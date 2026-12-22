@@ -112,22 +112,18 @@ def check_snow_states(
 
 
 def missing_snow_inputs(
-    snow_code: int | None,
     storage_heat: int | None,
     snow: Mapping[str, Any] | None,
     winter_wet: Mapping[str, Any] | None,
     limits: Mapping[str, tuple[float | None, Any]],
 ) -> Iterator[tuple[str, str]]:
-    """Yield each missing input and why the snow scheme reads it."""
-    if snow_code == 0:
-        return
+    """Yield each input an active snow scheme lacks, and why it reads it."""
     if snow is not None:
         for field in SNOW_ACTIVE_REQUIRED_FIELDS:
             if snow.get(field) is None:
                 yield f"snow.{field}", "snow_use is enabled"
         if (
             winter_wet is not None
-            and snow_code in {None, 1}
             and (storage_heat is None or storage_heat in SNOW_OHM_STORAGE_HEAT_METHODS)
         ):
             for coef in SNOW_OHM_COEFFICIENTS:

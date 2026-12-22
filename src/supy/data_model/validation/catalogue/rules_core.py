@@ -2389,6 +2389,9 @@ class RulesRegistry:
     ):
         self.context = context
         self.rule_ids = frozenset(rule_ids) if rule_ids is not None else None
+        unknown = (self.rule_ids or frozenset()).difference(self.rules)
+        if unknown:
+            raise ValueError(f"No such validation rule: {', '.join(sorted(unknown))}")
         self.rule_order = tuple(rule_order) if rule_order is not None else None
         self.levels = frozenset(levels) if levels is not None else None
         self.last_evaluations: list[RuleEvaluationRecord] = []

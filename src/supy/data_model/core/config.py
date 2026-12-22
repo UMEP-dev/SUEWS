@@ -2070,7 +2070,8 @@ class SUEWSConfig(DataModelBase):
         -----
         - Required fields include: lat, lng, alt, timezone, surfacearea, z, z0m_in, zdm_in,
           pipecapacity, runofftowater, lumps, spartacus, conductance,
-          irrigation, anthropogenic_emissions, snow, land_cover, vertical_layers.
+          irrigation, anthropogenic_emissions, land_cover, vertical_layers.
+          ``snow`` is checked by the catalogue rule ``snow_block_present``.
         - RefValue wrappers are unwrapped to check for None values.
         - Enforces z0m_in < zdm_in physical constraint.
         """

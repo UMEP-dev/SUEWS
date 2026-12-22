@@ -30,12 +30,15 @@ SNOW_INPUT_RULES = ("snow_engine_inputs_present",)
 
 
 def _active(view):
-    return resolve_snow_use_code(view.physics.read("snow_use", 0)) == 1
+    # An unreadable switch counts as on, so a live model cannot skip the check.
+    return resolve_snow_use_code(view.physics.read("snow_use", 0)) != 0
 
 
 def _number(context, block, field, default):
-    value = unwrap_entry(block.get(field, default))
-    return value if context.model is not None else model_number(value, allow_bool=True)
+    value = block.get(field, default)
+    if context.model is not None:
+        return value
+    return model_number(unwrap_entry(value), allow_bool=True)
 
 
 def _findings(site, parameter, errors):
@@ -248,7 +251,6 @@ def validate_snow_inputs(context):
                     unwrap_entry(surface.get("snowpack_limit", 10.0)),
                 )
         for field, reason in checks.missing_snow_inputs(
-            resolve_snow_use_code(view.physics.read("snow_use", 0)),
             view.physics.code("storage_heat", 1),
             values,
             coefficients,

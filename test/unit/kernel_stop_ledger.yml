@@ -126,10 +126,6 @@ kernel:
       The other stops in the SPARTACUS library concern its namelist file,
       which SUEWS does not use, and array sizes and switches that SUEWS sets
       itself.
-    known_gap: >-
-      With two urban vegetation regions, layers of equal building fraction and
-      different vegetation fraction can stop on a rounding error, as if the
-      building fraction increased with height.
   112:  # stability parameter outside the domain of a correction function
     stops: 45
     not_reachable: >-

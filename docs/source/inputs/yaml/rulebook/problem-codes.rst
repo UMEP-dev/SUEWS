@@ -518,9 +518,7 @@ Site and surface codes
    land_cover.frontal_area
       Frontal area index is inconsistent with building or tree plan geometry.
 
-      *Reported by:* :ref:`Building and tree morphology <validation-rule-morphology>`
-
-      *Related settings:* :input:option:`model.physics.frontal_area_index <modelphysics.frontal_area_index>`, :input:option:`sites[*].properties.n_buildings <siteproperties.n_buildings>`, :input:option:`sites[*].properties.surfacearea <siteproperties.surfacearea>`
+      *Reported by:* :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Tree frontal area for the MacDonald method <validation-rule-macdonald-tree-frontal-area>`
 
    land_cover.soil_depth_zero
       Soil depth is zero on an active surface with positive soil store capacity.

@@ -2083,8 +2083,9 @@ def validate_roughness_element_morphology(context) -> list[ValidationResult]:
     - Surfaces with ``sfr`` of zero are not checked: the model ignores
       their height and frontal area index, and the ``land_cover`` rule
       already notes that their parameters are unused.
-    - Tree frontal area indices get no geometry warning, since tree crowns
-      have no plan-geometry estimate comparable to the building one.
+    - Tree frontal area indices get no geometry warning here. The
+      ``macdonald_tree_frontal_area`` rule compares them with the crowns that
+      their cover allows, for the one roughness method that reads them.
     """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data

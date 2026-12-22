@@ -17,7 +17,6 @@ import sys
 import pytest
 import yaml
 
-from scripts.lint.check_cost_markers import load_tests
 from scripts.suews import ci_test_layout, ci_tiers
 from scripts.suews.check_core_guard import EXACT_REFERENCE_TEST, main, run_guard
 from scripts.suews.pytest_shard import shard_of
@@ -602,15 +601,6 @@ def test_suews_include_node_keeps_witness_and_fails_closed(
     )
     assert with_shard.returncode == 4, with_shard.stdout + with_shard.stderr
     assert "cannot be combined with --suews-shard" in with_shard.stderr + with_shard.stdout
-
-
-def test_inventory_is_not_read_as_pytest_metrics(tmp_path: Path) -> None:
-    """The inventory sits beside the api metrics, which other readers glob."""
-    metrics = _layout(tmp_path)
-    inventory = next(metrics.rglob("inventory-*.json"))
-    skipped: list[str] = []
-    load_tests([inventory], skipped=skipped)
-    assert skipped == [inventory.as_posix()]
 
 
 def test_bookend_core_lane_is_judged_by_its_own_tier(tmp_path: Path) -> None:

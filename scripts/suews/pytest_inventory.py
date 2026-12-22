@@ -56,8 +56,8 @@ def inventory(
         for item in items
     ]
     tests.sort(key=lambda record: record["node_id"])
-    # "nodes", not "tests": the metrics readers (scripts/lint/check_cost_markers.py
-    # and others) treat any document with a "tests" list as pytest metrics.
+    # "nodes", which check_core_guard.py reads: "tests" is the key of a lane's
+    # records.
     return {
         "kind": "test-inventory",
         "schema_version": SCHEMA_VERSION,

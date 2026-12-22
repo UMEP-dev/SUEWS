@@ -215,7 +215,7 @@ faulthandler_timeout = 300
 #   importance: smoke | core | cfg                -- where the contract must run
 #   cost:       medium | slow                     -- absence means fast; CPU seconds
 #               on the Linux reference runner, checked nightly by
-#               scripts/lint/check_cost_markers.py (see .claude/rules/tests/patterns.md)
+#               .github/scripts/nightly_test_time.py (see .claude/rules/tests/patterns.md)
 # Every test file under test/ (outside test/umep/, auto-applied via
 # test/umep/conftest.py) must declare exactly one primary axis in
 # {tooling, unit, native, physics}.

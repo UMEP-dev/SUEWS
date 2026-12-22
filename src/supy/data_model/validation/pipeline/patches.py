@@ -277,7 +277,7 @@ def science_input_signature(
     """Snapshot grid identity and the authored entries affected by a group.
 
     Preserve omission, explicit null and wrapper shape. Expand tree writes
-    with the normaliser's token walker so dotted keys, list indices and
+    with the walker that clears a block, so dotted keys, list indices and
     protected QF fields have exactly the same meaning at replay.
     """
     identity = ()
@@ -721,7 +721,7 @@ def collect_nullifiable_paths(
     prefix: str = "",
     skip_keys: frozenset[str] = frozenset(),
 ) -> list[str]:
-    """Display the same ordered paths that patch expansion will write."""
+    """Display the same ordered paths that clearing *node* will write."""
     return list(collect_nullifiable_values(node, prefix=prefix, skip_keys=skip_keys))
 
 

@@ -143,6 +143,7 @@ def test_path_tokens():
         # A tuple becomes a list only when something inside it is written.
         ({"a": ({"b": 1},)}, ("a[0]", "nullify_tree"), {"a": [{"b": None}]}),
         ({"a": ({},)}, ("a[0]", "nullify_tree"), {"a": ({},)}),
+        ({"a": ({"b": 1},)}, ("a[0].c", "delete"), {"a": ({"b": 1},)}),
     ],
 )
 def test_applied_patch(target, patch, expected):
@@ -276,12 +277,18 @@ def test_patch_keeps_its_own_copy_of_the_old_value():
     assert patch.old_value == [1]
 
 
-def test_applied_value_is_not_the_patch_value():
+@pytest.mark.parametrize("target", [{"a": [0]}, {"a": {"value": [0]}}, {}])
+def test_applied_value_is_not_the_patch_value(target):
     patch = ConfigPatch("a", "set", [1, 2])
-    target = {"a": [0]}
-    apply_patches_in_place(target, [patch, ConfigPatch("a", "nullify_tree")])
-    assert target == {"a": [None, None]}
+    apply_patches_in_place(target, [patch])
+    unwrap_entry(target["a"]).append(3)
     assert patch.new_value == [1, 2]
+
+
+def test_patches_are_applied_in_order():
+    target = {"a": [0]}
+    patches = [ConfigPatch("a", "set", [1, 2]), ConfigPatch("a", "nullify_tree")]
+    assert apply_patches_in_place(target, patches) == {"a": [None, None]}
 
 
 def test_values_that_cannot_be_copied_faithfully():

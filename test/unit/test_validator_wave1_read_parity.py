@@ -2593,7 +2593,9 @@ def test_r16_batch(route, reverse):
 
 @pytest.mark.parametrize("action", ["delete", "nullify_tree", "set"])
 def test_r16_transient_write(action):
+    """The batch ends as it began, so only the state in between can refuse it."""
     data = _r15_sites()
+    data["sites"][0]["gridiv"] = {"value": 10}
     before = deepcopy(data)
     item = _r15_choice(data, "initial_states.paved.soilstore")
     path = "sites[0].gridiv"

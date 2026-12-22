@@ -744,15 +744,19 @@ CONTAINS
                !    modState_tstepstart = modState
                ! END IF
                i_iter = i_iter + 1
-               IF (i_iter == max_iter .AND. .NOT. flag_converge) THEN
-                  IF (diagnose == 1) PRINT *, 'Iteration did not converge in', max_iter, ' iterations'
-
-               END IF
                IF (diagnose == 1) PRINT *, '========================='
                IF (diagnose == 1) PRINT *, ''
 
                !==============main calculation end=======================
             END DO ! end iteration for tsurf calculations
+
+            ! The loop also ends at the pass limit, and the run carries on with
+            ! the last pass. Tell the user which timesteps that happened to.
+            IF (.NOT. flag_converge) THEN
+               CALL modState%errorState%report( &
+                  message='surface temperature iteration did not converge; results of this timestep are unreliable', &
+                  location='SUEWS_cal_Main', is_fatal=.FALSE.)
+            END IF
 
             ! MP: Add test for QH zL signs - recalculate zL if the same
             IF (modState%heatState%QH*modState%atmState%z_l > 0) THEN

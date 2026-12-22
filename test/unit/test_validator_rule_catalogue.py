@@ -25,11 +25,18 @@ import io
 import json
 from pathlib import Path
 import pkgutil
+import re
 from typing import Any
 
 import pytest
 import yaml
 
+from validator_field_reads import (
+    configurations,
+    reported,
+    schema_blocks,
+    schema_fields,
+)
 import supy
 from supy import SUEWSSimulation
 import supy.data_model.validation as validation_pkg
@@ -2487,6 +2494,111 @@ def verify_catalogue_case_table(
 # ---------------------------------------------------------------------------
 
 
+#: Checks whose finding is not about a field of their own choosing: two cover
+#: every field, one looks at the installation, and three only clear or replace
+#: values that the chosen schemes do not read.
+JUDGES_NO_FIELD = frozenset({
+    "backend_readiness",
+    "disabled_scheme_nullification",
+    "pydantic_model",
+    "rcmethod_capacity_fix",
+    "schema_completeness",
+    "setpoint_cleanup",
+})
+
+
+#: Findings that say a field or block is not there.
+ABSENCE_CODES = frozenset({
+    "building.same_value_no_layers",
+    "field.missing",
+    "field.needed_by_scheme",
+    "scheme.section_empty",
+})
+
+
+def _judges_reported_path(meta: RuleMetadata, path: str, code: str) -> bool:
+    """Whether *meta* declares what a finding with *code* at *path* is about.
+
+    A finding on a field needs that field, or a block the rule clears around it.
+    So does a finding that a block, or something it must hold, is absent. Any
+    other finding on a block is about the fields inside it.
+    """
+    judged = {*meta.judges_alone, *meta.judges_together, *meta.judges_on_load}
+    if path in judged or any(f"{path}.".startswith(f"{w}.") for w in meta.writes):
+        return True
+    if path not in schema_blocks():
+        # A name the schema does not know, or an entry of a list or a profile.
+        return path not in schema_fields() and any(
+            f"{path}.".startswith(f"{field}.") or f"{field}.".startswith(f"{path}.")
+            for field in judged
+        )
+    return code not in ABSENCE_CODES and any(
+        field.startswith(f"{path}.") for field in judged
+    )
+
+
+def _assert_reported_on_judged_fields(
+    report: ValidationReport, meta: RuleMetadata
+) -> None:
+    """Every finding of the rule is about something the rule says it judges."""
+    for issue in report.issues:
+        if meta.rule_id not in {issue.rule_id, *issue.also_reported_by}:
+            continue
+        path = re.sub(r"\[\d+\]", ".*", issue.yaml_path or "")
+        assert not path or _judges_reported_path(meta, path, issue.code), (
+            meta.rule_id,
+            issue.code,
+            issue.yaml_path,
+        )
+
+
+def test_a_rule_that_asks_for_a_block_says_so() -> None:
+    """Take each block of a site away in turn, with most schemes switched on.
+
+    Other land covers repeat what these three show.
+    """
+    config = configurations()["ehc_spartacus"]
+    usual = reported(copy.deepcopy(config))
+    catalogue = _shipped_catalogue()
+    undeclared = set()
+    for block in sorted(schema_blocks()):
+        *holders, name = block.split(".")
+        if holders[:1] != ["sites"] or {"paved", "bldgs", "grass", "evetr"} & {
+            *holders,
+            name,
+        }:
+            continue
+        changed = copy.deepcopy(config)
+        held = changed
+        for holder in holders:
+            held = held[0] if holder == "*" else (held or {}).get(holder)
+        if not isinstance(held, dict):
+            continue
+        held[name] = None
+        undeclared |= {
+            (rule_id, path, code)
+            for rule_id, path, code in reported(changed) - usual
+            if catalogue[rule_id].kind == "check"
+            and not _judges_reported_path(catalogue[rule_id], path, code)
+        }
+    assert not undeclared
+
+
+def test_every_check_says_which_fields_it_judges() -> None:
+    """Hold the rulebook's field table to what the checks declare (gh#3062)."""
+    checks = {
+        rule_id: meta
+        for rule_id, meta in _shipped_catalogue().items()
+        if meta.kind == "check"
+    }
+    silent = {
+        rule_id
+        for rule_id, meta in checks.items()
+        if not (meta.judges_alone or meta.judges_together)
+    }
+    assert silent == JUDGES_NO_FIELD
+
+
 def test_every_catalogue_rule_has_required_cases() -> None:
     """Every shipped catalogue rule is covered by RULE_CASES or DIAGNOSTIC_CASES."""
     catalogue = _shipped_catalogue()
@@ -2764,6 +2876,8 @@ def test_every_catalogue_rule_reports_applies_quietly_and_respects_guards(
         verdict=spec.verdict,
         yaml_path=spec.yaml_path,
     )
+    if rule_id not in JUDGES_NO_FIELD:
+        _assert_reported_on_judged_fields(report, meta)
 
     # 2. Case where the rule applies and does not report
     quiet_report = spec.applies_quiet(tmp_path / "quiet", monkeypatch)

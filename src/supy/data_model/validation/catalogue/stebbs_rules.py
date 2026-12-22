@@ -124,14 +124,16 @@ def check_archetype_radiation_properties(archetype_data, facet):
     category="Archetype",
     blocking_class="invariant",
     fix="none",
-    reads=(
-        *field_paths("sites.*.gridiv", "model.physics.stebbs.enabled"),
-        *property_paths(
-            "building_archetype.{absorptivity_roof_external,"
-            "absorptivity_wall_external,reflectivity_roof_external,"
-            "reflectivity_wall_external,transmissivity_roof_external,"
-            "transmissivity_wall_external}",
-        ),
+    reads=("sites.*.gridiv", "model.physics.stebbs.enabled"),
+    judges_alone=property_paths(
+        "building_archetype.{absorptivity_roof_external,absorptivity_wall_external,"
+        "reflectivity_roof_external,reflectivity_wall_external,"
+        "transmissivity_roof_external,transmissivity_wall_external}",
+    ),
+    judges_together=property_paths(
+        "building_archetype.{absorptivity_roof_external,absorptivity_wall_external,"
+        "reflectivity_roof_external,reflectivity_wall_external,"
+        "transmissivity_roof_external,transmissivity_wall_external}",
     ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
@@ -191,12 +193,10 @@ def check_archetype_properties(context):
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
-    reads=(
-        *field_paths("sites.*.gridiv", "model.physics.stebbs.enabled"),
-        *property_paths(
-            "building_archetype.occupants",
-            "building_archetype.profile_metabolism.<day>",
-        ),
+    reads=("sites.*.gridiv", "model.physics.stebbs.enabled"),
+    judges_together=property_paths(
+        "building_archetype.occupants",
+        "building_archetype.profile_metabolism.<day>",
     ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
@@ -271,9 +271,9 @@ def check_occupants_metabolism(context):
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
-    reads=(
-        *field_paths("sites.*.gridiv", "model.physics.stebbs.enabled"),
-        *property_paths("stebbs.{daylight_control,threshold_lighting_illuminance}"),
+    reads=("sites.*.gridiv", "model.physics.stebbs.enabled"),
+    judges_alone=property_paths(
+        "stebbs.{daylight_control,threshold_lighting_illuminance}",
     ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.stebbs.daylight_control",),
@@ -359,12 +359,10 @@ def check_daylight_control(context):
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
-    reads=(
-        *field_paths("sites.*.gridiv", "model.physics.stebbs.enabled"),
-        *property_paths(
-            "stebbs.{internal_shading,radiation_threshold_shading,"
-            "reduction_factor_shading,temperature_threshold_shading}",
-        ),
+    reads=("sites.*.gridiv", "model.physics.stebbs.enabled"),
+    judges_alone=property_paths(
+        "stebbs.{internal_shading,radiation_threshold_shading,"
+        "reduction_factor_shading,temperature_threshold_shading}",
     ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.stebbs.internal_shading",),
@@ -440,10 +438,8 @@ def check_internal_shading(context):
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
-    reads=(
-        *field_paths("sites.*.gridiv", "model.physics.stebbs.enabled"),
-        *property_paths("stebbs.profile_flow_hot_water.<day>"),
-    ),
+    reads=("sites.*.gridiv", "model.physics.stebbs.enabled"),
+    judges_alone=property_paths("stebbs.profile_flow_hot_water.<day>"),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.stebbs.profile_flow_hot_water",),
     when_description="STEBBS active",
@@ -534,14 +530,14 @@ def _unusual_setpoints(profile, *, heating):
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
-    reads=(
-        *field_paths("sites.*.name", "model.physics.stebbs.{enabled,setpoint}"),
-        *property_paths(
-            "building_archetype.profile_setpoint_temperature_cooling_air.<day>",
-            "building_archetype.profile_setpoint_temperature_heating_air.<day>",
-            "building_archetype.{setpoint_temperature_cooling_air,"
-            "setpoint_temperature_heating_air}",
-        ),
+    reads=field_paths("sites.*.name", "model.physics.stebbs.{enabled,setpoint}"),
+    judges_alone=property_paths(
+        "building_archetype.{profile_setpoint_temperature_cooling_air,"
+        "profile_setpoint_temperature_heating_air}",
+        "building_archetype.profile_setpoint_temperature_cooling_air.<day>",
+        "building_archetype.profile_setpoint_temperature_heating_air.<day>",
+        "building_archetype.{setpoint_temperature_cooling_air,"
+        "setpoint_temperature_heating_air}",
     ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
@@ -811,14 +807,16 @@ def _findings(site, parameter, code, errors):
     "stebbs_blocks_present",
     category="MODEL_OPTIONS",
     blocking_class="experimental_feature",
-    reads=(
-        *field_paths(
-            "sites.*.{name,gridiv}",
-            "model.physics.stebbs.enabled",
-            "model.physics.{ehc_surface_coupling,storage_heat}",
-        ),
+    reads=field_paths(
+        "sites.*.{name,gridiv}",
+        "model.physics.stebbs.enabled",
+        "model.physics.{ehc_surface_coupling,storage_heat}",
+    ),
+    judges_alone=(
+        "sites.*.properties",
         *property_paths(
-            "building_archetype", "stebbs.temperature_air_indoor_initial"
+            "{building_archetype,stebbs}",
+            "stebbs.temperature_air_indoor_initial",
         ),
     ),
     switch_paths=(
@@ -909,18 +907,16 @@ def _scheduled_setpoints(view):
     "ten_minute_profile_keys",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
-    reads=(
-        *field_paths(
-            "sites.*.{name,gridiv}",
-            "model.physics.stebbs.{enabled,setpoint}",
-        ),
-        *property_paths(
-            "building_archetype.profile_metabolism.<day>",
-            "building_archetype.profile_setpoint_temperature_cooling_air.<day>",
-            "building_archetype.profile_setpoint_temperature_heating_air.<day>",
-            "stebbs.profile_appliance.<day>",
-            "stebbs.profile_flow_hot_water.<day>",
-        ),
+    reads=field_paths(
+        "sites.*.{name,gridiv}",
+        "model.physics.stebbs.{enabled,setpoint}",
+    ),
+    judges_alone=property_paths(
+        "building_archetype.profile_metabolism.<day>",
+        "building_archetype.profile_setpoint_temperature_cooling_air.<day>",
+        "building_archetype.profile_setpoint_temperature_heating_air.<day>",
+        "stebbs.profile_appliance.<day>",
+        "stebbs.profile_flow_hot_water.<day>",
     ),
     codes=("profile.bad_keys",),
 )
@@ -948,18 +944,16 @@ def check_profile_keys(context):
     "stebbs_ten_minute_profiles_complete",
     category="MODEL_OPTIONS",
     blocking_class="experimental_feature",
-    reads=(
-        *field_paths(
-            "sites.*.{name,gridiv}",
-            "model.physics.stebbs.{enabled,setpoint}",
-        ),
-        *property_paths(
-            "building_archetype.profile_metabolism.<day>",
-            "building_archetype.profile_setpoint_temperature_cooling_air.<day>",
-            "building_archetype.profile_setpoint_temperature_heating_air.<day>",
-            "stebbs.profile_appliance.<day>",
-            "stebbs.profile_flow_hot_water.<day>",
-        ),
+    reads=field_paths(
+        "sites.*.{name,gridiv}",
+        "model.physics.stebbs.{enabled,setpoint}",
+    ),
+    judges_alone=property_paths(
+        "building_archetype.profile_metabolism.<day>",
+        "building_archetype.profile_setpoint_temperature_cooling_air.<day>",
+        "building_archetype.profile_setpoint_temperature_heating_air.<day>",
+        "stebbs.profile_appliance.<day>",
+        "stebbs.profile_flow_hot_water.<day>",
     ),
     read_when_paths=("sites.*.properties.building_archetype",),
     switch_paths=(_STEBBS_MASTER,),
@@ -1039,6 +1033,24 @@ def check_profiles(context):
     return results
 
 
+#: Parameters whose absence ``setpoint``, ``rcmethod``, ``internal_shading`` or
+#: ``daylight_control`` reports, and the days of a profile, which
+#: ``stebbs_ten_minute_profiles_complete`` checks.
+_LEFT_TO_OTHER_CHECKS = frozenset(
+    property_paths(
+        "building_archetype.{conductivity,density,specific_heat_capacity,thickness}_"
+        "{roof,wall}_outer",
+        "building_archetype.fraction_heat_capacity_roof_external",
+        "building_archetype.profile_metabolism.<day>",
+        "building_archetype.setpoint_temperature_{cooling,heating}_air",
+        "building_archetype.profile_setpoint_temperature_{cooling,heating}_air.<day>",
+        "stebbs.{profile_appliance,profile_flow_hot_water}.<day>",
+        "stebbs.{radiation_threshold_shading,reduction_factor_shading,"
+        "temperature_threshold_shading,threshold_lighting_illuminance}",
+    )
+)
+
+
 @RulesRegistry.add_rule(
     "stebbs_required_parameters",
     category="MODEL_OPTIONS",
@@ -1049,6 +1061,15 @@ def check_profiles(context):
             "model.physics.stebbs.{capacitance,enabled}",
         ),
         *STEBBS_PARAMETER_PATHS,
+    ),
+    judges_alone=(
+        "sites.*.properties",
+        *(path for path in STEBBS_PARAMETER_PATHS if path not in _LEFT_TO_OTHER_CHECKS),
+        *property_paths(
+            "{building_archetype,stebbs}",
+            "building_archetype.profile_metabolism",
+            "stebbs.{profile_appliance,profile_flow_hot_water}",
+        ),
     ),
     read_when_paths=("sites.*.properties.building_archetype",),
     switch_paths=(_STEBBS_MASTER,),
@@ -1100,18 +1121,24 @@ def check_required_parameters(context):
     "same_surface_property_uniform",
     category="MODEL_OPTIONS",
     blocking_class="experimental_feature",
-    reads=(
-        *field_paths(
-            "sites.*.{name,gridiv}",
-            "model.physics.stebbs.{enabled,same_albedo_roof,same_albedo_wall,"
-            "same_emissivity_roof,same_emissivity_wall}",
-        ),
-        *property_paths(
-            "building_archetype.{emissivity_roof_external,emissivity_wall_external,"
-            "reflectivity_roof_external,reflectivity_wall_external}",
-            "vertical_layers.roofs.*.{alb,emis}",
-            "vertical_layers.walls.*.{alb,emis}",
-        ),
+    reads=field_paths(
+        "sites.*.{name,gridiv}",
+        "model.physics.stebbs.{enabled,same_albedo_roof,same_albedo_wall,"
+        "same_emissivity_roof,same_emissivity_wall}",
+    ),
+    judges_alone=property_paths(
+        "building_archetype",
+        "vertical_layers.{roofs,walls}",
+        "building_archetype.{emissivity_roof_external,emissivity_wall_external,"
+        "reflectivity_roof_external,reflectivity_wall_external}",
+        "vertical_layers.roofs.*.{alb,emis}",
+        "vertical_layers.walls.*.{alb,emis}",
+    ),
+    judges_together=property_paths(
+        "building_archetype.{emissivity_roof_external,emissivity_wall_external,"
+        "reflectivity_roof_external,reflectivity_wall_external}",
+        "vertical_layers.roofs.*.{alb,emis}",
+        "vertical_layers.walls.*.{alb,emis}",
     ),
     read_when_paths=("sites.*.properties.building_archetype",),
     switch_paths=(

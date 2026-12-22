@@ -1,13 +1,13 @@
 {
   "description": "Per-file counts of SUEWS_CONFIG option selectors compared with bare integer literals; see scripts/lint/check_fortran_option_literals.py. Counts may only go down.",
   "totals": {
-    "diagnose": 45,
+    "diagnose": 44,
     "kdownsplitmethod": 4,
     "netradiationmethod": 23
   },
   "files": {
     "src/suews/src/suews_ctrl_driver.f95": {
-      "diagnose": 45,
+      "diagnose": 44,
       "kdownsplitmethod": 4,
       "netradiationmethod": 12
     },

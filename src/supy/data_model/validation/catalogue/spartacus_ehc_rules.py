@@ -91,14 +91,15 @@ def validate_dimensions(context):
     blocking_class="invariant",
     reads=(
         *field_paths("sites.*.{name,gridiv}", "model.physics.net_radiation"),
-        *property_paths(
-            "land_cover.{evetr,dectr}.sfr",
-            "spartacus.{air_ext_lw,air_ext_sw,air_ssa_lw,air_ssa_sw,"
-            "ground_albedo_dir_mult_fact,n_stream_lw_forest,n_stream_lw_urban,"
-            "n_stream_sw_forest,n_stream_sw_urban,n_vegetation_region_forest,"
-            "n_vegetation_region_urban,use_sw_direct_albedo,"
-            "veg_contact_fraction_const,veg_fsd_const,veg_ssa_lw,veg_ssa_sw}",
-        ),
+        *property_paths("land_cover.{evetr,dectr}.sfr"),
+    ),
+    judges_alone=property_paths(
+        "spartacus",
+        "spartacus.{air_ext_lw,air_ext_sw,air_ssa_lw,air_ssa_sw,"
+        "ground_albedo_dir_mult_fact,n_stream_lw_forest,n_stream_lw_urban,"
+        "n_stream_sw_forest,n_stream_sw_urban,n_vegetation_region_forest,"
+        "n_vegetation_region_urban,use_sw_direct_albedo,veg_contact_fraction_const,"
+        "veg_fsd_const,veg_ssa_lw,veg_ssa_sw}",
     ),
     switch_paths=(_NET,),
     when=_check_parameters,
@@ -129,19 +130,17 @@ def validate_spartacus_inputs(context):
     "spartacus_geometry",
     category="PHYSICS",
     blocking_class="invariant",
-    reads=(
-        *field_paths(
-            "sites.*.{name,gridiv}",
-            "model.physics.net_radiation",
-            "model.physics.stebbs.enabled",
-        ),
-        *property_paths(
-            "building_archetype.archetype_height",
-            "land_cover.bldgs.bldgh",
-            "land_cover.dectr.height_deciduous_tree",
-            "land_cover.evetr.height_evergreen_tree",
-            "vertical_layers.{building_frac,height,nlayer,veg_frac,veg_scale}",
-        ),
+    reads=field_paths(
+        "sites.*.{name,gridiv}",
+        "model.physics.net_radiation",
+        "model.physics.stebbs.enabled",
+    ),
+    judges_together=property_paths(
+        "building_archetype.archetype_height",
+        "land_cover.bldgs.bldgh",
+        "land_cover.dectr.height_deciduous_tree",
+        "land_cover.evetr.height_evergreen_tree",
+        "vertical_layers.{building_frac,height,nlayer,veg_frac,veg_scale}",
     ),
     switch_paths=(_NET,),
     when=_spartacus,
@@ -203,13 +202,14 @@ def _warning(site, finding):
             "model.physics.stebbs.enabled",
             "model.physics.{net_radiation,storage_heat}",
         ),
-        *property_paths(
-            "building_archetype.archetype_height",
-            "land_cover.bldgs.{bldgh,sfr}",
-            "land_cover.dectr.{height_deciduous_tree,sfr}",
-            "land_cover.evetr.{height_evergreen_tree,sfr}",
-            "vertical_layers.{building_frac,height,veg_frac}",
-        ),
+        *property_paths("land_cover.{bldgs,dectr,evetr}.sfr"),
+    ),
+    judges_together=property_paths(
+        "building_archetype.archetype_height",
+        "land_cover.bldgs.bldgh",
+        "land_cover.dectr.height_deciduous_tree",
+        "land_cover.evetr.height_evergreen_tree",
+        "vertical_layers.{building_frac,height,veg_frac}",
     ),
     switch_paths=(_NET, _STORAGE, "model.physics.stebbs.enabled"),
     when=lambda view: _reads_layers(view) or _stebbs(view),
@@ -280,18 +280,20 @@ def validate_heights_agree(context):
     category="PHYSICS",
     blocking_class="invariant",
     reads=(
-        *field_paths(
-            "sites.*.{name,gridiv}",
-            "model.physics.net_radiation",
-            "sites.*.initial_states.<vegetated>.{alb_id,lai_id}",
+        *field_paths("sites.*.{name,gridiv}", "model.physics.net_radiation"),
+        *property_paths(
+            "land_cover.<surface>.sfr",
+            "spartacus.use_sw_direct_albedo",
+            "vertical_layers.building_frac",
         ),
+    ),
+    judges_together=(
+        *field_paths("sites.*.initial_states.<vegetated>.{alb_id,lai_id}"),
         *property_paths(
             "land_cover.<vegetated>.lai.{lai_max,lai_min}",
             "land_cover.<vegetated>.{alb_max,alb_min}",
             "land_cover.{paved,bldgs,bsoil,water}.alb",
-            "land_cover.<surface>.sfr",
-            "spartacus.{ground_albedo_dir_mult_fact,use_sw_direct_albedo}",
-            "vertical_layers.building_frac",
+            "spartacus.ground_albedo_dir_mult_fact",
             "vertical_layers.roofs.*.{alb,roof_albedo_dir_mult_fact}",
         ),
     ),
@@ -359,13 +361,19 @@ def _check_thermal(view):
         *field_paths(
             "sites.*.{name,gridiv}",
             "model.physics.{net_radiation,storage_heat}",
+        ),
+        *property_paths("vertical_layers.nlayer"),
+    ),
+    judges_alone=(
+        *field_paths(
+            "sites.*.initial_states",
             "sites.*.initial_states.<surface>.{temperature,tin,tsfc}",
             "sites.*.initial_states.roofs.*.{temperature,tin,tsfc}",
             "sites.*.initial_states.walls.*.{temperature,tin,tsfc}",
         ),
         *property_paths(
             "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
-            "vertical_layers.nlayer",
+            "vertical_layers.{roofs,walls}.*.thermal_layers",
             "vertical_layers.roofs.*.soil_store_capacity",
             "vertical_layers.roofs.*.thermal_layers.{dz,k,rho_cp}",
             "vertical_layers.walls.*.soil_store_capacity",
@@ -402,16 +410,14 @@ def _reads_thermal_layers(view):
     "thermal_layers_positive",
     category="PHYSICS",
     blocking_class="invariant",
-    reads=(
-        *field_paths(
-            "sites.*.{name,gridiv}",
-            "model.physics.{ehc_surface_coupling,net_radiation,storage_heat}",
-        ),
-        *property_paths(
-            "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
-            "vertical_layers.roofs.*.thermal_layers.{dz,k,rho_cp}",
-            "vertical_layers.walls.*.thermal_layers.{dz,k,rho_cp}",
-        ),
+    reads=field_paths(
+        "sites.*.{name,gridiv}",
+        "model.physics.{ehc_surface_coupling,net_radiation,storage_heat}",
+    ),
+    judges_alone=property_paths(
+        "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
+        "vertical_layers.roofs.*.thermal_layers.{dz,k,rho_cp}",
+        "vertical_layers.walls.*.thermal_layers.{dz,k,rho_cp}",
     ),
     switch_paths=(_STORAGE, _NET),
     when=_reads_thermal_layers,

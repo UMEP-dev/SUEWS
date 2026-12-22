@@ -325,3 +325,50 @@ def test_kernel_log_cap_is_reported_not_silent(sample_yaml_path):
     assert any(f"{n_steps} raised in total, 512 recorded" in line for line in lines), (
         lines
     )
+
+
+def _calm_ehc_run(sample_yaml_path, coupling):
+    """Four July hours from midnight under EHC with the wind held at 0.1 m s-1.
+
+    The still air makes the aerodynamic resistance so large that the relaxed
+    surface temperature update of explicit coupling overshoots in some steps,
+    while implicit coupling converges in all of them.
+    """
+    sim = SUEWSSimulation(str(sample_yaml_path))
+    config = sim.config.model_copy(deep=True)
+    config.model.physics.storage_heat = "ehc"
+    config.model.physics.ehc_surface_coupling = coupling
+    sim.update_config(config)
+    forcing = sim.forcing.df.loc["2012-07-01 00:05":"2012-07-01 04:00"].copy()
+    forcing["U"] = 0.1
+    sim.update_forcing(forcing)
+    return sim, sim.run(start_date=forcing.index[0], end_date=forcing.index[-1])
+
+
+def test_unconverged_surface_temperature_is_reported_per_timestep(sample_yaml_path):
+    """A timestep that uses up its passes is named; the run still completes.
+
+    If explicit coupling is made to converge here (gh#3107), this test needs
+    another run that ends at the pass limit.
+    """
+    # ARRANGE / ACT
+    sim, output = _calm_ehc_run(sample_yaml_path, "explicit")
+
+    # ASSERT
+    warnings = sim.kernel_warnings
+    hits = warnings[warnings["location"] == "SUEWS_cal_Main"]
+    assert len(hits) > 1, "only the first unconverged timestep was reported"
+    assert hits["message"].str.contains("did not converge").all()
+    assert hits["datetime"].is_unique
+    # the debug counter is one past the last pass, so 60 marks the pass limit
+    n_iter = output.df.loc[1]["debug", "iter"]  # grid 1, by timestep
+    assert (n_iter.loc[hits["datetime"]] == 60).all()
+
+
+def test_converged_surface_temperature_is_not_reported(sample_yaml_path):
+    # ARRANGE / ACT
+    sim, output = _calm_ehc_run(sample_yaml_path, "implicit")
+
+    # ASSERT
+    assert (output.df["debug", "iter"] < 60).all()
+    assert sim.kernel_warnings.empty

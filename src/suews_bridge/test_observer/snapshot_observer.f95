@@ -1185,6 +1185,13 @@ CONTAINS
          oracle_state%flagState%i_iter = oracle_state%flagState%i_iter + 1
       END DO
 
+      ! the warning log is part of the state compared below (gh#3106)
+      IF (.NOT. oracle_state%flagState%flag_converge) THEN
+         CALL oracle_state%errorState%report( &
+            message='surface temperature iteration did not converge; results of this timestep are unreliable', &
+            location='SUEWS_cal_Main', is_fatal=.FALSE.)
+      END IF
+
       IF (oracle_state%heatState%QH * oracle_state%atmState%z_l > 0.0D0) THEN
          CALL SUEWS_cal_Resistance( &
             tmr, config_in, frc, siteInfo, oracle_state, w_f_pass_prev, skip_relaxation=.TRUE.)

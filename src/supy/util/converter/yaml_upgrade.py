@@ -5645,7 +5645,9 @@ def _migrate_resolved_document(
         _stamp_migration_target(document, from_schema, to_schema, signature)
         if to_schema == CURRENT_SCHEMA_VERSION:
             _validate_current_target(
-                document, strict=complete or from_schema == "0.0" or consumed_legacy_metadata
+                document,
+                strict=complete or from_schema == "0.0" or consumed_legacy_metadata,
+                written_label=_written_label(from_schema, signature),
             )
     return document
 
@@ -5753,8 +5755,27 @@ def _normalise_hdd_lists(document: dict) -> None:
             site["initial_states"]["hdd_id"] = items
 
 
-def _validate_current_target(document: dict, *, strict: bool) -> None:
-    """Check supplied HDD lists even in fragments, then load complete outputs."""
+def _written_label(source: str, signature: str | None) -> str | None:
+    """Return the label a refusal names; None when the file has the current one.
+
+    *signature* comes from the file, not from ``--from``; ``"0.0"`` stands for
+    the version keys used before ``schema_version``.
+    """
+    if signature == CURRENT_SCHEMA_VERSION:
+        return None
+    if signature == "0.0":
+        return "(none)"
+    return signature or f"(none; read as {source})"
+
+
+def _validate_current_target(
+    document: dict, *, strict: bool, written_label: str | None = None
+) -> None:
+    """Check supplied HDD lists even in fragments, then load complete outputs.
+
+    *document* already carries the current label. ``written_label`` is the one
+    the file has on disk, for a refusal to name (gh#3057).
+    """
     _normalise_hdd_lists(document)
 
     if strict:
@@ -5778,7 +5799,14 @@ def _validate_current_target(document: dict, *, strict: bool) -> None:
                     del block[old]
                     _log(f"[yaml-upgrade] dropped duplicate model.{section}.{old}")
         # The caller scanned the source at entry; validate without a second scan.
-        SUEWSConfig._from_dict_impl(_detached(document), _entry_prepared=True)
+        checked = _detached(document)
+        if written_label is not None:
+            # For an older label these two refusals add "convert the file",
+            # so they run before the label is known: this is the conversion.
+            SUEWSConfig._prepare_radiation_memory_input(checked)
+            SUEWSConfig._prepare_continuation_state_input(checked)
+            checked["_source_schema_version"] = written_label
+        SUEWSConfig._from_dict_impl(checked, _entry_prepared=True)
 
 
 def _dir_is_case_insensitive(directory: Path) -> bool:

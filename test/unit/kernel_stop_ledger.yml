@@ -29,12 +29,8 @@ kernel:
     stops: 3
     refused_by: [data_model, forcing_height_above_roughness, forcing_height_above_computed_roughness, forcing_height]
     known_gap: >-
-      With roughness method 4, the displacement height itself is negative,
-      whatever z is, where the plan area index is about 0.011 or less. Trees
-      count by one minus their porosity, so a site with up to about 11 % of
-      deciduous trees can get there when the leaves fall. A run continued
-      from a saved state starts from the porosity of that state, which no
-      check compares with z.
+      A run continued from a saved state starts from the porosity of that
+      state, which no check compares with z.
   17:  # z - zd not above the roughness length
     stops: 1
     refused_by: [forcing_height_above_roughness, forcing_height_above_computed_roughness, forcing_height]

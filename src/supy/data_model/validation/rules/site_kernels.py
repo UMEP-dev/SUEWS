@@ -322,9 +322,8 @@ def computed_roughness_heights(
             return 1.0 / (1.0 + math.exp(-value))
 
         zdm = zh * (
-            -0.182
-            + 0.722 * sigmoid(-1.16 + 3.89 * pai)
-            + 0.493 * sigmoid(-5.17 + 32.7 * pai)
+            0.794 * (sigmoid(-0.945 + 3.24 * pai) - sigmoid(-0.945))
+            + 0.503 * (sigmoid(-5.09 + 31.6 * pai) - sigmoid(-5.09))
         )
         dense = min(pai, 0.7)
         z0m = zh * (

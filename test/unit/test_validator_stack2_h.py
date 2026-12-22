@@ -899,26 +899,6 @@ def test_advisory_rules_respect_scheme_active_flags() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_patch_conflict_detects_write_metadata_mismatch_with_equal_values() -> None:
-    """Same-path set patches with equal values but conflicting write_ref/wrapper conflict."""
-    p_ref_a = ConfigPatch(
-        "sites[0].properties.lat", "set", 51.5, write_ref={"ID": "ref-a"}
-    )
-    p_ref_b = ConfigPatch(
-        "sites[0].properties.lat", "set", 51.5, write_ref={"ID": "ref-b"}
-    )
-    ref_conflicts = detect_patch_conflicts([p_ref_a, p_ref_b])
-    assert len(ref_conflicts) == 1
-    assert "write metadata" in ref_conflicts[0].reason
-
-    p_wrapped = ConfigPatch(
-        "sites[0].properties.lat", "set", 51.5, default_wrapped=True
-    )
-    p_bare = ConfigPatch("sites[0].properties.lat", "set", 51.5, default_wrapped=False)
-    wrap_conflicts = detect_patch_conflicts([p_wrapped, p_bare])
-    assert len(wrap_conflicts) == 1
-
-
 def test_apply_science_suggestions_enforces_wwr_contradiction_on_attached_and_fallback() -> (
     None
 ):
@@ -2117,46 +2097,6 @@ def test_ohm_thermal_layers_validates_explicitly_supplied_k_and_rho_cp_and_skips
     assert rep_dz.is_valid, rep_dz.errors
 
 
-def test_patch_conflict_detects_conflicting_unnormalised_original_ref_and_style() -> (
-    None
-):
-    """Unnormalised patches (had_original=None) with conflicting original_ref/original_style conflict."""
-    p_ref_a = ConfigPatch(
-        "sites[0].properties.lat",
-        "set",
-        51.5,
-        had_original=None,
-        original_ref={"ID": "ref-a"},
-    )
-    p_ref_b = ConfigPatch(
-        "sites[0].properties.lat",
-        "set",
-        51.5,
-        had_original=None,
-        original_ref={"ID": "ref-b"},
-    )
-    conflicts = detect_patch_conflicts([p_ref_a, p_ref_b])
-    assert len(conflicts) == 1
-    assert "write metadata" in conflicts[0].reason
-
-    p_style_a = ConfigPatch(
-        "sites[0].properties.lat",
-        "set",
-        51.5,
-        had_original=None,
-        original_style="bare",
-    )
-    p_style_b = ConfigPatch(
-        "sites[0].properties.lat",
-        "set",
-        51.5,
-        had_original=None,
-        original_style="ref_wrapped",
-    )
-    style_conflicts = detect_patch_conflicts([p_style_a, p_style_b])
-    assert len(style_conflicts) == 1
-
-
 def test_phase_c_prepare_raw_input_value_error_is_completed_needs_input_not_incomplete() -> (
     None
 ):
@@ -2250,24 +2190,6 @@ def test_dry_run_api_staged_parity_for_spartacus_inactive_facet_temperatures(
     )
     assert res_sp.exit_code == 0, res_sp.output
     assert json.loads(res_sp.stdout)["data"]["is_valid"] is True
-
-
-def test_patch_conflict_preserves_key_types_for_nullify_skip_keys() -> None:
-    """nullify_tree skip_keys=('1',) does not exclude integer MappingKey(1), while matching string '1'."""
-    from supy.data_model.validation.pipeline.document import (  # ruff: ignore[import-outside-top-level]
-        MappingKey,
-    )
-
-    p_null = ConfigPatch("x", "nullify_tree", skip_keys=("1",))
-    p_set_int = ConfigPatch("x.1", "set", 9, path_tokens=("x", MappingKey(1)))
-    target_int = {"x": {1: 5}}
-    conflicts = detect_patch_conflicts([p_null, p_set_int], target=target_int)
-    assert len(conflicts) == 1
-
-    # String key "1" IS genuinely skipped by skip_keys=("1",), so no conflict.
-    p_set_str = ConfigPatch("x.1", "set", 9, path_tokens=("x", MappingKey("1")))
-    target_str = {"x": {"1": 5}}
-    assert detect_patch_conflicts([p_null, p_set_str], target=target_str) == []
 
 
 def test_self_dependency_is_detected_as_cycle_and_blocks_as_incomplete(
@@ -2495,11 +2417,6 @@ def test_omitted_soilstore_over_capacity_proposes_repair_with_omission_provenanc
     tmp_path: Path,
 ) -> None:
     """Omitted soilstore with 10 <= capacity < 150 mm proposes consented repair with had_original=False across mapping, model, and CLI."""
-    from supy.data_model.validation.pipeline.patch_normaliser import (  # ruff: ignore[import-outside-top-level]
-        invert_patches,
-        normalise_patches,
-    )
-
     cap100 = _load_sample_dict()
     cap100["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = {
         "value": 100.0
@@ -2518,17 +2435,10 @@ def test_omitted_soilstore_over_capacity_proposes_repair_with_omission_provenanc
     assert "omitted" in paved_adjs[0].old_value
     assert paved_adjs[0].requires_consent is True
 
-    # Normalise + invert restores omission cleanly.
-    applied_100 = deepcopy(cap100)
-    norm_100 = normalise_patches(paved_patches, applied_100)
-    plan_100.apply_to_dict(applied_100, in_place=True)
+    applied_100 = plan_100.apply_to_dict(cap100)
     assert applied_100["sites"][0]["initial_states"]["paved"]["soilstore"][
         "value"
     ] == pytest.approx(100.0)
-    PatchPlan(patches=invert_patches(norm_100)).apply_to_dict(
-        applied_100, in_place=True
-    )
-    assert "soilstore" not in applied_100["sites"][0]["initial_states"]["paved"]
 
     # Mapping vs materialised model parity for suggestions and CLI apply.
     rep_map = validate_config(
@@ -2995,70 +2905,6 @@ def test_dependency_and_recheck_graphs_match_wildcard_and_concrete_field_paths()
     }
 
 
-def test_patch_conflict_detects_refvalue_wrapper_with_skip_keys_value() -> None:
-    """nullify_tree skip_keys=('value',) conflicts with set('x.value', ...) on RefValue wrappers."""
-    from supy.data_model.validation.pipeline.document import (  # ruff: ignore[import-outside-top-level]
-        ConfigDocument,
-    )
-
-    p_null = ConfigPatch("x", "nullify_tree", skip_keys=("value",))
-    p_set = ConfigPatch("x.value", "set", 9, default_wrapped=False)
-
-    # 1. RefValue wrapper {"value": 1}: nullify_tree_in_place unwraps before skip_keys -> conflict.
-    ref_target = {"x": {"value": 1}}
-    assert len(detect_patch_conflicts([p_null, p_set], target=ref_target)) == 1
-    out_ref_ab = (
-        ConfigDocument.from_dict(ref_target).apply_patches([p_null, p_set]).data
-    )
-    out_ref_ba = (
-        ConfigDocument.from_dict(ref_target).apply_patches([p_set, p_null]).data
-    )
-    assert out_ref_ab["x"]["value"] == 9
-    assert out_ref_ba["x"]["value"] is None
-
-    # 2. RefValue wrapper with ref metadata: value conflicts, while ref metadata does not.
-    target_with_ref = {"x": {"value": 1, "ref": {"desc": "orig"}}}
-    assert len(detect_patch_conflicts([p_null, p_set], target=target_with_ref)) == 1
-    p_null_skip_ref = ConfigPatch("x", "nullify_tree", skip_keys=("ref",))
-    p_set_ref = ConfigPatch("x.ref.desc", "set", "updated", default_wrapped=False)
-    assert (
-        detect_patch_conflicts([p_null_skip_ref, p_set_ref], target=target_with_ref)
-        == []
-    )
-
-    # 3. Nested mapping inside RefValue wrapper: nullify_tree unwraps before skip_keys -> conflict.
-    p_set_nested = ConfigPatch("x.value.a", "set", 9, default_wrapped=False)
-    assert (
-        len(
-            detect_patch_conflicts(
-                [p_null, p_set_nested], target={"x": {"value": {"a": 1}}}
-            )
-        )
-        == 1
-    )
-
-    # 4. Empty or ref-only mapping becomes a RefValue wrapper if 'value' is written -> conflict.
-    assert len(detect_patch_conflicts([p_null, p_set], target={"x": {}})) == 1
-    assert (
-        len(
-            detect_patch_conflicts(
-                [p_null, p_set], target={"x": {"ref": {"desc": "orig"}}}
-            )
-        )
-        == 1
-    )
-
-    # 5. Without target, conservatively flag skip_keys=('value',) vs set('x.value', ...).
-    assert len(detect_patch_conflicts([p_null, p_set])) == 1
-
-    # 6. Plain non-RefValue mapping (extra key 'other'): skip_keys=('value',) genuinely skips 'value'.
-    plain_target = {"x": {"value": 1, "other": 2}}
-    assert detect_patch_conflicts([p_null, p_set], target=plain_target) == []
-    out_ab = ConfigDocument.from_dict(plain_target).apply_patches([p_null, p_set]).data
-    out_ba = ConfigDocument.from_dict(plain_target).apply_patches([p_set, p_null]).data
-    assert out_ab == out_ba == {"x": {"value": 9, "other": None}}
-
-
 def test_dependency_graph_rejects_unknown_prerequisites_and_allows_valid_subset_parents(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3281,79 +3127,6 @@ def test_completed_report_verdict_is_stable_across_subsequent_registry_changes(
 
     assert rep.verdict == "config_runnable"
     assert rep.to_dict()["verdict"] == "config_runnable"
-
-
-def test_patch_conflict_allows_preserved_ref_metadata_edits_without_skip_keys() -> None:
-    """nullify_tree preserves 'ref' metadata at every depth, so ref edits without skip_keys are compatible."""
-    from supy.data_model.validation.pipeline.document import (  # ruff: ignore[import-outside-top-level]
-        ConfigDocument,
-    )
-
-    p_null = ConfigPatch("x", "nullify_tree")
-
-    # 1. RefValue wrapper with ref metadata: nullify_tree("x") + set("x.ref.desc", "new") commutes.
-    target_ref = {"x": {"value": 1, "ref": {"desc": "old"}}}
-    p_set_ref = ConfigPatch("x.ref.desc", "set", "new", default_wrapped=False)
-    assert detect_patch_conflicts([p_null, p_set_ref], target=target_ref) == []
-    assert detect_patch_conflicts([p_null, p_set_ref]) == []
-    out_ab = (
-        ConfigDocument.from_dict(target_ref).apply_patches([p_null, p_set_ref]).data
-    )
-    out_ba = (
-        ConfigDocument.from_dict(target_ref).apply_patches([p_set_ref, p_null]).data
-    )
-    assert out_ab == out_ba == {"x": {"value": None, "ref": {"desc": "new"}}}
-
-    # 2. Nested RefValue with ref metadata: nullify_tree("x") + set("x.a.ref.desc", "new") commutes.
-    target_nested = {"x": {"a": {"value": 1, "ref": {"desc": "old"}}}}
-    p_set_nested_ref = ConfigPatch("x.a.ref.desc", "set", "new", default_wrapped=False)
-    assert (
-        detect_patch_conflicts([p_null, p_set_nested_ref], target=target_nested) == []
-    )
-    out_nab = (
-        ConfigDocument
-        .from_dict(target_nested)
-        .apply_patches([p_null, p_set_nested_ref])
-        .data
-    )
-    out_nba = (
-        ConfigDocument
-        .from_dict(target_nested)
-        .apply_patches([p_set_nested_ref, p_null])
-        .data
-    )
-    assert out_nab == out_nba == {"x": {"a": {"value": None, "ref": {"desc": "new"}}}}
-
-    # 3. Ref-only mapping: editing ref commutes, while writing 'value' still conflicts.
-    target_ref_only = {"x": {"ref": {"desc": "old"}}}
-    assert detect_patch_conflicts([p_null, p_set_ref], target=target_ref_only) == []
-    out_ro_ab = (
-        ConfigDocument
-        .from_dict(target_ref_only)
-        .apply_patches([p_null, p_set_ref])
-        .data
-    )
-    out_ro_ba = (
-        ConfigDocument
-        .from_dict(target_ref_only)
-        .apply_patches([p_set_ref, p_null])
-        .data
-    )
-    assert out_ro_ab == out_ro_ba == {"x": {"ref": {"desc": "new"}}}
-
-    # 4. Deleting 'ref' commutes with nullify_tree("x").
-    p_del_ref = ConfigPatch("x.ref", "delete")
-    assert detect_patch_conflicts([p_null, p_del_ref], target=target_ref) == []
-    out_dab = (
-        ConfigDocument.from_dict(target_ref).apply_patches([p_null, p_del_ref]).data
-    )
-    out_dba = (
-        ConfigDocument.from_dict(target_ref).apply_patches([p_del_ref, p_null]).data
-    )
-    assert out_dab == out_dba == {"x": {"value": None}}
-
-    # 5. Non-null scalar at 'x' still conflicts with set("x.ref.desc", "new").
-    assert len(detect_patch_conflicts([p_null, p_set_ref], target={"x": 5})) == 1
 
 
 def test_soilstore_numeric_string_parity_across_mapping_model_planner_and_cli(

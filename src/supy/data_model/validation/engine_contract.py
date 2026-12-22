@@ -43,7 +43,7 @@ from .catalogue.rules_core import (
     normalise_field_path,
 )
 from .core.yaml_helpers import read_section
-from .pipeline.document import is_ref_wrapper, read_raw_path
+from .pipeline.document import is_ref_wrapper, read_raw_tokens
 from .pipeline.report_schema import (
     Issue,
     _typo_distance,
@@ -875,7 +875,8 @@ def _shadowed_fields(root, path, data):
 
     *parent, key = path
     model = _model_at(root, parent)
-    block = read_raw_path(data, field_label(tuple(parent))) if parent else data
+    tokens = [int(part) if part.isdecimal() else part for part in parent]
+    block = read_raw_tokens(data, tokens)
     if model is None or not isinstance(block, Mapping):
         return
     for name, field in model.model_fields.items():

@@ -1789,15 +1789,32 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         rule_id="schema_version",
         description=(
             "Reports when the configuration declares a ``schema_version`` (or "
-            "legacy version metadata) that the validator cannot read or convert."
+            "legacy version metadata) that the validator cannot read or convert. "
+            "A configuration saved by an earlier release must fit exactly one "
+            "release that wrote its label. When it fits none, the report names "
+            "each place where it departs from the closest of those releases, and "
+            "what is wrong there."
         ),
         category="PIPELINE",
         blocking_class="invariant",
         fix="none",
-        when_description="declared schema version is unsupported or invalid",
+        when_description=(
+            "the declared schema version is unsupported or invalid, or is the "
+            "label of an earlier release"
+        ),
         level="config_runnable",
         kind="diagnostic",
-        codes=("document.schema_unsupported",),
+        codes=(
+            "document.schema_unsupported",
+            "field.missing",
+            "field.spelling_clash",
+            "field.unknown",
+            "scheme.incompatible",
+            "scheme.unknown_name",
+            "value.invalid",
+            "value.not_allowed",
+            "value.wrong_type",
+        ),
     ),
     "schema_converted": RuleMetadata(
         rule_id="schema_converted",

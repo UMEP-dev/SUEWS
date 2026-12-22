@@ -1127,7 +1127,13 @@ def _render_pipeline_result(
     console.print(_console_text(f"Readiness: {verdict}"))
     for phase in phases:
         for issue in phase.issues:
-            if issue.code in {
+            if issue.rule_id == "schema_version" and issue.code != "document.schema_unsupported":
+                # A place that fits no release: the message does not repeat its path.
+                console.print(
+                    _console_text(f"{issue.rule_id}: {issue.yaml_path}: {issue.message}"),
+                    soft_wrap=True,
+                )
+            elif issue.code in {
                 "document.invalid",
                 "document.schema_unsupported",
                 "field.spelling_clash",

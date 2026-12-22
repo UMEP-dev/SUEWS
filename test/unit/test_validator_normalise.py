@@ -116,6 +116,30 @@ def test_normalise_is_idempotent() -> None:
     assert twice.data == once.data
 
 
+@pytest.mark.parametrize("inner", [True, False])
+def test_nested_option_keeps_its_reference(inner: bool) -> None:
+    """The reference of a nested option moves with it, wherever the user wrote it."""
+
+    def option(name: str, fields: dict, source: str) -> dict:
+        ref = {"ref": {"ID": source}}
+        return {name: {**fields, **ref}} if inner else {name: fields, **ref}
+
+    fraction = {"value": 0.6, "ref": {"ID": "fraction"}}
+    physics = {
+        "storage_heat": option("ohm", {"include_qf": True}, "storage"),
+        "kdown_split_method": option(
+            "constant", {"sw_dn_direct_frac": fraction}, "split"
+        ),
+    }
+    data = normalise_config({"model": {"physics": physics}}).data
+    assert data["model"]["physics"] == {
+        "storage_heat": {"value": 1, "ref": {"ID": "storage"}},
+        "ohm_inc_qf": {"value": 1},
+        "kdown_split_method": {"value": 2, "ref": {"ID": "split"}},
+        "sw_dn_direct_frac": fraction,
+    }
+
+
 def test_non_mapping_input_passes_through() -> None:
     assert normalise_config(["not", "a", "mapping"]).data == ["not", "a", "mapping"]
     assert normalise_config(None).data is None

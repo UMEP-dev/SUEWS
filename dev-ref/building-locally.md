@@ -56,8 +56,8 @@ make bridge
 
 ### Testing
 - `make test-smoke` - Fast critical-path smoke tests (~30-60 s; run before every commit).
-- `make test` - Everyday development tests (`core`, `data_model`, `physics`, `io_tests`; excludes `slow` and peripheral surfaces, parallelised across `TEST_JOBS=4` workers).
-- `make test-all` - Full test suite including `slow` regressions and peripheral surfaces (`cmd`, `mcp`, `docs`, `knowledge`, `umep`).
+- `make test` - Everyday development tests (`tooling`, `unit`, `native`, `physics`, `e2e`; leaves out `slow` and `qgis` tests, parallelised across `TEST_JOBS=4` workers).
+- `make test-all` - Full test suite, including `slow` regressions and the UMEP/QGIS tests.
 - `make test-qgis` - UMEP/QGIS compatibility tests (targets Windows + Python 3.12; skips elsewhere).
 
 ### Documentation

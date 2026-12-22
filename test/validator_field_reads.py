@@ -56,7 +56,6 @@ from supy.data_model.validation.core import yaml_helpers
 from supy.data_model.validation.pipeline import (
     consistency_checks,
     document,
-    patch_normaliser,
     patches,
     structure_checks,
 )
@@ -262,7 +261,7 @@ def _recording(recorder: _Recorder) -> Iterator[None]:
         if not isinstance(value, _Recorded):
             supported(value)
 
-    nullable_entries = patch_normaliser.collect_nullifiable_entries
+    nullable_entries = document._collect_nullifiable_token_entries
 
     def nullable_entries_recorded(node, *args, **kwargs):
         if isinstance(node, _Recorded):

@@ -108,6 +108,72 @@ instead:
    monthly = output.resample("ME")    # calendar months; Rain_daily is summed
    monthly.df.to_csv("monthly.csv")
 
+.. _output_daily_degree_days:
+
+Daily heating and cooling degree days
+-------------------------------------
+
+``HDD_daily`` and ``CDD_daily`` in ``DailyState`` hold the heating and cooling
+degree days of each day in ``K d``. At every model step, SUEWS takes how far the
+air temperature :math:`T_i` is below the heating base :math:`T_h`, or above the
+cooling base :math:`T_c`, counts only positive differences, and adds them up
+over the day:
+
+.. math::
+
+   \mathrm{HDD} &= \sum_i \max(T_h - T_i, 0)\,\Delta t_i / 86400 \\
+   \mathrm{CDD} &= \sum_i \max(T_i - T_c, 0)\,\Delta t_i / 86400
+
+Here :math:`\Delta t_i` is the step length in seconds. The bases are
+:input:option:`baset_heating <anthropogenicheat.baset_heating>` and
+:input:option:`baset_cooling <anthropogenicheat.baset_cooling>`, each with a
+working-day and a holiday value.
+
+:input:option:`roughness_sublayer_level <modelphysics.roughness_sublayer_level>`
+selects the air temperature. At ``none`` it is the forcing air temperature. At
+``basic`` or ``detailed`` it is the modelled temperature near the surface from
+the previous step, so the result differs from degree days worked out from the
+forcing file.
+
+Because the sum is taken step by step, a day can have both heating and cooling
+degree days. With both bases at 18 degC, 12 hours at 14 degC followed by 12
+hours at 22 degC give 2 K d of each, although the daily mean equals the base.
+Degree days calculated from daily mean temperature would be zero.
+
+Degree days add up when resampled. This gives monthly totals for the run at the
+top of this page:
+
+.. code-block:: python
+
+   monthly = output.resample("ME")
+   print(monthly.df["DailyState"][["HDD_daily", "CDD_daily"]])
+
+**Partial days.** A day counts only the steps that were run. A 4 K difference
+gives 4 K d over a full day and 2 K d over half a day. The time covered is
+recorded in the same way as for the water totals above. A run that ends part-way
+through a day writes no row for that day.
+
+**Missing values and zeros.** Heating degree days are calculated for
+:input:option:`emissions <modelphysics.emissions>` codes whose last digit is 1
+to 6, and cooling degree days for those whose last digit is 2, 3, 5 or 6. A term
+that is not calculated is missing: ``NaN`` in memory, ``-999`` in text files and
+null in Parquet. Zero means that the term was calculated and no step was below the
+heating base (or above the cooling base).
+
+**Files with** ``HDD1_h`` **and** ``HDD2_c``. Before output contract
+``8.0.0-dev.1``, these two columns held the mean difference over the day instead
+of the degree days:
+
+- For a complete day, the old mean and the new amount are the same number. For a
+  partial day, multiply the old mean by the fraction of the day that was run.
+- Resampling the old columns keeps the last daily value and does not add them up.
+- An old zero can also mean that the term was not calculated. Check the
+  ``emissions`` setting of that run.
+
+SuPy does not rename or convert the old columns in existing output. On new
+output, :meth:`~supy.SUEWSOutput.get_variable` answers an old name with an error
+that names the replacement.
+
 Units in saved output
 ---------------------
 
@@ -139,9 +205,9 @@ tables.
 resampling. For example, hourly ``Rain`` has ``units: kg m-2 s-1``,
 ``interval: 1 hour`` and ``cell_methods: time: mean (interval: 1 hour)``.
 Native five-minute output uses ``5 minutes``. ``DailyState`` water totals
-describe the ``covered day``; other ``DailyState`` statistics retain ``1 day``
-and point values retain ``time: point``. An interval qualifies a time
-operation, not the physical unit string. When saving native-step Parquet
+and degree days describe the ``covered day``; other ``DailyState`` statistics
+retain ``1 day`` and point values retain ``time: point``. An interval qualifies a
+time operation, not the physical unit string. When saving native-step Parquet
 without model state or a stored interval attribute, the writer infers the
 interval from the regular cadence of the timestamps and raises ``ValueError``
 if no regular interval can be determined.

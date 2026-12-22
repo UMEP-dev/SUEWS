@@ -145,7 +145,7 @@ CONTAINS
             Press_hPa => forcing%pres, &
             LAI_id => phenState%LAI_id, &
             gfunc => phenState%g_func, &
-            FAI => roughnessState%FAI, &
+            fai_bldg_use => roughnessState%fai_bldg_use, &
             ldown => heatState%l_down, &
             TSfc_C => heatState%TSfc_C, &
             zenith_deg => solarState%zenith_deg, &
@@ -177,6 +177,11 @@ CONTAINS
                ! do BEERS calculation
                PAI_canyon = sfr_surf(2)/SUM(sfr_surf(1:2))
 
+               ! normalise the building FAI by the paved + bldg surface fractions, 
+               ! so that computed relative to impervious surfaces only, rather than the whole grid
+               ! (for consistency with PAI used in BEERS)
+               FAI_canyon = fai_bldg_use/SUM(sfr_surf(1:2))
+
                ASSOCIATE ( &
                   emis_ground => pavedPrm%emis, &
                   emis_wall => bldgPrm%emis, &
@@ -197,7 +202,7 @@ CONTAINS
                   ! Building azimuth offset from cardinal points in degrees
                   t = 0 !tilt
 
-                  HW = cal_ratio_height2width(PAI_canyon, FAI)
+                  HW = cal_ratio_height2width(PAI_canyon, FAI_canyon)
 
                   ! parameterisation using NYC building data
                   ! TODO: #5 which SVF should be used here? in python code, SVF_roof is used.

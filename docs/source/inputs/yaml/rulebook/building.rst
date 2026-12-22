@@ -406,9 +406,12 @@ not stopped.
   out when the tree is above the whole domain (``spartacus_geometry``
   reports that). Trees below the vegetated layers are reported by
   ``spartacus_geometry``.
-- Where the model refuses one of these values as an error (for example a
-  null in ``building_frac``), the whole rule waits for that site until the
-  value is corrected.
+- Where the check of a single field refuses one of these values (a wrong
+  type, a null it does not allow or a number outside its range, such as a
+  null in ``building_frac`` or a ``bldgh`` of -999), the whole rule waits
+  for that site until the value is corrected. An error found across fields
+  (such as arrays of mismatched length) leaves out only the comparison
+  that needs the value.
 - An omitted ``vertical_layers`` array or ``archetype_height`` is compared
   at its schema default, and the message says so.
 

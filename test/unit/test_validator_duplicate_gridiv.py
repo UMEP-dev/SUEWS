@@ -2,10 +2,10 @@
 
 Covers the issue's reproduction cases (explicit duplicates, default-1
 collisions, distinct controls), fail-fast ordering before forcing checks,
-standalone Phase A text reporting, checkpoint compatibility (valid, mismatched
-timestep, and discontinuous) without duplicate reporting, raw fallback
-coercion, and independent counter-examples, while confirming that the run-time
-uniqueness guard remains intact.
+checkpoint compatibility (valid, mismatched timestep, and discontinuous)
+without duplicate reporting, raw fallback coercion, and independent
+counter-examples, while confirming that the run-time uniqueness guard remains
+intact.
 """
 
 from __future__ import annotations
@@ -26,9 +26,6 @@ import yaml
 import supy
 from supy.cmd.validate_config import cli as validate_cli
 from supy.data_model.validation import engine as validation_engine
-from supy.data_model.validation.pipeline.structure_checks import (
-    annotate_missing_parameters,
-)
 from supy.data_model.validation.rules.site_kernels import extract_site_gridids
 from supy.suews_checkpoint import (
     CURRENT_CHECKPOINT_SCHEMA_VERSION,
@@ -280,30 +277,6 @@ def test_duplicate_gridiv_rejected_before_forcing_even_in_fail_fast_mode(
     assert len(dup_hits) == 1, rep.errors
     _assert_site_gridiv_finding(dup_hits[0], "87", (0, 1))
     _assert_site_gridiv_blocked(rep, expected_count=1)
-
-
-def test_standalone_phase_a_text_report_includes_duplicate_gridiv(
-    tmp_path: Path,
-) -> None:
-    """Standalone ``annotate_missing_parameters`` text report surfaces duplicate gridiv."""
-    cfg_path = _write_sample_case(
-        tmp_path / "standalone_phase_a", _multi_site_doc([87, 87])
-    )
-    report_path = tmp_path / "standalone_phase_a" / "report.txt"
-    phase_rep = annotate_missing_parameters(
-        str(cfg_path),
-        uptodate_file=None,
-        report_file=str(report_path),
-        mode="public",
-        forcing="off",
-    )
-    hits = [i for i in phase_rep.issues if i.rule_id == "site_gridiv_unique"]
-    assert len(hits) == 1, phase_rep.issues
-    _assert_site_gridiv_finding(hits[0], "87", (0, 1))
-    report_text = report_path.read_text(encoding="utf-8")
-    assert "## ACTION NEEDED" in report_text
-    assert "Duplicate gridiv 87 is shared by sites[0], sites[1]" in report_text
-    assert "Configuration structure check passed" not in report_text
 
 
 @pytest.mark.parametrize("forcing", ["off", "on"])

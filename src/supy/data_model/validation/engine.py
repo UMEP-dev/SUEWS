@@ -1,4 +1,4 @@
-"""Unified in-memory and staged SUEWS configuration validation engine.
+"""Unified in-memory SUEWS configuration validation engine.
 
 Provides :class:`ValidationEngine` and the public top-level
 :func:`validate_config` entry point. By default validation runs completely in

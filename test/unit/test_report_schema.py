@@ -17,10 +17,7 @@ from supy.data_model.validation.pipeline.report_schema import (
     ValidationReport,
     json_safe,
 )
-from supy.data_model.validation.pipeline.report_writer import (
-    STOPPED_EARLY_LINE,
-    format_report_stopping_phase,
-)
+from supy.data_model.validation.pipeline.report_writer import STOPPED_EARLY_LINE
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-ERROR")]
 
@@ -125,42 +122,6 @@ def test_json_report_writer_emits_utf8_with_trailing_newline(tmp_path):
     assert payload["issues"][0]["message"] == "é"
 
 
-@pytest.mark.parametrize("failed_phase", ["A", "B", "C"])
-def test_report_header_names_no_validation_stage(failed_phase):
-    """A failed check group adds no stage-named line to the header (gh#2872)."""
-    content = (
-        "# SUEWS Validation Report\n"
-        "# ==================================================\n"
-        "# Mode: Public\n"
-        "# Validation stopped at: Scientific Validation\n"
-        "# ==================================================\n"
-    )
-    phases = [
-        PhaseReport(
-            phase=failed_phase,
-            issues=[
-                Issue(
-                    phase=failed_phase,
-                    severity=SEVERITY_ERROR,
-                    code="value.invalid",
-                    message="blocking error",
-                )
-            ],
-        )
-    ]
-
-    formatted = format_report_stopping_phase(content, phases)
-
-    assert "Validation stopped at:" not in formatted
-    for stage_name in (
-        "Completeness Check",
-        "Scientific Validation",
-        "Model Compatibility",
-    ):
-        assert stage_name not in formatted
-    assert "# Mode: Public\n" in formatted
-
-
 def _failing(phase):
     return PhaseReport(
         phase=phase,
@@ -192,34 +153,6 @@ def test_rendered_report_says_when_validation_stopped_early():
     for text in (stopped, collected):
         assert "Validation stopped at:" not in text
         assert "First failing phase" not in text
-
-
-@pytest.mark.parametrize("status", ["success", "warning"])
-def test_report_header_omits_stopping_phase_without_errors(status):
-    content = (
-        "# SUEWS Validation Report\n"
-        "# ==================================================\n"
-        "# Mode: Developer\n"
-        "# Validation stopped at: Completeness Check\n"
-        "# ==================================================\n"
-    )
-    issues = []
-    if status == "warning":
-        issues.append(
-            Issue(
-                phase="A",
-                severity=SEVERITY_WARNING,
-                code="forcing.runtime_warning",
-                message="review this",
-            )
-        )
-
-    formatted = format_report_stopping_phase(
-        content, [PhaseReport(phase="A", issues=issues)]
-    )
-
-    assert "Validation stopped at:" not in formatted
-    assert "# Mode: Developer\n" in formatted
 
 
 RETIRED_STAGE_NAMES = (

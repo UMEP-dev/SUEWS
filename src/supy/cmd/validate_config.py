@@ -20,10 +20,6 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from ..data_model.validation.pipeline.report_writer import (
-    sync_text_report_stopping_phase,
-)
-
 # Import the new JSON output formatter
 try:
     from .json_output import JSONOutput, ErrorCode, ValidationError
@@ -37,21 +33,13 @@ except ImportError:
 from ..data_model.validation.problem_codes import INTERNAL_ERROR
 from .json_envelope import Envelope, _now_iso, silent_supy_logger
 
-# Orchestrated YAML processor helpers
+# Input check of the YAML processor
 try:
     from ..data_model.validation.pipeline.orchestrator import (
         validate_input_file as _processor_validate_input_file,
-        create_final_user_files as _processor_create_final_user_files,
-        copy_report_with_json as _processor_copy_report_with_json,
-        move_report_with_json as _processor_move_report_with_json,
-        unlink_report_with_json as _processor_unlink_report_with_json,
     )
 except Exception:
     _processor_validate_input_file = None
-    _processor_create_final_user_files = None
-    _processor_copy_report_with_json = None
-    _processor_move_report_with_json = None
-    _processor_unlink_report_with_json = None
 
 # Import from supy modules
 try:
@@ -354,17 +342,12 @@ def _dry_run_issue_entry(file: str, issue) -> dict:
 
 # The envelope's ``code`` / ``code_name`` for an engine finding, which tools
 # dispatch on; ``issue_code`` keeps the finding's problem code. A document
-# finding maps by its code; the validator's own failures to read the input
-# are told apart by the rule that reported them.
+# finding maps by its code.
 _DRY_RUN_ENVELOPE_CODES = {
     "document.yaml_syntax": "INVALID_YAML",
     "document.not_mapping": "INVALID_YAML",
     "document.not_found": "FILE_NOT_FOUND",
     "document.schema_unsupported": "SCHEMA_VERSION_MISMATCH",
-}
-_INTERNAL_ERROR_ENVELOPE_CODES = {
-    "malformed_yaml_header": "INVALID_YAML",
-    "missing_yaml": "FILE_NOT_FOUND",
 }
 
 
@@ -379,8 +362,6 @@ def _envelope_code(issue=None) -> dict:
     name = None
     if issue is not None:
         name = _DRY_RUN_ENVELOPE_CODES.get(issue.code)
-        if name is None and issue.code == INTERNAL_ERROR:
-            name = _INTERNAL_ERROR_ENVELOPE_CODES.get(issue.rule_id)
         if name is None:
             name = issue._envelope_error
     code = ErrorCode[name] if name else ErrorCode.VALIDATION_FAILED
@@ -1077,127 +1058,6 @@ def _check_experimental_features_restriction(user_yaml_file, mode):
     return False
 
 
-def _write_consolidated_sidecar(phases: list, report_path) -> None:
-    """Write the consolidated multi-phase ``ValidationReport`` JSON sidecar.
-
-    gh#1467: the CLI sidecar (``<report>.json``) carries the full
-    multi-phase ``ValidationReport`` (every phase, every severity) so
-    non-error informational messages reach machine consumers, not just
-    validation errors. The payload is identical to the stdout
-    ``--format json`` envelope's ``data.validation_report``.
-
-    This writes the consolidated ``ValidationReport`` sidecar at the final
-    report path. A serialisation or I/O failure is swallowed (with a
-    ``SUEWS_DEBUG`` note) so a sidecar problem never breaks validation,
-    mirroring ``_sync_report_json_paths``.
-
-    Parameters
-    ----------
-    phases : list
-        The ``PhaseReport`` objects for the phases that ran, in order.
-    report_path : str or pathlib.Path
-        Final text report path; the sidecar is written beside it with a
-        ``.json`` suffix.
-    """
-    if not report_path:
-        return
-
-    from ..data_model.validation.pipeline.report_schema import (
-        JSON_REPORT_WRITER,
-        ValidationReport,
-    )
-
-    json_path = Path(report_path).with_suffix(".json")
-    try:
-        JSON_REPORT_WRITER.write(json_path, ValidationReport(phases=list(phases)))
-    except (OSError, TypeError, ValueError) as exc:
-        if os.environ.get("SUEWS_DEBUG", "").lower() in ("1", "true", "yes"):
-            print(
-                f"[DEBUG] consolidated sidecar write failed for {json_path}: {exc}",
-                file=sys.stderr,
-            )
-
-
-def _emit_pipeline_result(
-    phases: list,
-    report_path,
-    yaml_path,
-    *,
-    out_format: str = "table",
-    command: str = "suews validate",
-    started_at: Optional[str] = None,
-) -> int:
-    """Prepare legacy non-ABC reports, then render the outcome and exit code.
-
-    ABC uses the shared staged publisher and calls the read-only renderer
-    directly. Other pipelines retain their existing finalisation here.
-    Honours ``out_format``:
-
-    - ``"table"`` (default) — preserves the legacy text output: status
-      banner + ``Report:`` / ``Updated YAML:`` lines printed to console.
-    - ``"json"`` — emits a single canonical envelope on stdout. ``data``
-      carries the structured ``ValidationReport`` (phase by phase) plus
-      pointers to ``report_file`` and ``updated_yaml`` so non-MCP
-      consumers can tell when full-pipeline output is available without
-      parsing the human-readable report.
-
-    Parameters
-    ----------
-    phases
-        List of :class:`PhaseReport` objects in the order they ran. May
-        contain a partial set when an early phase failed and the caller
-        bailed out before later phases.
-    report_path, yaml_path
-        Absolute or workspace-relative paths to the consolidated report
-        file and updated YAML.
-    out_format
-        ``"table"`` or ``"json"``.
-    command
-        CLI command string for envelope provenance.
-    started_at
-        ISO 8601 start timestamp for envelope provenance.
-    """
-    # gh#1467: in a consolidated run the per-phase intermediate artefacts
-    # (temp_report*_ reports, updated*_ YAMLs) are merged into and deleted in
-    # favour of the single final report/YAML. Their in-memory PhaseReport
-    # objects still carry the intermediate paths, so normalise each phase's
-    # paths to the surviving artefacts before publishing them — otherwise the
-    # JSON sidecar and envelope advertise paths to files that no longer exist.
-    if report_path:
-        final_text_report = str(report_path)
-        final_json_report = str(Path(report_path).with_suffix(".json"))
-        for phase_report in phases:
-            # The consolidated report supersedes the per-phase reports.
-            phase_report.text_report_path = final_text_report
-            phase_report.json_report_path = final_json_report
-            # Per-phase YAML artefacts are intermediate: a phase's input or
-            # output may have been consolidated/deleted, or never produced by
-            # a failed phase. Clear any path that no longer resolves rather
-            # than mislabel another phase's surviving file as this one's.
-            # Paths that still exist (the original user YAML, or the final
-            # phase's own output) are left intact, so the surviving final
-            # YAML is still attributed to the phase that actually produced it.
-            if phase_report.yaml_in and not Path(phase_report.yaml_in).exists():
-                phase_report.yaml_in = None
-            if phase_report.yaml_out and not Path(phase_report.yaml_out).exists():
-                phase_report.yaml_out = None
-
-        sync_text_report_stopping_phase(report_path, phases)
-
-    # gh#1467: persist the consolidated multi-phase ValidationReport as the
-    # JSON sidecar next to the final text report, in BOTH table and json
-    # output modes (the sidecar is a disk artefact, independent of stdout).
-    _write_consolidated_sidecar(phases, report_path)
-
-    return _render_pipeline_result(
-        phases,
-        report_path if out_format == "json" or (report_path and Path(report_path).exists()) else None,
-        yaml_path if out_format == "json" or (yaml_path and Path(yaml_path).exists()) else None,
-        out_format=out_format,
-        command=command, started_at=started_at,
-    )
-
-
 def _render_pipeline_result(
     phases: list, report_path, yaml_path, *, out_format: str = "table",
     command: str = "suews validate", started_at: str | None = None,
@@ -1375,13 +1235,7 @@ def _execute_pipeline(
         print(f"[DEBUG]   science_fixes: {science_fixes}", file=sys.stderr)
 
     # Ensure processor is importable
-    if not all([
-        _processor_validate_input_file,
-        _processor_create_final_user_files,
-        _processor_copy_report_with_json,
-        _processor_move_report_with_json,
-        _processor_unlink_report_with_json,
-    ]):
+    if _processor_validate_input_file is None:
         return _emit_pipeline_startup_error(
             "YAML processor is unavailable. Ensure supy.data_model.validation.pipeline is present.",
             out_format=out_format,

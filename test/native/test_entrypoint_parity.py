@@ -9,7 +9,7 @@ gh#2099 (part of gh#2083; Refs #1991, #2001, #2002, #2077):
    - Programmatic ``SUEWSConfig(**kwargs)`` at the execution/export handoff
      (``SUEWSSimulation``, ``config_to_engine_yaml``, ``_grid_config_jsons``)
    - ``SUEWSSimulation.update_config(...)``
-   - ``suews validate`` (``validate_single_file`` and Phase A round-trip)
+   - ``suews validate`` (``validate_single_file`` and the updated YAML it writes)
 2. Exercises the shipped ``suews validate`` CLI and feeds the
    validated YAML artefact into ``SUEWSSimulation`` for a real short run,
    paired with a single-field negative control that must fail.
@@ -22,7 +22,7 @@ gh#2099 (part of gh#2083; Refs #1991, #2001, #2002, #2077):
 from __future__ import annotations
 
 import copy
-from importlib.resources import as_file, files
+from importlib.resources import files
 import json
 import math
 from pathlib import Path
@@ -47,7 +47,7 @@ from supy.data_model.core.site import LAIParams
 from supy.data_model.core.surface import RoofLayer, VerticalLayers, WallLayer
 from supy.data_model.core.type import RefValue
 from supy.data_model.schema import generate_json_schema
-from supy.data_model.validation.pipeline.structure_checks import annotate_missing_parameters
+from supy.data_model.validation import validate_config
 from supy.suews_sim import SUEWSSimulation
 
 pytestmark = [
@@ -78,7 +78,7 @@ LAI_POWER_FIELDS: tuple[str, ...] = (
 )
 SHORT_RUN_STEPS = 12  # 1 hour at 300 s timestep
 # Only test-owned serialisation and assertion parsing use libyaml. Public
-# from_yaml/Phase A/CLI loaders still execute their normal implementation.
+# from_yaml/validate/CLI loaders still execute their normal implementation.
 _TEST_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _TEST_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 
@@ -912,22 +912,13 @@ def _build_sparse_executable_dict(sample_dict: dict[str, Any]) -> dict[str, Any]
     return sparse
 
 
-def _run_phase_a_roundtrip(
+def _updated_yaml_roundtrip(
     payload: dict[str, Any], tmp_path: Path, stem: str
 ) -> SUEWSConfig:
-    """Run Phase A annotation on ``payload`` and reload the emitted YAML via ``from_yaml``."""
-    user_yaml = _write_yaml(tmp_path / f"{stem}_in.yml", payload)
-    uptodate_yaml = tmp_path / f"{stem}_updated.yml"
-    report_txt = tmp_path / f"{stem}_report.txt"
-    with as_file(trv_supy_module / "sample_data" / "sample_config.yml") as sample_path:
-        annotate_missing_parameters(
-            user_file=str(user_yaml),
-            standard_file=str(sample_path),
-            uptodate_file=str(uptodate_yaml),
-            report_file=str(report_txt),
-            forcing="off",
-        )
-    return SUEWSConfig.from_yaml(str(uptodate_yaml))
+    """Validate ``payload`` and reload the updated YAML it publishes via ``from_yaml``."""
+    user_yaml = _write_yaml(tmp_path / f"{stem}.yml", payload)
+    validate_config(user_yaml, forcing="off", write_outputs=True)
+    return SUEWSConfig.from_yaml(str(tmp_path / f"updated_{stem}.yml"))
 
 
 # ---------------------------------------------------------------------------
@@ -968,7 +959,7 @@ class TestFiveWayEntryPointPositiveParity:
         )
         cfg_update = sim_update.config
         is_valid, errors = validate_single_file(yaml_path, current_json_schema)
-        cfg_phase_a = _run_phase_a_roundtrip(payload, tmp_path, f"pos_{variant}")
+        cfg_updated = _updated_yaml_roundtrip(payload, tmp_path, f"pos_{variant}")
 
         # ASSERT
         assert is_valid, f"validate_single_file rejected valid {variant}: {errors}"
@@ -980,7 +971,7 @@ class TestFiveWayEntryPointPositiveParity:
             ("from_dict", cfg_dict, None),
             ("programmatic", cfg_prog, None),
             ("update_config", cfg_update, sim_update.state_init),
-            ("phase_a_roundtrip", cfg_phase_a, None),
+            ("updated_yaml", cfg_updated, None),
         ):
             assert _normalise_engine_dict(config_to_engine_yaml(cfg)) == ref_engine, (
                 f"{label} engine YAML diverged from from_yaml on {variant}"
@@ -1072,7 +1063,7 @@ class TestFiveWayEntryPointPositiveParity:
             .config
         )
         is_valid, errors = validate_single_file(yaml_path, current_json_schema)
-        cfg_phase_a = _run_phase_a_roundtrip(sparse, tmp_path, "sparse_defaults")
+        cfg_updated = _updated_yaml_roundtrip(sparse, tmp_path, "sparse_updated")
 
         # ASSERT
         assert is_valid, f"validate_single_file rejected sparse defaults: {errors}"
@@ -1097,7 +1088,7 @@ class TestFiveWayEntryPointPositiveParity:
             ("from_dict", cfg_dict),
             ("programmatic", cfg_prog),
             ("update_config", cfg_update),
-            ("phase_a_roundtrip", cfg_phase_a),
+            ("updated_yaml", cfg_updated),
         ):
             assert _normalise_engine_dict(config_to_engine_yaml(cfg)) == ref_engine, (
                 f"{label} diverged on omitted defaulted fields"

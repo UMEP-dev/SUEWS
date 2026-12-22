@@ -138,10 +138,8 @@ worked out from the forcing file.
 Because the sum is taken step by step, a day can have both heating and cooling
 degree days. With both bases at 18 degC, 12 hours at 14 degC followed by 12
 hours at 22 degC give 2 K d of each, although the daily mean equals the base.
-Degree days calculated from daily mean temperature would be zero.
 
-Degree days add up when resampled. This gives monthly totals for the run at the
-top of this page:
+Degree days add up when resampled, for example to monthly totals:
 
 .. code-block:: python
 
@@ -153,29 +151,30 @@ gives 4 K d over a full day and 2 K d over half a day. The time covered is
 recorded in ``daily_coverage_s``, as for the water totals above. A run that ends
 part-way through a day writes no row for that day.
 
-**Missing values and zeros.** Heating degree days are calculated for
-:input:option:`emissions <modelphysics.emissions>` codes whose last digit is 1
-to 6, and cooling degree days for those whose last digit is 2, 3, 5 or 6. A term
-that is not calculated is missing: ``NaN`` in memory, ``-999`` in text files and
-null in Parquet. Zero means that the term was calculated and no step was below
-the heating base (or above the cooling base).
+**Missing values and zeros.** Heating degree days are calculated when
+:input:option:`emissions <modelphysics.emissions>` uses the ``l11``, ``j11`` or
+``l11_updated`` heat method (codes whose last digit is 1 to 6), and cooling
+degree days when it uses ``j11`` or ``l11_updated`` (last digit 2, 3, 5 or 6). A
+term that is not calculated is missing: ``NaN`` in memory, ``-999`` in text
+files and null in Parquet. Zero means that the term was calculated and no step
+was below the heating base (or above the cooling base).
 
 **Older output.** Releases up to 2026.6.5, and development versions up to output
 contract ``7.0.0``, wrote ``HDD1_h`` and ``HDD2_c`` instead. These hold the mean
-difference over the day, not an amount to add up:
+difference over the day in K, and resampling them keeps the last daily value:
 
-- For a complete day, the old mean and the new amount are the same number, except
-  that the releases divided by one step too few. Their values are 0.35% too high
-  with a 5-minute step and 4.3% too high with an hourly step.
-- For a partial day, run the model again. The old mean cannot be converted
-  without knowing which version wrote it, because the divisor has changed.
-- Resampling the old columns keeps the last daily value and does not add them up.
-- An old zero can also mean that the term was not calculated. Check the
-  ``emissions`` setting of that run.
+- For a complete day, the mean in K equals the degree days in K d, so daily
+  values can be added up. The releases divided by one step too few: multiply
+  their values by 287/288 for a 5-minute step, or by 23/24 for an hourly step.
+- For a partial day, run the model again. The old value cannot be converted
+  without knowing which version wrote it.
+- The releases calculated both terms whatever the ``emissions`` setting, so the
+  same configuration may now give missing values. In development versions, a
+  zero can also mean that the term was not calculated.
 
-SuPy does not rename or convert the old columns in existing output. On new
-output, :meth:`~supy.SUEWSOutput.get_variable` answers an old name with an error
-that names the replacement.
+Old files keep their old column names. On new output,
+:meth:`~supy.SUEWSOutput.get_variable` answers an old name with an error that
+names the replacement.
 
 Units in saved output
 ---------------------

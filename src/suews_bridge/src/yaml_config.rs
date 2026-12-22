@@ -3,10 +3,12 @@
 //! Entry point: `load_run_config_from_value` (also `load_run_config` for a
 //! file and `load_run_config_from_str`). It is used by both entry points:
 //! supy (`_run_rust.py` dumps the validated Pydantic model with
-//! `exclude_none=True` and passes the YAML text) and the `suews-engine`
-//! command line (hand-written YAML, no Python validation in between).
+//! `exclude_none=True`, writes the physics options by name and passes the
+//! YAML text) and the `suews-engine` command line (hand-written YAML, no
+//! Python validation in between).
 //!
-//! The order of work in `load_run_config_from_value`:
+//! The order of work in `load_run_config_from_value`, which first refuses a
+//! physics option written as an integer code (`written_options.rs`):
 //!
 //! 1. `normalize_field_names` (`field_renames.rs`) rewrites the current
 //!    snake_case Pydantic names to the legacy fused spellings this file

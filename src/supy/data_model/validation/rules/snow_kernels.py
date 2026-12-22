@@ -1,4 +1,4 @@
-"""Snow checks shared by the document and model adapters for active snow."""
+"""Checks behind the snow rules of the catalogue."""
 
 from collections.abc import Iterator, Mapping
 from typing import Any
@@ -117,14 +117,14 @@ def missing_snow_inputs(
     snow: Mapping[str, Any] | None,
     winter_wet: Mapping[str, Any] | None,
     limits: Mapping[str, tuple[float | None, Any]],
-) -> Iterator[tuple[str, str, str]]:
-    """Yield field, parent path and reason for the engine and critical-null checks."""
+) -> Iterator[tuple[str, str]]:
+    """Yield each missing input and why the snow scheme reads it."""
     if snow_code == 0:
         return
     if snow is not None:
         for field in SNOW_ACTIVE_REQUIRED_FIELDS:
             if snow.get(field) is None:
-                yield f"snow.{field}", "snow", "snow_use is enabled"
+                yield f"snow.{field}", "snow_use is enabled"
         if (
             winter_wet is not None
             and snow_code in {None, 1}
@@ -134,14 +134,12 @@ def missing_snow_inputs(
                 if winter_wet.get(coef) is None:
                     yield (
                         f"snow.ohm_coef.{SNOW_OHM_SEASON}.{coef}",
-                        f"snow/ohm_coef/{SNOW_OHM_SEASON}",
                         f"snow_use is 1 and storage heat method {storage_heat} calls OHM",
                     )
     for surface, (fraction, limit) in limits.items():
         if is_finite_real_number(fraction) and fraction > 0 and limit is None:
             yield (
                 f"land_cover.{surface}.snowpack_limit",
-                f"land_cover/{surface}",
                 f"snow_use is enabled and {surface}.sfr > 0 (omit the field to use its default)",
             )
 

@@ -180,9 +180,6 @@ from ..validation.required_fields import (
     OHM_COEF_TERMS,
     QF_STATISTICAL_HEAT_DIGITS,
     RSL_VARIABLE_BLDGS_REQUIRED,
-    SNOW_ACTIVE_REQUIRED_FIELDS,
-    SNOW_OHM_COEFFICIENTS,
-    SNOW_OHM_SEASON,
     SOIL_REQUIRED,
     SPARTACUS_BUILDING_STORAGE_METHODS,
     SPARTACUS_OBSERVED_STORAGE_METHOD,
@@ -192,7 +189,7 @@ from .field_errors import RuleFinding, StructuredRuleError
 from .physics_written import refuse_numeric_option_codes, respell_options
 from ..validation.applicability import inspect_switches
 from ..validation.read_conditions import absent_field_code
-from ..validation.rules import hard_invariants as stebbs_checks, snow_kernels
+from ..validation.rules import hard_invariants as stebbs_checks
 from ..validation.rules import spartacus_ehc_kernels as layer_checks
 from ..validation.rules.advisory import check_observed_ldown_sample_forcing
 from ..validation.rules.emissions import (
@@ -275,8 +272,6 @@ def _site_null_rule_id(issue: Mapping[str, Any]) -> str:
         return "conductance_parameters_present"
     if "daywat" in raw_path or "anthropogenic_emissions" in raw_path:
         return "active_scheme_nulls"
-    if param == "snowpack_limit" or "/snow" in raw_path or raw_path.endswith("snow"):
-        return "snow_engine_inputs_present"
     if (
         param == "irrigation_fraction"
         or "/irrigation" in raw_path
@@ -2084,7 +2079,6 @@ class SUEWSConfig(DataModelBase):
         findings: list[RuleFinding] = []
 
         physics = getattr(getattr(self, "model", None), "physics", None)
-        snow_code = resolve_snow_use_code(getattr(physics, "snow_use", None))
         sh_code = resolve_storage_heat_code(physics)
         nrad_code = resolve_net_radiation_code(physics)
         mom_code = resolve_roughness_mom_code(physics)
@@ -2121,7 +2115,6 @@ class SUEWSConfig(DataModelBase):
                 roughness_in_active=roughness_in_active,
                 spartacus_active=spartacus_active,
                 vertical_layers_active=vertical_layers_active,
-                snow_active=snow_code is None or snow_code != 0,
                 non_water_active=site_non_water_active(lc),
                 runoff_to_water_active=site_runoff_to_water_active(lc),
             )
@@ -2183,9 +2176,9 @@ class SUEWSConfig(DataModelBase):
 
         When ``model.physics.snow_use == 0`` (disabled), snow-scheme parameter
         and snow-state constraints are skipped so inactive configurations are
-        never blocked by unused snow parameters. When ``snow_use != 0``, all
-        physical bounds and cross-field constraints are strictly enforced across
-        construction, live mutations, and engine handoff.
+        never blocked by unused snow parameters. When ``snow_use != 0``, the
+        rule catalogue decides (``SNOW_VALUE_RULES``), at construction, after live
+        mutations and at the engine handoff.
         """
         snow_code = resolve_snow_use_code(
             getattr(getattr(self.model, "physics", None), "snow_use", None)
@@ -2246,64 +2239,11 @@ class SUEWSConfig(DataModelBase):
                 raise ValueError("; ".join(non_finite_errors))
             return self
 
-        findings: list[RuleFinding] = []
-        for i, site in enumerate(self.sites):
-            name = getattr(site, "name", f"Site {i}")
-            snow = getattr(site.properties, "snow", None)
-            target_path = "snow.snow_profile_24hr" if snow is not None else "snow"
-            for msg in snow_kernels.check_snow_block(
-                name,
-                present=snow is not None,
-                profile=getattr(snow, "snow_profile_24hr", None) is not None,
-                non_water=site_non_water_active(getattr(site.properties, "land_cover", None)),
-            ):
-                findings.append(
-                    RuleFinding(
-                        rule_id="snow_block_present",
-                        code=absent_field_code(target_path),
-                        message=msg,
-                        path=target_path,
-                        site_index=i,
-                    )
-                )
-            if snow is not None:
-                values = {
-                    field: _unwrap_value(getattr(snow, field, None))
-                    for field in SnowParams._SNOW_NON_OPTIONAL_SCALAR_FIELDS
-                }
-                for code, msg in snow_kernels.check_snow_parameters(name, values):
-                    findings.append(
-                        RuleFinding(
-                            rule_id="snow_parameter_order",
-                            code=code,
-                            message=msg,
-                            path="snow",
-                            site_index=i,
-                        )
-                    )
+        # Lazy: the catalogue imports the data model.
+        from ..validation.catalogue.snow_rules import SNOW_VALUE_RULES
+        from ..validation.model_judge import judge_model
 
-            states = getattr(site, "initial_states", None)
-            surfaces = {}
-            if states is not None:
-                for surface in LAND_COVER_SURFACES:
-                    state = getattr(states, surface, None)
-                    surfaces[surface] = None if state is None else {
-                        field: _unwrap_value(getattr(state, field, None))
-                        for field in snow_kernels.STATE_FIELDS
-                    }
-            for code, msg in snow_kernels.check_snow_states(
-                name, _unwrap_value(getattr(states, "snowalb", None)), surfaces
-            ):
-                findings.append(
-                    RuleFinding(
-                        rule_id="snow_initial_states_range",
-                        code=code,
-                        message=msg,
-                        path="initial_states",
-                        site_index=i,
-                    )
-                )
-
+        findings = judge_model(self, SNOW_VALUE_RULES)
         if findings:
             raise StructuredRuleError(findings, separator="; ")
 
@@ -5400,7 +5340,8 @@ class SUEWSConfig(DataModelBase):
                 "active_scheme_nulls", self._iter_active_defaulted_null_issues()
             )
         )
-        issues.extend(self._iter_active_snow_irrigation_issues())
+        issues.extend(self._iter_snow_input_issues())
+        issues.extend(self._iter_active_irrigation_issues())
         issues.extend(
             _with_rule_id(
                 "ehc_facet_inputs_present", self._iter_active_thermal_issues()
@@ -5429,7 +5370,10 @@ class SUEWSConfig(DataModelBase):
             ),
             *(
                 _finding_from_issue_dict(_site_null_rule_id(issue), issue)
-                for issue in self._iter_active_snow_irrigation_issues()
+                for issue in (
+                    *self._iter_snow_input_issues(),
+                    *self._iter_active_irrigation_issues(),
+                )
             ),
             *(
                 _finding_from_issue_dict("ehc_facet_inputs_present", issue)
@@ -5969,19 +5913,45 @@ class SUEWSConfig(DataModelBase):
             for surf_name in BIOGENIC_CO2_SURFACES
         )
 
-    def _iter_active_snow_irrigation_issues(self) -> list[dict[str, str]]:
-        """Return issues for snow and irrigation parameters an active scheme reads.
+    def _iter_snow_input_issues(self) -> list[dict[str, str]]:
+        """Return the inputs an active snow scheme lacks, as the catalogue rules."""
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        snow_code = resolve_snow_use_code(getattr(physics, "snow_use", None))
+        if snow_code == 0 or not getattr(self, "sites", None):
+            return []
+        # Lazy: the catalogue imports the data model.
+        from ..validation.catalogue.snow_rules import SNOW_INPUT_RULES
+        from ..validation.model_judge import judge_model
+
+        issues = []
+        for finding in judge_model(self, SNOW_INPUT_RULES):
+            field = finding.path or "snow"
+            parent, _, param = field.rpartition(".")
+            issues.append(
+                {
+                    "error_text": finding.message,
+                    "code": finding.code,
+                    "path": "/".join([
+                        f"sites[{finding.site_index or 0}]",
+                        "properties",
+                        *filter(None, parent.split(".")),
+                    ]),
+                    "param": param,
+                    "message": finding.message,
+                    "fix": f"Supply a finite value for {field}",
+                    "rule_id": finding.rule_id,
+                }
+            )
+        return issues
+
+    def _iter_active_irrigation_issues(self) -> list[dict[str, str]]:
+        """Return issues for irrigation parameters an active scheme reads.
 
         Each check mirrors the engine bridge (``yaml_config.rs``), which
         refuses the same value at run time; omitted or null, the value was
         dropped from the engine YAML, so the configuration passed validation
         and failed only when run (gh#1982, gh#2309):
 
-        - with snow enabled, ``temperature_rain_snow_threshold``,
-          ``snow_density_min`` and ``snow_density_max`` (no default), and
-          ``snowpack_limit`` on each non-water surface with ``sfr > 0``;
-        - with ``snow_use == 1`` and a storage-heat method whose QS calls OHM
-          (1, 6, 7, 8), the snow ``winter_wet`` coefficients ``a1``-``a3``;
         - ``h_maintain`` (no default) under modelled irrigation
           (``water_use`` modelled with at least one ``daywat == 1``);
         - ``internalwateruse_h`` (no default) under modelled irrigation or
@@ -5989,9 +5959,8 @@ class SUEWSConfig(DataModelBase):
         - an explicit null on ``irrigation_fraction`` on every land cover
           whenever ``water_use`` is modelled.
 
-        An unresolved snow or storage-heat selector counts as reading the
-        field. Like the null checks, this runs on every configuration at load
-        and at the engine handoff.
+        Like the null checks, this runs on every configuration at load and at
+        the engine handoff.
         """
         if not getattr(self, "sites", None):
             return []
@@ -6001,27 +5970,9 @@ class SUEWSConfig(DataModelBase):
         )
 
         physics = getattr(getattr(self, "model", None), "physics", None)
-        snow_code = resolve_snow_use_code(getattr(physics, "snow_use", None))
-        sh_code = resolve_storage_heat_code(physics)
         water_use = getattr(physics, "water_use", None)
         water_use_code = resolve_water_use_code(water_use)
-        snow_active = snow_code is None or snow_code != 0
         issues: list[dict[str, str]] = []
-
-        def _add(i: int, site_name: str, field: str, path: str, user: str) -> None:
-            issues.append(
-                {
-                    "error_text": (
-                        f"sites[{i}] ({site_name}): {field} (None) must be a finite "
-                        f"number when {user}"
-                    ),
-                    "code": absent_field_code(f"sites[{i}].properties.{field}"),
-                    "path": f"sites[{i}]/properties/{path}",
-                    "param": field.rsplit(".", 1)[-1],
-                    "message": f"{field} is missing or null but {user}",
-                    "fix": f"Supply a finite value for {field}",
-                }
-            )
 
         def _missing(owner: Any, field_name: str) -> bool:
             return _unwrap_value(getattr(owner, field_name, None)) is None
@@ -6032,30 +5983,6 @@ class SUEWSConfig(DataModelBase):
             if props is None:
                 continue
             land_cover = getattr(props, "land_cover", None)
-            if snow_active:
-                snow = getattr(props, "snow", None)
-                season = getattr(getattr(snow, "ohm_coef", None), SNOW_OHM_SEASON, None)
-                values = None if snow is None else {
-                    field: _unwrap_value(getattr(snow, field, None))
-                    for field in SNOW_ACTIVE_REQUIRED_FIELDS
-                }
-                coefficients = {
-                    field: _unwrap_value(getattr(season, field, None))
-                    for field in SNOW_OHM_COEFFICIENTS
-                }
-                limits = {
-                    surface: (
-                        self._active_surface_sfr(land_cover, surface),
-                        _unwrap_value(
-                            getattr(getattr(land_cover, surface, None), "snowpack_limit", None)
-                        ),
-                    )
-                    for surface in NON_WATER_SURFACES
-                }
-                for field, path, reason in snow_kernels.missing_snow_inputs(
-                    snow_code, sh_code, values, coefficients, limits
-                ):
-                    _add(i, site_name, field, path, reason)
             irrigation = getattr(props, "irrigation", None)
             irrigation_active = (
                 irrigation is not None

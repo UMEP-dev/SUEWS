@@ -2,12 +2,13 @@
 
 from importlib.resources import files
 
+import numpy as np
 import pytest
 import yaml
 
 from supy import validate_config
 from supy.data_model.core import SUEWSConfig
-from supy.data_model.validation import readiness
+from supy.data_model.validation import engine_contract, readiness
 from supy.data_model.validation.catalogue import RulesRegistry, ValidationContext
 from supy.data_model.validation.required_fields import NON_WATER_SURFACES
 from supy.data_model.validation.rules import snow_kernels as checks
@@ -64,8 +65,8 @@ def test_active_severity_and_identity(document, mode):
     results, records = _run(document, mode)
     for key in RULES:
         (issue,) = results[key]
-        assert issue.status == ("ERROR" if mode == "public" else "WARNING")
-        assert records[key].blocks == (mode == "public")
+        assert issue.status == "ERROR"
+        assert records[key].blocks
         assert issue.site_gridid == 7
         assert "test site" in issue.message
     assert (
@@ -203,8 +204,38 @@ def test_live_model_and_kernel_parity():
         for key in (BLOCK, ORDER, STATES)
     ]
     assert results[INPUTS][0].message in [
-        issue["error_text"] for issue in cfg._iter_active_snow_irrigation_issues()
+        issue["error_text"] for issue in cfg._iter_snow_input_issues()
     ]
+
+
+def _sample_with_snow():
+    source = files("supy") / "sample_data" / "sample_config.yml"
+    data = yaml.safe_load(source.read_text(encoding="utf-8"))
+    data["model"]["physics"]["snow"] = "enabled"
+    return data
+
+
+@pytest.mark.parametrize(
+    "value,refused", [("0.3", True), (True, True), (np.float32(0.3), False)]
+)
+def test_a_value_set_in_memory_is_judged_as_it_is(value, refused):
+    # Text in a file is converted by the loader; nothing converts it here.
+    cfg = SUEWSConfig.from_dict(_sample_with_snow())
+    cfg.sites[0].properties.snow.radiation_melt_factor = value
+    if not refused:
+        cfg.validate_for_engine()
+        return
+    with pytest.raises(ValueError, match=r"radiation_melt_factor") as exc:
+        cfg.validate_for_engine()
+    assert {f.rule_id for f in exc.value.findings} == {ORDER}
+
+
+def test_a_model_that_asks_the_catalogue_is_not_built_again(monkeypatch):
+    def rebuild(_):
+        raise AssertionError("the catalogue built the model that is asking it")
+
+    monkeypatch.setattr(engine_contract, "_build_model", rebuild)
+    SUEWSConfig.from_dict(_sample_with_snow()).validate_for_engine()
 
 
 _SITE_SCALARS = {
@@ -239,7 +270,7 @@ def test_missing_scheme_blocks_have_one_catalogue_owner(document, mode):
     assert sorted(
         (issue.rule_id, issue.status) for issue in results if issue.rule_id in order
     ) == [
-        (BLOCK, "ERROR" if mode == "public" else "WARNING"),
+        (BLOCK, "ERROR"),
         (layers[0], "ERROR"),
         (layers[1], "ERROR"),
     ]
@@ -256,24 +287,8 @@ def test_snow_profile_owner(document, mode, profile):
         if "snow_profile_24hr" in i.message
         and i.rule_id in {BLOCK, "hourly_profile_complete"}
     ]
-    if mode == "dev" and profile is None:
-        # In dev mode, snow_block_present is WARNING (experimental_feature), so
-        # Phase C's ERROR on snow.snow_profile_24hr takes ownership and records
-        # snow_block_present (never hourly_profile_complete) in also_reported_by.
-        assert any(
-            i.yaml_path == "sites[0].properties.snow.snow_profile_24hr"
-            and i.phase == "C"
-            and i.rule_id == "pydantic_model"
-            and BLOCK in i.also_reported_by
-            and "hourly_profile_complete" not in i.also_reported_by
-            for i in report.errors
-        ), report.issues
-    else:
-        assert owners == [BLOCK]
-        assert any(
-            i.rule_id == BLOCK
-            for i in (report.warnings if mode == "dev" else report.errors)
-        )
+    assert owners == [BLOCK]
+    assert any(i.rule_id == BLOCK for i in report.errors)
 
 
 def test_snow_boolean_contract():

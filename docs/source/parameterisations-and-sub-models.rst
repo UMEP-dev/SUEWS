@@ -217,7 +217,6 @@ The sunlit fractions of the ground and of the walls are those of an infinitely l
 Roofs are treated as fully sunlit during the day.
 
 **Vegetation:** The vegetation sky-view factors are fixed at 1, which stands for no vegetation, so the vegetation terms inherited from SOLWEIG have no effect.
-Trees enter BEERS only through the geometry: where trees are present, :math:`\lambda_F` includes their frontal area, which raises :math:`H/W` as if the trees were building walls.
 
 **Radiation and surface temperatures:** Global shortwave radiation is split into direct and diffuse components with the correlation of :cite:t:`R90`.
 Downward longwave radiation combines the incoming longwave radiation from SUEWS, weighted by the roof sky-view factor, with emission and reflection from the surrounding walls.

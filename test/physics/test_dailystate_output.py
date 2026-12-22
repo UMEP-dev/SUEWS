@@ -518,6 +518,9 @@ class TestDailyStateOutput:
         df_cold = _make_constant_temp_window(
             df_forcing_base, "2012-03-01", n_days=2, temp_c=2.0
         )
+        sim.update_forcing(df_cold)
+        with pytest.raises(ValueError, match="vegetation_lai_min_positive"):
+            sim.run(start_date=df_cold.index[0], end_date=df_cold.index[-1])
         df_output, _, _ = run_suews_rust(sim._config, df_cold)
 
         ds = df_output.loc[:, "DailyState"].dropna(how="all")
@@ -570,7 +573,12 @@ class TestDailyStateOutput:
     def test_zero_lai_with_positive_exponent_is_absorbing_zero_state(
         self, sample_data_loaded, sample_yaml_path
     ):
-        """lai_id_prev == 0 with positive growth exponent stays finite at 0."""
+        """lai_id_prev == 0 with positive growth exponent stays finite at 0.
+
+        The senescence exponent keeps the sample's negative value, so the kernel
+        must judge the exponent of the branch it takes. ``run()`` refuses that
+        mix (#2997), so the kernel is called directly.
+        """
         _, df_forcing_base = sample_data_loaded
         sim = sp.SUEWSSimulation(str(sample_yaml_path))
         site = sim._config.sites[0]
@@ -582,17 +590,15 @@ class TestDailyStateOutput:
         _set_ref(lai_cfg, "lai_max", 5.0)
         _set_ref(lai_cfg.lai_power, "growth_lai", 0.5)
         _set_ref(lai_cfg.lai_power, "growth_gdd", 0.04)
-        _set_ref(lai_cfg.lai_power, "senescence_lai", 0.5)
         _set_ref(site.initial_states.dectr, "lai_id", 0.0)
         _set_ref(site.initial_states.dectr, "gdd_id", 0.0)
 
         df_warm = _make_constant_temp_window(
             df_forcing_base, "2012-03-01", n_days=2, temp_c=20.0
         )
-        sim.update_forcing(df_warm)
-        sim.run(start_date=df_warm.index[0], end_date=df_warm.index[-1])
+        df_output, _, _ = run_suews_rust(sim._config, df_warm)
 
-        ds = sim.output.loc[:, "DailyState"].dropna(how="all")
+        ds = df_output.loc[:, "DailyState"].dropna(how="all")
         assert np.isfinite(ds["LAI_DecTr"]).all()
         assert (ds["LAI_DecTr"] == 0.0).all()
 

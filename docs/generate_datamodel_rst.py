@@ -381,7 +381,7 @@ class RSTGenerator:
             "     - Choices",
             "     - Notes",
             "   * - :input:option:`storage_heat`",
-            "     - ``observed``; ``ohm``; ``anohm``; ``estm``; ``ehc``; ``dyohm``; ``stebbs``; ``dyohm_building``",
+            "     - ``observed``; ``ohm``; ``ehc``; ``dyohm``; ``stebbs``; ``dyohm_building``",
             "     - Storage heat source or model family.",
             "   * - :input:option:`storage_heat.ohm.include_qf <ohm_inc_qf>`",
             "     - ``true`` / ``false``; ``include`` / ``exclude``",

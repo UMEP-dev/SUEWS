@@ -19,6 +19,7 @@ import pytest
 import yaml
 
 import supy
+from supy.data_model import SUEWSConfig
 
 pytestmark = [
     pytest.mark.unit,
@@ -242,7 +243,12 @@ _COUNTER_EXAMPLES = [
     Case(
         "C8-no-vertical-layers",
         _SPARTACUS,
-        ((_BLDGH, ("22 m", "22.5 m", "0.5 m", "schema default")),),
+        (
+            (
+                _BLDGH,
+                ("22 m", "22.5 m", "0.5 m", "building_frac are the schema default"),
+            ),
+        ),
         remove=(_SITE + "vertical_layers",),
     ),
     Case(
@@ -444,13 +450,21 @@ def test_rule_gives_each_example_its_stated_outcome(case: Case) -> None:
     ids=["archetype_height", "vertical_layers.height"],
 )
 @pytest.mark.parametrize("omitted", [True, False], ids=["omitted", "set"])
+@pytest.mark.parametrize("loaded", [False, True], ids=["document", "loaded"])
 def test_default_label_agrees_with_the_resolution_record(
-    switches: dict, path: str, omitted: bool
+    switches: dict, path: str, omitted: bool, loaded: bool
 ) -> None:
-    """The message names a default exactly where the record has no user value."""
+    """The message names a default exactly where the record has no user value.
+
+    A loaded configuration holds its defaults as values, so only the record
+    tells them from what the user wrote.
+    """
     edits = {**switches, _BLDGH: {"value": 30.0}}
     remove = (path,) if omitted else ()
-    report = supy.validate_config(_edited(edits, remove), **_DEFAULTS)
+    config = _edited(edits, remove)
+    if loaded:
+        config = SUEWSConfig.from_dict(config)
+    report = supy.validate_config(config, **_DEFAULTS)
     recorded = any(p.startswith(path) for p in report.resolution_report.user_set_paths)
     messages = [i.message for i in _hits(report) if i.yaml_path == _BLDGH]
     assert len(messages) == 1

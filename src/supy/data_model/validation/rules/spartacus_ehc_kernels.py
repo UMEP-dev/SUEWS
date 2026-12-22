@@ -81,6 +81,7 @@ class LayerSite:
     props: Block
     states: Block | None
     strict: bool = True
+    user_set_paths: frozenset[str] | None = None
 
     def number(self, raw: Any, *, material: bool = False) -> float | None:
         """Live values must already be numeric. Thermal layers also reject input booleans."""
@@ -101,6 +102,17 @@ class LayerSite:
     def cover(self) -> Block:
         """Land-cover properties supplied by the site."""
         return _block(self.props.get("land_cover"))
+
+    def omitted(self, block: str, field: str) -> bool:
+        """Whether the user left ``field`` of a site property block out.
+
+        Read from the record of user-set fields where there is one: a loaded
+        configuration carries its defaults as if they had been written.
+        """
+        if self.user_set_paths is None:
+            return field not in _block(self.props.get(block))
+        path = f"sites[{self.index}].properties.{block}.{field}"
+        return path not in self.user_set_paths
 
     def array(self, field: str) -> Any:
         """Apply a geometry default only when the key is absent."""
@@ -621,7 +633,9 @@ def _layer_numbers(site: LayerSite, field: str) -> list[float] | None:
 
 def _defaults_note(site: LayerSite, fields: tuple[str, ...]) -> str:
     """Name the vertical arrays the configuration leaves to the schema default."""
-    omitted = [f"vertical_layers.{f}" for f in fields if f not in site.vertical]
+    omitted = [
+        f"vertical_layers.{f}" for f in fields if site.omitted("vertical_layers", f)
+    ]
     if not omitted:
         return ""
     verb = "is" if len(omitted) == 1 else "are"
@@ -637,7 +651,9 @@ def _archetype_height(site: LayerSite) -> tuple[float | None, bool]:
         return None, False
     if "archetype_height" not in archetype:
         return ArchetypeProperties.model_fields["archetype_height"].default, True
-    return site.number(archetype["archetype_height"]), False
+    return site.number(archetype["archetype_height"]), site.omitted(
+        "building_archetype", "archetype_height"
+    )
 
 
 def height_agreement(

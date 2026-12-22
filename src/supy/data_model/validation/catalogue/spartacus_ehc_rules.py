@@ -15,13 +15,14 @@ _VERTICAL = "sites.*.properties.vertical_layers"
 _SP = "sites.*.properties.spartacus"
 
 
-def _inputs(site):
+def _inputs(site, user_set_paths=None):
     return checks.LayerSite(
         site.index,
         site.model_name,
         site.properties,
         None if site.raw.get("initial_states", {}) is None else site.initial_states,
         strict=False,
+        user_set_paths=user_set_paths,
     )
 
 
@@ -243,7 +244,10 @@ def validate_heights_agree(context):
         _warning(site, finding)
         for site in view.sites
         for finding in checks.height_agreement(
-            _inputs(site), layers=layers, stebbs=stebbs, spartacus=sp
+            _inputs(site, context.user_set_paths),
+            layers=layers,
+            stebbs=stebbs,
+            spartacus=sp,
         )
     ]
 

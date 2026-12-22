@@ -470,7 +470,7 @@ def test_guidance_is_told_apart_from_a_change_a_tool_makes(severity) -> None:
 @pytest.mark.parametrize("science_fixes", ["suggest", "apply"])
 def test_sample_updates_are_short_and_name_every_position(science_fixes) -> None:
     """The report of the sample repeats nothing and leaves no changed position out."""
-    text = (files("supy") / "sample_data" / "sample_config.yml").read_text("utf-8")
+    text = (files("supy") / "sample_data" / "sample_config.yml").read_text(encoding="utf-8")
     report = validate_config(yaml.safe_load(text), science_fixes=science_fixes)
     updates = report.suggestions or report.applied_fixes
     lines = _update_lines(*updates)

@@ -916,8 +916,8 @@ def _refused_file_name(source: Any, first_phase: str) -> PhaseReport | None:
     if message is None:
         return None
     resolved = _source_path(path)
-    # ``exists`` is False, as for a link loop,, not an error, where the directory cannot be
-    # searched; reading the file then reports why.
+    # ``exists`` is False, not an error, for a link loop or where the
+    # directory cannot be searched; reading the file then reports why.
     if not resolved.exists():
         return None
     return _unreadable_file(first_phase, resolved, message, "FILE_READ_ERROR")

@@ -1184,8 +1184,11 @@ def _physics_input(physics, aliases, switches, predicates):
         if not isinstance(block, dict):
             continue
         field = aliases.get(key, key)
-        if field == "stebbs" and "value" not in block and switches.intersection(physics):
-            raise ValueError(f"STEBBS switches are given both inside {key!r} and beside it")
+        beside = sorted(switches.intersection(physics))
+        if field == "stebbs" and "value" not in block and beside:
+            raise ValueError(
+                f"STEBBS switches are given both inside {key!r} and beside it: {', '.join(beside)}"
+            )
         if field == "storage_heat":
             ohm = block.get("ohm")
             if flat_qf and (predicates.intersection(block) or (

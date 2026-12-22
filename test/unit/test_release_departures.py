@@ -74,6 +74,13 @@ CASES = {
     "field in the wrong case": (
         _site("LAT"), 1, [(f"{PROPERTIES}.LAT", "field.unknown", "nearest known name: 'lat'")]
     ),
+    "names and values outside ASCII": (
+        _site("z\u00e9"), 1, [(f"{PROPERTIES}.z\\xe9", "field.unknown", "unknown field")]
+    ),
+    "text for a switch": (
+        _physics("stebbs"), {"enabled": "maybe"},
+        [("model.physics.stebbs.enabled", "value.wrong_type", "expected a mapping or a true/false value, got")],
+    ),
     "unknown field without a near name": (
         _site("qqqq"), 1, [(f"{PROPERTIES}.qqqq", "field.unknown", "unknown field")]
     ),
@@ -358,6 +365,24 @@ RULE_EXAMPLES = {
             ("model.physics.stability", "nearest known name: 'cn98'"),
             ("sites[1].properties.latt", "nearest known name: 'lat'"),
             ("sites[1].properties.land_cover.grass.sfr.value", "expected a number, got 'a third'"),
+        ],
+    ),
+    "output groups and a control value": (
+        JUNE, [(("model", "control", "output", "group"), ["SUEWS"]), (("model", "control", "tstep"), "5 min")],
+        [
+            ("model.control.output.group", "nearest known name: 'groups'"),
+            ("model.control.tstep", "got '5 min'"),
+        ],
+    ),
+    "older file relabelled by hand": (
+        "2026.4.3", [(("schema_version",), "2026.5")],
+        [
+            (f"{PROPERTIES}.{name}", "unknown field")
+            for name in (
+                "building_archetype.BuildingType",
+                "stebbs.HotWaterTankBuildingWallViewFactor",
+                "stebbs.HotWaterTankInternalMassViewFactor",
+            )
         ],
     ),
     "scheme switched off": (

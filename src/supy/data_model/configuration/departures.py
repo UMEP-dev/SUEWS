@@ -32,7 +32,7 @@ _TYPE_NAMES = {
     "string": "text",
     "integer": "a whole number",
     "number": "a number",
-    "boolean": "true or false",
+    "boolean": "a true/false value",
     "null": "null",
 }
 # Errors about a value itself, as opposed to the contents of a container.
@@ -140,7 +140,7 @@ def _shown(value: Any) -> str:
         return "null"
     if isinstance(value, date):
         return f"the date {value}"  # YAML reads an unquoted date as one.
-    text = repr(value)
+    text = ascii(value)
     if len(text) > _SHOWN_VALUE_LENGTH:
         text = f"{text[:_SHOWN_VALUE_LENGTH]}..."
     return text
@@ -174,9 +174,8 @@ def _value_fault(error, path) -> _Fault:
         return _Fault(path, error.instance, types=["object"])
     if error.validator == "const":
         return _Fault(path, error.instance, choices=[rule])
-    return _Fault(
-        path, code="value.invalid", detail=f"{_shown(error.instance)} is not an accepted value"
-    )
+    # The only patterns are those of text that reads as true or false.
+    return _Fault(path, error.instance, types=["boolean"])
 
 
 def _structure_faults(error, path) -> list[_Fault]:
@@ -357,7 +356,8 @@ def _path_text(path: tuple) -> str:
     text = ""
     for step in path:
         text += f"[{step}]" if isinstance(step, int) else f".{step}" if text else str(step)
-    return text
+    # Reports are plain ASCII, whatever a misspelt name holds.
+    return text.encode("ascii", "backslashreplace").decode("ascii")
 
 
 def release_departures(document: Mapping, release: str) -> list[Departure]:

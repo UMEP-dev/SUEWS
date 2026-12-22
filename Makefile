@@ -210,11 +210,10 @@ rebuild-meson:
 # - test-all: All tests including slow - comprehensive validation
 # - test-qgis: UMEP/QGIS compatibility tests (Windows + Python 3.12 target)
 #
-# The everyday `test` selection runs the non-slow, non-QGIS subset across all
-# five Wave 3 test directories (`-m "not slow and not qgis"`). Run `make
-# test-all` to include slow tests or `make test-qgis` for UMEP/QGIS tests.
-# CI selects by markers and is unaffected by this default.
-TEST_DEFAULT_PATHS := test/tooling test/unit test/native test/physics test/e2e
+# The everyday `test` selection runs the non-slow, non-QGIS subset of the whole
+# tree (`-m "not slow and not qgis"`). Run `make test-all` to include slow tests
+# or `make test-qgis` for UMEP/QGIS tests.
+#
 # Worker cap for the everyday run. pytest-xdist distributes the selection
 # across up to TEST_JOBS processes with work stealing, the same scheduler CI
 # uses; the measured local wall time drops from about 10 minutes serial to
@@ -229,7 +228,7 @@ test: lint-fortran-constants lint-fortran-options lint-python-constants lint-mod
 	@echo "      Runs on up to $(TEST_JOBS) workers (make test TEST_JOBS=N);"
 	@echo "      re-run only the last failures with 'pytest --lf'."
 	@echo ""
-	$(PYTHON) -m pytest $(TEST_DEFAULT_PATHS) -m "not slow and not qgis" -n auto --maxprocesses=$(TEST_JOBS) --dist worksteal -v --tb=short --durations=10
+	$(PYTHON) -m pytest test -m "not slow and not qgis" -n auto --maxprocesses=$(TEST_JOBS) --dist worksteal -v --tb=short --durations=10
 
 # Smoke tests - fast critical path tests for CI
 test-smoke:

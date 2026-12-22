@@ -745,14 +745,27 @@ def _build_moving_base_synthetic_pr_repo(
     git("config", "user.email", "test@example.com")
 
     version_file = repo / "src/supy/data_model/configuration/version.py"
-    core_file = repo / "src/supy/data_model/core/hydro.py"
+    core_file = repo / "src/supy/data_model/core/__init__.py"
     doc_file = repo / "docs/source/inputs/transition_guide.rst"
     for path in (version_file, core_file, doc_file):
         path.parent.mkdir(parents=True, exist_ok=True)
+    # The audit exports the schema, so the modules that it reads have to import.
+    (repo / "src/supy/__init__.py").touch()
+    (repo / "src/supy/data_model/__init__.py").touch()
+    core_file.with_name("physics_orthogonal.py").touch()
+    core_file.with_name("physics_written.py").touch()
+    core_file.with_name("physics_families.py").write_text(
+        "PHYSICS_ENUM_FIELDS = ()\nPHYSICS_FAMILIES = REFUSED_CODES = {}\n",
+        encoding="utf-8",
+    )
+    core_file.with_name("field_names.py").write_text(
+        "def owners():\n    return ()\n", encoding="utf-8"
+    )
+    model = "from pydantic import BaseModel\nclass SUEWSConfig(BaseModel):\n    x: {}\n"
 
     # B1: initial base
     version_file.write_text('CURRENT_SCHEMA_VERSION = "2026.11.0"\n', encoding="utf-8")
-    core_file.write_text("X = 1\n", encoding="utf-8")
+    core_file.write_text(model.format("int"), encoding="utf-8")
     doc_file.write_text("Schema v2026.11.0\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-m", "B1 base")
@@ -760,7 +773,7 @@ def _build_moving_base_synthetic_pr_repo(
 
     # PR branch from B1: modifies watched core model WITHOUT bumping schema version
     git("checkout", "-b", "pr-branch")
-    core_file.write_text("X = 2\n", encoding="utf-8")
+    core_file.write_text(model.format("str"), encoding="utf-8")
     git("add", ".")
     git("commit", "-m", "PR unbumped data_model edit")
     pr_head_sha = git("rev-parse", "HEAD")

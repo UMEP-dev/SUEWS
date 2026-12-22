@@ -53,9 +53,8 @@ class Finding:
     with ``code``, ``path`` and the texts filled in.
 
     Patterns can use ``{field}`` (the refused field's name), ``{value}`` (its
-    value), ``{got}`` (the value, shortened if it is a number), ``{condition}``
-    (the template's condition), the name of any field in the rule, and
-    the facts the caller passes, such as ``{site}``.
+    value), ``{got}`` (the value, shortened if it is a number), the name of any
+    field in the rule, and the facts the caller passes, such as ``{site}``.
     """
 
     message: str
@@ -95,7 +94,7 @@ class Above:
         return is_finite_real_number(value) and value > self.limit
 
     def words(self) -> str:
-        """Return the condition as a clause for messages and the rulebook."""
+        """Return the condition as a clause for the rulebook."""
         return f"{self.field} is above {self.limit:g}"
 
 
@@ -112,7 +111,7 @@ class Among:
         return _is_plain_number(value) and value in self.options
 
     def words(self) -> str:
-        """Return the condition as a clause for messages and the rulebook."""
+        """Return the condition as a clause for the rulebook."""
         return f"{self.field} is {_join(self.options, 'or')}"
 
 
@@ -499,7 +498,6 @@ def judge(
                 "field": fault.field,
                 "value": value,
                 "got": f"{value:g}" if is_finite_real_number(value) else repr(value),
-                "condition": clause.when.words() if clause.when else "",
             }
             code = pattern.code or (
                 absent_field_code(path)

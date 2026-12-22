@@ -355,11 +355,9 @@ class Reading:
     site_gridid: Any
     #: Each value by the name the definition gives its field.
     values: Mapping[str, Any]
-    #: The fields the user wrote, where a default does not count as given.
-    supplied: Collection[str] | None = None
     #: Words for the messages, such as the site label and the surface.
     facts: Mapping[str, Any] = field(default_factory=dict)
-    #: Put before the reported path by a rule that gives the full path.
+    #: Put before the result's ``path`` by a rule that reports the full path.
     path_root: str = ""
 
 
@@ -2372,6 +2370,17 @@ class RulesRegistry:
             Further :class:`RuleMetadata` fields, such as ``when``.
         """
 
+        names = set(definition.fields)
+
+        def checked_values(reading: Reading) -> Mapping[str, Any]:
+            # A misspelt name would read as null and switch the rule off.
+            if set(reading.values) != names:
+                raise ValueError(
+                    f"Rule {definition.rule_id!r} reads {sorted(names)}, "
+                    f"but was given {sorted(reading.values)}"
+                )
+            return reading.values
+
         def decorator(read):
             @wraps(read)
             def rule(context) -> list[ValidationResult]:
@@ -2390,10 +2399,7 @@ class RulesRegistry:
                     )
                     for reading in read(context)
                     for finding in judge(
-                        definition,
-                        reading.values,
-                        supplied=reading.supplied,
-                        **reading.facts,
+                        definition, checked_values(reading), **reading.facts
                     )
                 ]
 

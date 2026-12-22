@@ -210,7 +210,9 @@ def _docstring_text(fn: Callable) -> str:
 def _description(
     rule_id: str, meta: RuleMetadata, functions: Mapping[str, Callable]
 ) -> str:
-    text = textwrap.fill(" ".join(meta.description.split()), width=79)
+    text = textwrap.fill(
+        " ".join(meta.description.split()), width=79, break_on_hyphens=False
+    )
     if not text and rule_id in functions:
         text = _docstring_text(functions[rule_id])
     if not text:

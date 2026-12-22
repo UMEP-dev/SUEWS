@@ -460,8 +460,8 @@ Positive maximum LAI
 *Applies when:* active vegetated surfaces (sfr > 0).
 
 On each surface (``evetr``, ``dectr`` and ``grass``), when ``sfr`` is above 0,
-``lai_max`` must be above 0 m2 m-2. A missing value is left to the missing-
-parameter checks.
+``lai_max`` must be above 0 m2 m-2. A missing value is left to the
+missing-parameter checks.
 
 .. container:: rulebook-refs
 

@@ -1,8 +1,12 @@
 """Validator rules stated as definitions (gh#3060).
 
-Each definition is the whole rule: what it reads, what it requires and what it
-reports. The catalogue takes the rule's fields, codes and rulebook text from
-here, and both the catalogue and the model checks judge with it.
+Each definition states what a rule reads, what it requires and what it reports.
+The catalogue takes the rule's fields, codes and rulebook text from here, and
+both the catalogue and the model checks judge with it.
+
+A definition does not decide whether the selected schemes read its fields.
+That depends on resolved option codes, so it stays in the function that
+registers the rule, and ``when_description`` only describes it.
 
 ``templates`` holds the vocabulary. ``validation.catalogue`` registers each
 definition with the function that reads its values.
@@ -11,7 +15,10 @@ definition with the function that reads its values.
 from __future__ import annotations
 
 from ....constants import C2K
-from ..required_fields import STEBBS_SHADING_REQUIRED_MODES
+from ..required_fields import (
+    STEBBS_SHADING_REQUIRED_MODES,
+    stebbs_shading_requirements,
+)
 from .templates import (
     Above,
     AddsUpTo,
@@ -189,13 +196,11 @@ _SHADING_NEEDS = {
 
 def _shading_input(field: str, fix: str) -> Present:
     """Return the requirement that a shading mode's input is given."""
+    mode = STEBBS_SHADING_REQUIRED_MODES[field][0]
     return Present(
         field=field,
         when=_SHADING_NEEDS[field],
-        finding=Finding(
-            message="{field} must be provided when {condition}",
-            fix=fix,
-        ),
+        finding=Finding(message=stebbs_shading_requirements(mode)[field], fix=fix),
     )
 
 

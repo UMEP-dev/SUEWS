@@ -12,6 +12,7 @@ import math
 import pytest
 
 from supy.data_model.validation.catalogue import RulesRegistry
+from supy.data_model.validation.catalogue.rules_core import Reading
 from supy.data_model.validation.rules.definitions import (
     INTERNAL_SHADING,
     LAND_COVER_SUM,
@@ -210,3 +211,55 @@ def test_reads_name_each_field_once_for_each_surface():
             for field in ("sfr", "lai.lai_max")
         ),
     )
+
+
+@pytest.mark.parametrize(
+    ("excess", "codes"),
+    [
+        (9e-7, []),
+        (2e-6, ["land_cover.fraction_drift"]),
+        (9.9e-5, ["land_cover.fraction_drift"]),
+        (1.1e-4, ["land_cover.fraction_sum"]),
+    ],
+)
+def test_the_land_cover_sum_passes_warns_and_fails_at_its_two_limits(excess, codes):
+    fractions = {"paved": 0.4, "bldgs": 0.3, "grass": 0.3 + excess}
+    assert _codes(LAND_COVER_SUM, fractions) == codes
+
+
+def test_the_lai_max_finding_is_worded_from_the_definition():
+    (finding,) = judge(
+        VEGETATION_LAI_MAX_POSITIVE,
+        {"sfr": 0.25, "lai_max": -1.0},
+        site="sites[0] 'A'",
+        surface="grass",
+    )
+    assert finding == Finding(
+        code="value.out_of_range",
+        path="grass.lai.lai_max",
+        message=(
+            "sites[0] 'A', properties.land_cover.grass.lai.lai_max must be positive "
+            "(> 0) when grass.sfr=0.25 > 0 (got -1); supply a positive lai_max (in "
+            "m2 m-2) or set grass.sfr to 0 if this vegetation type is absent"
+        ),
+        note=(
+            "Maximum LAI must be positive (> 0) on active grass surface "
+            "(sfr=0.25, got lai_max=-1)"
+        ),
+        fix=(
+            "Supply a positive lai_max (in m2 m-2), or set grass.sfr to 0 if this "
+            "vegetation type is absent"
+        ),
+    )
+
+
+def test_a_reader_must_bind_exactly_the_names_of_the_definition(monkeypatch):
+    # A misspelt name would otherwise read as null and switch the rule off.
+    monkeypatch.setattr(RulesRegistry, "add_rule", lambda *_, **__: lambda rule: rule)
+
+    @RulesRegistry.add_definition(ROUGHNESS_LENGTH_ORDER)
+    def read(_context):
+        yield Reading(site_index=0, site_gridid=1, values={"z0m_in": 2.0, "zdm": 1.0})
+
+    with pytest.raises(ValueError, match="zdm_in"):
+        read(None)

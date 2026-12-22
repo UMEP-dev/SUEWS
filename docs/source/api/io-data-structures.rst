@@ -120,10 +120,12 @@ Missing values can be specified with ``-999``, which is the default NaN value ac
 
    The index of ``df_forcing`` **must be** a ``DatetimeIndex``. The model
    time step is set by ``model.control.tstep`` in the configuration (in
-   seconds); forcing data loaded through
+   seconds); coarser forcing data loaded through
    :meth:`~supy.SUEWSSimulation.update_forcing` or from the configuration are
-   resampled to that time step. The hourly sample forcing is therefore held
-   at the sample configuration's 300 s time step:
+   resampled to that time step. Finer forcing is not averaged to it, and
+   :meth:`~supy.SUEWSSimulation.run` then raises ``ForcingCadenceError``. The
+   hourly sample forcing is therefore held at the sample configuration's 300 s
+   time step:
 
    .. code-block:: python
 

@@ -35,10 +35,11 @@ identifies the facet's position between the ground and maximum building height.
 
 For SPARTACUS-Surface radiation, ``veg_frac`` and ``veg_scale`` must both
 be zero in layers starting at or above the tallest tree crown.
-The default NARP sample is not a SPARTACUS reference configuration:
-changing the radiation selector alone fails this vegetation-layer check.
-The targeted regression tests apply explicit, test-local geometry changes
-to exercise validation and a short simulation; those changes do not establish
+The default NARP sample is not a SPARTACUS reference configuration.
+Changing the radiation selector alone fails validation, because SPARTACUS with
+buildings also needs a storage-heat method that resolves roofs and walls: EHC
+(``5``) or STEBBS (``7``). With EHC selected as well, the sample's geometry
+passes validation and a short regression run; this does not establish
 observational validity for the resulting configuration.
 
 **Material layers** (``thermal_layers`` in YAML) are five layers ordered from

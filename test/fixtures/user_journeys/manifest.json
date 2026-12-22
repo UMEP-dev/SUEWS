@@ -16,13 +16,13 @@
       "path": "docs/source/inputs/transition_guide.rst",
       "start": ".. _yaml_schema_migrations:",
       "end": ".. _schema_dev28_stebbs_parameters_retired:",
-      "sha256": "6dfcf1627d46eee62193ae888db668e4479bdda4932af5947260aa0902a2e11d"
+      "sha256": "d70db587292ca281aabfbfa13136671fa3b7e65a9de1bee628804a50bab2406a"
     },
     {
       "path": "docs/source/inputs/transition_guide.rst",
       "start": ".. _schema_dev12_water_routing:",
       "end": ".. _schema_dev11_soil_parameters:",
-      "sha256": "e059d72508f0e7ff66d286890c2acdb654ca4aa323b43a3af3604c893743293d"
+      "sha256": "d2749ff0fd50f5c49c17bc7a1fd7972155199297893db68ba6310f40872c5e1a"
     }
   ],
   "historical_guides": {
@@ -82,11 +82,6 @@
       "expect": "init -> validate -> run including real output files."
     },
     {
-      "id": "old-unsigned-success-prose",
-      "status": "stale",
-      "reason": "The dev12 subsection still says some unknown untagged files can successfully skip; current inference refuses unrecognised origins."
-    },
-    {
       "id": "historical-phase-C-option",
       "status": "excluded",
       "reason": "-p C is absent from current validate; exact historical replay needs a matching old wheel."
@@ -100,11 +95,6 @@
       "id": "other-transition-options",
       "status": "excluded",
       "reason": "Legacy table, df_state, soil-forcing conversion and all model-option combinations are beyond these two pilots."
-    },
-    {
-      "id": "old-dev12-validation-mismatch-prose",
-      "status": "stale",
-      "reason": "The dev12 subsection says current validation rejects dev12 labels; the current validator converts in memory and accepts the valid archived fixture."
     }
   ],
   "implementation_files": [

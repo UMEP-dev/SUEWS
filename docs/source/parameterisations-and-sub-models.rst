@@ -40,6 +40,7 @@ After ten passes the factor decays by 0.7 per pass, whether or not a stable fold
 The decay leaves earlier passes unchanged relative to fixed-factor relaxation.
 Near the stable fold the solved value can jump from a small :math:`(z-d)/L` to the stable clip as downward sensible heat flux grows.
 The outer iteration stops when the surface temperature changes by no more than 0.05 K between passes and, over the same pass, :math:`(z-d)/L` has changed by less than 0.005 and the free-convection velocity (below) by less than 0.005 m |s^-1|.
+EHC with its default implicit coupling uses a tighter temperature limit of 0.01 K (still 0.05 K for water when SPARTACUS-Surface radiation is used) and also requires the heat balance of each solved surface to close to within 1 W |m^-2|.
 The temperature test alone can pass while the relaxed stability is still moving, which leaves :math:`r_a` alternating from one timestep to the next.
 The decaying factor can still end the iteration on these tests without reaching a fixed point (decay-assisted termination).
 Passing these tests does not establish a vanishing unrelaxed stability residual or bound differences from the unrelaxed model.
@@ -289,8 +290,8 @@ the interval from 0 to 1, so the configured coefficient sets are recovered
 exactly outside the narrow transition zones.
 
 - **Summer/winter transition:** ``w_s`` uses the 5-day running mean air
-  temperature. The configured summer/winter threshold (``ohm_thresh_sw`` /
-  legacy ``OHMThresh_SW``) is the centre of a 0.5 degC-wide transition: full
+  temperature. The configured summer/winter threshold
+  (``ohm_threshold_summer_winter``; legacy ``OHMThresh_SW``) is the centre of a 0.5 degC-wide transition: full
   winter weight at and below ``threshold - 0.25 degC``, full summer weight at
   and above ``threshold + 0.25 degC``.
 - **Surface-wetness transition:** the calculated surface water store gives zero
@@ -299,8 +300,8 @@ exactly outside the narrow transition zones.
   route for paved and building surfaces, which have no soil store).
 - **Soil-moisture transition:** for evergreen trees, deciduous trees, grass,
   and bare soil with positive soil-store capacity, the soil-moisture ratio also
-  contributes a wet weight centred on the wet/dry threshold (``ohm_thresh_wd``
-  / legacy ``OHMThresh_WD``) over a 0.04-wide transition (full dry weight at
+  contributes a wet weight centred on the wet/dry threshold
+  (``ohm_threshold_wet_dry``; legacy ``OHMThresh_WD``) over a 0.04-wide transition (full dry weight at
   and below ``threshold - 0.02``, full wet weight at and above
   ``threshold + 0.02``).
 - **Combined wetness:** SUEWS uses the larger of the surface-wetness and
@@ -336,7 +337,7 @@ Four additional optional ``model.physics`` fields apply only to implicit EHC (de
 - ``control_ehc_initial_profile`` (``true``): prepares fresh roof/wall profiles in thermal-resistance coordinates, replacing configured roof/wall ``initial_states`` temperatures (set ``false`` to keep configured temperatures; :meth:`~supy.SUEWSSimulation.from_state` preserves supplied layer temperatures).
 - ``resistance_ehc_indoor_roof`` (``0.10`` |m^2| K |W^-1|) and ``resistance_ehc_indoor_wall`` (``0.13`` |m^2| K |W^-1|): indoor surface resistances including radiative and convective exchange; ``0`` recovers the bare indoor boundary.
 
-Deep-soil temperatures follow the annual thermal wave from ``properties.stebbs.temperature_air_annual_mean`` and ``properties.stebbs.temperature_air_month_mean_diffmax`` (defaulting to 10 degrees C and 10 K when omitted), and the indoor boundary uses STEBBS indoor temperature or ``properties.stebbs.temperature_air_indoor_initial`` (20 degrees C when zero), even when STEBBS is disabled.
+Deep-soil temperatures follow the annual thermal wave from ``properties.temperature_air_annual_mean`` and ``properties.temperature_air_month_mean_diffmax`` (defaulting to 10 degrees C and 10 K when omitted), and the indoor boundary uses STEBBS indoor temperature or ``properties.stebbs.temperature_air_indoor_initial`` (20 degrees C when zero), even when STEBBS is disabled.
 
 Output contract 2.1.0 appends seven plan-area heat diagnostics to the provisional ``EHC`` output group (see :doc:`outputs/variables/ehc`; save with ``groups: [SUEWS, EHC]`` and ``include_provisional: true``): ``dUdt_EHC``, ``QBot_EHC``, ``QIndoor_EHC``, ``QF_Bldg``, ``QF_Air``, ``T_Indoor_EHC``, and ``T_Deep_EHC``.
 ``QBot_EHC`` is positive towards deep soil or indoors, ``QIndoor_EHC`` is heat conducted from indoors into the building envelope or shared-slab building branch, and ``QF_Air`` is ``QF - QIndoor_EHC`` (so :math:`Q^* + Q_F = Q_H + Q_E + Q_S` stays closed; ``QF_Air`` can be negative when ``QIndoor_EHC > QF``).
@@ -444,7 +445,7 @@ calculated similarly as melt water and can freeze within the snow pack.
 Convective boundary layer
 -------------------------
 
-A convective boundary layer (CBL) slab model :cite:`CG01` calculates the CBL height, temperature and humidity during daytime :cite:`O15`.
+The convective boundary layer (CBL) slab model of earlier SUEWS releases :cite:`CG01,O15` is not available in this version.
 
 .. SOLWEIG is fully removed since 2019a
 
@@ -691,7 +692,8 @@ where :math:`S` is the clear-sky surface spectrum (see :numref:`rami5`).
 The integrals are performed between 400 nm and 2200 nm because this is the spectral range that RAMI5\ :sup:`5` Järvselja birch stand forest spectra are available.
 This is a reasonable approximation since it is where the majority of incoming SW energy resides (as seen from the clear-sky surface spectrum in Fig. 6).
 
-Users can use the default value of 0.46, from RAMI5 Järvselja birch stand forest tree types or calculate their own SSA (:numref:`rami5`).
+Users can use the sample configuration's value of 0.46, from RAMI5 Järvselja birch stand forest tree types, or calculate their own SSA (:numref:`rami5`).
+If ``veg_ssa_sw`` is left out, the model uses 0.5.
 There are more tree R and T profiles `here <https://rami-benchmark.jrc.ec.europa.eu/_www/phase_descr.php?strPhase=RAMI5>`__\ :sup:`5`,
 
 
@@ -708,7 +710,8 @@ The **longwave** broadband SSA could be calculated in the same way but with the 
 The approximation that R + T = 2R can be made.
 r for different materials is available at https://speclib.jpl.nasa.gov/library.
 The peak in the thermal infra-red is about 10 :math:`\mu`\ m.
-Based on inspection of r profiles for several tree species SSA=0.06 is the default value.
+Based on inspection of r profiles for several tree species, the sample configuration uses SSA=0.06.
+If ``veg_ssa_lw`` is left out, the model uses 0.5.
 
 .. rubric:: Building albedo and emissivity
 

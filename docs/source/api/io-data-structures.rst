@@ -115,8 +115,10 @@ Users should follow the dimensionality requirements when preparing or modifying 
 The details of all forcing variables can be found in :doc:`/data-structures/df_forcing`.
 
 Use ``-999`` for missing values only in columns that are optional or that the
-selected physics methods do not read. A run stops with ``ValueError`` when a
-column it needs contains ``-999``.
+selected physics methods do not read. Fill gaps in every other column before the
+run. When SUEWS resamples a coarser forcing file, it fills remaining gaps from
+neighbouring values without an error; a run stops with ``ValueError`` only when
+``-999`` is still present in a column it needs.
 
 .. note::
 

@@ -3736,7 +3736,17 @@ fn apply_config_overrides(
     if let Some(v) = require_option_if_active(root, "ohm_inc_qf", "ohmincqf", ohm_inc_qf_active)? {
         config.ohm_inc_qf = v;
     }
+    // Not a user option, so it has no name. The kernel has no stop for other numbers.
     config.evap_method = require_i32(root, &["model", "physics", "evapmethod"], "")?;
+    if ![EvapMethod::Rutter, EvapMethod::Shuttleworth]
+        .map(EvapMethod::as_i32)
+        .contains(&config.evap_method)
+    {
+        return Err(format!(
+            "`model.physics.evapmethod` is {}; it must be 1 or 2",
+            config.evap_method
+        ));
+    }
     config.lai_method = require_option(root, "laimethod", "laimethod")?;
     config.rsl_level = require_option(root, "roughness_sublayer_level", "rsllevel")?;
     config.stebbs_method = require_i32(root, &["model", "physics", "stebbsmethod"], "")?;
@@ -3755,8 +3765,9 @@ fn apply_config_overrides(
         config.setpoint_method = v;
     }
     for field in STEBBS_UNREAD_SWITCHES {
-        let given = get_path(root, &["model", "physics", field]).and_then(given_value);
-        if stebbs_active && given.is_some_and(|value| !value.is_null()) {
+        let given = get_path(root, &["model", "physics", field])
+            .is_some_and(|entry| given_value(entry).is_none_or(|value| !value.is_null()));
+        if stebbs_active && given {
             require_option(root, field, field).map_err(&map_stebbs_err)?;
         }
     }
@@ -6712,8 +6723,8 @@ mod tests {
             !spartacus.contains_key("sw_dn_direct_frac"),
             "fixture should not set properties.spartacus.sw_dn_direct_frac"
         );
-        let run_cfg = read_run_config(&mut root)
-            .expect("new-spelling YAML should parse without error");
+        let run_cfg =
+            read_run_config(&mut root).expect("new-spelling YAML should parse without error");
 
         // Physics fields — sourced from `model.physics.<new_name>` in the
         // fixture. Without the preprocessor these fall back to Fortran
@@ -6745,8 +6756,8 @@ mod tests {
             serde_yaml::from_str(stebbs_fixture_yaml()).expect("fixture YAML should parse");
         normalize_field_names(&mut root).expect("fixture should normalise to legacy keys");
 
-        let run_cfg = read_run_config(&mut root)
-            .expect("legacy-spelling YAML should parse without error");
+        let run_cfg =
+            read_run_config(&mut root).expect("legacy-spelling YAML should parse without error");
 
         assert_eq!(run_cfg.config.net_radiation_method, 1003);
         assert_eq!(run_cfg.config.storage_heat_method, 7);
@@ -7011,8 +7022,8 @@ mod tests {
             }
         }
 
-        let run_cfg = read_run_config(&mut root)
-            .expect("family-tagged YAML should parse without error");
+        let run_cfg =
+            read_run_config(&mut root).expect("family-tagged YAML should parse without error");
 
         assert_eq!(run_cfg.config.net_radiation_method, 1003);
         assert_eq!(run_cfg.config.storage_heat_method, 7);
@@ -8262,8 +8273,7 @@ mod tests {
         };
         items[1] = Value::Null;
 
-        let err = read_run_config(&mut root)
-            .expect_err("a null list element must be rejected");
+        let err = read_run_config(&mut root).expect_err("a null list element must be rejected");
         assert!(
             err.contains("sites[gridiv=1].properties.vertical_layers.roofs[0].thermal_layers.dz"),
             "error should name the list: {err}"
@@ -10020,8 +10030,7 @@ mod tests {
                     serde_yaml::from_str(raw).unwrap(),
                 );
             }
-            let err =
-                read_run_config(&mut root).expect_err("invalid gridiv must be rejected");
+            let err = read_run_config(&mut root).expect_err("invalid gridiv must be rejected");
             assert!(err.contains(".gridiv`"), "{bad_gridiv:?}: {err}");
         }
 
@@ -10042,8 +10051,7 @@ mod tests {
                     serde_yaml::from_str(raw).unwrap(),
                 );
             }
-            let err =
-                read_run_config(&mut root).expect_err("invalid sfr must be rejected");
+            let err = read_run_config(&mut root).expect_err("invalid sfr must be rejected");
             assert!(
                 err.contains("sites[gridiv=1].properties.land_cover.paved.sfr`"),
                 "{bad_sfr:?}: {err}"
@@ -10060,8 +10068,8 @@ mod tests {
                 .as_mapping_mut()
                 .unwrap()
                 .remove(Value::String(key.to_string()));
-            let err = read_run_config(&mut active)
-                .expect_err("active roughness_in must be required");
+            let err =
+                read_run_config(&mut active).expect_err("active roughness_in must be required");
             assert!(
                 err.contains(&format!("`sites[gridiv=1].properties.{key}`")),
                 "{key}: {err}"
@@ -10074,8 +10082,8 @@ mod tests {
                 .as_mapping_mut()
                 .unwrap()
                 .remove(Value::String(key.to_string()));
-            let rc = read_run_config(&mut inactive)
-                .expect("inactive roughness_in should be omissible");
+            let rc =
+                read_run_config(&mut inactive).expect("inactive roughness_in should be omissible");
             assert_eq!(
                 if key == "z0m_in" {
                     rc.site_scalars.z0m_in
@@ -10156,8 +10164,8 @@ mod tests {
                         serde_yaml::from_str(raw).unwrap(),
                     );
                 }
-                let err = read_run_config(&mut root)
-                    .expect_err("active site scalar must be required");
+                let err =
+                    read_run_config(&mut root).expect_err("active site scalar must be required");
                 assert!(
                     err.contains(&format!("`sites[gridiv=1].properties.{key}`")),
                     "{key} ({bad_raw:?}): {err}"
@@ -10211,8 +10219,8 @@ mod tests {
             ],
         )
         .unwrap() = serde_yaml::from_str(".nan").unwrap();
-        let rc_co2 = read_run_config(&mut co2_nan)
-            .expect("inactive co2_point_source must allow .nan");
+        let rc_co2 =
+            read_run_config(&mut co2_nan).expect("inactive co2_point_source must allow .nan");
         assert!(rc_co2.site_scalars.co2_point_source.is_nan());
 
         let mut co2_bad = base_root.clone();
@@ -10452,8 +10460,8 @@ mod tests {
             let mut missing = base.clone();
             let (parent, leaf) = path.split_at(path.len() - 1);
             remove_key(get_path_mut(&mut missing, parent).unwrap(), leaf[0]);
-            let err = read_run_config(&mut missing)
-                .expect_err(&format!("missing {expected} must fail"));
+            let err =
+                read_run_config(&mut missing).expect_err(&format!("missing {expected} must fail"));
             assert!(err.contains(expected), "missing {expected}: {err}");
         }
 
@@ -10502,8 +10510,8 @@ mod tests {
                 get_path_mut(site, parent).unwrap()
             };
             remove_key(container, leaf[0]);
-            let err = read_run_config(&mut missing)
-                .expect_err(&format!("missing {expected} must fail"));
+            let err =
+                read_run_config(&mut missing).expect_err(&format!("missing {expected} must fail"));
             assert!(err.contains(expected), "missing {expected}: {err}");
         }
 
@@ -10525,8 +10533,8 @@ mod tests {
             let phys = root["model"]["physics"].as_mapping_mut().unwrap();
             phys.remove(Value::String("ohm_inc_qf".into()));
             phys.remove(Value::String("ohmincqf".into()));
-            let err = read_run_config(&mut root)
-                .expect_err("active OHM/DyOHM must require ohm_inc_qf");
+            let err =
+                read_run_config(&mut root).expect_err("active OHM/DyOHM must require ohm_inc_qf");
             assert!(err.contains("model.physics.ohm_inc_qf"), "{err}");
         }
 
@@ -10684,9 +10692,21 @@ mod tests {
             *get_path_mut(&mut root, &path).unwrap() = Value::Null;
             read_run_config(&mut root).unwrap_or_else(|e| panic!("{leaf}: null must pass: {e}"));
             let mut root = base.clone();
-            *get_path_mut(&mut root, &path).unwrap() = Value::from(0.5);
-            let err = read_run_config(&mut root).expect_err("a fraction must fail");
-            assert!(err.contains(&path.join(".")), "{err}");
+            for malformed in ["0.5", "{}"] {
+                *get_path_mut(&mut root, &path).unwrap() = serde_yaml::from_str(malformed).unwrap();
+                let err = read_run_config(&mut root.clone()).expect_err(malformed);
+                assert!(err.contains(&path.join(".")), "{malformed}: {err}");
+            }
+        }
+        for method in [-1, 0, 3, 99] {
+            let mut root = base.clone();
+            *get_path_mut(&mut root, &["model", "physics", "evapmethod"]).unwrap() =
+                Value::from(method);
+            let err = read_run_config(&mut root).expect_err("no such evaporation scheme");
+            assert!(
+                err.contains(&format!("`model.physics.evapmethod` is {method}")),
+                "{err}"
+            );
         }
         for toggle_key in ["stebbsmethod", "stebbs"] {
             let mut flat_bad = base.clone();
@@ -10723,8 +10743,9 @@ mod tests {
                 .unwrap();
             remove_key(init, "roofs");
             remove_key(init, "walls");
-            read_run_config(&mut lumped_ehc)
-                .expect("lumped EHC without SPARTACUS must allow omitted initial_states.{roofs,walls}");
+            read_run_config(&mut lumped_ehc).expect(
+                "lumped EHC without SPARTACUS must allow omitted initial_states.{roofs,walls}",
+            );
         }
 
         // Inactive BR-03 cases: snow_use=0 allows omitted snowpack/snowalb/snowfallcum,
@@ -10801,8 +10822,9 @@ mod tests {
                 get_path_mut(first_site_mut(&mut missing).unwrap(), parent_path).unwrap(),
                 leaf[0],
             );
-            let err = read_run_config(&mut missing)
-                .expect_err(&format!("missing {expected} under active SPARTACUS+EHC must fail"));
+            let err = read_run_config(&mut missing).expect_err(&format!(
+                "missing {expected} under active SPARTACUS+EHC must fail"
+            ));
             assert!(err.contains(expected), "missing {expected}: {err}");
         }
 
@@ -10829,8 +10851,8 @@ mod tests {
             .as_sequence_mut()
             .unwrap();
             remove_key(&mut items[0], key);
-            let err = read_run_config(&mut missing)
-                .expect_err(&format!("missing {expected} must fail"));
+            let err =
+                read_run_config(&mut missing).expect_err(&format!("missing {expected} must fail"));
             assert!(err.contains(expected), "missing {expected}: {err}");
         }
 
@@ -10887,8 +10909,9 @@ mod tests {
                     .unwrap(),
                 "sw_dn_direct_frac",
             );
-            read_run_config(&mut reindl)
-                .expect("SPARTACUS with kdown_split_method=4 (Reindl) must allow omitted sw_dn_direct_frac");
+            read_run_config(&mut reindl).expect(
+                "SPARTACUS with kdown_split_method=4 (Reindl) must allow omitted sw_dn_direct_frac",
+            );
 
             let mut perez = base.clone();
             *get_path_mut(&mut perez, &["model", "physics", "kdown_split_method"]).unwrap() =
@@ -10902,8 +10925,9 @@ mod tests {
                     .unwrap(),
                 "sw_dn_direct_frac",
             );
-            let err = read_run_config(&mut perez)
-                .expect_err("SPARTACUS with kdown_split_method=3 (Perez) must require sw_dn_direct_frac");
+            let err = read_run_config(&mut perez).expect_err(
+                "SPARTACUS with kdown_split_method=3 (Perez) must require sw_dn_direct_frac",
+            );
             assert!(err.contains("sw_dn_direct_frac"), "{err}");
         }
 
@@ -11089,8 +11113,8 @@ mod tests {
             let snow =
                 get_path_mut(first_site_mut(&mut root).unwrap(), &["properties", "snow"]).unwrap();
             remove_key(snow, key);
-            let err = read_run_config(&mut root)
-                .expect_err("snow_use=1 must require active snow scalar");
+            let err =
+                read_run_config(&mut root).expect_err("snow_use=1 must require active snow scalar");
             assert!(
                 err.contains(&format!("`sites[gridiv=1].properties.snow.{key}`")),
                 "{key}: {err}"
@@ -11271,8 +11295,8 @@ mod tests {
                 .unwrap(),
                 "enddls",
             );
-            let err = read_run_config(&mut half)
-                .expect_err("setting startdls without enddls must fail");
+            let err =
+                read_run_config(&mut half).expect_err("setting startdls without enddls must fail");
             assert!(
                 err.contains("`sites[gridiv=1].properties.anthropogenic_emissions.enddls`"),
                 "{err}"
@@ -11284,8 +11308,7 @@ mod tests {
                 &["properties", "anthropogenic_emissions", "startdls"],
             )
             .unwrap() = serde_yaml::from_str("{value: 86.5}").unwrap();
-            let err = read_run_config(&mut non_int)
-                .expect_err("non-integer startdls must fail");
+            let err = read_run_config(&mut non_int).expect_err("non-integer startdls must fail");
             assert!(
                 err.contains("`sites[gridiv=1].properties.anthropogenic_emissions.startdls`")
                     && err.contains("must be an integer"),
@@ -11836,8 +11859,7 @@ mod tests {
             for key in ["ah_min", "ah_slope_heating", "ah_slope_cooling"] {
                 remove_key(heat_m5, key);
             }
-            read_run_config(&mut root_m5)
-                .expect("emissions=5 does not read L11 ah_* fields");
+            read_run_config(&mut root_m5).expect("emissions=5 does not read L11 ah_* fields");
 
             let mut root_co2 = with_emissions(12);
             let co2 = get_path_mut(
@@ -11945,8 +11967,7 @@ mod tests {
                 let lc = get_path_mut(site, &["properties", "land_cover", surface]).unwrap();
                 remove_key(lc, "ohm_threshold_wet_dry");
             }
-            read_run_config(&mut root)
-                .expect("paved/bldgs/water may omit ohm_threshold_wet_dry");
+            read_run_config(&mut root).expect("paved/bldgs/water may omit ohm_threshold_wet_dry");
 
             let mut placeholder_root: Value =
                 serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
@@ -12172,8 +12193,8 @@ mod tests {
                 &["properties", "land_cover", "grass", "lai", "lai_type"],
             )
             .unwrap() = serde_yaml::from_str("{value: 1.5}").unwrap();
-            let err = read_run_config(&mut root)
-                .expect_err("non-integer lai_type must be rejected");
+            let err =
+                read_run_config(&mut root).expect_err("non-integer lai_type must be rejected");
             assert!(
                 err.contains("`sites[gridiv=1].properties.land_cover.grass.lai.lai_type`")
                     && err.contains("must be an integer"),
@@ -12313,8 +12334,9 @@ mod tests {
                     serde_yaml::from_str(".nan").unwrap(),
                 );
             }
-            let err = read_run_config(&mut bad)
-                .expect_err("non-finite inactive lai_type under laimethod=0 must still be rejected");
+            let err = read_run_config(&mut bad).expect_err(
+                "non-finite inactive lai_type under laimethod=0 must still be rejected",
+            );
             assert!(
                 err.contains("`sites[gridiv=1].properties.land_cover.grass.lai.lai_type`"),
                 "{err}"
@@ -12355,8 +12377,8 @@ mod tests {
                     serde_yaml::from_str("{value: -240.25}").unwrap(),
                 );
             }
-            let cfg = read_run_config(&mut root)
-                .expect("valid non-zero gdd_base/sdd_base should parse");
+            let cfg =
+                read_run_config(&mut root).expect("valid non-zero gdd_base/sdd_base should parse");
             assert!((cfg.site.lc_grass.lai.gdd_base - 120.5).abs() < 1.0e-12);
             assert!((cfg.site.lc_grass.lai.sdd_base - (-240.25)).abs() < 1.0e-12);
         }
@@ -12599,8 +12621,7 @@ mod tests {
             .unwrap();
             remove_key(grass, "beta_enh_bioco2");
             remove_key(grass, "alpha_enh_bioco2");
-            read_run_config(&mut root)
-                .expect("family 3 reads *_enh_bioco2 from evetr only");
+            read_run_config(&mut root).expect("family 3 reads *_enh_bioco2 from evetr only");
         }
 
         // Family 4 (42): requires beta_bio_co2 across all three vegetation slots
@@ -12925,8 +12946,8 @@ mod tests {
         )
         .unwrap();
 
-        let parsed = read_run_config(&mut root.clone())
-            .expect("valid resolved conductance block must load");
+        let parsed =
+            read_run_config(&mut root.clone()).expect("valid resolved conductance block must load");
         assert_eq!(parsed.site.conductance.gs_model, 1);
         assert!((parsed.site.conductance.g_max - 4.25).abs() < 1e-12);
         assert!((parsed.site.conductance.g_k - 215.5).abs() < 1e-12);
@@ -12966,8 +12987,7 @@ mod tests {
                 .unwrap(),
                 key,
             );
-            let err = read_run_config(&mut missing)
-                .expect_err(&format!("missing {key} must fail"));
+            let err = read_run_config(&mut missing).expect_err(&format!("missing {key} must fail"));
             assert!(err.contains(&expected_path), "{key} missing: {err}");
 
             for bad in ["null", "{value: null}", ".nan", ".inf", "\"bad\"", "true"] {
@@ -12977,8 +12997,8 @@ mod tests {
                     &["properties", "conductance", key],
                 )
                 .unwrap() = serde_yaml::from_str(bad).unwrap();
-                let err = read_run_config(&mut mutated)
-                    .expect_err(&format!("{key}={bad} must fail"));
+                let err =
+                    read_run_config(&mut mutated).expect_err(&format!("{key}={bad} must fail"));
                 assert!(err.contains(&expected_path), "{key}={bad}: {err}");
             }
         }
@@ -13151,8 +13171,8 @@ mod tests {
                 serde_yaml::from_str(&format!("{pct}")).unwrap();
         }
 
-        let parsed = read_run_config(&mut root.clone())
-            .expect("valid resolved irrigation block must load");
+        let parsed =
+            read_run_config(&mut root.clone()).expect("valid resolved irrigation block must load");
         assert!((parsed.site.irrigation.h_maintain - (-25.0)).abs() < 1e-12);
         assert!((parsed.site.irrigation.faut - 0.35).abs() < 1e-12);
         assert!((parsed.site.irrigation.internalwateruse_h - 0.12).abs() < 1e-12);
@@ -13208,8 +13228,8 @@ mod tests {
                 get_path_mut(first_site_mut(&mut missing).unwrap(), parent_path).unwrap(),
                 leaf_key[0],
             );
-            let err = read_run_config(&mut missing)
-                .expect_err(&format!("missing {expected} must fail"));
+            let err =
+                read_run_config(&mut missing).expect_err(&format!("missing {expected} must fail"));
             assert!(err.contains(expected), "missing {expected}: {err}");
 
             for bad in ["null", "{value: null}", ".nan", ".inf", "\"bad\""] {
@@ -14074,8 +14094,9 @@ mod tests {
                 );
             }
 
-            let err = read_run_config(&mut root)
-                .expect_err(&format!("{label} must reject half-paired irrigation window"));
+            let err = read_run_config(&mut root).expect_err(&format!(
+                "{label} must reject half-paired irrigation window"
+            ));
             assert!(
                 err.contains(expected_missing),
                 "{label}: expected error mentioning {expected_missing}, got: {err}"
@@ -14134,9 +14155,8 @@ mod tests {
                     .as_mapping_mut()
                     .unwrap()
                     .remove(Value::String(coef.into()));
-                let err = read_run_config(&mut missing).expect_err(
-                    "missing active snow winter_wet OHM coefficient must fail",
-                );
+                let err = read_run_config(&mut missing)
+                    .expect_err("missing active snow winter_wet OHM coefficient must fail");
                 assert!(
                     err.contains(&format!("properties.snow.ohm_coef.winter_wet.{coef}")),
                     "missing error for method={method} coef={coef} should name canonical path: {err}"
@@ -14151,9 +14171,8 @@ mod tests {
                         serde_yaml::from_str(&format!("{{value: {method}}}")).unwrap();
                     invalid["sites"][0]["properties"]["snow"]["ohm_coef"]["winter_wet"][coef] =
                         serde_yaml::from_str(bad).unwrap();
-                    let err = read_run_config(&mut invalid).expect_err(
-                        "invalid active snow winter_wet OHM coefficient must fail",
-                    );
+                    let err = read_run_config(&mut invalid)
+                        .expect_err("invalid active snow winter_wet OHM coefficient must fail");
                     assert!(
                         err.contains(&format!("properties.snow.ohm_coef.winter_wet.{coef}")),
                         "invalid error for method={method} coef={coef} bad={bad}: {err}"

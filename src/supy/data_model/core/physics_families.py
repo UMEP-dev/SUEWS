@@ -222,6 +222,15 @@ _PHYSICS_NAME_SPECS: dict[str, list[tuple[int, str, tuple[str, ...]]]] = {
     "same_emissivity_roof": [(0, "disabled", ()), (1, "enabled", ())],
 }
 
+# Codes that exist but have no method behind them, so no name to write.
+UNNAMED_CODES: dict[str, frozenset[int]] = {
+    "stability": frozenset({0, 1}),
+    "roughness_length_momentum": frozenset({5}),
+}
+
+# Named methods the model refuses (AnOHM, ESTM), with the methods to use instead.
+REFUSED_CODES: dict[str, tuple[int, ...]] = {"storage_heat": (3, 4)}
+
 MODEL_PHYSICS_ENUM_FIELDS: tuple[str, ...] = (
     "net_radiation",
     "kdown_split_method",
@@ -498,7 +507,6 @@ def resolve_scalar_name(field_name: str, name: str) -> int:
     key = name.strip().lower()
     if key in table:
         return table[key]
-    valid = sorted(table)
     hint = ""
     families = PHYSICS_FAMILIES.get(field_name)
     if families and key in families:
@@ -518,8 +526,19 @@ def resolve_scalar_name(field_name: str, name: str) -> int:
         hint = " Orthogonal decomposed mappings are also accepted for this field."
     raise InvalidFieldValue(
         _physics_field_path(field_name),
-        f"'{field_name}' got unknown scheme name {name!r}; valid names: {valid}.{hint}",
+        f"'{field_name}' got unknown scheme name {name!r}; "
+        f"valid names: {_valid_names(field_name)}.{hint}",
         code="scheme.unknown_name",
+    )
+
+
+def _valid_names(field_name: str) -> list[str]:
+    """List the names of *field_name* the model accepts, for an error message."""
+    refused = {*UNNAMED_CODES.get(field_name, ()), *REFUSED_CODES.get(field_name, ())}
+    return sorted(
+        name
+        for name, code in _ALIAS_TO_CODE.get(field_name, {}).items()
+        if code not in refused
     )
 
 
@@ -536,7 +555,7 @@ def refuse_unknown_code(field_name: str, value: Any) -> None:
         raise InvalidFieldValue(
             _physics_field_path(field_name),
             f"'{field_name}' got {code}, which is not one of its options; "
-            f"valid names: {sorted(_ALIAS_TO_CODE[field_name])}.",
+            f"valid names: {_valid_names(field_name)}.",
             code="scheme.unknown_name",
         )
 
@@ -554,6 +573,18 @@ def _coerce_scalar_name(field_name: str, value: Any) -> Any:
         flat["value"] = resolve_scalar_name(field_name, value["value"])
         return flat
     return value
+
+
+def _not_a_family_option(field_name: str, family: str, given: Any) -> ValueError:
+    """Say that *family* names no option, with the forms a file may use."""
+    from .physics_written import option_text  # ruff: ignore[import-outside-top-level]
+
+    codes = PHYSICS_FAMILIES[field_name][family] - set(REFUSED_CODES.get(field_name, ()))
+    texts = [f"`{field_name}: {option_text(field_name, code)}`" for code in sorted(codes)]
+    advice = "" if not texts else f" Write {'one of: ' * (len(texts) > 1)}{', '.join(texts)}."
+    return ValueError(
+        f"'{field_name}.{family}' does not name one of its options (got {given!r}).{advice}"
+    )
 
 
 def _coerce_family_tag(field_name: str, value: Mapping[str, Any]) -> Any:
@@ -579,10 +610,7 @@ def _coerce_family_tag(field_name: str, value: Mapping[str, Any]) -> Any:
 
     inner = value[family]
     if not isinstance(inner, Mapping) or "value" not in inner:
-        raise ValueError(
-            f"'{field_name}.{family}' must be a mapping with a 'value' key "
-            f"(got {type(inner).__name__})."
-        )
+        raise _not_a_family_option(field_name, family, inner)
 
     inner_foreign = [key for key in inner if key not in {"value", "ref"}]
     if inner_foreign:
@@ -593,12 +621,6 @@ def _coerce_family_tag(field_name: str, value: Mapping[str, Any]) -> Any:
         )
 
     code = inner["value"]
-    if isinstance(code, Mapping):
-        raise ValueError(
-            f"'{field_name}.{family}.value' must be a scalar numeric code, "
-            f"not a nested mapping."
-        )
-
     if isinstance(code, Enum) or (
         type(code).__name__ == "ReadOnlyEnumProxy" and hasattr(code, "value")
     ):
@@ -611,24 +633,13 @@ def _coerce_family_tag(field_name: str, value: Mapping[str, Any]) -> Any:
     elif isinstance(code, Real):
         code_real = float(code)
         if not code_real.is_integer():
-            raise ValueError(
-                f"'{field_name}.{family}.value' must be an integer code (got {code!r})."
-            )
+            raise _not_a_family_option(field_name, family, code)
         code_int = int(code_real)
     else:
-        raise ValueError(
-            f"'{field_name}.{family}.value' must be an integer code (got {code!r})."
-        )
+        raise _not_a_family_option(field_name, family, code)
 
     if code_int not in families[family]:
-        valid = sorted(families[family])
-        other_families = {
-            fam: sorted(codes) for fam, codes in families.items() if fam != family
-        }
-        raise ValueError(
-            f"'{field_name}.{family}' expects one of {valid}, got {code_int}. "
-            f"Other families for '{field_name}': {other_families}."
-        )
+        raise _not_a_family_option(field_name, family, code_int)
 
     flat: dict[str, Any] = {"value": code_int}
     inner_ref = inner.get("ref") if isinstance(inner, Mapping) else None

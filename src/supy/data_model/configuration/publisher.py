@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 from typing import Dict, Any, Optional
 import argparse
+import re
 import sys
 from datetime import datetime
 
@@ -28,10 +29,11 @@ from ..core.physics_families import (
     MODEL_PHYSICS_ENUM_FIELDS,
     PHYSICS_FAMILIES,
     PHYSICS_PUBLIC_KEY_ALIASES,
+    REFUSED_CODES,
     STEBBS_PHYSICS_ENUM_FIELDS,
     STEBBS_PUBLIC_KEY_ALIASES,
 )
-from ..core.physics_written import WRITTEN_FORMS
+from ..core.physics_written import WRITTEN_FORMS, option_text
 from .version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
 
@@ -182,6 +184,25 @@ def generate_json_schema(
     return schema
 
 
+def _name_options_in_text(field: str, text: str) -> str:
+    """Give each option in the description of *field* its written form.
+
+    The descriptions list the options as ``0 (OBSERVED) = ...``. An option
+    without a written form, or one the model refuses, is left out.
+    """
+    lead, marker, options = text.partition("Options: ")
+    if not marker:
+        return text
+    parts = re.split(r"(?:^|; )(\d+) \(\w+\) = ", options)
+    named = [
+        f"`{option_text(field, int(code))}` = {meaning}"
+        for code, meaning in zip(parts[1::2], parts[2::2], strict=True)
+        if int(code) in WRITTEN_FORMS[field]
+        and int(code) not in REFUSED_CODES.get(field, ())
+    ]
+    return f"{lead}{marker}{'; '.join(named)}"
+
+
 def _describe_named_physics_options(definitions: Dict[str, Any]) -> None:
     """Describe each physics option by its written forms instead of its codes.
 
@@ -217,7 +238,16 @@ def _describe_named_physics_options(definitions: Dict[str, Any]) -> None:
                         **{
                             family: {
                                 "not": {"required": ["value"]},
-                                "properties": {"include_qf": {"not": {"type": "number"}}},
+                                "properties": {
+                                    "include_qf": {
+                                        "not": {
+                                            "anyOf": [
+                                                {"type": "number"},
+                                                {"enum": ["0", "1"]},
+                                            ]
+                                        }
+                                    }
+                                },
                             }
                             for family in PHYSICS_FAMILIES.get(field, ())
                         },
@@ -225,6 +255,7 @@ def _describe_named_physics_options(definitions: Dict[str, Any]) -> None:
                 },
                 *(option for option in entry["anyOf"] if option == {"type": "null"}),
             ]
+            entry["description"] = _name_options_in_text(field, entry["description"])
             if entry.get("default") in forms:
                 entry["default"] = deepcopy(forms[entry["default"]])
         for public, field in aliases.items():

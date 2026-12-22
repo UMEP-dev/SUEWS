@@ -87,17 +87,17 @@ class TestModelPhysicsNested:
     def test_wrong_family_rejected_at_validation(self):
         with pytest.raises(ValidationError) as exc:
             ModelPhysics(net_radiation={"narp": {"value": 1001}})
-        assert "expects one of" in str(exc.value)
+        assert "does not name one of its options" in str(exc.value)
 
     def test_non_integral_nested_code_rejected(self):
         with pytest.raises(ValidationError) as exc:
             ModelPhysics(net_radiation={"narp": {"value": 3.7}})
-        assert "must be an integer code" in str(exc.value)
+        assert "does not name one of its options" in str(exc.value)
 
     def test_stringified_nested_code_rejected(self):
         with pytest.raises(ValidationError) as exc:
             ModelPhysics(net_radiation={"narp": {"value": "3"}})
-        assert "must be an integer code" in str(exc.value)
+        assert "does not name one of its options" in str(exc.value)
 
     def test_non_registered_field_unaffected(self):
         phys = ModelPhysics(snow_use={"value": 1})
@@ -135,7 +135,7 @@ class TestYamlRoundTrip:
         cfg = yaml.safe_load((_FIXTURES / "mixed_reject.yml").read_text(encoding="utf-8"))
         with pytest.raises(ValidationError) as exc:
             ModelPhysics(**cfg["model"]["physics"])
-        assert "expects one of" in str(exc.value)
+        assert "does not name one of its options" in str(exc.value)
 
 # ===========================================================================
 # physics_families registry and coerce_nested_to_flat -- formerly
@@ -234,15 +234,15 @@ class TestCoerceErrorPaths:
             )
 
     def test_inner_missing_value_rejected(self):
-        with pytest.raises(ValueError, match="must be a mapping with a 'value' key"):
+        with pytest.raises(ValueError, match="does not name one of its options"):
             coerce_nested_to_flat("net_radiation", {"narp": {}})
 
     def test_inner_not_a_mapping_rejected(self):
-        with pytest.raises(ValueError, match="must be a mapping with a 'value' key"):
+        with pytest.raises(ValueError, match="does not name one of its options"):
             coerce_nested_to_flat("net_radiation", {"narp": 3})
 
     def test_inner_value_is_dict_rejected(self):
-        with pytest.raises(ValueError, match="must be a scalar numeric code"):
+        with pytest.raises(ValueError, match="does not name one of its options"):
             coerce_nested_to_flat("net_radiation", {"narp": {"value": {"nested": 3}}})
 
     def test_inner_foreign_key_rejected(self):
@@ -257,19 +257,19 @@ class TestCoerceErrorPaths:
             coerce_nested_to_flat("storage_heat", {"ohm": {"value": 1, 42: False}})
 
     def test_inner_value_not_integerlike_rejected(self):
-        with pytest.raises(ValueError, match="must be an integer code"):
+        with pytest.raises(ValueError, match="does not name one of its options"):
             coerce_nested_to_flat("net_radiation", {"narp": {"value": "abc"}})
 
     def test_stringified_integer_rejected(self):
-        with pytest.raises(ValueError, match="must be an integer code"):
+        with pytest.raises(ValueError, match="does not name one of its options"):
             coerce_nested_to_flat("net_radiation", {"narp": {"value": "3"}})
 
     def test_non_integral_float_rejected(self):
-        with pytest.raises(ValueError, match="must be an integer code"):
+        with pytest.raises(ValueError, match="does not name one of its options"):
             coerce_nested_to_flat("net_radiation", {"narp": {"value": 3.7}})
 
     def test_code_wrong_family_rejected(self):
-        with pytest.raises(ValueError, match="expects one of"):
+        with pytest.raises(ValueError, match="does not name one of its options"):
             coerce_nested_to_flat("net_radiation", {"narp": {"value": 1001}})
 
     def test_unknown_family_tag_falls_through(self):

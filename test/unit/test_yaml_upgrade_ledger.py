@@ -492,7 +492,7 @@ def test_legacy_anohm_code_3_emits_converter_warning_and_advisory(
     advisories = [m for m in res.advisories if "storage heat method 3 (AnOHM)" in m]
     assert len(advisories) == 1
     assert "retired" in advisories[0]
-    for successor in ("OHM (1)", "EHC (5)", "DyOHM (6)"):
+    for successor in ("`ohm`", "`ehc`", "`dyohm`"):
         assert successor in advisories[0]
 
     src = tmp_path / "anohm.yml"

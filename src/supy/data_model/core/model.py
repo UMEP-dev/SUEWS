@@ -302,7 +302,7 @@ class StorageHeatMethod(Enum):
     Method for calculating storage heat flux (ΔQS).
 
     0: OBSERVED - Uses observed ΔQS values from forcing file
-    1: OHM_WITHOUT_QF - Objective Hysteresis Model using Q* only (use with OhmIncQf=0)
+    1: OHM_WITHOUT_QF - Objective Hysteresis Model using Q* only (use with ohm_inc_qf exclude)
     3: ANOHM - Analytical OHM (Sun et al., 2017) - retired: rejected at validation (gh#2907); use OHM (1), EHC (5) or DyOHM (6)
     4: ESTM - Element Surface Temperature Method (Offerle et al., 2005) - not available: rejected at validation, because the YAML interface carries no surface-temperature input for it; use EHC (5) or DyOHM (6)
     5: EHC - Uses all five material layers for conducting roof, wall, and land-cover facets
@@ -382,7 +382,7 @@ class OhmIncQf(Enum):
     """
     Controls inclusion of anthropogenic heat flux in OHM storage heat calculations.
 
-    0: EXCLUDE - Use Q* only (required when StorageHeatMethod=1)
+    0: EXCLUDE - Use Q* only (required when storage_heat is ohm)
     1: INCLUDE - Use Q*+QF (for other OHM-based storage heat methods)
     """
 
@@ -1932,7 +1932,7 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(LAIMethod),
         json_schema_extra={
             "unit": None,
-            "note": "Set to 0 (OBSERVED) to prescribe LAI from the lai column of the meteorological forcing.",
+            "note": "Select observed to prescribe LAI from the lai column of the meteorological forcing.",
         },
     )
     # Emitted under the fused key the Rust bridge reads

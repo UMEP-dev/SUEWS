@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import math
-from numbers import Real
+from numbers import Integral, Real
 from typing import Any
 
 import yaml
@@ -22,8 +22,10 @@ from .physics_families import (
     MODEL_PHYSICS_ENUM_FIELDS,
     PHYSICS_FAMILIES,
     PHYSICS_PUBLIC_KEY_ALIASES,
+    REFUSED_CODES,
     STEBBS_PHYSICS_ENUM_FIELDS,
     STEBBS_PUBLIC_KEY_ALIASES,
+    UNNAMED_CODES,
     coerce_nested_to_flat,
 )
 from .physics_orthogonal import (
@@ -42,12 +44,6 @@ from .physics_orthogonal import (
 _UNKNOWN_NAME = "scheme.unknown_name"
 
 _FRACTION = "sw_dn_direct_frac"
-
-# Codes that exist but have no method behind them, so no name to write.
-UNNAMED_CODES: dict[str, frozenset[int]] = {
-    "stability": frozenset({0, 1}),
-    "roughness_length_momentum": frozenset({5}),
-}
 
 # Written names that differ from the registry's canonical name: the citation
 # tags the published sample configuration uses.
@@ -70,9 +66,6 @@ _BOOLEAN_STATES: dict[str, tuple[bool, ...]] = {
 
 # Options for which the model refuses a boolean outright.
 _NO_BOOLEAN = frozenset({"capacitance", "setpoint"})
-
-# Named methods the model refuses (AnOHM, ESTM), with the methods to use instead.
-_REFUSED_CODES: dict[str, tuple[int, ...]] = {"storage_heat": (3, 4)}
 
 
 def _net_radiation_forms() -> dict[int, Any]:
@@ -137,6 +130,11 @@ def _flow(value: Any) -> str:
     return text.removesuffix("...\n").strip()
 
 
+def option_text(field: str, code: int) -> str:
+    """Return the written form of an option on one line, as YAML."""
+    return _flow(WRITTEN_FORMS[field][code])
+
+
 def _fields_of(block: Mapping, names, aliases: Mapping[str, str]):
     """Yield ``(field, key)`` for each option *block* gives, by the key it uses."""
     public = {field: key for key, field in aliases.items()}
@@ -165,6 +163,8 @@ def _option_blocks(document: Any):
 def _as_code(value: Any) -> int | None:
     """Return the integer *value* stands for, or None when it is not one."""
     value = _unwrap_enum_scalar(value)
+    if isinstance(value, Integral):
+        return int(value)
     if isinstance(value, Real) and math.isfinite(value) and value == int(value):
         return int(value)
     return None
@@ -218,12 +218,37 @@ def _without_defaults(value: Any) -> Any:
     return kept
 
 
+def _has_two_refs(value: Any) -> bool:
+    """Say whether an option carries a ``ref`` both beside and inside its form."""
+    return (
+        isinstance(value, Mapping)
+        and value.get("ref") is not None
+        and any(
+            isinstance(inner, Mapping) and inner.get("ref") is not None
+            for key, inner in value.items()
+            if key != "ref"
+        )
+    )
+
+
+def _keeps_two_refs(field: str, value: Any) -> bool:
+    """Say whether an option with two refs has no code, and so stays as it is."""
+    return (
+        _has_two_refs(value)
+        and _written_number(field, value)[1] is None
+        and not any(_qf_codes(field, value))
+    )
+
+
 def respell_option(field: str, value: Any) -> Any:
     """Return *value* in the written form of *field*.
 
     An authored written form is returned as it is, and so is a value that
-    names no option: the loader or the model check reports it.
+    names no option: the loader or the model check reports it. A named option
+    with two refs also stays, because the written form holds one.
     """
+    if _keeps_two_refs(field, value):
+        return value
     code, ref = _read(field, value)
     form = WRITTEN_FORMS[field].get(code)
     if form is None:
@@ -234,6 +259,10 @@ def respell_option(field: str, value: Any) -> Any:
 
 def _respell_storage_heat(physics: dict) -> None:
     """Write the storage heat option, with ``include_qf`` under ``ohm``."""
+    if _keeps_two_refs("storage_heat", physics.get("storage_heat")):
+        if "ohm_inc_qf" in physics:
+            physics["ohm_inc_qf"] = respell_option("ohm_inc_qf", physics["ohm_inc_qf"])
+        return
     flat = dict(physics)
     try:
         fold_storage_heat_ohm_inc_qf(flat, "ModelPhysics", legacy_nested=False)
@@ -320,6 +349,23 @@ def _written_number(field: str, value: Any) -> tuple[str, Any]:
     return place, value if isinstance(value, Real) else None
 
 
+def _qf_codes(field: str, entry: Any):
+    """Yield ``(key, number, code)`` for each ``include_qf`` given as a code."""
+    ohm = entry.get("ohm") if isinstance(entry, Mapping) else None
+    if field != "storage_heat" or not isinstance(ohm, Mapping):
+        return
+    for qf_key in _STORAGE_HEAT_QF_KEYS:
+        number = ohm.get(qf_key)
+        if isinstance(number, Mapping):
+            number = number.get("value")
+        # The reader of this option also takes a quoted code.
+        if isinstance(number, str) and number.strip() in {"0", "1"}:
+            number = int(number)
+        code = _as_code(number)
+        if code in {0, 1} and not isinstance(number, bool):
+            yield qf_key, number, code
+
+
 def _shown(number: Any) -> str:
     return str(number).lower() if isinstance(number, bool) else str(number)
 
@@ -340,20 +386,12 @@ def _numeric_codes(document: Any):
             family = PHYSICS_FAMILIES.get(field, {}).get(place.removeprefix("."))
             if (
                 form is not None
-                and code not in _REFUSED_CODES.get(field, ())
+                and code not in REFUSED_CODES.get(field, ())
                 and (family is None or code in family)
             ):
                 yield f"{path}.{key}{place}", key, number, form
-            ohm = entry.get("ohm") if isinstance(entry, Mapping) else None
-            if field != "storage_heat" or not isinstance(ohm, Mapping):
-                continue
-            for qf_key in _STORAGE_HEAT_QF_KEYS:
-                number = ohm.get(qf_key)
-                if isinstance(number, Mapping):
-                    number = number.get("value")
-                code = _as_code(number)
-                if code in {0, 1} and not isinstance(number, bool):
-                    yield f"{path}.{key}.ohm.{qf_key}", "include_qf", number, code == 1
+            for qf_key, number, code in _qf_codes(field, entry):
+                yield f"{path}.{key}.ohm.{qf_key}", "include_qf", number, code == 1
 
 
 def _convert_command(document: Any) -> str:
@@ -390,8 +428,26 @@ def reserved_option_codes(document: Any) -> list[str]:
     ]
 
 
-def refuse_numeric_option_codes(document: Any) -> None:
-    """Raise one error that names every numeric option code of *document*."""
+def surplus_option_refs(document: Any) -> list[str]:
+    """Describe each option code of *document* that carries two refs.
+
+    The written form holds one, so the rewrite keeps the inner one.
+    """
+    return [
+        f"{path}.{key} has a ref beside the option and another inside it; "
+        f"the one beside it is not kept: {block[key]['ref']!r}"
+        for path, block, fields, aliases in _option_blocks(document)
+        for field, key in _fields_of(block, fields, aliases)
+        if _has_two_refs(block[key]) and not _keeps_two_refs(field, block[key])
+    ]
+
+
+def refuse_numeric_option_codes(document: Any, *, is_patch: bool = False) -> None:
+    """Raise one error that names every numeric option code of *document*.
+
+    A patch passed to ``update_config`` is no file, so its message does not
+    send the user to the converter.
+    """
     found = list(_numeric_codes(document))
     if not found:
         return
@@ -399,10 +455,15 @@ def refuse_numeric_option_codes(document: Any) -> None:
         f"  {path}: {_shown(number)} -> `{key}: {_flow(form)}`"
         for path, key, number, form in found
     ]
+    remedy = (
+        ""
+        if is_patch
+        else f", or run {_convert_command(document)} on the file to rewrite every code"
+    )
     raise InvalidFieldValue(
         found[0][0],
-        "Option codes are no longer read. Write each option by name as shown, or "
-        f"run {_convert_command(document)} on the file to rewrite every code:\n"
+        "Option codes are no longer read. Write each option by name as shown"
+        f"{remedy}:\n"
         + "\n".join(lines),
         code=_UNKNOWN_NAME,
     )

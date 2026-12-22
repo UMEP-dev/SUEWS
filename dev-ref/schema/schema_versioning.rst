@@ -179,12 +179,14 @@ the schema that shipped with it in the model-version registry,
    written form (the name table agreed on #2890) and keeps its ``ref``;
    ``ohm_inc_qf`` moves under ``storage_heat.ohm`` when OHM is selected. The
    reserved codes ``stability`` 0 and 1 and ``roughness_length_momentum`` 5
-   have no method behind them, so the converter leaves them in place with a
-   warning, the loader refuses them, and the author chooses an option. Unlike earlier steps, ``suews convert`` also
-   rewrites a file already labelled with this version, because the loader
-   sends such a file there. Files labelled with an older version are still
-   converted when they are loaded, so their codes keep working. Python
-   objects and ``df_state`` hold the codes as before.
+   have no method behind them, so the converter reports them with the options
+   to choose from and writes no file; the author chooses one. The retired
+   methods AnOHM and ESTM are refused in the same way, as before. Unlike
+   earlier steps, ``suews convert`` and ``suews schema migrate`` also rewrite
+   a file already labelled with this version, because the loader sends such a
+   file there. Files labelled with an older version are still converted when
+   they are loaded, so their codes keep working. Python objects and
+   ``df_state`` hold the codes as before.
 
    Emissions with detailed anthropogenic CO2 and no biogenic model (codes 4
    to 6) had no nested form; they are written

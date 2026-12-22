@@ -10,11 +10,13 @@ construction still hold the codes.
 import copy
 from importlib.resources import files
 from pathlib import Path
+import re
 
 import jsonschema
 import pytest
 import yaml
 
+from supy.data_model.configuration.migration import SchemaMigrator
 from supy.data_model.configuration.publisher import generate_json_schema
 from supy.data_model.configuration.version import (
     CURRENT_SCHEMA_VERSION,
@@ -191,6 +193,64 @@ def test_reserved_code_is_left_for_its_author(label, field, code, name, tmp_path
     assert f"{field}={code}" in issue.message
 
 
+def test_converter_writes_no_file_for_a_reserved_code(sample, tmp_path, capsys):
+    """In a complete file the check of the result stops at the reserved code."""
+    _set(sample, "stability", 0)
+    source = tmp_path / "reserved.yml"
+    source.write_text(yaml.safe_dump(sample, sort_keys=False), encoding="utf-8")
+    target = tmp_path / "out.yml"
+
+    with pytest.raises(Exception, match="stability=0"):
+        upgrade_yaml(source, target)
+
+    assert "model.physics.stability is the reserved code 0" in capsys.readouterr().err
+    assert not target.exists()
+
+
+def test_schema_migrate_names_the_codes_of_a_current_file(sample):
+    _set(sample, "stability", 4)
+    migrated = SchemaMigrator().migrate(sample, to_version=CURRENT_SCHEMA_VERSION)
+    assert migrated["model"]["physics"]["stability"] == "BH71"
+
+
+@pytest.mark.parametrize(
+    ("field", "given", "expected"),
+    [
+        (
+            "net_radiation",
+            {"narp": {"value": 3, "ref": REF}, "ref": {"desc": "beside"}},
+            {"narp": {"ldown": "air"}, "ref": REF},
+        ),
+        (
+            "storage_heat",
+            {"ohm": {"include_qf": 0, "ref": REF}, "ref": {"desc": "beside"}},
+            {"ohm": {"include_qf": False}, "ref": REF},
+        ),
+    ],
+)
+def test_second_ref_of_a_code_is_reported(field, given, expected):
+    """The written form holds one ref: a code keeps the inner one and says so."""
+    document = _document(field, given)
+    [report] = written.surplus_option_refs(document)
+    assert "'beside'" in report
+    written.respell_options(document)
+    assert document["model"]["physics"][field] == expected
+
+
+@pytest.mark.parametrize(
+    ("field", "given"),
+    [
+        ("net_radiation", {"narp": {"ldown": "air", "ref": REF}, "ref": REF}),
+        ("storage_heat", {"ohm": {"include_qf": True, "ref": REF}, "ref": REF}),
+    ],
+)
+def test_named_option_keeps_both_refs(field, given):
+    document = _document(field, copy.deepcopy(given))
+    assert written.surplus_option_refs(document) == []
+    assert written.respell_options(document) == []
+    assert document["model"]["physics"][field] == given
+
+
 def test_no_ohm_choice_is_lost_when_the_two_options_fold():
     """``ohm_inc_qf`` folds under ``ohm`` and stays flat for any other method."""
     ohm = {"storage_heat": {"value": 1}, "ohm_inc_qf": {"value": 1}}
@@ -241,13 +301,39 @@ def test_loader_names_every_code_at_once(sample):
 
 
 @pytest.mark.parametrize("key", ["include_qf", "ohm_inc_qf", "ohmincqf"])
-@pytest.mark.parametrize("value", [1, {"value": 1}], ids=["bare", "wrapped"])
+@pytest.mark.parametrize(
+    "value", [1, {"value": 1}, "1"], ids=["bare", "wrapped", "quoted"]
+)
 def test_loader_refuses_a_code_under_ohm(sample, key, value):
     """Every spelling of the heat-release switch under ``ohm`` is checked."""
     sample["model"]["physics"]["storage_heat"] = {"ohm": {key: value}}
     sample["model"]["physics"].pop("ohm_inc_qf", None)
     with pytest.raises(ValueError, match=rf"storage_heat\.ohm\.{key}: 1 -> "):
         SUEWSConfig.from_dict(sample)
+
+
+def test_number_too_large_for_a_float_is_no_code(sample):
+    _set(sample, "stability", 10**400)
+    with pytest.raises(ValueError, match="stability"):
+        SUEWSConfig.from_dict(sample)
+
+
+@pytest.mark.parametrize("inner", [{"value": 1001}, {"value": "3"}])
+def test_family_message_gives_the_forms_to_write(inner):
+    """A family tag without one of its options is answered with names, not codes."""
+    with pytest.raises(ValueError, match="does not name one of its options") as error:
+        ModelPhysics(net_radiation={"narp": inner})
+    assert "`net_radiation: {narp: {ldown: air}}`" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("field", "refused"),
+    [("stability", "not_used"), ("storage_heat", "anohm"), ("storage_heat", "estm")],
+)
+def test_unknown_name_message_lists_only_names_the_model_takes(field, refused):
+    with pytest.raises(ValueError, match="valid names") as error:
+        ModelPhysics(**{field: "nonsense"})
+    assert f"'{refused}'" not in str(error.value)
 
 
 def test_message_names_the_version_option_for_an_unlabelled_file(sample):
@@ -334,8 +420,9 @@ def test_update_config_takes_names_and_refuses_codes():
     sim = SUEWSSimulation.from_sample_data()
     sim.update_config({"model": {"physics": {"stability": "BH71"}}})
     assert _code(sim.config.model.physics, "stability") == 4
-    with pytest.raises(ValueError, match="codes are no longer read"):
+    with pytest.raises(ValueError, match="codes are no longer read") as error:
         sim.update_config({"model": {"physics": {"stability": 3}}})
+    assert "suews convert" not in str(error.value)  # a patch is no file to convert
     assert _code(sim.config.model.physics, "stability") == 4
 
 
@@ -347,6 +434,7 @@ def test_update_config_takes_names_and_refuses_codes():
     [
         ("storage_heat", {"ohm": {"include_qf": True}}, True),
         ("storage_heat", {"ohm": {"include_qf": 1}}, False),
+        ("storage_heat", {"ohm": {"include_qf": "1"}}, False),
         ("storage_heat", {"ohm": {"value": 1}}, False),
         ("net_radiation", {"narp": {"ldown": "air"}}, True),
         ("net_radiation", {"narp": {"value": 3}}, False),
@@ -360,6 +448,25 @@ def test_json_schema_refuses_codes_under_a_family_tag(sample, field, value, acce
     assert [list(e.path)[:3] for e in errors] == (
         [] if accepted else [["model", "physics", field]]
     )
+
+
+def test_json_schema_describes_options_by_name():
+    """Each description lists the written forms, and no refused or reserved code."""
+    definitions = generate_json_schema()["$defs"]
+    for model, fields in (
+        ("ModelPhysics", MODEL_PHYSICS_ENUM_FIELDS),
+        ("StebbsPhysics", STEBBS_PHYSICS_ENUM_FIELDS),
+    ):
+        for field in fields:
+            text = definitions[model]["properties"][field]["description"]
+            listed = re.findall(r"`([^`]+)` = ", text)
+            if listed:
+                assert set(listed) == {
+                    written.option_text(field, code)
+                    for code in FORMS[field]
+                    if (field, code) not in REFUSED
+                }
+            assert not re.search(r"\d+ \(\w+\) = ", text)
 
 
 def test_json_schema_lists_names_and_refuses_codes(sample):

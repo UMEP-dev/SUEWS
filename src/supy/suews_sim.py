@@ -298,7 +298,7 @@ class SUEWSSimulation:
                 patched_paths: set[str] = set()
                 seeded_containers: set[str] = set()
                 derived_alb_refs: dict[str, bool] = {}
-                refuse_numeric_option_codes(config)
+                refuse_numeric_option_codes(config, is_patch=True)
                 merged = self._merge_config_updates(
                     self._config,
                     config,

@@ -64,7 +64,11 @@ from ...data_model.core.field_names import (
     SpellingClashError,
 )
 from ...data_model.core.physics_families import STEBBS_PUBLIC_KEY_ALIASES, coerce_nested_to_flat
-from ...data_model.core.physics_written import reserved_option_codes, respell_options
+from ...data_model.core.physics_written import (
+    reserved_option_codes,
+    respell_options,
+    surplus_option_refs,
+)
 from ...data_model.core.surface import (
     collect_and_clear_vertical_layer_optical_nulls_in_raw_config,
     strip_vertical_layer_cross_facet_keys_in_raw_config,
@@ -1477,7 +1481,7 @@ def _warn_if_legacy_anohm_selected(cfg: dict) -> None:
             _advise(
                 "[yaml-upgrade] WARNING: model.physics selects storage heat method 3 "
                 "(AnOHM), which has been retired (gh#2907) and is refused at "
-                "validation; choose OHM (1), EHC (5) or DyOHM (6) instead."
+                "validation; choose `ohm`, `ehc` or `dyohm` instead."
             )
             return
 
@@ -4822,10 +4826,13 @@ def _name_option_codes(cfg: dict) -> None:
 
     Numeric codes, and registered names other than the written form, become
     the written form of the option; a ``ref`` stays with it. A reserved code
-    has no method behind it and so no name. It stays, for the loader to
-    refuse, because only the author can choose the option that was meant; so
-    does a number that was never a code.
+    has no method behind it and so no name, and only the author can choose
+    the option that was meant. It is reported here and stays, so the check of
+    the converted document refuses it and no file is written. A number that
+    was never a code goes the same way.
     """
+    for surplus in surplus_option_refs(cfg):
+        _log(f"[yaml-upgrade]   WARNING: {surplus}")
     for path in respell_options(cfg):
         _log(f"[yaml-upgrade]   wrote the option {path!r} by name")
     for reserved in reserved_option_codes(cfg):
@@ -5354,9 +5361,11 @@ class CurrentSchemaDocument:
 
 def _is_routine_message(message: str) -> bool:
     text = message.strip()
-    return text.startswith("[yaml-upgrade]   renamed ") or text.startswith(
-        "[yaml-upgrade] Applying handler"
-    )
+    return text.startswith((
+        "[yaml-upgrade]   renamed ",
+        "[yaml-upgrade]   wrote the option ",
+        "[yaml-upgrade] Applying handler",
+    ))
 
 
 def to_current_schema(document, *, from_ver: str | None = None) -> CurrentSchemaDocument:

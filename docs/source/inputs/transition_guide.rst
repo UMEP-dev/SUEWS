@@ -360,12 +360,6 @@ Upgrading to Schema 2026.6.dev30
 ``2026.6.dev30`` retires AnOHM, storage-heat method 3. Results for every other
 storage-heat method are unchanged.
 
-.. warning::
-
-   Do not use results from method 3 in releases 2025.10.15 to 2026.6.5. The
-   method was not calculated there: in runs of the sample site, ``QS`` was
-   missing and ``QH`` was about 1000 W |m^-2| too high.
-
 - **Choose another method first**: a configuration that sets
   ``model.physics.storage_heat`` to ``3``, ``anohm`` or ``s17`` is refused, and
   ``suews schema migrate`` and ``suews convert`` do not write an upgraded file
@@ -376,7 +370,8 @@ storage-heat method are unchanged.
   and ``k_anohm``, which only AnOHM read, are gone. Both commands drop them from
   every land cover and log each removal.
 
-Then migrate and validate the file:
+Then migrate and validate the file. If it has no ``schema_version``, name the
+release that wrote it with ``--from`` (see :ref:`yaml_unsigned_release_configs`):
 
 .. code-block:: bash
 

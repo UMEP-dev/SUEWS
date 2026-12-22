@@ -1,7 +1,7 @@
 # Path filter categories for CI build detection
 #
 # Used by: build-publish_to_pypi.yml (detect-changes job)
-# Tested by: test-detect-changes.yml + scripts/suews/test-detect-changes.sh
+# Tested by: test/tooling/test_ci_classifiers_and_gates.py
 #
 # IMPORTANT -- DO NOT use negation patterns (! prefix) in this file.
 # dorny/paths-filter evaluates patterns with OR logic (picomatch).
@@ -11,14 +11,15 @@
 # Use positive-only patterns. Accept minor overlap between categories
 # rather than attempting exclusions.
 #
-# Category guide:
-#   fortran           -- compiled extension source (multiplatform build)
-#   rust              -- Rust FFI bridge (compiled extension, multiplatform build)
-#   python            -- pure Python source (single-platform build)
-#   util              -- utility modules (single-platform build)
-#   build             -- build system files affecting wheel output (multiplatform build)
+# Category guide (.github/scripts/determine-matrix.sh decides what each one builds;
+# fortran, rust and build also run the full physics tests on a pull request):
+#   fortran           -- compiled extension source
+#   rust              -- Rust FFI bridge (compiled extension)
+#   python            -- pure Python source
+#   util              -- utility modules
+#   build             -- build system files affecting wheel output
 #   ci                -- CI workflows, lint/security scripts, and build tooling
-#   tests             -- test files (single-platform build)
+#   tests             -- test files
 #   docs              -- documentation source
 #   site              -- static site content
 #   rust_test          -- triggers folded rust-test reusable workflow
@@ -41,7 +42,7 @@ fortran:
   - 'src/supy/run_make.py'
 
 rust:
-  # Rust FFI bridge (compiled extension, multiplatform build)
+  # Rust FFI bridge (compiled extension)
   - 'src/suews_bridge/src/**'
   - 'src/suews_bridge/Cargo.toml'
   - 'src/suews_bridge/Cargo.lock'
@@ -72,7 +73,7 @@ build:
   # Build system files that affect compiled wheel output
   # NOTE: pyproject.toml excluded -- classified by content in workflow
   # (only [build-system], [tool.cibuildwheel], and [tool.meson-python]
-  # need multiplatform builds)
+  # count as changes to the build)
   - 'meson.build'
   - 'meson_options.txt'
   - 'src/supy/meson.build'

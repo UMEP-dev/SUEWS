@@ -148,6 +148,7 @@ def test_the_physics_tests_run_either_in_the_wheel_job_or_in_shards(
         wheels["jobs"]["fortran_probes"]["if"],
     ):
         assert "inputs.split_tests && " in condition
+        assert "||" not in condition
         kept = re.findall(r"inputs\.test_tier != '([a-z-]+)'", condition)
         assert set(kept) == set(WHEEL_JOB_PHYSICS_TIERS)
 

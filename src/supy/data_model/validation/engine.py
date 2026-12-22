@@ -884,6 +884,20 @@ def _unreadable_file(
     )
 
 
+def _source_path(source: str | Path) -> Path:
+    """Return the absolute path the loader opens for *source*.
+
+    ``resolve()`` folds ``..`` and follows links. Where it cannot (a link
+    loop raises ``RuntimeError`` on Python 3.12 and ``OSError`` later), the
+    absolute path as given is used, so reading it reports why.
+    """
+    path = Path(source)
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return path.absolute()
+
+
 def _refused_file_name(source: Any, first_phase: str) -> PhaseReport | None:
     """Refuse an existing file that is not named ``.yml`` or ``.yaml``.
 
@@ -901,11 +915,8 @@ def _refused_file_name(source: Any, first_phase: str) -> PhaseReport | None:
     message = input_name_error(path)
     if message is None:
         return None
-    try:
-        resolved = path.resolve()
-    except (OSError, RuntimeError):  # A link loop: the loader reports it.
-        return None
-    # ``exists`` is False, not an error, where the directory cannot be
+    resolved = _source_path(path)
+    # ``exists`` is False, as for a link loop,, not an error, where the directory cannot be
     # searched; reading the file then reports why.
     if not resolved.exists():
         return None
@@ -1012,7 +1023,7 @@ def _load_source_in_memory(
         return source, None, None
 
     if isinstance(source, (str, Path)):
-        path = Path(source).resolve()
+        path = _source_path(source)
         try:
             text = (
                 source_text
@@ -2690,7 +2701,7 @@ class ValidationEngine:
 
         entry = _prepared_entry
         if entry is not None:
-            source_path = Path(source).resolve() if isinstance(source, (str, Path)) else None
+            source_path = _source_path(source) if isinstance(source, (str, Path)) else None
             if source_text is not None:
                 entry_text.append(source_text)
         else:
@@ -2699,7 +2710,7 @@ class ValidationEngine:
                 _refused_file_name(source, first_phase) if source_text is None else None
             )
             captured, source_path, error = (
-                (None, Path(source).resolve(), refused_name)
+                (None, _source_path(source), refused_name)
                 if refused_name is not None
                 else _load_source_in_memory(
                     source,
@@ -3164,7 +3175,7 @@ def validate(
         )
     context = _context if _context is not None else _RunContext()
     try:
-        source_path = Path(source).resolve() if is_path else None
+        source_path = _source_path(source) if is_path else None
         report, document = ValidationEngine()._validate_in_memory(
             source,
             mode_norm=mode_norm,
@@ -3203,12 +3214,7 @@ def _internal_error_report(
     """Report an exception that no check handled as one incomplete finding."""
     detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
     message = f"Validation could not finish: {detail}"
-    yaml_in = None
-    if source is not None:
-        try:
-            yaml_in = str(Path(source).resolve())
-        except (OSError, RuntimeError):  # The failure may be the path itself.
-            yaml_in = str(source)
+    yaml_in = str(_source_path(source)) if source is not None else None
     phase = PhaseReport(
         phase="A",
         issues=[

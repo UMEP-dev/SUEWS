@@ -116,6 +116,45 @@ def test_an_error_without_a_message_is_named_by_its_class(monkeypatch):
     assert finding.message == "Validation could not finish: LookupError"
 
 
+def test_the_text_report_says_validation_could_not_finish(monkeypatch):
+    """An internal error is not a configuration structure error."""
+    monkeypatch.setattr(engine, "_ranked_copy", _boom)
+
+    text = validate({}).to_text()
+
+    assert "- Validation could not finish: RuntimeError: boom" in text
+    assert "structure error" not in text
+
+
+def test_the_text_report_keeps_an_internal_error_out_of_the_counts():
+    from supy.data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        Issue,
+        PhaseReport,
+        ValidationReport,
+    )
+
+    issues = [
+        Issue(phase="A", severity="ERROR", code="field.unknown", message="bad key"),
+        Issue(
+            phase="A",
+            severity="ERROR",
+            code="validator.internal_error",
+            message="older schema check failed",
+            rule_id="older_schema_validation",
+        ),
+    ]
+    text = renderers.render_text_report(
+        ValidationReport(phases=[PhaseReport(phase="A", issues=issues)])
+    )
+
+    body = text.split("## ACTION NEEDED\n", 1)[1].splitlines()
+    assert body[:3] == [
+        "- Validation could not finish: older schema check failed",
+        "- Found (1) configuration structure error(s):",
+        "-- bad key",
+    ]
+
+
 def test_a_run_with_a_context_raises_instead(monkeypatch):
     monkeypatch.setattr(engine, "_ranked_copy", _boom)
     with pytest.raises(RuntimeError, match="boom"):

@@ -190,6 +190,38 @@ def test_a_file_without_read_permission_is_reported(tmp_path: Path) -> None:
     assert _envelope_code(finding)["code_name"] == "FILE_READ_ERROR"
 
 
+def _loop(path: Path) -> Path:
+    """A link at *path* that points at itself, so it can never be followed."""
+    return _link(path, path)
+
+
+@pytest.mark.os_compat
+@pytest.mark.parametrize("name", ["loop.yml", "loop.txt"])
+@pytest.mark.parametrize("as_type", [str, Path])
+@pytest.mark.parametrize("write_outputs", [False, True])
+def test_a_link_that_cannot_be_followed_is_a_read_error(
+    tmp_path: Path, name: str, as_type: type, write_outputs: bool
+) -> None:
+    """A link loop exists but cannot be read: ``read_error``, not a crash.
+
+    ``Path.resolve`` raises on a loop on Python 3.12, which made it an internal
+    error; reading the file names the loop instead.
+    """
+    path = _loop(tmp_path / name)
+
+    report = supy.validate_config(
+        as_type(path), forcing="off", write_outputs=write_outputs
+    )
+
+    (finding,) = report.errors
+    assert finding.rule_id == "read_error"
+    assert finding.code == "document.unreadable"
+    assert name in finding.message
+    assert _envelope_code(finding)["code_name"] == "FILE_READ_ERROR"
+    assert report.verdict == "cannot_run"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [name]
+
+
 def test_missing_settings_are_left_to_other_rules(tmp_path: Path) -> None:
     assert _findings(_write(tmp_path / "config.yml", b"name: test\n")) == []
 

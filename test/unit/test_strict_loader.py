@@ -612,24 +612,36 @@ def test_unknown_key_in_converted_file_is_not_sent_to_convert(tmp_path):
 
 @pytest.mark.parametrize("route", ["upgrade_yaml", "convert", "migrate"])
 @pytest.mark.parametrize(
-    ("label", "from_ver", "named"),
+    ("written", "from_ver", "named"),
     [
-        ("2026.6.dev30", None, "labelled 2026.6.dev30 and was converted in memory"),
+        ({"schema_version": "2026.6.dev30"}, None, "labelled 2026.6.dev30 and"),
         (
-            None,
+            {"schema_version": "2026.6.dev30"},
+            CURRENT_SCHEMA_VERSION,
+            "labelled 2026.6.dev30 and",
+        ),
+        ({}, "2026.6.dev30", "labelled (none; read as 2026.6.dev30) and"),
+        (
+            {},
+            CURRENT_SCHEMA_VERSION,
+            f"labelled (none; read as {CURRENT_SCHEMA_VERSION}) and",
+        ),
+        ({"config_version": "v1.0"}, None, "labelled (none) and"),
+        (
+            {"schema_version": CURRENT_SCHEMA_VERSION},
             "2026.6.dev30",
-            "labelled with no schema_version (read as 2026.6.dev30) and was converted in memory",
+            "already declares the current schema version",
         ),
     ],
+    ids=["old", "old-as-current", "none", "none-as-current", "legacy-key", "current"],
 )
 def test_migration_refusal_names_the_label_on_disk(
-    tmp_path, route, label, from_ver, named
+    tmp_path, route, written, from_ver, named
 ):
-    """A migrated file that fails is not said to carry the current label (gh#3057)."""
+    """A migrated file that fails is described by its own label (gh#3057)."""
     data = _sample()
     data.pop("schema_version")
-    if label is not None:
-        data["schema_version"] = label
+    data.update(written)
     data["sites"][0]["properties"][PROBE_KEY] = 1
     source = _write(tmp_path / "old.yml", data)
     target = tmp_path / "out" / "new.yml"
@@ -652,7 +664,8 @@ def test_migration_refusal_names_the_label_on_disk(
 
     assert PROBE_KEY in message
     assert named in message
-    assert "already declares the current schema version" not in message
+    if written.get("schema_version") != CURRENT_SCHEMA_VERSION:
+        assert "already declares the current schema version" not in message
     assert list(target.parent.iterdir()) == []
 
 

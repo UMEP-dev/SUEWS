@@ -5719,10 +5719,16 @@ def _normalise_hdd_lists(document: dict) -> None:
 
 
 def _written_label(source: str, signature: str | None) -> str | None:
-    """Return the label a refusal names for an older source; None when current."""
-    if source == CURRENT_SCHEMA_VERSION:
+    """Return the label a refusal names; None when the file has the current one.
+
+    *signature* comes from the file, not from ``--from``; ``"0.0"`` stands for
+    the version keys used before ``schema_version``.
+    """
+    if signature == CURRENT_SCHEMA_VERSION:
         return None
-    return signature or f"with no schema_version (read as {source})"
+    if signature == "0.0":
+        return "(none)"
+    return signature or f"(none; read as {source})"
 
 
 def _validate_current_target(

@@ -559,17 +559,36 @@ def _computed_roughness(
 def _check_computed_roughness(
     site: SiteView, z: float, method: int, fai_modelled: bool
 ) -> ValidationResult | None:
-    """Compare ``z`` with the highest limit over the porosity the trees can reach."""
+    """Compare ``z`` with the highest limit over the porosity the trees can reach.
+
+    With ``lambdap_dependent`` the limit can peak inside that range, because low
+    deciduous trees in leaf add plan area but lower the mean height (#3077).
+    """
     initial = initial_dectr_porosity(site)
-    needed = [
-        (heights[0] + forcing_height_margin(heights[1]), porosity, *heights)
-        for porosity in (initial, *seasonal_dectr_porosities(site))
-        if (heights := _computed_roughness(site, method, fai_modelled, porosity))
-        is not None
-    ]
-    if not needed:
+
+    def needed(porosity: float) -> tuple[float, float, float, float] | None:
+        heights = _computed_roughness(site, method, fai_modelled, porosity)
+        if heights is None:
+            return None
+        return heights[0] + forcing_height_margin(heights[1]), porosity, *heights
+
+    candidates = [needed(initial)]
+    if reachable := seasonal_dectr_porosities(site):
+        lowest, highest = reachable
+        # Search the whole range, then twice more around the highest limit found.
+        for _ in range(3):
+            step = (highest - lowest) / 80
+            found = [needed(lowest + step * index) for index in range(80)]
+            found = [item for item in (*found, needed(highest)) if item is not None]
+            if not found:
+                break
+            candidates.append(max(found, key=lambda item: item[0]))
+            peak = candidates[-1][1]
+            lowest, highest = max(peak - step, lowest), min(peak + step, highest)
+    candidates = [item for item in candidates if item is not None]
+    if not candidates:
         return None
-    limit, porosity, zdm, z0m = max(needed, key=lambda item: item[0])
+    limit, porosity, zdm, z0m = max(candidates, key=lambda item: item[0])
     if z > limit:
         return None
     season = (

@@ -32,6 +32,7 @@ from types import SimpleNamespace
 import warnings
 
 from click.testing import CliRunner
+from conftest import model_step_forcing
 import numpy as np
 from pydantic import ValidationError
 import pytest
@@ -133,7 +134,7 @@ def _dev8_observed_soil_template(_sample_config_template: dict) -> dict:
 
 @pytest.fixture(scope="module")
 def _resolved_engine_sample(sample_config_loaded: SUEWSConfig) -> tuple[dict, str, str]:
-    """Resolve the engine YAML and 4-row forcing slice once per module."""
+    """Resolve the engine YAML and a 4-hour forcing slice once per module."""
     sample_dir = files("supy").joinpath("sample_data")
     run_rust = import_module("supy._run_rust")
     resolved = _load_yaml(run_rust.config_to_engine_yaml(sample_config_loaded))
@@ -148,7 +149,8 @@ def _resolved_engine_sample(sample_config_loaded: SUEWSConfig) -> tuple[dict, st
         .splitlines()
         if line.strip()
     ]
-    return resolved, forcing_name, "\n".join(forcing_lines[:5]) + "\n"
+    forcing_slice = model_step_forcing("\n".join(forcing_lines[:5]) + "\n")
+    return resolved, forcing_name, forcing_slice
 
 
 def _load_yaml(text: str):

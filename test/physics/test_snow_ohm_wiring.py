@@ -28,7 +28,7 @@ import os
 from pathlib import Path
 import subprocess
 
-from conftest import TIMESTEPS_PER_DAY, run_cli_command
+from conftest import TIMESTEPS_PER_DAY, model_step_forcing, run_cli_command
 import numpy as np
 import pandas as pd
 from pyarrow import ipc
@@ -308,8 +308,8 @@ def test_snow_ohm_df_state_roundtrip_preserves_all_14_fields() -> None:
             assert getattr(season_obj, key).value == pytest.approx(value)
 
 
-def _write_cold_hourly_forcing(dest: Path) -> Path:
-    """Write 12 hourly cold-snow forcing rows for standalone/SuPy parity checks."""
+def _write_cold_forcing(dest: Path) -> Path:
+    """Write 12 hours of cold-snow model-step forcing for standalone/SuPy parity checks."""
     sample_dir = files("supy").joinpath("sample_data")
     forcing_raw = sample_dir.joinpath("Kc_2012_data_60.txt").read_text(encoding="utf-8")
     forcing_lines = [line for line in forcing_raw.splitlines() if line.strip()]
@@ -327,7 +327,8 @@ def _write_cold_hourly_forcing(dest: Path) -> Path:
         for col_idx, val in overrides.items():
             parts[col_idx] = val
         rows.append(" ".join(parts))
-    dest.write_text("\n".join([forcing_lines[0], *rows]) + "\n", encoding="utf-8")
+    hourly_text = "\n".join([forcing_lines[0], *rows]) + "\n"
+    dest.write_text(model_step_forcing(hourly_text), encoding="utf-8")
     return dest
 
 
@@ -418,7 +419,7 @@ def test_snow_ohm_standalone_engine_parity_and_active_validation(
 ) -> None:
     """Standalone ``suews-engine`` matches SuPy on snow OHM and enforces BR-02/BR-03."""
     engine = _locate_suews_engine()
-    forcing_file = _write_cold_hourly_forcing(tmp_path / "cold_forcing_60.txt")
+    forcing_file = _write_cold_forcing(tmp_path / "cold_forcing.txt")
 
     qm_base, qh_base = _run_standalone_and_supy_pair(
         engine, forcing_file, tmp_path / "base", {"a1": 0.25, "a2": 0.6, "a3": -30.0}
@@ -589,7 +590,7 @@ def test_snow_ohm_python_api_rejects_invalid_active_winter_wet(
     reaches_run: bool,
 ) -> None:
     """``SUEWSSimulation`` / ``run()`` rejects missing, null, malformed and non-finite active snow OHM."""
-    forcing_file = _write_cold_hourly_forcing(tmp_path / "cold_forcing_60.txt")
+    forcing_file = _write_cold_forcing(tmp_path / "cold_forcing.txt")
     cfg_path = _write_snow_ohm_entry_point_yaml(
         tmp_path / case_name,
         forcing_file,
@@ -632,7 +633,7 @@ def test_snow_ohm_python_cli_rejects_invalid_active_winter_wet(
     _reaches_run: bool,
 ) -> None:
     """``suews run`` exits non-zero and names the offending active snow OHM field."""
-    forcing_file = _write_cold_hourly_forcing(tmp_path / "cold_forcing_60.txt")
+    forcing_file = _write_cold_forcing(tmp_path / "cold_forcing.txt")
     cfg_path = _write_snow_ohm_entry_point_yaml(
         tmp_path / f"cli_{case_name}",
         forcing_file,
@@ -654,7 +655,7 @@ def test_snow_ohm_inactive_branch_succeeds_in_python_api_and_cli(
     tmp_path: Path,
 ) -> None:
     """With ``snow_use = 0``, omitting ``properties.snow.ohm_coef`` succeeds in API and CLI."""
-    forcing_file = _write_cold_hourly_forcing(tmp_path / "cold_forcing_60.txt")
+    forcing_file = _write_cold_forcing(tmp_path / "cold_forcing.txt")
 
     def _omit_ohm_coef(snow_cfg: dict) -> None:
         snow_cfg["ohm_coef"] = None

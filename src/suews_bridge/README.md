@@ -96,6 +96,10 @@ parameter, see [dev-ref/RUST_BRIDGE_ADD_PARAMETER.md](../../dev-ref/RUST_BRIDGE_
 
 ### 2. Forcing
 
+SuPy is the only owner of forcing preparation, that is, resampling a file to
+the model timestep and checking the result. Both routes reach the kernel with
+rows that SuPy has prepared.
+
 - **Python route (`SuPy`):** forcing file reading, `kPa -> hPa` pressure
   conversion and timestep resampling happen on the Python side (`supy._load` /
   `SUEWSForcing`) before `src/supy/_run_rust.py::_prepare_forcing_block` packs
@@ -112,15 +116,13 @@ parameter, see [dev-ref/RUST_BRIDGE_ADD_PARAMETER.md](../../dev-ref/RUST_BRIDGE_
   `metforcing_block` before invoking the Fortran kernel.
 - **Standalone engine route (`suews-engine run`):** `src/forcing_io.rs` and
   `src/forcing_time.rs` implement the engine's own meteorological text-file
-  reader, `kPa -> hPa` pressure conversion (`* 10.0`), optional-column `-999.0`
-  fill/sentinel handling and instantaneous/average/sum interpolation
-  (`interpolate_forcing`), followed by `src/run_period.rs` enforcing
-  `model.control.start_time` and `model.control.end_time` on the forcing clock
-  before kernel execution. Because this reader is separate from SuPy's Python
-  forcing pipeline, resampling and missing-value handling are scoped to each
-  entry point rather than guaranteed identical across odd resolutions or
-  missing-data edge cases (see the forcing boundary notes in
-  `dev-ref/RUST_BRIDGE_AUDIT.md`).
+  reader, `kPa -> hPa` pressure conversion (`* 10.0`) and optional-column
+  `-999.0` fill. The engine does not resample: `src/run_period.rs` refuses a
+  file whose consecutive rows are not all `model.control.tstep` apart
+  (`require_model_timestep`), then enforces `model.control.start_time` and
+  `model.control.end_time` on the forcing clock before kernel execution.
+  To prepare a coarser file for the engine, write it from SuPy:
+  `SUEWSForcing.from_file(path, tstep_mod=300).save(new_path)`.
 
 ### 3. Model state and restart checkpoints
 

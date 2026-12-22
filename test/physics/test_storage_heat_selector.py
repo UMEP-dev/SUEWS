@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 
 from click.testing import CliRunner
+from conftest import model_step_forcing
 import numpy as np
 import pytest
 import yaml
@@ -404,7 +405,9 @@ def test_standalone_engine_rejects_invalid_resolved_storage_heat(
         .splitlines()
     )
     forcing_path = tmp_path / "forcing.txt"
-    forcing_path.write_text("\n".join(forcing_lines[:5]) + "\n", encoding="utf-8")
+    forcing_path.write_text(
+        model_step_forcing("\n".join(forcing_lines[:5]) + "\n"), encoding="utf-8"
+    )
 
     cfg = yaml.safe_load(config_to_engine_yaml(SUEWSConfig.from_dict(src)))
     cfg["model"]["control"]["forcing"]["file"] = str(forcing_path)
@@ -455,7 +458,9 @@ def test_standalone_engine_refuses_codes_without_a_method(
         .splitlines()
     )
     forcing_path = tmp_path / "forcing.txt"
-    forcing_path.write_text("\n".join(forcing_lines[:5]) + "\n", encoding="utf-8")
+    forcing_path.write_text(
+        model_step_forcing("\n".join(forcing_lines[:5]) + "\n"), encoding="utf-8"
+    )
 
     cfg = yaml.safe_load(config_to_engine_yaml(SUEWSConfig.from_dict(src)))
     cfg["model"]["control"]["forcing"]["file"] = str(forcing_path)

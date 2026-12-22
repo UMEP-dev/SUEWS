@@ -635,7 +635,36 @@ fn extract_forcing_timestamps(forcing: &ForcingData) -> Result<Vec<PeriodInstant
     Ok(timestamps)
 }
 
-/// Slice an interpolated (or native-timestep) forcing block to `period` on the
+/// Require every consecutive pair of forcing rows to be one model timestep apart.
+///
+/// SuPy prepares forcing: it resamples a coarser file to `model.control.tstep`
+/// and checks the result (`supy._check.validate_forcing_cadence`). The engine
+/// reads that prepared forcing and does not resample. Check the whole file
+/// before slicing, so that a short run cannot hide a different step. A single
+/// row has no interval to compare and passes.
+#[cfg(feature = "physics")]
+pub fn require_model_timestep(forcing: &ForcingData, tstep: i32) -> Result<(), String> {
+    let timestamps = extract_forcing_timestamps(forcing)?;
+    let expected = i128::from(tstep) * NANOS_PER_SEC;
+    let Some(pair) = timestamps
+        .windows(2)
+        .find(|pair| pair[1].as_nanos() - pair[0].as_nanos() != expected)
+    else {
+        return Ok(());
+    };
+    Err(format!(
+        "Forcing rows {} and {} are {} s apart, but `model.control.tstep` is {tstep} s. \
+         suews-engine reads forcing that is already at the model timestep and does not \
+         resample it. Run the config with `suews run <config>`, which prepares forcing \
+         first, or write a prepared file with \
+         `SUEWSForcing.from_file(path, tstep_mod={tstep}).save(new_path)`.",
+        pair[0],
+        pair[1],
+        (pair[1].as_nanos() - pair[0].as_nanos()) / NANOS_PER_SEC,
+    ))
+}
+
+/// Slice a forcing block at the model timestep to `period` on the
 /// forcing clock and verify full forcing coverage before kernel evolution.
 ///
 /// Mirrors `supy._run_period.slice_forcing_to_period(..., clip_to_forcing=False)`:
@@ -704,6 +733,82 @@ mod tests {
         (0..count)
             .map(|i| start.add_seconds((i as i64) * 300))
             .collect()
+    }
+
+    #[cfg(feature = "physics")]
+    fn forcing_at(times: &[(i32, i32, i32, i32)]) -> ForcingData {
+        let stride = TIME_COLUMN_COUNT;
+        let block = times
+            .iter()
+            .flat_map(|&(iy, id, it, imin)| [iy, id, it, imin].map(f64::from))
+            .collect();
+        ForcingData {
+            block,
+            len_sim: times.len(),
+            stride,
+            extras: HashMap::new(),
+        }
+    }
+
+    #[cfg(feature = "physics")]
+    #[test]
+    fn model_timestep_forcing_passes_across_leap_day_and_year_end() {
+        for times in [
+            &[(2012, 1, 0, 5)][..],
+            &[(2012, 59, 23, 55), (2012, 60, 0, 0), (2012, 60, 0, 5)],
+            &[(2012, 366, 23, 55), (2013, 1, 0, 0), (2013, 1, 0, 5)],
+            &[(2011, 365, 23, 55), (2012, 1, 0, 0)],
+        ] {
+            require_model_timestep(&forcing_at(times), 300).unwrap();
+        }
+    }
+
+    #[cfg(feature = "physics")]
+    #[test]
+    fn forcing_at_any_other_step_is_refused() {
+        // (rows, first pair that differs, its interval in seconds)
+        for (times, pair, seconds) in [
+            // Coarser throughout.
+            (
+                &[(2012, 1, 1, 0), (2012, 1, 2, 0)][..],
+                "2012-01-01 01:00:00 and 2012-01-01 02:00:00",
+                "3600 s apart",
+            ),
+            // Finer throughout.
+            (
+                &[(2012, 1, 1, 0), (2012, 1, 1, 1)],
+                "2012-01-01 01:00:00 and 2012-01-01 01:01:00",
+                "60 s apart",
+            ),
+            // A gap after a regular start, which the first two rows do not show.
+            (
+                &[(2012, 1, 1, 0), (2012, 1, 1, 5), (2012, 1, 1, 15)],
+                "2012-01-01 01:05:00 and 2012-01-01 01:15:00",
+                "600 s apart",
+            ),
+            // Repeated and reversed rows.
+            (
+                &[(2012, 1, 1, 0), (2012, 1, 1, 0)],
+                "2012-01-01 01:00:00 and 2012-01-01 01:00:00",
+                "0 s apart",
+            ),
+            (
+                &[(2012, 1, 1, 5), (2012, 1, 1, 0)],
+                "2012-01-01 01:05:00 and 2012-01-01 01:00:00",
+                "-300 s apart",
+            ),
+        ] {
+            let err = require_model_timestep(&forcing_at(times), 300).unwrap_err();
+            for needle in [
+                pair,
+                seconds,
+                "`model.control.tstep` is 300 s",
+                "suews run",
+                "tstep_mod=300",
+            ] {
+                assert!(err.contains(needle), "missing {needle:?} in: {err}");
+            }
+        }
     }
 
     #[test]

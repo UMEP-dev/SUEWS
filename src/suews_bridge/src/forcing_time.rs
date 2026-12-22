@@ -2,8 +2,8 @@
 //!
 //! Provides the four leading timestamp column indices (`iy`, `id`, `it`, `imin`)
 //! and signed-second conversions relative to an arbitrary `base_year`, used by
-//! `forcing_io` to detect timesteps and align interpolated forcing rows across
-//! year and leap-year boundaries.
+//! `run_period` to compare forcing timestamps across year and leap-year
+//! boundaries.
 
 /// Zero-based column indices of the four timestamp fields in SUEWS forcing data.
 #[derive(Debug, Clone, Copy)]

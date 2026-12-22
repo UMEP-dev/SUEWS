@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 
 from click.testing import CliRunner
+from conftest import model_step_forcing
 import numpy as np
 from pyarrow import ipc
 import pytest
@@ -480,7 +481,8 @@ def test_standalone_engine_rejects_invalid_selectors_without_writing_output(
             raise AssertionError("failed to inject raw YAML token")
 
     (tmp_path / "forcing.txt").write_text(
-        _sample_forcing_slice(176, hours=(11, 13)), encoding="utf-8"
+        model_step_forcing(_sample_forcing_slice(176, hours=(11, 13))),
+        encoding="utf-8",
     )
     cfg_path = tmp_path / "resolved.yml"
     cfg_path.write_text(cfg_text, encoding="utf-8")
@@ -662,7 +664,8 @@ def test_numerical_parity_between_python_and_standalone_engine_on_wet_windy_case
     doy = case["doy"]
     forcing_file = tmp_path / f"forcing_{doy}.txt"
     forcing_file.write_text(
-        _sample_forcing_slice(doy, hours=case["hours"]), encoding="utf-8"
+        model_step_forcing(_sample_forcing_slice(doy, hours=case["hours"])),
+        encoding="utf-8",
     )
 
     raw = _sample_raw()

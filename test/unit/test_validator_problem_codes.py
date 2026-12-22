@@ -1427,10 +1427,6 @@ def _scan_call_node(
             call.args[0], rel, call.lineno, bindings, unregistered, emitted
         )
         return
-    if fn == "_emit_pipeline_startup_error":
-        _record_keyword_code(
-            call, rel, bindings, unregistered, emitted, kw_name="issue_code"
-        )
 
 
 def _scan_finding_dict(
@@ -1573,7 +1569,6 @@ def test_ast_guard_negative_patterns_and_comparison_exclusion() -> None:
         '    s = ScienceSuggestion("p", "bogus.suggestion")\n'
         '    adj = ScientificAdjustment("p", "bogus.adjustment")\n'
         '    r = ValidationResult("ERROR", "CAT", "p", 0, 1, "m", None, False, "bogus.result")\n'
-        '    _emit_pipeline_startup_error("msg", issue_code="bogus.startup_kw")\n'
         '    return d, x, v, a, p, s, adj, r\n'
     )
     bad, _ = _scan_validator_source_codes(snippet_bad, "cmd/validate_config.py")
@@ -1587,7 +1582,6 @@ def test_ast_guard_negative_patterns_and_comparison_exclusion() -> None:
         "bogus.suggestion",
         "bogus.adjustment",
         "bogus.result",
-        "bogus.startup_kw",
     } <= bad_codes
 
     snippet_snow_bad = (

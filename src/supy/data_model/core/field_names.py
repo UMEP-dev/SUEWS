@@ -1345,6 +1345,9 @@ class SpellingClashError(LedgerError):
         )
 
 
+Steps = tuple[object, ...]
+
+
 def nodes(document: object) -> typing.Iterator[tuple[str, str, dict]]:
     """Yield ``(class name, location, mapping)`` for each model node in *document*.
 
@@ -1360,15 +1363,48 @@ def nodes(document: object) -> typing.Iterator[tuple[str, str, dict]]:
         yield owner, where, node
 
 
+class NodeToday(typing.NamedTuple):
+    """A model node of a document, with its class and its place in today's layout."""
+
+    owner: str
+    node: Mapping
+    place: Steps | None
+
+
+def nodes_today(document: object) -> dict[Steps, NodeToday]:
+    """Map the keys that reach each model node, as written, to what it is today.
+
+    The place is ``None`` inside a field that has since been retired.
+    """
+    found: dict[Steps, NodeToday] = {}
+    for owner, _, node, steps, _ in _walk(document):
+        found[steps] = NodeToday(owner, node, place_today(found, steps)[1] if steps else ())
+    return found
+
+
+def place_today(nodes: Mapping[Steps, NodeToday], steps: Steps) -> tuple[Steps, Steps | None]:
+    """Return the field that holds *steps*, and where today's layout has *steps*.
+
+    *nodes* are the :func:`nodes_today` of the document. The field is the key
+    of the innermost model node on the way; what lies below it keeps its keys.
+    The place is ``None`` for a field that has been retired.
+    """
+    depth = next(end for end in range(len(steps) - 1, -1, -1) if steps[:end] in nodes)
+    owner, node, place = nodes[steps[:depth]]
+    key = str(steps[depth])
+    is_block = is_fold_block_mapping(owner, key, node.get(steps[depth]))
+    name = key if is_block else name_at(owner, key)
+    if place is not None:
+        place = None if name is None else (*place, *name.split("."), *steps[depth + 1 :])
+    return steps[: depth + 1], place
+
+
 @cache
 def _places() -> tuple[dict[tuple[str, ...], str], frozenset[tuple[str, ...]]]:
     """Return the class at each container path, and every prefix of a path."""
     classes = dict(containers())
     prefixes = {path[:end] for path in classes for end in range(len(path) + 1)}
     return classes, frozenset(prefixes)
-
-
-Steps = tuple[object, ...]
 
 
 def _walk(

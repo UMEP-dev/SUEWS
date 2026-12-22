@@ -375,9 +375,8 @@ def patch_proposal(
     and is left out when the document does not hold the field. For
     ``nullify_tree`` it maps each path below ``yaml_path`` that would become
     null to its value; a list keeps its length and each item becomes null.
-    Paths need no ``rewrite_written_paths``: the public
-    aliases it restores are all under ``model.physics``, which no planner
-    writes.
+    The paths are those of the document checked;
+    ``rewrite_written_paths`` restores the names that the user wrote.
 
     ``suggested_value`` is the value that every change sets (a list that
     repeats one value counts as that value), or ``None`` when they differ.

@@ -275,8 +275,10 @@ def test_engine_refuses_hourly_forcing_and_matches_supy_once_prepared(tmp_path: 
     """SuPy prepares hourly forcing; the engine runs the prepared file alike.
 
     The two copies of forcing preparation had drifted apart, so the engine no
-    longer resamples: it names both steps and points to SuPy instead.
+    longer resamples: it names both steps and points to SuPy instead. The late
+    start checks that both routes also cut the prepared rows alike.
     """
+    start_time, end_time = "2012-01-01 12:05", "2012-01-02 12:00"
     binary = _locate_suews_engine()
     hourly_text = _hourly_forcing_text()
     (tmp_path / "hourly.txt").write_text(hourly_text, encoding="utf-8")
@@ -285,7 +287,7 @@ def test_engine_refuses_hourly_forcing_and_matches_supy_once_prepared(tmp_path: 
     )
 
     source_path, resolved_path, out_dir = _write_case_configs(
-        tmp_path, "hourly.txt", start_time=None, end_time=None
+        tmp_path, "hourly.txt", start_time=start_time, end_time=end_time
     )
     py_df = (
         SUEWSSimulation(source_path)
@@ -307,10 +309,11 @@ def test_engine_refuses_hourly_forcing_and_matches_supy_once_prepared(tmp_path: 
         binary,
         tmp_path,
         "prepared.txt",
-        start_time=None,
-        end_time=None,
+        start_time=start_time,
+        end_time=end_time,
         out_dir=out_dir,
     )
+    assert len(eng_df) == 288
     assert eng_df.index.equals(py_df.index)
     for var in CHECK_VARS:
         np.testing.assert_allclose(

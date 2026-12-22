@@ -97,8 +97,9 @@ parameter, see [dev-ref/RUST_BRIDGE_ADD_PARAMETER.md](../../dev-ref/RUST_BRIDGE_
 ### 2. Forcing
 
 SuPy is the only owner of forcing preparation, that is, resampling a file to
-the model timestep and checking the result. Both routes reach the kernel with
-rows that SuPy has prepared.
+the model timestep and checking the result. The engine expects rows that are
+already at the model timestep, normally written by SuPy, and checks only that
+step.
 
 - **Python route (`SuPy`):** forcing file reading, `kPa -> hPa` pressure
   conversion and timestep resampling happen on the Python side (`supy._load` /
@@ -121,8 +122,9 @@ rows that SuPy has prepared.
   file whose consecutive rows are not all `model.control.tstep` apart
   (`require_model_timestep`), then enforces `model.control.start_time` and
   `model.control.end_time` on the forcing clock before kernel execution.
-  To prepare a coarser file for the engine, write it from SuPy:
-  `SUEWSForcing.from_file(path, tstep_mod=300).save(new_path)`.
+  To prepare a coarser file for the engine, write it from SuPy at the
+  config's timestep, for example
+  `SUEWSForcing.from_file(path, tstep_mod=300).save(new_path)` for 300 s.
 
 ### 3. Model state and restart checkpoints
 
@@ -220,10 +222,10 @@ Fortran facades under `c_api/`, and `47` bridged derived types in
 | `src/suews_state.rs` | Composite `SuewsState` container aggregating all 13 model state members (`SUEWS_STATE_MEMBER_ORDER`), enforcing full-member restart validation and `NaN` <-> JSON `null` checkpoint encoding. |
 | `src/suews_debug.rs` | 15-stage intra-timestep `SuewsState` snapshot container (`SUEWS_DEBUG`). |
 | `src/checkpoint.rs` | Version-4 restart envelope (`CheckpointTimer` + `SuewsCheckpointData`) serialising/deserialising JSON with exact `float_roundtrip` parsing and strict version/timer checks. |
-| `src/forcing.rs` | Forcing field registry (`FIELD_DESCRIPTORS`: driver column, CSV names, interpolation kind, required flag) and the `SUEWS_FORCING` schema check against the Fortran facade. |
-| `src/forcing_io.rs` | Standalone engine (`suews-engine run`) meteorological forcing file reader, `kPa -> hPa` pressure conversion (`* 10.0`), optional-column `-999.0` sentinel handling and timestep interpolation (`physics`-gated; separate from SuPy's Python forcing preparation). |
+| `src/forcing.rs` | Forcing field registry (`FIELD_DESCRIPTORS`: driver column, CSV names, required flag) and the `SUEWS_FORCING` schema check against the Fortran facade. |
+| `src/forcing_io.rs` | Standalone engine (`suews-engine run`) meteorological forcing file reader, `kPa -> hPa` pressure conversion (`* 10.0`) and optional-column `-999.0` fill (`physics`-gated). It does not resample: SuPy owns forcing preparation. |
 | `src/forcing_time.rs` | Gregorian leap-year and signed-second calendar conversions (`to_seconds` / `from_seconds`, `days_in_month` / `ymd_to_doy` / `doy_to_ymd`) and `TimeColumns` indices used by `forcing_io.rs` and `run_period.rs`. |
-| `src/run_period.rs` | Standalone file-run simulation period parsing (`model.control.start_time` / `end_time`), row selection and forcing-coverage checks on the forcing clock before kernel evolution. |
+| `src/run_period.rs` | Standalone file-run simulation period parsing (`model.control.start_time` / `end_time`), model-timestep check (`require_model_timestep`), row selection and forcing-coverage checks on the forcing clock before kernel evolution. |
 | `src/output_line.rs` | Single-timestep `OutputLine` flat decoder across datetime and all 11 output groups using build-time `$OUT_DIR/output_cols.rs` widths. |
 | `src/output_io.rs` | Optional Apache Arrow IPC file writer (`write_output_arrow` -> `suews_output.arrow`, gated by `physics` + `arrow-output`), encoding `SUEWS_OUTPUT_NAMES`, indexed non-SUEWS names and `group_layout` schema metadata, with a unit test pinning parity against `src/supy/data_model/output/`. |
 

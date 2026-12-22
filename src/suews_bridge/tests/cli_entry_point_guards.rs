@@ -147,24 +147,6 @@ fn engine_cli_2914_rejects_a_number_that_names_no_net_radiation_option() {
     // before the kernel's own guard, which sim.rs exercises.
     root["model"]["physics"]["net_radiation"] = Value::from(10_i64);
 
-    // RadMethod runs in the first timestep, so unlike the YAML guards above
-    // this case needs forcing: the header and two rows of the sample forcing.
-    let forcing_dir = tempfile::tempdir().expect("tempdir");
-    let sample_forcing = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../supy/sample_data/Kc_2012_data_60.txt");
-    let forcing_text = fs::read_to_string(&sample_forcing).expect("read sample forcing");
-    let forcing_path = forcing_dir.path().join("forcing.txt");
-    let forcing_rows: Vec<&str> = forcing_text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .take(3)
-        .collect();
-    fs::write(&forcing_path, forcing_rows.join("\n") + "\n").expect("write forcing");
-    let control = &mut root["model"]["control"];
-    control["forcing"]["file"]["value"] = Value::from(forcing_path.to_string_lossy().as_ref());
-    control["start_time"] = Value::Null;
-    control["end_time"] = Value::Null;
-
     let output = run_engine_on_yaml(&root);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(

@@ -229,9 +229,7 @@ def test_data_model_emits_required_snow_and_anthro_heat_defaults(
 
     forcing_name = _anthro_snow_base["forcing_name"]
     (tmp_path / forcing_name).write_text(
-        model_step_forcing(
-            "\n".join(_anthro_snow_base["forcing_lines"][:3]) + "\n"
-        ),
+        model_step_forcing("\n".join(_anthro_snow_base["forcing_lines"][:3]) + "\n"),
         encoding="utf-8",
     )
     cfg_path = tmp_path / "default_emitted.yml"

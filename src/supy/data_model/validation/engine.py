@@ -3304,7 +3304,7 @@ def _structural_report(
         except Exception as exc:
             logger_supy.debug("Schema generation failed", exc_info=True)
             generation_error = (
-                f"Could not generate the JSON Schema for version {schema}: "
+                f"the JSON Schema for version {schema} could not be generated: "
                 f"{type(exc).__name__}: {exc}"
             )
             schema = None

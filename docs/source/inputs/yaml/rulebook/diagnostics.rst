@@ -23,7 +23,7 @@ All diagnostics in this section are :bdg-danger:`Required; Errors from this rule
    * - Rule
      - What it reports
    * - :ref:`Configuration file not found <validation-rule-file-not-found>`
-     - Reports when the requested configuration file path does not exist before YAML loading begins.
+     - A configuration given as a path must exist.
    * - :ref:`Configuration file unreadable <validation-rule-read-error>`
      - The configuration must be a readable UTF-8 file whose name ends in ``.yml`` or ``.yaml``.
    * - :ref:`Configuration form not recognised <validation-rule-normalisation-error>`
@@ -46,10 +46,9 @@ Configuration file not found
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``file_not_found``
 
-*Applies when:* configuration path does not exist.
+*Applies when:* the configuration is given as a path.
 
-Reports when the requested configuration file path does not exist before YAML
-loading begins.
+A configuration given as a path must exist.
 
 .. container:: rulebook-refs
 
@@ -64,7 +63,7 @@ Configuration file unreadable
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``read_error``
 
-*Applies when:* the configuration is given as a path and something exists there.
+*Applies when:* the configuration is given as a path and something exists there (a directory, or a link that cannot be followed, counts).
 
 The configuration must be a readable UTF-8 file whose name ends in ``.yml`` or
 ``.yaml``.
@@ -177,7 +176,7 @@ Schema version
      - What it reports
      - Level
    * - :ref:`Errors against an older schema <validation-rule-older-schema-validation>`
-     - Reports structural JSON Schema errors when checking a file explicitly against a saved older schema version.
+     - Checked against an older saved schema named with ``--schema-version``, the file must match that schema; when the check cannot be done, the report says so.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Unsupported schema version <validation-rule-schema-version>`
      - Reports when the configuration declares a ``schema_version`` (or legacy version metadata) that the validator cannot read or convert.
@@ -195,12 +194,10 @@ Errors against an older schema
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``older_schema_validation``
 
-*Applies when:* validating against a saved older JSON Schema.
+*Applies when:* ``suews validate --dry-run --schema-version`` or ``validate_single_file`` names an older schema version.
 
-Reports structural JSON Schema errors when checking a file explicitly against a
-saved older schema version. A schema that cannot be generated for that version,
-or an unexpected error in the check, is reported as an internal error and
-leaves the check incomplete, keeping the errors found before it.
+Checked against an older saved schema named with ``--schema-version``, the file
+must match that schema; when the check cannot be done, the report says so.
 
 .. container:: rulebook-refs
 

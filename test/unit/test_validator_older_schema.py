@@ -148,7 +148,9 @@ def test_an_internal_failure_keeps_the_findings_before_it(tmp_path, monkeypatch)
         "field.missing",
         "validator.internal_error",
     ]
-    assert report.issues[-1].message == "validator broke"
+    assert report.issues[-1].message == (
+        "Validation could not finish: RuntimeError: validator broke"
+    )
     assert report.issues[-1].rule_id == "older_schema_validation"
     record = _record(report)
     assert (record["status"], record["verdict"], record["issue_count"]) == (
@@ -156,7 +158,7 @@ def test_an_internal_failure_keeps_the_findings_before_it(tmp_path, monkeypatch)
         "incomplete",
         2,
     )
-    assert record["error"] == "validator broke"
+    assert record["error"] == "RuntimeError: validator broke"
     assert report.verdict == "incomplete"
 
 
@@ -290,6 +292,10 @@ def test_the_dry_run_reports_a_failed_generation_on_each_file(tmp_path, monkeypa
     assert [(e["file"], e["code_name"], e["issue_code"]) for e in payload["errors"]] == [
         (str(path), "VALIDATION_FAILED", "validator.internal_error") for path in paths
     ]
+    assert all(
+        e["message"].startswith("Validation could not finish: the JSON Schema")
+        for e in payload["errors"]
+    )
     assert [f["verdict"] for f in payload["data"]["files"]] == ["incomplete"] * 2
 
 

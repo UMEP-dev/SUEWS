@@ -1544,14 +1544,11 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     # being scheduled on every clean configuration.
     "file_not_found": RuleMetadata(
         rule_id="file_not_found",
-        description=(
-            "Reports when the requested configuration file path does not exist "
-            "before YAML loading begins."
-        ),
+        description="A configuration given as a path must exist.",
         category="PIPELINE",
         blocking_class="invariant",
         fix="none",
-        when_description="configuration path does not exist",
+        when_description="the configuration is given as a path",
         level="config_runnable",
         kind="diagnostic",
         codes=("document.not_found",),
@@ -1566,7 +1563,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         blocking_class="invariant",
         fix="none",
         when_description=(
-            "the configuration is given as a path and something exists there"
+            "the configuration is given as a path and something exists there "
+            "(a directory, or a link that cannot be followed, counts)"
         ),
         level="config_runnable",
         kind="diagnostic",
@@ -1676,16 +1674,17 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     "older_schema_validation": RuleMetadata(
         rule_id="older_schema_validation",
         description=(
-            "Reports structural JSON Schema errors when checking a file "
-            "explicitly against a saved older schema version. A schema that "
-            "cannot be generated for that version, or an unexpected error in "
-            "the check, is reported as an internal error and leaves the check "
-            "incomplete, keeping the errors found before it."
+            "Checked against an older saved schema named with "
+            "``--schema-version``, the file must match that schema; when the "
+            "check cannot be done, the report says so."
         ),
         category="PIPELINE",
         blocking_class="invariant",
         fix="none",
-        when_description="validating against a saved older JSON Schema",
+        when_description=(
+            "``suews validate --dry-run --schema-version`` or "
+            "``validate_single_file`` names an older schema version"
+        ),
         level="config_runnable",
         kind="diagnostic",
         codes=(

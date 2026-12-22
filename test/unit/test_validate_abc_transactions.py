@@ -9,6 +9,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import subprocess
 import sys
 import time
@@ -803,8 +804,10 @@ def test_an_interrupt_during_the_clean_up_says_the_new_outputs_are_in_place(
     assert {Path(path).name for path in published} <= set(after)
 
 
-@pytest.mark.parametrize("when", ["waiting-for-the-lock", "releasing-the-lock"])
-def test_an_interrupt_at_the_lock_says_what_is_on_disk(source, monkeypatch, when):
+@pytest.mark.parametrize(
+    "when", ["staging", "waiting-for-the-lock", "releasing-the-lock"]
+)
+def test_an_interrupt_around_the_lock_says_what_is_on_disk(source, monkeypatch, when):
     """Before the lock nothing was replaced; at its release everything was."""
     from supy.data_model.validation.pipeline import orchestrator as engine
 
@@ -818,14 +821,22 @@ def test_an_interrupt_at_the_lock_says_what_is_on_disk(source, monkeypatch, when
         yield
         raise KeyboardInterrupt("injected interrupt")
 
+    def interrupted_write(*args, **kwargs):
+        raise KeyboardInterrupt("injected interrupt")
+
     with monkeypatch.context() as patch:
-        patch.setattr(engine, "_abc_publication_lock", interrupted_lock)
+        if when == "staging":
+            patch.setattr(
+                engine, "JSON_REPORT_WRITER", SimpleNamespace(write=interrupted_write)
+            )
+        else:
+            patch.setattr(engine, "_abc_publication_lock", interrupted_lock)
         result = _run("suews", source, "off", out_format="json")
 
     envelope = json.loads(result.stdout)
     error, = envelope["errors"]
     assert (error["code"], error["rule_id"]) == (2003, "pipeline_exception")
-    if when == "waiting-for-the-lock":
+    if when != "releasing-the-lock":
         assert "the earlier outputs were left as they were" in error["message"]
         assert _products(source) == before
         assert envelope["data"]["report_file"] is None

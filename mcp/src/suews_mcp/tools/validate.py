@@ -62,8 +62,11 @@ def validate_config(
     configuration names, outside the project root, and a document with
     unsafe aliases or a duplicated key, are refused by the tool itself.
 
-    Each finding carries the engine's ``issue_code`` beside the envelope
-    ``code``.
+    Each entry of ``errors`` and ``warnings`` is one finding: its ``file``,
+    the integer ``code`` and ``code_name``, the ``message``, ``severity``,
+    ``rule_id``, the problem's ``issue_code`` and the ``yaml_path`` it is
+    about. ``data.files`` holds one record per file with its ``verdict``,
+    ``findings`` and ``rule_evaluations`` (one record per rule).
 
     What is **not** checked by default: forcing-file content (run
     ``suews validate --dry-run --forcing on <path>`` from the CLI) or runtime

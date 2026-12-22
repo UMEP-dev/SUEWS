@@ -196,7 +196,12 @@ def _schema_issue(error) -> Issue:
 
 def internal_error_issue(message: str) -> Issue:
     """Report that the older-schema check itself failed."""
-    return _issue(INTERNAL_ERROR, message, RULE_ID, verdict="incomplete")
+    return _issue(
+        INTERNAL_ERROR,
+        f"Validation could not finish: {message}",
+        RULE_ID,
+        verdict="incomplete",
+    )
 
 
 def _load(path: Path) -> Any:
@@ -316,7 +321,7 @@ def structural_phase(
         try:
             ended = _check(path, schema or {}, issues)
         except Exception as exc:
-            error = str(exc)
+            error = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
             issues.append(internal_error_issue(error))
             ended = "incomplete"
     phase = PhaseReport(phase="A", issues=issues, yaml_in=str(path))

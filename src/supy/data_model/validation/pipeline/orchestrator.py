@@ -126,66 +126,82 @@ def _publish_abc_outputs(
     covers backups through rollback, so a failed invocation cannot restore
     its backups over a later successful publisher's files.
     """
-    with _abc_publication_lock(report_path):
-        backups = {}
-        for index, destination in enumerate(outputs):
-            if destination.is_dir() and not destination.is_symlink():
-                raise IsADirectoryError(destination)
-            if os.path.lexists(destination):
-                backup = workspace / f"previous_{index}"
-                shutil.copy2(destination, backup, follow_symlinks=False)
-                backups[destination] = backup
-        published = []
-        try:
-            for index, (destination, source) in enumerate(outputs.items()):
-                if source is None:
-                    published.append(destination)
-                    destination.unlink(missing_ok=True)
+    left = "unchanged"
+    try:
+        with _abc_publication_lock(report_path):
+            backups = {}
+            for index, destination in enumerate(outputs):
+                if destination.is_dir() and not destination.is_symlink():
+                    raise IsADirectoryError(destination)
+                if os.path.lexists(destination):
+                    backup = workspace / f"previous_{index}"
+                    shutil.copy2(destination, backup, follow_symlinks=False)
+                    backups[destination] = backup
+            left = None  # Until every replacement is done, or undone.
+            _replace_outputs(outputs, backups, workspace)
+            left = "replaced"
+    except KeyboardInterrupt as exc:
+        # What the interruption left on disk, for the caller's message.
+        if not hasattr(exc, "outputs_left"):
+            exc.outputs_left = left
+        raise
+
+
+def _replace_outputs(
+    outputs: dict[Path, Path | None], backups: dict[Path, Path], workspace: Path
+) -> None:
+    """Replace each output, putting *backups* back if one replacement fails."""
+    published = []
+    try:
+        for index, (destination, source) in enumerate(outputs.items()):
+            if source is None:
+                published.append(destination)
+                destination.unlink(missing_ok=True)
+            else:
+                # Keep the staged evidence even if a later replacement fails.
+                candidate = workspace / f"publish_{index}"
+                shutil.copy2(source, candidate)
+                published.append(destination)
+                os.replace(candidate, destination)
+    except BaseException as exc:
+        restore_errors: list[tuple[Path, OSError]] = []
+        for destination in reversed(published):
+            try:
+                if destination in backups:
+                    os.replace(backups[destination], destination)
                 else:
-                    # Keep the staged evidence even if a later replacement fails.
-                    candidate = workspace / f"publish_{index}"
-                    shutil.copy2(source, candidate)
-                    published.append(destination)
-                    os.replace(candidate, destination)
-        except BaseException as exc:
-            restore_errors: list[tuple[Path, OSError]] = []
-            for destination in reversed(published):
-                try:
-                    if destination in backups:
-                        os.replace(backups[destination], destination)
-                    else:
-                        destination.unlink(missing_ok=True)
-                except OSError as restore_exc:
-                    # Continue best-effort restoration of remaining outputs
-                    # without masking the original publication failure.
-                    restore_errors.append((destination, restore_exc))
-            if not restore_errors:
-                if isinstance(exc, KeyboardInterrupt):
-                    exc.outputs_left = "unchanged"
-                raise
-            details = "; ".join(
-                f"{destination}: {restore_exc}"
-                for destination, restore_exc in restore_errors
-            )
-            note = f"Rollback failed for {details}"
-            exc.add_note(note)
+                    destination.unlink(missing_ok=True)
+            except OSError as restore_exc:
+                # Continue best-effort restoration of remaining outputs
+                # without masking the original publication failure.
+                restore_errors.append((destination, restore_exc))
+        if not restore_errors:
             if isinstance(exc, KeyboardInterrupt):
-                # Click reduces a bare interrupt to "Aborted!", which would
-                # hide outputs left in an inconsistent state. Carry them, with
-                # the retained backups, to the CLI renderer.
-                interrupted = ABCPublicationInterrupted(
-                    exc,
-                    [
-                        UnrestoredOutput(
-                            destination, str(restore_exc), backups.get(destination)
-                        )
-                        for destination, restore_exc in restore_errors
-                    ],
-                    workspace,
-                )
-                interrupted.add_note(note)
-                raise interrupted from exc
+                exc.outputs_left = "unchanged"
             raise
+        details = "; ".join(
+            f"{destination}: {restore_exc}"
+            for destination, restore_exc in restore_errors
+        )
+        note = f"Rollback failed for {details}"
+        exc.add_note(note)
+        if isinstance(exc, KeyboardInterrupt):
+            # Click reduces a bare interrupt to "Aborted!", which would
+            # hide outputs left in an inconsistent state. Carry them, with
+            # the retained backups, to the CLI renderer.
+            interrupted = ABCPublicationInterrupted(
+                exc,
+                [
+                    UnrestoredOutput(
+                        destination, str(restore_exc), backups.get(destination)
+                    )
+                    for destination, restore_exc in restore_errors
+                ],
+                workspace,
+            )
+            interrupted.add_note(note)
+            raise interrupted from exc
+        raise
 
 
 @dataclass(frozen=True)
@@ -325,9 +341,13 @@ def _write_outputs(
         replacing = True
         _publish_abc_outputs(publish_map, workspace, final_report)
     except BaseException as exc:
-        for report, before in zip(phases, named_before):
-            for name, value in before.items():
-                setattr(report, name, value)
+        if getattr(exc, "outputs_left", None) == "replaced":
+            # Interrupted while releasing the lock: the new files are in place.
+            exc.published = (final_report, final_yaml if document is not None else None)
+        else:
+            for report, before in zip(phases, named_before):
+                for name, value in before.items():
+                    setattr(report, name, value)
         if isinstance(exc, OSError):
             raise ABCOutputError(exc, workspace) from exc
         if not replacing:
@@ -469,8 +489,8 @@ def _interrupted_message(exc: BaseException) -> str:
     rollback could not restore, or a bare ``KeyboardInterrupt``, whose
     ``outputs_left`` says that the earlier outputs are as they were
     (``"unchanged"``) or that the new ones are all in place
-    (``"replaced"``). Without it (a second interruption stopped the
-    rollback, for example) neither is claimed.
+    (``"replaced"``). When it is absent or None (a second interruption
+    stopped the rollback, for example) neither is claimed.
     """
     unrestored = getattr(exc, "unrestored", None)
     if not unrestored:

@@ -14,6 +14,7 @@ from pathlib import Path
 from click.testing import CliRunner
 import jsonschema
 import pytest
+import yaml
 
 from supy.cmd.validate_config import cli, validate_single_file
 from supy.data_model.configuration import publisher
@@ -319,6 +320,36 @@ def _schema_2000_1(monkeypatch):
         "generate_json_schema",
         lambda version=None, include_internal=False: _SCHEMA,
     )
+
+
+def test_counter_example_cx13_a_missing_field_is_reported(tmp_path):
+    """CX13: a field the generated schema requires, removed, is reported missing.
+
+    The example named ``lat``, which has a default and so is not required;
+    a weekend profile (``holiday``) is.
+    """
+    sample = (
+        Path(__file__).parents[2] / "src" / "supy" / "sample_data" / "sample_config.yml"
+    ).read_text(encoding="utf-8")
+    config = yaml.safe_load(sample)
+    del config["sites"][0]["properties"]["snow"]["snow_profile_24hr"]["holiday"]
+    path = _write(tmp_path / "config.yml", yaml.safe_dump(config))
+
+    result = CliRunner().invoke(
+        cli, ["--dry-run", "--schema-version", "2026.5", "--format", "json", str(path)]
+    )
+
+    assert result.exit_code == 1, result.output
+    (record,) = json.loads(result.stdout)["data"]["files"]
+    (finding,) = [
+        f for f in record["findings"] if f["rule_id"] == "older_schema_validation"
+    ]
+    assert "'holiday' is a required property" in finding["message"]
+    assert finding["yaml_path"] == "sites[0].properties.snow.snow_profile_24hr"
+    (evaluation,) = [
+        r for r in record["rule_evaluations"] if r["rule_id"] == "older_schema_validation"
+    ]
+    assert (evaluation["status"], evaluation["verdict"]) == ("completed", "needs_input")
 
 
 @pytest.mark.usefixtures("_schema_2000_1")

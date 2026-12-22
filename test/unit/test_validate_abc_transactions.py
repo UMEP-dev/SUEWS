@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from importlib.resources import files
 import io
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -800,6 +801,38 @@ def test_an_interrupt_during_the_clean_up_says_the_new_outputs_are_in_place(
     assert after != before
     published = [envelope["data"][key] for key in ("report_file", "updated_yaml")]
     assert {Path(path).name for path in published} <= set(after)
+
+
+@pytest.mark.parametrize("when", ["waiting-for-the-lock", "releasing-the-lock"])
+def test_an_interrupt_at_the_lock_says_what_is_on_disk(source, monkeypatch, when):
+    """Before the lock nothing was replaced; at its release everything was."""
+    from supy.data_model.validation.pipeline import orchestrator as engine
+
+    _success(_run("suews", source, "suggest"), "suggest")
+    before = _products(source)
+
+    @contextmanager
+    def interrupted_lock(report_path):
+        if when == "waiting-for-the-lock":
+            raise KeyboardInterrupt("injected interrupt")
+        yield
+        raise KeyboardInterrupt("injected interrupt")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(engine, "_abc_publication_lock", interrupted_lock)
+        result = _run("suews", source, "off", out_format="json")
+
+    envelope = json.loads(result.stdout)
+    error, = envelope["errors"]
+    assert (error["code"], error["rule_id"]) == (2003, "pipeline_exception")
+    if when == "waiting-for-the-lock":
+        assert "the earlier outputs were left as they were" in error["message"]
+        assert _products(source) == before
+        assert envelope["data"]["report_file"] is None
+    else:
+        assert "the new outputs were written" in error["message"]
+        assert _products(source) != before
+        assert envelope["data"]["report_file"] is not None
 
 
 def test_a_second_interrupt_during_rollback_claims_nothing_about_the_outputs(

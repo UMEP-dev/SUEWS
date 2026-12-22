@@ -602,24 +602,31 @@ def test_counter_example_cx7_text_that_is_not_utf8_in_a_batch(
 ) -> None:
     """CX7: a Latin-1 byte and a UTF-16LE file with BOM are each read_error.
 
-    ``config.yml`` after them is still checked; exit 1.
+    The byte is refused wherever it is: ``bad3.yml`` ends with it, past the
+    first block the YAML reader would decode. ``config.yml`` after them is
+    still checked; exit 1.
     """
     bad1 = _write(tmp_path / "bad1.yml", b"# caf\xe9\n" + _SAMPLE)
     bad2 = _write(
         tmp_path / "bad2.yml", b"\xff\xfe" + _SAMPLE.decode("utf-8").encode("utf-16-le")
     )
+    bad3 = _write(tmp_path / "bad3.yml", _SAMPLE + b"\n# caf\xe9\n")
     present = _write(tmp_path / "config.yml")
 
-    code, payload = _json_run([*_ROUTES[route], "--format", "json", bad1, bad2, present])
+    code, payload = _json_run([
+        *_ROUTES[route], "--format", "json", bad1, bad2, bad3, present,
+    ])
 
     assert code == 1
     assert _admission_errors(payload) == [
         ("bad1.yml", "INVALID_YAML", "read_error"),
         ("bad2.yml", "INVALID_YAML", "read_error"),
+        ("bad3.yml", "INVALID_YAML", "read_error"),
     ]
     assert [(Path(f["file"]).name, f["valid"]) for f in payload["data"]["files"]] == [
         ("bad1.yml", False),
         ("bad2.yml", False),
+        ("bad3.yml", False),
         ("config.yml", True),
     ]
 

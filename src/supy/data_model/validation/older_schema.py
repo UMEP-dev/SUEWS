@@ -200,14 +200,19 @@ def internal_error_issue(message: str) -> Issue:
 
 
 def _load(path: Path) -> Any:
-    """Read *path* as YAML with the loader the check has always used."""
-    with open(path, encoding="utf-8") as stream:
-        try:
-            return load_user_yaml(stream)
-        except (yaml.YAMLError, GraphError, UnicodeDecodeError):
-            raise
-        except ValueError as exc:
-            raise yaml.YAMLError(str(exc)) from exc
+    """Read *path* as YAML with the loader the check has always used.
+
+    The whole text is decoded before it is parsed: the YAML reader decodes a
+    stream block by block, and reports a bad byte after the first block as a
+    syntax error.
+    """
+    text = path.read_text(encoding="utf-8")
+    try:
+        return load_user_yaml(text)
+    except (yaml.YAMLError, GraphError):
+        raise
+    except ValueError as exc:
+        raise yaml.YAMLError(str(exc)) from exc
 
 
 def _check(path: Path, schema: Mapping[str, Any], issues: list[Issue]) -> str:

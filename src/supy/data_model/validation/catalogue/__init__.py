@@ -81,6 +81,7 @@ DEFAULT_RULE_ORDER = (
     "site_required_scheme_fields",
     "roughness_length_order",
     "forcing_height_above_roughness",
+    "forcing_height_above_computed_roughness",
     "site_scheme_scalars_present",
     "dls_schedule_mismatch",
     "irrigation_engine_inputs_present",

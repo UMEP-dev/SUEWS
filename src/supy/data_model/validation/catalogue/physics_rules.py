@@ -1477,12 +1477,11 @@ def initial_dectr_porosity(site) -> float:
 
 
 def seasonal_dectr_porosities(site) -> tuple[float, ...]:
-    """Return porosities deciduous trees can reach in a run, lowest to highest.
+    """Return the lowest and highest porosity deciduous trees can reach in a run.
 
     Mirrors ``update_Veg``, which keeps the porosity between
     ``porosity_min_deciduous`` and ``porosity_max_deciduous``, and within 0.1
-    to 0.9. Values between the limits are returned too, because the RSL branch
-    can be active only there. Empty without deciduous trees or usable limits.
+    to 0.9. Empty without deciduous trees or without usable limits.
     """
     dectr = site.model_surface("dectr")
     if not isinstance(dectr, Mapping) or not (site.surface_sfr("dectr") or 0.0) > 0.0:
@@ -1493,11 +1492,7 @@ def seasonal_dectr_porosities(site) -> tuple[float, ...]:
     )
     if lowest is None or highest is None or lowest > highest:
         return ()
-    lowest, highest = max(lowest, 0.1), min(highest, 0.9)
-    steps = 16
-    return tuple(
-        lowest + (highest - lowest) * step / steps for step in range(steps + 1)
-    )
+    return max(lowest, 0.1), min(highest, 0.9)
 
 
 def _rsl_plan_areas(site, porosity_dectr: float) -> tuple[float, float, float]:
@@ -1638,6 +1633,40 @@ def validate_forced_rsl_canopy(context) -> List[ValidationResult]:
     return results
 
 
+def _highest_rsl_canopy(
+    site, rslmethod_val: int | None
+) -> tuple[float | None, float | None]:
+    """Return the highest ``zH_RSL`` of a run and the deciduous porosity giving it.
+
+    The canopy height rises or falls steadily with the porosity while the RSL
+    branch is active. It is therefore highest at the start, at a limit of the
+    porosity, or just inside the plan area index at which the branch switches.
+    """
+    initial = initial_dectr_porosity(site)
+    porosities = [initial, *seasonal_dectr_porosities(site)]
+    if len(porosities) > 1:
+        lowest, highest = porosities[1:]
+        w_bldg, w_evetr, _ = _rsl_plan_areas(site, initial)
+        sfr_dectr = site.surface_sfr("dectr")
+        for bound in (RSL_PAI_LOWER, RSL_PAI_UPPER):
+            switch = 1.0 - (bound - w_bldg - w_evetr) / sfr_dectr
+            porosities += [
+                porosity
+                for porosity in (switch - 1e-6, switch + 1e-6)
+                if lowest <= porosity <= highest
+            ]
+    return max(
+        (
+            (height, porosity)
+            for porosity in porosities
+            if (height := _effective_rsl_canopy_height(site, rslmethod_val, porosity))
+            is not None
+        ),
+        key=lambda pair: pair[0],
+        default=(None, None),
+    )
+
+
 @RulesRegistry.add_rule(
     "forcing_height",
     category="FORCING",
@@ -1745,19 +1774,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
             )
             continue
 
-        # The highest canopy the trees can give, not only the one at the start.
-        zh_by_porosity = [
-            (height, porosity)
-            for porosity in (
-                initial_dectr_porosity(site),
-                *seasonal_dectr_porosities(site),
-            )
-            if (height := _effective_rsl_canopy_height(site, rslmethod_val, porosity))
-            is not None
-        ]
-        zh_rsl, porosity_zh = max(
-            zh_by_porosity, key=lambda pair: pair[0], default=(None, None)
-        )
+        zh_rsl, porosity_zh = _highest_rsl_canopy(site, rslmethod_val)
         zh_season = (
             f" once the porosity of the deciduous trees reaches {porosity_zh:.2g}"
             if porosity_zh not in {None, initial_dectr_porosity(site)}

@@ -27,13 +27,13 @@
 kernel:
   14:  # negative roughness length, displacement height or z - zd
     stops: 3
-    refused_by: [data_model, forcing_height_above_roughness, forcing_height]
+    refused_by: [data_model, forcing_height_above_roughness, forcing_height_above_computed_roughness, forcing_height]
     known_gap: >-
       With roughness method 4, the displacement height itself is negative where
       buildings and trees cover about 1 % of the site or less, whatever z is.
   17:  # z - zd not above the roughness length
     stops: 1
-    refused_by: [forcing_height_above_roughness, forcing_height]
+    refused_by: [forcing_height_above_roughness, forcing_height_above_computed_roughness, forcing_height]
   21:  # missing or NaN net radiation passed to OHM
     stops: 2
     refused_by: [forcing_check]

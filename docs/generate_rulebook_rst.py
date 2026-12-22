@@ -886,6 +886,7 @@ _RULE_TITLES: dict[str, str] = {
     "conductance_parameters_present": "Surface conductance parameters",
     "forcing_height": "Forcing measurement height",
     "forcing_height_above_roughness": "Forcing height above roughness",
+    "forcing_height_above_computed_roughness": "Forcing height above computed roughness",
     "dls_timezone_fix": "Site time zone from location",
     "active_scheme_nulls": "Empty values read by active schemes",
     "hourly_profile_complete": "Complete hourly profiles",

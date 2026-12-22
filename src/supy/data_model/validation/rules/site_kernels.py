@@ -58,7 +58,9 @@ def _indexed_site_mappings(raw_data: Any) -> list[tuple[int, Mapping[str, Any]]]
         ]
     if isinstance(sites, Sequence) and not isinstance(sites, (str, bytes)):
         return [
-            (idx, site) for idx, site in enumerate(sites) if isinstance(site, Mapping)
+            (idx, site)
+            for idx, site in enumerate(sites)
+            if isinstance(site, Mapping)
         ]
     return []
 
@@ -259,21 +261,7 @@ _SMOOTH_ROUGHNESS_LENGTH: Mapping[str, float] = {
     "water": 0.0005,
 }
 #: Frontal to plan area of a tree crown: ``fai_coef_tree_crown`` in the kernel.
-_CROWN_FRONTAL_RATIO = 2.0 * 0.65 / (math.pi * 0.25)
-
-
-def modelled_frontal_area_index(
-    fractions: Mapping[str, float], height_bldgs: float, surface_area: float
-) -> dict[str, float]:
-    """Return the frontal area index per surface as ``frontal_area_index: modelled``.
-
-    Tree values are those of a solid crown, before the crown porosity.
-    """
-    return {
-        "bldgs": math.sqrt(fractions["bldgs"] / surface_area) * height_bldgs,
-        "evetr": _CROWN_FRONTAL_RATIO * fractions["evetr"],
-        "dectr": _CROWN_FRONTAL_RATIO * fractions["dectr"],
-    }
+CROWN_FRONTAL_RATIO = 2.0 * 0.65 / (math.pi * 0.25)
 
 
 def computed_roughness_heights(

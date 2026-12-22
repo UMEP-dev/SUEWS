@@ -547,6 +547,7 @@ _HEIGHT_CASES = _params(
             "model.physics.roughness_length_momentum": "macdonald",
             f"{_ZDM}.value": 39.5,
         },
+        status="not_applicable",
     ),
     # Independent counter-examples.
     Case(
@@ -569,6 +570,7 @@ _HEIGHT_CASES = _params(
             "model.physics.roughness_length_momentum": "variable",
             f"{_ZDM}.value": 39.5,
         },
+        status="not_applicable",
     ),
     Case("roughness-omitted", {f"{_ZDM}.value": 39.5}, remove=(_Z0M,)),
     Case(
@@ -635,8 +637,16 @@ _DEFAULT_POROSITY = {
 }
 
 _COMPUTED_HEIGHT_CASES = _params(
-    "forcing_height_above_roughness",
+    "forcing_height_above_computed_roughness",
     # Issue examples (#3040).
+    Case("sample-is-fixed", {}, status="not_applicable"),
+    Case(
+        "sample-macdonald-ignores-zdm-in",
+        {_MOMENTUM: "macdonald", f"{_ZDM}.value": 39.5},
+    ),
+    Case(
+        "sample-variable-ignores-zdm-in", {_MOMENTUM: "variable", f"{_ZDM}.value": 39.5}
+    ),
     Case("variable-below-computed", {**_TALL_EVERGREENS, _MOMENTUM: "variable"}, (_Z,)),
     Case(
         "lambdap-below-computed",
@@ -758,6 +768,14 @@ _DENSE = {
     f"{_Z}.value": 14.3,
 }
 
+_SWITCH = {
+    **_RSL_DECIDUOUS,
+    **_cover(paved=0.794, evetr=0.1, dectr=0.106),
+    f"{_LAND}evetr.height_evergreen_tree.value": 30.0,
+    f"{_LAND}dectr.height_deciduous_tree.value": 3.0,
+    **_porosity(0.9, 0.1, 0.9),
+}
+
 _CANOPY_HEIGHT_CASES = _params(
     "forcing_height",
     # Issue examples (#3040).
@@ -794,6 +812,10 @@ _CANOPY_HEIGHT_CASES = _params(
         (_Z,),
     ),
     Case("rsl-not-in-dense-leaf", _DENSE),
+    # Beyond both: the canopy is highest where the RSL profile switches on, at a
+    # plan area index of 0.1; z lies just below and just above 21.36 m.
+    Case("rsl-switches-on-below", {**_SWITCH, f"{_Z}.value": 21.3}, (_Z,)),
+    Case("rsl-switches-on-above", {**_SWITCH, f"{_Z}.value": 21.4}),
     # Beyond both: the RSL profile is active only between the limits.
     Case(
         "rsl-only-between-limits",
@@ -990,7 +1012,7 @@ def test_messages_name_the_facts_the_issues_ask_for() -> None:
     ("rule_id", "edits", "facts"),
     [
         pytest.param(
-            "forcing_height_above_roughness",
+            "forcing_height_above_computed_roughness",
             _TALL_DECIDUOUS,
             ("(9)", "displacement height (13.44 m)", "roughness length (1.921 m)")
             + ("must exceed 15.36", "deciduous trees reaches 0.1"),

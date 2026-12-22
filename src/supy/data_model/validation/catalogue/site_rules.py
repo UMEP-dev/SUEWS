@@ -47,6 +47,7 @@ from ..required_fields import (
     LAND_COVER_SURFACES,
     WATER_USE_MODELLED,
 )
+from ..rules.advisory import estimate_building_fai
 from ..rules.hard_invariants import (
     ROUGHNESS_ELEMENT_FIELDS,
     check_dls_doy_pair,
@@ -55,6 +56,7 @@ from ..rules.hard_invariants import (
 )
 from ..rules.site_kernels import (
     CONDUCTANCE_CRITICAL_PARAMS,
+    CROWN_FRONTAL_RATIO,
     FIELD_MISSING,
     FIELD_NO_VALUE,
     check_dls_schedule_mismatch,
@@ -68,7 +70,6 @@ from ..rules.site_kernels import (
     conductance_missing_message,
     find_missing_conductance_params,
     forcing_height_gap_too_small,
-    modelled_frontal_area_index,
     scalar_value_code,
     site_missing_properties_message,
     site_required_field_names,
@@ -443,7 +444,70 @@ def validate_roughness_length_order(
             continue
         finding = check_roughness_length_order(z0m, zdm, site.model_name)
         if finding is not None:
-            results.append(_error(site, "z0m_in", "value.wrong_order", finding))
+            results.append(
+                _error(site, "z0m_in", "value.wrong_order", finding)
+            )
+    return results
+
+
+def _fixed_roughness(view: TypedConfigView) -> bool:
+    return resolve_roughness_mom_code(_flat_physics(view)) == 1
+
+
+@RulesRegistry.add_rule(
+    "forcing_height_above_roughness",
+    category="SITE",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        "model.physics.roughness_length_momentum",
+        "sites.*.properties.z",
+        "sites.*.properties.z0m_in",
+        "sites.*.properties.zdm_in",
+        *_SITE_IDENTITY_READS,
+    ),
+    switch_paths=("model.physics.roughness_length_momentum",),
+    when=_fixed_roughness,
+    when_description="roughness_length_momentum is fixed (1)",
+    level="config_runnable",
+    codes=("value.wrong_order",),
+)
+def validate_forcing_height_above_roughness(
+    context: ValidationContext,
+) -> list[ValidationResult]:
+    """Keep ``z`` above ``zdm_in`` by more than the roughness length ``z0m_in``.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per site where ``z - zdm_in`` is too small.
+
+    Notes
+    -----
+    - The margin is the kernel's: ``z - zdm_in`` must exceed ``z0m_in`` times
+      ``exp(0.001)``.
+    - Roughness methods that compute the two heights have a check of their
+      own, ``forcing_height_above_computed_roughness``.
+    - A missing, null or non-numeric ``z``, ``zdm_in`` or ``z0m_in`` is left to
+      its own checks.
+    """
+    results: list[ValidationResult] = []
+    for site in _view(context).sites:
+        props = _properties(site)
+        if props is None or not all(key in props for key in ("z", "zdm_in", "z0m_in")):
+            continue
+        z, zdm, z0m = (
+            _field_value(props, "site", key) for key in ("z", "zdm_in", "z0m_in")
+        )
+        finding = check_forcing_height_gap(z, zdm, z0m, site.model_name)
+        if finding is not None:
+            results.append(_error(site, "z", "value.wrong_order", finding))
     return results
 
 
@@ -477,7 +541,11 @@ def _computed_roughness(
         area = as_float(site.scalar(site.properties, "surfacearea"))
         if area is None or area <= 0.0:
             return None
-        frontal = modelled_frontal_area_index(fractions, heights["bldgs"], area)
+        frontal = {
+            "bldgs": estimate_building_fai(heights["bldgs"], fractions["bldgs"], area),
+            "evetr": CROWN_FRONTAL_RATIO * fractions["evetr"],
+            "dectr": CROWN_FRONTAL_RATIO * fractions["dectr"],
+        }
     else:
         frontal = {name: fai for name, (_, fai) in inputs.items()}
     solidity = {
@@ -520,8 +588,12 @@ def _check_computed_roughness(
     )
 
 
+def _roughness_is_computed(view: TypedConfigView) -> bool:
+    return resolve_roughness_mom_code(_flat_physics(view)) in {2, 3, 4}
+
+
 @RulesRegistry.add_rule(
-    "forcing_height_above_roughness",
+    "forcing_height_above_computed_roughness",
     category="SITE",
     blocking_class="invariant",
     fix="none",
@@ -529,8 +601,6 @@ def _check_computed_roughness(
         "model.physics.roughness_length_momentum",
         "model.physics.frontal_area_index",
         "sites.*.properties.z",
-        "sites.*.properties.z0m_in",
-        "sites.*.properties.zdm_in",
         "sites.*.properties.surfacearea",
         "sites.*.properties.land_cover",
         "sites.*.initial_states.dectr.porosity_id",
@@ -538,21 +608,24 @@ def _check_computed_roughness(
     ),
     depends_on=("land_cover",),
     switch_paths=("model.physics.roughness_length_momentum",),
-    when_description="always",
+    when=_roughness_is_computed,
+    when_description=(
+        "roughness_length_momentum is variable (2), macdonald (3) or "
+        "lambdap_dependent (4)"
+    ),
     level="config_runnable",
-    codes=("forcing.height_below_canopy", "value.wrong_order"),
+    codes=("forcing.height_below_canopy",),
 )
-def validate_forcing_height_above_roughness(
+def validate_forcing_height_above_computed_roughness(
     context: ValidationContext,
 ) -> list[ValidationResult]:
-    """Keep ``z`` above the displacement height by more than the roughness length.
+    """Keep ``z`` above the computed displacement height by more than the roughness length.
 
-    With ``roughness_length_momentum: fixed`` the two heights are ``zdm_in`` and
-    ``z0m_in``. With the other methods they are the heights the model computes
-    from the land cover, the heights and frontal areas of buildings and trees,
-    and the porosity of the trees. The porosity of deciduous trees changes with
-    their leaves, so ``z`` must be high enough for every porosity they can reach
-    during a run, whatever the season of the run.
+    The model computes the two heights from the land cover, the heights and
+    frontal areas of buildings and trees, and the porosity of the trees. The
+    porosity of deciduous trees changes with their leaves, so ``z`` must be high
+    enough for every porosity they can reach during a run, whatever the season
+    of the run.
 
     Parameters
     ----------
@@ -577,19 +650,10 @@ def validate_forcing_height_above_roughness(
     results: list[ValidationResult] = []
     for site in view.sites:
         props = _properties(site)
-        if props is None or "z" not in props:
+        z = as_float(_field_value(props, "site", "z")) if props else None
+        if z is None:
             continue
-        z = _field_value(props, "site", "z")
-        finding = None
-        if method == 1 and all(key in props for key in ("zdm_in", "z0m_in")):
-            zdm, z0m = (
-                _field_value(props, "site", key) for key in ("zdm_in", "z0m_in")
-            )
-            message = check_forcing_height_gap(z, zdm, z0m, site.model_name)
-            if message is not None:
-                finding = _error(site, "z", "value.wrong_order", message)
-        elif method in (2, 3, 4) and (height := as_float(z)) is not None:
-            finding = _check_computed_roughness(site, height, method, fai_modelled)
+        finding = _check_computed_roughness(site, z, method, fai_modelled)
         if finding is not None:
             results.append(finding)
     return results
@@ -703,7 +767,9 @@ def validate_site_scheme_scalars_present(
                 {name: value}, active, site.model_name
             ):
                 results.append(
-                    _error(site, name, site_scheme_scalar_code(name, value), message)
+                    _error(
+                        site, name, site_scheme_scalar_code(name, value), message
+                    )
                 )
     return results
 
@@ -994,7 +1060,8 @@ def validate_irrigation_engine_inputs_present(
             )
         faut = (
             _UNCOERCIBLE
-            if irrigation is None or (site.index, "faut") in context.blocked_instances
+            if irrigation is None
+            or (site.index, "faut") in context.blocked_instances
             else _field_value(irrigation, "irrigation", "faut")
         )
         if faut is not _UNCOERCIBLE:

@@ -913,8 +913,8 @@ def test_invalid_snow_selector_direct_helpers_and_cli_stop_on_error(
     )
     assert result.exit_code == 1, result.output
     envelope = json.loads(result.output)
-    error_codes = [err.get("code") for err in envelope.get("errors", [])]
-    assert "experimental_features_restricted" not in error_codes, envelope
+    error_codes = [err.get("issue_code") for err in envelope.get("errors", [])]
+    assert "scheme.experimental" not in error_codes, envelope
     assert "experimental_features" not in [
         err.get("rule_id") for err in envelope.get("errors", [])
     ], envelope

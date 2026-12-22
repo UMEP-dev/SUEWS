@@ -1260,18 +1260,12 @@ def test_policy_clashes_rank_raw_spellings_once(
             assert result.exit_code == 1, result.output
             payload = json.loads(result.stdout)
             findings = payload["data"]["validation_report"]["findings"]
-            # The start-up refusal names itself by ``code``; findings by ``rule_id``.
-            all_codes = [e["code"] for e in payload["errors"]] + [
-                f.get("rule_id") for f in [*payload["errors"], *findings]
-            ]
+            rule_ids = [f.get("rule_id") for f in [*payload["errors"], *findings]]
             assert [(e["rule_id"], e["yaml_path"]) for e in payload["errors"]
                     if e["rule_id"] == "spelling_clash"] == [
                 ("spelling_clash", loser)
             ]
-            restricted = any(
-                c in {"experimental_features", "experimental_features_restricted"}
-                for c in all_codes
-            )
+            restricted = "experimental_features" in rule_ids
             if mode == "public":
                 assert restricted == bool(snow), payload
             else:

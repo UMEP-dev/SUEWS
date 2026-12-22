@@ -380,7 +380,10 @@ def test_public_abc_concurrent_write_failure_preserves_good_set_and_retries(sour
         assert failed.returncode == 1, failed.stdout + failed.stderr
         envelope = json.loads(failed.stdout)
         assert envelope["status"] == "error"
-        assert envelope["errors"][0]["code"] == "output_write_failed"
+        assert (envelope["errors"][0]["code_name"], envelope["errors"][0]["rule_id"]) == (
+            "FILE_WRITE_ERROR",
+            "pipeline_exception",
+        )
         assert "injected final JSON publication failure" in envelope["errors"][0]["message"]
         assert _products(source) == good_control
         evidence = Path(envelope["data"]["evidence_dir"])
@@ -632,9 +635,8 @@ def test_installed_validator_legacy_stream_usage_and_public_restriction(source):
     source.write_text(yaml.dump(payload, Dumper=_YAML_DUMPER, sort_keys=False), encoding="utf-8")
     restricted = _encoded_validate(source, [source, "--stop-on-error"], "cp1252")
     assert restricted.returncode == 1
-    assert "[X] Configuration contains experimental features restricted in public mode:" in restricted.stdout
-    assert "  - STEBBS is enabled" in restricted.stdout
-    assert "--mode dev" in restricted.stdout
+    assert "[X] Validation failed" in restricted.stdout
+    assert "scheme.experimental model.physics: STEBBS is enabled" in restricted.stdout
     assert "Traceback" not in usage.stderr + restricted.stderr
 
 
@@ -675,7 +677,10 @@ def test_public_abc_interrupt_with_failed_rollback_names_unrestored_outputs(
         envelope = json.loads(result.stdout)  # Exactly one envelope on stdout.
         assert envelope["status"] == "error"
         error, = envelope["errors"]
-        assert error["code"] == "output_publication_interrupted"
+        assert (error["code_name"], error["rule_id"]) == (
+            "FILE_WRITE_ERROR",
+            "pipeline_exception",
+        )
         assert str(report_txt) in error["message"]
         assert "injected interrupt during JSON publication" in error["message"]
         assert "injected rollback failure on the text report" in error["message"]

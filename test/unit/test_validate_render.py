@@ -204,7 +204,11 @@ DRY_RUN_CURRENT = {
     "unknown_field": (1, [(*_INVALID_VALUE, "field.unknown")]),
     "internal_error": (1, [(*_FAILED, "validator.internal_error")]),
 }
-#: The dry run against an older saved schema (``--schema-version``) on master.
+#: The dry run against an older saved schema (``--schema-version``) on master,
+#: except that a file is admitted as on every other route (gh#2874, owner
+#: decision): a name other than ``.yml``/``.yaml`` is refused, and a file that
+#: cannot be read is ``read_error`` (on master: read anyway, 1001, and
+#: ``document.yaml_syntax`` for text that is not UTF-8).
 DRY_RUN_OLDER = {
     "clean": (0, []),
     "no_model": (0, []),
@@ -213,9 +217,9 @@ DRY_RUN_OLDER = {
     "yaml_syntax": (1, [(*_INVALID_YAML, "document.yaml_syntax")]),
     "duplicate_key": (1, [(*_INVALID_YAML, "document.yaml_syntax")]),
     "graph_refusal": (1, [(*_FAILED, "document.invalid")]),
-    "non_utf8": (1, [(*_INVALID_YAML, "document.yaml_syntax")]),
-    "directory": (1, [(*_FAILED, "validator.internal_error")]),
-    "suffix": (0, []),
+    "non_utf8": (1, [(*_INVALID_YAML, "document.unreadable")]),
+    "directory": (1, [(*_READ_ERROR, "document.unreadable")]),
+    "suffix": (1, [(*_READ_ERROR, "document.unreadable")]),
 }
 #: ``validate_single_file`` for the current schema on master (codes as a set).
 SINGLE_FILE_CURRENT = {
@@ -243,7 +247,8 @@ SINGLE_FILE_CURRENT = {
     "unknown_field": (False, [(*_INVALID_VALUE, "field.unknown")]),
     "internal_error": (False, [(*_FAILED, "validator.internal_error")]),
 }
-#: ``validate_single_file`` against the caller's older schema on master.
+#: ``validate_single_file`` against the caller's older schema on master, with
+#: the same admission change as ``DRY_RUN_OLDER``.
 SINGLE_FILE_OLDER = {
     "clean": (True, []),
     "missing_and_unknown": (
@@ -255,8 +260,9 @@ SINGLE_FILE_OLDER = {
     "yaml_syntax": (False, [(*_INVALID_YAML, "document.yaml_syntax")]),
     "duplicate_key": (False, [(*_INVALID_YAML, "document.yaml_syntax")]),
     "graph_refusal": (False, [(*_FAILED, "document.invalid")]),
-    "non_utf8": (False, [(*_INVALID_YAML, "document.yaml_syntax")]),
-    "directory": (False, [(*_FAILED, "validator.internal_error")]),
+    "non_utf8": (False, [(*_INVALID_YAML, "document.unreadable")]),
+    "directory": (False, [(*_READ_ERROR, "document.unreadable")]),
+    "suffix": (False, [(*_READ_ERROR, "document.unreadable")]),
     "missing": (False, [(2001, "FILE_NOT_FOUND", "document.not_found")]),
 }
 

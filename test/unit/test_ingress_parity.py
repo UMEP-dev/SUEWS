@@ -298,7 +298,7 @@ def test_terminal_graph(route, case, tmp_path, monkeypatch):
         assert result.exit_code == 1 and reason in result.output
         assert "snow_use" not in result.output and "SPELLING_CLASH" not in result.output
         if route.endswith("table"):
-            assert "invalid_document" in result.output
+            assert "document.invalid" in result.output
         if route.endswith("json"):
             errors = json.loads(result.stdout)["errors"]
             assert [(i["rule_id"], i["yaml_path"]) for i in errors] == [
@@ -497,13 +497,15 @@ def _assert_cli(route, case, call, monkeypatch):
     rendered = []
     if route.endswith("table"):
         command = import_module("supy.cmd.validate_config")
-        render = command._render_pipeline_result
+        render = command._emit_full_result
 
-        def record(phases, *args, **kwargs):
-            rendered.extend((i.rule_id, i.yaml_path) for p in phases for i in p.issues)
-            return render(phases, *args, **kwargs)
+        def record(report, *args, **kwargs):
+            rendered.extend(
+                (i.rule_id, i.yaml_path) for p in report.phases for i in p.issues
+            )
+            return render(report, *args, **kwargs)
 
-        monkeypatch.setattr(command, "_render_pipeline_result", record)
+        monkeypatch.setattr(command, "_emit_full_result", record)
     result = call()
     assert result.exit_code == 1
     assert "INVALID_DOCUMENT" not in result.output
@@ -1160,7 +1162,7 @@ def test_malformed_tag(route, value, tmp_path):
         result = _call(route, None, path, None, text)
         assert result.exit_code == 1
         [error] = json.loads(result.stdout)["errors"]
-        assert error["code"] == "yaml_read_failed"
+        assert (error["code_name"], error["rule_id"]) == ("INVALID_YAML", "yaml_parse_error")
         assert "scalar" in error["message"]
     else:
         with pytest.raises(_yaml_io.InvalidScalarError) as caught:
@@ -1204,7 +1206,7 @@ def test_experimental_table(tmp_path):
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
     result = CliRunner().invoke(cli, ["--stop-on-error", "--format", "table", str(path)])
     assert result.exit_code == 1
-    assert "Values written in two places" in result.stdout
+    assert "field.spelling_clash model.control.output_file:" in result.stdout
     assert result.stdout.count("spelling_clash") == 1
 
 
@@ -1420,9 +1422,10 @@ def test_incompatible_collection_tag(route, text, column, tmp_path, monkeypatch)
         result = _call(route, None, path, None, text)
         assert result.exit_code == 1
         [error] = json.loads(result.stdout)["errors"]
-        # Public mode reports YAML read errors before entering the pipeline.
-        assert error["code"] == (
-            "yaml_read_failed" if route == "json" else "document.yaml_syntax"
+        # Both modes report the read error as the engine's finding.
+        assert (error["code_name"], error["issue_code"]) == (
+            "INVALID_YAML",
+            "document.yaml_syntax",
         )
         assert f"line 1, column {column + 1}" in error["message"]
     elif route.startswith("path"):
@@ -2043,8 +2046,10 @@ def test_r20_entry_issue_parity_across_routes(tmp_path):
     written = validate_config(path, write_outputs=True)
     assert expected <= {(i.code, i.yaml_path) for i in written.errors}
     result = CliRunner().invoke(cli, ["--format", "json", "--continue-on-error", str(path)])
-    assert result.exit_code == 1 and "pipeline_execution_failed" not in result.stdout
-    assert expected <= {(i["code"], i["yaml_path"]) for i in json.loads(result.stdout)["errors"]}
+    assert result.exit_code == 1
+    cli_errors = json.loads(result.stdout)["errors"]
+    assert not any(i["rule_id"] == "pipeline_exception" for i in cli_errors)
+    assert expected <= {(i["issue_code"], i["yaml_path"]) for i in cli_errors}
 
 
 def test_r20_graph_refusal_still_terminal(monkeypatch):
@@ -2301,11 +2306,13 @@ def test_r20_policy_stop_retains_displaced_error(tmp_path):
     result = CliRunner().invoke(cli, ["--format", "json", "--stop-on-error", str(path)])
     assert result.exit_code == 1
     errors = json.loads(result.stdout)["errors"]
-    assert errors[0]["code"] == "experimental_features_restricted"
+    # The engine's order: the clash and the displaced value found at the
+    # entry, then the policy error that stops the run.
     assert [i["rule_id"] for i in errors] == [
-        "experimental_features", "spelling_clash", "invalid_field_value",
+        "spelling_clash", "invalid_field_value", "experimental_features",
     ]
-    assert errors[-1]["yaml_path"] == "model.physics.storage_heat_method.ohm.include_qf"
+    assert errors[1]["yaml_path"] == "model.physics.storage_heat_method.ohm.include_qf"
+    assert errors[2]["issue_code"] == "scheme.experimental"
 
 
 @pytest.mark.parametrize("value", [None, 1, "x", [], {}, {"value": None}, {1: 2}])
@@ -2512,14 +2519,10 @@ def test_r23_authored_version_path(tmp_path, key, case):
         result = CliRunner().invoke(cli, ["--format", "json", *options, str(path)])
         assert result.exit_code == 1, result.output
         [error] = json.loads(result.stdout)["errors"]
-        if options:
-            # A dry-run entry is the finding itself, named by its yaml_path
-            # (gh#2874); the full command keeps its own entry until it moves.
-            assert error["yaml_path"] == key
-            assert "field" not in error and "schema_path" not in error
-        else:
-            assert error["field"] == error["schema_path"] == key
-            assert error["yaml_path"] == key
+        # Each route's entry is the finding itself, named by its yaml_path
+        # (gh#2874).
+        assert error["yaml_path"] == key
+        assert "field" not in error and "schema_path" not in error
 
 
 @pytest.mark.parametrize("status", [
@@ -2792,7 +2795,7 @@ def test_r25_yaml_admission(tmp_path, kind, nested):
         assert issue.code == expected
         for dry_run in (False, True):
             error = _validation_error(path, mode, dry_run)
-            assert error["issue_code" if dry_run else "code"] == expected
+            assert error["issue_code"] == expected
 
 
 @pytest.mark.parametrize("mode", ["public", "dev"])
@@ -2803,10 +2806,7 @@ def test_r25_parse_identity(tmp_path, mode):
     expected = "document.yaml_syntax"
     assert error["code_name"] == "INVALID_YAML"
     assert error["issue_code"] == expected
-    if mode == "public":
-        assert error["code"] == "yaml_read_failed"
-    else:
-        assert error["code"] == expected
+    assert error["code"] == 2004
 
 
 _FOLDS = [
@@ -3191,7 +3191,7 @@ def test_r26_parse_identity(tmp_path, mode):
     error = _validation_error(path, mode, False)
     assert error["issue_code"] == "document.yaml_syntax"
     assert error["code_name"] == "INVALID_YAML"
-    assert error["code"] == ("yaml_read_failed" if mode == "public" else error["issue_code"])
+    assert error["code"] == 2004
 
 
 @pytest.mark.parametrize("source", [".", "subdir"])

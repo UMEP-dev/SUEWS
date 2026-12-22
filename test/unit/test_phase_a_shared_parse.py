@@ -18,10 +18,9 @@ import yaml
 
 from supy._run_rust import config_to_engine_yaml  # ruff: ignore[import-private-name]
 from supy.cmd.suews_cli import cli as suews_cli
-from supy.cmd.validate_config import _experimental_features_restriction_with_data  # ruff: ignore[import-private-name]
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core._yaml_io import safe_dump_yaml, safe_load_yaml  # ruff: ignore[import-private-name]
-from supy.data_model.validation import validate_config
+from supy.data_model.validation import check_public_mode_restrictions, validate_config
 
 pytestmark = [
     pytest.mark.unit,
@@ -159,19 +158,13 @@ def test_published_yaml_loads_as_the_same_model_as_its_source(
     ) == _canonical_engine_dict(SUEWSConfig.from_yaml(str(source)))
 
 
-def test_experimental_restriction_helper_does_not_mutate_parsed_dict(
-    sample_yaml_text: str, tmp_path: Path
+def test_experimental_restriction_check_does_not_mutate_parsed_dict(
+    sample_yaml_text: str,
 ) -> None:
-    """Shared parsed YAML returned by the public-mode gate stays unmutated."""
-    source = tmp_path / "sample.yml"
-    source.write_text(sample_yaml_text, encoding="utf-8")
+    """The public-mode check leaves the parsed YAML it is given unmutated."""
+    parsed = yaml.load(sample_yaml_text, Loader=yaml.SafeLoader)
 
-    ok, restrictions, read_error, parsed = _experimental_features_restriction_with_data(
-        str(source), "public"
-    )
-    assert ok is True
-    assert restrictions == []
-    assert read_error is None
+    assert check_public_mode_restrictions(parsed) == []
     assert parsed == yaml.load(sample_yaml_text, Loader=yaml.SafeLoader)
 
 
@@ -398,9 +391,13 @@ def test_cli_phase_a_reports_mixed_legacy_and_canonical_soil_contracts(
 
     exit_code, envelope = _invoke_phase_a_cli(tmp_path, monkeypatch, source)
     assert exit_code == 1, envelope
-    report_text = Path(envelope["data"]["report_file"]).read_text(encoding="utf-8")
-    assert "Both legacy and canonical soil-moisture inputs were supplied" in report_text
-    assert "changed to soil_moisture" not in report_text
+    # The entry refuses the file before any document exists, so the
+    # findings are in the envelope and nothing is written.
+    assert envelope["data"]["report_file"] is None
+    findings_text = json.dumps(envelope["data"]["validation_report"]["findings"])
+    assert "Both legacy and canonical soil-moisture inputs were supplied" in findings_text
+    assert "changed to soil_moisture" not in findings_text
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["mixed_soil.yml"]
 
 
 # ---------------------------------------------------------------------------
@@ -492,7 +489,7 @@ def test_older_stebbs_master_spellings_are_extra_keys_not_restricted_features(
         tmp_path, monkeypatch, source, extra=("--stop-on-error",)
     )
     assert all(
-        error.get("code") != "experimental_features_restricted"
+        error.get("rule_id") != "experimental_features"
         for error in envelope.get("errors", [])
     ), envelope
     issues = envelope["data"]["validation_report"]["findings"]
@@ -517,21 +514,19 @@ def test_malformed_yaml_error_paths_across_cli_phase_a_and_loader(
     bad = (tmp_path / "malformed.yml").resolve()
     bad.write_text("invalid: yaml: content: [unclosed\n", encoding="utf-8")
 
-    # 1. Public CLI fails at the pre-Phase-A read gate
-    pub_code, pub_env = _invoke_phase_a_cli(tmp_path, monkeypatch, bad, mode="public")
-    assert pub_code == 1, pub_env
-    assert pub_env["status"] == "error"
-    assert pub_env["errors"][0]["code"] == "yaml_read_failed"
-
-    # 2. Dev CLI bypasses the public gate and fails inside the validator
-    dev_code, dev_env = _invoke_phase_a_cli(tmp_path, monkeypatch, bad, mode="dev")
-    assert dev_code == 1, dev_env
-    assert dev_env["status"] == "error"
-    dev_rule_ids = {
-        issue["rule_id"]
-        for issue in dev_env["data"]["validation_report"]["findings"]
-    }
-    assert "yaml_parse_error" in dev_rule_ids
+    # 1-2. Public and dev CLI both report the validator's parse finding
+    for mode in ("public", "dev"):
+        code, env = _invoke_phase_a_cli(tmp_path, monkeypatch, bad, mode=mode)
+        assert code == 1, env
+        assert env["status"] == "error"
+        assert (env["errors"][0]["code_name"], env["errors"][0]["rule_id"]) == (
+            "INVALID_YAML",
+            "yaml_parse_error",
+        )
+        rule_ids = {
+            issue["rule_id"] for issue in env["data"]["validation_report"]["findings"]
+        }
+        assert "yaml_parse_error" in rule_ids
 
     # 3. Direct validate_config reports yaml_parse_error
     direct_run = validate_config(str(bad), mode="dev", forcing="off")

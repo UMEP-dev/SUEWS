@@ -413,8 +413,7 @@ def _specialist_errors(context, view):
             "snow_use,soil_moisture,storage_heat}",
         ),
         *property_paths(
-            "land_cover.<land>.storage_drain_params.{drain_coef_1,drain_coef_2,"
-            "drain_eq}",
+            "land_cover.<land>.storage_drain_params.drain_eq",
             "land_cover.<surface>.waterdist.{to_<surface>,to_runoff,to_soilstore}",
             "land_cover.<land>.snowpack_limit",
             "land_cover.<surface>.{soil_density,soil_field_capacity}",
@@ -426,7 +425,13 @@ def _specialist_errors(context, view):
     judges_alone=property_paths(
         "land_cover.<surface>.ohm_coef.{summer_dry,summer_wet,winter_dry,"
         "winter_wet}.{a1,a2,a3}",
-        "land_cover.water.storage_drain_params.{drain_coef_1,drain_coef_2,drain_eq}",
+        "land_cover",
+        "land_cover.<surface>.{ohm_coef,storage_drain_params,thermal_layers}",
+        "land_cover.<vegetated>.lai",
+        "land_cover.<vegetated>.lai.lai_power",
+        "land_cover.<surface>.ohm_coef.{summer_dry,summer_wet,winter_dry,winter_wet}",
+        "land_cover.<surface>.storage_drain_params.{drain_coef_1,drain_coef_2}",
+        "land_cover.water.storage_drain_params.drain_eq",
         "land_cover.<surface>.storage_drain_params.{store_cap,store_max,store_min}",
         "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
         "land_cover.<surface>.{emis,irrigation_fraction,ohm_threshold_summer_winter,"

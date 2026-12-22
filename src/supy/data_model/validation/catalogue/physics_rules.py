@@ -133,6 +133,7 @@ def validate_spartacus_dependencies(
     blocking_class="invariant",
     fix="none",
     judges_alone=field_paths(
+        "model.physics",
         "model.physics.stebbs.{capacitance,enabled,setpoint}",
         "model.physics.{emissions,frontal_area_index,net_radiation,ohm_inc_qf,"
         "roughness_length_heat,roughness_length_momentum,roughness_sublayer,"

@@ -172,6 +172,10 @@ def _when_hourly(view):
         *property_paths("irrigation.daywat.<weekday>", "land_cover.<land>.sfr"),
     ),
     judges_alone=property_paths(
+        "anthropogenic_emissions.co2.{profile_human_activity_24hr,"
+        "profile_traffic_24hr}",
+        "anthropogenic_emissions.heat.{ahprof_24hr,popprof_24hr}",
+        "irrigation.{wuprofa_24hr,wuprofm_24hr}",
         "anthropogenic_emissions.co2.profile_human_activity_24hr.<day>",
         "anthropogenic_emissions.co2.profile_traffic_24hr.<day>",
         "anthropogenic_emissions.heat.ahprof_24hr.<day>",
@@ -259,6 +263,7 @@ def _when_emissions(view):
     blocking_class="invariant",
     reads=field_paths("sites.*.{name,gridiv}", "model.physics.emissions"),
     judges_alone=property_paths(
+        "anthropogenic_emissions.co2",
         "anthropogenic_emissions.co2.{profile_human_activity_24hr,"
         "profile_traffic_24hr}.<day>",
         "anthropogenic_emissions.co2.{fraction_fossil_fuel_heating,"

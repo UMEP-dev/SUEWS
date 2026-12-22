@@ -94,6 +94,7 @@ def validate_dimensions(context):
         *property_paths("land_cover.{evetr,dectr}.sfr"),
     ),
     judges_alone=property_paths(
+        "spartacus",
         "spartacus.{air_ext_lw,air_ext_sw,air_ssa_lw,air_ssa_sw,"
         "ground_albedo_dir_mult_fact,n_stream_lw_forest,n_stream_lw_urban,"
         "n_stream_sw_forest,n_stream_sw_urban,n_vegetation_region_forest,"
@@ -365,12 +366,14 @@ def _check_thermal(view):
     ),
     judges_alone=(
         *field_paths(
+            "sites.*.initial_states",
             "sites.*.initial_states.<surface>.{temperature,tin,tsfc}",
             "sites.*.initial_states.roofs.*.{temperature,tin,tsfc}",
             "sites.*.initial_states.walls.*.{temperature,tin,tsfc}",
         ),
         *property_paths(
             "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
+            "vertical_layers.{roofs,walls}.*.thermal_layers",
             "vertical_layers.roofs.*.soil_store_capacity",
             "vertical_layers.roofs.*.thermal_layers.{dz,k,rho_cp}",
             "vertical_layers.walls.*.soil_store_capacity",

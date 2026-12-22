@@ -532,6 +532,8 @@ def _unusual_setpoints(profile, *, heating):
     fix="none",
     reads=field_paths("sites.*.name", "model.physics.stebbs.{enabled,setpoint}"),
     judges_alone=property_paths(
+        "building_archetype.{profile_setpoint_temperature_cooling_air,"
+        "profile_setpoint_temperature_heating_air}",
         "building_archetype.profile_setpoint_temperature_cooling_air.<day>",
         "building_archetype.profile_setpoint_temperature_heating_air.<day>",
         "building_archetype.{setpoint_temperature_cooling_air,"
@@ -810,9 +812,12 @@ def _findings(site, parameter, code, errors):
         "model.physics.stebbs.enabled",
         "model.physics.{ehc_surface_coupling,storage_heat}",
     ),
-    judges_alone=property_paths(
-        "building_archetype",
-        "stebbs.temperature_air_indoor_initial",
+    judges_alone=(
+        "sites.*.properties",
+        *property_paths(
+            "{building_archetype,stebbs}",
+            "stebbs.temperature_air_indoor_initial",
+        ),
     ),
     switch_paths=(
         _STEBBS_MASTER,
@@ -1058,8 +1063,10 @@ _LEFT_TO_OTHER_CHECKS = frozenset(
         *STEBBS_PARAMETER_PATHS,
     ),
     judges_alone=(
+        "sites.*.properties",
         *(path for path in STEBBS_PARAMETER_PATHS if path not in _LEFT_TO_OTHER_CHECKS),
         *property_paths(
+            "{building_archetype,stebbs}",
             "building_archetype.profile_metabolism",
             "stebbs.{profile_appliance,profile_flow_hot_water}",
         ),
@@ -1120,6 +1127,8 @@ def check_required_parameters(context):
         "same_emissivity_roof,same_emissivity_wall}",
     ),
     judges_alone=property_paths(
+        "building_archetype",
+        "vertical_layers.{roofs,walls}",
         "building_archetype.{emissivity_roof_external,emissivity_wall_external,"
         "reflectivity_roof_external,reflectivity_wall_external}",
         "vertical_layers.roofs.*.{alb,emis}",

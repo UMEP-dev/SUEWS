@@ -222,6 +222,11 @@ class RuleMetadata:
     name what the check uses without judging: the labels of a site, the scheme
     switches and fractions that decide whether the check applies. A judged
     block whose fields are read one by one is not added to ``reads`` itself.
+
+    ``judges_on_load`` names further fields that the data model judges on their
+    own while it loads the file, and reports under this rule's ID. The check
+    itself does not read them, so they are not added to ``reads``.
+
     The field coverage page of the rulebook lists the judged fields.
 
     ``description`` is the user-facing explanation rendered in the generated
@@ -250,6 +255,7 @@ class RuleMetadata:
     codes: tuple[str, ...] = ()
     judges_alone: tuple[str, ...] = ()
     judges_together: tuple[str, ...] = ()
+    judges_on_load: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.blocking_class not in VALID_BLOCKING_CLASSES:
@@ -304,6 +310,7 @@ class RuleMetadata:
             )
         object.__setattr__(self, "judges_alone", tuple(self.judges_alone))
         object.__setattr__(self, "judges_together", tuple(self.judges_together))
+        object.__setattr__(self, "judges_on_load", tuple(self.judges_on_load))
         named = tuple(
             dict.fromkeys((*self.reads, *self.judges_alone, *self.judges_together))
         )
@@ -1133,6 +1140,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "model.physics.{net_radiation,storage_heat}",
         ),
         judges_alone=property_paths(
+            "vertical_layers",
             "vertical_layers.{building_frac,building_scale,height,ndepth,nlayer,"
             "veg_ext,veg_frac,veg_scale}",
             "vertical_layers.roofs.*.{alb,emis,roof_albedo_dir_mult_fact,state_limit,"
@@ -2504,6 +2512,7 @@ class RulesRegistry:
         reads: Sequence[str] = (),
         judges_alone: Sequence[str] = (),
         judges_together: Sequence[str] = (),
+        judges_on_load: Sequence[str] = (),
         writes: Sequence[str] = (),
         depends_on: Sequence[str] = (),
         read_when_paths: Sequence[str] = (),
@@ -2524,6 +2533,7 @@ class RulesRegistry:
             reads=tuple(reads),
             judges_alone=tuple(judges_alone),
             judges_together=tuple(judges_together),
+            judges_on_load=tuple(judges_on_load),
             writes=tuple(writes),
             depends_on=tuple(depends_on),
             read_when_paths=tuple(read_when_paths),

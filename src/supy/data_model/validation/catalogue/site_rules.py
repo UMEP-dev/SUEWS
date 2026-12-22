@@ -300,10 +300,14 @@ _SCHEME_SWITCHES = (
         ),
         *property_paths("land_cover.<surface>.sfr"),
     ),
-    judges_alone=property_paths(
-        "{anthropogenic_emissions,conductance,irrigation,land_cover,lumps}",
-        "{alt,pipecapacity,runofftowater,surfacearea,z,z0m_in,zdm_in}",
+    judges_alone=(
+        "sites.*.properties",
+        *property_paths(
+            "{anthropogenic_emissions,conductance,irrigation,land_cover,lumps}",
+            "{alt,pipecapacity,runofftowater,surfacearea,z,z0m_in,zdm_in}",
+        ),
     ),
+    judges_on_load=property_paths("{lat,lng,timezone}"),
     switch_paths=_SCHEME_SWITCHES,
     when_description="always; scheme blocks only where their scheme reads them",
     level="config_runnable",
@@ -1187,7 +1191,8 @@ def validate_irrigation_engine_inputs_present(
     blocking_class="advisory",
     fix="none",
     reads=field_paths("sites.*.{name,gridiv}"),
-    judges_alone=property_paths("conductance.{g_k,g_max,g_sm,s1,s2}"),
+    judges_alone=property_paths("conductance", "conductance.{g_k,g_max,g_sm,s1,s2}"),
+    judges_on_load=property_paths("conductance.{g_q_base,g_q_shape,g_t,kmax,th,tl}"),
     when_description="always",
     level="config_runnable",
     codes=(

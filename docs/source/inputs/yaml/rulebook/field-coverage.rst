@@ -11,9 +11,9 @@ limits it declares, when the model may read it, and the rules that judge it.
 Use it to see which checks a setting has, which settings have none, and
 where two rules judge the same one.
 
-- **Type and limits**: the limits written on the field itself. Any value
-  of the type is accepted where none is given. *Internal* marks a field
-  the model keeps for itself, which a configuration does not normally set.
+- **Type and limits**: the limits written on the field itself. Where none
+  is given, a rule may still refuse a value. *Internal* marks a field the
+  model keeps for itself, which a configuration does not normally set.
 - **Read when**: the options and site data under which the model may read
   the field. *Own* stands for the surface the field belongs to.
 - **Judged alone**: rules whose finding rests on the field's own value,
@@ -34,8 +34,9 @@ field: whether it is known, given where it must be, and of the right type.
 Fields with neither a limit nor a rule
 --------------------------------------
 
-The model may read these 59 fields, and nothing is checked but
-their type and, for some, that the number is finite.
+The model may read these 47 fields, and no limit or rule of
+their own applies: only their type is checked and, for some, that the
+number is finite.
 
 .. list-table:: Fields a configuration sets with neither a limit nor a rule
    :header-rows: 1
@@ -49,87 +50,39 @@ their type and, for some, that the number is finite.
    * - ``sites[*].initial_states.{evetr,dectr,grass}.gdd_id``
      - number
      - always
-     - -
+     - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`
    * - ``sites[*].initial_states.{evetr,dectr,grass}.sdd_id``
      - number
      - always
-     - -
+     - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`
    * - ``sites[*].properties.land_cover.water.soil_depth``
      - number
      - always
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
+     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
    * - ``sites[*].properties.land_cover.water.soil_store_capacity``
      - number
      - always
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
+     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
    * - ``sites[*].properties.land_cover.water.saturated_hydraulic_conductivity``
      - number
      - always
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
+     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
    * - ``sites[*].properties.snow.ohm_threshold_summer_winter``
      - number
      - snow_use is enabled
-     - -
+     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`, :ref:`Snow settings present <validation-rule-snow-block-present>`
    * - ``sites[*].properties.snow.ohm_threshold_wet_dry``
      - number
      - snow_use is enabled
-     - -
+     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`, :ref:`Snow settings present <validation-rule-snow-block-present>`
    * - ``sites[*].properties.snow.ohm_coef.{winter_dry,summer_wet,summer_dry}.{a1,a2,a3}``
      - number
      - snow_use is enabled
-     - -
-   * - ``sites[*].properties.anthropogenic_emissions.co2.emission_co2_point_source``
-     - number
-     - emissions is not observed or stebbs
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
-   * - ``sites[*].properties.anthropogenic_emissions.co2.emission_factor_energy_vehicle``
-     - number
-     - emissions is not observed or stebbs
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
-   * - ``sites[*].properties.anthropogenic_emissions.co2.emission_co2_metabolism_max``
-     - number
-     - emissions is not observed or stebbs
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
-   * - ``sites[*].properties.anthropogenic_emissions.co2.emission_heat_metabolism_max``
-     - number
-     - emissions is not observed or stebbs
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
-   * - ``sites[*].properties.anthropogenic_emissions.co2.emission_co2_metabolism_min``
-     - number
-     - emissions is not observed or stebbs
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
-   * - ``sites[*].properties.anthropogenic_emissions.co2.emission_heat_metabolism_min``
-     - number
-     - emissions is not observed or stebbs
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
-   * - ``sites[*].properties.conductance.g_q_base``
-     - number
-     - always
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
-   * - ``sites[*].properties.conductance.g_q_shape``
-     - number
-     - always
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
-   * - ``sites[*].properties.conductance.g_t``
-     - number
-     - always
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
-   * - ``sites[*].properties.conductance.kmax``
-     - number
-     - always
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
-   * - ``sites[*].properties.conductance.tl``
-     - number
-     - always
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
-   * - ``sites[*].properties.conductance.th``
-     - number
-     - always
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
+     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`, :ref:`Snow settings present <validation-rule-snow-block-present>`
    * - ``sites[*].properties.lumps.veg_type``
      - whole number
      - always
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
+     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
 
 Another 5 hold free text, which has no range to check: ``name``, ``schema_version``, ``description``, ``sites[*].name``, ``model.control.output.dir``.
 
@@ -196,9 +149,25 @@ Fields of ``sites[*]``
 Fields of ``sites[*].initial_states``
 -------------------------------------
 
+Rules on the block itself: :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`.
+
+Rules on ``bldgs``: :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`.
+
+Rules on ``bsoil``: :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`.
+
+Rules on ``dectr``: :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`.
+
+Rules on ``evetr``: :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`.
+
+Rules on ``grass``: :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`.
+
+Rules on ``paved``: :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`.
+
 Rules on ``roofs``: :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
 
 Rules on ``walls``: :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
+
+Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`.
 
 .. list-table:: Fields of sites[*].initial_states (125 fields)
    :header-rows: 1
@@ -459,6 +428,8 @@ Rules on ``walls``: :ref:`Vertical layer dimensions <validation-rule-vertical-la
 Fields of ``sites[*].properties``
 ---------------------------------
 
+Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`.
+
 .. list-table:: Fields of sites[*].properties (15 fields)
    :header-rows: 1
    :widths: 24 16 22 19 19
@@ -472,12 +443,12 @@ Fields of ``sites[*].properties``
    * - ``lat``
      - number: ``>= -90`` and ``<= 90``
      - always
-     - :ref:`Site location <validation-rule-geographic>`
+     - :ref:`Site location <validation-rule-geographic>`, :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
      - :ref:`Daylight saving dates <validation-rule-dls-schedule-mismatch>`, :ref:`Site time zone from location <validation-rule-dls-timezone-fix>`, :ref:`Site location <validation-rule-geographic>`, :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`, :ref:`Irrigation season window <validation-rule-irrigation>`, :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`
    * - ``lng``
      - number: ``>= -180`` and ``<= 180``
      - always
-     - :ref:`Site location <validation-rule-geographic>`
+     - :ref:`Site location <validation-rule-geographic>`, :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
      - :ref:`Daylight saving dates <validation-rule-dls-schedule-mismatch>`, :ref:`Site time zone from location <validation-rule-dls-timezone-fix>`, :ref:`Site location <validation-rule-geographic>`, :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`
    * - ``alt``
      - number: ``>= 0``
@@ -487,7 +458,7 @@ Fields of ``sites[*].properties``
    * - ``timezone``
      - option or number
      - always
-     - :ref:`Site location <validation-rule-geographic>`
+     - :ref:`Site location <validation-rule-geographic>`, :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
      - :ref:`Site time zone from location <validation-rule-dls-timezone-fix>`, :ref:`Output time zone and daylight saving <validation-rule-output-daylight-timezone>`
    * - ``surfacearea``
      - number: ``> 0``
@@ -548,9 +519,13 @@ Fields of ``sites[*].properties``
 Fields of ``sites[*].properties.vertical_layers``
 -------------------------------------------------
 
-Rules on ``roofs``: :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
+Rules on the block itself: :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
 
-Rules on ``walls``: :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
+Rules on ``roofs``: :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
+
+Rules on ``{roofs,walls}[*].thermal_layers``: :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`.
+
+Rules on ``walls``: :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
 
 .. list-table:: Fields of sites[*].properties.vertical_layers (26 fields)
    :header-rows: 1
@@ -661,9 +636,27 @@ Rules on ``walls``: :ref:`Vertical layer dimensions <validation-rule-vertical-la
 Fields of ``sites[*].properties.land_cover``
 --------------------------------------------
 
-Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`.
+Rules on the block itself: :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`.
 
-Rules on ``{paved,bldgs,evetr,dectr,grass,bsoil}.storage_drain_params``: :ref:`Drainage settings present <validation-rule-drainage-blocks-present>`.
+Rules on ``<surface>.ohm_coef``: :ref:`Land cover fractions and parameters <validation-rule-land-cover>`.
+
+Rules on ``<surface>.ohm_coef.summer_dry``: :ref:`Land cover fractions and parameters <validation-rule-land-cover>`.
+
+Rules on ``<surface>.ohm_coef.summer_wet``: :ref:`Land cover fractions and parameters <validation-rule-land-cover>`.
+
+Rules on ``<surface>.ohm_coef.winter_dry``: :ref:`Land cover fractions and parameters <validation-rule-land-cover>`.
+
+Rules on ``<surface>.ohm_coef.winter_wet``: :ref:`Land cover fractions and parameters <validation-rule-land-cover>`.
+
+Rules on ``{paved,bldgs,evetr,dectr,grass,bsoil}.storage_drain_params``: :ref:`Drainage settings present <validation-rule-drainage-blocks-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`.
+
+Rules on ``<surface>.thermal_layers``: :ref:`Land cover fractions and parameters <validation-rule-land-cover>`.
+
+Rules on ``{evetr,dectr,grass}.lai``: :ref:`Land cover fractions and parameters <validation-rule-land-cover>`.
+
+Rules on ``{evetr,dectr,grass}.lai.lai_power``: :ref:`Land cover fractions and parameters <validation-rule-land-cover>`.
+
+Rules on ``water.storage_drain_params``: :ref:`Land cover fractions and parameters <validation-rule-land-cover>`.
 
 Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-rule-water-distribution-routing>`.
 
@@ -890,12 +883,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.storage_drain_params.drain_coef_1``
      - number
      - always
-     - :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`
+     - :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.storage_drain_params.drain_coef_2``
      - number
      - always
-     - :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`
+     - :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``{bldgs,evetr,dectr,grass,bsoil}.waterdist.to_paved``
      - number: ``>= 0`` and ``<= 1``
@@ -1291,6 +1284,8 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
 Fields of ``sites[*].properties.soil_observation``
 --------------------------------------------------
 
+Rules on the block itself: :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`.
+
 .. list-table:: Fields of sites[*].properties.soil_observation (4 fields)
    :header-rows: 1
    :widths: 24 16 22 19 19
@@ -1324,6 +1319,8 @@ Fields of ``sites[*].properties.soil_observation``
 
 Fields of ``sites[*].properties.snow``
 --------------------------------------
+
+Rules on the block itself: :ref:`Snow settings present <validation-rule-snow-block-present>`.
 
 Rules on ``snow_profile_24hr``: :ref:`Snow settings present <validation-rule-snow-block-present>`.
 
@@ -1448,6 +1445,16 @@ Fields of ``sites[*].properties.anthropogenic_emissions``
 
 Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`.
 
+Rules on ``co2``: :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`.
+
+Rules on ``co2.profile_human_activity_24hr``: :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
+
+Rules on ``co2.profile_traffic_24hr``: :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
+
+Rules on ``heat.ahprof_24hr``: :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
+
+Rules on ``heat.popprof_24hr``: :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
+
 .. list-table:: Fields of sites[*].properties.anthropogenic_emissions (45 fields)
    :header-rows: 1
    :widths: 24 16 22 19 19
@@ -1471,52 +1478,52 @@ Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-
    * - ``co2.emission_co2_point_source``
      - number
      - emissions is not observed or stebbs
-     - -
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
      - -
    * - ``co2.emission_factor_co2_fuel``
      - number
      - emissions is not observed or stebbs
-     - :ref:`CO2 fuel factors <validation-rule-co2-parameters-present>`
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`CO2 fuel factors <validation-rule-co2-parameters-present>`
      - -
    * - ``co2.emission_factor_energy_vehicle``
      - number
      - emissions is not observed or stebbs
-     - -
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
      - -
    * - ``co2.fraction_fossil_fuel_heating``
      - number: ``>= 0`` and ``<= 1``
      - emissions is not observed or stebbs
-     - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`CO2 fuel factors <validation-rule-co2-parameters-present>`
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`CO2 fuel factors <validation-rule-co2-parameters-present>`
      - -
    * - ``co2.fraction_fossil_fuel_non_heating``
      - number: ``>= 0`` and ``<= 1``
      - emissions is not observed or stebbs
-     - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`CO2 fuel factors <validation-rule-co2-parameters-present>`
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`CO2 fuel factors <validation-rule-co2-parameters-present>`
      - -
    * - ``co2.emission_co2_metabolism_max``
      - number
      - emissions is not observed or stebbs
-     - -
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
      - -
    * - ``co2.emission_heat_metabolism_max``
      - number
      - emissions is not observed or stebbs
-     - -
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
      - -
    * - ``co2.emission_co2_metabolism_min``
      - number
      - emissions is not observed or stebbs
-     - -
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
      - -
    * - ``co2.emission_heat_metabolism_min``
      - number
      - emissions is not observed or stebbs
-     - -
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
      - -
    * - ``co2.type_traffic_rate``
      - number
      - emissions is not observed or stebbs
-     - :ref:`Traffic rate basis <validation-rule-traffic-rate-basis>`
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Traffic rate basis <validation-rule-traffic-rate-basis>`
      - -
    * - ``co2.profile_human_activity_24hr.{working_day,holiday}``
      - one entry per time of day (number): each ``>= 1`` and ``<= 2``
@@ -1558,6 +1565,10 @@ Fields of ``sites[*].properties.irrigation``
 --------------------------------------------
 
 Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`.
+
+Rules on ``wuprofa_24hr``: :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
+
+Rules on ``wuprofm_24hr``: :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
 
 .. list-table:: Fields of sites[*].properties.irrigation (23 fields)
    :header-rows: 1
@@ -1613,7 +1624,7 @@ Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-
 Fields of ``sites[*].properties.conductance``
 ---------------------------------------------
 
-Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`.
+Rules on the block itself: :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`, :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`.
 
 .. list-table:: Fields of sites[*].properties.conductance (11 fields)
    :header-rows: 1
@@ -1638,17 +1649,17 @@ Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-
    * - ``g_q_base``
      - number
      - always
-     - -
+     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
      - -
    * - ``g_q_shape``
      - number
      - always
-     - -
+     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
      - -
    * - ``g_t``
      - number
      - always
-     - -
+     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
      - -
    * - ``g_sm``
      - number
@@ -1658,7 +1669,7 @@ Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-
    * - ``kmax``
      - number
      - always
-     - -
+     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
      - -
    * - ``s1``
      - number
@@ -1673,20 +1684,24 @@ Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-
    * - ``tl``
      - number
      - always
-     - -
+     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
      - -
    * - ``th``
      - number
      - always
-     - -
+     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
      - -
 
 Fields of ``sites[*].properties.building_archetype``
 ----------------------------------------------------
 
-Rules on the block itself: :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`.
+Rules on the block itself: :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`.
 
 Rules on ``profile_metabolism``: :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`.
+
+Rules on ``profile_setpoint_temperature_cooling_air``: :ref:`Heating and cooling setpoints <validation-rule-setpoint>`.
+
+Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling setpoints <validation-rule-setpoint>`.
 
 .. list-table:: Fields of sites[*].properties.building_archetype (70 fields)
    :header-rows: 1
@@ -2032,6 +2047,8 @@ Rules on ``profile_metabolism``: :ref:`Required STEBBS inputs <validation-rule-s
 Fields of ``sites[*].properties.stebbs``
 ----------------------------------------
 
+Rules on the block itself: :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`.
+
 Rules on ``profile_appliance``: :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`.
 
 Rules on ``profile_flow_hot_water``: :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`.
@@ -2310,6 +2327,8 @@ Rules on ``profile_flow_hot_water``: :ref:`Required STEBBS inputs <validation-ru
 Fields of ``sites[*].properties.spartacus``
 -------------------------------------------
 
+Rules on the block itself: :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`.
+
 .. list-table:: Fields of sites[*].properties.spartacus (16 fields)
    :header-rows: 1
    :widths: 24 16 22 19 19
@@ -2440,6 +2459,8 @@ Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-
 Fields of ``model.physics``
 ---------------------------
 
+Rules on the block itself: :ref:`Required physics options <validation-rule-physics-params>`.
+
 .. list-table:: Fields of model.physics (30 fields)
    :header-rows: 1
    :widths: 24 16 22 19 19
@@ -2456,7 +2477,7 @@ Fields of ``model.physics``
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Required physics options <validation-rule-physics-params>`
      - :ref:`Compatible physics options <validation-rule-option-dependencies>`
    * - ``kdown_split_method``
-     - option: one of 4 options
+     - option: one of ``forcing``, ``constant``, ``perez``, ``reindl``
      - always
      - -
      - -
@@ -2471,22 +2492,22 @@ Fields of ``model.physics``
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Required physics options <validation-rule-physics-params>`
      - :ref:`Compatible physics options <validation-rule-option-dependencies>`
    * - ``storage_heat``
-     - option: one of 8 options
+     - option: one of ``observed``, ``ohm``, ``ehc``, ``dyohm``, ``stebbs``, ``dyohm_building``
      - always
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Required physics options <validation-rule-physics-params>`
      - :ref:`Compatible physics options <validation-rule-option-dependencies>`
    * - ``ohm_inc_qf``
-     - option: one of 2 options
+     - option: one of ``exclude``, ``include``
      - storage_heat is ohm or dyohm_building
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Required physics options <validation-rule-physics-params>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`
      - :ref:`Compatible physics options <validation-rule-option-dependencies>`
    * - ``ehc_surface_coupling``
-     - option: one of 2 options
+     - option: one of ``explicit``, ``implicit``
      - storage_heat is ehc
      - :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`
      - -
    * - ``control_ehc_stability``
-     - option: one of 3 options
+     - option: one of ``off``, ``relax``, ``secant``
      - ehc_surface_coupling is implicit, and storage_heat is ehc
      - :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`
      - -
@@ -2506,32 +2527,32 @@ Fields of ``model.physics``
      - :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`
      - -
    * - ``roughness_length_momentum``
-     - option: one of 5 options
+     - option: one of ``fixed``, ``variable``, ``macdonald``, ``lambdap_dependent``
      - always
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Required physics options <validation-rule-physics-params>`
      - :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`
    * - ``roughness_length_heat``
-     - option: one of 5 options
+     - option: one of ``B82``, ``K09``, ``VG00``, ``K07``, ``adaptive``
      - always
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Required physics options <validation-rule-physics-params>`
      - -
    * - ``stability``
-     - option: one of 5 options
+     - option: one of ``hoegstrom``, ``CN98``, ``BH71``
      - always
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Required physics options <validation-rule-physics-params>`
      - :ref:`Compatible physics options <validation-rule-option-dependencies>`
    * - ``soil_moisture``
-     - option: one of 2 options
+     - option: one of ``modelled``, ``observed``
      - always
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Required physics options <validation-rule-physics-params>`
      - -
    * - ``water_use``
-     - option: one of 2 options
+     - option: one of ``modelled``, ``observed``
      - always
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Required physics options <validation-rule-physics-params>`
      - -
    * - ``laimethod``
-     - option: one of 2 options
+     - option: one of ``observed``, ``modelled``
      - always
      - -
      - -
@@ -2541,27 +2562,27 @@ Fields of ``model.physics``
      - -
      - -
    * - ``roughness_sublayer``
-     - option: one of 3 options
+     - option: one of ``most``, ``HF08``, ``variable``
      - always
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Required physics options <validation-rule-physics-params>`
      - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Compatible physics options <validation-rule-option-dependencies>`
    * - ``frontal_area_index``
-     - option: one of 2 options
+     - option: one of ``observed``, ``modelled``
      - always
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Required physics options <validation-rule-physics-params>`
      - -
    * - ``roughness_sublayer_level``
-     - option: one of 3 options
+     - option: one of ``none``, ``basic``, ``detailed``
      - always
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Required physics options <validation-rule-physics-params>`
      - -
    * - ``surface_conductance``
-     - option: one of 2 options
+     - option: one of ``J11``, ``W16``
      - always
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Required physics options <validation-rule-physics-params>`
      - -
    * - ``snow_use``
-     - option: one of 2 options
+     - option: one of ``disabled``, ``enabled``
      - always
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Experimental schemes in use <validation-rule-experimental-features>`, :ref:`Required physics options <validation-rule-physics-params>`
      - -
@@ -2571,32 +2592,32 @@ Fields of ``model.physics``
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Experimental schemes in use <validation-rule-experimental-features>`, :ref:`Required physics options <validation-rule-physics-params>`
      - :ref:`Compatible physics options <validation-rule-option-dependencies>`
    * - ``stebbs.capacitance``
-     - option: one of 3 options
+     - option: one of ``default``, ``provided``, ``parameterise``
      - stebbs.enabled is true
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Required physics options <validation-rule-physics-params>`
      - :ref:`Compatible physics options <validation-rule-option-dependencies>`
    * - ``stebbs.setpoint``
-     - option: one of 3 options
+     - option: one of ``constant``, ``dependent``, ``scheduled``
      - stebbs.enabled is true
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Required physics options <validation-rule-physics-params>`
      - -
    * - ``stebbs.same_albedo_wall``
-     - option: one of 2 options
+     - option: one of ``disabled``, ``enabled``
      - never
      - :ref:`Facet albedos not checked <validation-rule-same-albedo>`
      - :ref:`Unused window or external-wall inputs <validation-rule-wwr-wall-window-cleanup>`
    * - ``stebbs.same_albedo_roof``
-     - option: one of 2 options
+     - option: one of ``disabled``, ``enabled``
      - never
      - :ref:`Facet albedos not checked <validation-rule-same-albedo>`
      - -
    * - ``stebbs.same_emissivity_wall``
-     - option: one of 2 options
+     - option: one of ``disabled``, ``enabled``
      - never
      - :ref:`Facet emissivities not checked <validation-rule-same-emissivity>`
      - :ref:`Unused window or external-wall inputs <validation-rule-wwr-wall-window-cleanup>`
    * - ``stebbs.same_emissivity_roof``
-     - option: one of 2 options
+     - option: one of ``disabled``, ``enabled``
      - never
      - :ref:`Facet emissivities not checked <validation-rule-same-emissivity>`
      - -
@@ -2650,7 +2671,7 @@ Fields of ``model.control``
      - -
      - :ref:`Forcing files readable and valid <validation-rule-forcing-data>`, :ref:`Forcing covers the run period <validation-rule-run-period>`
    * - ``output.format``
-     - option: one of 2 options
+     - option: one of ``txt``, ``parquet``
      - always
      - -
      - -
@@ -2675,7 +2696,7 @@ Fields of ``model.control``
      - -
      - -
    * - ``output.timestamp_reference``
-     - option: one of 4 options
+     - option: one of ``follow``, ``utc``, ``local_standard_time``, ``daylight``
      - always
      - -
      - :ref:`Output time zone and daylight saving <validation-rule-output-daylight-timezone>`, :ref:`Output interval and clocks <validation-rule-output-stream-chunk>`, :ref:`Restart and streaming output settings <validation-rule-restart-readiness>`
@@ -2690,7 +2711,7 @@ Fields of ``model.control``
      - :ref:`Forcing files readable and valid <validation-rule-forcing-data>`, :ref:`Observed longwave radiation forcing <validation-rule-net-radiation-observed-ldown-sample-forcing>`
      - :ref:`Forcing files readable and valid <validation-rule-forcing-data>`, :ref:`Forcing covers the run period <validation-rule-run-period>`
    * - ``forcing.timestamp_reference``
-     - option: one of 2 options
+     - option: one of ``local_standard_time``, ``utc``
      - always
      - -
      - :ref:`Output interval and clocks <validation-rule-output-stream-chunk>`, :ref:`Restart and streaming output settings <validation-rule-restart-readiness>`

@@ -51,7 +51,7 @@ def _findings(site, parameter, errors):
         *field_paths("sites.*.{name,gridiv}", "model.physics.snow_use"),
         *property_paths("land_cover.<surface>.sfr"),
     ),
-    judges_alone=property_paths("snow.snow_profile_24hr"),
+    judges_alone=property_paths("snow", "snow.snow_profile_24hr"),
     switch_paths=(_SWITCH,),
     when=_active,
     when_description="snow_use is enabled",
@@ -137,6 +137,8 @@ def validate_snow_parameters(context):
     blocking_class="experimental_feature",
     reads=field_paths("sites.*.{name,gridiv}", "model.physics.snow_use"),
     judges_alone=field_paths(
+        "sites.*.initial_states",
+        "sites.*.initial_states.<surface>",
         "sites.*.initial_states.<surface>.{icefrac,snowdens,snowfrac,snowpack,"
         "snowwater}",
         "sites.*.initial_states.snowalb",

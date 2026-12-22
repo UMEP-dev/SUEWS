@@ -1318,9 +1318,7 @@ def _render_problem_codes_page(
                 else:
                     rids = sorted(owners[code], key=lambda r: _rule_title(r).lower())
                     if rids:
-                        refs = [
-                            _rule_link(rid) for rid in rids
-                        ]
+                        refs = [_rule_link(rid) for rid in rids]
                         if len(refs) <= _MAX_INLINE_REPORTERS:
                             lines.append(f"      *Reported by:* {', '.join(refs)}")
                         else:

@@ -3,8 +3,9 @@
 The page is the configuration side of the validator: for each field the schema
 declares, its type and limits, when the model reads it, and the rules that
 judge it. Everything on it comes from what the code already declares: the
-data model, its ``read_when`` conditions, and the ``judges_alone`` and
-``judges_together`` declarations of the rule catalogue (gh#3062).
+data model, its ``read_when`` conditions, and the ``judges_alone``,
+``judges_together`` and ``judges_on_load`` declarations of the rule catalogue
+(gh#3062).
 
 ``generate_rulebook_rst.py`` writes the page with the rest of the rulebook.
 """
@@ -19,8 +20,13 @@ from types import UnionType
 from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
 from pydantic import BaseModel
+from pydantic.fields import FieldInfo
 
-from supy.data_model.core.physics_written import describe_options, readable_forms
+from supy.data_model.core.physics_written import (
+    WRITTEN_FORMS,
+    describe_options,
+    readable_forms,
+)
 from supy.data_model.core.read_when import IRRIGATION_WEEKDAYS
 from supy.data_model.validation.catalogue import RuleMetadata
 from supy.data_model.validation.read_conditions import (
@@ -126,65 +132,94 @@ def _type_text(arm: Any) -> str:
     ]
 
 
-def _options_text(arm: Any) -> str:
-    """Return the fixed set of values *arm* stands for, or an empty string."""
+def _options_text(arm: Any, name: str) -> str:
+    """Return the fixed set of values *arm* gives the field, or an empty string.
+
+    Options nested in a family, such as the net radiation schemes, are counted.
+    A code that no file can name is left out.
+    """
     if get_origin(arm) is Literal:
-        return "one of " + ", ".join(f"``{value}``" for value in get_args(arm))
-    if isinstance(arm, type) and issubclass(arm, Enum):
-        return f"one of {len(arm)} options"
-    return "``true`` or ``false``" if arm is bool else ""
+        options = list(get_args(arm))
+    elif isinstance(arm, type) and issubclass(arm, Enum):
+        options = (
+            list(readable_forms(name).values())
+            if name in WRITTEN_FORMS
+            else [member.value for member in arm]
+        )
+    else:
+        return "``true`` or ``false``" if arm is bool else ""
+    if any(isinstance(option, Mapping) for option in options):
+        return f"one of {len(options)} options"
+    return "one of " + ", ".join(f"``{option}``" for option in options)
 
 
-def _bounds_text(metadata: Iterable[Any]) -> str:
-    """Return the numeric, length and pattern limits held in *metadata*."""
+def _constraints(annotation: Any) -> list[Any]:
+    """Return the constraints written inside *annotation* on the value itself.
+
+    Those on the entries of a list or a profile are left to ``_entry_bounds``.
+    """
+    if get_origin(annotation) is Annotated:
+        held, *metadata = get_args(annotation)
+        own = [
+            inner for item in metadata for inner in getattr(item, "metadata", [item])
+        ]
+        return own + _constraints(held)
+    if get_origin(annotation) in {Union, UnionType}:
+        held = get_args(annotation)
+    elif isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        held = annotation.__pydantic_generic_metadata__.get("args", ())
+    else:
+        return []
+    return [item for arg in held for item in _constraints(arg)]
+
+
+def _bounds_text(constraints: Iterable[Any]) -> str:
+    """Return the numeric, length and pattern limits among *constraints*.
+
+    Raises
+    ------
+    ValueError
+        If a constraint has no wording here, so that the page cannot omit it.
+    """
     parts: list[str] = []
-    for item in metadata:
-        parts.extend(
+    for item in constraints:
+        found = [
             f"``{sign} {getattr(item, name):g}``"
             for name, sign in _BOUNDS.items()
             if getattr(item, name, None) is not None
-        )
-        parts.extend(
+        ]
+        found += [
             f"{word} {getattr(item, name)} entries"
             for name, word in _LENGTHS.items()
             if getattr(item, name, None) is not None
-        )
+        ]
         if getattr(item, "pattern", None) is not None:
-            parts.append(f"pattern ``{item.pattern}``")
-    return " and ".join(parts)
+            found.append(f"pattern ``{item.pattern}``")
+        if not found:
+            raise ValueError(f"no wording for the field constraint {item!r}")
+        parts += found
+    return " and ".join(dict.fromkeys(parts))
 
 
 def _entry_bounds(annotation: Any) -> str:
     """Return the limits placed on each entry of a list or a profile."""
     for arm in _arms(annotation):
-        if get_origin(arm) not in {list, dict}:
-            continue
-        stack = [get_args(arm)[-1]]
-        while stack:
-            held = stack.pop()
-            if get_origin(held) is Annotated:
-                metadata = [
-                    inner
-                    for item in held.__metadata__
-                    for inner in getattr(item, "metadata", [item])
-                ]
-                if text := _bounds_text(metadata):
-                    return f"each {text}"
-            stack.extend(
-                arg for arg in get_args(held) if get_origin(held) is not Literal
-            )
+        if get_origin(arm) in {list, dict} and (
+            text := _bounds_text(_constraints(get_args(arm)[-1]))
+        ):
+            return f"each {text}"
     return ""
 
 
-def _type_and_limits(node: FieldNode) -> tuple[str, str]:
-    info = node.owner.model_fields[node.name]
+def _type_and_limits(name: str, info: FieldInfo) -> tuple[str, str]:
+    """Return the type of the field *name* in words, and the limits it declares."""
     arms = _arms(info.annotation)
     types = list(dict.fromkeys(map(_type_text, arms)))
     # Options beside a free number or text do not limit what the field takes.
-    options = [_options_text(arm) for arm in arms]
+    options = [_options_text(arm, name) for arm in arms]
     limits = [
         "; ".join(dict.fromkeys(options)) if all(options) else "",
-        _bounds_text(info.metadata),
+        _bounds_text([*info.metadata, *_constraints(info.annotation)]),
         _entry_bounds(info.annotation),
     ]
     return " or ".join(types), "; ".join(filter(None, limits))
@@ -204,13 +239,14 @@ def field_coverage(catalogue: Mapping[str, RuleMetadata]) -> list[FieldCoverage]
     alone: dict[str, list[str]] = {}
     together: dict[str, list[str]] = {}
     for rule_id, meta in sorted(catalogue.items()):
-        for path in meta.judges_alone:
+        for path in dict.fromkeys((*meta.judges_alone, *meta.judges_on_load)):
             alone.setdefault(path, []).append(rule_id)
         for path in meta.judges_together:
             together.setdefault(path, []).append(rule_id)
     rows: list[FieldCoverage] = []
     for path, node in _field_nodes().items():
-        type_text, limits = _type_and_limits(node)
+        info = node.owner.model_fields[node.name]
+        type_text, limits = _type_and_limits(node.name, info)
         rows.append(
             FieldCoverage(
                 path=path,
@@ -535,9 +571,9 @@ def render_field_coverage_page(
         "Use it to see which checks a setting has, which settings have none, and",
         "where two rules judge the same one.",
         "",
-        "- **Type and limits**: the limits written on the field itself. Any value",
-        "  of the type is accepted where none is given. *Internal* marks a field",
-        "  the model keeps for itself, which a configuration does not normally set.",
+        "- **Type and limits**: the limits written on the field itself. Where none",
+        "  is given, a rule may still refuse a value. *Internal* marks a field the",
+        "  model keeps for itself, which a configuration does not normally set.",
         "- **Read when**: the options and site data under which the model may read",
         "  the field. *Own* stands for the surface the field belongs to.",
         "- **Judged alone**: rules whose finding rests on the field's own value,",
@@ -556,8 +592,9 @@ def render_field_coverage_page(
         "field: whether it is known, given where it must be, and of the right type.",
         "",
         *_heading("Fields with neither a limit nor a rule", "-"),
-        f"The model may read these {len(unguarded)} fields, and nothing is checked but",
-        "their type and, for some, that the number is finite.",
+        f"The model may read these {len(unguarded)} fields, and no limit or rule of",
+        "their own applies: only their type is checked and, for some, that the",
+        "number is finite.",
         "",
     ]
     text = [field for field in unguarded if field.type_text == "text"]

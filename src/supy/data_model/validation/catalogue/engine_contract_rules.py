@@ -370,6 +370,14 @@ def _null_category(issue: Mapping[str, str]) -> str:
         "ohm_threshold_wet_dry}",
         "land_cover.bsoil.ohm_threshold_wet_dry",
     ),
+    judges_on_load=property_paths(
+        "anthropogenic_emissions.co2.{emission_co2_metabolism_max,"
+        "emission_co2_metabolism_min,emission_co2_point_source,"
+        "emission_factor_co2_fuel,emission_factor_energy_vehicle,"
+        "emission_heat_metabolism_max,emission_heat_metabolism_min,"
+        "fraction_fossil_fuel_heating,fraction_fossil_fuel_non_heating,"
+        "type_traffic_rate}",
+    ),
     switch_paths=_SWITCHES,
     when_description="always",
     level="run_ready",

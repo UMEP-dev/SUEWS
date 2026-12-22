@@ -31,6 +31,12 @@ from typing import Any
 import pytest
 import yaml
 
+from validator_field_reads import (
+    configurations,
+    reported,
+    schema_blocks,
+    schema_fields,
+)
 import supy
 from supy import SUEWSSimulation
 import supy.data_model.validation as validation_pkg
@@ -2480,21 +2486,81 @@ JUDGES_NO_FIELD = frozenset({
 })
 
 
+#: Findings that say a field or block is not there.
+ABSENCE_CODES = frozenset({
+    "building.same_value_no_layers",
+    "field.missing",
+    "field.needed_by_scheme",
+    "scheme.section_empty",
+})
+
+
+def _judges_reported_path(meta: RuleMetadata, path: str, code: str) -> bool:
+    """Whether *meta* declares what a finding with *code* at *path* is about.
+
+    A finding on a field needs that field, or a block the rule clears around it.
+    So does a finding that a block, or something it must hold, is absent. Any
+    other finding on a block is about the fields inside it.
+    """
+    judged = {*meta.judges_alone, *meta.judges_together, *meta.judges_on_load}
+    if path in judged or any(f"{path}.".startswith(f"{w}.") for w in meta.writes):
+        return True
+    if path not in schema_blocks():
+        # A name the schema does not know, or an entry of a list or a profile.
+        return path not in schema_fields() and any(
+            f"{path}.".startswith(f"{field}.") or f"{field}.".startswith(f"{path}.")
+            for field in judged
+        )
+    return code not in ABSENCE_CODES and any(
+        field.startswith(f"{path}.") for field in judged
+    )
+
+
 def _assert_reported_on_judged_fields(
     report: ValidationReport, meta: RuleMetadata
 ) -> None:
-    """Every finding names a field the rule judges or clears, or a block around one."""
-    judged = {*meta.judges_alone, *meta.judges_together, *meta.writes}
+    """Every finding of the rule is about something the rule says it judges."""
     for issue in report.issues:
         if meta.rule_id not in {issue.rule_id, *issue.also_reported_by}:
             continue
-        if not issue.yaml_path:
+        path = re.sub(r"\[\d+\]", ".*", issue.yaml_path or "")
+        assert not path or _judges_reported_path(meta, path, issue.code), (
+            meta.rule_id,
+            issue.code,
+            issue.yaml_path,
+        )
+
+
+def test_a_rule_that_asks_for_a_block_says_so() -> None:
+    """Take each block of a site away in turn, with most schemes switched on.
+
+    Other land covers repeat what these three show.
+    """
+    config = configurations()["ehc_spartacus"]
+    usual = reported(copy.deepcopy(config))
+    catalogue = _shipped_catalogue()
+    undeclared = set()
+    for block in sorted(schema_blocks()):
+        *holders, name = block.split(".")
+        if holders[:1] != ["sites"] or {"paved", "bldgs", "grass", "evetr"} & {
+            *holders,
+            name,
+        }:
             continue
-        path = re.sub(r"\[\d+\]", ".*", issue.yaml_path)
-        assert any(
-            f"{path}.".startswith(f"{field}.") or f"{field}.".startswith(f"{path}.")
-            for field in judged
-        ), (meta.rule_id, issue.yaml_path, sorted(judged))
+        changed = copy.deepcopy(config)
+        held = changed
+        for holder in holders:
+            held = held[0] if holder == "*" else (held or {}).get(holder)
+        if not isinstance(held, dict):
+            continue
+        held[name] = None
+        undeclared |= {
+            (rule_id, path, code)
+            for rule_id, path, code in reported(changed) - usual
+            if catalogue[rule_id].kind == "check"
+            and not _judges_reported_path(catalogue[rule_id], path, code)
+        }
+    assert not undeclared
 
 
 def test_every_check_says_which_fields_it_judges() -> None:

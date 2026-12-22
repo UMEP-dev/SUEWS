@@ -863,6 +863,7 @@ def _soil_observation_site(site) -> SoilObservationSite:
     reads=field_paths("sites.*.{name,gridiv}", "model.physics.soil_moisture"),
     judges_alone=property_paths(
         "land_cover.<land>.{soil_depth,soil_field_capacity,soil_store_capacity}",
+        "soil_observation",
         "soil_observation.{bulk_density,layer_depth,layer_top,soil_not_rocks}",
     ),
     judges_together=property_paths(

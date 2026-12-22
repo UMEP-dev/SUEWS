@@ -4,7 +4,7 @@ The model can stop a run in the Fortran kernel, in the C interface and in the
 Rust bridge. The ledger states, for each stop, which validator rule refuses the
 configuration first or why no configuration reaches it. These tests count the
 stops in the source, so a new guard fails here until the ledger answers that
-question for it.
+question for it. The ledger's header says what is not counted.
 """
 
 from __future__ import annotations
@@ -30,6 +30,8 @@ LEDGER = Path(__file__).with_name("kernel_stop_ledger.yml")
 FORTRAN_DIRS = ("src/suews/src", "src/suews/ext_lib", "src/suews_bridge/c_api")
 ERROR_MODULE = "src/suews/src/suews_ctrl_error.f95"
 BRIDGE = "src/suews_bridge/src/sim.rs"
+# The SPARTACUS library's own command-line program is not part of SUEWS.
+STANDALONE = "src/suews/ext_lib/spartacus-surface/driver"
 
 # Checks that are not catalogue rules: field constraints and option enums, and
 # the check of the forcing file.
@@ -41,6 +43,17 @@ ANSWERS = {"refused_by", "not_reachable", "known_gap"}
 _STOP_CALL = re.compile(
     r"\bCALL\s+(set_supy_error|tls_error_set|ErrorHint)\s*\(\s*(?:&[^\n]*\n\s*)*&?\s*(\w+)",
     re.IGNORECASE,
+)
+# Routines that only raise one code: each call to them is a stop as well.
+REPORTERS = {
+    "fail_rsl_prms": 114,
+    "invalid_stability_zl": 112,
+    "radiation_abort": 111,
+    "raise_pack_overflow": 104,
+    "reject_netradiationmethod": 100,
+}
+_REPORTER_USE = re.compile(
+    rf"(\b(?:SUBROUTINE|FUNCTION)\s+)?\b({'|'.join(REPORTERS)})\s*\(", re.IGNORECASE
 )
 _HINT_BRANCH = re.compile(
     r"IF \(errh == (\d+)\) THEN(.*?)(?=\n\s*(?:ELSEIF|END IF)\b)", re.DOTALL
@@ -76,7 +89,10 @@ def _kernel_stops() -> Stops:
     stops: Stops = defaultdict(list)
     for folder in FORTRAN_DIRS:
         for path in sorted((ROOT / folder).rglob("*")):
-            if path.suffix.lower() not in {".f95", ".f90"}:
+            if (
+                path.suffix.lower() not in {".f95", ".f90"}
+                or ROOT / STANDALONE in path.parents
+            ):
                 continue
             text = _fortran_code(path)
             for call in _STOP_CALL.finditer(text):
@@ -93,17 +109,21 @@ def _kernel_stops() -> Stops:
                 if name.lower() == "errorhint" and value in warnings:
                     continue
                 stops[value].append(_place(path, text, call.start()))
+            for use in _REPORTER_USE.finditer(text):
+                if use[1] is None:
+                    code = REPORTERS[use[2].lower()]
+                    stops[code].append(_place(path, text, use.start()))
     return dict(stops)
 
 
 def _bridge_stops() -> Stops:
     """Return the places that refuse a run, by function in ``sim.rs``."""
     path = ROOT / BRIDGE
-    text = re.sub(r"(?m)^\s*//.*$", "", path.read_text(encoding="utf-8"))
+    text = re.sub(r"(?m)^[ \t]*//.*$", "", path.read_text(encoding="utf-8"))
     text = re.split(r"#\[cfg\(test\)\]\s*mod ", text)[0]
     stops: Stops = defaultdict(list)
     function = ""
-    pattern = r"\bfn (\w+)|\bsimulation_error\(|\bcode: -1,"
+    pattern = r"\bfn (\w+)|\bsimulation_error\b|\bcode: -1\b"
     for match in re.finditer(pattern, text):
         if match[1]:
             function = match[1]

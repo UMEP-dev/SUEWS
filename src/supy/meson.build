@@ -150,6 +150,7 @@ py.install_sources(
             'data_model/configuration/publisher.py',
             'data_model/configuration/exporter.py',
             'data_model/configuration/registry.py',
+            'data_model/configuration/departures.py',
             'data_model/configuration/frozen_schema.py',
             'data_model/schema/__init__.py',
             'data_model/schema/version.py',

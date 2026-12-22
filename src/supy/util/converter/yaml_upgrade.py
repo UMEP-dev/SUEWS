@@ -3916,8 +3916,9 @@ _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
 
 # 2026.6.dev25 (#2690): the loader reads only the current schema. Up to
 # 2026.6.dev24 the loader itself repaired older spellings and shapes in any
-# document it read; this edge does exactly those repairs and nothing else, so
-# a document gets the meaning the 2026.6.dev24 loader gave it.
+# document it read; this step does exactly those repairs and nothing else, so
+# a document gets the meaning the 2026.6.dev24 loader gave it. The checks of
+# 2026.6.dev24 run before it (#3055).
 
 
 _LOADER_RENAME_CLASSES: tuple[str, ...] = (

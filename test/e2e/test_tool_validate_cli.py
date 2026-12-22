@@ -234,3 +234,47 @@ def test_real_cli_validate_config_reports_a_file_it_cannot_read(
         (code_name, rule_id)
     ], envelope["errors"]
     assert "--dry-run" in envelope["meta"]["command"]
+
+
+@pytest.mark.medium
+@_require_installed_cli
+def test_counter_example_cx11_real_cli_reports_a_directory_as_read_error(
+    tmp_path: Path,
+) -> None:
+    """CX11b: a directory named ``dir.yml`` is the command's read_error, not a tool error."""
+    from suews_mcp.tools import validate_config  # ruff: ignore[import-outside-top-level]
+
+    (tmp_path / "dir.yml").mkdir()
+
+    envelope = validate_config("dir.yml", project_root=str(tmp_path))
+
+    assert [(e["code_name"], e["rule_id"]) for e in envelope["errors"]] == [
+        ("FILE_READ_ERROR", "read_error")
+    ], envelope["errors"]
+
+
+@pytest.mark.medium
+@_require_installed_cli
+@pytest.mark.skipif(sys.platform == "win32", reason="read permission cannot be removed")
+def test_counter_example_cx4_real_cli_reports_a_file_without_read_permission(
+    tmp_path: Path,
+) -> None:
+    """CX4 on the MCP tool: ``chmod 000 config.yml`` is read_error."""
+    from suews_mcp.tools import validate_config  # ruff: ignore[import-outside-top-level]
+
+    path = _write_config(tmp_path / "config.yml", _load_sample_config_dict())
+    path.chmod(0)
+    try:
+        try:
+            with open(path, "rb"):
+                pytest.skip("this account can read a file without read permission")
+        except PermissionError:
+            pass
+
+        envelope = validate_config(str(path), project_root=str(tmp_path))
+
+        assert [(e["code_name"], e["rule_id"]) for e in envelope["errors"]] == [
+            ("FILE_READ_ERROR", "read_error")
+        ], envelope["errors"]
+    finally:
+        path.chmod(0o644)

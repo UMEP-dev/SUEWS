@@ -16,7 +16,7 @@ from click.testing import CliRunner
 import pytest
 
 import supy
-from supy.cmd.validate_config import cli
+from supy.cmd.validate_config import cli, validate_single_file
 from supy.cmd.validate_render import envelope_code
 from supy.data_model.core._yaml_io import safe_dump_yaml, safe_load_yaml
 from supy.data_model.core.config import SUEWSConfig
@@ -374,3 +374,224 @@ def test_a_batch_checks_the_files_after_one_it_cannot_read(
         (str(present), True),
     ]
     assert [e["code_name"] for e in payload["errors"]] == ["FILE_NOT_FOUND"]
+
+
+# --- independent counter-examples (CX<n>, reviewer of the #3047 sections) ----
+#
+# Written from the posted rule text alone by a reviewer who had not seen the
+# code; each test runs the example with its stated settings and looks only at
+# the file_not_found / read_error findings.
+
+
+def _sample_project(directory: Path) -> Path:
+    """The packaged sample and its forcing file in *directory*; returns the YAML."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for item in (files("supy") / "sample_data").iterdir():
+        if item.is_file():
+            (directory / item.name).write_bytes(item.read_bytes())
+    return directory / "sample_config.yml"
+
+
+def _json_run(args: list) -> tuple[int, dict]:
+    result = CliRunner().invoke(cli, [*map(str, args)])
+    return result.exit_code, json.loads(result.stdout)
+
+
+def _admission_errors(payload: dict) -> list[tuple]:
+    return [
+        (Path(e["file"]).name, e["code_name"], e["rule_id"])
+        for e in payload["errors"]
+        if e.get("rule_id") in {"file_not_found", "read_error"}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("mode", "out_format"), [("dev", "json"), ("public", "table")]
+)
+def test_counter_example_cx2_dry_run_batch_after_a_missing_file(
+    tmp_path: Path, mode: str, out_format: str
+) -> None:
+    """CX2, on the dry run: the full command takes one file only (exit 2).
+
+    ``nothere.yml`` is not found and ``config.yml`` is still checked; exit 1.
+    """
+    missing = tmp_path / "nothere.yml"
+    present = _write(tmp_path / "config.yml")
+    args = ["--dry-run", "--mode", mode]
+    if out_format == "json":
+        args += ["--format", "json"]
+
+    result = CliRunner().invoke(cli, [*args, str(missing), str(present)])
+
+    assert result.exit_code == 1, result.output
+    if out_format == "json":
+        payload = json.loads(result.stdout)
+        assert _admission_errors(payload) == [
+            ("nothere.yml", "FILE_NOT_FOUND", "file_not_found")
+        ]
+        assert [(Path(f["file"]).name, f["valid"]) for f in payload["data"]["files"]] == [
+            ("nothere.yml", False),
+            ("config.yml", True),
+        ]
+    else:
+        assert "document.not_found" in result.output
+        assert "Summary: 1/2 files valid" in result.output
+        (row,) = [line for line in result.output.splitlines() if "config.yml" in line]
+        assert "[OK] Valid" in row
+
+
+def _unreadable_file(path: Path) -> Path:
+    _write(path)
+    path.chmod(0)
+    try:
+        with open(path, "rb"):
+            pass
+    except PermissionError:
+        return path
+    path.chmod(0o644)
+    pytest.skip("this account can read a file without read permission")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="read permission cannot be removed")
+@pytest.mark.usefixtures("_older_schema")
+@pytest.mark.parametrize(
+    "route", ["python", "dry-run", "full", "older-schema", "single-file"]
+)
+def test_counter_example_cx4_a_file_without_read_permission_on_every_route(
+    tmp_path: Path, route: str
+) -> None:
+    """CX4: ``chmod 000 config.yml`` is read_error on each route; exit 1, nothing written."""
+    path = _unreadable_file(tmp_path / "config.yml")
+    try:
+        if route == "python":
+            findings = _findings(path)
+            assert [(f.rule_id, envelope_code(f)["code_name"]) for f in findings] == [
+                ("read_error", "FILE_READ_ERROR")
+            ]
+        elif route == "single-file":
+            for version in (None, "2000.1"):
+                ok, errors = validate_single_file(path, None, schema_version=version)
+                assert not ok
+                assert [(e.code.name, e.details["rule_id"]) for e in errors] == [
+                    ("FILE_READ_ERROR", "read_error")
+                ]
+        else:
+            code, payload = _json_run([*_ROUTES[route], "--format", "json", path])
+            assert code == 1
+            assert _admission_errors(payload) == [
+                ("config.yml", "FILE_READ_ERROR", "read_error")
+            ]
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["config.yml"]
+    finally:
+        path.chmod(0o644)
+
+
+@pytest.mark.parametrize(
+    "name", ["config.yml.txt", "config.yaml.bak", "config.ym", "configyml"]
+)
+def test_counter_example_cx5_full_command_refuses_other_names(
+    tmp_path: Path, name: str
+) -> None:
+    """CX5: each name is read_error on the full command; exit 1, nothing written."""
+    path = _write(tmp_path / name)
+
+    code, payload = _json_run(["--format", "json", path])
+
+    assert code == 1
+    assert _admission_errors(payload) == [(name, "FILE_READ_ERROR", "read_error")]
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_counter_example_cx6_mixed_case_suffixes_are_accepted_on_the_dry_run(
+    tmp_path: Path,
+) -> None:
+    """CX6: ``config.Yml`` and ``config.yAmL`` are admitted (the suffix is matched case-insensitively)."""
+    paths = [_write(tmp_path / name) for name in ("config.Yml", "config.yAmL")]
+
+    code, payload = _json_run(["--dry-run", "--format", "json", *paths])
+
+    assert _admission_errors(payload) == []
+    assert code == 0
+
+
+@pytest.mark.usefixtures("_older_schema")
+@pytest.mark.parametrize("route", ["dry-run", "older-schema"])
+def test_counter_example_cx7_text_that_is_not_utf8_in_a_batch(
+    tmp_path: Path, route: str
+) -> None:
+    """CX7: a Latin-1 byte and a UTF-16LE file with BOM are each read_error.
+
+    ``config.yml`` after them is still checked; exit 1.
+    """
+    bad1 = _write(tmp_path / "bad1.yml", b"# caf\xe9\n" + _SAMPLE)
+    bad2 = _write(
+        tmp_path / "bad2.yml", b"\xff\xfe" + _SAMPLE.decode("utf-8").encode("utf-16-le")
+    )
+    present = _write(tmp_path / "config.yml")
+
+    code, payload = _json_run([*_ROUTES[route], "--format", "json", bad1, bad2, present])
+
+    assert code == 1
+    assert _admission_errors(payload) == [
+        ("bad1.yml", "INVALID_YAML", "read_error"),
+        ("bad2.yml", "INVALID_YAML", "read_error"),
+    ]
+    assert [(Path(f["file"]).name, f["valid"]) for f in payload["data"]["files"]] == [
+        ("bad1.yml", False),
+        ("bad2.yml", False),
+        ("config.yml", True),
+    ]
+
+
+@pytest.mark.parametrize("filled", [False, True], ids=["empty", "non-empty"])
+def test_counter_example_cx8_a_directory_is_read_error_not_not_found(
+    tmp_path: Path, filled: bool
+) -> None:
+    """CX8: ``dir.yml/`` on validate_config and validate_single_file; nothing raises."""
+    path = tmp_path / "dir.yml"
+    path.mkdir()
+    if filled:
+        _write(path / "config.yml")
+
+    assert _findings(path, "file_not_found") == []
+    (finding,) = _findings(path)
+    assert envelope_code(finding)["code_name"] == "FILE_READ_ERROR"
+    ok, errors = validate_single_file(path, None)
+    assert not ok
+    assert [(e.code.name, e.details["rule_id"]) for e in errors] == [
+        ("FILE_READ_ERROR", "read_error")
+    ]
+
+
+@pytest.mark.os_compat
+@pytest.mark.parametrize("route", ["full", "older-schema", "single-file"])
+def test_counter_example_cx9_a_link_to_a_shared_sample_is_admitted(
+    tmp_path: Path, route: str
+) -> None:
+    """CX9: ``config.yml -> ../shared/sample.yml`` gives no file_not_found or read_error."""
+    sample = _sample_project(tmp_path / "shared")
+    (tmp_path / "project").mkdir()
+    link = _link(tmp_path / "project" / "config.yml", Path("..") / "shared" / sample.name)
+
+    if route == "single-file":
+        _ok, errors = validate_single_file(link, None)
+        assert not [
+            e for e in errors if e.details.get("rule_id") in {"file_not_found", "read_error"}
+        ]
+        return
+    args = ["--format", "json", link]
+    if route == "older-schema":
+        args = ["--dry-run", "--schema-version", "2026.5", *args]
+    _code, payload = _json_run(args)
+    assert _admission_errors(payload) == []
+
+
+def test_counter_example_cx10_a_mapping_or_loaded_configuration_is_not_a_path(
+    tmp_path: Path,
+) -> None:
+    """CX10: neither file_not_found nor read_error applies to a mapping or a loaded config."""
+    mapping = safe_load_yaml(_SAMPLE.decode("utf-8"))
+
+    for source in (mapping, SUEWSConfig.from_dict(mapping)):
+        assert _findings(source, "file_not_found") == []
+        assert _findings(source, "read_error") == []

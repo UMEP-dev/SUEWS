@@ -528,3 +528,89 @@ def test_command_reports_a_failed_cleanup_as_a_cleanup_warning(tmp_path, monkeyp
     assert envelope["warnings"][-1] == cleanup
     assert Path(envelope["data"]["evidence_dir"]).is_dir()
     assert Path(envelope["data"]["report_file"]).is_file()
+
+
+# --- independent counter-examples (CX<n>, reviewer of the #3047 sections) ----
+
+
+def _sample_source(directory):
+    import importlib.resources  # ruff: ignore[import-outside-top-level]
+
+    import supy  # ruff: ignore[import-outside-top-level]
+
+    source = directory / "sample.yml"
+    source.write_text(
+        (importlib.resources.files(supy) / "sample_data" / "sample_config.yml")
+        .read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    return source
+
+
+def _full_command_json(source):
+    import json  # ruff: ignore[import-outside-top-level]
+
+    from click.testing import CliRunner  # ruff: ignore[import-outside-top-level]
+
+    from supy.cmd.suews_cli import cli  # ruff: ignore[import-outside-top-level]
+
+    result = CliRunner().invoke(
+        cli, ["validate", "--forcing", "off", "--format", "json", str(source)]
+    )
+    return result.exit_code, json.loads(result.stdout)
+
+
+def test_counter_example_cx18_a_rendering_failure_is_1001_not_2003(
+    tmp_path, monkeypatch
+):
+    """CX18: a report that cannot be rendered is pipeline_exception 1001.
+
+    The run is incomplete and the entry gives the error; the earlier outputs
+    are as they were.
+    """
+    from supy.data_model.validation.pipeline import renderers  # ruff: ignore[import-outside-top-level]
+
+    source = _sample_source(tmp_path)
+    assert _full_command_json(source)[0] == 0
+    names = ("updated_sample.yml", "report_sample.txt", "report_sample.json")
+    before = {name: (tmp_path / name).read_bytes() for name in names}
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("injected rendering failure")
+
+    monkeypatch.setattr(renderers, "render_text_report", boom)
+    code, envelope = _full_command_json(source)
+
+    assert code == 1
+    failures = [e for e in envelope["errors"] if e["rule_id"] == "pipeline_exception"]
+    assert [(e["code"], e["code_name"]) for e in failures] == [(1001, "VALIDATION_FAILED")]
+    assert "injected rendering failure" in failures[0]["message"]
+    assert envelope["data"]["verdict"] == "incomplete"
+    assert envelope["data"]["report_file"] is None
+    assert {name: (tmp_path / name).read_bytes() for name in names} == before
+
+
+def test_counter_example_cx19a_a_failed_cleanup_is_not_pipeline_exception(
+    tmp_path, monkeypatch
+):
+    """CX19a: a workspace left after publishing is cleanup_warning only; not incomplete."""
+    from supy.data_model.validation.pipeline import orchestrator  # ruff: ignore[import-outside-top-level]
+
+    source = _sample_source(tmp_path)
+    real_rmtree = orchestrator.shutil.rmtree
+
+    def rmtree(path, *args, **kwargs):
+        if Path(path).name.startswith(".suews-validate-"):
+            raise OSError("in use")
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(orchestrator.shutil, "rmtree", rmtree)
+    code, envelope = _full_command_json(source)
+
+    assert code == 0
+    entries = envelope["errors"] + envelope["warnings"]
+    assert [e["rule_id"] for e in entries if e["rule_id"] == "cleanup_warning"] == [
+        "cleanup_warning"
+    ]
+    assert not [e for e in entries if e["rule_id"] == "pipeline_exception"]
+    assert envelope["data"]["verdict"] != "incomplete"

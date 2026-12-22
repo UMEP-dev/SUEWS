@@ -141,3 +141,29 @@ def test_a_reference_outside_the_root_is_still_refused(
     assert result["status"] == "error"
     assert any("outside the project root" in str(e) for e in result["errors"])
     assert calls == []
+
+
+def test_counter_example_cx11_outside_is_refused_a_directory_is_left_to_the_command(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """CX11: ``../outside.yml`` is a tool error and runs no command (no report);
+    a directory ``dir.yml`` inside the project goes to the command, which reports
+    it as ``read_error``."""
+    from suews_mcp.tools import validate_config  # ruff: ignore[import-outside-top-level]
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (tmp_path / "outside.yml").write_text("model: {}\n", encoding="utf-8")
+    (project / "dir.yml").mkdir()
+    calls = _record_cli(monkeypatch)
+
+    outside = validate_config("../outside.yml", project_root=str(project))
+
+    assert outside["status"] == "error"
+    assert any("outside the project root" in str(e) for e in outside["errors"])
+    assert calls == []
+
+    inside = validate_config("dir.yml", project_root=str(project))
+
+    assert inside == {"status": "error"}  # The command's own envelope.
+    assert [cmd[-1] for cmd in calls] == [str(project / "dir.yml")]

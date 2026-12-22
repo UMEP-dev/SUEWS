@@ -17,6 +17,7 @@ import pytest
 
 from supy.cmd.validate_config import cli, validate_single_file
 from supy.data_model.configuration import publisher
+from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
 from supy.data_model.validation import ValidationOptions, validate
 from supy.data_model.validation.older_schema import schema_for_version
 
@@ -289,3 +290,111 @@ def test_the_dry_run_reports_a_failed_generation_on_each_file(tmp_path, monkeypa
         (str(path), "VALIDATION_FAILED", "validator.internal_error") for path in paths
     ]
     assert [f["verdict"] for f in payload["data"]["files"]] == ["incomplete"] * 2
+
+
+# --- independent counter-examples (CX<n>, reviewer of the #3047 sections) ----
+
+
+def _fail_once_after_the_first_error(monkeypatch):
+    """Break the first schema check after its first error; later checks run as usual."""
+    real = jsonschema.Draft7Validator.iter_errors
+    calls = []
+
+    def one_then_fail(self, instance, *args, **kwargs):
+        calls.append(1)
+        errors = real(self, instance, *args, **kwargs)
+        if len(calls) > 1:
+            yield from errors
+            return
+        yield next(iter(errors))
+        raise RuntimeError("validator broke")
+
+    monkeypatch.setattr(jsonschema.Draft7Validator, "iter_errors", one_then_fail)
+
+
+@pytest.fixture
+def _schema_2000_1(monkeypatch):
+    monkeypatch.setattr(
+        publisher,
+        "generate_json_schema",
+        lambda version=None, include_internal=False: _SCHEMA,
+    )
+
+
+@pytest.mark.usefixtures("_schema_2000_1")
+def test_counter_example_cx15_dry_run_keeps_findings_before_a_failure(
+    tmp_path, monkeypatch
+):
+    """CX15 on the dry run: the finding before the failure is kept, the record is
+    incomplete, and the next file is still checked.
+
+    Adapted: the example's first finding is the missing ``lat``, which no saved
+    schema requires (see CX13), so the first finding here is a missing ``model``.
+    """
+    _fail_once_after_the_first_error(monkeypatch)
+    first = _write(tmp_path / "a.yml", "other: 1\n")
+    second = _write(tmp_path / "b.yml", "other: 1\n")
+
+    result = CliRunner().invoke(
+        cli,
+        ["--dry-run", "--schema-version", "2000.1", "--format", "json", str(first), str(second)],
+    )
+
+    assert result.exit_code == 1, result.output
+    records = json.loads(result.stdout)["data"]["files"]
+    codes = [
+        [f["code"] for f in record["findings"] if f["rule_id"] == "older_schema_validation"]
+        for record in records
+    ]
+    assert codes[0] == ["field.missing", "validator.internal_error"]
+    assert sorted(codes[1]) == ["field.missing", "field.unknown"]
+    states = [
+        next(
+            (r["status"], r["verdict"])
+            for r in record["rule_evaluations"]
+            if r["rule_id"] == "older_schema_validation"
+        )
+        for record in records
+    ]
+    assert states == [("incomplete", "incomplete"), ("completed", "needs_input")]
+
+
+def test_counter_example_cx15_validate_single_file_keeps_findings_before_a_failure(
+    tmp_path, monkeypatch
+):
+    """CX15 on validate_single_file: the earlier finding and the failure are both errors."""
+    _fail_once_after_the_first_error(monkeypatch)
+    path = _write(tmp_path / "a.yml", "other: 1\n")
+
+    ok, errors = validate_single_file(path, _SCHEMA, schema_version="2000.1")
+
+    assert not ok
+    assert [(e.details["rule_id"], e.details["issue_code"]) for e in errors] == [
+        ("older_schema_validation", "field.missing"),
+        ("older_schema_validation", "validator.internal_error"),
+    ]
+
+
+def test_counter_example_cx16_the_current_version_is_not_an_older_schema(tmp_path):
+    """CX16: ``--schema-version`` naming the current version takes the current path."""
+    sample = (
+        Path(__file__).parents[2] / "src" / "supy" / "sample_data" / "sample_config.yml"
+    ).read_text(encoding="utf-8")
+    path = _write(tmp_path / "config.yml", sample)
+
+    def files_of(*options):
+        result = CliRunner().invoke(cli, ["--dry-run", *options, "--format", "json", str(path)])
+        return result.exit_code, json.loads(result.stdout)["data"]["files"]
+
+    code, (record,) = files_of("--schema-version", CURRENT_SCHEMA_VERSION)
+    plain_code, (plain,) = files_of()
+
+    rules = {r["rule_id"] for r in record["rule_evaluations"]}
+    assert "older_schema_validation" not in rules
+    assert "pydantic_model" in rules
+    assert (code, record["findings"]) == (plain_code, plain["findings"])
+    ok, errors = validate_single_file(
+        path, _SCHEMA, schema_version=CURRENT_SCHEMA_VERSION
+    )
+    assert ok
+    assert not [e for e in errors if e.details.get("rule_id") == "older_schema_validation"]

@@ -2018,6 +2018,7 @@ def _run_phase_b_in_memory(
     mode: str = "public",
     base_dir: Path | None = None,
     written_switch_paths: Mapping[str, str] | None = None,
+    user_set_paths: frozenset[str] | None = None,
     applied_fix_paths_out: set[str] | None = None,
 ) -> tuple[Any, PhaseReport]:
     """Run Phase B scientific checks and optional in-memory adjustments."""
@@ -2070,6 +2071,7 @@ def _run_phase_b_in_memory(
             effective_fixes=effective_fixes,
             profile=mode,
             written_switch_paths=written_switch_paths,
+            user_set_paths=user_set_paths,
         )
         registry = RulesRegistry(
             context=validation_context, levels=MAIN_PASS_LEVELS
@@ -2163,6 +2165,7 @@ def _run_phase_b_in_memory(
                     effective_fixes=effective_fixes,
                     profile=mode,
                     written_switch_paths=written_switch_paths,
+                    user_set_paths=user_set_paths,
                 )
                 post_results, eval_records = RulesRegistry(
                     context=post_ctx, levels=MAIN_PASS_LEVELS
@@ -2909,6 +2912,7 @@ class ValidationEngine:
                 mode=mode_norm,
                 base_dir=bound_base_dir,
                 written_switch_paths=written_switch_paths,
+                user_set_paths=authored_provenance.user_set_paths,
                 applied_fix_paths_out=applied_fix_paths,
             )
             if _pre_merge_findings is not None:

@@ -81,6 +81,7 @@ class LayerSite:
     props: Block
     states: Block | None
     strict: bool = True
+    user_set_paths: frozenset[str] | None = None
 
     def number(self, raw: Any, *, material: bool = False) -> float | None:
         """Live values must already be numeric. Thermal layers also reject input booleans."""
@@ -101,6 +102,17 @@ class LayerSite:
     def cover(self) -> Block:
         """Land-cover properties supplied by the site."""
         return _block(self.props.get("land_cover"))
+
+    def omitted(self, block: str, field: str) -> bool:
+        """Whether the user left ``field`` of a site property block out.
+
+        Read from the record of user-set fields where there is one: a loaded
+        configuration carries its defaults as if they had been written.
+        """
+        if self.user_set_paths is None:
+            return field not in _block(self.props.get(block))
+        path = f"sites[{self.index}].properties.{block}.{field}"
+        return path not in self.user_set_paths
 
     def array(self, field: str) -> Any:
         """Apply a geometry default only when the key is absent."""
@@ -560,14 +572,17 @@ def fractions(site: LayerSite) -> list[Finding]:
     return findings
 
 
+_TREE_HEIGHTS = (
+    ("dectr", "height_deciduous_tree"),
+    ("evetr", "height_evergreen_tree"),
+)
+
+
 def canopy(site: LayerSite) -> list[Finding]:
     """Vegetation ends at the first interface reaching the tallest tree."""
     trees = [
         h
-        for key, field in (
-            ("dectr", "height_deciduous_tree"),
-            ("evetr", "height_evergreen_tree"),
-        )
+        for key, field in _TREE_HEIGHTS
         if (h := site.number(_block(site.cover.get(key)).get(field))) is not None
     ]
     heights = [site.number(v) for v in _items(site.array("height"))]
@@ -595,6 +610,162 @@ def canopy(site: LayerSite) -> list[Finding]:
                         "spartacus.veg_above_canopy",
                     )
                 )
+    return findings
+
+
+def _metres(value: float, difference: float) -> str:
+    """Format a height or a difference in metres, to the millimetre or finer.
+
+    A ``difference`` below a millimetre takes more digits, so that two heights
+    reported as different never print as the same number.
+    """
+    digits = 3 if difference >= 1e-3 else 7
+    return f"{value:.{digits}f}".rstrip("0").rstrip(".")
+
+
+def _layer_numbers(site: LayerSite, field: str) -> list[float] | None:
+    """Return a vertical array as numbers, or ``None`` if any entry is unusable."""
+    values = [site.number(v) for v in _items(site.array(field))]
+    if not values or any(v is None or v == -999 for v in values):
+        return None
+    return values
+
+
+def _defaults_note(site: LayerSite, fields: tuple[str, ...]) -> str:
+    """Name the vertical arrays the configuration leaves to the schema default."""
+    omitted = [
+        f"vertical_layers.{f}" for f in fields if site.omitted("vertical_layers", f)
+    ]
+    if not omitted:
+        return ""
+    verb = "is" if len(omitted) == 1 else "are"
+    return f"; {' and '.join(omitted)} {verb} the schema default, not set in the configuration"
+
+
+def _archetype_height(site: LayerSite) -> tuple[float | None, bool]:
+    """Return the STEBBS archetype height and whether it is the schema default."""
+    from ...core.site import ArchetypeProperties  # ruff: ignore[import-outside-top-level]
+
+    archetype = site.props.get("building_archetype", {})
+    if not isinstance(archetype, Mapping):
+        return None, False
+    if "archetype_height" not in archetype:
+        return ArchetypeProperties.model_fields["archetype_height"].default, True
+    return site.number(archetype["archetype_height"]), site.omitted(
+        "building_archetype", "archetype_height"
+    )
+
+
+def height_agreement(
+    site: LayerSite, *, layers: bool, stebbs: bool, spartacus: bool
+) -> list[Finding]:
+    """Compare the heights a site gives for its buildings and for its trees (#2931).
+
+    ``layers`` says the run reads ``vertical_layers`` (SPARTACUS or EHC),
+    ``stebbs`` that STEBBS is on and ``spartacus`` that SPARTACUS is on.
+    """
+    findings = []
+    bldgs = _block(site.cover.get("bldgs"))
+    sfr = surface_fraction(bldgs)
+    bldgh = site.number(bldgs.get("bldgh"))
+    if sfr is not None and sfr > 0 and bldgh is not None and bldgh > 0:
+        if layers:
+            findings.extend(_building_profile(site, bldgh))
+        if stebbs:
+            findings.extend(_building_archetype(site, bldgh))
+    if spartacus:
+        findings.extend(_tree_tops(site))
+    return findings
+
+
+def _building_profile(site: LayerSite, bldgh: float) -> list[Finding]:
+    heights = _layer_numbers(site, "height")
+    fractions = _layer_numbers(site, "building_frac")
+    if (
+        heights is None
+        or fractions is None
+        or len(heights) != len(fractions) + 1
+        or fractions[0] <= 0
+    ):
+        return []
+    implied = (
+        sum(f * (top - base) for f, base, top in zip(fractions, heights, heights[1:]))
+        / fractions[0]
+    )
+    difference = abs(bldgh - implied)
+    if difference <= _TOL:
+        return []
+    note = _defaults_note(site, ("height", "building_frac"))
+    return [
+        Finding(
+            "properties.land_cover.bldgs.bldgh",
+            f"Site '{site.name}': building height land_cover.bldgs.bldgh "
+            f"({_metres(bldgh, difference)} m) differs by {_metres(difference, difference)} m from the mean "
+            f"building height implied by vertical_layers.height and "
+            f"vertical_layers.building_frac ({_metres(implied, difference)} m){note}. Both "
+            "describe the same buildings; check which is right.",
+            "building.height_profile_mismatch",
+        )
+    ]
+
+
+def _building_archetype(site: LayerSite, bldgh: float) -> list[Finding]:
+    archetype, default = _archetype_height(site)
+    if archetype is None or archetype == -999 or archetype <= 0:
+        return []
+    difference = abs(bldgh - archetype)
+    if difference <= _TOL:
+        return []
+    note = (
+        "; archetype_height is the schema default, not set in the configuration"
+        if default
+        else ""
+    )
+    return [
+        Finding(
+            "properties.land_cover.bldgs.bldgh",
+            f"Site '{site.name}': building height land_cover.bldgs.bldgh "
+            f"({_metres(bldgh, difference)} m) differs by {_metres(difference, difference)} m from the STEBBS "
+            f"building_archetype.archetype_height ({_metres(archetype, difference)} m){note}. "
+            "Both describe the same buildings; check which is right.",
+            "building.height_archetype_mismatch",
+        )
+    ]
+
+
+def _tree_tops(site: LayerSite) -> list[Finding]:
+    heights = _layer_numbers(site, "height")
+    vegetation = _layer_numbers(site, "veg_frac")
+    if heights is None or vegetation is None or len(heights) != len(vegetation) + 1:
+        return []
+    vegetated = [i for i, f in enumerate(vegetation) if f > 0]
+    if not vegetated:
+        return []  # No vegetated layer, as in the schema default.
+    top = heights[vegetated[-1] + 1]
+    domain = max(heights[1:])
+    findings = []
+    for surface, field in _TREE_HEIGHTS:
+        block = _block(site.cover.get(surface))
+        sfr = surface_fraction(block)
+        tree = site.number(block.get(field))
+        if sfr is None or sfr <= 0 or tree is None or tree == -999 or tree <= 0:
+            continue
+        # spartacus_geometry reports a tree above the whole domain.
+        excess = tree - top
+        if tree > domain or excess <= _TOL:
+            continue
+        note = _defaults_note(site, ("height",))
+        findings.append(
+            Finding(
+                f"properties.land_cover.{surface}.{field}",
+                f"Site '{site.name}': tree height land_cover.{surface}.{field} "
+                f"({_metres(tree, excess)} m) is {_metres(excess, excess)} m above the top of the "
+                f"highest vertical layer with veg_frac > 0 (vertical_layers.height"
+                f"[{vegetated[-1] + 1}] = {_metres(top, excess)} m){note}. SPARTACUS places "
+                "vegetation only in layers with veg_frac > 0; check which is right.",
+                "spartacus.tree_above_vegetation",
+            )
+        )
     return findings
 
 

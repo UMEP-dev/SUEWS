@@ -33,17 +33,10 @@ BRIDGE = "src/suews_bridge/src/sim.rs"
 # The SPARTACUS library's own command-line program is not part of SUEWS.
 STANDALONE = "src/suews/ext_lib/spartacus-surface/driver"
 
-# Checks that are not catalogue rules: field constraints and option enums, and
-# the check of the forcing file.
-OTHER_CHECKS = {"data_model", "forcing_check"}
+# Checks that are not catalogue rules; the ledger's header explains them.
+OTHER_CHECKS = {"data_model", "forcing_check", "restart_readiness"}
 ANSWERS = {"refused_by", "not_reachable", "known_gap"}
 
-# The first argument may follow on a continuation line. ``tls_error_set`` is
-# the name under which the SPARTACUS library calls the same error store.
-_STOP_CALL = re.compile(
-    r"\bCALL\s+(set_supy_error|tls_error_set|ErrorHint)\s*\(\s*(?:&[^\n]*\n\s*)*&?\s*(\w+)",
-    re.IGNORECASE,
-)
 # Routines that only raise one code: each call to them is a stop as well.
 REPORTERS = {
     "fail_rsl_prms": 114,
@@ -52,9 +45,17 @@ REPORTERS = {
     "raise_pack_overflow": 104,
     "reject_netradiationmethod": 100,
 }
-_REPORTER_USE = re.compile(
-    rf"(\b(?:SUBROUTINE|FUNCTION)\s+)?\b({'|'.join(REPORTERS)})\s*\(", re.IGNORECASE
+# A continuation (``&``) may stand between any two words. ``tls_error_set`` is
+# the name under which the SPARTACUS library calls the same error store.
+_STOP_CALL = re.compile(
+    r"\bCALL[\s&]+(set_supy_error|tls_error_set|ErrorHint)[\s&]*\([\s&]*(\w+)",
+    re.IGNORECASE,
 )
+_REPORTER_CALL = re.compile(
+    rf"(?:\bCALL\b|=)[\s&]*({'|'.join(REPORTERS)})\b", re.IGNORECASE
+)
+# A comment starts at the first ``!`` outside quotes.
+_COMMENT = re.compile(r"""(?m)^((?:[^'"!\n]|'[^'\n]*'|"[^"\n]*")*)!.*$""")
 _HINT_BRANCH = re.compile(
     r"IF \(errh == (\d+)\) THEN(.*?)(?=\n\s*(?:ELSEIF|END IF)\b)", re.DOTALL
 )
@@ -63,9 +64,9 @@ Stops = dict[Any, list[str]]
 
 
 def _fortran_code(path: Path) -> str:
-    """Return the source with comment lines blanked, so line numbers hold."""
+    """Return the source without comments; line numbers stay the same."""
     text = path.read_text(encoding="utf-8", errors="replace")
-    return re.sub(r"(?m)^[ \t]*!.*$", "", text)
+    return _COMMENT.sub(r"\1", text)
 
 
 def _place(path: Path, text: str, position: int) -> str:
@@ -109,10 +110,9 @@ def _kernel_stops() -> Stops:
                 if name.lower() == "errorhint" and value in warnings:
                     continue
                 stops[value].append(_place(path, text, call.start()))
-            for use in _REPORTER_USE.finditer(text):
-                if use[1] is None:
-                    code = REPORTERS[use[2].lower()]
-                    stops[code].append(_place(path, text, use.start()))
+            for call in _REPORTER_CALL.finditer(text):
+                value = REPORTERS[call[1].lower()]
+                stops[value].append(_place(path, text, call.start()))
     return dict(stops)
 
 

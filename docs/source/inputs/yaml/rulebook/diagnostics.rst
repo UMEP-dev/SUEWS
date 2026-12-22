@@ -606,21 +606,44 @@ inside the fix-recheck loop. Emits only the shared execution code
 Validator internals
 -------------------
 
-All diagnostics in this section are :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`.
-
-.. list-table:: Validator internals (3 diagnostics)
+.. list-table:: Validator internals (4 diagnostics)
    :header-rows: 1
-   :widths: 30 70
+   :widths: 28 58 14
    :class: rulebook-table
 
    * - Rule
      - What it reports
+     - Level
+   * - :ref:`Unexpected validator error <validation-rule-pipeline-exception>`
+     - When a check fails unexpectedly inside the validator, the report says validation could not finish and gives the error.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Temporary files left after output <validation-rule-temporary-cleanup-failed>`
      - Emits a non-blocking warning in the CLI JSON envelope when outputs were published but removing the temporary working directory failed.
+     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Temporary files not removed <validation-rule-cleanup-warning>`
      - Emits a non-blocking warning when the validator cannot remove its temporary working directory after publishing outputs.
+     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Validation summary message <validation-rule-validation-summary>`
      - Emits informational summary messages attached to a validated ``SUEWSConfig`` once consistency checks finish with no errors.
+     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
+
+.. _validation-rule-pipeline-exception:
+
+Unexpected validator error
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``pipeline_exception``
+
+*Applies when:* an exception that no check handles escapes a validation run.
+
+When a check fails unexpectedly inside the validator, the report says
+validation could not finish and gives the error.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`validator.internal_error`
 
 .. _validation-rule-temporary-cleanup-failed:
 

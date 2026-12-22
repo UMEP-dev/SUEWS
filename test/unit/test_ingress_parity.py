@@ -2057,8 +2057,12 @@ def test_r20_ranking_fault_is_not_a_graph_error(monkeypatch):
         raise ValueError("ranking fault")
 
     monkeypatch.setattr(engine, "_ranked_copy", broken)
-    with pytest.raises(ValueError, match="ranking fault"):
-        validate_config({})
+    report = validate_config({})
+    assert [(issue.code, issue.rule_id) for issue in report.errors] == [
+        ("validator.internal_error", "pipeline_exception")
+    ]
+    assert "ranking fault" in report.errors[0].message
+    assert report.verdict == "incomplete"
 
 
 class _LeafEnum(Enum):

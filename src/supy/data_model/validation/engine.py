@@ -8,7 +8,7 @@ memory with zero disk writes, executing the same Phase A (structural), Phase B
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 import os
@@ -28,6 +28,7 @@ import warnings
 from pydantic import BaseModel
 import yaml
 
+from ..._env import logger_supy
 from ..core._yaml_io import (
     GraphError, check_renderable_int_values, detached_copy, is_graph_refusal, load_user_yaml,
     snapshot_model,
@@ -83,7 +84,7 @@ from .pipeline.document import deep_freeze, thaw_copy, unwrap_entry
 from .pipeline.patch_normaliser import _strict_equal
 from .pipeline.orchestrator import (
     input_name_error,
-    publish_validation_outputs,
+    publish,
     render_yaml_with_standard_header,
     restamp_yaml_header,
 )
@@ -125,7 +126,7 @@ from .pipeline.report_schema import (
     public_yaml_path,
     rewrite_written_paths,
 )
-from .problem_codes import FIELD_MISSING, RULE_FAILED
+from .problem_codes import FIELD_MISSING, INTERNAL_ERROR, RULE_FAILED
 
 if TYPE_CHECKING:
     from ..core.config import SUEWSConfig
@@ -1077,7 +1078,11 @@ def _load_source_in_memory(
             )
         return loaded, path, None
 
-    raise TypeError(
+    raise _unsupported_source(source)
+
+
+def _unsupported_source(source: Any) -> TypeError:
+    return TypeError(
         "source must be a YAML path (str or Path), a mapping, or a SUEWSConfig; "
         f"got {type(source).__name__}"
     )
@@ -2569,96 +2574,6 @@ class ValidationEngine:
     ``updated_<name>.yml``, ``report_<stem>.txt``, and ``report_<stem>.json``.
     """
 
-    def _validate_staged(
-        self,
-        source: str | Path | Mapping[str, Any] | SUEWSConfig,
-        *,
-        mode_norm: str,
-        forcing_norm: str,
-        fixes_norm: str,
-        continue_on_error: bool,
-        checkpoint: Any = None,
-        _relations: Any = None,
-    ) -> ValidationReport:
-        if not isinstance(source, (str, Path)):
-            raise ValueError(
-                "write_outputs=True requires a YAML file path (str or Path)."
-            )
-        path_str = str(Path(source).resolve())
-        # The unified run: load, scan clashes, convert, check policy and
-        # validate once in memory, then publish outputs once (gh#2690).
-        early_stop: list[bool] = []
-        report, document = self._validate_in_memory(
-            source,
-            mode_norm=mode_norm,
-            forcing_norm=forcing_norm,
-            fixes_norm=fixes_norm,
-            continue_on_error=continue_on_error,
-            checkpoint=checkpoint,
-            want_document=True,
-            _early_stop_out=early_stop,
-            _relations=_relations,
-        )
-        if early_stop and document is None:
-            return report
-        staged = publish_validation_outputs(
-            path_str,
-            report.phases,
-            document.text if document is not None else None,
-            document.phases if document is not None else (),
-            mode=mode_norm,
-            science_fixes=fixes_norm,
-        )
-        return self._staged_report(
-            staged,
-            path_str,
-            mode_norm,
-            fixes_norm,
-            resolution_report=report.resolution_report,
-        )
-
-    @staticmethod
-    def _staged_report(
-        staged,
-        path_str: str,
-        mode_norm: str,
-        fixes_norm: str,
-        *,
-        resolution_report: ResolutionReport | None = None,
-    ) -> ValidationReport:
-        """Include cleanup warnings even when only rejected YAML was written."""
-        staged_phases = list(staged.phases)
-        if staged.cleanup_warning:
-            evidence_note = (
-                f" Evidence preserved at: {staged.evidence_dir}"
-                if staged.evidence_dir
-                else ""
-            )
-            cleanup_issue = Issue(
-                phase="C",
-                severity=SEVERITY_WARNING,
-                code="validator.cleanup_warning",
-                message=f"{staged.cleanup_warning}{evidence_note}",
-                category="PIPELINE",
-                rule_id="cleanup_warning",
-            )
-            if staged_phases:
-                staged_phases[-1].issues.append(cleanup_issue)
-            else:
-                staged_phases.append(
-                    PhaseReport(
-                        phase="C",
-                        issues=[cleanup_issue],
-                        yaml_in=path_str,
-                    )
-                )
-        return ValidationReport(
-            phases=staged_phases,
-            _render_mode=mode_norm,
-            _render_science_fixes=fixes_norm,
-            resolution_report=resolution_report,
-        )
-
     def validate(
         self,
         source: str | Path | Mapping[str, Any] | SUEWSConfig,
@@ -2675,35 +2590,40 @@ class ValidationEngine:
         _relations: Any = None,
         _authored_provenance: UserProvenance | None = None,
     ) -> ValidationReport:
-        """Validate *source* and return a structured :class:`ValidationReport`."""
-        mode_norm = _normalise_mode_arg(mode)
-        forcing_norm = _normalise_forcing_arg(forcing)
-        fixes_norm = _normalise_science_fixes_arg(science_fixes)
+        """Validate *source* and return a structured :class:`ValidationReport`.
 
-        if write_outputs:
-            return self._validate_staged(
-                source,
-                mode_norm=mode_norm,
-                forcing_norm=forcing_norm,
-                fixes_norm=fixes_norm,
+        The report is :func:`validate`'s; with *write_outputs* it is also
+        published, and a failure to render or write the files is raised.
+        """
+        if write_outputs and not isinstance(source, (str, Path)):
+            raise ValueError(
+                "write_outputs=True requires a YAML file path (str or Path)."
+            )
+        context = _RunContext(
+            preserve_resolved_defaults=_preserve_resolved_defaults,
+            admitted_models=_admitted_models,
+            pre_merge_findings=_pre_merge_findings,
+            relations=_relations,
+            authored_provenance=_authored_provenance,
+        )
+        report = validate(
+            source,
+            ValidationOptions(
+                mode=mode,
+                forcing=forcing,
+                science_fixes=science_fixes,
                 continue_on_error=continue_on_error,
                 checkpoint=checkpoint,
-                _relations=_relations,
-            )
-
-        report, _ = self._validate_in_memory(
-            source,
-            mode_norm=mode_norm,
-            forcing_norm=forcing_norm,
-            fixes_norm=fixes_norm,
-            continue_on_error=continue_on_error,
-            checkpoint=checkpoint,
-            preserve_resolved_defaults=_preserve_resolved_defaults,
-            _admitted_models=_admitted_models,
-            _pre_merge_findings=_pre_merge_findings,
-            _relations=_relations,
-            _authored_provenance=_authored_provenance,
+                render_document=write_outputs,
+            ),
+            _context=None if context.is_empty else context,
         )
+        if write_outputs:
+            publication = publish(report)
+            if publication.exception is not None:
+                raise publication.exception
+            if publication.cleanup_issue is not None:
+                report.phases[-1].issues.append(publication.cleanup_issue)
         return report
 
     # One check builds each distinct document into a model once (gh#2867);
@@ -2722,7 +2642,6 @@ class ValidationEngine:
         want_document: bool = False,
         source_text: str | None = None,
         _prepared_entry: PreparedEntry | None = None,
-        _early_stop_out: list[bool] | None = None,
         _admitted_models: list[BaseModel] | None = None,
         _pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None,
         _relations: Any = None,
@@ -2738,10 +2657,26 @@ class ValidationEngine:
         stages that produced a document. It is ``None`` when no check
         produced one, except that a failed conversion with spelling clashes
         retains the captured input for publication.
+
+        An exception while rendering that document ends the rendering, not
+        the checks: the report keeps it in ``_document_error`` and the
+        returned document is ``None``.
         """
         first_phase = "A"
         entry_text: list[str] = []
         models: list[BaseModel] = []
+        document_error: Exception | None = None
+
+        def render(renderer: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+            nonlocal document_error
+            if document_error is not None:
+                return None
+            try:
+                return renderer(*args, **kwargs)
+            except Exception as exc:
+                document_error = exc
+                return None
+
         entry = _prepared_entry
         if entry is not None:
             source_path = Path(source).resolve() if isinstance(source, (str, Path)) else None
@@ -2782,11 +2717,11 @@ class ValidationEngine:
         conversion_issues = list(entry.notice)
         load_error = entry.refusal
         clashes = entry.clashes
-        if source_label is not None and entry_text:
-            entry_text[0] = phase_a._dump_yaml_text(raw_data, source_text=entry_text[0])
+        if want_document and source_label is not None and entry_text:
+            entry_text[0] = render(
+                phase_a._dump_yaml_text, raw_data, source_text=entry_text[0]
+            )
         if load_error is not None:
-            if _early_stop_out is not None:
-                _early_stop_out.append(True)
             missing_rt = missing_run_ready_records(
                 [load_error],
                 forcing=forcing_norm,
@@ -2823,9 +2758,11 @@ class ValidationEngine:
                         status="unavailable",
                         error=err_msg,
                     ),
+                    _document_error=document_error,
+                    _stopped_early=True,
                 ),
                 PublishedDocument(entry_text[0], (first_phase,))
-                if want_document and clashes and entry_text
+                if want_document and clashes and entry_text and document_error is None
                 else None,
             )
         # Share the admitted snapshot only after every entry check succeeds.
@@ -2865,8 +2802,6 @@ class ValidationEngine:
         )
         policy_issues = conversion_issues + clash_issues + feature_issues
         if has_policy_errors and not continue_on_error:
-            if _early_stop_out is not None:
-                _early_stop_out.append(True)
             early_issues = [
                 *policy_issues,
                 *(
@@ -2903,6 +2838,8 @@ class ValidationEngine:
                         skipped_reason="early_stop",
                         provenance=authored_provenance,
                     ),
+                    _document_error=document_error,
+                    _stopped_early=True,
                 ),
                 None,
             )
@@ -2925,7 +2862,8 @@ class ValidationEngine:
         )
         phases.append(phase_a_report)
         if want_document:
-            document = _render_structure_document(
+            document = render(
+                _render_structure_document,
                 entry_text[0] if entry_text else None,
                 raw_data,
                 findings,
@@ -2971,7 +2909,8 @@ class ValidationEngine:
             if not phase_b_report.has_errors:
                 working_data = phase_b_out
                 if want_document and not has_errors and not clashes:
-                    document = _render_science_document(
+                    document = render(
+                        _render_science_document,
                         phase_b_out,
                         phase_a_performed=True,
                         publication_input=raw_data,
@@ -3006,7 +2945,8 @@ class ValidationEngine:
                 and not has_errors
                 and not phase_c_report.has_errors
             ):
-                document = _render_consistency_document(
+                document = render(
+                    _render_consistency_document,
                     previous_doc,
                     working_data,
                     publication_input=raw_data,
@@ -3030,7 +2970,9 @@ class ValidationEngine:
         )
 
         if want_document and clashes and "A" not in document_phases:
-            document = entry_text[0] if entry_text else phase_a._dump_yaml_text(raw_data)
+            document = (
+                entry_text[0] if entry_text else render(phase_a._dump_yaml_text, raw_data)
+            )
             document_phases = [first_phase]
 
         checks_failed = any(p.has_errors for p in phases)
@@ -3100,12 +3042,12 @@ class ValidationEngine:
                 _render_mode=mode_norm,
                 _render_science_fixes=fixes_norm,
                 resolution_report=resolution_report,
+                _document_error=document_error,
             ),
             PublishedDocument(document, tuple(document_phases))
-            if document is not None
+            if document is not None and document_error is None
             else None,
         )
-
 
 
 @dataclass(frozen=True)
@@ -3125,6 +3067,167 @@ class PublishedDocument:
     phases: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class ValidationOptions:
+    """What one validation run checks, as :func:`validate_config` takes it.
+
+    Attributes
+    ----------
+    mode, forcing, science_fixes, continue_on_error, checkpoint
+        As the :func:`validate_config` parameters of the same names.
+    render_document : bool
+        Also render the updated YAML, so that the report can be published.
+        Needs a file path.
+    """
+
+    mode: str = "public"
+    forcing: str = "off"
+    science_fixes: str = "suggest"
+    continue_on_error: bool = True
+    checkpoint: Any = None
+    render_document: bool = False
+
+
+@dataclass(frozen=True)
+class _RunContext:
+    """Inputs and output lists of the package's own callers of the engine.
+
+    A run with a context raises on an internal error instead of reporting it:
+    those callers handle the exception and read the lists.
+    """
+
+    preserve_resolved_defaults: bool = False
+    admitted_models: list[BaseModel] | None = None
+    pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None
+    relations: Any = None
+    authored_provenance: UserProvenance | None = None
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.preserve_resolved_defaults and all(
+            item is None
+            for item in (
+                self.admitted_models,
+                self.pre_merge_findings,
+                self.relations,
+                self.authored_provenance,
+            )
+        )
+
+
+def validate(
+    source: str | Path | Mapping[str, Any] | SUEWSConfig,
+    options: ValidationOptions = ValidationOptions(),
+    *,
+    _context: _RunContext | None = None,
+) -> ValidationReport:
+    """Validate *source* and return the one report every route presents.
+
+    Problems with the document are findings, never exceptions, and so is an
+    unexpected error inside the validator: the report then has the verdict
+    ``incomplete``. Nothing is written;
+    :func:`~supy.data_model.validation.pipeline.orchestrator.publish` writes
+    the outputs of a report made with ``render_document=True``.
+
+    Raises
+    ------
+    ValueError
+        If an option is not one of its accepted values, or
+        ``render_document`` is set for a source that is not a file path.
+    TypeError
+        If *source* is of an unsupported type.
+    """
+    from ..core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+
+    mode_norm = _normalise_mode_arg(options.mode)
+    forcing_norm = _normalise_forcing_arg(options.forcing)
+    fixes_norm = _normalise_science_fixes_arg(options.science_fixes)
+    is_path = isinstance(source, (str, Path))
+    if not is_path and not isinstance(
+        source, (Mapping, SUEWSConfig)
+    ):
+        raise _unsupported_source(source)
+    if options.render_document and not is_path:
+        raise ValueError(
+            "render_document=True requires a YAML file path (str or Path)."
+        )
+    context = _context if _context is not None else _RunContext()
+    try:
+        source_path = Path(source).resolve() if is_path else None
+        report, document = ValidationEngine()._validate_in_memory(
+            source,
+            mode_norm=mode_norm,
+            forcing_norm=forcing_norm,
+            fixes_norm=fixes_norm,
+            continue_on_error=options.continue_on_error,
+            checkpoint=options.checkpoint,
+            preserve_resolved_defaults=context.preserve_resolved_defaults,
+            want_document=options.render_document,
+            _admitted_models=context.admitted_models,
+            _pre_merge_findings=context.pre_merge_findings,
+            _relations=context.relations,
+            _authored_provenance=context.authored_provenance,
+        )
+    except Exception as exc:
+        if _context is not None:
+            raise
+        logger_supy.debug("Validation could not finish", exc_info=True)
+        return _internal_error_report(
+            exc, source if is_path else None, mode_norm, forcing_norm, fixes_norm, options
+        )
+    report._source_path = source_path
+    report._render_requested = options.render_document
+    report._document = document
+    return report
+
+
+def _internal_error_report(
+    exc: Exception,
+    source: str | Path | None,
+    mode_norm: str,
+    forcing_norm: str,
+    fixes_norm: str,
+    options: ValidationOptions,
+) -> ValidationReport:
+    """Report an exception that no check handled as one incomplete finding."""
+    detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+    message = f"Validation could not finish: {detail}"
+    yaml_in = None
+    if source is not None:
+        try:
+            yaml_in = str(Path(source).resolve())
+        except (OSError, RuntimeError):  # The failure may be the path itself.
+            yaml_in = str(source)
+    phase = PhaseReport(
+        phase="A",
+        issues=[
+            Issue(
+                phase="A",
+                severity=SEVERITY_ERROR,
+                code=INTERNAL_ERROR,
+                message=message,
+                category="PIPELINE",
+                verdict="incomplete",
+                rule_id="pipeline_exception",
+            )
+        ],
+        yaml_in=yaml_in,
+    )
+    phase.extra["rule_evaluations"] = missing_run_ready_records(
+        [phase],
+        forcing=forcing_norm,
+        checkpoint_requested=options.checkpoint is not None,
+    )
+    return ValidationReport(
+        phases=[phase],
+        _render_mode=mode_norm,
+        _render_science_fixes=fixes_norm,
+        resolution_report=ResolutionReport(status="unavailable", error=message),
+        _render_requested=options.render_document,
+        _stopped_early=True,
+    )
+
+
 def validate_for_publication(
     source: str | Path,
     *,
@@ -3138,7 +3241,7 @@ def validate_for_publication(
     """Validate a YAML file in memory and render the updated YAML it publishes.
 
     The report is the one :func:`validate_config` returns for the same
-    arguments; the document is what ``suews validate`` writes as
+    arguments, except that an internal error is raised; the document is what ``suews validate`` writes as
     ``updated_<name>.yml`` (``None`` when no check produced one). Nothing is
     written: :func:`~supy.data_model.validation.pipeline.orchestrator.publish_validation_outputs`
     writes the files, and ``suews validate --dry-run`` reports the same
@@ -3146,8 +3249,9 @@ def validate_for_publication(
 
     *source_text* is the file's text when the caller has already read it
     (the command does, once, at entry); the file is then not opened again.
+    An error while rendering the document is raised too.
     """
-    return ValidationEngine()._validate_in_memory(
+    report, document = ValidationEngine()._validate_in_memory(
         source,
         mode_norm=_normalise_mode_arg(mode),
         forcing_norm=_normalise_forcing_arg(forcing),
@@ -3157,6 +3261,9 @@ def validate_for_publication(
         source_text=source_text,
         _prepared_entry=_prepared_entry,
     )
+    if report._document_error is not None:
+        raise report._document_error
+    return report, document
 
 
 def validate_config(
@@ -3202,7 +3309,10 @@ def validate_config(
         model) has reported a blocking error; the rest of that group still
         runs.
     write_outputs : bool, default False
-        When ``True``, run the staged disk publisher (requires a file path).
+        When ``True`` (with a file path), also write ``updated_<name>.yml``,
+        ``report_<stem>.txt`` and ``report_<stem>.json`` beside the
+        configuration, replacing earlier ones as one set. A run that stopped
+        before producing a document writes nothing.
     checkpoint : str, pathlib.Path, or SUEWSCheckpoint, optional
         Optional checkpoint to validate for restart readiness.
 
@@ -3213,7 +3323,20 @@ def validate_config(
         ``incomplete``, ``partial``, ``config_runnable``, or ``run_ready``),
         ``is_valid``, ``is_config_runnable``, ``is_run_ready``, ``readiness``,
         ``errors``, ``warnings``, ``suggestions``, ``applied_fixes``,
-        ``to_dict()``, and ``to_text()``.
+        ``to_dict()``, and ``to_text()``. An unexpected error inside the
+        validator is reported as one ``pipeline_exception`` finding, with the
+        verdict ``incomplete``, instead of being raised.
+
+    Raises
+    ------
+    ValueError
+        If an option is not one of its accepted values, or *write_outputs*
+        is set for a source that is not a file path.
+    TypeError
+        If *source* is of an unsupported type.
+    Exception
+        With *write_outputs*, the error that stopped the updated YAML from
+        being rendered or the output files from being written.
     """
     return ValidationEngine().validate(
         source,

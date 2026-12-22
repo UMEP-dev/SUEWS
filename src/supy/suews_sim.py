@@ -255,7 +255,7 @@ class SUEWSSimulation:
             # Validate and build initial state before replacing live simulation state
             # so a rejected YAML never leaves self._config / path half-updated.
             candidate = SUEWSConfig.from_yaml(str(config_path))
-            candidate_state = candidate.to_df_state()
+            candidate_state = candidate._to_run_df_state()
             self._config = candidate
             self._config_path = config_path
             self._config_identity = file_identity(config_path)
@@ -279,7 +279,7 @@ class SUEWSSimulation:
                         "YAML file / SUEWSConfig first and then apply "
                         "partial updates via update_config()."
                     )
-                candidate_state = candidate.to_df_state()
+                candidate_state = candidate._to_run_df_state()
                 self._config = candidate
                 self._df_state_init = candidate_state
 
@@ -326,7 +326,7 @@ class SUEWSSimulation:
                     seeded_containers=seeded_containers,
                     derived_alb_refs=derived_alb_refs,
                 )
-                candidate_state = candidate.to_df_state()
+                candidate_state = candidate._to_run_df_state()
                 self._config = candidate
                 self._df_state_init = candidate_state
 
@@ -336,7 +336,7 @@ class SUEWSSimulation:
         else:
             # Assume it's a SUEWSConfig object
             config.validate_for_engine(require_drainage=False)
-            candidate_state = config.to_df_state()
+            candidate_state = config._to_run_df_state()
             self._config = config
             self._config_identity = None
             self._df_state_init = candidate_state

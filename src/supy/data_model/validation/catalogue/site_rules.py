@@ -625,7 +625,8 @@ def validate_forcing_height_above_computed_roughness(
     frontal areas of buildings and trees, and the porosity of the trees. The
     porosity of deciduous trees changes with their leaves, so ``z`` must be high
     enough for every porosity they can reach during a run, whatever the season
-    of the run.
+    of the run. Other porosities than the initial one count only where the
+    porosity can change, that is, where ``lai_max`` is greater than ``lai_min``.
 
     Parameters
     ----------
@@ -643,6 +644,9 @@ def validate_forcing_height_above_computed_roughness(
     - The margin is the kernel's: ``z`` minus the displacement height must
       exceed the roughness length times ``exp(0.001)``.
     - A missing, null or non-numeric input is left to its own checks.
+    - Where ``lai_max`` is not greater than ``lai_min``, the run still keeps the
+      initial porosity within its two limits, so an initial porosity outside
+      them is judged both as given and as kept.
     - With ``lambdap_dependent`` the computed displacement height is negative,
       and the run stops whatever ``z`` is, where buildings and trees cover very
       little of the site: a plan area index of about 0.011 or less, with trees

@@ -1,4 +1,4 @@
-"""Contract tests for the deterministic api-lane shard plugin."""
+"""Contract tests for the deterministic lane-shard plugin."""
 
 from __future__ import annotations
 

@@ -76,11 +76,11 @@ Each build produces **one `cp312-abi3` wheel per platform** (`manylinux` `x86_64
 
 | Trigger | Version Example | Test Matrix | Destination |
 |---------|-----------------|-------------|-------------|
-| **Nightly schedule** (`2 AM UTC`) | `2026.5.10.dev` (auto-tagged) | `FULL_PLATFORMS` (wheels) + `NIGHTLY_API_PLATFORMS` (`api`, `cp312..cp315`), `all` tier | **TestPyPI** (`deploy_testpypi`) |
-| **Manual `.dev` tag push** | `2026.5.10.dev` | `FULL_PLATFORMS` (wheels) + `NIGHTLY_API_PLATFORMS` (`api`, `cp312..cp315`), `all` tier | **TestPyPI** (`deploy_testpypi`) |
-| **Formal release tag push** (no `.dev`) | `2026.5.10` or `2026.5.10.1` | `FULL_PLATFORMS` (wheels) + `NIGHTLY_API_PLATFORMS` (`api`, `cp312..cp315`), `all` tier | **PyPI** (`deploy_pypi`) + GitHub Release + Zenodo DOI |
+| **Nightly schedule** (`2 AM UTC`) | `2026.5.10.dev` (auto-tagged) | `FULL_PLATFORMS`, `all` tier; `abi3_smoke` on `cp313..cp315` without `macos-15-intel` | **TestPyPI** (`deploy_testpypi`) |
+| **Manual `.dev` tag push** | `2026.5.10.dev` | `FULL_PLATFORMS`, `all` tier; `abi3_smoke` on `cp313..cp315` without `macos-15-intel` | **TestPyPI** (`deploy_testpypi`) |
+| **Formal release tag push** (no `.dev`) | `2026.5.10` or `2026.5.10.1` | `FULL_PLATFORMS`, `all` tier; `abi3_smoke` on `cp313..cp315` without `macos-15-intel` | **PyPI** (`deploy_pypi`) + GitHub Release + Zenodo DOI |
 
-**All-Platform Gate**: Both `deploy_pypi` and `deploy_testpypi` require **every** platform wheel build, `build_mcp`, and the chained cross-CPython `api` test lanes to succeed (`needs.build_wheels.result == 'success'`). Partial platform uploads do not occur. (`suews-mcp` wheels are excluded from PyPI/TestPyPI upload because the MCP server ships via the git agent plugin.)
+**All-Platform Gate**: Both `deploy_pypi` and `deploy_testpypi` require the `tooling` and `unit` lanes, `build_mcp`, and **every** platform's wheel build with the `native`, `os_compat` and `abi3_smoke` lanes chained to it (`needs.build_wheels.result == 'success'`) to succeed. Partial platform uploads do not occur. (`suews-mcp` wheels are excluded from PyPI/TestPyPI upload because the MCP server ships via the git agent plugin.)
 
 Installing a `.dev` build from TestPyPI for pre-release testing:
 ```bash

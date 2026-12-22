@@ -133,7 +133,6 @@ def site_required_field_names(
     roughness_in_active: bool,
     spartacus_active: bool,
     vertical_layers_active: bool,
-    snow_active: bool,
     non_water_active: bool,
     runoff_to_water_active: bool,
 ) -> list[str]:
@@ -148,8 +147,6 @@ def site_required_field_names(
         ``net_radiation`` selects SPARTACUS.
     vertical_layers_active : bool
         EHC storage heat or SPARTACUS reads ``vertical_layers``.
-    snow_active : bool
-        ``snow_use`` is not 0.
     non_water_active : bool
         A non-water surface has a positive fraction.
     runoff_to_water_active : bool
@@ -167,8 +164,6 @@ def site_required_field_names(
         names.append("spartacus")
     if vertical_layers_active:
         names.append("vertical_layers")
-    if snow_active:
-        names.append("snow")
     if non_water_active:
         names.append("pipecapacity")
     if runoff_to_water_active:

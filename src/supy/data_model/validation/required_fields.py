@@ -37,9 +37,9 @@ This module contains:
   ``DOC_REQUIRED_WHEN``; defaulted OHM thresholds carry defaults and are not
   listed there.
 - The snow and modelled-irrigation tables (``SNOW_*``, ``IRRIGATION_*``),
-  mirroring the engine bridge's own requirements (gh#2309), consumed by
-  ``SUEWSConfig.validate_snow_parameters`` and
-  ``SUEWSConfig.validate_scheme_gated_parameters``.
+  mirroring the engine bridge's own requirements (gh#2309), consumed by the
+  catalogue rule ``snow_engine_inputs_present`` and by
+  ``SUEWSConfig._iter_active_irrigation_issues``.
 - The thermal-layer and initial-temperature constants (``THERMAL_LAYER_*``,
   ``EHC_STORAGE_HEAT_METHOD``), mirroring the engine bridge (gh#2309),
   consumed by ``SUEWSConfig._iter_active_thermal_issues``.

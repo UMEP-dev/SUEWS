@@ -1,14 +1,18 @@
 """Exercise active snow rules on documents and live model edits."""
 
+import copy
 from importlib.resources import files
 
+import numpy as np
+import pandas as pd
 import pytest
 import yaml
 
 from supy import validate_config
 from supy.data_model.core import SUEWSConfig
-from supy.data_model.validation import readiness
+from supy.data_model.validation import engine_contract, readiness
 from supy.data_model.validation.catalogue import RulesRegistry, ValidationContext
+from supy.data_model.validation.model_judge import judge_model
 from supy.data_model.validation.required_fields import NON_WATER_SURFACES
 from supy.data_model.validation.rules import snow_kernels as checks
 
@@ -64,8 +68,8 @@ def test_active_severity_and_identity(document, mode):
     results, records = _run(document, mode)
     for key in RULES:
         (issue,) = results[key]
-        assert issue.status == ("ERROR" if mode == "public" else "WARNING")
-        assert records[key].blocks == (mode == "public")
+        assert issue.status == "ERROR"
+        assert records[key].blocks
         assert issue.site_gridid == 7
         assert "test site" in issue.message
     assert (
@@ -203,8 +207,303 @@ def test_live_model_and_kernel_parity():
         for key in (BLOCK, ORDER, STATES)
     ]
     assert results[INPUTS][0].message in [
-        issue["error_text"] for issue in cfg._iter_active_snow_irrigation_issues()
+        issue["error_text"] for issue in cfg._iter_snow_input_issues()
     ]
+
+
+def _sample_with_snow():
+    source = files("supy") / "sample_data" / "sample_config.yml"
+    data = yaml.safe_load(source.read_text(encoding="utf-8"))
+    data["model"]["physics"]["snow"] = "enabled"
+    return data
+
+
+@pytest.mark.parametrize(
+    "value,refused",
+    [
+        ("0.3", True),
+        (True, True),
+        ({"value": 0.3}, True),
+        (pd.NA, True),
+        (np.float32(0.3), False),
+    ],
+)
+def test_a_value_set_in_memory_is_judged_as_it_is(value, refused):
+    # Text in a file is converted by the loader; nothing converts it here.
+    cfg = SUEWSConfig.from_dict(_sample_with_snow())
+    cfg.sites[0].properties.snow.radiation_melt_factor = value
+    if not refused:
+        cfg.validate_for_engine()
+        return
+    with pytest.raises(ValueError, match=r"radiation_melt_factor") as exc:
+        cfg.validate_for_engine()
+    assert {f.rule_id for f in exc.value.findings} == {ORDER}
+
+
+def test_a_value_deleted_in_memory_is_missing():
+    cfg = SUEWSConfig.from_dict(_sample_with_snow())
+    del cfg.sites[0].properties.land_cover.grass.snowpack_limit
+    with pytest.raises(ValueError, match=r"grass\.snowpack_limit"):
+        cfg.validate_for_engine()
+
+
+def test_a_missing_input_is_reported_at_its_own_site():
+    data = _sample_with_snow()
+    data["sites"].append(copy.deepcopy(data["sites"][0]))
+    cfg = SUEWSConfig.from_dict(data)
+    cfg.sites[1].properties.snow.snow_density_max = None
+    (issue,) = cfg._iter_snow_input_issues()
+    assert (issue["path"], issue["param"]) == (
+        "sites[1]/properties/snow",
+        "snow_density_max",
+    )
+
+
+def test_a_switch_that_cannot_be_read_does_not_skip_the_check():
+    cfg = SUEWSConfig.from_dict(_sample_with_snow())
+    cfg.sites[0].properties.snow.snow_albedo_min = 0.9
+    cfg.model.physics.__dict__["snow_use"] = 2
+    with pytest.raises(ValueError, match="snowalbmin"):
+        cfg.validate_snow_parameters()
+
+
+def test_a_rule_that_crashes_is_a_refusal(monkeypatch):
+    def crash(_):
+        raise RuntimeError("crashed")
+
+    cfg = SUEWSConfig.from_dict(_sample_with_snow())
+    monkeypatch.setitem(RulesRegistry.rules, ORDER, crash)
+    assert {f.rule_id for f in judge_model(cfg, (ORDER,))} == {ORDER}
+
+
+def test_a_model_asks_only_for_rules_that_exist():
+    cfg = SUEWSConfig.from_dict(_sample_with_snow())
+    with pytest.raises(ValueError, match="No such validation rule: snow_order"):
+        judge_model(cfg, ("snow_order",))
+
+
+def test_a_model_that_asks_the_catalogue_is_not_built_again(monkeypatch):
+    def rebuild(_):
+        raise AssertionError("the catalogue built the model that is asking it")
+
+    monkeypatch.setattr(engine_contract, "_build_model", rebuild)
+    SUEWSConfig.from_dict(_sample_with_snow()).validate_for_engine()
+
+
+def _deep_set(data, path, value):
+    *parents, leaf = [int(k) if k.isdigit() else k for k in path.split(".")]
+    for key in parents:
+        data = data[key]
+    if value is REMOVE:
+        del data[leaf]
+    else:
+        data[leaf] = value
+
+
+REMOVE = object()
+_SNOW = "sites.0.properties.snow"
+_COVER = "sites.0.properties.land_cover"
+_STATE = "sites.0.initial_states"
+
+#: The examples of gh#3102, then those a reviewer wrote from its text alone.
+#: Each is a change to the sample configuration with snow on, the rule it is
+#: about, and the facts the refusal must give (None: applies, reports nothing).
+_EXAMPLES = {
+    "albedo_order": (
+        {f"{_SNOW}.snow_albedo_min.value": 0.9},
+        ORDER,
+        ["snowalbmin (0.9)", "snowalbmax (0.8)"],
+    ),
+    "density_omitted": (
+        {f"{_SNOW}.snow_density_max": REMOVE},
+        INPUTS,
+        ["snow_density_max"],
+    ),
+    "snow_fraction": (
+        {f"{_STATE}.grass.snowfrac.value": 1.5},
+        STATES,
+        ["grass.snowfrac", "1.5"],
+    ),
+    "profile_null": (
+        {f"{_SNOW}.snow_profile_24hr": None},
+        BLOCK,
+        ["snow_profile_24hr"],
+    ),
+    "sample": ({}, ORDER, None),
+    "default_used": ({f"{_SNOW}.snow_albedo_max": REMOVE}, ORDER, None),
+    "all_water_without_profile": (
+        {
+            **{f"{_COVER}.{s}.sfr.value": 0.0 for s in NON_WATER_SURFACES},
+            f"{_COVER}.water.sfr.value": 1.0,
+            f"{_SNOW}.snow_profile_24hr": None,
+        },
+        BLOCK,
+        None,
+    ),
+    "second_site_block_null": (
+        {"sites.1.properties.snow": None},
+        BLOCK,
+        ["second", "'snow' is missing"],
+    ),
+    "equal_capacities": (
+        {
+            f"{_SNOW}.water_holding_capacity_min.value": 0.1,
+            f"{_SNOW}.water_holding_capacity_max.value": 0.1,
+        },
+        ORDER,
+        ["crwmin (0.1)", "crwmax (0.1)"],
+    ),
+    "range_ends": (
+        {
+            f"{_SNOW}.water_holding_capacity_min.value": 0.0,
+            f"{_SNOW}.water_holding_capacity_max.value": 1.0,
+            f"{_SNOW}.snow_albedo_min.value": 0.0,
+            f"{_SNOW}.snow_albedo_max.value": 1.0,
+            f"{_SNOW}.narp_emissivity_snow.value": "1.0",
+            f"{_SNOW}.precipitation_threshold_albedo_reset.value": 0.0,
+        },
+        ORDER,
+        None,
+    ),
+    "albedo_nan": (
+        {f"{_SNOW}.snow_albedo_max.value": float("nan")},
+        ORDER,
+        ["snow_albedo_max", "nan", "finite"],
+    ),
+    "reset_infinite": (
+        {f"{_SNOW}.precipitation_threshold_albedo_reset.value": float("inf")},
+        ORDER,
+        ["precipitation_threshold_albedo_reset", "inf", "finite"],
+    ),
+    "default_maximum_compared": (
+        {f"{_SNOW}.snow_albedo_min.value": 1.0, f"{_SNOW}.snow_albedo_max": REMOVE},
+        ORDER,
+        ["snowalbmin (1.0)", "snowalbmax (0.85)"],
+    ),
+    "text_numbers_in_a_file": (
+        {
+            f"{_SNOW}.water_holding_capacity_min.value": "0.1",
+            f"{_SNOW}.water_holding_capacity_max.value": "9e-2",
+        },
+        ORDER,
+        ["crwmin (0.1)", "crwmax (0.09)"],
+    ),
+    "emissivity_null": (
+        {f"{_SNOW}.narp_emissivity_snow.value": None},
+        ORDER,
+        ["narp_emissivity_snow", "None"],
+    ),
+    "sentinel_without_area": (
+        {f"{_STATE}.evetr.snowfrac.value": -999},
+        STATES,
+        ["evetr.snowfrac", "-999"],
+    ),
+    "state_range_ends": (
+        {
+            f"{_STATE}.snowalb.value": 1.0,
+            f"{_STATE}.paved.snowfrac.value": 1.0,
+            f"{_STATE}.paved.icefrac.value": 1.0,
+            f"{_STATE}.bldgs.icefrac.value": 0.0,
+            f"{_STATE}.grass.snowdens.value": 0.0,
+            f"{_STATE}.grass.snowpack.value": 0.0,
+        },
+        STATES,
+        None,
+    ),
+    "surface_state_null": ({f"{_STATE}.dectr": None}, STATES, ["dectr", "missing"]),
+    "zero_is_given": (
+        {
+            f"{_SNOW}.temperature_rain_snow_threshold.value": 0.0,
+            f"{_COVER}.paved.snowpack_limit.value": 0.0,
+        },
+        INPUTS,
+        None,
+    ),
+    "limit_without_area": (
+        {f"{_COVER}.{s}.snowpack_limit": None for s in ("evetr", "bsoil", "water")},
+        INPUTS,
+        None,
+    ),
+    "observed_storage_without_ohm": (
+        {
+            "model.physics.storage_heat": "observed",
+            f"{_SNOW}.ohm_coef.winter_wet": REMOVE,
+        },
+        INPUTS,
+        None,
+    ),
+    "one_ohm_coefficient_null": (
+        {
+            "model.physics.storage_heat.ohm.include_qf": True,
+            f"{_SNOW}.ohm_coef.winter_wet.a3.value": None,
+        },
+        INPUTS,
+        ["winter_wet.a3"],
+    ),
+    "both_sites_reported": (
+        {
+            f"{_COVER}.grass.snowpack_limit.value": None,
+            "sites.1.properties.snow.snow_density_min": REMOVE,
+        },
+        INPUTS,
+        ["(KCL): land_cover.grass.snowpack_limit", "(second): snow.snow_density_min"],
+    ),
+}
+
+_ISSUE_REFUSALS = {"albedo_order", "density_omitted", "snow_fraction", "profile_null"}
+
+
+def _example(changes):
+    data = _sample_with_snow()
+    if any(path.startswith("sites.1.") for path in changes):
+        data["sites"].append(copy.deepcopy(data["sites"][0]))
+        data["sites"][1].update(name="second", gridiv=2)
+    for path, value in changes.items():
+        _deep_set(data, path, value)
+    return data
+
+
+@pytest.mark.parametrize(
+    "name,mode",
+    [
+        *((name, "dev") for name in _EXAMPLES),
+        # The severity is the rule's, so one refusal per rule shows public mode.
+        *((n, "public") for n in _EXAMPLES if n in _ISSUE_REFUSALS),
+    ],
+)
+def test_example_has_the_outcome_of_the_issue(name, mode):
+    changes, rule, facts = _EXAMPLES[name]
+    report = validate_config(
+        _example(changes), mode=mode, forcing="off", science_fixes="suggest"
+    )
+    found = [i for i in report.issues if i.rule_id == rule]
+    (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule]
+    assert record["status"] == "completed"
+    if name == "sample":
+        assert not {i.rule_id for i in report.issues}.intersection(RULES)
+    if facts is None:
+        assert not found
+        return
+    assert {i.severity for i in found} == {"ERROR"}
+    assert record["blocks"]
+    messages = "\n".join(i.message for i in found)
+    assert all(fact in messages for fact in facts), messages
+
+
+@pytest.mark.parametrize("mode", ["dev", "public"])
+@pytest.mark.parametrize(
+    "changes,rule",
+    [
+        ({f"{_SNOW}.snow_albedo_min.value": 0.9}, ORDER),
+        ({_SNOW: None}, BLOCK),
+    ],
+)
+def test_example_does_not_apply_with_snow_off(changes, rule, mode):
+    data = _example({**changes, "model.physics.snow": "disabled"})
+    report = validate_config(data, mode=mode, forcing="off", science_fixes="suggest")
+    (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule]
+    assert record["status"] == "not_applicable"
+    assert not [i for i in report.issues if i.rule_id == rule]
 
 
 _SITE_SCALARS = {
@@ -239,7 +538,7 @@ def test_missing_scheme_blocks_have_one_catalogue_owner(document, mode):
     assert sorted(
         (issue.rule_id, issue.status) for issue in results if issue.rule_id in order
     ) == [
-        (BLOCK, "ERROR" if mode == "public" else "WARNING"),
+        (BLOCK, "ERROR"),
         (layers[0], "ERROR"),
         (layers[1], "ERROR"),
     ]
@@ -256,24 +555,8 @@ def test_snow_profile_owner(document, mode, profile):
         if "snow_profile_24hr" in i.message
         and i.rule_id in {BLOCK, "hourly_profile_complete"}
     ]
-    if mode == "dev" and profile is None:
-        # In dev mode, snow_block_present is WARNING (experimental_feature), so
-        # Phase C's ERROR on snow.snow_profile_24hr takes ownership and records
-        # snow_block_present (never hourly_profile_complete) in also_reported_by.
-        assert any(
-            i.yaml_path == "sites[0].properties.snow.snow_profile_24hr"
-            and i.phase == "C"
-            and i.rule_id == "pydantic_model"
-            and BLOCK in i.also_reported_by
-            and "hourly_profile_complete" not in i.also_reported_by
-            for i in report.errors
-        ), report.issues
-    else:
-        assert owners == [BLOCK]
-        assert any(
-            i.rule_id == BLOCK
-            for i in (report.warnings if mode == "dev" else report.errors)
-        )
+    assert owners == [BLOCK]
+    assert any(i.rule_id == BLOCK for i in report.errors)
 
 
 def test_snow_boolean_contract():

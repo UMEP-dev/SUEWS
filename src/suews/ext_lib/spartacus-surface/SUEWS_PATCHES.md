@@ -8,7 +8,7 @@ Existing ECMWF licence notices (`LICENSE`, `NOTICE`) and Robin Hogan's attributi
 - **Vendored fork commit:** `Urban-Meteorology-Reading/spartacus-surface` commit `5c3a997b7abc8840434a709216409c91498125a1` (2021-08-03, "Merging origin/master@c21fcea5 into master@ebbe7471"), previously pinned as a Git submodule at `SUEWS-SourceCode/ext_lib/spartacus-surface` in SUEWS commit `bdbbfaef52`.
 - **SUEWS vendoring commit:** `71f853044d07477fe875bce5ffeee0dbedc2614a` (`71f853044d`, 2023-02-19, "update source code folders"), which copied all 81 vendored files verbatim from `5c3a997b7abc8840434a709216409c91498125a1` (omitting only `lib/.gitignore`).
 - **ECMWF upstream ancestor and pre-vendoring fork delta:** `ecmwf/spartacus-surface` commit `c5a6e78daaab632d4b3b7721e1d2069ec5a3402e` (2021-07-09, `ChangeLog` version `0.7.2`, merge-base with `ecmwf/spartacus-surface` `master`). Prior to vendoring into SUEWS, the Reading fork commit `5c3a997b7abc8840434a709216409c91498125a1` already diverged from `c5a6e78daaab632d4b3b7721e1d2069ec5a3402e` across 13 files (including fork-side edits under `doc/`, `radsurf/`, and `test/`, and the removal of `test/simple/test_overhang_in.nc`). Those pre-vendoring Reading-fork differences are part of the imported `71f853044d` snapshot rather than post-vendoring SUEWS commits.
-- **Reproducing the post-vendoring SUEWS delta:** run `git diff --stat 71f853044d..HEAD -- src/suews/ext_lib/spartacus-surface/`. Excluding this file (`SUEWS_PATCHES.md`), 24 vendored files carry post-vendoring SUEWS modifications across eight changes (`13e8c75ba4`, `31e4d8bb1b`, `a0bc551e61`, `f7c14cb19a`, `45750a0e06`, `76d4c4ac2e`, and the changes for issues #3068 and #3110).
+- **Reproducing the post-vendoring SUEWS delta:** run `git diff --stat 71f853044d..HEAD -- src/suews/ext_lib/spartacus-surface/`. Excluding this file (`SUEWS_PATCHES.md`), 24 vendored files carry post-vendoring SUEWS modifications across nine changes (`13e8c75ba4`, `31e4d8bb1b`, `a0bc551e61`, `f7c14cb19a`, `45750a0e06`, `76d4c4ac2e`, the changes for issues #3068 and #3110, and PR #3109).
 
 ## Modified files summary
 
@@ -29,8 +29,8 @@ Existing ECMWF licence notices (`LICENSE`, `NOTICE`) and Robin Hogan's attributi
 | `radsurf/radsurf_overlap.F90` | #2075, issues #3068 and #3110 | Return after `radiation_abort` when building fraction increases with height; accept a decrease of the open area that is only rounding; share clear air between both vegetation regions where crowns overhang roofs |
 | `radsurf/radsurf_save.F90` | #2075 | Propagate `radiation_error()` across NetCDF output routines |
 | `radsurf/radsurf_simple_spectrum.F90` | #1570, #1854, #2075 | Guard canopy emission on urban/flat tiles; return after `radiation_abort` |
-| `radsurf/radsurf_urban_lw.F90` | #1570, #2075, #2208 | Store optional layer-top/base LW diagnostics; propagate `radiation_error()`; reset `norm_perim_air_veg` per layer |
-| `radsurf/radsurf_urban_sw.F90` | #1570, #2075, #2208 | Store optional layer-top/base SW diagnostics; propagate `radiation_error()`; reset `norm_perim_air_veg` per layer |
+| `radsurf/radsurf_urban_lw.F90` | #1570, #2075, #2208, #3109 | Store optional layer-top/base LW diagnostics; propagate `radiation_error()`; reset `norm_perim_air_veg` per layer; assign walls to an open region that exists |
+| `radsurf/radsurf_urban_sw.F90` | #1570, #2075, #2208, #3109 | Store optional layer-top/base SW diagnostics; propagate `radiation_error()`; reset `norm_perim_air_veg` per layer; assign walls to an open region that exists |
 | `radtool/Makefile` | #1970 | Compile `../../../src/suews_ctrl_const.f95` into `libradtool.a`; add `radiation_constants.o` dependency |
 | `radtool/radiation_constants.F90` | #1970 | Import `StefanBoltzmann => SBConst` (CODATA 2018) from `module_ctrl_const_physconst` |
 | `radtool/radtool_calc_matrices_lw_eig.F90` | #1854 | Handle fully transparent LW spectral bands analytically |
@@ -136,6 +136,23 @@ Two layers with the same building fraction and different vegetation fractions ca
 Results do not change for canopies that ran before: a difference of zero or above passes through unchanged.
 Regression coverage in `test/physics/test_spartacus_equal_building_layers.py`.
 The change is independent of SUEWS and should be offered upstream.
+
+### PR #3109 / issue #3105: walls of a layer without clear air
+
+Both urban solvers share the wall perimeter `norm_perim_wall` between clear air (region `1`) and vegetation, but only solve the regions with an area above `min_vegetation_fraction`.
+The branch that moves all walls to vegetation when there is no clear air was an `else if` after `if (veg_contact_fraction(jlay) > 0.0_jprb)`, so it was reached only for a contact fraction of zero.
+Otherwise part or all of the walls stayed in region `1`: `emiss_wall` still counted their longwave emission, which never entered the radiation field, and they intercepted no longwave or shortwave.
+Where buildings filled the layer there was no open region at all, and the walls still emitted.
+
+Local changes, the same in `radsurf/radsurf_urban_lw.F90` and `radsurf/radsurf_urban_sw.F90`:
+
+- test for the absence of clear air before the contact fraction;
+- leave `norm_perim_wall` at zero when no region of the layer has an area above `min_vegetation_fraction`.
+
+Layers with clear air take the same path as before.
+Minimal upstream reproducer: one layer with `building_fraction = 0.38`, `veg_fraction = 0.62` and `veg_contact_fraction = 0.5` fails longwave budget closure by the wall emission, and closes with `veg_contact_fraction = 0`.
+Regression coverage in SUEWS lives in `test/physics/test_spartacus_no_clear_air.py`.
+This fix has no SUEWS-specific dependencies and can be submitted to `ecmwf/spartacus-surface`.
 
 ### Issue #3110 (2026-12): clear air below crowns that overhang roofs
 

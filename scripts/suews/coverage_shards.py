@@ -18,10 +18,9 @@ It fails closed unless every expected shard `1..N` is present with a valid
 completion marker, distinct inventory fingerprint, matching SHA-256 digest, and
 intact branch-coverage SQLite database readable by the pinned `coverage.py`
 reader. Reporting is scoped with `--include=src/supy/*,mcp/src/suews_mcp/*` so
-temporary fixture modules loaded under `supy.*` (e.g. `test_code_examples.py`)
-do not break report generation on the fresh combine runner, while genuinely
-missing production sources under `src/supy/` or `mcp/src/suews_mcp/` still fail
-closed.
+temporary fixture modules that a test loads under `supy.*` do not break report
+generation on the fresh combine runner, while genuinely missing production
+sources under `src/supy/` or `mcp/src/suews_mcp/` still fail closed.
 
 Certification boundary (advisory nightly recording job): each shard certifies
 its own session (`validate_lane_document()`, `shard_of` membership, and

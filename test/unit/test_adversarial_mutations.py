@@ -65,6 +65,7 @@ import yaml
 
 from supy._run_period import resolve_run_period  # ruff: ignore[import-private-name]
 from supy.data_model.core import Site, SUEWSConfig
+from supy.data_model.core.model import ModelPhysics
 from supy.data_model.core.site import SoilObservationConfig
 
 # Make sibling helper module `_physics_anchors.py` importable under every pytest
@@ -1241,7 +1242,7 @@ def _export_engine_dict(cfg: SUEWSConfig) -> dict[str, Any]:
     ``test_engine_dict_export_matches_config_to_engine_yaml``.
     """
     cfg.validate_for_engine()
-    data = cfg.model_dump(exclude_none=True, mode="json")
+    data = _run_rust_mod._engine_document(cfg)
     if cfg.model.control.output.dir is None:
         data["model"]["control"]["output"]["dir"] = str(Path.cwd())
     return data
@@ -1779,7 +1780,9 @@ def test_all_six_physics_anchors_load_and_export_cleanly(
     assert sum(sfrs.values()) == pytest.approx(1.0, abs=1e-9)
 
     # ASSERT: expected coupled physics switches decoded cleanly
-    phys = engine_doc["model"]["physics"]
+    phys = ModelPhysics.model_validate(engine_doc["model"]["physics"]).model_dump(
+        mode="json"
+    )
     for key, expected in spec.expected_physics.items():
         if "." in key:
             parent, child = key.split(".", 1)

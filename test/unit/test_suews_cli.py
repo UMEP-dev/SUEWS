@@ -1078,6 +1078,17 @@ def _walk_click_tree(command, path: tuple[str, ...] = ()):
                     yield from _walk_click_tree(sub, (*path, name))
 
 
+def test_every_command_prints_its_help() -> None:
+    """``--help`` works for every registered command, however deeply it is nested."""
+    runner = CliRunner()
+    failed = {}
+    for path, _ in _walk_click_tree(suews_cli_root):
+        result = runner.invoke(suews_cli_root, [*path, "--help"])
+        if result.exit_code != 0 or "Usage: " not in result.output:
+            failed[" ".join(path)] = result.output[-300:]
+    assert not failed
+
+
 def test_registered_command_names_match_click_name() -> None:
     """Every registered command exposes its CLI name so sphinx-click renders true headings."""
     assert suews_cli_root.name == "suews"

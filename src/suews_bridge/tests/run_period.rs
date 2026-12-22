@@ -688,7 +688,7 @@ mod cli {
             "qf_split.txt",
             out_ok.to_str().unwrap(),
         );
-        cfg_ok["model"]["physics"]["emissions"] = serde_yaml::from_str("{value: 0}").unwrap();
+        cfg_ok["model"]["physics"]["emissions"] = "observed".into();
         let cfg_ok_path = dir.path().join("qf_day1.yml");
         fs::write(&cfg_ok_path, serde_yaml::to_string(&cfg_ok).unwrap()).unwrap();
         let res_ok = run_engine(&cfg_ok_path);
@@ -707,7 +707,7 @@ mod cli {
             "qf_split.txt",
             out_bad.to_str().unwrap(),
         );
-        cfg_bad["model"]["physics"]["emissions"] = serde_yaml::from_str("{value: 0}").unwrap();
+        cfg_bad["model"]["physics"]["emissions"] = "observed".into();
         let cfg_bad_path = dir.path().join("qf_day2.yml");
         fs::write(&cfg_bad_path, serde_yaml::to_string(&cfg_bad).unwrap()).unwrap();
         let res_bad = run_engine(&cfg_bad_path);

@@ -9,6 +9,7 @@ from pydantic import ValidationError
 import pytest
 import yaml
 
+from supy.data_model.core.physics_written import respell_options
 from supy.data_model.core.surface import ThermalLayers
 
 _run_rust = import_module("supy._run_rust")
@@ -53,9 +54,9 @@ def sample_inputs(sample_config_loaded, sample_forcing_parsed):
     _state, df_forcing = sample_forcing_parsed(_N_STEPS)
     forcing = _run_rust._prepare_forcing_block(df_forcing)
     forcing.setflags(write=False)
-    return _SampleInputs(
-        sample_config_loaded.model_dump(exclude_none=True, mode="json"), forcing
-    )
+    config = sample_config_loaded.model_dump(exclude_none=True, mode="json")
+    respell_options(config)
+    return _SampleInputs(config, forcing)
 
 
 def _run_timesteps(config, forcing, n_steps):
@@ -93,7 +94,7 @@ def test_non_finite_material_crosses_model_boundary_then_is_rejected(
     # EHC (storage heat method 5) reads every material layer, so dz[1] is
     # read; under the sample's own method it is not, and the bridge then
     # carries it as absent instead of rejecting it.
-    dict_config["model"]["physics"]["storage_heat"] = {"value": 5}
+    dict_config["model"]["physics"]["storage_heat"] = "ehc"
     values = [0.03, bad, 0.1, 0.1, 0.1]
     # Data-model validation rejects non-finite material layers up front.
     with pytest.raises(ValidationError, match="thermal layer"):
@@ -190,7 +191,7 @@ def test_resume_under_ehc_rejects_an_unread_initial_temperature(sample_inputs):
     )
 
     resumed = sample_inputs.config()
-    resumed["model"]["physics"]["storage_heat"] = {"value": 5}
+    resumed["model"]["physics"]["storage_heat"] = "ehc"
     with pytest.raises(RuntimeError) as exc:
         rust.run_suews_with_state(
             yaml.safe_dump(resumed),
@@ -209,7 +210,7 @@ def test_resume_under_ehc_accepts_a_checkpoint_written_under_ehc(sample_inputs):
     reads, continues under the same configuration."""
     rust = _run_rust._check_rust_available()
     config = sample_inputs.config()
-    config["model"]["physics"]["storage_heat"] = {"value": 5}
+    config["model"]["physics"]["storage_heat"] = "ehc"
     config_yaml = yaml.safe_dump(config)
     _output, state_json, _length, _warnings = rust.run_suews(
         config_yaml, sample_inputs.forcing(0, 2), 2

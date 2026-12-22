@@ -488,7 +488,7 @@ def test_bridge_forced_rsl_zero_pai_raises_code_114_and_recovers(
     )
     n_steps = len(forcing_short)
 
-    valid_cfg = sample_config_loaded.model_dump(exclude_none=True, mode="json")
+    valid_cfg = run_rust._engine_document(sample_config_loaded)
     baseline = rust.run_suews_multi([json.dumps(valid_cfg)], forcing_flat, n_steps, 1)
 
     zero_pai_cfg = copy.deepcopy(valid_cfg)

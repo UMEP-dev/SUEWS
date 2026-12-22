@@ -1,7 +1,7 @@
 """Write every collected test's node id and marker names to a JSON file.
 
 Load it as a pytest plugin with ``--collect-only`` and
-``--suews-inventory PATH``. The Linux cp312 api lane records the whole suite
+``--suews-inventory PATH``. The Linux cp312 native lane records the whole suite
 this way, independently of the tier's ``-m`` expression and of any shard
 split, so the core-test guard (``scripts/suews/check_core_guard.py``) can
 compare what each lane ran against what the suite contains. Without the option

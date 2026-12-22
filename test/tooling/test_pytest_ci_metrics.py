@@ -190,7 +190,9 @@ def _assert_per_process_peak(measurement: dict[str, Any]) -> None:
     assert measurement["value"] > 0
 
 
-def _assert_per_test_records(records: list[dict[str, Any]], node_ids: list[str]) -> None:
+def _assert_per_test_records(
+    records: list[dict[str, Any]], node_ids: list[str]
+) -> None:
     """Check the additive per-test records: one per node, phases, markers, CPU."""
     assert [record["node_id"] for record in records] == node_ids
     by_node = {record["node_id"]: record for record in records}
@@ -1610,10 +1612,8 @@ def test_a_merged_lane_document_reads_cleanly_in_its_consumers(
     outcomes = {record["node_id"]: record["outcome"] for record in merged["tests"]}
     assert len(outcomes) == merged["inventory"]["node_count"] == 7
 
-    lanes, _ = check_core_guard.load_lanes(lane_dir, schema=2)
-    ((key, (shard,)),) = lanes.items()
-    assert key == ("unit", "cp312", "manylinux", "x86_64")
-    assert shard.outcomes == outcomes
+    lanes = check_core_guard.load_lanes(lane_dir, check_core_guard.Report())
+    assert lanes == {("unit", "cp312"): {(1, 1): outcomes}}
 
     nightly = runpy.run_path(str(PROJECT_ROOT / ".github/scripts/nightly_test_time.py"))
     shutil.copytree(lane_dir, tmp_path / "ci-metrics-unit-cp312-manylinux-x86_64")
@@ -2761,8 +2761,10 @@ def test_the_merged_document_carries_only_fields_a_lane_document_owns(
     lane_dir.mkdir()
     _write(lane_dir / "unit-cp312-manylinux-x86_64.json", merged)
     node_ids = {"a.py::t1", "b.py::t2"}
-    ((shard,),) = check_core_guard.load_lanes(lane_dir, schema=2)[0].values()
-    assert set(shard.outcomes) == node_ids
+    (shards,) = check_core_guard.load_lanes(
+        lane_dir, check_core_guard.Report()
+    ).values()
+    assert set(shards[1, 1]) == node_ids
 
 
 def test_a_top_level_kind_is_never_certified() -> None:

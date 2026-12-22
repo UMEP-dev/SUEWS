@@ -60,7 +60,7 @@ test/
 
 ## 4. Composed Pytest Markers and CI Tiers
 
-Markers compose across the 4+1 dependency-axis topology (`GATE_AXIS_SCHEMA=2`, gh#1300, gh#2349), orthogonal slices, and importance/cost axes declared in `pyproject.toml`:
+Markers compose across the 4+1 dependency-axis topology (gh#1300, gh#2349), orthogonal slices, and importance/cost axes declared in `pyproject.toml`:
 
 - **Primary dependency axis (REQUIRED at module level in every `test/**/*.py` file outside auto-marked `test/native/umep/`)**:
   ```python
@@ -91,7 +91,7 @@ Markers compose across the 4+1 dependency-axis topology (`GATE_AXIS_SCHEMA=2`, g
 
 ### Tier -> CI Mapping
 
-Lane marker expressions live in `scripts/suews/ci_tiers.py --schema 2` (see `.claude/rules/ci/conventions.md`, "Multi-Axis CI Topology" and "Test Tier Definitions"):
+Lane marker expressions live in `scripts/suews/ci_tiers.py` (see `.claude/rules/ci/conventions.md`, "Multi-Axis CI Topology" and "Test Tier Definitions"):
 
 | Tier | Physics selection | Other primary axes & `os_compat` | Runs on |
 |------|-------------------|----------------------------------|---------|

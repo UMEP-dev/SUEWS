@@ -346,14 +346,18 @@ def _calm_ehc_run(sample_yaml_path, coupling):
 
 
 def test_unconverged_surface_temperature_is_reported_per_timestep(sample_yaml_path):
-    """A timestep that uses up its passes is named; the run still completes."""
+    """A timestep that uses up its passes is named; the run still completes.
+
+    If explicit coupling is made to converge here (gh#3107), this test needs
+    another run that ends at the pass limit.
+    """
     # ARRANGE / ACT
     sim, output = _calm_ehc_run(sample_yaml_path, "explicit")
 
     # ASSERT
     warnings = sim.kernel_warnings
     hits = warnings[warnings["location"] == "SUEWS_cal_Main"]
-    assert not hits.empty
+    assert len(hits) > 1, "only the first unconverged timestep was reported"
     assert hits["message"].str.contains("did not converge").all()
     assert hits["datetime"].is_unique
     # the debug counter is one past the last pass, so 60 marks the pass limit

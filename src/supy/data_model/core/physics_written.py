@@ -145,7 +145,10 @@ def describe_options(field: str, codes: Iterable[int]) -> tuple[str, list[str]]:
     wanted = set(codes)
     forms = readable_forms(field)
     for scheme, members in PHYSICS_FAMILIES.get(field, {}).items():
-        if members == wanted and all(scheme in forms[code] for code in members):
+        if members == wanted and all(
+            isinstance(forms.get(code), Mapping) and scheme in forms[code]
+            for code in members
+        ):
             return field, [scheme]
     groups: dict[str, dict[str, set[int]]] = {}
     for code, form in forms.items():

@@ -1494,7 +1494,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "``scheduled`` it proposes nulling the scalar "
             "``setpoint_temperature_heating_air`` and "
             "``setpoint_temperature_cooling_air``; with ``constant`` or "
-            "``dependent`` it proposes nulling the corresponding ``profile_setpoint_temperature_*`` profiles."
+            "``dependent`` it proposes nulling the corresponding "
+            "``profile_setpoint_temperature_*`` profiles."
         ),
         category="MODEL_OPTIONS",
         blocking_class="advisory",

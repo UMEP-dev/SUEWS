@@ -962,20 +962,20 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
     "SiteProperties": {
         **dict.fromkeys(
             ("lat", "lng", "alt", "timezone", "surfacearea", "z"),
-            "every site in ``sites[*]`` (no default site values; gh#2856)",
+            "every site in ``sites[*]`` (no default site values)",
         ),
         "z0m_in": (
             "``model.physics.roughness_length_momentum`` is ``fixed`` or "
-            "``model.physics.roughness_sublayer`` is not ``HF08`` (gh#2856)"
+            "``model.physics.roughness_sublayer`` is not ``HF08``"
         ),
         "zdm_in": (
             "``model.physics.roughness_length_momentum`` is ``fixed`` or "
-            "``model.physics.roughness_sublayer`` is not ``HF08`` (gh#2856)"
+            "``model.physics.roughness_sublayer`` is not ``HF08``"
         ),
-        "pipecapacity": f"{_NON_WATER_PRESENT} (gh#2856)",
+        "pipecapacity": _NON_WATER_PRESENT,
         "runofftowater": (
             f"{_NON_WATER_PRESENT} and open water is present "
-            "(``land_cover.water.sfr > 1e-7``; gh#2856)"
+            "(``land_cover.water.sfr > 1e-7``)"
         ),
     },
 }

@@ -308,8 +308,8 @@ DyOHM building inputs
 
 Require the building inputs of building DyOHM storage heat.
 
-Building DyOHM (``storage_heat: dyohm`` or ``storage_heat:
-dyohm_building``) computes its coefficients from the building thermal
+Building DyOHM (the ``storage_heat`` options ``dyohm`` and
+``dyohm_building``) computes its coefficients from the building thermal
 layers and the building surface-to-plan-area ratio, so every site needs a
 ``land_cover.bldgs`` block whose ``thermal_layers`` ``dz``, ``k`` and
 ``rho_cp`` are non-empty lists of finite numbers, and a

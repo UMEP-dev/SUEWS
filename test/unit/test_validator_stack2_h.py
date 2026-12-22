@@ -756,16 +756,16 @@ def test_live_model_shape_check_skips_inactive_schemes_and_rejects_active_nulls(
 
 
 @pytest.mark.parametrize("storage_heat_code", [0, 5])
-def test_precheck_requires_authored_ohm_inc_qf_while_later_checks_skip_unread_value(
+def test_every_check_skips_an_unread_ohm_inc_qf(
     storage_heat_code: int,
 ) -> None:
-    """The structure pre-check requires authored core choices. Later checks ignore unread values (gh#2686)."""
+    """No check asks for ``ohm_inc_qf`` where storage heat does not read it (#3054)."""
     data = _load_sample_dict()
     data["model"]["physics"]["storage_heat"] = {"value": storage_heat_code}
     data["model"]["physics"].pop("ohm_inc_qf", None)
 
     missing_schema = find_missing_parameters_from_schema(data)
-    assert any(path == "model.physics.ohm_inc_qf" and critical for path, _, critical in missing_schema)
+    assert not any(path == "model.physics.ohm_inc_qf" for path, _, _ in missing_schema)
 
     missing_legacy = find_missing_parameters(deepcopy(data), _load_sample_dict())
     assert not any(path == "model.physics.ohm_inc_qf" for path, _, _ in missing_legacy)
@@ -1719,13 +1719,13 @@ def test_surface_specific_thermal_layers_gating_for_storage_heat_7_and_8() -> No
     ), rep_m8_b.errors
 
 
-def test_dry_run_preserves_authored_choice_and_inactive_value_boundaries(
+def test_dry_run_refuses_a_null_ohm_inc_qf_only_where_it_is_read(
     tmp_path: Path,
 ) -> None:
-    """The structure pre-check requires authored core values. `-p C` alone skips unread values."""
+    """EHC does not read the option, OHM does (#3054)."""
     runner = CliRunner()
 
-    # Unified dry-run enforces authored input.
+    # Unread: a null value does not stop the dry run.
     inactive_data = _load_sample_dict()
     inactive_data["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     inactive_data["model"]["physics"]["ohm_inc_qf"] = None
@@ -1735,9 +1735,9 @@ def test_dry_run_preserves_authored_choice_and_inactive_value_boundaries(
         validate_cli,
         ["--dry-run", "--format", "json", str(inactive_cfg)],
     )
-    assert res.exit_code == 1, res.output
+    assert res.exit_code == 0, res.output
     env = json.loads(res.stdout)
-    assert env["data"]["is_valid"] is False
+    assert env["data"]["is_valid"] is True
 
     # Active ohm_inc_qf: null under storage_heat=1 (OHM) is still rejected in dry-run.
     active_data = _load_sample_dict()

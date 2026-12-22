@@ -84,6 +84,8 @@ CONTAINS
       REAL(KIND(1D0)) :: svf_ground, svf_roof
       REAL(KIND(1D0)) :: svf_veg
       REAL(KIND(1D0)) :: svf_aveg
+      REAL(KIND(1D0)) :: PAI_canyon  ! plan area index of the canyon (m2/m2)
+      REAL(KIND(1D0)) :: FAI_canyon  ! frontal area index of the canyon (m2/m2)
       ! REAL(KIND(1D0)) :: Kdown, Keast, Knorth, Ksouth, Kup2d, Kwest
       ! REAL(KIND(1D0)) :: Ldown2d, Least, Lnorth, Lsouth, Lup2d, Lwest
 

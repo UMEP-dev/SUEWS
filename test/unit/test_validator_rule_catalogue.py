@@ -835,7 +835,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         severity="WARNING",
         code="building.height_profile_mismatch",
         yaml_path="sites[0].properties.land_cover.bldgs.bldgh",
-        verdict="cannot_run",
+        verdict="config_runnable",
         applies_quiet=_run_in_memory(
             _spartacus_ehc, kwargs=_EXAMPLE_SETTINGS, cacheable=True
         ),

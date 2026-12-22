@@ -1281,11 +1281,12 @@ fn collapse_orthogonal_emissions(map: &mut serde_yaml::Mapping) -> Result<bool, 
                     .to_string()
             })?;
 
-            if biogenic == "none" {
-                return Err(
-                    "'emissions.co2.anthropogenic' requires a biogenic CO2 family; flat EmissionsMethod 0-6 disables CO2 flux output."
-                        .to_string(),
-                );
+            // The detailed anthropogenic branch also runs without a biogenic
+            // model (codes 4 to 6); QF-linked CO2 only exists beside one.
+            if biogenic == "none" && anthropogenic != "detailed" {
+                return Err(format!(
+                    "'emissions.co2.anthropogenic: {anthropogenic}' requires a biogenic CO2 family."
+                ));
             }
 
             if anthropogenic == "none" {
@@ -1909,7 +1910,7 @@ fn collapse_physics_names(root: &mut Value) -> Result<(), String> {
     Ok(())
 }
 
-fn physics_field_key_spellings(field: &str) -> Vec<String> {
+pub(crate) fn physics_field_key_spellings(field: &str) -> Vec<String> {
     let mut keys = vec![field.to_string()];
     let push = |keys: &mut Vec<String>, key: &str| {
         if !keys.iter().any(|existing| existing == key) {

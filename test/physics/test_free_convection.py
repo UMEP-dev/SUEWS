@@ -534,7 +534,7 @@ def leak_inputs():
     df_forcing = sim._df_forcing.iloc[:LEAK_STEPS]
     return {
         "rust": _run_rust._check_rust_available(),
-        "config_dict": sim.config.model_dump(exclude_none=True, mode="json"),
+        "config_dict": _run_rust._engine_document(sim.config),
         "forcing_flat": _run_rust
         ._prepare_forcing_block(df_forcing)
         .ravel(order="C")

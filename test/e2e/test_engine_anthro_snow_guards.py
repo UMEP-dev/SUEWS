@@ -122,6 +122,7 @@ def _prepare_resolved_run(
     physics.pop("snow", None)
     physics["emissions"] = {"value": emissions}
     physics["snow_use"] = {"value": snow_use}
+    respell_options(resolved_doc)
     if mutator is not None:
         mutator(resolved_doc)
 

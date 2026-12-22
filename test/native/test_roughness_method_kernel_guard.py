@@ -26,6 +26,7 @@ from supy.data_model.core.config import _assign_trusted
 
 # ruff: enable[import-private-name]
 from supy.data_model.core.model import MomentumRoughnessMethod
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 
@@ -62,6 +63,7 @@ def _make_config(inputs: dict, method: int, *, zero_zh: bool) -> dict:
     """Build a raw bridge config dict with ``roughness_length_momentum`` injected."""
     config = copy.deepcopy(inputs["config_dict"])
     config["model"]["physics"]["roughness_length_momentum"] = {"value": method}
+    respell_options(config)
     if zero_zh:
         land_cover = config["sites"][0]["properties"]["land_cover"]
         for surface in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"):

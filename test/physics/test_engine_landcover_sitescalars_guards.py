@@ -181,6 +181,7 @@ def test_default_emission_parity_via_suews_config_and_engine(
 
     rebuilt = SUEWSConfig.from_dict(raw)
     dumped = rebuilt.model_dump(exclude_none=True, mode="json")
+    respell_options(dumped)
     cfg_path, out_dir = _stage_engine_case(tmp_path, dumped, _short_forcing_text)
     proc = _run_engine(suews_engine_bin, cfg_path)
     assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
@@ -482,5 +483,6 @@ def test_explicit_null_irrigation_fraction_rejected_when_modelled_and_allowed_wh
     dumped_observed = SUEWSConfig.from_dict(raw_observed).model_dump(
         exclude_none=True, mode="json"
     )
+    respell_options(dumped_observed)
     df_null = _run_native(dumped_observed, forcing_flat, count)
     pd.testing.assert_frame_equal(df_null, df_kept, check_exact=True)

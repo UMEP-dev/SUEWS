@@ -61,7 +61,7 @@ use suews_bridge::{
     hydro_state_field_names_with_lens, hydro_state_to_map, irrigation_prm_field_names,
     lc_bldg_prm_field_names, lc_bsoil_prm_field_names, lc_dectr_prm_field_names,
     lc_evetr_prm_field_names, lc_grass_prm_field_names, lc_paved_prm_field_names,
-    lc_water_prm_field_names, load_run_config_from_value, lumps_prm_field_names,
+    lc_water_prm_field_names, lumps_prm_field_names,
     nhood_state_field_names, nhood_state_to_map, ohm_state_field_names, ohm_state_to_map,
     phenology_state_field_names, phenology_state_to_map, roughness_state_field_names,
     roughness_state_to_map, snow_prm_field_names, snow_state_field_names, snow_state_to_map,
@@ -74,6 +74,22 @@ use suews_bridge::{
 
 const SAMPLE_YAML: &str = include_str!("../../../test/fixtures/bridge/sample_resolved.yml");
 const STEBBS_YAML: &str = include_str!("../../../test/fixtures/bridge/stebbs_resolved.yml");
+
+mod option_codes;
+
+/// Parse a fixture with its options as codes, so that a test can vary one as a
+/// number and compare it with the slot the reader fills.
+fn fixture_with_codes(text: &str) -> Value {
+    let mut root = serde_yaml::from_str(text).expect("fixture YAML must parse");
+    option_codes::options_as_codes(&mut root);
+    root
+}
+
+/// Read a document through the public reader, which takes options by name only.
+fn load_run_config_from_value(root: &mut Value) -> Result<RunConfig, String> {
+    option_codes::options_as_names(root);
+    suews_bridge::load_run_config_from_value(root)
+}
 
 const FLOAT_DELTA: f64 = 0.0137;
 const DIFF_EPS: f64 = 1.0e-12;
@@ -3079,8 +3095,8 @@ fn assert_decoded_options(label: &str, rc: &RunConfig, expected: ExpectedOptions
 /// 4. `sample_snow` (`sample_resolved.yml` + `snow_use = 1`)
 /// 5. `sample_co2` (`sample_resolved.yml` + `emissions = 12`)
 fn build_option_anchors() -> [(&'static str, Value, ExpectedOptions); 6] {
-    let sample_root: Value = serde_yaml::from_str(SAMPLE_YAML).expect("sample YAML must parse");
-    let stebbs_root: Value = serde_yaml::from_str(STEBBS_YAML).expect("stebbs YAML must parse");
+    let sample_root: Value = fixture_with_codes(SAMPLE_YAML);
+    let stebbs_root: Value = fixture_with_codes(STEBBS_YAML);
 
     let mut ehc_spartacus = stebbs_root.clone();
     assert!(set_scalar_or_ref_value(
@@ -3413,10 +3429,10 @@ fn jacobian_sample_co2_anchor() {
 #[test]
 fn model_switches_and_structural_dims_wiring() {
     let sample_root = strip_inert_yaml_raw(
-        &serde_yaml::from_str::<Value>(SAMPLE_YAML).expect("sample YAML must parse"),
+        &fixture_with_codes(SAMPLE_YAML),
     );
     let stebbs_root = strip_inert_yaml_raw(
-        &serde_yaml::from_str::<Value>(STEBBS_YAML).expect("stebbs YAML must parse"),
+        &fixture_with_codes(STEBBS_YAML),
     );
 
     let mut base_sample_mut = sample_root.clone();
@@ -3648,8 +3664,8 @@ fn model_switches_and_structural_dims_wiring() {
 
 #[test]
 fn precedence_fallbacks_and_spartacus_facet_isolation() {
-    let orig_sample: Value = serde_yaml::from_str(SAMPLE_YAML).expect("sample YAML must parse");
-    let orig_stebbs: Value = serde_yaml::from_str(STEBBS_YAML).expect("stebbs YAML must parse");
+    let orig_sample: Value = fixture_with_codes(SAMPLE_YAML);
+    let orig_stebbs: Value = fixture_with_codes(STEBBS_YAML);
 
     // 1. Removing `model.physics.sw_dn_direct_frac` hands ownership of
     //    `site.spartacus.sw_dn_direct_frac` back to
@@ -4153,7 +4169,7 @@ fn strict_site_scalars_and_decoded_slot_observer() {
             ("z", "scalars.z"),
         ] {
             let mut valid = root.clone();
-            let mut decoded = load_run_config_from_value(&mut valid).expect(label);
+            let mut decoded = load_run_config_from_value(&mut valid.clone()).expect(label);
             assert!(
                 non_finite_slots(&decoded).is_empty(),
                 "{label}: valid receivers"
@@ -5268,7 +5284,7 @@ fn jacobian_negative_controls_and_batch_equivalence() {
     //    slots, and 144-step STEBBS profile slots (using `STEBBS_YAML` where
     //    STEBBS is active).
     let stebbs_root = strip_inert_yaml_raw(
-        &serde_yaml::from_str::<Value>(STEBBS_YAML).expect("stebbs YAML must parse"),
+        &fixture_with_codes(STEBBS_YAML),
     );
     let mut base_mut = stebbs_root.clone();
     let base_rc = load_run_config_from_value(&mut base_mut).expect("load stebbs");

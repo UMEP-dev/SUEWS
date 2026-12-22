@@ -130,6 +130,8 @@ mod surf_store;
 mod timer;
 mod water_dist;
 #[cfg(feature = "physics")]
+mod written_options;
+#[cfg(feature = "physics")]
 mod yaml_config;
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,474 @@
+{
+ "include_qf_keys": [
+  "include_qf",
+  "ohm_inc_qf",
+  "ohmincqf"
+ ],
+ "physics": [
+  {
+   "field": "net_radiation",
+   "keys": [
+    "net_radiation"
+   ],
+   "forms": {
+    "0": "observed",
+    "1": "{narp: {ldown: observed}}",
+    "2": "{narp: {ldown: cloud}}",
+    "3": "{narp: {ldown: air}}",
+    "11": "{narp: {ldown: observed, variant: surface}}",
+    "12": "{narp: {ldown: cloud, variant: surface}}",
+    "13": "{narp: {ldown: air, variant: surface}}",
+    "100": "{narp: {ldown: observed, variant: zenith}}",
+    "200": "{narp: {ldown: cloud, variant: zenith}}",
+    "300": "{narp: {ldown: air, variant: zenith}}",
+    "1001": "{spartacus: {ldown: observed}}",
+    "1002": "{spartacus: {ldown: cloud}}",
+    "1003": "{spartacus: {ldown: air}}"
+   },
+   "families": {
+    "forcing": [
+     0
+    ],
+    "narp": [
+     1,
+     2,
+     3,
+     11,
+     12,
+     13,
+     100,
+     200,
+     300
+    ],
+    "spartacus": [
+     1001,
+     1002,
+     1003
+    ]
+   },
+   "booleans": []
+  },
+  {
+   "field": "kdown_split_method",
+   "keys": [
+    "kdown_split_method"
+   ],
+   "forms": {
+    "1": "forcing",
+    "2": "constant",
+    "3": "perez",
+    "4": "reindl"
+   },
+   "families": {},
+   "booleans": []
+  },
+  {
+   "field": "emissions",
+   "keys": [
+    "emissions"
+   ],
+   "forms": {
+    "0": "observed",
+    "7": "stebbs",
+    "1": "{heat: L11}",
+    "4": "{heat: L11, co2: {anthropogenic: detailed}}",
+    "11": "{heat: L11, co2: {anthropogenic: qf_linked, biogenic: rectangular}}",
+    "14": "{heat: L11, co2: {anthropogenic: detailed, biogenic: rectangular}}",
+    "21": "{heat: L11, co2: {anthropogenic: qf_linked, biogenic: bellucco_local}}",
+    "24": "{heat: L11, co2: {anthropogenic: detailed, biogenic: bellucco_local}}",
+    "31": "{heat: L11, co2: {anthropogenic: qf_linked, biogenic: bellucco_general}}",
+    "34": "{heat: L11, co2: {anthropogenic: detailed, biogenic: bellucco_general}}",
+    "41": "{heat: L11, co2: {anthropogenic: qf_linked, biogenic: conductance}}",
+    "44": "{heat: L11, co2: {anthropogenic: detailed, biogenic: conductance}}",
+    "2": "{heat: J11}",
+    "5": "{heat: J11, co2: {anthropogenic: detailed}}",
+    "12": "{heat: J11, co2: {anthropogenic: qf_linked, biogenic: rectangular}}",
+    "15": "{heat: J11, co2: {anthropogenic: detailed, biogenic: rectangular}}",
+    "22": "{heat: J11, co2: {anthropogenic: qf_linked, biogenic: bellucco_local}}",
+    "25": "{heat: J11, co2: {anthropogenic: detailed, biogenic: bellucco_local}}",
+    "32": "{heat: J11, co2: {anthropogenic: qf_linked, biogenic: bellucco_general}}",
+    "35": "{heat: J11, co2: {anthropogenic: detailed, biogenic: bellucco_general}}",
+    "42": "{heat: J11, co2: {anthropogenic: qf_linked, biogenic: conductance}}",
+    "45": "{heat: J11, co2: {anthropogenic: detailed, biogenic: conductance}}",
+    "3": "{heat: L11_UPDATED}",
+    "6": "{heat: L11_UPDATED, co2: {anthropogenic: detailed}}",
+    "13": "{heat: L11_UPDATED, co2: {anthropogenic: qf_linked, biogenic: rectangular}}",
+    "16": "{heat: L11_UPDATED, co2: {anthropogenic: detailed, biogenic: rectangular}}",
+    "23": "{heat: L11_UPDATED, co2: {anthropogenic: qf_linked, biogenic: bellucco_local}}",
+    "26": "{heat: L11_UPDATED, co2: {anthropogenic: detailed, biogenic: bellucco_local}}",
+    "33": "{heat: L11_UPDATED, co2: {anthropogenic: qf_linked, biogenic: bellucco_general}}",
+    "36": "{heat: L11_UPDATED, co2: {anthropogenic: detailed, biogenic: bellucco_general}}",
+    "43": "{heat: L11_UPDATED, co2: {anthropogenic: qf_linked, biogenic: conductance}}",
+    "46": "{heat: L11_UPDATED, co2: {anthropogenic: detailed, biogenic: conductance}}"
+   },
+   "families": {
+    "observed": [
+     0
+    ],
+    "simple": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6
+    ],
+    "stebbs": [
+     7
+    ],
+    "biogenic_rectangular": [
+     11,
+     12,
+     13,
+     14,
+     15,
+     16
+    ],
+    "biogenic_bellucco_local": [
+     21,
+     22,
+     23,
+     24,
+     25,
+     26
+    ],
+    "biogenic_bellucco_general": [
+     31,
+     32,
+     33,
+     34,
+     35,
+     36
+    ],
+    "biogenic_conductance": [
+     41,
+     42,
+     43,
+     44,
+     45,
+     46
+    ]
+   },
+   "booleans": []
+  },
+  {
+   "field": "storage_heat",
+   "keys": [
+    "storage_heat"
+   ],
+   "forms": {
+    "0": "observed",
+    "1": "ohm",
+    "5": "ehc",
+    "6": "dyohm",
+    "7": "stebbs",
+    "8": "dyohm_building"
+   },
+   "families": {
+    "observed": [
+     0
+    ],
+    "ohm": [
+     1
+    ],
+    "anohm": [
+     3
+    ],
+    "estm": [
+     4
+    ],
+    "ehc": [
+     5
+    ],
+    "dyohm": [
+     6
+    ],
+    "stebbs": [
+     7
+    ],
+    "dyohm_building": [
+     8
+    ]
+   },
+   "booleans": []
+  },
+  {
+   "field": "ohm_inc_qf",
+   "keys": [
+    "ohm_inc_qf"
+   ],
+   "forms": {
+    "0": "exclude",
+    "1": "include"
+   },
+   "families": {},
+   "booleans": []
+  },
+  {
+   "field": "ehc_surface_coupling",
+   "keys": [
+    "ehc_surface_coupling"
+   ],
+   "forms": {
+    "0": "explicit",
+    "1": "implicit"
+   },
+   "families": {},
+   "booleans": []
+  },
+  {
+   "field": "control_ehc_stability",
+   "keys": [
+    "control_ehc_stability"
+   ],
+   "forms": {
+    "0": "'off'",
+    "1": "relax",
+    "2": "secant"
+   },
+   "families": {},
+   "booleans": [
+    false
+   ]
+  },
+  {
+   "field": "roughness_length_momentum",
+   "keys": [
+    "roughness_length_momentum"
+   ],
+   "forms": {
+    "1": "fixed",
+    "2": "variable",
+    "3": "macdonald",
+    "4": "lambdap_dependent"
+   },
+   "families": {},
+   "booleans": []
+  },
+  {
+   "field": "roughness_length_heat",
+   "keys": [
+    "roughness_length_heat"
+   ],
+   "forms": {
+    "1": "B82",
+    "2": "K09",
+    "3": "VG00",
+    "4": "K07",
+    "5": "adaptive"
+   },
+   "families": {},
+   "booleans": []
+  },
+  {
+   "field": "stability",
+   "keys": [
+    "stability"
+   ],
+   "forms": {
+    "2": "hoegstrom",
+    "3": "CN98",
+    "4": "BH71"
+   },
+   "families": {},
+   "booleans": []
+  },
+  {
+   "field": "soil_moisture",
+   "keys": [
+    "soil_moisture"
+   ],
+   "forms": {
+    "0": "modelled",
+    "1": "observed"
+   },
+   "families": {},
+   "booleans": []
+  },
+  {
+   "field": "water_use",
+   "keys": [
+    "water_use"
+   ],
+   "forms": {
+    "0": "modelled",
+    "1": "observed"
+   },
+   "families": {},
+   "booleans": []
+  },
+  {
+   "field": "laimethod",
+   "keys": [
+    "laimethod",
+    "leaf_area_index"
+   ],
+   "forms": {
+    "0": "observed",
+    "1": "modelled"
+   },
+   "families": {},
+   "booleans": []
+  },
+  {
+   "field": "roughness_sublayer",
+   "keys": [
+    "roughness_sublayer"
+   ],
+   "forms": {
+    "0": "most",
+    "1": "HF08",
+    "2": "variable"
+   },
+   "families": {},
+   "booleans": []
+  },
+  {
+   "field": "frontal_area_index",
+   "keys": [
+    "frontal_area_index"
+   ],
+   "forms": {
+    "0": "observed",
+    "1": "modelled"
+   },
+   "families": {},
+   "booleans": []
+  },
+  {
+   "field": "roughness_sublayer_level",
+   "keys": [
+    "roughness_sublayer_level"
+   ],
+   "forms": {
+    "0": "none",
+    "1": "basic",
+    "2": "detailed"
+   },
+   "families": {},
+   "booleans": []
+  },
+  {
+   "field": "surface_conductance",
+   "keys": [
+    "surface_conductance"
+   ],
+   "forms": {
+    "1": "J11",
+    "2": "W16"
+   },
+   "families": {},
+   "booleans": []
+  },
+  {
+   "field": "snow_use",
+   "keys": [
+    "snow_use",
+    "snow"
+   ],
+   "forms": {
+    "0": "disabled",
+    "1": "enabled"
+   },
+   "families": {},
+   "booleans": [
+    false,
+    true
+   ]
+  }
+ ],
+ "stebbs": [
+  {
+   "field": "capacitance",
+   "keys": [
+    "capacitance"
+   ],
+   "forms": {
+    "0": "default",
+    "1": "provided",
+    "2": "parameterise"
+   },
+   "families": {},
+   "booleans": [
+    false,
+    true
+   ]
+  },
+  {
+   "field": "setpoint",
+   "keys": [
+    "setpoint"
+   ],
+   "forms": {
+    "0": "constant",
+    "1": "dependent",
+    "2": "scheduled"
+   },
+   "families": {},
+   "booleans": [
+    false,
+    true
+   ]
+  },
+  {
+   "field": "same_albedo_wall",
+   "keys": [
+    "same_albedo_wall"
+   ],
+   "forms": {
+    "0": "disabled",
+    "1": "enabled"
+   },
+   "families": {},
+   "booleans": [
+    false,
+    true
+   ]
+  },
+  {
+   "field": "same_albedo_roof",
+   "keys": [
+    "same_albedo_roof"
+   ],
+   "forms": {
+    "0": "disabled",
+    "1": "enabled"
+   },
+   "families": {},
+   "booleans": [
+    false,
+    true
+   ]
+  },
+  {
+   "field": "same_emissivity_wall",
+   "keys": [
+    "same_emissivity_wall"
+   ],
+   "forms": {
+    "0": "disabled",
+    "1": "enabled"
+   },
+   "families": {},
+   "booleans": [
+    false,
+    true
+   ]
+  },
+  {
+   "field": "same_emissivity_roof",
+   "keys": [
+    "same_emissivity_roof"
+   ],
+   "forms": {
+    "0": "disabled",
+    "1": "enabled"
+   },
+   "families": {},
+   "booleans": [
+    false,
+    true
+   ]
+  }
+ ]
+}

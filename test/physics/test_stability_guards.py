@@ -110,7 +110,7 @@ def bridge_inputs(sample_config_loaded, sample_data_loaded):
     forcing = forcing.iloc[:2]
     return (
         run_rust._check_rust_available(),
-        sample_config_loaded.model_dump(exclude_none=True, mode="json"),
+        run_rust._engine_document(sample_config_loaded),
         run_rust._prepare_forcing_block(forcing).ravel(order="C").tolist(),
         len(forcing),
     )
@@ -137,7 +137,7 @@ def test_non_finite_wind_reaches_driver_error_boundary(wind, sample_config_loade
     forcing = forcing.iloc[:2].copy()
     forcing["U"] = wind
     block = run_rust._prepare_forcing_block(forcing).ravel(order="C").tolist()
-    config = sample_config_loaded.model_dump(exclude_none=True, mode="json")
+    config = run_rust._engine_document(sample_config_loaded)
     with pytest.raises(RuntimeError, match=r"code 110.*cal_Stab: non-finite"):
         run_rust._check_rust_available().run_suews_multi([json.dumps(config)], block, len(forcing), 1)
 

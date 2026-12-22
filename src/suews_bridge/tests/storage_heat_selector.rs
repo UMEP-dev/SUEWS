@@ -20,6 +20,8 @@ fn config_with_storage_heat(fixture: &str, key: &str, value_yaml: Option<&str>) 
     physics.remove("storage_heat");
     physics.remove("storage_heat_method");
     physics.remove("storageheatmethod");
+    // The sample keeps this choice inside `storage_heat`, which is replaced.
+    physics.insert("ohm_inc_qf".into(), "exclude".into());
     if let Some(yaml) = value_yaml {
         physics.insert(
             Value::String(key.to_string()),
@@ -161,44 +163,26 @@ fn storage_heat_legitimate_selectors_aliases_and_names_decode() {
     fs::write(dir.path().join("forcing.txt"), "").unwrap();
 
     let cases: &[(&str, &str, i32)] = &[
-        ("storage_heat", "0", 0),
-        ("storage_heat", "{value: 0}", 0),
         ("storage_heat", "observed", 0),
-        ("storage_heat", "{observed: {value: 0}}", 0),
-        ("storage_heat", "1", 1),
-        ("storage_heat", "1.0", 1),
-        ("storage_heat", "{value: 1}", 1),
-        ("storage_heat", "{value: 1.0}", 1),
         ("storage_heat", "ohm", 1),
         ("storage_heat", "ohm_without_qf", 1),
         ("storage_heat", "{value: ohm}", 1),
-        ("storage_heat", "{ohm: {value: 1}}", 1),
         ("storage_heat", "3", 3),
         ("storage_heat", "anohm", 3),
         ("storage_heat", "s17", 3),
         ("storage_heat", "{anohm: {value: 3}}", 3),
-        ("storage_heat", "5", 5),
         ("storage_heat", "ehc", 5),
-        ("storage_heat", "{ehc: {value: 5}}", 5),
-        ("storage_heat", "6", 6),
         ("storage_heat", "dyohm", 6),
         ("storage_heat", "l25", 6),
-        ("storage_heat", "{dyohm: {value: 6}}", 6),
-        ("storage_heat", "7", 7),
         ("storage_heat", "stebbs", 7),
-        ("storage_heat", "{stebbs: {value: 7}}", 7),
-        ("storage_heat", "8", 8),
         ("storage_heat", "dyohm_building", 8),
         ("storage_heat", "dyohm_buildings", 8),
         ("storage_heat", "dyohm_bldg", 8),
         ("storage_heat", "dyohm_bldgs", 8),
-        ("storage_heat", "{dyohm_building: {value: 8}}", 8),
-        ("storageheatmethod", "{value: 1}", 1),
-        ("storageheatmethod", "6", 6),
-        ("storage_heat_method", "{value: 1}", 1),
         ("storage_heat_method", "dyohm", 6),
-        // Existing contract does not apply a YAML numeric range filter here:
-        // codes 2 and 4 decode as i32 (used by yaml_jacobian and rejected by Fortran error 106).
+        ("storageheatmethod", "ohm", 1),
+        // Codes 2 to 4 stand for no current option, so there is no name to
+        // offer. They decode here and the kernel refuses them (error 106).
         ("storage_heat", "2", 2),
         ("storage_heat", "4", 4),
         ("storage_heat", "estm", 4),
@@ -222,6 +206,79 @@ fn storage_heat_legitimate_selectors_aliases_and_names_decode() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn storage_heat_codes_are_refused_with_the_name_to_write() {
+    for (key, value_yaml, path, name) in [
+        ("storage_heat", "0", "storage_heat", "observed"),
+        ("storage_heat", "{value: 0}", "storage_heat", "observed"),
+        (
+            "storage_heat",
+            "{observed: {value: 0}}",
+            "storage_heat.observed",
+            "observed",
+        ),
+        ("storage_heat", "1", "storage_heat", "ohm"),
+        ("storage_heat", "1.0", "storage_heat", "ohm"),
+        ("storage_heat", "{value: 1}", "storage_heat", "ohm"),
+        ("storage_heat", "{value: 1.0}", "storage_heat", "ohm"),
+        (
+            "storage_heat",
+            "{ohm: {value: 1}}",
+            "storage_heat.ohm",
+            "ohm",
+        ),
+        ("storage_heat", "5", "storage_heat", "ehc"),
+        (
+            "storage_heat",
+            "{ehc: {value: 5}}",
+            "storage_heat.ehc",
+            "ehc",
+        ),
+        ("storage_heat", "6", "storage_heat", "dyohm"),
+        (
+            "storage_heat",
+            "{dyohm: {value: 6}}",
+            "storage_heat.dyohm",
+            "dyohm",
+        ),
+        ("storage_heat", "7", "storage_heat", "stebbs"),
+        (
+            "storage_heat",
+            "{stebbs: {value: 7}}",
+            "storage_heat.stebbs",
+            "stebbs",
+        ),
+        ("storage_heat", "8", "storage_heat", "dyohm_building"),
+        (
+            "storage_heat",
+            "{dyohm_building: {value: 8}}",
+            "storage_heat.dyohm_building",
+            "dyohm_building",
+        ),
+        (
+            "storageheatmethod",
+            "{value: 1}",
+            "storageheatmethod",
+            "ohm",
+        ),
+        ("storageheatmethod", "6", "storageheatmethod", "dyohm"),
+        (
+            "storage_heat_method",
+            "{value: 1}",
+            "storage_heat_method",
+            "ohm",
+        ),
+    ] {
+        let mut root = config_with_storage_heat(FIXTURES[0], key, Some(value_yaml));
+        let error = load_run_config_from_value(&mut root).unwrap_err();
+        assert!(
+            error.contains(&format!("model.physics.{path}: "))
+                && error.contains(&format!("-> `{key}: {name}`")),
+            "{key}={value_yaml}: {error}"
+        );
     }
 }
 

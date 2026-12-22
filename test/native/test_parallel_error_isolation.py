@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 
 import supy as sp
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 
@@ -38,11 +39,18 @@ FATAL_CODE = 14
 N_STEPS = 288 * 2  # two days at the sample 5-minute timestep
 
 
+def _named_dump(sim) -> dict:
+    """Dump the configuration with its options by name, as the bridge reads them."""
+    document = sim.config.model_dump(exclude_none=True, mode="json")
+    respell_options(document)
+    return document
+
+
 @pytest.fixture(scope="module")
 def bridge_inputs():
     sim = sp.SUEWSSimulation.from_sample_data()
     df_forcing = sim._df_forcing.iloc[:N_STEPS]
-    config_dict = sim.config.model_dump(exclude_none=True, mode="json")
+    config_dict = _named_dump(sim)
     forcing_block = _run_rust._prepare_forcing_block(df_forcing)
     return {
         "rust": _run_rust._check_rust_available(),
@@ -242,7 +250,7 @@ def stebbs_inputs():
     df_forcing["rain"] = df_forcing["rain"].clip(lower=0)
     inputs = {
         "rust": _run_rust._check_rust_available(),
-        "config_dict": sim.config.model_dump(exclude_none=True, mode="json"),
+        "config_dict": _named_dump(sim),
         "forcing_flat": _run_rust
         ._prepare_forcing_block(df_forcing)
         .ravel(order="C")
@@ -310,7 +318,7 @@ def distinct_inputs():
     df_forcing = sim._df_forcing.iloc[:DISTINCT_STEPS]
     inputs = {
         "rust": _run_rust._check_rust_available(),
-        "config_dict": sim.config.model_dump(exclude_none=True, mode="json"),
+        "config_dict": _named_dump(sim),
         "forcing_flat": _run_rust
         ._prepare_forcing_block(df_forcing)
         .ravel(order="C")

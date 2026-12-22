@@ -26,6 +26,7 @@ from supy._run_rust import (
 )
 from supy.cmd.suews_cli import cli
 from supy.data_model import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 from supy.data_model.core.type import RefValue
 
 # ruff: enable[import-private-name]
@@ -63,7 +64,9 @@ def _sample_simulation() -> SUEWSSimulation:
 
 
 def _config_dict(simulation: SUEWSSimulation) -> dict:
-    return simulation.config.model_dump(exclude_none=True, mode="json")
+    config = simulation.config.model_dump(exclude_none=True, mode="json")
+    respell_options(config)
+    return config
 
 
 def _unwrap_value(entry):
@@ -144,7 +147,9 @@ def test_source_default_is_bit_identical_to_explicit_ohm():
 
     assert _unwrap_value(default_dump["model"]["physics"]["storage_heat"]) == 1
     emitted_yaml = yaml.safe_load(config_to_engine_yaml(resolved_default))
-    assert _unwrap_value(emitted_yaml["model"]["physics"]["storage_heat"]) == 1
+    assert "ohm" in emitted_yaml["model"]["physics"]["storage_heat"]
+    respell_options(default_dump)
+    respell_options(explicit_dump)
 
     forcing = _sample_simulation().forcing.df.iloc[:12]
     rust = _load_rust_module()

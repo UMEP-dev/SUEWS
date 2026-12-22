@@ -17,6 +17,7 @@ import json
 import pytest
 
 import supy as sp
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 
@@ -53,6 +54,7 @@ def _run_with_storage_heat(inputs: dict, method: int):
     """Run one grid through the bridge with ``storage_heat`` set past the data model."""
     config = copy.deepcopy(inputs["config_dict"])
     config["model"]["physics"]["storage_heat"] = {"value": method}
+    respell_options(config)
     return inputs["rust"].run_suews_multi(
         [json.dumps(config)], inputs["forcing_flat"], inputs["len_sim"], 1
     )

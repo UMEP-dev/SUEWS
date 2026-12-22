@@ -3,8 +3,9 @@
 The entry refuses such a file and names each place where it departs from the
 closest release. The other checks read only the current schema, so a copy of
 the file is converted as that release without the fields named, and their
-written values are then put back under today's names. The checks meet them
-there as they do in a current file: a rule that reads one is held back.
+written values are then put back under today's names, except those of fields
+that the release does not know. The checks meet them there as they do in a
+current file: a rule that reads one is held back.
 """
 
 from __future__ import annotations
@@ -13,15 +14,16 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ..._env import logger_supy
 from ..configuration.departures import path_text
-from ..core.field_names import Steps, name_at, nodes_today, place_today
+from ..configuration.frozen_schema import _plain_copy
+from ..core.field_names import Steps, name_at, names_in, nodes_today, place_today
 from .applicability import capture_written_paths
 from .pipeline.document import thaw_copy
 from .pipeline.report_schema import rewrite_path
 
 if TYPE_CHECKING:
     from ...util.converter.yaml_upgrade import NoReleaseFitsError
+    from ..configuration.departures import Departure
 
 
 #: In place of the value of a field that a document does not have.
@@ -92,6 +94,18 @@ class OlderFields:
         """Return whether the document has *field*."""
         return field[-1] in self.nodes[field[:-1]].node
 
+    def meant(self, unknown: Departure, version: str) -> Steps | None:
+        """Return the field of schema *version* that an unknown one stands for.
+
+        That is the field it is the later name of, or else the nearest name.
+        """
+        *block, key = unknown.steps
+        node = self.nodes.get(tuple(block))
+        if node is None:
+            return None
+        name = names_in(node.owner, version).get(key, unknown.meant)
+        return None if name is None else (*block, name)
+
     def today(self, field: Steps) -> list[Steps]:
         """Return the places that take the value of *field*; none if it is retired."""
         owner, node, _ = self.nodes[field[:-1]]
@@ -138,12 +152,23 @@ def _put(document: Any, place: Steps, value: Any) -> Any:
     return before
 
 
-def _written_paths(fields: OlderFields, converted: Mapping[str, Any]) -> dict[str, str]:
-    """Map the paths in *converted* to those in the file, where they differ."""
+def _written_paths(
+    fields: OlderFields, converted: Mapping[str, Any], version: str
+) -> dict[str, str]:
+    """Map the paths in *converted* to those in the file, where they differ.
+
+    A field that the file lacks has the name that schema *version* gives it.
+    """
     written: dict[str, str] = {}
     for field in fields:
         for place in fields.today(field):
             written.setdefault(path_text(place), path_text(field))
+    for steps, (owner, _, place) in fields.nodes.items():
+        if place is not None:
+            for today, older in names_in(owner, version).items():
+                written.setdefault(
+                    path_text((*place, *today.split("."))), path_text((*steps, older))
+                )
     # The checks can report a switch under the name the model has for it.
     for internal, public in capture_written_paths(converted).items():
         written.setdefault(internal, rewrite_path(public, written))
@@ -155,23 +180,30 @@ def read_as_closest_release(
 ) -> ClosestReleaseCopy | None:
     """Convert a copy of *document* as the release that *refusal* found closest.
 
-    Returns ``None`` when that release is not clear, or when the rest of the
-    file cannot be converted either. *document* is not changed.
+    Returns ``None`` when that release is not clear. The conversion raises
+    ``YamlUpgradeError`` when the places named are not the only ones that stop
+    it. *document* is not changed.
     """
     from ...util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
+        _resolve_package_to_schema,
         to_current_schema,
     )
 
     if not refusal.release_is_clear:
         return None
+    # The departures give a key that is not text, such as 1, as text.
+    document = _plain_copy(thaw_copy(document), json_keys=True)
+    version = _resolve_package_to_schema(refusal.release)
     fields = OlderFields(document)
     named: dict[Steps, None] = {}
+    unknown: set[Steps] = set()
     misspelt: dict[Steps, Steps] = {}
     for found in refusal.departures:
         named[fields.holding(found.steps)] = None
-        if found.meant is not None:
-            meant = fields.holding((*found.steps[:-1], found.meant))
-            if meant[:-1] == found.steps[:-1] and not fields.is_written(meant):
+        if found.code == "field.unknown":
+            unknown.add(found.steps)
+            meant = fields.meant(found, version)
+            if meant is not None and not fields.is_written(meant):
                 misspelt[meant] = found.steps
     outermost = [
         field
@@ -179,24 +211,25 @@ def read_as_closest_release(
         if not any(field[:end] in named for end in range(1, len(field)))
     ]
     copy = thaw_copy(document)
-    try:
-        written_values = {
-            field: _put(copy, field, _stand_in(field, fields.today(field), document))
-            for field in outermost
-        }
-        converted = to_current_schema(copy, from_ver=refusal.release).document
-        # What stands there now is a stand-in, or a default of the conversion.
-        for field, value in written_values.items():
-            for place in fields.today(field):
-                # The model refuses a time zone at the block that holds it: that would
-                # report it a second time and end the check of the block.
-                absent = value is _ABSENT or place[-1] == "timezone"
-                _put(converted, place, _ABSENT if absent else thaw_copy(value))
-    except Exception as exc:
-        # The places named are not the only ones that stop the conversion.
-        logger_supy.debug("no copy of the refused file could be converted: %s", exc)
-        return None
-    written = _written_paths(fields, converted)
+    written_values = {}
+    for field in outermost:
+        stand_in = (
+            _ABSENT
+            if field in unknown
+            else _stand_in(field, fields.today(field), document)
+        )
+        written_values[field] = _put(copy, field, stand_in)
+    converted = to_current_schema(copy, from_ver=refusal.release).document
+    # What stands there now is a stand-in, or a default of the conversion.
+    for field, value in written_values.items():
+        if field in unknown:
+            continue
+        for place in fields.today(field):
+            # The model refuses a time zone at the block that holds it: that would
+            # report it a second time and end the check of the block.
+            absent = value is _ABSENT or place[-1] == "timezone"
+            _put(converted, place, _ABSENT if absent else thaw_copy(value))
+    written = _written_paths(fields, converted, version)
     written |= {
         path_text(place): path_text(steps)
         for meant, steps in misspelt.items()

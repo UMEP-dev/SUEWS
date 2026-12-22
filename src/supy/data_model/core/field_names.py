@@ -929,6 +929,24 @@ def old_spellings(
 
 
 @cache
+def names_in(owner: str, version: str) -> dict[str, str]:
+    """Map today's name of each field renamed since *version* to its name then.
+
+    A folded field is under its dotted path.
+    """
+    names: dict[str, str] = {}
+    later: set[str] = set()
+    for event in step(version, CURRENT_SCHEMA_VERSION, owner):
+        if event.old and event.old not in later:
+            today = name_at(owner, event.old)
+            if today not in {None, event.old}:
+                names.setdefault(today, event.old)
+        if event.new:
+            later.add(event.new)
+    return names
+
+
+@cache
 def fold_targets(owner: str) -> dict[str, tuple[str, ...]]:
     """Return each written fold source and its target path from the ledger."""
     return {

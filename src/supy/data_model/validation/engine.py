@@ -1215,6 +1215,18 @@ def _with_closest_release_copy(entry: PreparedEntry) -> PreparedEntry | None:
     return replace(entry, document=copy.document, written_paths=copy.written, held=copy.held)
 
 
+def _not_run_sentence(stopped_by: Exception | None) -> str:
+    """Say that the other checks did not run, and what else stops the conversion."""
+    from ...util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
+        YamlUpgradeError,
+    )
+
+    told = "The other checks were not run on this file."
+    if isinstance(stopped_by, YamlUpgradeError):
+        told += f" The rest of it cannot be converted either: {stopped_by}"
+    return told
+
+
 def _with_first_finding_adding(entry: PreparedEntry, sentence: str) -> PreparedEntry:
     """Return the refused *entry* with *sentence* at the end of its first finding."""
     head, *places = entry.refusal.issues
@@ -2788,9 +2800,10 @@ class ValidationEngine:
                 )
             )
         if entry.unfit is not None and entry.document is None and continue_on_error:
-            readable = _with_closest_release_copy(entry)
-            if readable is not None:
-                try:
+            stopped_by = None
+            try:
+                readable = _with_closest_release_copy(entry)
+                if readable is not None:
                     return self._validate_in_memory(
                         source,
                         mode_norm=mode_norm,
@@ -2807,10 +2820,11 @@ class ValidationEngine:
                         _relations=_relations,
                         _authored_provenance=_authored_provenance,
                     )
-                except Exception:
-                    # The refusal stands whatever a check makes of the copy.
-                    logger_supy.debug("The checks of the copy did not finish", exc_info=True)
-            entry = _with_first_finding_adding(entry, "The other checks were not run on this file.")
+            except Exception as exc:
+                # The refusal stands whatever becomes of the copy.
+                logger_supy.debug("The checks of the copy did not finish", exc_info=True)
+                stopped_by = exc
+            entry = _with_first_finding_adding(entry, _not_run_sentence(stopped_by))
         refusal = entry.refusal
         raw_data = entry.publication_input
         checked_data = entry.document

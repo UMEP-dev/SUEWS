@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from supy.cmd.suews_cli import cli
+from supy.data_model.validation import engine
 from supy.data_model.validation.closest_release import OlderFields
 from supy.data_model.validation.engine import validate_config
 from supy.util.converter.yaml_upgrade import NoReleaseFitsError, to_current_schema
@@ -193,6 +194,30 @@ CASES = {
         ),
         [("field.unknown", "sites[0].properties.land_cover.dectr.soilstorcap")],
     ),
+    "today's name of the soil depth": (
+        "2026.4.3",
+        _renamed(
+            (*LAND_COVER, "grass", "soildepth"),
+            "soil_depth",
+            FRACTIONS,
+            release="2026.4.3",
+        ),
+        [
+            ("field.unknown", "sites[0].properties.land_cover.grass.soil_depth"),
+            FRACTION_SUM,
+        ],
+        {"soil_depth_capacity": "sites[0].properties.land_cover.grass.soil_depth"},
+    ),
+    "unknown key at the root": (
+        JUNE,
+        _file((("foo",), 1), ((1,), 2), FRACTIONS),
+        [("field.unknown", "foo"), ("field.unknown", "1"), FRACTION_SUM],
+    ),
+    "unknown key that is not ASCII": (
+        JUNE,
+        _file(((*PROPERTIES, "nam\xe9"), 1), FRACTIONS),
+        [("field.unknown", "sites[0].properties.nam\\xe9"), FRACTION_SUM],
+    ),
     # The model refuses it at the block that holds it.
     "time zone": (
         JUNE,
@@ -337,6 +362,45 @@ def test_every_fault_is_named_once_at_its_place_in_the_file(case):
         assert held[rule_id] == {field}
 
 
+def test_a_field_the_file_lacks_has_the_name_of_its_release():
+    entry = ((*PHYSICS, "stabilitymethod"), {"value": "neutral"})
+    document = _file(entry, release="2026.4.3")
+    del document["model"]["physics"]["rslmethod"]
+
+    report = _check(document)
+
+    missing = {
+        issue.yaml_path
+        for phase in report.phases
+        for issue in phase.issues
+        if issue.code == "field.missing"
+    }
+    assert missing == {"model.physics.rslmethod"}
+
+
+def test_a_check_that_fails_on_the_copy_does_not_lose_the_refusal(monkeypatch):
+    def fail(*args):
+        raise KeyError("a check met a value that it cannot read")
+
+    monkeypatch.setattr(engine, "drop_findings_within", fail)
+
+    report = _check(_file(NOT_A_SCHEME))
+
+    _assert_not_run(report)
+    assert _errors(report)[1:] == [
+        ("scheme.unknown_name", "model.physics.net_radiation")
+    ]
+
+
+def test_the_report_names_what_else_stops_the_conversion():
+    entry = ((*PROPERTIES, "anthropogenic_emissions", "startdls"), {"value": 400})
+
+    report = _check(_file(NOT_A_SCHEME, entry))
+
+    _assert_not_run(report)
+    assert "startdls has out-of-range" in report.errors[0].message
+
+
 def test_a_held_rule_names_the_misspelt_field_it_waits_for():
     report = _check(_renamed((*PROPERTIES, "z"), "zz"))
 
@@ -367,11 +431,6 @@ UNCLEAR = {
     "the rest cannot be converted": _file(
         NOT_A_SCHEME, (("sites", 0, "initial_states", "tstep_prev"), 7)
     ),
-    # A check fails on a key that is not text, which must not lose the refusal.
-    "a check cannot read a value": _file((
-        ("sites", 0, "initial_states", "grass", "tin"),
-        {1: 2},
-    )),
 }
 
 

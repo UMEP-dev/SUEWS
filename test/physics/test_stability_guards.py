@@ -171,18 +171,9 @@ def test_stability_profile_combinations(method, rsl, sample_config_loaded, sampl
     simulation.update_forcing(forcing)
     run_options = dict(start_date=forcing.index[0], end_date=forcing.index[-1], n_jobs=1)
 
-    if (rsl == 2 and method != 3) or (method == 2 and rsl != 0):
-        catalogue_refusal = rsl == 2 and method != 3
-        expected_exc = ValueError if catalogue_refusal else RuntimeError
-        expected_match = (
-            "If rslmethod == 2, stabilitymethod must be 3"
-            if catalogue_refusal
-            else "has no phi implementation for RSL"
-        )
-        with pytest.raises(expected_exc, match=expected_match) as error:
+    if method == 2 and rsl != 0:
+        with pytest.raises(ValueError, match="profile needs stability 3 or 4"):
             simulation.run(**run_options)
-        if not catalogue_refusal:
-            assert "(code 108)" in str(error.value)
     else:
         output = simulation.run(**run_options).df
         diagnostics = output.loc[:, ("SUEWS", ["T2", "RH2", "Q2", "U10"])]

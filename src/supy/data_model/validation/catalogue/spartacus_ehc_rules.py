@@ -44,6 +44,12 @@ def _spartacus(view: TypedConfigView) -> bool:
     return view.physics.is_spartacus_enabled
 
 
+def _direct_albedo_on(view):
+    return _spartacus(view) and any(
+        checks.direct_albedo_on(_inputs(site)) for site in view.sites
+    )
+
+
 def _check_parameters(view):
     return _spartacus(view) or any(
         checks.spartacus_inputs(_inputs(site), active=False) for site in view.sites
@@ -147,6 +153,48 @@ def validate_geometry(context):
     return results
 
 
+@RulesRegistry.add_rule(
+    "spartacus_direct_albedo",
+    category="PHYSICS",
+    blocking_class="invariant",
+    reads=(
+        *_SITE,
+        _NET,
+        _SP,
+        _COVER,
+        f"{_VERTICAL}.building_frac",
+        f"{_VERTICAL}.roofs",
+        "sites.*.initial_states.grass.alb_id",
+        "sites.*.initial_states.grass.lai_id",
+    ),
+    switch_paths=(_NET,),
+    when=_direct_albedo_on,
+    when_description="SPARTACUS active with use_sw_direct_albedo on",
+    codes=("value.out_of_range",),
+)
+def validate_direct_albedo(context):
+    """Keep each albedo times its direct-albedo multiplier between 0 and 1.
+
+    With ``spartacus.use_sw_direct_albedo`` on, SPARTACUS multiplies the
+    albedo of every ground surface present (all but buildings and trees) by
+    ``ground_albedo_dir_mult_fact``, and the albedo of every layer with an
+    exposed roof by that roof's ``roof_albedo_dir_mult_fact``.
+
+    Notes
+    -----
+    The check uses the albedos a run starts with. For grass that is
+    ``initial_states.grass.alb_id``, or the value the model derives from the
+    initial LAI when it is omitted. Snow and seasonal changes can still raise a
+    product above 1 during a run.
+    """
+    view = context.view
+    return [
+        _result(site, finding, "PHYSICS")
+        for site in view.sites
+        for finding in checks.direct_albedo(_inputs(site))
+    ]
+
+
 def _thermal_findings(view, site):
     inputs = _inputs(site)
     sh = view.physics.code("storage_heat", 1)
@@ -195,4 +243,62 @@ def validate_thermal_inputs(context):
         _result(site, f, "PHYSICS")
         for site in view.sites
         for f in _thermal_findings(view, site)
+    ]
+
+
+def _reads_thermal_layers(view):
+    return view.physics.code("storage_heat", 1) in {5, 6, 7, 8}
+
+
+@RulesRegistry.add_rule(
+    "thermal_layers_positive",
+    category="PHYSICS",
+    blocking_class="invariant",
+    reads=(
+        *_SITE,
+        _STORAGE,
+        _NET,
+        "model.physics.ehc_surface_coupling",
+        f"{_COVER}.*.thermal_layers",
+        f"{_VERTICAL}.roofs",
+        f"{_VERTICAL}.walls",
+    ),
+    switch_paths=(_STORAGE, _NET),
+    when=_reads_thermal_layers,
+    when_description="storage_heat is EHC, DyOHM, DyOHM building or STEBBS",
+    codes=("value.out_of_range",),
+)
+def validate_thermal_layers_positive(context):
+    """Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
+
+    Notes
+    -----
+    - EHC reads all layers of every land-cover surface, whatever its fraction.
+      With SPARTACUS radiation it reads the roof and wall facets instead of
+      ``bldgs``.
+    - DyOHM reads the outermost layer of every surface, DyOHM building the
+      outermost layer of ``bldgs``, and STEBBS the outermost layer of every
+      surface except ``bldgs``.
+    - Under EHC, a column with ``dz`` of ``-999`` or ``rho_cp`` of 0 in every
+      layer counts as absent: that surface or facet stores no heat, and the
+      column is not judged. With explicit surface coupling, ``-999`` in the
+      first ``dz`` is enough. One exception: with explicit coupling and
+      SPARTACUS radiation, ``rho_cp`` of 0 in every layer of ``water`` is
+      refused, because the run would never end.
+    - Anywhere else, ``-999`` is refused like any other non-positive value.
+    - With explicit EHC surface coupling the model gives no error for such a
+      layer, but the layer is refused there too. With SPARTACUS radiation, a bad
+      layer in ``water`` can keep the run from ever ending.
+    """
+    view = context.view
+    code = view.physics.code("storage_heat", 1)
+    return [
+        _result(site, finding, "PHYSICS")
+        for site in view.sites
+        for finding in checks.layer_signs(
+            _inputs(site),
+            code,
+            spartacus_on=_spartacus(view),
+            explicit_coupling=view.physics.code("ehc_surface_coupling", 1) == 0,
+        )
     ]

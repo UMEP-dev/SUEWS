@@ -56,6 +56,7 @@ from ..rules.site_kernels import (
     FIELD_MISSING,
     FIELD_NO_VALUE,
     check_dls_schedule_mismatch,
+    check_forcing_height_gap,
     check_irrigation_engine_inputs,
     check_irrigation_faut,
     check_roughness_length_order,
@@ -439,6 +440,67 @@ def validate_roughness_length_order(
             results.append(
                 _error(site, "z0m_in", "value.wrong_order", finding)
             )
+    return results
+
+
+def _fixed_roughness(view: TypedConfigView) -> bool:
+    return resolve_roughness_mom_code(_flat_physics(view)) == 1
+
+
+@RulesRegistry.add_rule(
+    "forcing_height_above_roughness",
+    category="SITE",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        "model.physics.roughness_length_momentum",
+        "sites.*.properties.z",
+        "sites.*.properties.z0m_in",
+        "sites.*.properties.zdm_in",
+        *_SITE_IDENTITY_READS,
+    ),
+    switch_paths=("model.physics.roughness_length_momentum",),
+    when=_fixed_roughness,
+    when_description="roughness_length_momentum is fixed (1)",
+    level="config_runnable",
+    codes=("value.wrong_order",),
+)
+def validate_forcing_height_above_roughness(
+    context: ValidationContext,
+) -> list[ValidationResult]:
+    """Keep ``z`` above ``zdm_in`` by more than the roughness length ``z0m_in``.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per site where ``z - zdm_in`` is too small.
+
+    Notes
+    -----
+    - The margin is the kernel's: ``z - zdm_in`` must exceed ``z0m_in`` times
+      ``exp(0.001)``.
+    - Roughness methods that compute the two heights from morphology are not
+      checked.
+    - A missing, null or non-numeric ``z``, ``zdm_in`` or ``z0m_in`` is left to
+      its own checks.
+    """
+    results: list[ValidationResult] = []
+    for site in _view(context).sites:
+        props = _properties(site)
+        if props is None or not all(key in props for key in ("z", "zdm_in", "z0m_in")):
+            continue
+        z, zdm, z0m = (
+            _field_value(props, "site", key) for key in ("z", "zdm_in", "z0m_in")
+        )
+        finding = check_forcing_height_gap(z, zdm, z0m, site.model_name)
+        if finding is not None:
+            results.append(_error(site, "z", "value.wrong_order", finding))
     return results
 
 

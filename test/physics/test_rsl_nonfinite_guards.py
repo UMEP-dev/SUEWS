@@ -518,10 +518,14 @@ def _forced_rsl_zero_pai(config):
 
 
 @pytest.mark.parametrize("n_jobs", [1, -1], ids=["serial", "default-jobs"])
-def test_simulation_run_forced_rsl_zero_pai_raises_code_114_and_recovers(
+def test_simulation_run_refuses_forced_rsl_zero_pai_and_recovers(
     sample_config_loaded, sample_data_loaded, n_jobs
 ):
-    """``SUEWSSimulation.run()`` surfaces code 114 and a following valid run succeeds."""
+    """``SUEWSSimulation.run()`` refuses the setup and a following valid run succeeds.
+
+    Validation stops it before the kernel (#2901); the bridge and engine tests
+    here cover the kernel's own code 114.
+    """
     _, forcing = sample_data_loaded
     forcing_short = forcing.iloc[:2].copy()
     run_options = {
@@ -543,10 +547,7 @@ def test_simulation_run_forced_rsl_zero_pai_raises_code_114_and_recovers(
     zero_pai = make_sim(
         _forced_rsl_zero_pai(sample_config_loaded.model_copy(deep=True))
     )
-    with pytest.raises(
-        RuntimeError,
-        match=r"code 114.*RSL_cal_prms: non-finite canopy drag length scale Lc_min",
-    ):
+    with pytest.raises(ValueError, match="forced_rsl_canopy"):
         zero_pai.run(**run_options)
 
     recovered = (
@@ -555,10 +556,8 @@ def test_simulation_run_forced_rsl_zero_pai_raises_code_114_and_recovers(
     pd.testing.assert_frame_equal(recovered, baseline)
 
 
-def test_suews_run_cli_forced_rsl_zero_pai_fails_with_code_114(
-    cli_runner, tmp_path, monkeypatch
-):
-    """``suews-run`` exits non-zero with code 114 and writes no output files."""
+def _benchmark_cli_config(tmp_path: Path) -> tuple[dict, Path]:
+    """Copy the short benchmark forcing; return its config and a path to write it."""
     benchmark_dir = Path(__file__).resolve().parents[1] / "fixtures" / "benchmark1"
     forcing_name = "Kc1_2011_data_5_short.txt"
     (tmp_path / "forcing").mkdir()
@@ -568,11 +567,16 @@ def test_suews_run_cli_forced_rsl_zero_pai_fails_with_code_114(
     config = yaml.safe_load(
         (benchmark_dir / "benchmark1_short.yml").read_text(encoding="utf-8")
     )
+    return config, tmp_path / "config.yml"
+
+
+def test_suews_run_cli_refuses_forced_rsl_zero_pai(cli_runner, tmp_path, monkeypatch):
+    """``suews-run`` exits non-zero naming the rule and writes no output files."""
+    config, path_config = _benchmark_cli_config(tmp_path)
     config["model"]["physics"]["roughness_sublayer"] = {"value": 1}
     land_cover = config["sites"][0]["properties"]["land_cover"]
     for key in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
         land_cover[key]["sfr"] = {"value": 1.0 if key == "paved" else 0.0}
-    path_config = tmp_path / "forced_rsl_zero_pai.yml"
     path_config.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     monkeypatch.chdir(tmp_path)
 
@@ -580,10 +584,29 @@ def test_suews_run_cli_forced_rsl_zero_pai_fails_with_code_114(
 
     combined = result.stdout + result.stderr
     assert result.returncode != 0, combined
+    assert "forced_rsl_canopy" in combined, combined
+    assert "successfully done" not in combined
+    assert not list(tmp_path.glob("*_SUEWS_output.*"))
+
+
+def test_suews_run_cli_reports_a_kernel_error(cli_runner, tmp_path, monkeypatch):
+    """``suews-run`` exits non-zero with the kernel's code and writes no output."""
+    config, path_config = _benchmark_cli_config(tmp_path)
+    path_config.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    def stop_in_kernel(*_args, **_kwargs):
+        raise sp.SUEWSKernelError(114, "RSL_cal_prms: non-finite Lc_min")
+
+    monkeypatch.setattr(sp.SUEWSSimulation, "run", stop_in_kernel)
+
+    result = run_cli_command(cli_runner, SUEWS, [str(path_config)], check=False)
+
+    combined = result.stdout + result.stderr
+    assert result.returncode != 0, combined
     assert "code 114" in combined, combined
-    assert "RSL_cal_prms: non-finite canopy drag length scale Lc_min" in combined, (
-        combined
-    )
+    assert "RSL_cal_prms: non-finite Lc_min" in combined, combined
+    assert "Traceback" not in combined, combined
     assert "successfully done" not in combined
     assert not list(tmp_path.glob("*_SUEWS_output.*"))
 

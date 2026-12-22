@@ -21,6 +21,7 @@ from ..required_fields import (
     THERMAL_LAYER_DIAGNOSTIC_FIELDS,
     THERMAL_LAYER_FIELDS,
 )
+from .land_cover_kernels import initial_vegetation_albedo
 from .site_kernels import exact_int, scalar_value_code
 from .typed_view import as_float, model_integer, surface_fraction
 
@@ -54,6 +55,8 @@ _FLOATS = (
     "veg_fsd_const",
 )
 _TOL = 1e-6
+_EPS_FRACTION = 1e-12  # eps_fp in suews_ctrl_const.f95
+_DIRECT_ALBEDO_ON = 0.5  # the bridge switches direct albedo on from 0.5
 
 
 def _block(value: Any) -> Block:
@@ -595,6 +598,123 @@ def canopy(site: LayerSite) -> list[Finding]:
     return findings
 
 
+def direct_albedo_on(site: LayerSite) -> bool:
+    """Return True when the site's SPARTACUS block switches direct albedo on."""
+    block = _block(site.props.get("spartacus"))
+    switch = site.number(_value(block.get("use_sw_direct_albedo", 0.0)))
+    return switch is not None and switch >= _DIRECT_ALBEDO_ON
+
+
+def _starting_grass_albedo(site: LayerSite, surface: Block) -> tuple[Any, str]:
+    """Return the albedo grass starts a run with, and where it comes from.
+
+    An ``alb_id`` that is omitted or null is derived from the initial LAI, as
+    ``SUEWSConfig`` does. None means an input of that derivation is unusable.
+    """
+    from ...core.site import (  # ruff: ignore[import-outside-top-level]
+        GrassProperties,
+        LAIParams,
+    )
+    from ...core.state import InitialStateVeg  # ruff: ignore[import-outside-top-level]
+
+    state = _block(_block(site.states).get("grass"))
+    given = _value(state.get("alb_id"))
+    if given is not None:
+        return given, "initial_states.grass.alb_id"
+
+    lai = _block(surface.get("lai"))
+    inputs = {
+        name: site.number(_value(block.get(name, model.model_fields[name].default)))
+        for name, block, model in (
+            ("lai_id", state, InitialStateVeg),
+            ("lai_min", lai, LAIParams),
+            ("lai_max", lai, LAIParams),
+            ("alb_min", surface, GrassProperties),
+            ("alb_max", surface, GrassProperties),
+        )
+    }
+    if None in inputs.values():
+        return None, ""
+    return (
+        initial_vegetation_albedo(surface="grass", **inputs),
+        "derived from initial_states.grass.lai_id",
+    )
+
+
+def direct_albedo(site: LayerSite) -> list[Finding]:
+    """Check each albedo times its direct-beam multiplier, as the kernel does.
+
+    Judges the starting albedos: ``land_cover.*.alb`` for paved, bare soil and
+    water, ``initial_states.grass.alb_id`` for grass (or the value the model
+    derives for it), and each roof's ``alb``. An unreadable albedo or
+    multiplier is left to the checks of its own field.
+    """
+    if not direct_albedo_on(site):
+        return []
+    block = _block(site.props.get("spartacus"))
+    findings = []
+
+    def product(albedo: Any, multiplier: Any) -> float | None:
+        """Return a product outside [0, 1], or None."""
+        alb, mult = site.number(_value(albedo)), site.number(_value(multiplier))
+        if alb is None or mult is None or 0 <= alb * mult <= 1:
+            return None
+        return alb * mult
+
+    ground = block.get("ground_albedo_dir_mult_fact", 1.0)
+    refused = []
+    for name in ("paved", "grass", "bsoil", "water"):
+        surface = site.cover.get(name, {})
+        if (
+            not isinstance(surface, Mapping)
+            or (surface_fraction(surface) or 0.0) <= _EPS_FRACTION
+        ):
+            continue
+        if name == "grass":
+            albedo, path = _starting_grass_albedo(site, surface)
+        else:
+            path = f"land_cover.{name}.alb"
+            albedo = surface.get("alb", 0.1)
+        value = product(albedo, ground)
+        if value is not None:
+            refused.append(f"{value:.10g} for {name} ({path})")
+    if refused:
+        path = "properties.spartacus.ground_albedo_dir_mult_fact"
+        findings.append(
+            Finding(
+                path,
+                f"{site.name}: spartacus.ground_albedo_dir_mult_fact times the "
+                "surface albedo must stay in [0,1] when use_sw_direct_albedo is "
+                f"on, got {', '.join(refused)}",
+                "value.out_of_range",
+            )
+        )
+
+    levels = [site.number(v) or 0.0 for v in _items(site.array("building_frac"))]
+    roofs = _items(site.vertical.get("roofs", _DEFAULT_FACETS))
+    # The roof exposed at a layer is what the layer above does not cover.
+    for idx, (level, above, roof) in enumerate(
+        zip(levels, [*levels[1:], 0.0], roofs, strict=False)
+    ):
+        if not isinstance(roof, Mapping) or level - above <= _EPS_FRACTION:
+            continue
+        label = f"vertical_layers.roofs[{idx}]"
+        value = product(
+            roof.get("alb", 0.1), roof.get("roof_albedo_dir_mult_fact", 1.0)
+        )
+        if value is not None:
+            findings.append(
+                Finding(
+                    f"properties.{label}.roof_albedo_dir_mult_fact",
+                    f"{site.name}: {label}.roof_albedo_dir_mult_fact times "
+                    f"{label}.alb must stay in [0,1] when use_sw_direct_albedo "
+                    f"is on, got {value:.10g}",
+                    "value.out_of_range",
+                )
+            )
+    return findings
+
+
 def facet_materials(site: LayerSite) -> list[Finding]:
     """Distinguish null material blocks from omitted blocks with empty fields."""
     findings = []
@@ -865,6 +985,98 @@ def thermal_issues(
                 )
 
     return issues
+
+
+def _ehc_column_absent(
+    site: LayerSite, layers: Block, *, explicit: bool, own_solver: bool
+) -> bool:
+    """Whether EHC treats this column of thermal layers as not there.
+
+    Mirrors ``column_absent`` in ``suews_phys_ehc.f95``: ``dz`` of -999 or
+    ``rho_cp`` of 0 in every layer. Explicit coupling looks for -999 in the
+    first ``dz`` only, and skips a column without heat capacity later, inside
+    its solvers. ``own_solver`` marks the one that does not: water with
+    SPARTACUS goes to ``heatcond1d_CN``, whose time step is then zero, so the
+    run never ends.
+    """
+    dz, rho_cp = (
+        [site.number(raw, material=True) for raw in _items(_value(layers.get(field)))]
+        for field in ("dz", "rho_cp")
+    )
+    return (
+        (bool(dz) and set(dz) == {-999.0})
+        or (bool(rho_cp) and set(rho_cp) == {0.0} and not own_solver)
+        or (explicit and dz[:1] == [-999.0])
+    )
+
+
+def layer_signs(
+    site: LayerSite,
+    sh_code: int | None,
+    *,
+    spartacus_on: bool,
+    explicit_coupling: bool,
+) -> list[Finding]:
+    """Refuse a non-positive ``dz``, ``k`` or ``rho_cp`` in a layer that is read.
+
+    EHC reads every layer of each land-cover surface whatever its fraction;
+    with SPARTACUS it reads the roof and wall facets instead of ``bldgs``. A
+    column that EHC treats as absent stores no heat and is not judged. The
+    DyOHM schemes (6, 7 and 8) read only the outermost layer. Missing lists
+    and entries that are not finite numbers are left to ``thermal_issues``
+    and the DyOHM input checks.
+    """
+    ehc_on = sh_code == EHC_STORAGE_HEAT_METHOD
+    findings = []
+
+    def check(owner: Any, label: str, *, own_solver: bool = False) -> None:
+        layers = _block(owner)
+        if ehc_on and _ehc_column_absent(
+            site, layers, explicit=explicit_coupling, own_solver=own_solver
+        ):
+            return
+        for field in THERMAL_LAYER_FIELDS:
+            values = _items(_value(layers.get(field)))
+            numbers = [
+                site.number(raw, material=True)
+                for raw in (values if ehc_on else values[:1])
+            ]
+            refused = [
+                f"{field}[{idx}] ({number:g})"
+                for idx, number in enumerate(numbers)
+                if number is not None and number <= 0
+            ]
+            if refused:
+                name = f"{label}.thermal_layers.{field}"
+                findings.append(
+                    Finding(
+                        f"properties.{name}",
+                        f"{site.name}: {name} must be positive in every thermal "
+                        f"layer that storage heat method {sh_code} reads; refused: "
+                        f"{', '.join(refused)}",
+                        "value.out_of_range",
+                    )
+                )
+
+    for surface in LAND_COVER_SURFACES:
+        reads_layers, _ = surface_thermal_layer_contract(sh_code, surface)
+        if sh_code is None or not reads_layers:
+            continue
+        if ehc_on and spartacus_on and surface == "bldgs":
+            continue
+        check(
+            _block(site.cover.get(surface)).get("thermal_layers"),
+            f"land_cover.{surface}",
+            own_solver=surface == "water" and spartacus_on and explicit_coupling,
+        )
+    if ehc_on and spartacus_on:
+        for kind in FACETS:
+            for idx, facet in enumerate(_items(site.vertical.get(kind))):
+                check(
+                    _block(facet).get("thermal_layers"),
+                    f"vertical_layers.{kind}[{idx}]",
+                )
+    return findings
 
 
 def soil_issues(site: LayerSite) -> list[dict[str, str]]:

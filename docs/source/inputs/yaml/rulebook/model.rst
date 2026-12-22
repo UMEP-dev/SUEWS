@@ -353,8 +353,8 @@ Validate the consistency of interdependent physics options.
 Checks combinations of physics options that cannot be used together, or
 that need supporting inputs.
 
-- The roughness-sublayer method must be compatible with the stability
-  method.
+- Stability method 2 cannot be combined with a roughness-sublayer profile
+  (``roughness_sublayer`` 1 or 2); use stability 3 or 4, or MOST.
 - The storage-heat method must be compatible with the option that adds
   anthropogenic heat to the OHM calculation.
 - The soil-moisture method must be consistent with the soil

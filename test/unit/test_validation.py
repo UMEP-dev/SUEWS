@@ -2971,12 +2971,12 @@ def test_phase_b_rcmethod_requires_stebbs_enabled(registry):
 def test_phase_b_rsl_stabilitymethod_validation(registry):
     """Test that existing RSL-StabilityMethod validation still works in Phase B."""
 
-    # Test incompatible combination: rslmethod=2 requires stabilitymethod=3
+    # Test incompatible combination: rslmethod=2 requires stabilitymethod 3 or 4
     yaml_data_incompatible = {
         "model": {
             "physics": {
                 "roughness_sublayer": {"value": 2},
-                "stability": {"value": 1},  # Should be 3
+                "stability": {"value": 1},  # Should be 3 or 4
             }
         }
     }
@@ -2987,8 +2987,8 @@ def test_phase_b_rsl_stabilitymethod_validation(registry):
     rsl_results = [r for r in results if "rslmethod-stabilitymethod" in r.parameter]
     assert len(rsl_results) == 1
     assert rsl_results[0].status == "ERROR"
-    assert "rslmethod == 2" in rsl_results[0].message
-    assert "stabilitymethod must be 3" in rsl_results[0].message
+    assert "roughness_sublayer (2)" in rsl_results[0].message
+    assert "needs stability 3 or 4" in rsl_results[0].message
 
 
 def test_phase_b_model_option_dependencies_comprehensive(registry):
@@ -3026,7 +3026,7 @@ def test_phase_b_model_option_dependencies_comprehensive(registry):
             "physics": {
                 "storage_heat": {"value": 1},  # OHM_WITHOUT_QF
                 "ohm_inc_qf": {"value": 0},  # EXCLUDE - compatible
-                "roughness_sublayer": {"value": 2},  # Should require stabilitymethod=3
+                "roughness_sublayer": {"value": 2},  # Requires stability 3 or 4
                 "stability": {"value": 1},  # Wrong value - incompatible
             }
         }

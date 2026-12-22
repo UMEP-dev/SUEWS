@@ -1133,6 +1133,12 @@ def _render_pipeline_result(
                 "field.spelling_clash",
             }:
                 console.print(_console_text(f"{issue.rule_id}: {issue.message}"), soft_wrap=True)
+            elif issue.rule_id == "schema_version":
+                # A place that fits no release: the message does not repeat its path.
+                console.print(
+                    _console_text(f"{issue.rule_id}: {issue.yaml_path}: {issue.message}"),
+                    soft_wrap=True,
+                )
     if cleanup_warning:
         console.print(_console_text(
             f"Warning: Outputs published; temporary cleanup failed: {cleanup_warning}"

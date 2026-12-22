@@ -216,11 +216,13 @@ Unsupported schema version
 *Applies when:* declared schema version is unsupported or invalid.
 
 Reports when the configuration declares a ``schema_version`` (or legacy version
-metadata) that the validator cannot read or convert.
+metadata) that the validator cannot read or convert. When the contents fit no
+release that wrote the label, each place that departs from the closest release
+is reported as well.
 
 .. container:: rulebook-refs
 
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`document.schema_unsupported`
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`document.schema_unsupported`, :term:`field.missing`, :term:`field.spelling_clash`, :term:`field.unknown`, :term:`scheme.incompatible`, :term:`scheme.unknown_name`, :term:`value.invalid`, :term:`value.not_allowed`, :term:`value.wrong_type`
 
 .. _validation-rule-schema-converted:
 

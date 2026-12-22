@@ -130,6 +130,7 @@ from .pipeline.report_schema import (
 from .problem_codes import FIELD_MISSING, INTERNAL_ERROR, RULE_FAILED
 
 if TYPE_CHECKING:
+    from ..configuration.departures import Departure
     from ..core.config import SUEWSConfig
 
 VALID_MODES = frozenset({"public", "dev"})
@@ -1093,14 +1094,18 @@ def _schema_refusal_issues(
     first_phase: str,
     entries: Sequence[tuple[str, str]],
     yaml_in: str | None,
+    departures: Sequence[Departure] = (),
 ) -> PhaseReport:
+    """Report a refused label, then each place that fits no release."""
+    findings = [("document.schema_unsupported", key, message) for key, message in entries]
+    findings += [(found.code, found.path, found.detail) for found in departures]
     return PhaseReport(
         phase=first_phase,
         issues=[
             Issue(
                 phase=first_phase,
                 severity=SEVERITY_ERROR,
-                code="document.schema_unsupported",
+                code=code,
                 message=message,
                 yaml_path=key,
                 category="PIPELINE",
@@ -1108,17 +1113,28 @@ def _schema_refusal_issues(
                 rule_id="schema_version",
                 _rooted=True,
             )
-            for key, message in entries
+            for code, key, message in findings
         ],
         yaml_in=yaml_in,
     )
 
 
 def _schema_refusal(first_phase: str, exc: ValueError, yaml_in: str | None) -> PhaseReport:
+    from ...util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
+        NoReleaseFitsError,
+    )
+
+    message = str(exc)
+    departures = ()
+    if isinstance(cause := exc.__cause__, NoReleaseFitsError):
+        # Each place is a finding of its own, so the first need not list them.
+        message = message.replace(str(cause), cause.summary)
+        departures = cause.departures
     return _schema_refusal_issues(
         first_phase,
-        [(getattr(exc, "key", "schema_version"), str(exc))],
+        [(getattr(exc, "key", "schema_version"), message)],
         yaml_in,
+        departures,
     )
 
 

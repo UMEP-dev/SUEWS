@@ -1067,6 +1067,26 @@ def check_local_refs(document: dict) -> None:
             checked.add(id(target))
 
 
+class _InputError(ValueError):
+    """A value the release refused, with its path below the block checked."""
+
+    def __init__(self, message, value, *path):
+        super().__init__(message)
+        self.value = value
+        self.path = path
+
+
+def _without(block, path):
+    """Copy a block without the value at *path*."""
+    first, *rest = path
+    copy = block.copy()
+    if rest:
+        copy[first] = _without(copy[first], rest)
+    else:
+        del copy[first]
+    return copy
+
+
 def _profile_input(days, flags):
     converted = days.copy()
     for name in ("working_day", "holiday"):
@@ -1079,10 +1099,13 @@ def _profile_input(days, flags):
                 bins[key] = None
                 continue
             if isinstance(value, bool) and not flags["bool"]:
-                raise ValueError("boolean profile bin")
-            number = float(value)
+                raise _InputError("expected a number", value, name, key)
+            try:
+                number = float(value)
+            except (ValueError, TypeError) as exc:
+                raise _InputError("expected a number", value, name, key) from exc
             if not flags["nonfinite"] and not math.isfinite(number):
-                raise ValueError("non-finite profile bin")
+                raise _InputError("expected a finite number", value, name, key)
             bins[key] = number
         converted[name] = bins
     return converted
@@ -1096,12 +1119,15 @@ def _timezone_input(site, offsets, tolerance):
     if raw is None:
         return site
     if type(raw) not in {bool, int, float, str}:
-        raise ValueError("invalid timezone scalar")
-    number = float(raw)
+        raise _InputError("expected a number", raw, "timezone")
+    try:
+        number = float(raw)
+    except ValueError as exc:
+        raise _InputError("expected a number", raw, "timezone") from exc
     # The before validator checks numeric values only. Numeric strings go
     # straight to the field's float branch, without the offset restriction.
     if not isinstance(raw, str) and not any(abs(offset - number) < tolerance for offset in offsets):
-        raise ValueError("unknown timezone offset")
+        raise _InputError("expected a known timezone offset", raw, "timezone")
     return {**site, "timezone": {**zone, "value": number} if isinstance(zone, dict) else number}
 
 
@@ -1139,13 +1165,13 @@ def _physics_input(physics, aliases, switches, predicates):
             continue
         field = aliases.get(key, key)
         if field == "stebbs" and "value" not in block and switches.intersection(physics):
-            raise ValueError("nested and flat STEBBS switches")
+            raise ValueError(f"STEBBS switches are given both inside {key!r} and beside it")
         if field == "storage_heat":
             ohm = block.get("ohm")
             if flat_qf and (predicates.intersection(block) or (
                 isinstance(ohm, dict) and (predicates | {"include_qf"}).intersection(ohm)
             )):
-                raise ValueError("nested and flat QF selectors")
+                raise ValueError(f"the QF option of OHM is given both inside {key!r} and beside it")
         if field not in {"net_radiation", "storage_heat", "emissions"}:
             continue
         for family, inner in block.items():
@@ -1205,17 +1231,24 @@ class _ReleaseMatcher:
 
     def __init__(self, schema, rules):
         self.schema = schema
+        self.control_aliases = rules["folds"].get("control", {})
         operations = _compile_operations(schema, rules)
         standard = Draft202012Validator.VALIDATORS
 
         def properties(validator, props, instance, node):
             operation = operations.get(id(props))
             if operation and isinstance(instance, dict):
-                try:
-                    instance = operation(instance)
-                except (ValueError, TypeError, OverflowError) as exc:
-                    yield ValidationError(str(exc))
-                    return
+                while True:
+                    try:
+                        instance = operation(instance)
+                        break
+                    except _InputError as exc:
+                        # Set the refused value aside and check the others.
+                        yield ValidationError(str(exc), path=exc.path, instance=exc.value)
+                        instance = _without(instance, exc.path)
+                    except (ValueError, TypeError, OverflowError) as exc:
+                        yield ValidationError(str(exc))
+                        break
             yield from standard["properties"](validator, props, instance, node)
 
         def pattern(validator, regex, instance, node):
@@ -1245,10 +1278,19 @@ class _ReleaseMatcher:
         })
         self._validator = typed(schema)
 
-    def matches(self, document):
+    @staticmethod
+    def _content(document):
         content = _plain_copy(document, json_keys=True)
         content.pop("schema_version", None)
-        return self._validator.is_valid(content)
+        return content
+
+    def matches(self, document):
+        return self._validator.is_valid(self._content(document))
+
+    def errors(self, document):
+        """Return the content compared, and its errors against this release."""
+        content = self._content(document)
+        return content, self._validator.iter_errors(content)
 
 
 @lru_cache(maxsize=32)

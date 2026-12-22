@@ -530,7 +530,7 @@ def test_spec_a_blocked_rules_and_phase_a_renderer_suggested_fix() -> None:
     assert phase_b.extra["rule_evaluations"][0]["issue_count"] == 0
 
     rendered = render_text_report(ValidationReport(phases=[phase_a, phase_b]))
-    assert "Suggested fix: Rename 'latt' to 'lat'" in rendered
+    assert "Suggested fix (guidance): Rename 'latt' to 'lat'" in rendered
     assert STOPPED_EARLY_LINE in rendered
 
     # Idempotent on repeated invocation.
@@ -576,7 +576,7 @@ def test_spec_a_blocked_rules_and_phase_a_renderer_suggested_fix() -> None:
     )
     merge_typo_findings([warn_phase], raw_data=raw)
     warn_text = render_text_report(ValidationReport(phases=[warn_phase]))
-    assert "Suggested fix: Rename 'latt' to 'lat'" in warn_text
+    assert "Suggested fix (guidance): Rename 'latt' to 'lat'" in warn_text
 
 
 # ---------------------------------------------------------------------------

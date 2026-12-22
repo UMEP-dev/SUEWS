@@ -1188,8 +1188,8 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                 old_value=f"{surface_fractions[max_surface]:.6f}",
                 new_value=f"{patch.new_value:.6f}",
                 reason=(
-                    f"Auto-corrected {max_surface}.sfr to have sum from "
-                    f"{sum_check.total:.6f} to 1.0 (small floating point error)"
+                    f"Adjust {max_surface}.sfr so that the surface fractions sum "
+                    f"to 1.0, not {sum_check.total:.6f} (rounding drift)"
                 ),
                 physics=False,
                 destructive=False,
@@ -1261,16 +1261,16 @@ def _plan_disabled_stebbs_patches(
                         f"{len(nullifiable)} related parameters - {param_list}"
                     ),
                     new_value="null",
-                    reason=(
-                        f"stebbsmethod switched off, nullified "
-                        f"{len(nullifiable)} related parameters"
-                    ),
+                    reason="STEBBS is switched off, so these parameters are not used",
                     physics=False,
                     destructive=True,
                     rule_id="disabled_scheme_nullification",
                     code="field.unused_value",
                 )
             )
+
+
+_CO2_DISABLED_REASON = "CO2 fluxes are switched off, so these parameters are not used"
 
 
 def _plan_site_disabled_biogenic_patches(
@@ -1322,17 +1322,10 @@ def _plan_site_disabled_biogenic_patches(
     if biogenic_surfaces_hit == ["dectr"]:
         bio_param = "land_cover.dectr.biogenic_params"
         bio_old = "biogenic dectr params present"
-        bio_reason = (
-            "emissionsmethod 0..7 (CO2 disabled) - nullified dectr biogenic parameters"
-        )
     else:
         surf_label = ", ".join(biogenic_surfaces_hit)
         bio_param = f"land_cover.{biogenic_surfaces_hit[0]}.biogenic_params"
         bio_old = f"biogenic params present on {surf_label}"
-        bio_reason = (
-            "emissionsmethod 0..7 (CO2 disabled) - nullified "
-            f"biogenic parameters on {surf_label}"
-        )
     plan.record(
         PlannedAdjustment(
             parameter=bio_param,
@@ -1340,7 +1333,7 @@ def _plan_site_disabled_biogenic_patches(
             site_gridid=gid,
             old_value=f"{bio_old} ({len(paths)} related parameters) - {', '.join(paths)}",
             new_value="null",
-            reason=bio_reason,
+            reason=_CO2_DISABLED_REASON,
             physics=False,
             destructive=True,
             rule_id="disabled_scheme_nullification",
@@ -1414,10 +1407,7 @@ def _plan_disabled_co2_patches(
                             f"{len(nullifiable)} related parameters - {param_list}"
                         ),
                         new_value="null",
-                        reason=(
-                            f"emissionsmethod 0..7 (CO2 disabled), nullified "
-                            f"{len(nullifiable)} related parameters"
-                        ),
+                        reason=_CO2_DISABLED_REASON,
                         physics=False,
                         destructive=True,
                         rule_id="disabled_scheme_nullification",
@@ -1785,7 +1775,7 @@ def plan_seasonal_patches(
                     site_gridid=gid,
                     old_value=str(current_snowalb),
                     new_value="omitted (model default applies)",
-                    reason=f"Removed for {season} season (no snow expected)",
+                    reason=f"No snow is expected in {season}",
                     physics=True,
                     destructive=True,
                     rule_id="seasonal_lai_albedo",

@@ -325,14 +325,11 @@ class ScienceSuggestion:
         """Adapt to the canonical ``Issue`` schema."""
         from .report_schema import Issue
 
-        msg = self.message
-        if self.source and self.source not in msg:
-            msg = f"{msg} Source: {self.source}" if msg else self.source
         return Issue(
             phase="B",
             severity=self.severity,
             code=self.code,
-            message=msg,
+            message=self.message,
             yaml_path=self.path or self.parameter,
             site_gridid=self.site_gridid,
             site_index=self.site_index,
@@ -431,20 +428,25 @@ def _adjustment_path(
     return ".".join(common) or parameter
 
 
+def _adjustment_message(adj: ScientificAdjustment) -> str:
+    """Return the reason for an adjustment.
+
+    Its values are in the finding's ``changes``, one per patch; the message
+    states them only for an adjustment that has no patches.
+    """
+    change_summary = f"{adj.old_value} -> {adj.new_value}"
+    if not adj.reason:
+        return f"Adjusted {adj.parameter}: {change_summary}"
+    if adj.patches or change_summary in adj.reason:
+        return adj.reason
+    return f"{change_summary} ({adj.reason})"
+
+
 def _adjustment_to_issue(adj: "ScientificAdjustment"):
     """Adapt a ``ScientificAdjustment`` to the canonical ``Issue`` schema."""
     from .report_schema import Issue, SEVERITY_APPLIED_FIX
 
     parameter = adj.parameter
-    change_summary = f"{adj.old_value} -> {adj.new_value}"
-    if adj.reason:
-        message = (
-            adj.reason
-            if change_summary in adj.reason
-            else f"{change_summary} ({adj.reason})"
-        )
-    else:
-        message = f"Adjusted {parameter}: {change_summary}"
     rule_verdict = compute_rule_verdict(
         status="completed",
         has_issue=True,
@@ -456,7 +458,7 @@ def _adjustment_to_issue(adj: "ScientificAdjustment"):
         phase="B",
         severity=SEVERITY_APPLIED_FIX,
         code=adj.code,
-        message=message,
+        message=_adjustment_message(adj),
         yaml_path=_adjustment_path(parameter, adj.site_index, adj.patches),
         site_gridid=adj.site_gridid,
         site_index=adj.site_index,
@@ -550,7 +552,7 @@ def _adjustment_to_suggestion(adjustment: ScientificAdjustment) -> ScienceSugges
         site_gridid=adjustment.site_gridid,
         old_value=adjustment.old_value,
         suggested_value=adjustment.new_value,
-        message=f"{adjustment.reason}. Current value: {adjustment.old_value}; suggested value: {adjustment.new_value}.",
+        message=_adjustment_message(adjustment),
         source=source,
         patches=adjustment.patches,
         physics=adjustment.physics,

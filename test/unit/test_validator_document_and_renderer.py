@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.validation.engine import validate_config
 from supy.data_model.validation.pipeline.consistency_checks import validate_phase_c
 from supy.data_model.validation.pipeline.renderers import render_text_report
 from supy.data_model.validation.pipeline.report_schema import (
@@ -291,7 +292,7 @@ def test_applied_updates_renderer_preserves_old_and_new_values() -> None:
 
 
 def test_review_advised_renders_absorbed_land_cover_fix_when_value_matches_sum() -> None:
-    """Keep `Suggested fix:` even when the corrected fraction equals the original sum."""
+    """Keep the suggested fix even when the corrected fraction equals the original sum."""
     from supy.data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
         merge_phase_findings,
     )
@@ -322,6 +323,7 @@ def test_review_advised_renders_absorbed_land_cover_fix_when_value_matches_sum()
             {
                 "yaml_path": "sites[0].properties.land_cover.paved.sfr",
                 "action": "set",
+                "current_value": 0.9999,
                 "suggested_value": 0.99995,
             },
         ),
@@ -332,4 +334,156 @@ def test_review_advised_renders_absorbed_land_cover_fix_when_value_matches_sum()
         ValidationReport(phases=[phase_b]), mode="public", science_fixes="suggest"
     )
     assert "## REVIEW ADVISED" in rendered
-    assert "   Suggested fix: 0.999950" in rendered
+    assert (
+        "   Suggested fix (made by --science-fixes apply): "
+        "sites[0].properties.land_cover.paved: sfr 0.9999 -> 0.99995"
+    ) in rendered.splitlines()
+
+
+def _suggested(*changes, reason="r", source="s", gridid=1, **fields):
+    """Return a suggestion that makes *changes*, given as ``(path, values)``."""
+    return Issue(**{
+        "phase": "B",
+        "severity": SEVERITY_SUGGESTION,
+        "code": "initial_state.seasonal_value",
+        "message": reason,
+        "site_gridid": gridid,
+        "source": source,
+        "changes": tuple(
+            {"yaml_path": path, "action": "set", "suggested_value": None, **values}
+            for path, values in changes
+        ),
+        **fields,
+    })
+
+
+def _update_lines(*issues):
+    """Return the lines that the report writes for *issues* and nothing else."""
+    text = render_text_report(PhaseReport(phase="B", issues=list(issues)))
+    return [
+        line
+        for line in text.splitlines()
+        if line.startswith(("- Source", "-- ", "   "))
+    ]
+
+
+@pytest.mark.parametrize(
+    "values,expected",
+    [
+        (
+            {"current_value": 2.0, "suggested_value": 4.793333530426025, "unit": "degC"},
+            "x 2 -> 4.793 degC",
+        ),
+        # Digits are added until the size of the change is right.
+        ({"current_value": 0.43, "suggested_value": 0.43001}, "x 0.43 -> 0.43001"),
+        (
+            {"current_value": 0.9999, "suggested_value": 0.9999500000000001},
+            "x 0.9999 -> 0.99995",
+        ),
+        ({"current_value": "nan", "suggested_value": 4.5}, "x nan -> 4.5"),
+        ({"current_value": "ten", "suggested_value": 4.5}, "x ten -> 4.5"),
+        ({"current_value": 785000.4, "suggested_value": 9.0}, "x 785000 -> 9"),
+        ({"current_value": 86, "suggested_value": 85, "unit": "1"}, "x 86 -> 85"),
+        ({"suggested_value": True}, "x not set -> true"),
+        ({"current_value": None, "suggested_value": 75.0}, "x null -> 75"),
+        ({"current_value": [2.0] * 5, "suggested_value": [3.5] * 5}, "x 2 -> 3.5"),
+        ({"current_value": [1, 2.5], "suggested_value": 3}, "x [1, 2.5] -> 3"),
+        ({"current_value": [1, True], "suggested_value": 3}, "x [1, true] -> 3"),
+        ({"current_value": [*range(6)], "suggested_value": 3}, "x 6 values -> 3"),
+        ({"current_value": 0.96, "unit": "mm"}, "x (0.96 mm) -> null"),
+        (
+            {"current_value": {"working_day": {"1": 5}}, "suggested_value": {"1": None}},
+            "x (5) -> null",
+        ),
+        (
+            {"current_value": 0.5, "action": "delete"},
+            "x (0.5) -> omitted (the model default applies)",
+        ),
+        (
+            {"current_value": dict.fromkeys("abcdef", 1), "action": "nullify_tree"},
+            "x (6 values) -> null",
+        ),
+    ],
+)
+def test_change_is_shown_with_both_values_and_unit(values, expected) -> None:
+    lines = _update_lines(_suggested(("sites[0].a.x", values)))
+    assert lines == [
+        "- Source of 1 update(s): s",
+        "-- r:",
+        f"   sites[0].a at site [1]: {expected}",
+    ]
+
+
+def test_clearing_a_few_fields_of_a_block_names_them() -> None:
+    values = {"action": "nullify_tree", "current_value": {"p": 1.5, "q.1": 2}}
+    assert _update_lines(_suggested(("sites[0].a", values)))[2:] == [
+        "   sites[0].a at site [1]: p (1.5) -> null",
+        "   sites[0].a.q at site [1]: 1 (2) -> null",
+    ]
+
+
+def test_updates_are_grouped_by_source_reason_and_site() -> None:
+    """Each source and reason is written once, and each line belongs to one site."""
+
+    def warm(where, current, **fields):
+        values = {"current_value": current, "suggested_value": 4.5, "unit": "degC"}
+        return _suggested(
+            (f"{where}.tsfc", values), (f"{where}.tin", values), **fields
+        )
+
+    assert _update_lines(
+        warm("sites[0].s.paved", 2.0),
+        warm("sites[0].s.roofs[0]", 5.0),
+        warm("sites[0].s.bldgs", 2.0),
+        _suggested(("sites[0].p.co2", {"current_value": 1}), source="t", reason="q"),
+        warm("sites[1].s.paved", 2.0, gridid=7),
+        warm("sites[1].s.water", 2.0, gridid=7, reason="other"),
+    ) == [
+        "- Source of 5 update(s): s",
+        "-- r:",
+        "   sites[0].s.{paved, bldgs} at site [1]: tsfc, tin 2 -> 4.5 degC",
+        "   sites[0].s.roofs[0] at site [1]: tsfc, tin 5 -> 4.5 degC",
+        "   sites[1].s.paved at site [7]: tsfc, tin 2 -> 4.5 degC",
+        "-- other:",
+        "   sites[1].s.water at site [7]: tsfc, tin 2 -> 4.5 degC",
+        "- Source of 1 update(s): t",
+        "-- q:",
+        "   sites[0].p at site [1]: co2 (1) -> null",
+    ]
+
+
+@pytest.mark.parametrize("severity", [SEVERITY_ERROR, SEVERITY_WARNING, SEVERITY_INFO])
+def test_guidance_is_told_apart_from_a_change_a_tool_makes(severity) -> None:
+    change = ("sites[0].a.x", {"current_value": 9.0, "suggested_value": 7.0})
+    tool = _suggested(change, severity=severity, suggested_value=7.0)
+    guidance = _suggested(severity=severity, suggested_value="Set x by hand")
+    lines = _update_lines(tool, guidance)
+    assert [line for line in lines if "made by --science-fixes apply" in line] == [
+        "   Suggested fix (made by --science-fixes apply): "
+        "sites[0].a at site [1]: x 9 -> 7"
+    ]
+    # Guidance is written for errors only; other findings say it in the message.
+    by_hand = "   Suggested fix (guidance): Set x by hand"
+    assert (by_hand in lines) == (severity == SEVERITY_ERROR)
+
+
+@pytest.mark.parametrize("science_fixes", ["suggest", "apply"])
+def test_sample_updates_are_short_and_name_every_position(science_fixes) -> None:
+    """The report of the sample repeats nothing and leaves no changed position out."""
+    text = (files("supy") / "sample_data" / "sample_config.yml").read_text("utf-8")
+    report = validate_config(yaml.safe_load(text), science_fixes=science_fixes)
+    updates = report.suggestions or report.applied_fixes
+    lines = _update_lines(*updates)
+    assert (
+        "   sites[0].initial_states.{paved, bldgs, evetr, dectr, grass, bsoil, water} "
+        "at site [1]: temperature, tsfc, tin 2 -> 4.793 degC"
+    ) in lines
+    assert "   sites[0].initial_states.grass at site [1]: alb_id 0.18 -> 0.21" in lines
+    assert len(lines) <= len(updates)
+    assert max(map(len, lines)) < 400
+    for source in {issue.source for issue in updates}:
+        assert "\n".join(lines).count(source) == 1
+    for issue in updates:
+        for change in issue.changes:
+            *_, position, field = change["yaml_path"].split(".")
+            assert any(position in line and field in line for line in lines)

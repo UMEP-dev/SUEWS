@@ -33,6 +33,7 @@ use crate::option_codes::{
     SmdMethod, SnowUse, StabilityMethod, StebbsMethod, StorageHeatMethod, WaterUseMethod,
     EMISSIONS_OBSERVED, EMISSIONS_PACK_BASE, EMISSIONS_STEBBS,
 };
+use crate::written_options::{not_a_family_option, whole_number};
 use serde_yaml::Value;
 
 /// Ordered list of `(new_name, old_name)` pairs.
@@ -1726,14 +1727,12 @@ fn collapse_nested_physics(root: &mut Value) -> Result<(), String> {
 
             let fam_key = Value::String(family.to_string());
             let inner = map.remove(&fam_key).expect("family key present");
-            let inner_map = inner.as_mapping().ok_or_else(|| {
-                format!("'{field_name}.{family}' must be a mapping with a 'value' key")
-            })?;
+            let inner_map = inner
+                .as_mapping()
+                .ok_or_else(|| not_a_family_option(field_name, family, &inner))?;
             let code_value = inner_map
                 .get(Value::String("value".into()))
-                .ok_or_else(|| {
-                    format!("'{field_name}.{family}' must be a mapping with a 'value' key")
-                })?;
+                .ok_or_else(|| not_a_family_option(field_name, family, &inner))?;
 
             let inner_foreign: Vec<String> = inner_map
                 .iter()
@@ -1749,21 +1748,10 @@ fn collapse_nested_physics(root: &mut Value) -> Result<(), String> {
                 ));
             }
 
-            let code = match code_value {
-                Value::Number(n) => n.as_i64().ok_or_else(|| {
-                    format!("'{field_name}.{family}.value' must be an integer code")
-                })?,
-                _ => {
-                    return Err(format!(
-                        "'{field_name}.{family}.value' must be a scalar integer code"
-                    ));
-                }
-            };
-
+            let code = whole_number(code_value)
+                .ok_or_else(|| not_a_family_option(field_name, family, code_value))?;
             if !fam_codes.contains(&code) {
-                return Err(format!(
-                    "'{field_name}.{family}' expects one of {fam_codes:?}, got {code}."
-                ));
+                return Err(not_a_family_option(field_name, family, &code.into()));
             }
 
             // Preserve inner `ref` (if any) when rewriting to the flat shape.
@@ -3013,7 +3001,10 @@ model:
         let yaml = "model:\n  physics:\n    net_radiation:\n      narp:\n        value: 1001\n";
         let mut root: Value = from_str(yaml).unwrap();
         let err = normalize_field_names(&mut root).expect_err("wrong family must fail");
-        assert!(err.contains("expects one of"), "error was: {err}");
+        assert!(
+            err.contains("does not name one of its options"),
+            "error was: {err}"
+        );
     }
 
     #[test]

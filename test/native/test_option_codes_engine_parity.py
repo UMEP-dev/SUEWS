@@ -18,6 +18,7 @@ import supy as sp
 from supy.data_model import SUEWSConfig
 from supy.data_model.core.physics_families import (
     MODEL_PHYSICS_ENUM_FIELDS,
+    PHYSICS_FAMILIES,
     PHYSICS_PUBLIC_KEY_ALIASES,
     STEBBS_PHYSICS_ENUM_FIELDS,
 )
@@ -82,6 +83,14 @@ def _numbers(field: str) -> list[int]:
     return sorted({*codes, *beyond, *gaps})
 
 
+def _loader_reason(message: str) -> str:
+    """Return the part of the loader's *message* that names the option."""
+    _, listed, forms = message.partition("Option codes are no longer read")
+    if listed:
+        return listed + forms
+    return re.search(r"Value error, (.*?) \[type=", message, re.DOTALL)[1]
+
+
 @pytest.mark.parametrize("field", [*MODEL_PHYSICS_ENUM_FIELDS, *STEBBS_PHYSICS_ENUM_FIELDS])
 def test_engine_refuses_every_number_the_loader_refuses(sample, field):
     for number in _numbers(field):
@@ -91,14 +100,22 @@ def test_engine_refuses_every_number_the_loader_refuses(sample, field):
         with pytest.raises(RuntimeError) as engine:
             _run_engine(sample, document)
 
-        given = str(loader.value)
-        _, listed, forms = given.partition("Option codes are no longer read")
-        reason = (
-            listed + forms
-            if listed
-            else re.search(r"Value error, (.*?) \[type=", given, re.DOTALL)[1]
-        )
-        assert reason in str(engine.value), number
+        assert _loader_reason(str(loader.value)) in str(engine.value), number
+
+
+@pytest.mark.parametrize("given", [-1, 9999, 2.5, None, "x"])
+@pytest.mark.parametrize(
+    ("field", "family"),
+    [(field, family) for field, families in PHYSICS_FAMILIES.items() for family in families],
+)
+def test_engine_refuses_a_family_tag_that_names_no_option(sample, field, family, given):
+    document = _with_option(sample["document"], field, {family: {"value": given}})
+    with pytest.raises(ValueError) as loader:
+        SUEWSConfig.from_dict(copy.deepcopy(document))
+    with pytest.raises(RuntimeError) as engine:
+        _run_engine(sample, document)
+
+    assert _loader_reason(str(loader.value)) in str(engine.value)
 
 
 @pytest.mark.parametrize(

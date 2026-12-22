@@ -51,6 +51,40 @@ fn table() -> &'static OptionTable {
     })
 }
 
+/// The integer a number or boolean stands for.
+pub(crate) fn whole_number(value: &Value) -> Option<i64> {
+    as_code(value).map(|(code, _)| code)
+}
+
+/// Say that `family` names no option of `field`, with the forms a file may use.
+///
+/// The words are those of `_not_a_family_option` in `physics_families.py`.
+pub(crate) fn not_a_family_option(field: &str, family: &str, given: &Value) -> String {
+    let option = option_named(field);
+    let texts: Vec<String> = option
+        .families
+        .get(family)
+        .into_iter()
+        .flatten()
+        .filter_map(|code| option.forms.get(code))
+        .map(|form| format!("`{field}: {form}`"))
+        .collect();
+    let advice = match texts.len() {
+        0 => String::new(),
+        1 => format!(" Write {}.", texts[0]),
+        _ => format!(" Write one of: {}.", texts.join(", ")),
+    };
+    let shown = match given {
+        Value::Null => "None".to_string(),
+        Value::Bool(true) => "True".to_string(),
+        Value::Bool(false) => "False".to_string(),
+        Value::Number(number) => number.to_string(),
+        Value::String(text) => format!("'{text}'"),
+        _ => "a list or mapping".to_string(),
+    };
+    format!("'{field}.{family}' does not name one of its options (got {shown}).{advice}")
+}
+
 fn option_named(field: &str) -> &'static PhysicsOption {
     let table = table();
     table
@@ -86,8 +120,9 @@ pub(crate) fn check_option_code(field: &str, code: i32) -> Result<(), String> {
 
 /// The code of a boolean that is the option's own off or on state.
 ///
-/// YAML 1.1 writers turn an unquoted `off` into `false`, and the Python loader
-/// reads that as the name.
+/// A YAML 1.1 reader, such as the loader's, turns an unquoted `off` into
+/// `false`, so the loader takes the boolean as the name. This crate's parser
+/// keeps the word as text; only a literal `false` or `true` comes here.
 pub(crate) fn own_state_code(field: &str, flag: bool) -> Option<i32> {
     option_named(field)
         .own_states
@@ -137,7 +172,7 @@ fn find_in_option(
     };
     let own_state = matches!(value, Some(Value::Bool(flag)) if option.booleans.contains(flag));
     if let Some((code, shown)) = value.filter(|_| !own_state).and_then(as_code) {
-        let in_family = family.map_or(true, |(_, codes, _)| codes.contains(&code));
+        let in_family = family.is_none_or(|(_, codes, _)| codes.contains(&code));
         if let Some(form) = option.forms.get(&code).filter(|_| in_family) {
             found.push(NumericCode {
                 path: format!("{path}.{key}{place}"),
@@ -217,12 +252,14 @@ fn find_in_block(
 }
 
 /// Find the master switch in the form of older files, `stebbs: {value: 1}`.
+///
+/// Any number is refused: the reader took every one but 0 as on.
 fn find_stebbs_switch(path: &str, physics: &Mapping, found: &mut Vec<NumericCode>) {
     for key in physics_field_key_spellings("stebbs") {
         let Some(entry) = physics.get(key.as_str()) else {
             continue;
         };
-        if let Some((code @ 0..=2, shown)) = as_code(entry.get("value").unwrap_or(entry)) {
+        if let Some((code, shown)) = as_code(entry.get("value").unwrap_or(entry)) {
             found.push(NumericCode {
                 path: format!("{path}.{key}"),
                 key: "stebbs".to_string(),
@@ -292,6 +329,7 @@ pub(crate) fn refuse_numeric_option_codes(root: &Value) -> Result<(), String> {
     ))
 }
 
+// contract: C-VALID, C-STRICT
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,6 +409,14 @@ mod tests {
             (
                 "{stebbs: {value: 1}}",
                 "model.physics.stebbs: 1 -> `stebbs: {enabled: true}`",
+            ),
+            (
+                "{stebbs: 5}",
+                "model.physics.stebbs: 5 -> `stebbs: {enabled: true}`",
+            ),
+            (
+                "{stebbs: -1}",
+                "model.physics.stebbs: -1 -> `stebbs: {enabled: true}`",
             ),
             (
                 "{stebbsmethod: 0}",

@@ -8,7 +8,7 @@
 //!
 //! - **Orchestration and FFI**: `sim` (`physics`), `ffi`, `error`.
 //! - **Configuration and naming**: `yaml_config` (`physics`), `field_renames`,
-//!   `config`, `timer`.
+//!   `written_options`, `config`, `timer`.
 //! - **Codecs, composite containers and restart**: `codec`, `suews_site`
 //!   (18 site parameter members), `suews_state` (13 state members),
 //!   `suews_debug`, `checkpoint`.
@@ -129,7 +129,7 @@ mod suews_state;
 mod surf_store;
 mod timer;
 mod water_dist;
-#[cfg(feature = "physics")]
+#[cfg_attr(not(feature = "physics"), allow(dead_code))]
 mod written_options;
 #[cfg(feature = "physics")]
 mod yaml_config;

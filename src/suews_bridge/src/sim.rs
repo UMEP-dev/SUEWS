@@ -2153,6 +2153,12 @@ mod dailystate_timestep_change_tests {
     #[test]
     fn the_kernel_stops_at_a_method_it_has_no_scheme_for() {
         run_past_the_reader(|_| ()).expect("the unchanged sample runs");
+        let error = run_past_the_reader(|run| run.config.net_radiation_method = 10)
+            .expect_err("net radiation");
+        assert!(
+            error.contains("(code 100)") && error.contains("NetRadiationMethod value not usable"),
+            "{error}"
+        );
         for method in [2, 4, 14] {
             let error = run_past_the_reader(|run| run.config.storage_heat_method = method)
                 .expect_err("storage heat");

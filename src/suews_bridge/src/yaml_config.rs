@@ -3683,6 +3683,14 @@ fn apply_anthro_emis_overrides(
     Ok(())
 }
 
+/// STEBBS switches the model does not read; the loader still checks their names.
+const STEBBS_UNREAD_SWITCHES: [&str; 4] = [
+    "same_albedo_wall",
+    "same_albedo_roof",
+    "same_emissivity_wall",
+    "same_emissivity_roof",
+];
+
 fn apply_config_overrides(
     config: &mut SuewsConfig,
     root: &Value,
@@ -3691,15 +3699,18 @@ fn apply_config_overrides(
 ) -> Result<(), String> {
     let site_at = site_yaml_at(site_root);
     let map_stebbs_err = |err: String| {
-        if stebbs_nested {
-            err.replace(
-                "`model.physics.capacitance`",
-                "`model.physics.stebbs.capacitance`",
-            )
-            .replace("`model.physics.setpoint`", "`model.physics.stebbs.setpoint`")
-        } else {
-            err
+        if !stebbs_nested {
+            return err;
         }
+        ["capacitance", "setpoint"]
+            .iter()
+            .chain(&STEBBS_UNREAD_SWITCHES)
+            .fold(err, |err, field| {
+                err.replace(
+                    &format!("`model.physics.{field}`"),
+                    &format!("`model.physics.stebbs.{field}`"),
+                )
+            })
     };
     config.rsl_method = require_option(root, "roughness_sublayer", "rslmethod")?;
     let emissions_method = require_option(root, "emissions", "emissionsmethod")?;
@@ -3743,16 +3754,10 @@ fn apply_config_overrides(
     {
         config.setpoint_method = v;
     }
-    // The model does not read these four; the loader still checks their names.
-    for field in [
-        "same_albedo_wall",
-        "same_albedo_roof",
-        "same_emissivity_wall",
-        "same_emissivity_roof",
-    ] {
+    for field in STEBBS_UNREAD_SWITCHES {
         let given = get_path(root, &["model", "physics", field]).and_then(given_value);
-        if stebbs_active && given.is_some() {
-            require_option(root, field, field)?;
+        if stebbs_active && given.is_some_and(|value| !value.is_null()) {
+            require_option(root, field, field).map_err(&map_stebbs_err)?;
         }
     }
     config.flag_test = require_i32(root, &["model", "control", "flag_test"], "")? != 0;
@@ -8190,7 +8195,10 @@ mod tests {
 
         let err =
             load_run_config_from_value(&mut root).expect_err("narp cannot carry a spartacus code");
-        assert!(err.contains("expects one of"), "error was: {err}");
+        assert!(
+            err.contains("does not name one of its options"),
+            "error was: {err}"
+        );
     }
 
     #[test]
@@ -10668,6 +10676,17 @@ mod tests {
             let err = read_run_config(&mut nested_bad)
                 .expect_err(&format!("missing nested {expected} must fail"));
             assert!(err.contains(expected), "{err}");
+        }
+        // The switches the model does not read may be null, but not malformed.
+        for leaf in STEBBS_UNREAD_SWITCHES {
+            let path = ["model", "physics", "stebbs", leaf];
+            let mut root = base.clone();
+            *get_path_mut(&mut root, &path).unwrap() = Value::Null;
+            read_run_config(&mut root).unwrap_or_else(|e| panic!("{leaf}: null must pass: {e}"));
+            let mut root = base.clone();
+            *get_path_mut(&mut root, &path).unwrap() = Value::from(0.5);
+            let err = read_run_config(&mut root).expect_err("a fraction must fail");
+            assert!(err.contains(&path.join(".")), "{err}");
         }
         for toggle_key in ["stebbsmethod", "stebbs"] {
             let mut flat_bad = base.clone();

@@ -34,7 +34,7 @@ review found some of those statements wrong or incomplete, so they were cut.
   `grep -nF "fallback to temperature[0]" src/suews_bridge/src/yaml_config.rs`,
   then read the neighbouring parses for others.
 - Validity tests that run before a method test:
-  `grep -n "is_valid_emissions_method" src/suews_bridge/src/yaml_config.rs`.
+  `grep -n "require_option" src/suews_bridge/src/yaml_config.rs`.
 - Single-precision thresholds:
   `grep -n "_f32 as f64" src/suews_bridge/src/yaml_config.rs`.
 - Optional values and where they are copied:

@@ -5021,7 +5021,7 @@ CONTAINS
       ! slab with the column's thermal resistance R = sum(dz/k) and heat
       ! capacity C = sum(rho_cp dz), Tm the annual mean air temperature and A
       ! half the largest difference between monthly mean air temperatures
-      ! (properties.stebbs.temperature_air_annual_mean and
+      ! (properties.temperature_air_annual_mean and
       ! temperature_air_month_mean_diffmax, used whether or not STEBBS runs),
       ! and t0 the coldest day of the surface wave: 15 January in the
       ! northern hemisphere, half a year later in the southern.

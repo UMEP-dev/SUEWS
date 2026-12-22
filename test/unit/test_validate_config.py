@@ -2053,19 +2053,14 @@ def test_missing_block_gets_no_null_for_null_rejecting_field() -> None:
 
 @pytest.mark.medium
 def test_default_export_survives_annual_mean_science_fix(tmp_path, monkeypatch):
-    """A default export carries no stale ``deep_soil_temperature`` (gh#2001).
-
-    With STEBBS enabled, ``--science-fixes apply`` rewrites
-    ``temperature_air_annual_mean``; the computed deep soil temperature must
-    follow it instead of surviving in the exported YAML as an input.
-    """
+    """With STEBBS enabled, a fixed export of the defaults loads again (gh#2001)."""
     from supy.cmd.validate_config import cli as validate_cli
     from supy.data_model.core import SUEWSConfig
     from supy.data_model.validation.pipeline import science_checks as phase_b
 
     data = _load_sample_dict()
     data["model"]["physics"]["stebbs"]["enabled"] = True
-    data["sites"][0]["properties"]["stebbs"]["temperature_air_annual_mean"] = {
+    data["sites"][0]["properties"]["temperature_air_annual_mean"] = {
         "value": 5.0
     }
     monkeypatch.setattr(
@@ -2081,8 +2076,8 @@ def test_default_export_survives_annual_mean_science_fix(tmp_path, monkeypatch):
 
     assert result.exit_code == 0, result.output
     reloaded = SUEWSConfig.from_yaml(str(tmp_path / "updated_export.yml"))
-    stebbs = reloaded.sites[0].properties.stebbs
-    assert stebbs.deep_soil_temperature == 13.0
+    annual_mean = reloaded.sites[0].properties.temperature_air_annual_mean
+    assert annual_mean.value == 13.0
 
 
 def test_snowalb_drop_survives_revalidation(tmp_path: Path) -> None:

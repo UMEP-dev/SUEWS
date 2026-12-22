@@ -2971,12 +2971,12 @@ def test_phase_b_rcmethod_requires_stebbs_enabled(registry):
 def test_phase_b_rsl_stabilitymethod_validation(registry):
     """Test that existing RSL-StabilityMethod validation still works in Phase B."""
 
-    # Test incompatible combination: rslmethod=2 requires stabilitymethod=3
+    # Test incompatible combination: rslmethod=2 requires stabilitymethod 3 or 4
     yaml_data_incompatible = {
         "model": {
             "physics": {
                 "roughness_sublayer": {"value": 2},
-                "stability": {"value": 1},  # Should be 3
+                "stability": {"value": 1},  # Should be 3 or 4
             }
         }
     }
@@ -2987,8 +2987,8 @@ def test_phase_b_rsl_stabilitymethod_validation(registry):
     rsl_results = [r for r in results if "rslmethod-stabilitymethod" in r.parameter]
     assert len(rsl_results) == 1
     assert rsl_results[0].status == "ERROR"
-    assert "rslmethod == 2" in rsl_results[0].message
-    assert "stabilitymethod must be 3" in rsl_results[0].message
+    assert "roughness_sublayer (2)" in rsl_results[0].message
+    assert "needs stability 3 or 4" in rsl_results[0].message
 
 
 def test_phase_b_model_option_dependencies_comprehensive(registry):
@@ -3026,7 +3026,7 @@ def test_phase_b_model_option_dependencies_comprehensive(registry):
             "physics": {
                 "storage_heat": {"value": 1},  # OHM_WITHOUT_QF
                 "ohm_inc_qf": {"value": 0},  # EXCLUDE - compatible
-                "roughness_sublayer": {"value": 2},  # Should require stabilitymethod=3
+                "roughness_sublayer": {"value": 2},  # Requires stability 3 or 4
                 "stability": {"value": 1},  # Wrong value - incompatible
             }
         }
@@ -3080,10 +3080,10 @@ def test_phase_b_annual_mean_air_temperature_from_cru(cru_data_available):
                 "properties": {
                     "lat": {"value": test_lat},
                     "lng": {"value": test_lon},
+                    "temperature_air_annual_mean": {
+                        "value": 999.0
+                    },  # Wrong value to be updated
                     "stebbs": {
-                        "temperature_air_annual_mean": {
-                            "value": 999.0
-                        },  # Wrong value to be updated
                         "temperature_air_outdoor_initial": {
                             "value": 999.0
                         },  # Will be updated with monthly temp
@@ -3098,7 +3098,7 @@ def test_phase_b_annual_mean_air_temperature_from_cru(cru_data_available):
     updated_data, adjustments = adjust_surface_temperatures(yaml_data, start_date)
 
     # Check that temperature_air_annual_mean was updated
-    updated_annual_temp = updated_data["sites"][0]["properties"]["stebbs"][
+    updated_annual_temp = updated_data["sites"][0]["properties"][
         "temperature_air_annual_mean"
     ]["value"]
     assert updated_annual_temp == annual_temp, (
@@ -3107,7 +3107,7 @@ def test_phase_b_annual_mean_air_temperature_from_cru(cru_data_available):
 
     # Check that adjustment was recorded
     annual_temp_adjustments = [
-        adj for adj in adjustments if adj.parameter == "stebbs.temperature_air_annual_mean"
+        adj for adj in adjustments if adj.parameter == "temperature_air_annual_mean"
     ]
     assert len(annual_temp_adjustments) == 1
     adj = annual_temp_adjustments[0]
@@ -3138,11 +3138,9 @@ def test_phase_b_annual_mean_air_temperature_no_update_if_same(cru_data_availabl
                 "properties": {
                     "lat": {"value": test_lat},
                     "lng": {"value": test_lon},
-                    "stebbs": {
-                        "temperature_air_annual_mean": {
-                            "value": annual_temp
-                        },  # Already correct
-                    },
+                    "temperature_air_annual_mean": {
+                        "value": annual_temp
+                    },  # Already correct
                 },
                 "initial_states": {},
             }
@@ -3154,15 +3152,15 @@ def test_phase_b_annual_mean_air_temperature_no_update_if_same(cru_data_availabl
 
     # Check that NO adjustment was made (value already correct)
     annual_temp_adjustments = [
-        adj for adj in adjustments if adj.parameter == "stebbs.temperature_air_annual_mean"
+        adj for adj in adjustments if adj.parameter == "temperature_air_annual_mean"
     ]
     assert len(annual_temp_adjustments) == 0, (
         "Should not adjust if value already correct"
     )
 
 
-def test_phase_b_annual_mean_air_temperature_missing_stebbs():
-    """Test graceful handling when temperature_air_annual_mean is not in stebbs."""
+def test_phase_b_annual_mean_air_temperature_missing():
+    """Test graceful handling when temperature_air_annual_mean is not given."""
     from supy.data_model.validation.pipeline.science_checks import adjust_surface_temperatures
 
     # Test coordinates
@@ -3192,7 +3190,7 @@ def test_phase_b_annual_mean_air_temperature_missing_stebbs():
 
     # Check that no temperature_air_annual_mean adjustment was attempted
     annual_temp_adjustments = [
-        adj for adj in adjustments if adj.parameter == "stebbs.temperature_air_annual_mean"
+        adj for adj in adjustments if adj.parameter == "temperature_air_annual_mean"
     ]
     assert len(annual_temp_adjustments) == 0
 
@@ -4913,9 +4911,9 @@ def _phase_b_science_fixture():
                             )
                         },
                     },
+                    "temperature_air_annual_mean": {"value": 0.0},
                     "stebbs": {
                         "temperature_air_outdoor_initial": {"value": 0.0},
-                        "temperature_air_annual_mean": {"value": 0.0},
                     },
                 },
                 "initial_states": {

@@ -149,6 +149,7 @@ def test_scheme_scalar_kernel_checks_only_finiteness_when_inactive():
         non_water_active=True,
         runoff_to_water_active=True,
         rsl_may_run=True,
+        air_temperatures_read=frozenset(),
     )
     values = {
         "z0m_in": "TBD",

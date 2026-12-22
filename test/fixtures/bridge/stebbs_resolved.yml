@@ -1,5 +1,5 @@
 name: test
-schema_version: 2026.6.dev31
+schema_version: 2026.6.dev32
 description: grid 21_25_00_00
 strict_initial_state_bounds: true
 model:
@@ -191,10 +191,6 @@ sites:
         value: 17.540002822875977
       temperature_air_indoor_initial:
         value: 17.540002822875977
-      temperature_air_annual_mean:
-        value: 10.738
-      temperature_air_month_mean_diffmax:
-        value: 12.947
       thickness_hot_water_tank_wall:
         value: 0.055
       temperature_mains_water:
@@ -825,7 +821,6 @@ sites:
           '144': 88.0
       power_density_lighting:
         value: 2.0
-      deep_soil_temperature: 10.738
     building_archetype:
       archetype_name: test
       archetype_building_count:
@@ -3477,6 +3472,10 @@ sites:
       value: 429
     h_std:
       value: 7.21
+    temperature_air_annual_mean:
+      value: 10.738
+    temperature_air_month_mean_diffmax:
+      value: 12.947
     lambda_c:
       value: 3.05
   initial_states:
@@ -3928,6 +3927,10 @@ _yaml_raw:
           value: 0.06
         veg_ssa_sw:
           value: 0.46
+      temperature_air_annual_mean:
+        value: 10.738
+      temperature_air_month_mean_diffmax:
+        value: 12.947
       stebbs:
         convection_coefficient_wall_internal:
           value: 7.69
@@ -4274,10 +4277,6 @@ _yaml_raw:
           value: 17.540002822875977
         temperature_air_indoor_initial:
           value: 17.540002822875977
-        temperature_air_annual_mean:
-          value: 10.738
-        temperature_air_month_mean_diffmax:
-          value: 12.947
         thickness_hot_water_tank_wall:
           value: 0.055
         temperature_mains_water:

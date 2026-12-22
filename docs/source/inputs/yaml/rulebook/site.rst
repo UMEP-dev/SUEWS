@@ -11,7 +11,7 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
 ``properties``
 --------------
 
-.. list-table:: properties (10 rules)
+.. list-table:: properties (12 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -21,6 +21,9 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
      - Level
    * - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`
      - Check population, fossil fuel fractions and emissions profile finiteness.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Forcing height above roughness <validation-rule-forcing-height-above-roughness>`
+     - Keep ``z`` above ``zdm_in`` by more than the roughness length ``z0m_in``.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Forcing measurement height <validation-rule-forcing-height>`
      - Validate the forcing height against building and effective RSL canopy height.
@@ -33,6 +36,9 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Site location <validation-rule-geographic>`
      - Validate site coordinates and related location parameters.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Traffic rate basis <validation-rule-traffic-rate-basis>`
+     - Require a traffic-rate basis of 1 (per area) or 2 (per capita).
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
      - Check snow water retention, albedo, emissivity and reset thresholds.
@@ -68,6 +74,32 @@ Check population, fossil fuel fractions and emissions profile finiteness.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`
+
+.. _validation-rule-forcing-height-above-roughness:
+
+Forcing height above roughness
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``forcing_height_above_roughness``
+
+*Applies when:* roughness_length_momentum is fixed (1).
+
+Keep ``z`` above ``zdm_in`` by more than the roughness length ``z0m_in``.
+
+- The margin is the kernel's: ``z - zdm_in`` must exceed ``z0m_in`` times
+  ``exp(0.001)``.
+- Roughness methods that compute the two heights from morphology are not
+  checked.
+- A missing, null or non-numeric ``z``, ``zdm_in`` or ``z0m_in`` is left to
+  its own checks.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.wrong_order`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`sites[*].properties.z <siteproperties.z>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`
 
 .. _validation-rule-forcing-height:
 
@@ -197,6 +229,30 @@ is reported.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`geography.dls_incomplete`, :term:`geography.dls_lookup_unavailable`, :term:`geography.dls_unsupported_schedule`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.lng <siteproperties.lng>`, :input:option:`sites[*].properties.timezone <siteproperties.timezone>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`
+
+.. _validation-rule-traffic-rate-basis:
+
+Traffic rate basis
+~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``traffic_rate_basis``
+
+*Applies when:* emissions is a detailed method (4-6, 14-16, 24-26, 34-36 or 44-46).
+
+Require a traffic-rate basis of 1 (per area) or 2 (per capita).
+
+The detailed emissions methods read
+``anthropogenic_emissions.co2.type_traffic_rate`` and stop the run for any
+other number, infinity and NaN included, quoted or not. A missing or null
+value is left to ``active_scheme_nulls``, and other text to its field check.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.not_allowed`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`sites[*].properties.anthropogenic_emissions.co2.type_traffic_rate <co2params.type_traffic_rate>`
 
 .. _validation-rule-snow-parameter-order:
 
@@ -610,9 +666,9 @@ Only fields that are present and differ from the target are changed.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`initial_state.seasonal_value`, :term:`validator.fix_oscillation`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.lng <siteproperties.lng>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`, :input:option:`sites[*].initial_states <site.initial_states>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.lng <siteproperties.lng>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`, :input:option:`sites[*].properties.temperature_air_annual_mean <siteproperties.temperature_air_annual_mean>`, :input:option:`sites[*].properties.temperature_air_month_mean_diffmax <siteproperties.temperature_air_month_mean_diffmax>`, :input:option:`sites[*].initial_states <site.initial_states>`
 
-   :bdg-secondary-line:`May update; YAML paths this rule can change when a fix is applied.` :input:option:`sites[*].initial_states <site.initial_states>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`
+   :bdg-secondary-line:`May update; YAML paths this rule can change when a fix is applied.` :input:option:`sites[*].initial_states <site.initial_states>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`, :input:option:`sites[*].properties.temperature_air_annual_mean <siteproperties.temperature_air_annual_mean>`, :input:option:`sites[*].properties.temperature_air_month_mean_diffmax <siteproperties.temperature_air_month_mean_diffmax>`
 
 .. _validation-rule-veg-albedo:
 

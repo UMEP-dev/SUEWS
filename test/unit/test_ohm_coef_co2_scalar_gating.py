@@ -34,7 +34,7 @@ import yaml
 
 from supy import SUEWSSimulation
 from supy.data_model.core import SUEWSConfig
-from supy.data_model.core.type import resolve_stebbs_shared_temp_fields
+from supy.data_model.core.type import resolve_site_air_temperature_fields
 from supy.data_model.validation import validate_config
 from supy.data_model.validation.pipeline.patches import (
     plan_model_dependent_nullification_patches,
@@ -562,7 +562,7 @@ def test_ohm_threshold_null_reported_in_collect_all_when_sfr_invalid(anchors):
 def test_stebbs_annual_mean_air_temp_null_gating_by_storage_heat(
     anchors,
 ):
-    """stebbs.temperature_air_annual_mean is guarded under every method except OHM (1) and 8."""
+    """temperature_air_annual_mean is guarded under every method except OHM (1) and 8."""
     for sh_code, extra_phys in [
         (0, {}),
         # 3 (AnOHM) is refused outright since its retirement (gh#2907).
@@ -573,57 +573,40 @@ def test_stebbs_annual_mean_air_temp_null_gating_by_storage_heat(
             data_read = copy.deepcopy(anchors[BASELINE])
             data_read["model"]["physics"]["storage_heat"] = {"value": sh_code}
             data_read["model"]["physics"].update(extra_phys)
-            data_read["sites"][0]["properties"]["stebbs"][
+            data_read["sites"][0]["properties"][
                 "temperature_air_annual_mean"
             ] = bad_val
             with pytest.raises(ValueError, match="temperature_air_annual_mean"):
                 SUEWSConfig.from_dict(data_read)
 
-        # Explicit properties.stebbs: null is also refused on consuming methods.
+        # The mean is no STEBBS parameter: an explicit properties.stebbs: null loads.
         data_null_block = copy.deepcopy(anchors[BASELINE])
         data_null_block["model"]["physics"]["storage_heat"] = {"value": sh_code}
         data_null_block["model"]["physics"].update(extra_phys)
         data_null_block["sites"][0]["properties"]["stebbs"] = None
-        with pytest.raises(ValueError, match="stebbs"):
-            SUEWSConfig.from_dict(data_null_block)
-        rep_null_block = validate_config(data_null_block, forcing="off")
-        assert not rep_null_block.is_valid
+        SUEWSConfig.from_dict(data_null_block).validate_for_engine()
 
         # Non-default temperature_air_annual_mean survives df_state round-trip.
         data_rt = copy.deepcopy(anchors[BASELINE])
         data_rt["model"]["physics"]["storage_heat"] = {"value": sh_code}
         data_rt["model"]["physics"].update(extra_phys)
-        data_rt["sites"][0]["properties"]["stebbs"][
+        data_rt["sites"][0]["properties"][
             "temperature_air_annual_mean"
         ] = {"value": 12.5}
         cfg_rt = SUEWSConfig.from_dict(data_rt)
         cfg_rt.validate_for_engine()
         rebuilt_rt = SUEWSConfig.from_df_state(cfg_rt.to_df_state())
         rebuilt_rt.validate_for_engine()
-        rt_val = rebuilt_rt.sites[0].properties.stebbs.temperature_air_annual_mean
+        rt_val = rebuilt_rt.sites[0].properties.temperature_air_annual_mean
         assert (rt_val.value if hasattr(rt_val, "value") else rt_val) == pytest.approx(
             12.5
         )
-
-        # Disabled-STEBBS nullification preserves temperature_air_annual_mean.
-        data_patch = copy.deepcopy(anchors[BASELINE])
-        data_patch["model"]["physics"]["storage_heat"] = {"value": sh_code}
-        data_patch["model"]["physics"].update(extra_phys)
-        data_patch["sites"][0]["properties"]["stebbs"][
-            "temperature_air_annual_mean"
-        ] = {"value": 12.5}
-        applied = plan_model_dependent_nullification_patches(
-            data_patch
-        ).apply_to_dict(data_patch, in_place=False)
-        assert applied["sites"][0]["properties"]["stebbs"][
-            "temperature_air_annual_mean"
-        ] == {"value": 12.5}
 
     for sh_code in (1, 8):
         for ok_val in (None, {"value": None}, "TBD"):
             data_skip = copy.deepcopy(anchors[BASELINE])
             data_skip["model"]["physics"]["storage_heat"] = {"value": sh_code}
-            data_skip["sites"][0]["properties"]["stebbs"][
+            data_skip["sites"][0]["properties"][
                 "temperature_air_annual_mean"
             ] = ok_val
             SUEWSConfig.from_dict(data_skip).validate_for_engine()
@@ -636,23 +619,31 @@ def test_stebbs_annual_mean_air_temp_null_gating_by_storage_heat(
         rebuilt = SUEWSConfig.from_df_state(cfg_skip.to_df_state())
         rebuilt.validate_for_engine()
 
-        data_patch_skip = copy.deepcopy(anchors[BASELINE])
-        data_patch_skip["model"]["physics"]["storage_heat"] = {"value": sh_code}
-        data_patch_skip["sites"][0]["properties"]["stebbs"][
-            "temperature_air_annual_mean"
-        ] = {"value": 12.5}
-        applied_skip = plan_model_dependent_nullification_patches(
-            data_patch_skip
-        ).apply_to_dict(data_patch_skip, in_place=False)
-        assert applied_skip["sites"][0]["properties"]["stebbs"][
-            "temperature_air_annual_mean"
-        ] == {"value": None}
+
+@pytest.mark.parametrize("storage_heat", [0, 1, 6, 8])
+def test_disabled_stebbs_nullification_leaves_site_air_temperatures(
+    anchors, storage_heat
+):
+    """Clearing unread STEBBS parameters does not touch the site's climate."""
+    data = copy.deepcopy(anchors[BASELINE])
+    data["model"]["physics"]["storage_heat"] = {"value": storage_heat}
+    props = data["sites"][0]["properties"]
+    props["temperature_air_annual_mean"] = {"value": 12.5}
+    props["temperature_air_month_mean_diffmax"] = {"value": 14.0}
+
+    applied = plan_model_dependent_nullification_patches(data).apply_to_dict(
+        data, in_place=False
+    )["sites"][0]["properties"]
+
+    assert applied["stebbs"]["depth_ground"] == {"value": None}
+    assert applied["temperature_air_annual_mean"] == {"value": 12.5}
+    assert applied["temperature_air_month_mean_diffmax"] == {"value": 14.0}
 
 
-def test_stebbs_annual_mean_activation_graph_matches_shared_temp_resolver():
-    """Activation graph for properties.stebbs.temperature_air_annual_mean matches resolver."""
+def test_annual_mean_activation_graph_matches_site_air_temperature_resolver():
+    """Activation graph for properties.temperature_air_annual_mean matches resolver."""
     graph = compile_activation_graph()
-    path = "sites[0].properties.stebbs.temperature_air_annual_mean"
+    path = "sites[0].properties.temperature_air_annual_mean"
     for sh_code, coupling in [
         (0, 1),
         (1, 1),
@@ -668,7 +659,7 @@ def test_stebbs_annual_mean_activation_graph_matches_shared_temp_resolver():
             "storage_heat": {"value": sh_code},
             "ehc_surface_coupling": {"value": coupling},
         }
-        expected = "temperature_air_annual_mean" in resolve_stebbs_shared_temp_fields(
+        expected = "temperature_air_annual_mean" in resolve_site_air_temperature_fields(
             physics
         )
         active = graph.is_read({"model": {"physics": physics}}, path)

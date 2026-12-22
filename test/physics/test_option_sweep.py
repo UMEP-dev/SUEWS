@@ -165,10 +165,9 @@ OPTION_VALUES_REFUSED = {
     # OHM without QF (storage_heat=1) requires ohm_inc_qf=0; pairing it with
     # ohm_inc_qf=1 is refused by option_dependencies (Decision 3, #2623).
     ("ohm_inc_qf", 1): "You should switch to OhmIncQf=0",
-    # Variable RSL (rslmethod=2, the sample default) requires stability=3
-    # (Campbell & Norman 1998) per option_dependencies (Decision 2, #2623).
-    ("stability", 2): "If rslmethod == 2, stabilitymethod must be 3",
-    ("stability", 4): "If rslmethod == 2, stabilitymethod must be 3",
+    # Variable RSL (rslmethod=2, the sample default) needs a stability method
+    # with phi functions, 3 or 4, per option_dependencies (#2623, #2996).
+    ("stability", 2): "profile needs stability 3 or 4",
 }
 
 # Values that run and then violate one of the sweep's invariants.
@@ -410,14 +409,6 @@ COUPLED_OPTION_RUNS: tuple[CoupledOptionCase, ...] = (
         covers=(("stability", StabilityMethod.HOEGSTROM),),
         physics_overrides={
             "stability": StabilityMethod.HOEGSTROM,
-            "roughness_sublayer": RSLMethod.MOST,
-        },
-    ),
-    CoupledOptionCase(
-        case_id="stability_b71_most",
-        covers=(("stability", StabilityMethod.BUSINGER_HOEGSTROM),),
-        physics_overrides={
-            "stability": StabilityMethod.BUSINGER_HOEGSTROM,
             "roughness_sublayer": RSLMethod.MOST,
         },
     ),

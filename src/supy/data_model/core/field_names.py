@@ -905,23 +905,25 @@ def spellings_of(
 
 
 @cache
-def old_spellings(owner: str) -> dict[str, str]:
-    """Map every older spelling of a field of *owner* to its name today.
+def old_spellings(
+    owner: str, version: str = CURRENT_SCHEMA_VERSION
+) -> dict[str, str]:
+    """Map every older spelling of a field of *owner* to its name at *version*.
 
     The renames the ledger records for *owner*
-    (and the classes it inherits from), followed to today's name, without
+    (and the classes it inherits from), followed to that name, without
     the live public aliases, which the physics families fold first, and
     without retired spellings. It includes the spellings of fields that
     value-dependent handler code moves (``output_file``, the soil ``depth``;
     the ``guard`` column names them), which no reader may rename by key. A
-    folded field maps to its flat name today
+    folded field maps to its flat name
     (``rcmethod`` -> ``capacitance``); the fold that moves it into its block
     is handler code.
     """
-    public = _replay(owner, CURRENT_SCHEMA_VERSION, False).public
+    public = _replay(owner, version, False).public
     return {
         spelling: name
-        for spelling, name in renames_for(owner).items()
+        for spelling, name in renames_for(owner, version).items()
         if spelling not in public
     }
 

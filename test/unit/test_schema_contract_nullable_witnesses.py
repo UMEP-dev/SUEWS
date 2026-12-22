@@ -101,7 +101,7 @@ CAPACITANCE_ONLY = {
 }
 
 
-# StebbsProperties temperatures the kernel reads with STEBBS off, stated from
+# Temperatures the kernel reads with STEBBS off, stated from
 # the read site (ehc_implicit_boundaries in suews_ctrl_driver.f95, storage
 # heat 5) rather than from the validator's own table, so removing the guard
 # fails here.
@@ -426,9 +426,10 @@ def _initial_temperature(key: str) -> list[Case]:
     return cases
 
 
-def _stebbs_cases(key: str, section: str) -> list[Case]:
+def _stebbs_cases(key: str, *section: str) -> list[Case]:
+    """Cases for a field of a *section* of ``properties``, or of ``properties``."""
     _, field = key.split(".")
-    path = ("sites", 0, "properties", section, field)
+    path = ("sites", 0, "properties", *section, field)
     capacitance = CAPACITANCE_ONLY.get(field, 0)
     if field == "temperature_air_annual_mean":
         cases = [
@@ -442,7 +443,7 @@ def _stebbs_cases(key: str, section: str) -> list[Case]:
             ),
             Case(
                 key,
-                "STEBBS off, observed (0, reads deep_soil_temperature)",
+                "STEBBS off, observed (0, reads the deep-soil temperature)",
                 BASE,
                 _chain(_stebbs(enabled=False), _physics(storage_heat={"value": 0})),
                 path,
@@ -921,6 +922,11 @@ WITNESS_GROUPS: dict[str, tuple[str, Callable[[str], list[Case]], bool]] = {
     "nullable_stebbs_props_gated": (
         "optional_ref_with_default",
         lambda key: _stebbs_cases(key, "stebbs"),
+        True,
+    ),
+    "nullable_site_air_temperature_gated": (
+        "optional_ref_with_default",
+        _stebbs_cases,
         True,
     ),
     "nullable_day_profile_gated": (

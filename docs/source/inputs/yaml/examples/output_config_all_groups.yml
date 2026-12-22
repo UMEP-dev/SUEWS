@@ -24,9 +24,9 @@ model:
       # (e.g., London_KCL_2020_DailyState.txt) as they contain daily-only data
       
   physics:
-    net_radiation: 3
-    emissions: 2
-    snow_use: 1  # Enable snow model to get snow output
+    net_radiation: {narp: {ldown: air}}
+    emissions: {heat: J11}
+    snow: enabled  # Enable snow model to get snow output
 
 sites:
   - name: "Urban_Site"
@@ -41,7 +41,7 @@ sites:
       zdm_in: {value: 5.0}
       pipecapacity: {value: 100.0}
       runofftowater: {value: 0.0}
-      snow:  # Values the snow model reads when snow_use is enabled
+      snow:  # Values the snow model reads when snow is enabled
         temperature_rain_snow_threshold: {value: 2.2}
         snow_density_min: {value: 100.0}
         snow_density_max: {value: 450.0}

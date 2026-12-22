@@ -833,7 +833,6 @@ def test_r5_internal_mass_legacy_round_trip():
         ("temperature_air_outdoor_initial", "initial_outdoor_temperature", "OutdoorAirStartTemperature"),
         ("fraction_heat_capacity_roof_external", "fraction_roof_heat_capacity_outer", "Roofx1"),
         ("fraction_heat_capacity_wall_external", "fraction_wall_heat_capacity_outer", "Wallx1"),
-        ("temperature_air_annual_mean", "annual_mean_air_temperature", "DeepSoilTemperature"),
     ],
 )
 def test_r5_reader_priority(key, preferred, older, reverse):

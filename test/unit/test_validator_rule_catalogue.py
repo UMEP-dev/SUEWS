@@ -658,6 +658,53 @@ class RuleCaseSpec:
     extra_not_applicable: tuple[CaseRunner, ...] = field(default_factory=tuple)
 
 
+def _forced_rsl(*, canopy: bool) -> Mutation:
+    """Force the RSL profile (#2901), with or without buildings and trees."""
+
+    def _mutate(data: dict[str, Any]) -> None:
+        _physics(data)["roughness_sublayer"] = "hf08"
+        if canopy:
+            return
+        props = _props(data)
+        props.update(zdm_in={"value": 0.2}, z0m_in={"value": 0.05})
+        for name, surface in props["land_cover"].items():
+            if isinstance(surface, dict) and "sfr" in surface:
+                surface["sfr"] = {"value": 0.5 if name in {"paved", "grass"} else 0.0}
+
+    return _mutate
+
+
+def _detailed_traffic(basis: float) -> Mutation:
+    """Select detailed emissions (#2998) with traffic-rate basis *basis*."""
+
+    def _mutate(data: dict[str, Any]) -> None:
+        _physics(data)["emissions"] = "l11_updated_detailed"
+        co2 = _props(data)["anthropogenic_emissions"]["co2"]
+        co2["type_traffic_rate"] = {"value": basis}
+
+    return _mutate
+
+
+def _direct_albedo(multiplier: float) -> Mutation:
+    """Switch direct albedo on (#3000) with ground multiplier *multiplier*."""
+
+    def _mutate(data: dict[str, Any]) -> None:
+        _enable_spartacus(data)
+        _props(data)["spartacus"].update(
+            use_sw_direct_albedo={"value": 1.0},
+            ground_albedo_dir_mult_fact={"value": multiplier},
+        )
+
+    return _mutate
+
+
+def _ehc_paved_gap(data: dict[str, Any]) -> None:
+    """Select EHC (#3001) with a zero-thickness paved layer."""
+    _enable_ehc(data)
+    layers = _props(data)["land_cover"]["paved"]["thermal_layers"]
+    layers["dz"] = {"value": [0.2, 0.0, 0.01, 0.01, 0.01]}
+
+
 def _enable_snow(data):
     _physics(data)["snow"] = "enabled"
     _props(data)["snow"] = {
@@ -772,7 +819,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         applies_quiet=_QUIET_DEFAULT,
     ),
     "option_dependencies": RuleCaseSpec(
-        reports=_run_in_memory(_set(("stability",), {"value": 4}, _physics)),
+        reports=_run_in_memory(_set(("stability",), {"value": 2}, _physics)),
         severity="ERROR",
         code="scheme.incompatible",
         verdict="cannot_run",
@@ -788,6 +835,72 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         not_applicable=_run_in_memory(
             _set(("roughness_sublayer",), "most", _physics), cacheable=True
         ),
+    ),
+    # The next six are built from the examples of #2995, #2901, #2998, #3000,
+    # #2997 and #3001; test_validator_kernel_stop_rules.py runs every example.
+    # The report verdicts are recorded as observed.
+    "forcing_height_above_roughness": RuleCaseSpec(
+        reports=_run_in_memory(_set(("z0m_in",), {"value": 26.0}, _props)),
+        severity="ERROR",
+        code="value.wrong_order",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.z",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_run_in_memory(
+            _set(("roughness_length_momentum",), "macdonald", _physics),
+            cacheable=True,
+        ),
+    ),
+    "forced_rsl_canopy": RuleCaseSpec(
+        reports=_run_in_memory(_forced_rsl(canopy=False)),
+        severity="ERROR",
+        code="scheme.incompatible",
+        verdict="cannot_run",
+        yaml_path="model.physics.roughness_sublayer",
+        applies_quiet=_run_in_memory(_forced_rsl(canopy=True), cacheable=True),
+        not_applicable=_QUIET_DEFAULT,
+    ),
+    "traffic_rate_basis": RuleCaseSpec(
+        reports=_run_in_memory(_detailed_traffic(3)),
+        severity="ERROR",
+        code="value.not_allowed",
+        verdict="cannot_run",
+        yaml_path=(
+            "sites[0].properties.anthropogenic_emissions.co2.type_traffic_rate"
+        ),
+        applies_quiet=_run_in_memory(_detailed_traffic(2), cacheable=True),
+        not_applicable=_QUIET_DEFAULT,
+    ),
+    "spartacus_direct_albedo": RuleCaseSpec(
+        reports=_run_in_memory(_direct_albedo(12.0)),
+        severity="ERROR",
+        code="value.out_of_range",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.spartacus.ground_albedo_dir_mult_fact",
+        applies_quiet=_run_in_memory(_direct_albedo(1.0), cacheable=True),
+        not_applicable=_run_in_memory(_enable_spartacus, cacheable=True),
+    ),
+    "vegetation_lai_min_positive": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("land_cover", "dectr", "lai", "lai_min"), {"value": 0.0}, _props)
+        ),
+        severity="ERROR",
+        code="value.out_of_range",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.land_cover.dectr.lai.lai_min",
+        applies_quiet=_QUIET_DEFAULT,
+        not_applicable=_run_in_memory(
+            _set(("leaf_area_index",), "observed", _physics), cacheable=True
+        ),
+    ),
+    "thermal_layers_positive": RuleCaseSpec(
+        reports=_run_in_memory(_ehc_paved_gap),
+        severity="ERROR",
+        code="value.out_of_range",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.land_cover.paved.thermal_layers.dz",
+        applies_quiet=_run_in_memory(_enable_ehc, cacheable=True),
+        not_applicable=_QUIET_DEFAULT,
     ),
     "dyohm_storage_inputs": RuleCaseSpec(
         reports=_run_in_memory(_building_dyohm_zero_lambda_c),
@@ -3082,20 +3195,20 @@ def test_schema_completeness_declares_writes_and_does_not_rename() -> None:
 def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
     """``initial_state_temperatures`` reads ``model.physics.stebbs`` and ``properties.stebbs``."""
     stebbs_keys = {
-        "temperature_air_outdoor_initial",
-        "temperature_air_indoor_initial",
+        "stebbs.temperature_air_outdoor_initial",
+        "stebbs.temperature_air_indoor_initial",
         "temperature_air_month_mean_diffmax",
         "temperature_air_annual_mean",
     }
 
-    stebbs_prefix = "sites[0].properties.stebbs."
+    prefix = "sites[0].properties."
 
     def _stebbs_suggestions(data: dict[str, Any]) -> set[str]:
         report = supy.validate_config(data, mode="dev", science_fixes="suggest")
         return {
-            i.yaml_path.removeprefix(stebbs_prefix)
+            i.yaml_path.removeprefix(prefix)
             for i in _rule_issues(report, "initial_state_temperatures")
-            if i.severity == "SUGGESTION" and i.yaml_path.startswith(stebbs_prefix)
+            if i.severity == "SUGGESTION" and i.yaml_path.startswith(prefix)
         }
 
     off = _load_sample_dict()
@@ -3107,7 +3220,7 @@ def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
     assert _stebbs_suggestions(off) == set()
     assert _stebbs_suggestions(on) == stebbs_keys
     assert _stebbs_suggestions(on_without_outdoor) == stebbs_keys - {
-        "temperature_air_outdoor_initial"
+        "stebbs.temperature_air_outdoor_initial"
     }
 
     catalogue = RulesRegistry.catalogue()

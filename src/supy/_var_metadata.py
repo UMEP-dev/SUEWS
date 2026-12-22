@@ -6,6 +6,10 @@ Static list of the ``df_state`` variables SuPy passes to the SUEWS kernel.
 
 from supy.data_model.core.field_names import bridge_columns
 
+# The two site air temperatures left ``stebbs`` at 2026.6.dev32 (#2932) and
+# kept the column names they had there.
+_SITE_AIR_COLUMNS = bridge_columns("StebbsProperties", version="2026.6.dev31")
+
 list_var_input_multitsteps = [
     "ah_min",
     "ah_slope_cooling",
@@ -30,7 +34,7 @@ list_var_input_multitsteps = [
     bridge_columns("VegetatedSurfaceProperties")["alpha_bio_co2"],
     "alpha_enh_bioco2",
     "alt",
-    bridge_columns("StebbsProperties")["temperature_air_annual_mean"].lower(),
+    _SITE_AIR_COLUMNS["temperature_air_annual_mean"].lower(),
     bridge_columns("StebbsProperties")["profile_appliance"].lower(),
     bridge_columns("LAIParams")["base_temperature"],
     "baset_cooling",
@@ -195,7 +199,7 @@ list_var_input_multitsteps = [
     "min_res_bioco2",
     bridge_columns("CO2Params")["emission_co2_metabolism_min"],
     bridge_columns("CO2Params")["emission_heat_metabolism_min"],
-    bridge_columns("StebbsProperties")["temperature_air_month_mean_diffmax"].lower(),
+    _SITE_AIR_COLUMNS["temperature_air_month_mean_diffmax"].lower(),
     "n_buildings",
     "n_stream_lw_urban",
     "n_stream_lw_forest",

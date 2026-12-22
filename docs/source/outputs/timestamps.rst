@@ -3,9 +3,8 @@
 Output timestamps
 =================
 
-Saved SUEWS (Surface Urban Energy and Water Balance Scheme) output follows the
-interval-end timestamp convention and can be relabelled on another clock
-without changing simulated values.
+Saved SUEWS output follows the interval-end timestamp convention and can be
+relabelled on another clock without changing simulated values.
 
 .. _output_temporal_information:
 
@@ -14,10 +13,11 @@ Temporal Information
 
 .. note::
 
-   Temporal information in output files (``iy``, ``id``, ``it``, ``imin``)
-   follows the configured forcing timestamp reference (see :ref:`met_forcing`):
-   local standard time by default, or UTC when ``timestamp_reference: utc``.
-   It indicates the **ending timestamp** of each period.
+   In text output files, the ``Year``, ``DOY`` (day of year), ``Hour`` and
+   ``Min`` columns give the **ending timestamp** of each period. By default,
+   saved timestamps follow the forcing clock (see :ref:`met_forcing`): local
+   standard time, or UTC when ``model.control.forcing.timestamp_reference`` is
+   ``utc``.
    ``model.control.output.timestamp_reference`` can relabel saved output on
    another clock (see :ref:`output_saved_timestamp_reference`).
 
@@ -58,8 +58,11 @@ The supported output values are:
 - ``daylight``: label saved output in local daylight time, adding one hour to
   local standard time inside the configured ``startdls`` / ``enddls`` window.
 
-``daylight`` requires both DLS boundaries. Relabelling is presentation-only: it
+``daylight`` requires both boundaries, which are set in the site's
+``properties.anthropogenic_emissions``. Relabelling is presentation-only: it
 does not change forcing interpretation, daily boundaries, model timesteps,
 fluxes, or state values. Explicit ``utc``, ``local_standard_time``, and
 ``daylight`` selections add ``_UTC``, ``_STANDARD``, or ``_DAYLIGHT`` to saved
-output filenames. ``follow`` retains the existing filenames.
+output filenames, and each row goes into the text file for the year of its
+label: a run ending at ``2013-01-01 00:00`` puts that last row in a 2013 file.
+``follow`` retains the existing filenames and keeps that row in the 2012 file.

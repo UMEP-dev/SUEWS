@@ -58,6 +58,7 @@ _DOCS: dict[str, dict[str, Any]] = {
         "summary": "Output groups, file formats, and how to read SUEWS results.",
         "paths": [
             "docs/source/outputs/index.rst",
+            "docs/source/outputs/text_format.rst",
             "docs/source/outputs/units.rst",
             "docs/source/outputs/streaming.rst",
             "docs/source/outputs/timestamps.rst",

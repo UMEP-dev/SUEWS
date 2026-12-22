@@ -1,7 +1,7 @@
 {
   "description": "AST inventory at 674dd36cb211933ee850de9c86b4fc93b3a83c7b. D1 includes switch-gated presence/finiteness; partial delegation stays pending. Engine keys cover direct boundary calls and every inline raise site (including aggregate raises), not approximate transitive leaf counts. See check_model_validator_delegation.py for ratchet maintenance.",
   "source_revision": "674dd36cb211933ee850de9c86b4fc93b3a83c7b",
-  "pending_ceiling": 33,
+  "pending_ceiling": 32,
   "entries": {
     "config.py:SUEWSConfig._bind_scheme_owner_refs": {
       "status": "out_of_scope:setter",
@@ -359,10 +359,9 @@
       "reason": "Scheme-gated presence/finiteness: in scope under D1 Option A, unlike unconditional scalar rejection.",
       "pr_slice": "P4"
     },
-    "site.py:StebbsProperties._check_deep_soil_temperature": {
-      "status": "pending",
-      "reason": "Rejects supplied deep_soil_temperature that disagrees with temperature_air_annual_mean; mixed normalisation and cross-field validation.",
-      "pr_slice": "P5"
+    "site.py:StebbsProperties._relax_inactive_stebbs_fields": {
+      "status": "out_of_scope:setter",
+      "reason": "Restores inactive STEBBS fields; boolean refusal is scalar typing."
     },
     "site.py:StebbsProperties._reject_non_finite_stebbs_scalars": {
       "status": "out_of_scope:single_field",

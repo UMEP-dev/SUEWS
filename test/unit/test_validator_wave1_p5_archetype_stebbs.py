@@ -28,6 +28,7 @@ PROFILES = "stebbs_ten_minute_profiles_complete"
 REQUIRED = "stebbs_required_parameters"
 SURFACES = "same_surface_property_uniform"
 KEYS = "ten_minute_profile_keys"
+SITE_SCALARS = "site_scheme_scalars_present"
 
 
 @pytest.fixture(scope="module")
@@ -159,10 +160,11 @@ def test_active_profile_adapter(document):
 
 def test_shared_temperature_without_stebbs(document):
     physics = document["model"]["physics"]
-    physics["storage_heat"] = 6
-    document["sites"][0]["properties"]["stebbs"]["temperature_air_annual_mean"] = None
+    physics.update(storage_heat=5, ehc_surface_coupling=1)
+    stebbs = document["sites"][0]["properties"]["stebbs"]
+    stebbs["temperature_air_indoor_initial"] = None
     results, _ = _run(document)
-    assert "temperature_air_annual_mean" in _one(results, BLOCKS).message
+    assert "temperature_air_indoor_initial" in _one(results, BLOCKS).message
     physics["storage_heat"] = 8
     _, records = _run(document)
     assert _one(records, BLOCKS).status == "not_applicable"
@@ -243,24 +245,24 @@ def test_r3_inactive_switch_placeholders(document, mode, master, placeholders):
 def test_document_inactive_ehc(document, method):
     physics = document["model"]["physics"]
     physics.update(storage_heat=method, ehc_surface_coupling="TBD")
-    document["sites"][0]["properties"]["stebbs"]["temperature_air_annual_mean"] = None
+    document["sites"][0]["properties"]["temperature_air_annual_mean"] = None
     results, records = _run(document)
+    assert _one(records, BLOCKS).status == "not_applicable"
+    assert _one(records, BLOCKS).reason == "inapplicable_physics"
     if method == 6:
-        assert "temperature_air_annual_mean" in _one(results, BLOCKS).message
+        assert "temperature_air_annual_mean" in _one(results, SITE_SCALARS).message
     else:
-        assert _one(records, BLOCKS).status == "not_applicable"
-        assert _one(records, BLOCKS).reason == "inapplicable_physics"
-        assert BLOCKS not in [r.rule_id for r in results]
+        assert SITE_SCALARS not in [r.rule_id for r in results]
 
 
 @pytest.mark.parametrize(
-    "active,key", [(True, "depth_ground"), (False, "temperature_air_annual_mean")]
+    "active,key", [(True, "depth_ground"), (False, "temperature_air_indoor_initial")]
 )
 def test_document_stebbs_defaults(document, active, key):
     physics = document["model"]["physics"]
     physics["stebbs"]["enabled"] = active
     if not active:
-        physics["storage_heat"] = 6
+        physics.update(storage_heat=5, ehc_surface_coupling=1)
     props = document["sites"][0]["properties"]
     rule = REQUIRED if active else BLOCKS
     props["stebbs"].pop(key)
@@ -276,14 +278,24 @@ def test_document_stebbs_defaults(document, active, key):
     assert BLOCKS in [r.rule_id for r in _run(document)[0]]
 
 
-@pytest.mark.parametrize("bad", [float("nan"), float("inf"), "TBD", "NaN", True])
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), "NaN"])
 def test_document_shared_temperature(document, bad):
     document["model"]["physics"]["storage_heat"] = 6
-    block = document["sites"][0]["properties"]["stebbs"]
+    block = document["sites"][0]["properties"]
     block["temperature_air_annual_mean"] = {"value": "10.0"}
-    assert BLOCKS not in [r.rule_id for r in _run(document)[0]]
+    assert SITE_SCALARS not in [r.rule_id for r in _run(document)[0]]
     block["temperature_air_annual_mean"] = bad
-    assert "finite number" in _one(_run(document)[0], BLOCKS).message
+    assert "finite number" in _one(_run(document)[0], SITE_SCALARS).message
+
+
+@pytest.mark.parametrize("bad", ["TBD", True])
+def test_document_shared_temperature_type(document, bad):
+    """The model field, not the rule, refuses a value that is no number."""
+    document["model"]["physics"]["storage_heat"] = 6
+    document["sites"][0]["properties"]["temperature_air_annual_mean"] = bad
+    assert SITE_SCALARS not in [r.rule_id for r in _run(document)[0]]
+    with pytest.raises(ValueError, match="temperature_air_annual_mean"):
+        SUEWSConfig.from_dict(document)
 
 
 @pytest.mark.parametrize("facet", ["roof", "wall"])

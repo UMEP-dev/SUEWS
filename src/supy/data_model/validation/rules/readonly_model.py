@@ -2366,6 +2366,7 @@ def _get_vetted_suews_hooks() -> tuple[
         SiteProperties._serialise_optional_snow,
         SiteProperties._serialise_gated_site_float,
         SiteProperties._serialise_gated_site_int,
+        SiteProperties._serialise_site_air_temperature,
         IrrigationParams._serialise_irrigation_doy,
         IrrigationParams._serialise_faut,
         IrrigationParams._serialise_irrigation_hourly_profile,
@@ -2400,7 +2401,7 @@ def _get_vetted_suews_hooks() -> tuple[
     )
     return (
         frozenset(getattr(fn, "__func__", fn) for fn in funcs),
-        frozenset({(StebbsProperties, "deep_soil_temperature")}),
+        frozenset(),
         frozenset({
             (ModelControl, "forcing_file"),
             (ModelControl, "output_file"),

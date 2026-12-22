@@ -16,6 +16,7 @@ from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
 
+from ...core.type import SITE_AIR_TEMPERATURE_FIELDS
 from ..read_conditions import absent_field_code
 
 _GRIDIV_INT = TypeAdapter(int)
@@ -225,12 +226,32 @@ def check_roughness_length_order(z0m: Any, zdm: Any, site_name: str) -> str | No
     return None
 
 
+def check_forcing_height_gap(z: Any, zdm: Any, z0m: Any, site_name: str) -> str | None:
+    """Return the finding when ``z - zdm_in`` is not above ``z0m_in``.
+
+    Uses the kernel's own margin: ``cal_Stab`` stops when
+    ``log((z - zdm) / z0m) < 0.001``, and ``SUEWS_cal_RoughnessParameters``
+    stops when ``z - zdm`` is negative. Only finite real numbers are compared.
+    """
+    if not all(_is_finite_real_number(value) for value in (z, zdm, z0m)):
+        return None
+    gap = float(z) - float(zdm)
+    needed = float(z0m) * math.exp(0.001)
+    if gap > needed and gap > 0.0:
+        return None
+    return (
+        f"{site_name}: forcing height z ({z}) must lie above the displacement "
+        f"height zdm_in ({zdm}) by more than the roughness length z0m_in ({z0m}); "
+        f"z - zdm_in is {gap:g} and must exceed {max(needed, 0.0):g}"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Scheme-gated site scalars (``validate_scheme_gated_parameters`` part 5)
 # ---------------------------------------------------------------------------
 
 #: ``(field, rule)`` for each scheme-gated site scalar, in checking order.
-#: ``gt0``: finite and positive; ``ge0``: finite and non-negative; ``unit``:
+#: ``finite``: finite; ``gt0``: finite and positive; ``ge0``: finite and non-negative; ``unit``:
 #: finite and in [0, 1]; ``int_ge0``: a non-negative integer.
 SITE_SCHEME_SCALAR_RULES: tuple[tuple[str, str], ...] = (
     ("z0m_in", "gt0"),
@@ -240,6 +261,8 @@ SITE_SCHEME_SCALAR_RULES: tuple[tuple[str, str], ...] = (
     ("runofftowater", "unit"),
     ("n_buildings", "int_ge0"),
     ("h_std", "ge0"),
+    ("temperature_air_annual_mean", "finite"),
+    ("temperature_air_month_mean_diffmax", "gt0"),
 )
 
 
@@ -247,12 +270,14 @@ def site_scheme_scalar_activity(
     *,
     roughness_in_active: bool,
     lambda_c_active: bool,
+    air_temperatures_read: frozenset[str],
     non_water_active: bool,
     runoff_to_water_active: bool,
     rsl_may_run: bool,
 ) -> dict[str, bool]:
     """Return whether each scheme-gated site scalar is read, keyed by field."""
     return {
+        **{name: name in air_temperatures_read for name in SITE_AIR_TEMPERATURE_FIELDS},
         "z0m_in": roughness_in_active,
         "zdm_in": roughness_in_active,
         "lambda_c": lambda_c_active,
@@ -277,6 +302,7 @@ def exact_int(val: Any) -> int | None:
 
 
 _SCALAR_RANGES: Mapping[str, tuple[Any, str]] = {
+    "finite": (lambda _: True, ""),
     "gt0": (lambda v: v > 0.0, "must be greater than 0"),
     "ge0": (lambda v: v >= 0.0, "must be greater than or equal to 0"),
     "unit": (lambda v: 0.0 <= v <= 1.0, "must be in range [0, 1]"),

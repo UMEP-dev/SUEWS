@@ -674,7 +674,9 @@
       ],
       "path_patterns": [
         "sites[0].properties.building_archetype.*",
-        "sites[0].properties.stebbs.*"
+        "sites[0].properties.stebbs.*",
+        "sites[0].properties.temperature_air_annual_mean",
+        "sites[0].properties.temperature_air_month_mean_diffmax"
       ],
       "exclude_patterns": [
         "sites[0].properties.building_archetype.archetype_name",
@@ -705,7 +707,8 @@
       ],
       "path_patterns": [
         "sites[0].properties.building_archetype.*",
-        "sites[0].properties.stebbs.*"
+        "sites[0].properties.stebbs.*",
+        "sites[0].properties.temperature_air_month_mean_diffmax"
       ],
       "exclude_patterns": [
         "sites[0].properties.building_archetype.archetype_name",
@@ -713,8 +716,7 @@
         "sites[0].properties.stebbs.profile_*",
         "sites[0].properties.stebbs.reduction_factor_shading",
         "sites[0].properties.stebbs.temperature_threshold_shading",
-        "sites[0].properties.stebbs.radiation_threshold_shading",
-        "sites[0].properties.stebbs.temperature_air_annual_mean"
+        "sites[0].properties.stebbs.radiation_threshold_shading"
       ],
       "mutations": {
         "bare_null": "dropped",

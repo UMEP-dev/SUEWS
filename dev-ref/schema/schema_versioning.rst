@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev31"`` describes the shape of the configuration
+``schema_version: "2026.6.dev32"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev31"
+   schema_version: "2026.6.dev32"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -169,7 +169,18 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev31** (current development version)
+**Schema 2026.6.dev32** (current development version)
+
+   The ``2026.6.dev31 -> 2026.6.dev32`` migration moves
+   ``temperature_air_annual_mean`` and
+   ``temperature_air_month_mean_diffmax`` from ``sites[*].properties.stebbs``
+   to ``sites[*].properties``. The names are unchanged. Each value moves as
+   written, including null, with its ``ref``. A file that gives the two places
+   different values is refused. A saved ``stebbs.deep_soil_temperature`` is
+   dropped when it equals the annual mean and refused otherwise.
+   ``temperature_air_indoor_initial`` stays under ``stebbs``.
+
+**Schema 2026.6.dev31**
 
    The ``2026.6.dev30 -> 2026.6.dev31`` migration replaces ``rst`` and
    ``t19`` with ``HF08`` for ``model.physics.roughness_sublayer`` (method 1).

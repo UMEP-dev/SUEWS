@@ -256,18 +256,30 @@ def validate_rslmethod_dependency(rslmethod, stabilitymethod):
 
     Notes
     -----
-    - If `rslmethod` is 2, `stabilitymethod` must be 3.
+    - `stabilitymethod` 2 has no `phi` functions, which the roughness sublayer
+      profile needs, so it runs only with MOST (`rslmethod` 0). It is refused
+      with `rslmethod` 2 whatever the canopy, because the plan area index can
+      change during a run.
+    - If `rslmethod` is 2, `stabilitymethod` must be 3 or 4; a missing or
+      unreadable value is refused too.
     - If `stabilitymethod` is 1, `rslmethod` must be provided (not None).
     """
-    if rslmethod == 2 and stabilitymethod != 3:
+    if (rslmethod == 1 and stabilitymethod == 2) or (
+        rslmethod == 2 and stabilitymethod not in {3, 4}
+    ):
+        chosen = "missing or unknown" if stabilitymethod is None else stabilitymethod
         return ValidationResult(
             status="ERROR",
             category="MODEL_OPTIONS",
             code="scheme.incompatible",
             parameter="rslmethod-stabilitymethod",
             path="model.physics.stability",
-            message="If rslmethod == 2, stabilitymethod must be 3",
-            suggested_value="Set stabilitymethod to 3",
+            message=(
+                f"stability ({chosen}) cannot be used with "
+                f"roughness_sublayer ({rslmethod}): the roughness sublayer "
+                "profile needs stability 3 or 4. Choose one of them, or MOST "
+                "(roughness_sublayer 0)."
+            ),
         )
 
     elif stabilitymethod == 1 and rslmethod is None:
@@ -691,8 +703,8 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
 
     Notes
     -----
-    - The roughness-sublayer method must be compatible with the stability
-      method.
+    - Stability method 2 cannot be combined with a roughness-sublayer profile
+      (``roughness_sublayer`` 1 or 2); use stability 3 or 4, or MOST.
     - The storage-heat method must be compatible with the option that adds
       anthropogenic heat to the OHM calculation.
     - The soil-moisture method must be consistent with the soil
@@ -1447,6 +1459,29 @@ def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
 _RSL_ZH_MIN = 2.0  # Minimum effective RSL canopy height [m] (suews_phys_rslprof.f95)
 
 
+def _rsl_plan_areas(site) -> tuple[float, float, float]:
+    """Return the building, evergreen and deciduous shares of the RSL plan area.
+
+    Mirrors ``suews_phys_resist.f95``: tree fractions are weighted by one minus
+    their porosity. The kernel reads the deciduous porosity from the initial
+    state, so an omitted ``porosity_id`` takes the state schema default, as a
+    constructed model does. A fraction with no usable value counts as zero.
+    """
+    init_dectr = unwrap_entry(site.initial_states.get("dectr"))
+    por_dectr = (
+        _as_float(get_value_safe(init_dectr, "porosity_id"))
+        if isinstance(init_dectr, Mapping)
+        else None
+    )
+    if por_dectr is None:
+        por_dectr = InitialStateDectr.model_fields["porosity_id"].default
+    return (
+        max(site.surface_sfr("bldgs") or 0.0, 0.0),
+        max(site.surface_sfr("evetr") or 0.0, 0.0) * (1.0 - POROSITY_EVETR),
+        max(site.surface_sfr("dectr") or 0.0, 0.0) * (1.0 - por_dectr),
+    )
+
+
 def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | None:
     """Return effective RSL canopy height ``zH_RSL`` when the RSL branch is active.
 
@@ -1459,10 +1494,6 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
     """
     if rslmethod_val not in (1, 2):
         return None
-
-    sfr_bldg = site.surface_sfr("bldgs") or 0.0
-    sfr_evetr = site.surface_sfr("evetr") or 0.0
-    sfr_dectr = site.surface_sfr("dectr") or 0.0
 
     bldgs = site.model_surface("bldgs")
     evetr = site.model_surface("evetr")
@@ -1480,21 +1511,7 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
         else None
     )
 
-    # The kernel reads the deciduous porosity from the initial state, so an
-    # omitted ``porosity_id`` takes the state schema default, as a constructed
-    # model does.
-    init_dectr = unwrap_entry(site.initial_states.get("dectr"))
-    por_dectr = (
-        _as_float(get_value_safe(init_dectr, "porosity_id"))
-        if isinstance(init_dectr, Mapping)
-        else None
-    )
-    if por_dectr is None:
-        por_dectr = InitialStateDectr.model_fields["porosity_id"].default
-
-    w_bldg = max(sfr_bldg, 0.0)
-    w_evetr = max(sfr_evetr, 0.0) * (1.0 - POROSITY_EVETR)
-    w_dectr = max(sfr_dectr, 0.0) * (1.0 - por_dectr)
+    w_bldg, w_evetr, w_dectr = _rsl_plan_areas(site)
     pai = min(max(w_bldg + w_evetr + w_dectr, 0.0), 1.0)
     if pai <= 0.0:
         return _RSL_ZH_MIN if rslmethod_val == 1 else None
@@ -1517,6 +1534,74 @@ def _effective_rsl_canopy_height(site, rslmethod_val: int | None) -> float | Non
     ):
         return None
     return max(zh, _RSL_ZH_MIN)
+
+
+@RulesRegistry.add_rule(
+    "forced_rsl_canopy",
+    category="MODEL_OPTIONS",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        "model.physics.roughness_sublayer",
+        "sites.*.name",
+        "sites.*.gridiv",
+        *(
+            f"sites.*.properties.land_cover.{name}.sfr"
+            for name in ("bldgs", "evetr", "dectr")
+        ),
+        "sites.*.initial_states.dectr.porosity_id",
+    ),
+    switch_paths=("model.physics.roughness_sublayer",),
+    when=lambda view: view.physics.code("roughness_sublayer", 2) == 1,
+    when_description="roughness_sublayer is 1 (HF08, the forced RSL profile)",
+    level="config_runnable",
+    codes=("scheme.incompatible",),
+)
+def validate_forced_rsl_canopy(context) -> List[ValidationResult]:
+    """Refuse the forced RSL profile on a site with no buildings or trees.
+
+    The canopy drag length of the RSL profile divides by the plan area index of
+    buildings and trees, so it has no value where that index is zero.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
+
+    Notes
+    -----
+    - The plan area index adds ``bldgs.sfr`` and the tree fractions weighted by
+      one minus their porosity.
+    - A fraction that is null or not a number is left to the land-cover checks.
+    """
+    results: List[ValidationResult] = []
+    for site in context.view.sites:
+        fractions = [site.surface_sfr(name) for name in ("bldgs", "evetr", "dectr")]
+        if None in fractions or sum(_rsl_plan_areas(site)) > 0.0:
+            continue
+        results.append(
+            ValidationResult(
+                status="ERROR",
+                category="MODEL_OPTIONS",
+                code="scheme.incompatible",
+                parameter="roughness_sublayer",
+                path="model.physics.roughness_sublayer",
+                site_index=site.index,
+                site_gridid=site.gridid,
+                message=(
+                    f"Site '{site.name}': roughness_sublayer (1) forces the RSL "
+                    "profile, but the site has no buildings or trees (plan area "
+                    "index 0). Use roughness_sublayer 2 (variable) or 0 (MOST)."
+                ),
+            )
+        )
+    return results
 
 
 @RulesRegistry.add_rule(

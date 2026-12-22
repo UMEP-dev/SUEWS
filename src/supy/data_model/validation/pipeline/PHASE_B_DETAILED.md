@@ -109,14 +109,20 @@ def validate_model_option_dependencies(yaml_data: dict) -> List[ValidationResult
     storageheatmethod = get_value_safe(physics, "storageheatmethod")
     ohmincqf = get_value_safe(physics, "ohmincqf")
 
-    # Constraint: If rslmethod == 2, stabilitymethod must be 3
-    if rslmethod == 2 and stabilitymethod != 3:
+    # Constraint: stabilitymethod 2 has no RSL profile, and rslmethod 2 needs 3 or 4
+    if (rslmethod == 1 and stabilitymethod == 2) or (
+        rslmethod == 2 and stabilitymethod not in {3, 4}
+    ):
         results.append(ValidationResult(
             status="ERROR",
             category="MODEL_OPTIONS",
             parameter="rslmethod-stabilitymethod",
-            message="If rslmethod == 2, stabilitymethod must be 3",
-            suggested_value="Set stabilitymethod to 3"
+            message=(
+                f"stability ({stabilitymethod}) cannot be used with "
+                f"roughness_sublayer ({rslmethod}): the roughness sublayer "
+                "profile needs stability 3 or 4. Choose one of them, or MOST "
+                "(roughness_sublayer 0)."
+            ),
         ))
 
     # Constraint: StorageHeatMethod=1 (OHM_WITHOUT_QF) requires OhmIncQf=0
@@ -436,8 +442,8 @@ Phase B generates comprehensive reports with two main sections:
 
 ## ACTION NEEDED
 - Found (2) critical scientific parameter error(s):
--- rslmethod-stabilitymethod: If rslmethod == 2, stabilitymethod must be 3
-   Location: model.physics.stabilitymethod
+-- rslmethod-stabilitymethod: stability (2) cannot be used with roughness_sublayer (2): the roughness sublayer profile needs stability 3 or 4. Choose one of them, or MOST (roughness_sublayer 0).
+   Location: model.physics.stability
 -- storageheatmethod-ohmincqf: StorageHeatMethod is set to 1 and OhmIncQf is set to 1. You should switch to OhmIncQf=0.
    Location: model.physics.ohmincqf
 
@@ -502,7 +508,7 @@ def get_mean_monthly_air_temperature(lat: float, lon: float, month: int, spatial
 
 ### Physics Option Validation (Actual Implementation)
 
-- **rslmethod-stabilitymethod Dependency**: If rslmethod == 2, stabilitymethod must be 3
+- **rslmethod-stabilitymethod Dependency**: stabilitymethod 2 cannot be used with rslmethod 1 or 2; with rslmethod 2, stabilitymethod must be 3 or 4
 - **storageheatmethod-ohmincqf Compatibility**: If StorageHeatMethod == 1, OhmIncQf must be 0
 - **Missing Required Parameters**: ERROR status for null physics parameters
 - **Physics Section Missing**: WARNING status if entire physics section is empty

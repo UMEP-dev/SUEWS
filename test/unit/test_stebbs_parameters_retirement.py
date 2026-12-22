@@ -215,7 +215,7 @@ def test_loading_older_labelled_config_converts_and_drops_key(
     assert not hasattr(config.model.physics.stebbs, "parameters")
 
 
-@pytest.mark.parametrize("label", [None, CURRENT_SCHEMA_VERSION])
+@pytest.mark.parametrize("label", [None, pytest.param(CURRENT_SCHEMA_VERSION, id="current")])
 @pytest.mark.parametrize("key", ["parameters", "parameter_source"])
 def test_strict_loader_rejects_retired_key_without_older_label(
     label: str | None, key: str

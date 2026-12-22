@@ -6,7 +6,7 @@ Reads the per-test records that the Linux cp312 lanes upload on a nightly run
 ``scripts/suews/pytest_ci_metrics.py``) and writes three Markdown tables: the
 CPU time of each lane, the test files that grew most, and the tests whose cost
 marker does not fit their CPU time. It is a report to read, not a check: no
-pull request waits for it, and nothing in it makes a run fail.
+pull request waits for it, and nothing it finds makes the job fail.
 
 Hosted runners differ: the same tests have taken from 0.6 to 2 times the CPU
 time from one night to the next. Raw totals therefore say little. Each record
@@ -15,25 +15,26 @@ earlier, tells how much slower that runner is, and the earlier times are
 multiplied by this factor before they are compared. Two limits follow. A change
 that slows every test alike looks the same as a slow runner, so it shows in the
 factor and not in the growth. And a slow runner does not slow every test
-equally, so a lane can seem to grow or shrink by a few per cent when nothing
+equally, so a lane can seem to grow or shrink by up to about 10% when nothing
 has changed.
 
-A lane is compared only when both nights have the records of all its shards. One
-with a record file missing is named instead, because the tests of a lost shard
-would read as removed or as new.
+A lane is compared only when both nights have complete records of all its shards.
+One whose session broke off on a runner, or left no records there, is named
+instead, because the tests that are missing would read as removed or as new.
 
 Usage::
 
     python .github/scripts/nightly_test_time.py tonight/ --earlier earlier/
 
-Each directory holds one folder per artefact, as ``actions/download-artifact``
-and ``gh run download`` leave them.
+Each directory holds the artefacts as ``actions/download-artifact`` or
+``gh run download`` leaves them.
 """
 
 from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
@@ -43,9 +44,10 @@ import sys
 from typing import Any
 
 LANES = ("tooling", "unit", "native", "physics")
-ARTEFACT_NAME = re.compile(
-    rf"ci-metrics-({'|'.join(LANES)})-cp312-manylinux-x86_64"
-    r"(?:-shard-(\d+)-of-(\d+))?"
+# The records of one runner; an artefact also holds files of other kinds.
+RECORDS_NAME = re.compile(
+    rf"({'|'.join(LANES)})-cp312-manylinux-x86_64"
+    r"(?:-shard-(\d+)-of-(\d+))?(?:-pytest)?\.json"
 )
 INCOMPLETE = "no complete records"
 # A lane that grew by more than this in a week is worth a look.
@@ -77,11 +79,13 @@ def read_night(directory: Path) -> tuple[dict[str, list[Records]], str]:
     lanes: dict[str, dict[str, Records]] = defaultdict(dict)
     shards: dict[str, int] = {}
     dates = set()
-    for path in sorted(directory.glob("*/*.json")):
-        name = ARTEFACT_NAME.fullmatch(path.parent.name)
+    for path in sorted(directory.rglob("*.json")):
+        name = RECORDS_NAME.fullmatch(path.name)
+        if name is None:
+            continue
         document = json.loads(path.read_text(encoding="utf-8"))
-        # The other files of an artefact (test inventory, phases) have no records.
-        if name and "tests" in document:
+        # The recorder says whether the session ran to its end.
+        if document["certification"]["complete"]:
             lane, shard, count = name.groups(default="1")
             lanes[lane][shard] = {test["node_id"]: test for test in document["tests"]}
             shards[lane] = int(count)
@@ -169,7 +173,7 @@ def lane_rows(lanes: dict[str, Lane]) -> list[str]:
         factors = " / ".join(f"{factor:.2f}" for factor in lane.factors)
         rows.append(
             f"| {name} | {len(lane.earlier):,} -> {len(lane.tonight):,} "
-            f"| {now:,.0f} | {before:,.0f} | {shown} | {new:+,.0f} | {-gone:+,.0f} "
+            f"| {now:,.0f} | {before:,.0f} | {shown} | {new:+,.0f} | {0 - gone:+,.0f} "
             f"| {now - before - new + gone:+,.0f} | {factors} |"
         )
     return rows
@@ -202,9 +206,8 @@ def marker_rows(tonight: dict[str, list[Records]]) -> list[str]:
         for runners in tonight.values()
         for runner in runners
         for node, test in runner.items()
-        # A test that did not run its body has no cost to judge.
-        if test["outcome"] not in {"skipped", "xfailed"}
-        and (advice := marker_advice(test))
+        # A test that failed or did not run may have stopped early: no cost to judge.
+        if test["outcome"] in {"passed", "xpassed"} and (advice := marker_advice(test))
     ]
     return [
         f"| `{node}` | {cpu:.0f} | {advice} |"
@@ -212,10 +215,18 @@ def marker_rows(tonight: dict[str, list[Records]]) -> list[str]:
     ]
 
 
+def left_out(lanes: Collection[str]) -> list[str]:
+    """Return a line that names the lanes a table does not cover, if there are any."""
+    missing = [name for name in LANES if name not in lanes]
+    return ["", f"Left out ({INCOMPLETE}): {', '.join(missing)}."] if missing else []
+
+
 def report(tonight_dir: Path, earlier_dir: Path) -> str:
     """Return the Markdown report for one night."""
     tonight, date = read_night(tonight_dir)
     earlier, earlier_date = read_night(earlier_dir)
+    if not tonight:
+        return f"## Test CPU time on Linux\n\nAll four lanes: {INCOMPLETE} tonight.\n"
     lanes = {
         name: compare_lane(runners, earlier.get(name, []))
         for name, runners in tonight.items()
@@ -227,9 +238,9 @@ def report(tonight_dir: Path, earlier_dir: Path) -> str:
             f"Compared with the nightly run of {earlier_date}. The earlier times are "
             "converted to what tonight's runners would take: the last column gives "
             "the factor for each runner, above 1 where tonight's is slower. A change "
-            "that slows every test alike shows there and not in the growth. A few per "
-            "cent of growth can be noise: with hardly any change to the tests, lanes "
-            "moved by up to 8% between consecutive nights in December 2026."
+            "that slows every test alike shows there and not in the growth. Growth of "
+            "up to about 10% can come from the runners alone: in December 2026, lanes "
+            "whose tests had hardly changed moved by up to 8% from one night to the next."
         )
     else:
         lines.append("No earlier nightly run to compare with.")
@@ -251,12 +262,13 @@ def report(tonight_dir: Path, earlier_dir: Path) -> str:
             ]
         else:
             lines.append("None grew by a second or more.")
-        lines.append("")
+        lines += [*left_out([name for name in lanes if lanes[name].earlier]), ""]
     lines += ["### Cost markers that do not fit", ""]
     if rows := marker_rows(tonight):
         lines += ["| Test | CPU s | Change |", "|---|---:|---|", *rows]
     else:
         lines.append("None.")
+    lines += left_out(lanes)
     return "\n".join(lines) + "\n"
 
 

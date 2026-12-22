@@ -158,10 +158,9 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   `physics` lanes, the ten test files that grew most, and the tests whose
   `medium` or `slow` marker is missing or does not fit. The earlier times are
   first converted to what tonight's runners would take, because hosted runners
-  differ by up to a factor of two. A lane that lost a runner's records is named
-  and not compared. No pull request waits for the report: read it about once a
-  week, and look into a lane that grew by more than 10%. A dispatch with the
-  `cost_markers` input produces the same tables on a branch.
+  differ by up to a factor of two. A lane whose records are missing or broke off
+  on a runner is named and not compared. No pull request waits for the report. A
+  dispatch with the `cost_markers` input produces the same tables on a branch.
 - UMEP/QGIS tests are `qgis`-marked integration tests: they run only when `all`
   reaches the Windows + Python 3.12 compatibility cell or when selected
   explicitly.

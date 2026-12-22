@@ -412,7 +412,7 @@ def test_detect_changes_decide_step_wires_pyproject_outputs(tmp_path: Path) -> N
 
 
 def test_each_path_filter_is_passed_on_under_its_own_name() -> None:
-    """A filter's result reaches the build decision, and its file list the output."""
+    """A filter reaches the build decision and the outputs of the job unswapped."""
     wf = yaml.safe_load(
         (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
             encoding="utf-8"
@@ -421,16 +421,34 @@ def test_each_path_filter_is_passed_on_under_its_own_name() -> None:
     detect = wf["jobs"]["detect-changes"]
     decide = next(s for s in detect["steps"] if s.get("id") == "decide")
     results = {k: v for k, v in decide["env"].items() if k.startswith("FILTER_")}
-    files = {k: v for k, v in detect["outputs"].items() if k.endswith("-files")}
+    outputs = {k: v for k, v in detect["outputs"].items() if "steps.filter." in v}
 
-    assert results["FILTER_TESTS"] and files["tests-files"]
+    assert results["FILTER_TESTS"] and outputs["tests-files"] and outputs["ci-changed"]
     assert results == {
         name: f"${{{{ steps.filter.outputs.{name.removeprefix('FILTER_').lower()} }}}}"
         for name in results
     }
-    assert files == {
-        name: f"${{{{ steps.filter.outputs.{name.replace('-', '_')} }}}}"
-        for name in files
+    assert outputs == {
+        name: "${{ steps.filter.outputs."
+        f"{name.removesuffix('-changed').replace('-', '_')} }}}}"
+        for name in outputs
+    }
+
+
+def test_a_pull_request_that_leaves_draft_is_tested_again() -> None:
+    """It then needs more tests than as a draft; a new label alone starts no run."""
+    wf = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    triggers = wf[True] if True in wf else wf["on"]
+
+    assert set(triggers["pull_request"]["types"]) == {
+        "opened",
+        "synchronize",
+        "reopened",
+        "ready_for_review",
     }
 
 
@@ -2157,9 +2175,13 @@ def test_determine_matrix_schema2_draft_tag_dispatch_and_ci_tiers_parity(
     scheduled = _gate(OS_COMPAT_BUILDPLAT='[["windows-2025", "win", "AMD64"]]')
     assert scheduled.returncode == 0, scheduled.stdout + scheduled.stderr
     assert "[OK] os_compat: success" in scheduled.stdout
-    assert _gate(
-        OS_COMPAT_BUILDPLAT='[["windows-2025", "win", "AMD64"]]', OS_COMPAT_RESULT="failure"
-    ).returncode == 1
+    assert (
+        _gate(
+            OS_COMPAT_BUILDPLAT='[["windows-2025", "win", "AMD64"]]',
+            OS_COMPAT_RESULT="failure",
+        ).returncode
+        == 1
+    )
     assert _gate(OS_COMPAT_BUILDPLAT="not json").returncode == 1
     # With the built platforms, "none scheduled" holds only when nothing
     # non-Linux was built: a Linux + Windows build whose os_compat list came
@@ -2168,7 +2190,10 @@ def test_determine_matrix_schema2_draft_tag_dispatch_and_ci_tiers_parity(
     assert all(p[1] == "manylinux" for p in json.loads(linux_only))
     linux_none = _gate(OS_COMPAT_BUILDPLAT="[]", BUILT_PLATFORMS=linux_only)
     assert linux_none.returncode == 0, linux_none.stdout + linux_none.stderr
-    assert "[OK] os_compat: none scheduled (no non-Linux platform built)" in linux_none.stdout
+    assert (
+        "[OK] os_compat: none scheduled (no non-Linux platform built)"
+        in linux_none.stdout
+    )
     windows = '["windows-2025", "win", "AMD64"]'
     linux_windows = json.dumps(json.loads(linux_only) + [json.loads(windows)])
     lost = _gate(OS_COMPAT_BUILDPLAT="[]", BUILT_PLATFORMS=linux_windows)
@@ -2250,7 +2275,9 @@ def test_windows_merge_group_os_compat_keeps_non_smoke_witness(
         "${{ github.event_name == 'merge_group' && matrix.buildplat[1] == 'win' "
         "&& 'smoke' || needs.determine_matrix.outputs.test_tier }}"
     )
-    assert bw_with["lane_test_tier"] == "${{ needs.determine_matrix.outputs.test_tier }}"
+    assert (
+        bw_with["lane_test_tier"] == "${{ needs.determine_matrix.outputs.test_tier }}"
+    )
     for lane_job_id in ("native_tests", "os_compat_tests", "abi3_smoke_tests"):
         assert (
             wheels["jobs"][lane_job_id]["with"]["test_tier"]
@@ -2266,16 +2293,12 @@ def test_windows_merge_group_os_compat_keeps_non_smoke_witness(
         },
     )
     assert mq_out["test_tier"] == "physics-full"
-    assert ["windows-2025", "win", "AMD64"] in json.loads(
-        mq_out["os_compat_buildplat"]
-    )
+    assert ["windows-2025", "win", "AMD64"] in json.loads(mq_out["os_compat_buildplat"])
 
     # Execute the reusable workflow's real layout step for the Windows merge_group cell:
     # TIER='smoke' (wheel physics override) and LANE_TIER='physics-full'.
     layout_step = next(
-        s
-        for s in wheels["jobs"]["layout"]["steps"]
-        if s.get("id") == "layout"
+        s for s in wheels["jobs"]["layout"]["steps"] if s.get("id") == "layout"
     )
     gh_out = tmp_path / "layout_out.txt"
     gh_out.write_text("", encoding="utf-8")

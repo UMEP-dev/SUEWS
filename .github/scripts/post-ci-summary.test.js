@@ -315,6 +315,9 @@ test('Schema 2 lane status table renders canonical lanes, ASCII badges, and sani
   assert.match(forged, /\| `unit` \| \[\?\] /);
   assert.doesNotMatch(forged, /<!-- schema2-lanes:end -->/);
   assert.doesNotMatch(forged, /\[click\]\(https:\/\/evil\.test\)/);
+  // Nor can a section end its own block early.
+  const early = withLaneStatusSection(body, 'x <!-- schema2-lanes:end --> y');
+  assert.equal(early.split('<!-- schema2-lanes:end -->').length, 2);
 
   // Unknown lanes or malformed JSON fail closed in Schema 2.
   assert.throws(

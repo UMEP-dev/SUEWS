@@ -100,6 +100,10 @@ of the run.
 - The margin is the kernel's: ``z`` minus the displacement height must
   exceed the roughness length times ``exp(0.001)``.
 - A missing, null or non-numeric input is left to its own checks.
+- With ``lambdap_dependent`` the computed displacement height is negative,
+  and the run stops whatever ``z`` is, where buildings and trees cover very
+  little of the site: a plan area index of about 0.011 or less, with trees
+  counted by one minus their porosity. This is not checked.
 
 .. container:: rulebook-refs
 

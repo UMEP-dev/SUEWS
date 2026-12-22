@@ -293,9 +293,9 @@ def test_r6_totality(index):
     data = deepcopy(_sample())
     physics = data["model"]["physics"]
     physics.update(
-        storage_heat=6, roughness_sublayer=2, soil_moisture=1, net_radiation=1
+        storage_heat="dyohm", roughness_sublayer="variable", soil_moisture="observed", net_radiation={"narp": {"ldown": "observed"}}
     )
-    physics["stebbs"].update(enabled=True, setpoint=2, same_albedo_wall=1)
+    physics["stebbs"].update(enabled=True, setpoint="scheduled", same_albedo_wall="enabled")
     control = data["model"]["control"]
     control["tstep"] = raw
     control["output"].update(
@@ -381,7 +381,7 @@ def test_r6_thermal_owner(method, sfr, key, value):
 def test_r6_surface_owner(path, owner, sfr):
     data = deepcopy(_sample())
     props = data["sites"][0]["properties"]
-    data["model"]["physics"].update(roughness_sublayer=2, soil_moisture=1)
+    data["model"]["physics"].update(roughness_sublayer="variable", soil_moisture="observed")
     props["soil_observation"] = {"layer_depth": 0.35}
     for name, surface_props in props["land_cover"].items():
         if name != "water" and isinstance(surface_props, dict):
@@ -405,7 +405,7 @@ def test_r6_surface_owner(path, owner, sfr):
 
 def test_r6_missing_observation_owner():
     data = deepcopy(_sample())
-    data["model"]["physics"]["soil_moisture"] = 1
+    data["model"]["physics"]["soil_moisture"] = "observed"
     data["sites"][0]["properties"].pop("soil_observation", None)
     assert [r.rule_id for r in _errors(data) if "soil_observation" in r.parameter] == [
         "soil_observation_consistency"
@@ -414,7 +414,7 @@ def test_r6_missing_observation_owner():
 
 def test_r6_oversized_input_keeps_second_site():
     data = deepcopy(_sample())
-    data["model"]["physics"]["stebbs"].update(enabled=True, setpoint=2)
+    data["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     data["model"]["control"]["output"]["timestamp_reference"] = "local_standard_time"
     data["sites"].append(deepcopy(data["sites"][0]))
     for idx, row in enumerate(data["sites"]):
@@ -487,7 +487,7 @@ def test_r7_oversized_depth_keeps_second_site(area):
 @pytest.mark.parametrize("bad_control", [None, [], {"value": {}}])
 def test_r8_observed_ldown_forcing_default(bad_control):
     data = deepcopy(_sample())
-    data["model"]["physics"]["net_radiation"] = 1
+    data["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "observed"}}
     control = data["model"]["control"]
 
     def advisories():
@@ -556,7 +556,7 @@ def test_r8_wrapped_profile(section, key):
 
 def test_r8_wrapped_observation():
     data = deepcopy(_sample())
-    data["model"]["physics"]["soil_moisture"] = 1
+    data["model"]["physics"]["soil_moisture"] = "observed"
     props = data["sites"][0]["properties"]
     props["soil_observation"] = {"value": {"layer_depth": 0.35}}
     wrapped = [
@@ -598,7 +598,7 @@ def test_r8_surface_sections(section, rule, bad):
 
 def test_r8_wrapped_thermal_layers():
     data = deepcopy(_sample())
-    data["model"]["physics"]["storage_heat"] = 6
+    data["model"]["physics"]["storage_heat"] = "dyohm"
     bldgs = data["sites"][0]["properties"]["land_cover"]["bldgs"]
     bldgs["thermal_layers"] = {"value": {"dz": [1], "k": [1], "rho_cp": [1]}}
     assert not any(
@@ -772,7 +772,7 @@ def test_r11_activation(section, mixed, frozen):
     data = deepcopy(_sample())
     physics = data["model"]["physics"]
     physics.update(
-        net_radiation=1, storage_heat=6, stebbs={"enabled": True, "setpoint": 2}
+        net_radiation={"narp": {"ldown": "observed"}}, storage_heat="dyohm", stebbs={"enabled": True, "setpoint": 2}
     )
     control = data["model"]["control"]
     control.pop("forcing", None)
@@ -878,7 +878,7 @@ def test_r11_site_sections(section, mixed, frozen):
     props["anthropogenic_emissions"]["startdls"] = None
     row["initial_states"]["dectr"]["alb_id"] = 1.5
     data["strict_initial_state_bounds"] = True
-    data["model"]["physics"].update(storage_heat=6, soil_moisture=1)
+    data["model"]["physics"].update(storage_heat="dyohm", soil_moisture="observed")
 
     data["model"]["control"]["output"]["timestamp_reference"] = "daylight"
     expected = {
@@ -1154,7 +1154,7 @@ def test_r10_co2_ancestors(frozen, section):
     props = data["sites"][0]["properties"]
     props["anthropogenic_emissions"] = {"co2": {"x": 1}}
     physics = data["model"]["physics"]
-    physics["emissions"] = {"value": 2}
+    physics["emissions"] = {"heat": "J11"}
 
     def planned():
         return plan_model_dependent_nullification_patches(
@@ -1386,7 +1386,7 @@ def test_r12_dependent_cleanup(key, bad):
     assert any(p.endswith(".stebbs") for p in paths)
     physics = data["model"]["physics"]
     if key == "ehc_surface_coupling":
-        physics["storage_heat"] = 5
+        physics["storage_heat"] = "ehc"
     physics[key] = bad
     patches = plan_model_dependent_nullification_patches(data).patches
     expected = (
@@ -1498,7 +1498,7 @@ def test_r12_optics(facet):
 
 def test_r12_buildings():
     data = _wwr_input({"enabled": False})
-    data["model"]["physics"].update(net_radiation=1001, storage_heat=1)
+    data["model"]["physics"].update(net_radiation={"spartacus": {"ldown": "observed"}}, storage_heat="ohm")
     props = data["sites"][0]["properties"]
     props["land_cover"] = {"bldgs": {"sfr": 1 / 7}}
     expected = _diagnostics(data, "option_dependencies")
@@ -2133,18 +2133,18 @@ def test_r14_replay(rule):
     switches = {"enabled": True, "setpoint": 2, "capacitance": 0}
     data = _wwr_input(switches)
     physics = data["model"]["physics"]
-    physics["emissions"] = 0
+    physics["emissions"] = "observed"
     props = data["sites"][0]["properties"]
     props["anthropogenic_emissions"] = {"co2": {"x": 1}}
     choices = collect_science_suggestions(data, None, None)
     stale = next(s for s in choices if s.rule_id == rule)
     valid = next(s for s in choices if s.rule_id == "wwr_wall_window_cleanup")
     if rule == "disabled_scheme_nullification":
-        physics["emissions"] = 11
+        physics["emissions"] = {"heat": "L11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
     elif rule == "setpoint_cleanup":
-        switches["setpoint"] = 0
+        switches["setpoint"] = "constant"
     else:
-        switches["capacitance"] = 1
+        switches["capacitance"] = "provided"
     expected = deepcopy(data)
     errors = []
     result, applied = apply_science_suggestions(
@@ -2293,7 +2293,7 @@ def test_r14_optional_layers(layers):
 @pytest.mark.parametrize("mutation", ["season", "protected", "action", "target"])
 def test_r14_replay_constraints(mutation):
     data = _wwr_input({"enabled": True})
-    data["model"]["physics"]["emissions"] = 0
+    data["model"]["physics"]["emissions"] = "observed"
     site_data = data["sites"][0]
     site_data["properties"].update(lat=52, anthropogenic_emissions={"co2": {"x": 1}})
     site_data["initial_states"] = {"snowalb": 0.5}
@@ -2307,7 +2307,7 @@ def test_r14_replay_constraints(mutation):
     if mutation == "season":
         date = "2012-01-01"
     elif mutation == "protected":
-        data["model"]["physics"]["emissions"] = 1
+        data["model"]["physics"]["emissions"] = {"heat": "L11"}
     else:
         change = (
             {"action": "delete"}
@@ -2324,7 +2324,7 @@ def test_r14_replay_constraints(mutation):
 
 def _r15_sites():
     data = _wwr_input({"enabled": True, "capacitance": 0, "setpoint": 2})
-    data["model"]["physics"]["emissions"] = 0
+    data["model"]["physics"]["emissions"] = "observed"
     first = data["sites"][0]
     first.update(gridiv=10, initial_states={"paved": {"soilstore": 150}})
     first["properties"].update(
@@ -2929,7 +2929,7 @@ def test_r17_refused_switch_alias(monkeypatch, public, canonical, rule):
         # there so the refused snow alias is what holds the rule back.
         physics = {"stebbs": {"enabled": rule != "experimental_features"}}
         if spelling == "ohm_inc_qf":
-            physics["storage_heat"] = 1
+            physics["storage_heat"] = "ohm"
         parent = physics
         *parts, key = spelling.split(".")
         for part in parts:
@@ -3398,7 +3398,7 @@ def test_r20_distinct_wrapper(wrapper):
 def test_r20_cleanup_selectors(storage, coupling):
     data = _wwr_input({"enabled": False})
     data["model"]["physics"].update(
-        storage_heat=storage, ehc_surface_coupling=coupling, emissions=0
+        storage_heat=storage, ehc_surface_coupling=coupling, emissions="observed"
     )
     props = data["sites"][0]["properties"]
     props["anthropogenic_emissions"] = {"co2": {"x": 7}}
@@ -3561,7 +3561,7 @@ def test_r21_bind_forward_metadata(route, hint):
 def test_r21_independent_cleanup(bad, apply):
     data = _wwr_input({"enabled": False})
     physics = data["model"]["physics"]
-    physics.update(storage_heat=5, ehc_surface_coupling=1, emissions=0)
+    physics.update(storage_heat="ehc", ehc_surface_coupling="implicit", emissions="observed")
     if bad == "stebbs.enabled":
         physics["stebbs"]["enabled"] = "bad"
     else:
@@ -3716,7 +3716,7 @@ def test_r21_linear_site_keys_r22_visits(monkeypatch, route, wall):
 def test_r21_independent_cleanup_both_branches_blocked():
     data = _wwr_input({"enabled": "bad"})
     data["model"]["physics"].update(
-        storage_heat=5, ehc_surface_coupling="bad", emissions="bad"
+        storage_heat="ehc", ehc_surface_coupling="bad", emissions="bad"
     )
     rule = "disabled_scheme_nullification"
     invalid = {}
@@ -3760,7 +3760,7 @@ def test_r22_stebbs_blocks_with_bad_storage(enabled, bad):
     data = deepcopy(_sample())
     physics = data["model"]["physics"]
     physics["stebbs"]["enabled"] = enabled
-    physics["storage_heat"] = 5
+    physics["storage_heat"] = "ehc"
     physics[bad] = "bogus"
     props = data["sites"][0]["properties"]
     props["building_archetype"] = None
@@ -3797,7 +3797,7 @@ def test_r22_stebbs_blocks_with_bad_storage(enabled, bad):
 def test_r22_nonfinite_field_independent_of_storage(bad):
     data = deepcopy(_sample())
     physics = data["model"]["physics"]
-    physics.update(storage_heat=5, control_ehc_stability=math.inf)
+    physics.update(storage_heat="ehc", control_ehc_stability=math.inf)
     physics[bad] = "bogus"
     results = _errors(data)
     assert any(i.code == "value.not_finite" for i in results)
@@ -3808,7 +3808,7 @@ def test_r22_nonfinite_field_independent_of_storage(bad):
 def test_r22_independent_uniform_surface(bad):
     data = deepcopy(_sample())
     switches = data["model"]["physics"]["stebbs"]
-    switches.update(enabled=True, same_albedo_wall=1, same_albedo_roof=1)
+    switches.update(enabled=True, same_albedo_wall="enabled", same_albedo_roof="enabled")
     switches[bad] = "bogus"
     data["sites"][0]["properties"]["vertical_layers"] = None
     results = _errors(data)

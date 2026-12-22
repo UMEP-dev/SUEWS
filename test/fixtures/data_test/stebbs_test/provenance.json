@@ -1,9 +1,9 @@
 {
-  "source_ref": "1cc900416edd5ad1150bd82130520601efa44ccb",
-  "source_commit": "1cc900416edd5ad1150bd82130520601efa44ccb",
-  "source_tree": "4d35e85a83f2d102a3ecc8643ea2f28eaf6404ab",
+  "source_ref": "4125dad76655a41e3e3418bef3e36e7a0efd5055",
+  "source_commit": "4125dad76655a41e3e3418bef3e36e7a0efd5055",
+  "source_tree": "87e679458cb516a98b61584e0a7e644d607791cd",
   "generator": "scripts/suews/gen_stebbs_output.py",
-  "generated_date": "2026-12-21",
+  "generated_date": "2026-12-22",
   "platform": "Linux x86_64",
   "compiler": "GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
   "python": "3.12.3",
@@ -14,7 +14,7 @@
   "columns": 82,
   "hash_format": "SHA-256 with CRLF folded to LF",
   "files": {
-    "sample_config.yml": "1fa3654be9861c007029996554c8e9e4d533c9b1bb62611bf5e98c6416b34c9a",
+    "sample_config.yml": "47e06c834feb65de2851593a03a87c3b2023cca362d3e74a2e1a890989594824",
     "test_2017_data_15_mp.txt": "c3632f3329acc0391ebb8e605a106dd457540bd15a93a3524ae1156506257106",
     "sample_output_stebbs.csv": "5165110f783b49ed389906c833704522f5b6e2f2949824d4331fdc8a433f2c1b"
   }

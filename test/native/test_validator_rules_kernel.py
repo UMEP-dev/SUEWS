@@ -59,6 +59,7 @@ from supy.data_model.validation.rules.typed_view import (
     as_float,
     method_code,
 )
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.native,
@@ -153,11 +154,11 @@ def test_typed_config_view_normalises_bare_and_refvalue_equivalently() -> None:
         "model": {
             "control": {"start_time": {"value": "2024-06-01"}},
             "physics": {
-                "net_radiation": {"value": 1003},
-                "storage_heat": {"value": 5},
+                "net_radiation": {"spartacus": {"ldown": "air"}},
+                "storage_heat": {"value": "ehc"},
                 "stebbs": {
                     "enabled": {"value": True},
-                    "same_albedo_wall": {"value": 0},
+                    "same_albedo_wall": {"value": "disabled"},
                 },
             },
         },
@@ -390,7 +391,7 @@ def test_scheme_gated_irrigation_predicate_and_cli_engine_boundaries(
     # Inactive observed irrigation accepts unpaired and out-of-range/fractional ie_start/ie_end
     # through SUEWSConfig, installed CLI, and engine handoff.
     inactive_obs = copy.deepcopy(sample_payload)
-    inactive_obs["model"]["physics"]["water_use"] = {"value": 1}
+    inactive_obs["model"]["physics"]["water_use"] = {"value": "observed"}
     inactive_obs["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
     inactive_obs["sites"][0]["properties"]["irrigation"]["ie_start"] = {"value": 20.5}
     inactive_obs["sites"][0]["properties"]["irrigation"]["ie_end"] = None
@@ -404,7 +405,7 @@ def test_scheme_gated_irrigation_predicate_and_cli_engine_boundaries(
 
     # Active modelled irrigation rejects unpaired ie_start/ie_end at SUEWSConfig and installed CLI.
     active_unpaired = copy.deepcopy(sample_payload)
-    active_unpaired["model"]["physics"]["water_use"] = {"value": 0}
+    active_unpaired["model"]["physics"]["water_use"] = {"value": "modelled"}
     active_unpaired["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
     active_unpaired["sites"][0]["properties"]["irrigation"]["ie_start"] = {"value": 120}
     active_unpaired["sites"][0]["properties"]["irrigation"]["ie_end"] = None
@@ -656,6 +657,7 @@ def test_inactive_irrigation_survives_df_state_roundtrip(
 
     raw = yaml.safe_load(sample_path.read_text(encoding="utf-8"))
     raw["model"]["physics"]["water_use"] = {"value": water_use}
+    respell_options(raw)
     irr = raw["sites"][0]["properties"]["irrigation"]
     for day in (
         "monday",
@@ -747,7 +749,7 @@ def test_daywat_string_flag_parity_between_raw_mapping_and_model() -> None:
         / "sample_config.yml"
     )
     raw = yaml.safe_load(sample_path.read_text(encoding="utf-8"))
-    raw["model"]["physics"]["water_use"] = {"value": 0}
+    raw["model"]["physics"]["water_use"] = {"value": "modelled"}
     irr = raw["sites"][0]["properties"]["irrigation"]
     for day in (
         "monday",
@@ -794,7 +796,7 @@ def test_df_state_nan_doy_rejected_when_active_accepted_when_inactive_and_water_
         / "sample_config.yml"
     )
     raw = yaml.safe_load(sample_path.read_text(encoding="utf-8"))
-    raw["model"]["physics"]["water_use"] = {"value": 0}
+    raw["model"]["physics"]["water_use"] = {"value": "modelled"}
     irr = raw["sites"][0]["properties"]["irrigation"]
     irr["daywat"]["monday"] = 1.0
     irr["ie_start"] = {"value": 120}
@@ -939,7 +941,7 @@ def test_inactive_to_active_irrigation_rejects_sentinel_and_bool_at_engine_hando
 
     # water_use=OBSERVED -> MODELLED transition syncs wrappers and restores strict guards.
     raw_obs = copy.deepcopy(raw_sample)
-    raw_obs["model"]["physics"]["water_use"] = {"value": 1}
+    raw_obs["model"]["physics"]["water_use"] = {"value": "observed"}
     raw_obs["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
     cfg_obs = SUEWSConfig.model_validate(raw_obs)
     irr_obs = cfg_obs.sites[0].properties.irrigation
@@ -1065,6 +1067,7 @@ def test_oversized_inactive_irrigation_doy_exports_safely_and_fails_when_active(
         for water_use, daywat_mon in ((1, 1.0), (0, 0.0)):
             raw_inactive = copy.deepcopy(raw_sample)
             raw_inactive["model"]["physics"]["water_use"] = {"value": water_use}
+            respell_options(raw_inactive)
             irr = raw_inactive["sites"][0]["properties"]["irrigation"]
             irr["daywat"]["monday"] = daywat_mon
             irr["ie_start"] = copy.deepcopy(entry)
@@ -1079,7 +1082,7 @@ def test_oversized_inactive_irrigation_doy_exports_safely_and_fails_when_active(
             assert sim.state_init is not None
 
         raw_active = copy.deepcopy(raw_sample)
-        raw_active["model"]["physics"]["water_use"] = {"value": 0}
+        raw_active["model"]["physics"]["water_use"] = {"value": "modelled"}
         raw_active["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
         raw_active["sites"][0]["properties"]["irrigation"]["ie_start"] = copy.deepcopy(entry)
         raw_active["sites"][0]["properties"]["irrigation"]["ie_end"] = {"value": 250}
@@ -1132,7 +1135,7 @@ def test_water_use_scheme_transitions_update_direct_doy_assignment_immediately()
 
     # OBSERVED -> MODELLED (no intervening export/validation): direct field replacement rejects immediately.
     raw_obs = copy.deepcopy(raw_sample)
-    raw_obs["model"]["physics"]["water_use"] = {"value": 1}
+    raw_obs["model"]["physics"]["water_use"] = {"value": "observed"}
     raw_obs["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
     cfg = SUEWSConfig.model_validate(raw_obs)
     irr = cfg.sites[0].properties.irrigation

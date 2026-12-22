@@ -277,8 +277,8 @@ def validate_rslmethod_dependency(rslmethod, stabilitymethod):
             message=(
                 f"stability ({chosen}) cannot be used with "
                 f"roughness_sublayer ({rslmethod}): the roughness sublayer "
-                "profile needs stability 3 or 4. Choose one of them, or MOST "
-                "(roughness_sublayer 0)."
+                "profile needs stability CN98 or BH71. Choose one of them, or "
+                "roughness_sublayer: most."
             ),
         )
 
@@ -371,8 +371,11 @@ def validate_storageheatmethod_dependencies(
                 code="scheme.incompatible",
                 parameter="storageheatmethod-ohmincqf",
                 path="model.physics.ohm_inc_qf",
-                message=f"StorageHeatMethod is set to {storageheatmethod} and OhmIncQf is set to {ohmincqf}. You should switch to OhmIncQf=0.",
-                suggested_value="Set OhmIncQf to 0",
+                message=(
+                    "storage_heat is ohm and ohm_inc_qf is include. OHM needs QF "
+                    "left out: use storage_heat: {ohm: {include_qf: false}}."
+                ),
+                suggested_value="Use storage_heat: {ohm: {include_qf: false}}.",
             )
         )
     elif storageheatmethod == 8 and ohmincqf != 0:
@@ -384,11 +387,12 @@ def validate_storageheatmethod_dependencies(
                 parameter="storageheatmethod-ohmincqf",
                 path="model.physics.ohm_inc_qf",
                 message=(
-                    "StorageHeatMethod 8 (dyohm_building) uses DyOHM only for "
+                    "storage_heat: dyohm_building uses DyOHM only for "
                     "the building storage heat flux; all other land-cover "
-                    "surfaces use ordinary OHM, which requires OhmIncQf=0."
+                    "surfaces use ordinary OHM, which requires "
+                    "ohm_inc_qf: exclude."
                 ),
-                suggested_value="Set OhmIncQf to 0",
+                suggested_value="Use ohm_inc_qf: exclude.",
             )
         )
     elif ohmincqf == 1 and storageheatmethod not in {6, 7}:
@@ -400,11 +404,14 @@ def validate_storageheatmethod_dependencies(
                 parameter="storageheatmethod-ohmincqf",
                 path="model.physics.ohm_inc_qf",
                 message=(
-                    "OhmIncQf=1 is only meaningful for OHM-like storage heat "
-                    "branches that include QF. StorageHeatMethod=1 is documented "
-                    "as OHM without QF and must use OhmIncQf=0."
+                    "ohm_inc_qf: include is only meaningful for OHM-like storage "
+                    "heat branches that include QF. storage_heat: ohm is "
+                    "documented as OHM without QF and must leave it out."
                 ),
-                suggested_value="Use StorageHeatMethod 6 or 7 with OhmIncQf=1, or set OhmIncQf to 0.",
+                suggested_value=(
+                    "Use storage_heat: dyohm or stebbs with ohm_inc_qf: include, "
+                    "or use ohm_inc_qf: exclude."
+                ),
             )
         )
     else:
@@ -455,13 +462,13 @@ def validate_storageheatmethod_dependencies(
                     parameter="storageheatmethod-netradiationmethod",
                     path="model.physics.net_radiation",
                     message=(
-                        "StorageHeatMethod=7 uses separate STEBBS roof and wall "
+                        "storage_heat: stebbs uses separate STEBBS roof and wall "
                         "temperatures and therefore requires a SPARTACUS-Surface "
-                        "NetRadiationMethod (1001, 1002, or 1003)."
+                        "net_radiation option."
                     ),
                     suggested_value=(
-                        "Set net_radiation to a SPARTACUS method such as 1003 "
-                        "or net_radiation.spartacus.ldown=air."
+                        "Set net_radiation to a SPARTACUS method, such as "
+                        "net_radiation: {spartacus: {ldown: air}}."
                     ),
                 )
             )
@@ -1626,7 +1633,7 @@ def validate_forced_rsl_canopy(context) -> List[ValidationResult]:
                 message=(
                     f"Site '{site.name}': roughness_sublayer (1) forces the RSL "
                     "profile, but the site has no buildings or trees (plan area "
-                    "index 0). Use roughness_sublayer 2 (variable) or 0 (MOST)."
+                    "index 0). Use roughness_sublayer: variable or most."
                 ),
             )
         )

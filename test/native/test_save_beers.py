@@ -16,6 +16,7 @@ from supy.data_model.output import (
     OutputContractScope,
 )
 from supy.suews_output import SUEWSOutput
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [pytest.mark.native, pytest.mark.contract("C-SAVE")]
 
@@ -231,6 +232,7 @@ def test_simulation_save_provisional_overrides(short_sample_sim, tmp_path, sourc
     """Simulation saves honour config opt-in and explicit False/True overrides."""
     sim = short_sample_sim()
     config_data = sim.config.model_dump(mode="json")
+    respell_options(config_data)
     config_data["model"]["control"]["output"].update(
         groups=["BEERS"],
         include_provisional=True,

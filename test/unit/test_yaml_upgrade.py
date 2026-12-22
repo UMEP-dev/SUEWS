@@ -289,7 +289,7 @@ class TestYamlUpgradeModule:
             "model": {
                 "physics": {
                     "snowuse": {"value": 0},
-                    "snow_use": {"value": 1},
+                    "snow_use": {"value": "enabled"},
                 }
             },
         }
@@ -322,7 +322,7 @@ class TestYamlUpgradeModule:
                 "physics": {
                     "stebbs": {
                         "enabled": {"value": True},
-                        "capacitance": {"value": 1},
+                        "capacitance": {"value": "provided"},
                     },
                     flat_key: {"value": 0},
                 }
@@ -890,10 +890,10 @@ class TestPreSetpointSplitMigration:
         assert "profile_setpoint_temperature_cooling_air" in arch
         assert isinstance(arch["setpoint_temperature_heating_air"], dict)
         assert "value" in arch["setpoint_temperature_heating_air"]
-        # Profile intent is preserved by defaulting setpoint to SCHEDULED=2
+        # Profile intent is preserved by defaulting setpoint to "scheduled"
         # (key was renamed from fused `setpointmethod` to `setpoint` in #1321;
         # gh#1456 then folded it under model.physics.stebbs.setpoint)
-        assert payload["model"]["physics"]["stebbs"]["setpoint"]["value"] == 2
+        assert payload["model"]["physics"]["stebbs"]["setpoint"] == "scheduled"
         # #1240 rename lives under the stebbs sub-tree, not building_archetype.
         assert "DeepSoilTemperature" not in stebbs
         # #2932 then moved the field to properties.
@@ -2263,7 +2263,7 @@ def test_historical_observed_soil_preserves_optical_null_while_dev22_rejects(
         null_cfg = deepcopy(dev8)
         null_cfg["schema_version"] = src_ver
         null_cfg["model"]["physics"].pop("soil_moisture_deficit", None)
-        null_cfg["model"]["physics"]["soil_moisture"] = 0
+        null_cfg["model"]["physics"]["soil_moisture"] = "modelled"
         null_cfg["sites"][0]["properties"].pop("soil_observation", None)
         with pytest.raises(YamlUpgradeError, match=rf"{facet}\[0\]\.{field}: explicit null is disallowed"):
             migrator.migrate(deepcopy(null_cfg), to_version="2026.6.dev22")
@@ -2582,13 +2582,19 @@ def test_dev31_upgrade_rewrites_only_the_roughness_sublayer_value(
 @pytest.mark.parametrize("value", [0, 1, 2, "HF08", "most", "variable"])
 @pytest.mark.parametrize("wrapped", [False, True])
 def test_dev31_preserves_other_roughness_sublayer_values(value, wrapped):
-    """Numeric codes and other valid names retain their original representation."""
+    """Other codes and names keep their option; dev33 then writes it by name."""
     entry = {"value": value, "ref": {"desc": "Site choice"}} if wrapped else value
     document = {
         "schema_version": "2026.6.dev30",
         "model": {"physics": {"roughness_sublayer": entry}},
     }
-    expected = {**deepcopy(document), "schema_version": CURRENT_SCHEMA_VERSION}
+    expected = {**deepcopy(document), "schema_version": "2026.6.dev32"}
+    assert SchemaMigrator().migrate(document, to_version="2026.6.dev32") == expected
+    name = {0: "most", 1: "HF08", 2: "variable"}.get(value, value)
+    expected["schema_version"] = CURRENT_SCHEMA_VERSION
+    expected["model"]["physics"]["roughness_sublayer"] = (
+        {**entry, "value": name} if wrapped else name
+    )
     assert SchemaMigrator().migrate(document) == expected
 
 

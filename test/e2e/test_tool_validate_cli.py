@@ -83,7 +83,7 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     struct_dir = tmp_path / "struct"
     struct_dir.mkdir()
     struct_data = _load_sample_config_dict()
-    struct_data["model"]["physics"]["storage_heat"] = {"value": 5}
+    struct_data["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     struct_data["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 4}
     struct_cfg = _write_config(struct_dir / "bad_nlayer.yml", struct_data)
     before_struct = set(struct_dir.rglob("*"))
@@ -168,7 +168,7 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     irr_dir = tmp_path / "inactive_irr"
     irr_dir.mkdir()
     irr_data = _load_sample_config_dict()
-    irr_data["model"]["physics"]["water_use"] = {"value": 1}
+    irr_data["model"]["physics"]["water_use"] = {"value": "observed"}
     irr_data["sites"][0]["properties"]["irrigation"]["ie_start"] = {"value": 20.5}
     irr_data["sites"][0]["properties"]["irrigation"]["ie_end"] = None
     irr_cfg = _write_config(irr_dir / "inactive_irr.yml", irr_data)

@@ -199,8 +199,8 @@ def check_spartacus_storage_heat(
         if site_name is not None:
             msg = (
                 f"{site_name}: observed storage heat fluxes (storage_heat 0) "
-                "are not supported with SPARTACUS; use storage_heat 5 (EHC) "
-                "or 7 (STEBBS)"
+                "are not supported with SPARTACUS; use storage_heat: ehc "
+                "or storage_heat: stebbs"
             )
         else:
             msg = (
@@ -215,8 +215,8 @@ def check_spartacus_storage_heat(
                 path="model.physics.storage_heat",
                 message=msg,
                 suggested_value=(
-                    "Set model.physics.storage_heat=7 (STEBBS, with "
-                    "model.physics.stebbs.enabled=true) or 5 (EHC)."
+                    "Set model.physics.storage_heat to stebbs (with "
+                    "model.physics.stebbs.enabled: true) or ehc."
                 ),
             )
         )
@@ -238,8 +238,8 @@ def check_spartacus_storage_heat(
             msg = (
                 f"{site_name}: SPARTACUS with buildings "
                 f"({sfr_label}) requires a facet-resolved "
-                "storage heat method: storage_heat 7 (STEBBS, with "
-                "model.physics.stebbs.enabled=true) or 5 (EHC); got "
+                "storage heat method: storage_heat stebbs (with "
+                "model.physics.stebbs.enabled: true) or ehc; got "
                 f"storage_heat {storage_heat_code}"
             )
         else:
@@ -257,8 +257,8 @@ def check_spartacus_storage_heat(
                 path="model.physics.storage_heat",
                 message=msg,
                 suggested_value=(
-                    "Set model.physics.storage_heat=7 (STEBBS, with "
-                    "model.physics.stebbs.enabled=true) or 5 (EHC)."
+                    "Set model.physics.storage_heat to stebbs (with "
+                    "model.physics.stebbs.enabled: true) or ehc."
                 ),
             )
         )
@@ -328,14 +328,14 @@ def check_stebbs_qf_coupling(
     if emissions_code != STEBBS_QF_EMISSIONS_METHOD:
         return []
 
-    prefix = "emissions=7 (STEBBS anthropogenic heat) requires "
+    prefix = "emissions: stebbs (STEBBS anthropogenic heat) requires "
     requirements = (
         (
             storage_heat_code == 7,
             "scheme.incompatible",
             "emissions-storageheatmethod",
             "model.physics.storage_heat",
-            "storage_heat=7 so STEBBS supplies building storage heat",
+            "storage_heat: stebbs so STEBBS supplies building storage heat",
             "Set model.physics.storage_heat=stebbs.",
         ),
         (
@@ -351,7 +351,7 @@ def check_stebbs_qf_coupling(
             "scheme.incompatible",
             "emissions-netradiationmethod",
             "model.physics.net_radiation",
-            "SPARTACUS-Surface net radiation (1001, 1002 or 1003)",
+            "SPARTACUS-Surface net radiation",
             "Set model.physics.net_radiation to a SPARTACUS scheme.",
         ),
     )
@@ -1528,10 +1528,10 @@ def check_dyohm_storage_net_radiation(
             category="PHYSICS",
             parameter="model.physics.net_radiation",
             message=(
-                f"{site_name}: storage_heat_method 7 uses separate STEBBS "
+                f"{site_name}: storage_heat: stebbs uses separate STEBBS "
                 "roof and wall temperatures and requires "
                 "model.physics.net_radiation to be a SPARTACUS-Surface "
-                "method (1001, 1002, or 1003)"
+                "method, such as {spartacus: {ldown: air}}"
             ),
         )
     ]

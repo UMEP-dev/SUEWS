@@ -25,7 +25,6 @@ import io
 import json
 from pathlib import Path
 import pkgutil
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -262,7 +261,7 @@ def _daylight_nonzero_offset(data: dict[str, Any]) -> None:
 
 
 def _observed_ldown(data: dict[str, Any]) -> None:
-    _physics(data)["net_radiation"] = {"value": 1}
+    _physics(data)["net_radiation"] = {"narp": {"ldown": "observed"}}
 
 
 def _sample_ldown(data: dict[str, Any]) -> None:
@@ -271,12 +270,12 @@ def _sample_ldown(data: dict[str, Any]) -> None:
 
 
 def _vertical_layer_mismatch(data: dict[str, Any]) -> None:
-    _physics(data)["net_radiation"] = {"value": 1003}
+    _physics(data)["net_radiation"] = {"spartacus": {"ldown": "air"}}
     _props(data)["vertical_layers"]["nlayer"] = {"value": 5}
 
 
 def _enable_spartacus(data: dict[str, Any]) -> None:
-    _physics(data)["net_radiation"] = {"value": 1003}
+    _physics(data)["net_radiation"] = {"spartacus": {"ldown": "air"}}
 
 
 def _invalid_stream(data: dict[str, Any]) -> None:
@@ -318,7 +317,7 @@ def _ehc_null_stability_control(data: dict[str, Any]) -> None:
 
 
 def _active_irrigation_unpaired_end(data: dict[str, Any]) -> None:
-    _physics(data)["water_use"] = {"value": 0}
+    _physics(data)["water_use"] = {"value": "modelled"}
     irrigation = _props(data)["irrigation"]
     for day in irrigation["daywat"]:
         irrigation["daywat"][day] = 1.0
@@ -327,7 +326,7 @@ def _active_irrigation_unpaired_end(data: dict[str, Any]) -> None:
 
 
 def _active_irrigation_valid_window(data: dict[str, Any]) -> None:
-    _physics(data)["water_use"] = {"value": 0}
+    _physics(data)["water_use"] = {"value": "modelled"}
     irrigation = _props(data)["irrigation"]
     irrigation["daywat"]["monday"] = 1.0
     irrigation["ie_start"] = {"value": 152}
@@ -341,8 +340,8 @@ def _z0m_above_zdm(data: dict[str, Any]) -> None:
 
 def _roughness_inputs_unread(data: dict[str, Any]) -> None:
     """Variable momentum roughness with RST: ``z0m_in`` / ``zdm_in`` are not read."""
-    _physics(data)["roughness_length_momentum"] = {"value": 2}
-    _physics(data)["roughness_sublayer"] = {"value": 1}
+    _physics(data)["roughness_length_momentum"] = {"value": "variable"}
+    _physics(data)["roughness_sublayer"] = {"value": "HF08"}
 
 
 def _dls_pair(start: int, end: int) -> Mutation:
@@ -355,7 +354,7 @@ def _dls_pair(start: int, end: int) -> Mutation:
 
 
 def _observed_water_use_without_internal_use(data: dict[str, Any]) -> None:
-    _physics(data)["water_use"] = {"value": 1}
+    _physics(data)["water_use"] = {"value": "observed"}
     _props(data)["irrigation"]["internalwateruse_h"] = {"value": None}
 
 
@@ -446,21 +445,21 @@ def _stebbs_capacitance_provided(data: dict[str, Any]) -> None:
 
 def _uniform_wall(data: dict[str, Any]) -> None:
     _enable_stebbs(data)
-    _physics(data)["stebbs"]["same_albedo_wall"] = 1
+    _physics(data)["stebbs"]["same_albedo_wall"] = "enabled"
     props = _props(data)
     props["building_archetype"]["reflectivity_wall_external"] = props["vertical_layers"]["walls"][0]["alb"]
 
 
 def _enable_stebbs_same_albedo_checked(data: dict[str, Any]) -> None:
     _enable_stebbs(data)
-    _physics(data)["stebbs"]["same_albedo_wall"] = {"value": 1}
-    _physics(data)["stebbs"]["same_albedo_roof"] = {"value": 1}
+    _physics(data)["stebbs"]["same_albedo_wall"] = {"value": "enabled"}
+    _physics(data)["stebbs"]["same_albedo_roof"] = {"value": "enabled"}
 
 
 def _enable_stebbs_same_emissivity_checked(data: dict[str, Any]) -> None:
     _enable_stebbs(data)
-    _physics(data)["stebbs"]["same_emissivity_wall"] = {"value": 1}
-    _physics(data)["stebbs"]["same_emissivity_roof"] = {"value": 1}
+    _physics(data)["stebbs"]["same_emissivity_wall"] = {"value": "enabled"}
+    _physics(data)["stebbs"]["same_emissivity_roof"] = {"value": "enabled"}
 
 
 def _non_binary_hot_water_profile(data: dict[str, Any]) -> None:
@@ -863,7 +862,8 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             cacheable=True,
         ),
     ),
-    # Built from #3040, like the six around it from their issues.
+    # A case of its own for the rule of #3040, whose examples run in
+    # test_validator_kernel_stop_rules.py. The verdict is recorded as observed.
     "forcing_height_above_computed_roughness": RuleCaseSpec(
         reports=_run_in_memory(_trees_above_buildings),
         severity="ERROR",
@@ -2054,14 +2054,23 @@ def _diag_validation_summary_clean(
 
 
 def _diag_cleanup_warning(with_warning: bool) -> DiagnosticRunner:
-    def _run(_tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
-        engine_mod = import_module("supy.data_model.validation.engine")
-        staged = SimpleNamespace(
-            phases=[],
-            cleanup_warning="could not remove temp dir" if with_warning else None,
-            evidence_dir=None,
+    def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        orch_mod = import_module("supy.data_model.validation.pipeline.orchestrator")
+        real_rmtree = orch_mod.shutil.rmtree
+
+        def rmtree(path, *args, **kwargs):
+            if with_warning and Path(path).name.startswith(".suews-validate-"):
+                raise OSError("could not remove temp dir")
+            return real_rmtree(path, *args, **kwargs)
+
+        monkeypatch.setattr(orch_mod.shutil, "rmtree", rmtree)
+        tmp_path.mkdir(parents=True, exist_ok=True)
+        cfg = tmp_path / "cfg.yml"
+        cfg.write_bytes(_sample_data_files()["sample_config.yml"])
+        report = supy.validate_config(
+            cfg, mode="dev", science_fixes="off", write_outputs=True
         )
-        report = engine_mod.ValidationEngine._staged_report(staged, "cfg.yml", "dev", "off")
+        assert (tmp_path / "report_cfg.txt").is_file()
         return _observe_report(report)
 
     return _run
@@ -2096,6 +2105,21 @@ def _diag_temporary_cleanup_failed(with_warning: bool) -> DiagnosticRunner:
         return DiagnosticObservation(
             findings=findings, report_verdict=payload["data"]["verdict"]
         )
+
+    return _run
+
+
+def _diag_internal_error(fault: bool) -> DiagnosticRunner:
+    """The unchanged sample, with a fault injected into the science checks."""
+
+    def _run(_tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        engine_mod = import_module("supy.data_model.validation.engine")
+        if fault:
+            def _fail(*_args: Any, **_kwargs: Any) -> Any:
+                raise RuntimeError("injected")
+
+            monkeypatch.setattr(engine_mod, "_run_phase_b_in_memory", _fail)
+        return _observe_report(supy.validate_config(_load_sample_dict()))
 
     return _run
 
@@ -2341,7 +2365,7 @@ DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
         clean=_diag_cleanup_warning(with_warning=False),
         severity="WARNING",
         code="validator.cleanup_warning",
-        verdict="partial",
+        verdict="config_runnable",
         allow_pathless=True,
     ),
     "temporary_cleanup_failed": DiagnosticCaseSpec(
@@ -2350,6 +2374,15 @@ DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
         severity="WARNING",
         code="validator.cleanup_warning",
         verdict="partial",
+        allow_pathless=True,
+    ),
+    # --- Internal error ------------------------------------------------------
+    "pipeline_exception": DiagnosticCaseSpec(
+        reports=_diag_internal_error(fault=True),
+        clean=_diag_internal_error(fault=False),
+        severity="ERROR",
+        code="validator.internal_error",
+        verdict="incomplete",
         allow_pathless=True,
     ),
 }

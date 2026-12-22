@@ -64,6 +64,11 @@ from ...data_model.core.field_names import (
     SpellingClashError,
 )
 from ...data_model.core.physics_families import STEBBS_PUBLIC_KEY_ALIASES, coerce_nested_to_flat
+from ...data_model.core.physics_written import (
+    reserved_option_codes,
+    respell_options,
+    surplus_option_refs,
+)
 from ...data_model.core.surface import (
     collect_and_clear_vertical_layer_optical_nulls_in_raw_config,
     strip_vertical_layer_cross_facet_keys_in_raw_config,
@@ -1476,7 +1481,7 @@ def _warn_if_legacy_anohm_selected(cfg: dict) -> None:
             _advise(
                 "[yaml-upgrade] WARNING: model.physics selects storage heat method 3 "
                 "(AnOHM), which has been retired (gh#2907) and is refused at "
-                "validation; choose OHM (1), EHC (5) or DyOHM (6) instead."
+                "validation; choose `ohm`, `ehc` or `dyohm` instead."
             )
             return
 
@@ -4816,6 +4821,52 @@ _HANDLERS["2026.6.dev31", CURRENT_SCHEMA_VERSION] = (
 )
 
 
+def _name_option_codes(cfg: dict) -> None:
+    """Write every physics option of a detached document by name (gh#2913).
+
+    Numeric codes, and registered names other than the written form, become
+    the written form of the option; a ``ref`` stays with it. A reserved code
+    has no method behind it and so no name, and only the author can choose
+    the option that was meant. It is reported here and stays, so the check of
+    the converted document refuses it and no file is written. A number that
+    was never a code goes the same way.
+    """
+    for surplus in surplus_option_refs(cfg):
+        _log(f"[yaml-upgrade]   WARNING: {surplus}")
+    for path in respell_options(cfg):
+        _log(f"[yaml-upgrade]   wrote the option {path!r} by name")
+    for reserved in reserved_option_codes(cfg):
+        _log(f"[yaml-upgrade]   WARNING: {reserved}")
+
+
+def _with_named_options_delta(handler):
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, _detached(cfg), migration_context=migration_context
+        )
+        _name_option_codes(cfg)
+        return cfg
+
+    return migrate
+
+
+# Unlike dev31 and dev32, converting a current-labelled file rewrites it too:
+# the loader refuses its numeric codes and sends the user to the converter.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev32"] = _handler
+        _HANDLERS[_source, _target] = _with_named_options_delta(_handler)
+_prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+_HANDLERS["2026.6.dev32", "2026.6.dev32"] = _prev_same_version
+_HANDLERS["2026.6.dev32", CURRENT_SCHEMA_VERSION] = _with_named_options_delta(
+    _prev_same_version
+)
+_HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = _with_named_options_delta(
+    _prev_same_version
+)
+
+
 def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:
     """Copy 2025.10 ``building_archetype.Wallx1`` to ``Roofx1`` when absent (gh#2742).
 
@@ -5310,9 +5361,11 @@ class CurrentSchemaDocument:
 
 def _is_routine_message(message: str) -> bool:
     text = message.strip()
-    return text.startswith("[yaml-upgrade]   renamed ") or text.startswith(
-        "[yaml-upgrade] Applying handler"
-    )
+    return text.startswith((
+        "[yaml-upgrade]   renamed ",
+        "[yaml-upgrade]   wrote the option ",
+        "[yaml-upgrade] Applying handler",
+    ))
 
 
 def to_current_schema(document, *, from_ver: str | None = None) -> CurrentSchemaDocument:
@@ -5412,7 +5465,11 @@ def _resolve_handler_chain(
     land alongside structural schema changes. For now this raises when a
     non-trivial upgrade is asked for.
     """
-    if from_schema == to_schema and to_schema in _PACKAGE_TO_SCHEMA.values():
+    if (
+        from_schema == to_schema
+        and to_schema in _PACKAGE_TO_SCHEMA.values()
+        and to_schema != CURRENT_SCHEMA_VERSION
+    ):
         return
     if from_schema == "0.0" and to_schema == CURRENT_SCHEMA_VERSION:
         # Legacy version/config_version files used the same raw checks as
@@ -5805,9 +5862,8 @@ def upgrade_yaml(
 
     if source_schema == target_schema:
         _log(
-            f"[yaml-upgrade] No upgrade needed: YAML already at schema "
-            f"{target_schema}. Writing defensively cleaned copy to "
-            f"{output_path}."
+            f"[yaml-upgrade] YAML already at schema {target_schema}. Writing a "
+            f"cleaned copy, with every physics option by name, to {output_path}."
         )
 
     # The entry scan above already checked this document's spellings.

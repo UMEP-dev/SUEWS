@@ -16,6 +16,7 @@ import yaml
 from supy import SUEWSSimulation
 from supy.cmd.suews_cli import cli as suews_cli
 from supy.data_model import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -59,6 +60,7 @@ def _conductance_irrigation_base(sample_config_loaded, sample_forcing_parsed):
     cfg.model.control.end_time = "2012-01-01 12:00:00"
     cfg.model.control.output.freq = 3600
     resolved_doc = _load_yaml(_run_rust.config_to_engine_yaml(cfg))
+    respell_options(resolved_doc)
     # Establish positive baseline that the unmutated resolved dict passes SUEWSConfig.
     SUEWSConfig.from_dict(deepcopy(resolved_doc))
 
@@ -89,7 +91,7 @@ def _stage_doc(base_cache: dict, tmp_path: Path) -> tuple[dict, Path]:
 
 def _enable_active_irrigation(doc: dict) -> None:
     """Activate modelled irrigation on all weekdays so Fortran consumes all scalars."""
-    doc["model"]["physics"]["water_use"] = {"value": 0}
+    doc["model"]["physics"]["water_use"] = {"value": "modelled"}
     irr = doc["sites"][0]["properties"]["irrigation"]
     for day in _DAYS:
         irr["daywat"][day] = 1.0
@@ -304,7 +306,7 @@ def test_observed_water_use_gates_modelled_irrigation_but_requires_internalwater
 ) -> None:
     """Under water_use=1, modelled irrigation scalars may be omitted while internalwateruse_h stays required."""
     doc, _ = _stage_doc(_conductance_irrigation_base, tmp_path)
-    doc["model"]["physics"]["water_use"] = {"value": 1}
+    doc["model"]["physics"]["water_use"] = {"value": "observed"}
     rust = _run_rust._load_rust_module()
     forcing_flat = _conductance_irrigation_base["forcing_flat_12h"]
     n_steps = _conductance_irrigation_base["n_steps_12h"]
@@ -482,7 +484,7 @@ def test_non_default_irrigation_affects_simulation_outputs(
         for surf in ("evetr", "dectr", "grass"):
             props["land_cover"][surf]["irrigation_fraction"] = {"value": 1.0}
         sim.update_config(
-            {"model": {"physics": {"water_use": {"value": 0}}}, "sites": sites},
+            {"model": {"physics": {"water_use": {"value": "modelled"}}}, "sites": sites},
             auto_load_forcing=False,
         )
         sim.update_forcing(forcing_2d)

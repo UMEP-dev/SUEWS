@@ -124,7 +124,7 @@ def test_dev29_target_keeps_the_fields() -> None:
 
 def test_upgraded_config_selecting_anohm_is_warned_then_refused(caplog) -> None:
     cfg = _with_anohm_fields("2026.6.dev29")
-    cfg["model"]["physics"]["storage_heat"] = {"value": 3}
+    cfg["model"]["physics"]["storage_heat"] = {"value": "anohm"}
 
     with (
         caplog.at_level("WARNING", logger="SuPy"),
@@ -363,7 +363,7 @@ def test_rule_example_method_3_must_fail(value) -> None:
             "model.physics.storage_heat"
             in f"{finding.get('yaml_path')} {finding['message']}"
         )
-        for text in ("AnOHM", "retired", "OHM (1)", "EHC (5)", "DyOHM (6)"):
+        for text in ("AnOHM", "retired", "ohm", "ehc", "dyohm"):
             assert text in finding["message"]
 
 

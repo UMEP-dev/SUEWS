@@ -27,6 +27,7 @@ from ...core.type import (
     is_non_finite_value,
     is_ohm_active_for_storage_heat,
 )
+from ..applicability import canonical_switch_path
 from ..catalogue.rules_core import (
     RuleEvaluationRecord,
     compute_rule_verdict,
@@ -261,10 +262,14 @@ def validation_error_code(
     enum or literal error when there is one, so a value refused by several
     branches of its type gets one code. *path* names the field, or with
     *nested* the block whose field the first error's location names; *value*
-    overrides the error's own input. A ``WrongTypeError`` keeps its code; any
-    other refusal is ``value.invalid``.
+    overrides the error's own input. A ``WrongTypeError`` keeps its code, and
+    so does the ``InvalidFieldValue`` a field check raised; any other refusal
+    is ``value.invalid``.
     """
-    from ...core.field_errors import WrongTypeError  # ruff: ignore[import-outside-top-level]
+    from ...core.field_errors import (  # ruff: ignore[import-outside-top-level]
+        InvalidFieldValue,
+        WrongTypeError,
+    )
 
     if isinstance(exc, WrongTypeError):
         return exc.code
@@ -275,6 +280,9 @@ def validation_error_code(
         (err for err in errors if err["type"] in _SELECTOR_ERROR_TYPES), None
     )
     first = selector or errors[0]
+    cause = (first.get("ctx") or {}).get("error")
+    if isinstance(cause, InvalidFieldValue):
+        return cause.code
     if nested and first.get("loc"):
         path = f"{path}.{first['loc'][0]}"
     return pydantic_problem_code(
@@ -787,7 +795,11 @@ def validate_phase_c(
             if isinstance(cause, InvalidFieldValue):
                 finding_path = cause.path or gridid_path
                 if finding_path and _written_switch_paths:
-                    finding_path = _written_switch_paths.get(finding_path, finding_path)
+                    # The refusal names the option by its public key; the file
+                    # may use the other spelling.
+                    finding_path = _written_switch_paths.get(
+                        canonical_switch_path(finding_path), finding_path
+                    )
                 invalid_code = cause.code
                 raw_input = err.get("input", _NO_INPUT)
                 if (

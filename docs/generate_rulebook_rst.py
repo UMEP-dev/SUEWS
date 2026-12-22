@@ -834,6 +834,7 @@ _DIAGNOSTIC_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "validation_summary",
             "cleanup_warning",
             "temporary_cleanup_failed",
+            "pipeline_exception",
         ),
     ),
 )
@@ -974,6 +975,7 @@ _RULE_TITLES: dict[str, str] = {
     "validation_summary": "Validation summary message",
     "cleanup_warning": "Temporary files not removed",
     "temporary_cleanup_failed": "Temporary files left after output",
+    "pipeline_exception": "Unexpected validator error",
 }
 
 
@@ -1123,6 +1125,7 @@ _BROAD_RELATED_PATHS = frozenset({
 _EXPLICIT_RELATED_PATHS: dict[str, tuple[str, ...]] = {
     "site.duplicate_gridiv": ("sites.*.gridiv",),
     "forcing.timestep_mismatch": ("model.control.tstep", "model.control.forcing"),
+    "forcing.height_below_canopy": ("sites.*.properties.z",),
 }
 
 _MAX_INLINE_REPORTERS = 6

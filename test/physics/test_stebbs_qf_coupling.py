@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 import supy as sp
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.physics,
@@ -60,8 +61,10 @@ def _run_probe(
     simulation = sp.SUEWSSimulation(STEBBS_CONFIG)
     forcing = simulation.forcing.df.loc["2017-08-26"].iloc[:N_STEPS].copy()
     forcing["rain"] = 0.0
+    patch = {"model": {"physics": {"emissions": emissions}}}
+    respell_options(patch)
     simulation.update_config(
-        {"model": {"physics": {"emissions": emissions}}},
+        patch,
         auto_load_forcing=False,
     )
     properties = simulation.config.sites[0].properties

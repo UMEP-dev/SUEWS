@@ -13,6 +13,7 @@ import yaml
 
 from supy import SUEWSSimulation
 from supy.data_model import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -45,7 +46,8 @@ def _spartacus_ehc_base(sample_config_loaded, sample_forcing_parsed):
     repo_root = Path(__file__).resolve().parents[2]
     fixture = repo_root / "test" / "fixtures" / "bridge" / "stebbs_resolved.yml"
     stebbs_doc = _load_yaml(fixture.read_text(encoding="utf-8"))
-    stebbs_doc["model"]["physics"]["storage_heat"] = {"value": 5}
+    respell_options(stebbs_doc)
+    stebbs_doc["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     stebbs_doc["model"]["control"]["start_time"] = "2012-01-01 00:05:00"
     stebbs_doc["model"]["control"]["end_time"] = "2012-01-01 12:00:00"
     stebbs_doc["model"]["control"]["output"]["freq"] = 3600

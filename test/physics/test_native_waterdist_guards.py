@@ -19,6 +19,7 @@ import yaml
 from supy.data_model import SUEWSConfig
 from supy.data_model.core.hydro import WATER_DISTRIBUTION_REQUIRED, WaterDistribution
 from supy.data_model.core.type import SurfaceType
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -42,6 +43,7 @@ def _load_yaml(text: str) -> dict:
 def _waterdist_base(sample_config_loaded, sample_forcing_parsed):
     """Cache resolved sample config, forcing lines, and 1-step / 24-step forcing blocks."""
     resolved_doc = _load_yaml(_run_rust.config_to_engine_yaml(sample_config_loaded))
+    respell_options(resolved_doc)
     # Establish positive baseline that the unmutated resolved dict passes SUEWSConfig.
     SUEWSConfig.from_dict(deepcopy(resolved_doc))
     forcing_entry = resolved_doc["model"]["control"]["forcing"]["file"]

@@ -350,7 +350,6 @@ rst_prolog = rf"""
 .. |)^-1| replace:: )\\ :sup:`-1`
 .. |Recmd| replace:: **Recommended in this version.**
 .. |EXP| replace:: **Experimental in this version.**
-.. |NotRecmd| replace:: **Not recommended in this version.**
 .. |NotAvail| replace:: **Not available in this version.**
 .. |NotUsed| replace:: **Not used in this version.**
 

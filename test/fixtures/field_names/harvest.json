@@ -45,6 +45,7 @@
   "2026.6.dev30": "2026.6.dev24",
   "2026.6.dev31": "2026.6.dev24",
   "2026.6.dev32": "2026.6.dev24",
+  "2026.6.dev33": "2026.6.dev24",
   "2026.6.dev4": "2026.6.dev3",
   "2026.6.dev5": "2026.6.dev3",
   "2026.6.dev6": "2026.6.dev3",
@@ -240,10 +241,11 @@
   ["2026.6.dev28", "2026.6.dev28", "4b78adb93"],
   ["2026.6.dev29", "2026.6.dev29", "030b208cc"],
   ["2026.6.dev30", "2026.6.dev30", "66988be90"],
-  ["2026.6.dev31", "2026.6.dev31", "ceecbe19c"],
-  ["2026.6.dev32", "2026.6.dev32", "2ffea601e"]
+  ["2026.6.dev31", "2026.6.dev31", "366a8eef3"],
+  ["2026.6.dev32", "2026.6.dev32", "626c505ae"],
+  ["2026.6.dev33", "2026.6.dev33", "4125dad76"]
 ],
-"revision": "2ffea601e2f4e89cc82b41b38946ea1d07d30c0d",
+"revision": "4125dad76655a41e3e3418bef3e36e7a0efd5055",
 "sample_changes": [
   ["2025.11", "2025.11.20", "new", "model.physics.rcmethod"],
   ["2026.1", "2026.1.28", "gone", "sites[].properties.building_archetype.Wallx1"],
@@ -3295,7 +3297,7 @@
   ["yaml_upgrade:_MODELPHYSICS_CAT1_RENAMES", "storageheatmethod", "storage_heat_method", "949900d0c", "2026.5.dev2", false],
   ["yaml_upgrade:_MODELPHYSICS_CAT1_RENAMES", "waterusemethod", "water_use_method", "949900d0c", "2026.5.dev2", false],
   ["yaml_upgrade:_MODELPHYSICS_SUFFIX_RENAMES_TABLE", "setpointmethod", "setpoint", "949900d0c", "2026.5.dev2", false],
-  ["yaml_upgrade:_MOVED_SITE_AIR_TEMPERATURES", "temperature_air_annual_mean", "temperature_air_month_mean_diffmax", "31fdec071", "2026.6.dev32", true],
+  ["yaml_upgrade:_MOVED_SITE_AIR_TEMPERATURES", "temperature_air_annual_mean", "temperature_air_month_mean_diffmax", "f878b0955", "2026.6.dev32", true],
   ["yaml_upgrade:_PACKAGE_TO_SCHEMA", "2025.10.15", "2025.12", "4e5fecb07", "2026.4", false],
   ["yaml_upgrade:_PACKAGE_TO_SCHEMA", "2025.11.20", "2025.12", "4e5fecb07", "2026.4", false],
   ["yaml_upgrade:_PACKAGE_TO_SCHEMA", "2026.1.28", "2026.1", "4e5fecb07", "2026.4", false],

@@ -69,7 +69,7 @@ from ..rules.site_kernels import (
     computed_roughness_heights,
     conductance_missing_message,
     find_missing_conductance_params,
-    forcing_height_gap_too_small,
+    forcing_height_margin,
     scalar_value_code,
     site_missing_properties_message,
     site_required_field_names,
@@ -562,7 +562,7 @@ def _check_computed_roughness(
     """Compare ``z`` with the highest limit over the porosity the trees can reach."""
     initial = initial_dectr_porosity(site)
     needed = [
-        (heights[0] + heights[1] * math.exp(0.001), porosity, *heights)
+        (heights[0] + forcing_height_margin(heights[1]), porosity, *heights)
         for porosity in (initial, *seasonal_dectr_porosities(site))
         if (heights := _computed_roughness(site, method, fai_modelled, porosity))
         is not None
@@ -570,7 +570,7 @@ def _check_computed_roughness(
     if not needed:
         return None
     limit, porosity, zdm, z0m = max(needed, key=lambda item: item[0])
-    if not forcing_height_gap_too_small(z, zdm, z0m):
+    if z > limit:
         return None
     season = (
         ""
@@ -584,7 +584,7 @@ def _check_computed_roughness(
         f"{site.model_name}: forcing height z ({z:g}) must lie above the displacement "
         f"height ({zdm:.4g} m) by more than the roughness length ({z0m:.4g} m), which "
         f"the model computes from the buildings and trees of the site{season}; z must "
-        f"exceed {limit:.4g}",
+        f"exceed {math.ceil(limit * 100.0) / 100.0:g}",
     )
 
 
@@ -643,6 +643,10 @@ def validate_forcing_height_above_computed_roughness(
     - The margin is the kernel's: ``z`` minus the displacement height must
       exceed the roughness length times ``exp(0.001)``.
     - A missing, null or non-numeric input is left to its own checks.
+    - With ``lambdap_dependent`` the computed displacement height is negative,
+      and the run stops whatever ``z`` is, where buildings and trees cover very
+      little of the site: a plan area index of about 0.011 or less, with trees
+      counted by one minus their porosity. This is not checked.
     """
     view = _view(context)
     method = resolve_roughness_mom_code(_flat_physics(view))

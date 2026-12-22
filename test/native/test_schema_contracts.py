@@ -80,6 +80,7 @@ from supy.data_model.validation.required_fields import (
     SOIL_REQUIRED,
     WATER_DISTRIBUTION_REQUIRED,
 )
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.native,
@@ -476,7 +477,7 @@ def _make_thermal_layer_spec(field: str) -> RequiredRuleSpec:
 
     def active_missing(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
-        d["model"]["physics"]["storage_heat"] = {"value": 6}
+        d["model"]["physics"]["storage_heat"] = {"value": "dyohm"}
         d["sites"][0]["properties"]["stebbs"] = copy.deepcopy(_stebbs_block_template())
         d["sites"][0]["properties"]["land_cover"]["bldgs"]["thermal_layers"].pop(
             field, None
@@ -493,7 +494,7 @@ def _make_thermal_layer_spec(field: str) -> RequiredRuleSpec:
 
     def active_valid(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
-        d["model"]["physics"]["storage_heat"] = {"value": 6}
+        d["model"]["physics"]["storage_heat"] = {"value": "dyohm"}
         d["sites"][0]["properties"]["stebbs"] = copy.deepcopy(_stebbs_block_template())
         return d
 
@@ -557,7 +558,7 @@ def _make_co2_point_source_spec() -> RequiredRuleSpec:
 
     def active_missing(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
-        d["model"]["physics"]["emissions"] = {"value": 12}
+        d["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
         d["sites"][0]["properties"]["anthropogenic_emissions"]["co2"].pop(
             "emission_co2_point_source", None
         )
@@ -565,7 +566,7 @@ def _make_co2_point_source_spec() -> RequiredRuleSpec:
 
     def inactive_missing(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
-        d["model"]["physics"]["emissions"] = {"value": 2}
+        d["model"]["physics"]["emissions"] = {"heat": "J11"}
         d["sites"][0]["properties"]["anthropogenic_emissions"]["co2"].pop(
             "emission_co2_point_source", None
         )
@@ -573,7 +574,7 @@ def _make_co2_point_source_spec() -> RequiredRuleSpec:
 
     def active_valid(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
-        d["model"]["physics"]["emissions"] = {"value": 12}
+        d["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
         d["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
             "emission_co2_point_source"
         ] = {"value": 2.75}
@@ -658,7 +659,7 @@ def _make_irrigation_spec(missing: str, given: str) -> RequiredRuleSpec:
 
     def active_missing(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
-        d["model"]["physics"]["water_use"] = {"value": 0}
+        d["model"]["physics"]["water_use"] = {"value": "modelled"}
         irr = d["sites"][0]["properties"]["irrigation"]
         irr["daywat"]["monday"] = 1.0
         irr.pop(missing, None)
@@ -667,7 +668,7 @@ def _make_irrigation_spec(missing: str, given: str) -> RequiredRuleSpec:
 
     def inactive_missing(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
-        d["model"]["physics"]["water_use"] = {"value": 1}
+        d["model"]["physics"]["water_use"] = {"value": "observed"}
         irr = d["sites"][0]["properties"]["irrigation"]
         irr["daywat"]["monday"] = 1.0
         irr.pop(missing, None)
@@ -676,7 +677,7 @@ def _make_irrigation_spec(missing: str, given: str) -> RequiredRuleSpec:
 
     def active_valid(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
-        d["model"]["physics"]["water_use"] = {"value": 0}
+        d["model"]["physics"]["water_use"] = {"value": "modelled"}
         irr = d["sites"][0]["properties"]["irrigation"]
         irr["daywat"]["monday"] = 1.0
         irr["ie_start"] = copy.deepcopy(window["ie_start"])
@@ -758,7 +759,7 @@ def _make_soil_field_capacity_spec(
     other = "grass" if surface == "paved" else "paved"
 
     def _enable_observed_sm(d: dict[str, Any]) -> None:
-        d["model"]["physics"]["soil_moisture"] = {"value": 1}
+        d["model"]["physics"]["soil_moisture"] = {"value": "observed"}
         props = d["sites"][0]["properties"]
         props["soil_observation"] = {
             "layer_depth": {"value": 0.35},
@@ -874,6 +875,7 @@ def _make_biogenic_co2_spec(
         d = copy.deepcopy(base)
         _set_surface_fractions(d, **{other: 1.0 - surf_sfr, surface: surf_sfr})
         d["model"]["physics"]["emissions"] = {"value": em_code}
+        respell_options(d)
         d["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
             "emission_co2_point_source"
         ] = {"value": 0.0}
@@ -1012,6 +1014,7 @@ def _make_facet_soil_spec(model_name: str, facet: str) -> RequiredRuleSpec:
             physics["net_radiation"] = {"value": nrad}
         if storage is not None:
             physics["storage_heat"] = {"value": storage}
+        respell_options(d)
         return d
 
     def _drop(d: dict[str, Any]) -> dict[str, Any]:
@@ -1069,10 +1072,10 @@ def _make_irrigation_required_spec(
     def active_missing(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
         if mode == "observed":
-            d["model"]["physics"]["water_use"] = {"value": 1}
+            d["model"]["physics"]["water_use"] = {"value": "observed"}
             _set_all_daywat(d, 0.0)
         else:
-            d["model"]["physics"]["water_use"] = {"value": 0}
+            d["model"]["physics"]["water_use"] = {"value": "modelled"}
             _set_all_daywat(d, 0.0)
             d["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
         d["sites"][0]["properties"]["irrigation"].pop(field, None)
@@ -1080,14 +1083,14 @@ def _make_irrigation_required_spec(
 
     def inactive_missing(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
-        d["model"]["physics"]["water_use"] = {"value": 0}
+        d["model"]["physics"]["water_use"] = {"value": "modelled"}
         _set_all_daywat(d, 0.0)
         d["sites"][0]["properties"]["irrigation"].pop(field, None)
         return d
 
     def alt_inactive_observed(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
-        d["model"]["physics"]["water_use"] = {"value": 1}
+        d["model"]["physics"]["water_use"] = {"value": "observed"}
         d["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
         d["sites"][0]["properties"]["irrigation"].pop(field, None)
         return d
@@ -1095,10 +1098,10 @@ def _make_irrigation_required_spec(
     def active_valid(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
         if mode == "observed":
-            d["model"]["physics"]["water_use"] = {"value": 1}
+            d["model"]["physics"]["water_use"] = {"value": "observed"}
             _set_all_daywat(d, 0.0)
         else:
-            d["model"]["physics"]["water_use"] = {"value": 0}
+            d["model"]["physics"]["water_use"] = {"value": "modelled"}
             _set_all_daywat(d, 0.0)
             d["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
         return d
@@ -1177,21 +1180,21 @@ def _make_snow_ohm_coef_spec(term: str) -> RequiredRuleSpec:
     def active_missing(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
         d["model"]["physics"]["snow"] = "enabled"
-        d["model"]["physics"]["storage_heat"] = {"value": 1}
+        d["model"]["physics"]["storage_heat"] = {"value": "ohm"}
         d["sites"][0]["properties"]["snow"]["ohm_coef"]["winter_wet"].pop(term, None)
         return d
 
     def inactive_snow_off(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
         d["model"]["physics"]["snow"] = "disabled"
-        d["model"]["physics"]["storage_heat"] = {"value": 1}
+        d["model"]["physics"]["storage_heat"] = {"value": "ohm"}
         d["sites"][0]["properties"]["snow"]["ohm_coef"]["winter_wet"].pop(term, None)
         return d
 
     def inactive_storage_observed(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
         d["model"]["physics"]["snow"] = "enabled"
-        d["model"]["physics"]["storage_heat"] = {"value": 0}
+        d["model"]["physics"]["storage_heat"] = {"value": "observed"}
         d["sites"][0]["properties"].pop("stebbs", None)
         d["sites"][0]["properties"]["snow"]["ohm_coef"]["winter_wet"].pop(term, None)
         return d
@@ -1199,7 +1202,7 @@ def _make_snow_ohm_coef_spec(term: str) -> RequiredRuleSpec:
     def active_valid(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
         d["model"]["physics"]["snow"] = "enabled"
-        d["model"]["physics"]["storage_heat"] = {"value": 1}
+        d["model"]["physics"]["storage_heat"] = {"value": "ohm"}
         return d
 
     return RequiredRuleSpec(
@@ -1223,7 +1226,7 @@ def _make_land_cover_ohm_coef_spec(term: str) -> RequiredRuleSpec:
 
     def active_missing(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
-        d["model"]["physics"]["storage_heat"] = {"value": 1}
+        d["model"]["physics"]["storage_heat"] = {"value": "ohm"}
         d["sites"][0]["properties"]["land_cover"]["paved"]["ohm_coef"][
             "summer_dry"
         ].pop(term, None)
@@ -1231,7 +1234,7 @@ def _make_land_cover_ohm_coef_spec(term: str) -> RequiredRuleSpec:
 
     def active_explicit_null(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
-        d["model"]["physics"]["storage_heat"] = {"value": 1}
+        d["model"]["physics"]["storage_heat"] = {"value": "ohm"}
         d["sites"][0]["properties"]["land_cover"]["paved"]["ohm_coef"]["summer_dry"][
             term
         ] = {"value": None}
@@ -1239,7 +1242,7 @@ def _make_land_cover_ohm_coef_spec(term: str) -> RequiredRuleSpec:
 
     def inactive_missing(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
-        d["model"]["physics"]["storage_heat"] = {"value": 0}
+        d["model"]["physics"]["storage_heat"] = {"value": "observed"}
         d["sites"][0]["properties"].pop("stebbs", None)
         d["sites"][0]["properties"]["land_cover"]["paved"]["ohm_coef"][
             "summer_dry"
@@ -1248,7 +1251,7 @@ def _make_land_cover_ohm_coef_spec(term: str) -> RequiredRuleSpec:
 
     def active_valid(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
-        d["model"]["physics"]["storage_heat"] = {"value": 1}
+        d["model"]["physics"]["storage_heat"] = {"value": "ohm"}
         return d
 
     return RequiredRuleSpec(
@@ -1276,6 +1279,7 @@ def _make_co2_scalar_spec(
     def _base(base: dict[str, Any], em_code: int) -> dict[str, Any]:
         d = copy.deepcopy(base)
         d["model"]["physics"]["emissions"] = {"value": em_code}
+        respell_options(d)
         if em_code >= 11:
             d["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
                 "emission_co2_point_source"
@@ -1474,8 +1478,8 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
                 lambda base, _f=field: (
                     (d := copy.deepcopy(base)),
                     d["model"]["physics"].update({
-                        "roughness_length_momentum": {"value": 2},
-                        "roughness_sublayer": {"value": 1},
+                        "roughness_length_momentum": {"value": "variable"},
+                        "roughness_sublayer": {"value": "HF08"},
                     }),
                     d["sites"][0]["properties"].pop(_f, None),
                 )[0]
@@ -1492,8 +1496,8 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
         )
         for field in ("z0m_in", "zdm_in")
         for branch, mom, rsl, active_label in (
-            ("fixed_mom", 1, 1, "roughness_length_momentum=1 (RSL=1)"),
-            ("non_rst", 2, 2, "roughness_sublayer!=1 (momentum=2)"),
+            ("fixed_mom", "fixed", "HF08", "roughness_length_momentum=1 (RSL=1)"),
+            ("non_rst", "variable", "variable", "roughness_sublayer!=1 (momentum=2)"),
         )
     ),
     RequiredRuleSpec(

@@ -15,40 +15,41 @@ model:
     sw_dn_direct_frac:
       value: 0.45
     net_radiation:
-      value: 1
+      narp:
+        ldown: observed
     emissions:
-      value: 2
+      heat: J11
     storage_heat:
-      value: 1
+      value: ohm
     ohm_inc_qf:
-      value: 0
+      value: exclude
     roughness_length_momentum:
-      value: 1
+      value: fixed
     roughness_length_heat:
-      value: 2
+      value: K09
     stability:
-      value: 3
+      value: CN98
     soil_moisture:
-      value: 0
+      value: modelled
     water_use:
-      value: 0
+      value: modelled
     roughness_sublayer:
-      value: 2
+      value: variable
     frontal_area_index:
-      value: 0
+      value: observed
     roughness_sublayer_level:
-      value: 1
+      value: basic
     surface_conductance:
-      value: 2
+      value: W16
     snow_use:
-      value: 0
+      value: disabled
     stebbs:
       enabled:
         value: false
       capacitance:
-        value: 0
+        value: default
       setpoint:
-        value: 0
+        value: constant
 sites:
 - name: test site
   gridiv: 09_22_01_02

@@ -29,8 +29,10 @@ kernel:
     stops: 3
     refused_by: [data_model, forcing_height_above_roughness, forcing_height_above_computed_roughness, forcing_height]
     known_gap: >-
-      With roughness method 4, the displacement height itself is negative where
-      buildings and trees cover about 1 % of the site or less, whatever z is.
+      With roughness method 4, the displacement height itself is negative,
+      whatever z is, where the plan area index is about 0.011 or less. Trees
+      count by one minus their porosity, so a site with up to about 11 % of
+      deciduous trees can get there when the leaves fall.
   17:  # z - zd not above the roughness length
     stops: 1
     refused_by: [forcing_height_above_roughness, forcing_height_above_computed_roughness, forcing_height]

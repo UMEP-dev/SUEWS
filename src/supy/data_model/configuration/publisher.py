@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 from typing import Dict, Any, Optional
 import argparse
+import re
 import sys
 from datetime import datetime
 
@@ -24,6 +25,15 @@ from ...constants import SEC_PER_HOUR
 from ..core import SUEWSConfig
 from ..core._yaml_io import load_user_yaml
 from ..core.hydro import DRAINAGE_COEFFICIENT_REQUIREMENT
+from ..core.physics_families import (
+    MODEL_PHYSICS_ENUM_FIELDS,
+    PHYSICS_FAMILIES,
+    PHYSICS_PUBLIC_KEY_ALIASES,
+    REFUSED_CODES,
+    STEBBS_PHYSICS_ENUM_FIELDS,
+    STEBBS_PUBLIC_KEY_ALIASES,
+)
+from ..core.physics_written import WRITTEN_FORMS, option_text
 from .version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
 
@@ -163,10 +173,102 @@ def generate_json_schema(
     if version in SCHEMA_VERSIONS and Version(version) < Version("2026.6.dev29"):
         _restore_historical_site_scalar_defaults(schema["$defs"])
 
+    # Physics options are written by name, not by code, from dev33 (gh#2913).
+    # A collapsed label such as 2026.5.dev5 is unlisted but older all the same.
+    if Version(version) >= Version("2026.6.dev33"):
+        _describe_named_physics_options(schema["$defs"])
+
     # Add examples
     schema["examples"] = [_get_minimal_example(version)]
 
     return schema
+
+
+def _name_options_in_text(field: str, text: str) -> str:
+    """Give each option in the description of *field* its written form.
+
+    The descriptions list the options as ``0 (OBSERVED) = ...``. An option
+    without a written form, or one the model refuses, is left out.
+    """
+    lead, marker, options = text.partition("Options: ")
+    if not marker:
+        return text
+    parts = re.split(r"(?:^|; )(\d+) \(\w+\) = ", options)
+    named = [
+        f"`{option_text(field, int(code))}` = {meaning}"
+        for code, meaning in zip(parts[1::2], parts[2::2], strict=True)
+        if int(code) in WRITTEN_FORMS[field]
+        and int(code) not in REFUSED_CODES.get(field, ())
+    ]
+    return f"{lead}{marker}{'; '.join(named)}"
+
+
+def _describe_named_physics_options(definitions: Dict[str, Any]) -> None:
+    """Describe each physics option by its written forms instead of its codes.
+
+    The models hold an option as an integer code, so their own schema lists
+    integers, which a configuration may no longer give. ``enum`` lists the
+    written forms for editors to offer; any other name or mapping is left to
+    the loader, which also reads aliases. A number is refused, alone, as
+    ``value`` or under a family tag, which only ever took a code. An option
+    with a public spelling (``snow``) is described under both keys. The code
+    definitions nothing refers to any more are dropped.
+    """
+    replaced = set()
+    for model, fields, aliases in (
+        ("ModelPhysics", MODEL_PHYSICS_ENUM_FIELDS, PHYSICS_PUBLIC_KEY_ALIASES),
+        ("StebbsPhysics", STEBBS_PHYSICS_ENUM_FIELDS, STEBBS_PUBLIC_KEY_ALIASES),
+    ):
+        properties = definitions.get(model, {}).get("properties", {})
+        for field in fields:
+            entry = properties.get(field)
+            if entry is None:
+                continue
+            forms = {
+                code: form
+                for code, form in WRITTEN_FORMS[field].items()
+                if code not in REFUSED_CODES.get(field, ())
+            }
+            for option in entry["anyOf"]:
+                name = option.get("$ref", "").rpartition("/")[2]
+                replaced |= {name, name.removeprefix("RefValue_").removesuffix("_")}
+            entry["anyOf"] = [
+                {"enum": deepcopy(list(forms.values()))},
+                {"type": ["string", "boolean"]},
+                {
+                    "type": "object",
+                    "properties": {
+                        "value": {"not": {"type": "number"}},
+                        **{
+                            family: {
+                                "not": {"required": ["value"]},
+                                "properties": {
+                                    "include_qf": {
+                                        "not": {
+                                            "anyOf": [
+                                                {"type": "number"},
+                                                {"enum": ["0", "1"]},
+                                            ]
+                                        }
+                                    }
+                                },
+                            }
+                            for family in PHYSICS_FAMILIES.get(field, ())
+                        },
+                    },
+                },
+                *(option for option in entry["anyOf"] if option == {"type": "null"}),
+            ]
+            entry["description"] = _name_options_in_text(field, entry["description"])
+            if entry.get("default") in forms:
+                entry["default"] = deepcopy(forms[entry["default"]])
+        for public, field in aliases.items():
+            if field in fields and field in properties:
+                properties.setdefault(public, deepcopy(properties[field]))
+    kept = json.dumps({k: v for k, v in definitions.items() if k not in replaced})
+    for name in replaced & definitions.keys():
+        if f'"#/$defs/{name}"' not in kept:
+            del definitions[name]
 
 
 def _restore_historical_narp_trans_site(definitions: Dict[str, Any]) -> None:

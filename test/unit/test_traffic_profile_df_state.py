@@ -25,6 +25,7 @@ from supy.data_model.core.human_activity import (
     _hourly_profile_to_df_state_cols,  # ruff: ignore[import-private-name]
 )
 from supy.data_model.core.profile import HourlyProfile
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.unit,
@@ -50,6 +51,7 @@ def sample_dict() -> dict:
 def _with_traffic(sample: dict, emissions: int, days: dict) -> dict:
     data = copy.deepcopy(sample)
     data["model"]["physics"]["emissions"] = {"value": emissions}
+    respell_options(data)
     co2 = data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"]
     co2["profile_traffic_24hr"].update(days)
     return data
@@ -107,7 +109,7 @@ def test_unread_partial_null_day_is_not_filled(sample_dict):
     """A day with only some slots null is not a fully null day and is exported as given."""
     # ARRANGE
     data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["emissions"] = {"value": 2}
+    data["model"]["physics"]["emissions"] = {"heat": "J11"}
     co2 = data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"]
     expected = dict(co2["profile_traffic_24hr"]["working_day"])
     co2["profile_traffic_24hr"]["working_day"]["7"] = None
@@ -182,6 +184,7 @@ def test_co2_export_stays_strict_where_not_unread_while_active(sample_dict, emis
     # ARRANGE
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"]["emissions"] = {"value": emissions}
+    respell_options(data)
     cfg = SUEWSConfig.from_dict(data)
     co2 = cfg.sites[0].properties.anthropogenic_emissions.co2
     _inject_null_working_day(co2)
@@ -208,6 +211,7 @@ def test_co2_export_fills_where_unread_while_active(sample_dict, emissions):
     # ARRANGE
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"]["emissions"] = {"value": emissions}
+    respell_options(data)
     cfg = SUEWSConfig.from_dict(data)  # held: the CO2 block keeps only a weak reference
     co2 = cfg.sites[0].properties.anthropogenic_emissions.co2
     _inject_null_working_day(co2)

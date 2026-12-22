@@ -330,7 +330,7 @@ def test_legacy_table_stebbsmethod_maps_1_and_2_to_enabled(
 @pytest.mark.parametrize(
     "stebbs_block",
     [
-        {"enabled": True, "capacitance": 0, "setpoint": 0},
+        {"enabled": True, "capacitance": "default", "setpoint": "constant"},
         2,
     ],
     ids=["nested_enabled", "legacy_flat_code_2"],
@@ -339,7 +339,7 @@ def test_all_eight_stebbs_checks_apply_whenever_stebbs_enabled(
     stebbs_block: object,
 ) -> None:
     cfg = _load_sample_raw()
-    cfg["model"]["physics"]["net_radiation"] = 1003
+    cfg["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "air"}}
     cfg["model"]["physics"]["stebbs"] = deepcopy(stebbs_block)
 
     props = cfg["sites"][0]["properties"]
@@ -417,13 +417,13 @@ def test_all_eight_stebbs_checks_apply_whenever_stebbs_enabled(
     c7["sites"][0]["properties"]["building_archetype"]["ratio_window_to_wall"] = 1.0
     assert plan_stebbsmethod_wwr_patches(c7).patches
     if isinstance(c7["model"]["physics"]["stebbs"], dict):
-        c7["model"]["physics"]["stebbs"]["same_albedo_wall"] = 1
+        c7["model"]["physics"]["stebbs"]["same_albedo_wall"] = "enabled"
         assert detect_wwr_same_surface_contradictions(c7)
 
     # 8. _validate_spartacus_building_height (nested enabled config)
     if isinstance(stebbs_block, dict):
         c8 = deepcopy(cfg)
-        c8["model"]["physics"]["storage_heat"] = 7
+        c8["model"]["physics"]["storage_heat"] = "stebbs"
         c8["sites"][0]["properties"]["land_cover"]["bldgs"]["bldgh"] = 15.0
         c8["sites"][0]["properties"]["vertical_layers"]["nlayer"] = 2
         c8["sites"][0]["properties"]["vertical_layers"]["height"] = [0.0, 10.0, 20.0]
@@ -507,7 +507,7 @@ def test_validate_config_scheduled_setpoint_bounds_warn_without_blocking(
 ) -> None:
     """Public validate_config witness for scheduled setpoint warnings vs errors."""
     base = _load_stebbs_fixture_raw()
-    base["model"]["physics"]["stebbs"]["setpoint"] = {"value": 2}
+    base["model"]["physics"]["stebbs"]["setpoint"] = {"value": "scheduled"}
 
     # Finite boundary temperatures (30.0 degC heating, 15.0 degC cooling) warn
     # without blocking config_runnable readiness.
@@ -567,7 +567,7 @@ def test_validate_config_scheduled_setpoint_bounds_warn_without_blocking(
 
     # Active STEBBS physically inconsistent input stays a blocking ERROR.
     inconsistent_cfg = deepcopy(base)
-    inconsistent_cfg["model"]["physics"]["stebbs"]["setpoint"] = {"value": 0}
+    inconsistent_cfg["model"]["physics"]["stebbs"]["setpoint"] = {"value": "constant"}
     inconsistent_cfg["sites"][0]["properties"]["building_archetype"][
         "ratio_building_footprint"
     ] = {"value": 1.5}

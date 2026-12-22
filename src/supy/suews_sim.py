@@ -54,9 +54,14 @@ from ._save import (
 from ._supy_module import _save_supy
 from .constants import SEC_PER_HOUR
 from .data_model import RefValue
+from .data_model.configuration.version import CURRENT_SCHEMA_VERSION
 from .data_model.core import SUEWSConfig
 from .data_model.core.df_column_renames import ANOHM_COLUMNS
 from .data_model.core.model import OutputControl, check_stream_chunk
+from .data_model.core.physics_written import (
+    refuse_numeric_option_codes,
+    respell_options,
+)
 from .data_model.output.former_names import former_name_hint
 
 # Import new OOP classes
@@ -294,6 +299,9 @@ class SUEWSSimulation:
                 patched_paths: set[str] = set()
                 seeded_containers: set[str] = set()
                 derived_alb_refs: dict[str, bool] = {}
+                # A patch with an older label is converted below, codes included.
+                if config.get("schema_version") in (None, CURRENT_SCHEMA_VERSION):
+                    refuse_numeric_option_codes(config, is_patch=True)
                 merged = self._merge_config_updates(
                     self._config,
                     config,
@@ -301,6 +309,8 @@ class SUEWSSimulation:
                     seeded_containers_out=seeded_containers,
                     derived_alb_refs_out=derived_alb_refs,
                 )
+                # The dumped configuration carries codes the user never wrote.
+                respell_options(merged)
                 candidate = SUEWSConfig.from_dict(
                     merged,
                     yaml_path=str(self._config_path) if self._config_path else None,

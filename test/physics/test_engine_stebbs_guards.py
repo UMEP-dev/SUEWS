@@ -17,6 +17,7 @@ import pytest
 
 from supy import SUEWSSimulation
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.physics,
@@ -54,6 +55,7 @@ def test_inactive_stebbs_relaxed_config_matches_baseline_bit_identically(
     ).df
 
     base_dict = control_sim.config.model_dump(mode="json", round_trip=True)
+    respell_options(base_dict)
 
     # Case 1: Nested disabled STEBBS with placeholder switches & relaxed properties/archetype.
     relaxed_nested = copy.deepcopy(base_dict)
@@ -124,8 +126,9 @@ def test_active_constant_setpoint_nullified_profiles_run_bit_identically(
     control_sim = short_sample_sim()
     df_forcing = control_sim.forcing.df.iloc[:12].copy()
     base_dict = control_sim.config.model_dump(mode="json", round_trip=True)
+    respell_options(base_dict)
     base_dict["model"]["physics"]["stebbs"]["enabled"] = True
-    base_dict["model"]["physics"]["stebbs"]["setpoint"] = 0
+    base_dict["model"]["physics"]["stebbs"]["setpoint"] = "constant"
 
     baseline_active = _run_variant(base_dict, df_forcing)
 

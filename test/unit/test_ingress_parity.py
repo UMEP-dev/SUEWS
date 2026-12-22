@@ -2057,8 +2057,12 @@ def test_r20_ranking_fault_is_not_a_graph_error(monkeypatch):
         raise ValueError("ranking fault")
 
     monkeypatch.setattr(engine, "_ranked_copy", broken)
-    with pytest.raises(ValueError, match="ranking fault"):
-        validate_config({})
+    report = validate_config({})
+    assert [(issue.code, issue.rule_id) for issue in report.errors] == [
+        ("validator.internal_error", "pipeline_exception")
+    ]
+    assert "ranking fault" in report.errors[0].message
+    assert report.verdict == "incomplete"
 
 
 class _LeafEnum(Enum):
@@ -2288,8 +2292,8 @@ def test_r20_legacy_wrapped_boolean_is_valid(key):
 
 
 def test_r20_policy_stop_retains_displaced_error(tmp_path):
-    data = _displaced_config(1, "include_qf", "bogus")
-    data["model"]["physics"]["snow"] = 1
+    data = _displaced_config("ohm", "include_qf", "bogus")
+    data["model"]["physics"]["snow"] = "enabled"
     path = tmp_path / "in.yml"
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
     result = CliRunner().invoke(cli, ["--format", "json", "--stop-on-error", str(path)])
@@ -3128,7 +3132,7 @@ def test_r26_retired_parameter_comment(tmp_path):
     [updated] = tmp_path.glob("updated*.yml")
     rendered = updated.read_text(encoding="utf-8")
     stebbs = yaml.safe_load(rendered)["model"]["physics"]["stebbs"]
-    assert "parameters" not in stebbs and stebbs["capacitance"] == {"value": 1}
+    assert "parameters" not in stebbs and stebbs["capacitance"] == "provided"
     assert "Parameter source selected by survey" not in rendered
     assert "tstep: bad # keep this note" in rendered
 

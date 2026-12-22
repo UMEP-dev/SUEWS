@@ -43,6 +43,7 @@ from supy.data_model.validation.read_conditions import (
     ReadConditionError,
     compile_activation_graph,
 )
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.unit,
@@ -413,7 +414,9 @@ def _admissible(edits: dict) -> SUEWSConfig:
     mapping = _baseline()
     for at, value in edits.items():
         _set(mapping, at, value)
-    report = validate_config(deepcopy(mapping), mode="dev", science_fixes="off")
+    written = deepcopy(mapping)
+    respell_options(written)  # the edits give codes; a file gives names (gh#2913)
+    report = validate_config(written, mode="dev", science_fixes="off")
     if not report.is_config_runnable:
         reasons = [getattr(e, "message", str(e)) for e in report.errors]
         pytest.fail(f"the model refuses this setting ({report.verdict}): {reasons}")

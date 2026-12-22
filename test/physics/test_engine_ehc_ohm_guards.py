@@ -12,6 +12,7 @@ import yaml
 
 from supy import SUEWSSimulation
 from supy.data_model import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.physics,
@@ -50,7 +51,8 @@ def _base_ehc_dict() -> dict:
     """SPARTACUS + EHC fixture configuration trimmed to a short 12-hour run."""
     fixture = PROJECT_ROOT / "test" / "fixtures" / "bridge" / "stebbs_resolved.yml"
     doc = yaml.safe_load(fixture.read_text(encoding="utf-8"))
-    doc["model"]["physics"]["storage_heat"] = {"value": 5}
+    respell_options(doc)
+    doc["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     doc["model"]["control"]["start_time"] = "2012-01-01 00:05:00"
     doc["model"]["control"]["end_time"] = "2012-01-01 12:00:00"
     doc["model"]["control"]["output"]["freq"] = 3600
@@ -89,7 +91,7 @@ def _relax_inactive_ehc_and_vl(doc: dict) -> None:
 
 def _relax_inactive_snow_profile(doc: dict) -> None:
     doc["model"]["physics"].pop("snow", None)
-    doc["model"]["physics"]["snow_use"] = 0
+    doc["model"]["physics"]["snow_use"] = "disabled"
     doc["sites"][0]["properties"]["snow"]["snow_profile_24hr"] = None
 
 
@@ -98,10 +100,10 @@ def test_native_inactive_ehc_spartacus_vl_lambda_c_snow_bit_identical(
 ) -> None:
     """Relaxing inactive EHC, SPARTACUS, vertical_layers, lambda_c, and snow profile preserves bit-identical output."""
     base_doc = deepcopy(_base_sample_dict)
-    base_doc["model"]["physics"]["storage_heat"] = 1
-    base_doc["model"]["physics"]["net_radiation"] = 3
+    base_doc["model"]["physics"]["storage_heat"] = "ohm"
+    base_doc["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     base_doc["model"]["physics"].pop("snow", None)
-    base_doc["model"]["physics"]["snow_use"] = 0
+    base_doc["model"]["physics"]["snow_use"] = "disabled"
 
     relaxed_doc = deepcopy(base_doc)
     _relax_inactive_ehc_and_vl(relaxed_doc)
@@ -120,7 +122,7 @@ def test_native_inactive_ohm_inc_qf_under_observed_and_ehc_bit_identical(
     forcing_with_qs = _short_forcing_df.copy()
     forcing_with_qs["qs"] = 10.0
     obs_base = deepcopy(_base_sample_dict)
-    obs_base["model"]["physics"]["storage_heat"] = 0
+    obs_base["model"]["physics"]["storage_heat"] = "observed"
     obs_relaxed = deepcopy(obs_base)
     obs_relaxed["model"]["physics"]["ohm_inc_qf"] = None
     pdt.assert_frame_equal(
@@ -152,8 +154,8 @@ def test_native_inactive_emissions_irrigation_roughness_narp_bit_identical(
     forcing_em = _short_forcing_df.copy()
     forcing_em["qf"] = 10.0
     base_em = deepcopy(_base_sample_dict)
-    base_em["model"]["physics"]["emissions"] = 0
-    base_em["model"]["physics"]["water_use"] = 0
+    base_em["model"]["physics"]["emissions"] = "observed"
+    base_em["model"]["physics"]["water_use"] = "modelled"
     for day in (
         "monday",
         "tuesday",
@@ -187,9 +189,9 @@ def test_native_inactive_emissions_irrigation_roughness_narp_bit_identical(
     forcing_qn = _short_forcing_df.copy()
     forcing_qn["qn"] = 50.0
     base_site = deepcopy(_base_sample_dict)
-    base_site["model"]["physics"]["roughness_length_momentum"] = 2
-    base_site["model"]["physics"]["roughness_sublayer"] = 1
-    base_site["model"]["physics"]["net_radiation"] = 0
+    base_site["model"]["physics"]["roughness_length_momentum"] = "variable"
+    base_site["model"]["physics"]["roughness_sublayer"] = "HF08"
+    base_site["model"]["physics"]["net_radiation"] = "observed"
     relaxed_site = deepcopy(base_site)
     props = relaxed_site["sites"][0]["properties"]
     props["z0m_in"] = None
@@ -202,8 +204,8 @@ def test_native_inactive_emissions_irrigation_roughness_narp_bit_identical(
 
     # 3. Inactive n_buildings/h_std under MOST (rsl=0) with net_radiation=3
     base_most = deepcopy(_base_sample_dict)
-    base_most["model"]["physics"]["roughness_sublayer"] = 0
-    base_most["model"]["physics"]["net_radiation"] = 3
+    base_most["model"]["physics"]["roughness_sublayer"] = "most"
+    base_most["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     relaxed_most = deepcopy(base_most)
     relaxed_most["sites"][0]["properties"]["n_buildings"] = None
     relaxed_most["sites"][0]["properties"]["h_std"] = None
@@ -217,7 +219,7 @@ def test_native_inactive_emissions_irrigation_roughness_narp_bit_identical(
     # runofftowater, and (even when snow_use == 1) snow_profile_24hr.
     base_water = deepcopy(_base_sample_dict)
     base_water["model"]["physics"].pop("snow", None)
-    base_water["model"]["physics"]["snow_use"] = 1
+    base_water["model"]["physics"]["snow_use"] = "enabled"
     lc = base_water["sites"][0]["properties"]["land_cover"]
     for surf in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil"):
         lc[surf]["sfr"] = 0.0

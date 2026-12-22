@@ -492,7 +492,7 @@ def test_bridge_forced_rsl_zero_pai_raises_code_114_and_recovers(
     baseline = rust.run_suews_multi([json.dumps(valid_cfg)], forcing_flat, n_steps, 1)
 
     zero_pai_cfg = copy.deepcopy(valid_cfg)
-    zero_pai_cfg["model"]["physics"]["roughness_sublayer"] = {"value": 1}
+    zero_pai_cfg["model"]["physics"]["roughness_sublayer"] = {"value": "HF08"}
     lc = zero_pai_cfg["sites"][0]["properties"]["land_cover"]
     lc["paved"]["sfr"] = {"value": 1.0}
     for key in ("bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
@@ -573,7 +573,7 @@ def _benchmark_cli_config(tmp_path: Path) -> tuple[dict, Path]:
 def test_suews_run_cli_refuses_forced_rsl_zero_pai(cli_runner, tmp_path, monkeypatch):
     """``suews-run`` exits non-zero naming the rule and writes no output files."""
     config, path_config = _benchmark_cli_config(tmp_path)
-    config["model"]["physics"]["roughness_sublayer"] = {"value": 1}
+    config["model"]["physics"]["roughness_sublayer"] = {"value": "HF08"}
     land_cover = config["sites"][0]["properties"]["land_cover"]
     for key in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
         land_cover[key]["sfr"] = {"value": 1.0 if key == "paved" else 0.0}
@@ -679,7 +679,7 @@ def test_suews_engine_cli_forced_rsl_zero_pai_fails_with_code_114(tmp_path):
     """Standalone ``suews-engine run`` exits non-zero with code 114 and no output."""
 
     def forced_rsl_zero_pai(cfg):
-        cfg["model"]["physics"]["roughness_sublayer"] = {"value": 1}
+        cfg["model"]["physics"]["roughness_sublayer"] = {"value": "HF08"}
         land_cover = cfg["sites"][0]["properties"]["land_cover"]
         for key in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
             land_cover[key]["sfr"] = {"value": 1.0 if key == "paved" else 0.0}

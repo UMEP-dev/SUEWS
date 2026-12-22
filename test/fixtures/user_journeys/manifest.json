@@ -1,9 +1,9 @@
 {
   "source_commit": "fdf182f39a017a9e8293584d24bf3aefbf41b6ae",
-  "schema": "2026.6.dev32",
+  "schema": "2026.6.dev33",
   "package_files": {
     "sample_data/Kc_2012_data_60.txt": "19e2d62d979574e5321ab086e54d3eecfff8001422f61b07ba8d6775760306f8",
-    "sample_data/sample_config.yml": "93897b613be311e14317a8472d7356d43d7eda4402f627936653ad56a31ada4a"
+    "sample_data/sample_config.yml": "f6cf359f26fc7959319fca746901b561dd522da531c5e9600f6bd511cd232b4c"
   },
   "documents": [
     {
@@ -16,7 +16,7 @@
       "path": "docs/source/inputs/transition_guide.rst",
       "start": ".. _yaml_schema_migrations:",
       "end": ".. _schema_dev28_stebbs_parameters_retired:",
-      "sha256": "49b675f1d563d4d432b30e55d2b3d2a3ae8244c0764e2433a8020512f0b0b253"
+      "sha256": "6dfcf1627d46eee62193ae888db668e4479bdda4932af5947260aa0902a2e11d"
     },
     {
       "path": "docs/source/inputs/transition_guide.rst",

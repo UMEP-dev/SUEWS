@@ -172,7 +172,7 @@ def test_stability_profile_combinations(method, rsl, sample_config_loaded, sampl
     run_options = dict(start_date=forcing.index[0], end_date=forcing.index[-1], n_jobs=1)
 
     if method == 2 and rsl != 0:
-        with pytest.raises(ValueError, match="profile needs stability 3 or 4"):
+        with pytest.raises(ValueError, match="profile needs stability CN98 or BH71"):
             simulation.run(**run_options)
     else:
         output = simulation.run(**run_options).df

@@ -40,6 +40,7 @@ from supy.data_model.validation.pipeline.patches import (
     plan_model_dependent_nullification_patches,
 )
 from supy.data_model.validation.read_conditions import compile_activation_graph
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -93,6 +94,7 @@ def _edit(anchors, anchor, path, value, physics=None):
     """Copy *anchor*, update *physics*, then omit, bare-null or wrap-null *path*."""
     data = copy.deepcopy(anchors[anchor])
     data["model"]["physics"].update(physics or {})
+    respell_options(data)
     parent_path, key = path.rsplit(".", 1)
     parent = _node(data, parent_path)
     if value is OMIT:
@@ -240,7 +242,7 @@ def test_unread_ohm_coef_accepted(anchors, anchor, storage_heat, value):
 )
 def test_stebbs_building_ohm_inputs_accepted(anchors, path, value):
     """Under 7 STEBBS supplies the building QS, so its OHM row is never read."""
-    data = _edit(anchors, EHC, path, value, {"storage_heat": {"value": 7}})
+    data = _edit(anchors, EHC, path, value, {"storage_heat": {"value": "stebbs"}})
     SUEWSConfig.from_dict(data).validate_for_engine()
 
 
@@ -309,14 +311,14 @@ def test_heat_method_reads_heat_metabolism(anchors, field):
 @pytest.mark.parametrize("field", CO2_SCALARS)
 def test_no_emissions_accepts_missing_scalar(anchors, field):
     """With emissions 0 none of the scalars is read."""
-    data = _edit(anchors, BASELINE, f"{CO2}.{field}", None, {"emissions": {"value": 0}})
+    data = _edit(anchors, BASELINE, f"{CO2}.{field}", None, {"emissions": {"value": "observed"}})
     SUEWSConfig.from_dict(data).validate_for_engine()
 
 
 @pytest.mark.parametrize("field", (VEHICLE, *HEAT_METAB))
 def test_statistical_heat_method_rejects_null_qf_scalar(anchors, field):
     """Heat digit 4-6 builds QF from the vehicle energy factor and heat metabolism."""
-    data = _edit(anchors, BASELINE, f"{CO2}.{field}", None, {"emissions": {"value": 4}})
+    data = _edit(anchors, BASELINE, f"{CO2}.{field}", None, {"emissions": {"heat": "L11", "co2": {"anthropogenic": "detailed"}}})
     with pytest.raises(ValueError, match=_co2_label(field)):
         SUEWSConfig.from_dict(data)
 
@@ -328,7 +330,7 @@ def test_statistical_heat_method_does_not_check_co2_only_scalar(anchors):
         BASELINE,
         f"{CO2}.emission_factor_co2_fuel",
         None,
-        {"emissions": {"value": 4}},
+        {"emissions": {"heat": "L11", "co2": {"anthropogenic": "detailed"}}},
     )
     SUEWSConfig.from_dict(data)
 
@@ -492,7 +494,7 @@ def test_type_traffic_rate_omission_rejected_at_handoff_under_detailed_method(an
         CO2_ANCHOR,
         f"{CO2}.type_traffic_rate",
         OMIT,
-        {"emissions": {"value": 14}},
+        {"emissions": {"heat": "L11", "co2": {"anthropogenic": "detailed", "biogenic": "rectangular"}}},
     )
     cfg = SUEWSConfig.from_dict(data)
     with pytest.raises(ValueError, match=_co2_label("type_traffic_rate")):
@@ -521,7 +523,7 @@ def test_ohm_threshold_null_rejected_even_when_sfr_zero(anchors):
         BASELINE,
         f"{LC}.bsoil.ohm_threshold_summer_winter",
         BARE_NULL,
-        {"storage_heat": {"value": 1}},
+        {"storage_heat": {"value": "ohm"}},
     )
     # Set bsoil sfr to 0 while keeping surface fractions summing to 1.
     lc = data["sites"][0]["properties"]["land_cover"]
@@ -566,13 +568,14 @@ def test_stebbs_annual_mean_air_temp_null_gating_by_storage_heat(
     for sh_code, extra_phys in [
         (0, {}),
         # 3 (AnOHM) is refused outright since its retirement (gh#2907).
-        (5, {"ehc_surface_coupling": {"value": 0}}),
+        (5, {"ehc_surface_coupling": {"value": "explicit"}}),
         (6, {}),
     ]:
         for bad_val in (None, {"value": None}, "TBD"):
             data_read = copy.deepcopy(anchors[BASELINE])
             data_read["model"]["physics"]["storage_heat"] = {"value": sh_code}
             data_read["model"]["physics"].update(extra_phys)
+            respell_options(data_read)
             data_read["sites"][0]["properties"][
                 "temperature_air_annual_mean"
             ] = bad_val
@@ -583,6 +586,7 @@ def test_stebbs_annual_mean_air_temp_null_gating_by_storage_heat(
         data_null_block = copy.deepcopy(anchors[BASELINE])
         data_null_block["model"]["physics"]["storage_heat"] = {"value": sh_code}
         data_null_block["model"]["physics"].update(extra_phys)
+        respell_options(data_null_block)
         data_null_block["sites"][0]["properties"]["stebbs"] = None
         SUEWSConfig.from_dict(data_null_block).validate_for_engine()
 
@@ -590,6 +594,7 @@ def test_stebbs_annual_mean_air_temp_null_gating_by_storage_heat(
         data_rt = copy.deepcopy(anchors[BASELINE])
         data_rt["model"]["physics"]["storage_heat"] = {"value": sh_code}
         data_rt["model"]["physics"].update(extra_phys)
+        respell_options(data_rt)
         data_rt["sites"][0]["properties"][
             "temperature_air_annual_mean"
         ] = {"value": 12.5}
@@ -606,6 +611,7 @@ def test_stebbs_annual_mean_air_temp_null_gating_by_storage_heat(
         for ok_val in (None, {"value": None}, "TBD"):
             data_skip = copy.deepcopy(anchors[BASELINE])
             data_skip["model"]["physics"]["storage_heat"] = {"value": sh_code}
+            respell_options(data_skip)
             data_skip["sites"][0]["properties"][
                 "temperature_air_annual_mean"
             ] = ok_val
@@ -613,6 +619,7 @@ def test_stebbs_annual_mean_air_temp_null_gating_by_storage_heat(
 
         data_skip_block = copy.deepcopy(anchors[BASELINE])
         data_skip_block["model"]["physics"]["storage_heat"] = {"value": sh_code}
+        respell_options(data_skip_block)
         data_skip_block["sites"][0]["properties"]["stebbs"] = None
         cfg_skip = SUEWSConfig.from_dict(data_skip_block)
         cfg_skip.validate_for_engine()
@@ -669,7 +676,7 @@ def test_annual_mean_activation_graph_matches_site_air_temperature_resolver():
 def test_bioco2_enh_fallback_collect_all_sentinel_vs_malformed_prerequisite(anchors):
     """Genuine -999 sentinel triggers fallback; malformed coefficient holds it back."""
     base = copy.deepcopy(anchors[CO2_ANCHOR])
-    base["model"]["physics"]["emissions"] = {"value": 32}
+    base["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "bellucco_general"}}
     base["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
         "emission_co2_point_source"
     ] = {"value": 0.0}

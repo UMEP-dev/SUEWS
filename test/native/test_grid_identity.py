@@ -21,6 +21,7 @@ from supy._run_rust import (  # ruff: ignore[import-private-name]
     run_suews_rust_with_state,
 )
 from supy.suews_checkpoint import SUEWSCheckpoint
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [pytest.mark.native, pytest.mark.contract("C-API", "C-RESTART", "C-ERROR")]
 
@@ -60,7 +61,9 @@ def _simulation(ids):
 @pytest.fixture(scope="module")
 def sample_config_data():
     """Load the source once; duplicate-label cases each mutate a private copy."""
-    return SUEWSSimulation.from_sample_data().config.model_dump(mode="json")
+    data = SUEWSSimulation.from_sample_data().config.model_dump(mode="json")
+    respell_options(data)
+    return data
 
 
 @pytest.fixture(scope="module")
@@ -117,6 +120,7 @@ def test_omitted_source_id_retains_default_one():
     """Allocation must not reinterpret the source model's default identifier."""
     sim = SUEWSSimulation.from_sample_data()
     data = sim.config.model_dump(mode="json")
+    respell_options(data)
     data["sites"][0].pop("gridiv")
     sim = SUEWSSimulation()
     sim.update_config(data, auto_load_forcing=False)
@@ -187,6 +191,7 @@ def test_source_validation_names_public_grid():
     """A failed source input is attributed to its public label before dispatch."""
     sim = _simulation([1, 2**53 + 1])
     data = sim.config.model_dump(mode="json", exclude_none=True)
+    respell_options(data)
     data["sites"][1]["properties"]["z"] = {"value": None}
     with pytest.raises(ValueError, match=str(2**53 + 1)):
         SUEWSSimulation().update_config(data, auto_load_forcing=False)

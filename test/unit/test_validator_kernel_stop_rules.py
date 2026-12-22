@@ -676,10 +676,10 @@ _COMPUTED_HEIGHT_CASES = _params(
     ),
     Case("evergreens-just-below", {**_EVERGREEN_HALF, f"{_Z}.value": 5.73}, (_Z,)),
     Case(
-        "codes-and-plain-scalars",
+        "lambdap-plain-scalars",
         {
-            _MOMENTUM: 4,
-            "model.physics.roughness_sublayer": 0,
+            _MOMENTUM: "lambdap_dependent",
+            "model.physics.roughness_sublayer": "most",
             **{
                 path.removesuffix(".value"): value
                 for path, value in {
@@ -1015,7 +1015,7 @@ def test_messages_name_the_facts_the_issues_ask_for() -> None:
             "forcing_height_above_computed_roughness",
             _TALL_DECIDUOUS,
             ("(9)", "displacement height (13.44 m)", "roughness length (1.921 m)")
-            + ("must exceed 15.36", "deciduous trees reaches 0.1"),
+            + ("must exceed 15.37", "deciduous trees reaches 0.1"),
             id="roughness",
         ),
         pytest.param(
@@ -1063,4 +1063,4 @@ def test_messages_name_the_heights_and_the_missing_canopy() -> None:
     (message,) = [i.message for i in report.errors if i.rule_id == "forced_rsl_canopy"]
     assert canopy["sites"][0]["name"] in message
     assert "plan area index 0" in message
-    assert "roughness_sublayer 2 (variable) or 0 (MOST)" in message
+    assert "roughness_sublayer: variable or most" in message

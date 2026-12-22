@@ -214,10 +214,10 @@ def _mutate_switch(
         physics["water_use"] = invalid_value
         cfg["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
     elif switch_pattern == "model.physics.ohm_inc_qf":
-        physics["storage_heat"] = {"value": 1}
+        physics["storage_heat"] = {"value": "ohm"}
         physics["ohm_inc_qf"] = invalid_value
     elif switch_pattern == "model.physics.ehc_surface_coupling":
-        physics["storage_heat"] = {"value": 5}
+        physics["storage_heat"] = {"value": "ehc"}
         physics["ehc_surface_coupling"] = invalid_value
     elif switch_pattern == "model.physics.stebbs.enabled":
         physics["stebbs"]["enabled"] = invalid_value
@@ -230,7 +230,7 @@ def _mutate_switch(
         physics[leaf] = invalid_value
     elif switch_pattern.startswith("sites.*.properties.irrigation.daywat."):
         day = switch_pattern.removeprefix("sites.*.properties.irrigation.daywat.")
-        physics["water_use"] = {"value": 0}
+        physics["water_use"] = {"value": "modelled"}
         cfg["sites"][0]["properties"]["irrigation"]["daywat"][day] = invalid_value
         written_path = f"sites[0].properties.irrigation.daywat.{day}"
     else:
@@ -715,7 +715,7 @@ def test_written_file_outputs_preserve_single_invalid_switch_error(
     [
         pytest.param(RCMethod.PARAMETERISE, id="enum"),
         pytest.param({"value": RCMethod.PARAMETERISE}, id="wrapped_enum"),
-        pytest.param(RefValue(value=2), id="ref_value_code"),
+        pytest.param(RefValue(value="parameterise"), id="ref_value_name"),
         pytest.param(
             RefValue[RCMethod](value=RCMethod.PARAMETERISE),
             id="ref_value_enum",
@@ -991,12 +991,12 @@ _ANY_SWITCH_ON_CASES: tuple[tuple[Any, ...], ...] = (
     ("E21", _physics_edit(_drop=("snow",), stebbs_enabled=False), "public", "completed", (), (), ()),
     ("E21b", _physics_edit(_drop=("stebbs.enabled",), snow="enabled"), "public", "completed", (), (_SNOW_MSG,), ()),
     ("E22", _physics_edit(_drop=("stebbs",), snow=999), "public", "blocked", (_SNOW,), (), (_SNOW,)),
-    ("E23", _physics_edit(stebbs_enabled="true", snow=1), "public", "completed", (), (_STEBBS_MSG, _SNOW_MSG), ()),
+    ("E23", _physics_edit(stebbs_enabled="true", snow="enabled"), "public", "completed", (), (_STEBBS_MSG, _SNOW_MSG), ()),
     ("E25", _physics_edit(_two_sites=True, stebbs_enabled=True, snow=999), "public", "completed", (), (_STEBBS_MSG,), (_SNOW,)),
     # Snow under both spellings with different values: the clash is reported on
     # its own and this rule reads the value written under ``snow``.
     ("clash-snow-on-stebbs-invalid", _physics_edit(stebbs_enabled="maybe", snow="enabled", snow_use="disabled"), "public", "completed", (), (_SNOW_MSG,), (_STEBBS,)),
-    ("clash-snow-on-stebbs-null", _physics_edit(stebbs_enabled=None, snow="enabled", snow_use=0), "public", "completed", (), (_SNOW_MSG,), (_STEBBS,)),
+    ("clash-snow-on-stebbs-null", _physics_edit(stebbs_enabled=None, snow="enabled", snow_use="disabled"), "public", "completed", (), (_SNOW_MSG,), (_STEBBS,)),
     ("clash-snow-off-stebbs-invalid", _physics_edit(stebbs_enabled="maybe", snow="disabled", snow_use="enabled"), "public", "blocked", (_STEBBS,), (), (_STEBBS,)),
     ("clash-snow-off-stebbs-on", _physics_edit(stebbs_enabled=True, snow="disabled", snow_use="enabled"), "public", "completed", (), (_STEBBS_MSG,), ()),
 )
@@ -1176,8 +1176,8 @@ def test_planners_without_errors_collector_run_when_enabled_and_block_invalid_sw
     cfg = _fresh_sample()
     stebbs = cfg["model"]["physics"]["stebbs"]
     stebbs["enabled"] = True
-    stebbs["capacitance"] = 0
-    stebbs["setpoint"] = 2
+    stebbs["capacitance"] = "default"
+    stebbs["setpoint"] = "scheduled"
     archetype = cfg["sites"][0]["properties"]["building_archetype"]
     archetype["fraction_heat_capacity_roof_external"] = 0.2
     archetype["setpoint_temperature_heating_air"] = 20.0
@@ -1284,7 +1284,7 @@ def test_deprecated_stebbs_same_switches_allow_null_and_block_on_malformed() -> 
 @pytest.mark.parametrize("raw,invalid", [
     (True, True), ({"value": True}, True), ([], True), (float("nan"), True),
     ({"value": "NaN"}, True), ({"value": 1, "extra": 2}, True),
-    ({"value": 1, "ref": 5}, True), (None, False), (1, False),
+    ({"value": 1, "ref": 5}, True), (None, False), (1, True),
     ("constant", False), (3.25, False),
 ])
 def test_r8_disabled_selector_publication(mode, leaf, raw, invalid):
@@ -1292,13 +1292,14 @@ def test_r8_disabled_selector_publication(mode, leaf, raw, invalid):
     # combination without repeatedly constructing unrelated site profiles.
     cfg = {"model": {"physics": {"stebbs": {"enabled": False, leaf: raw}}}}
     physics = cfg["model"]["physics"]
-    physics.update(storage_heat=0, ohm_inc_qf=None, ehc_surface_coupling=None)
+    physics.update(storage_heat="observed", ohm_inc_qf=None, ehc_surface_coupling=None)
     report = validate_config(cfg, mode=mode)
     errors = [
         i.yaml_path
         for i in _all_issues(report)
         if i.rule_id == "invalid_field_value" and i.category == "VALIDATOR"
     ]
-    if leaf.startswith("same_") and raw in (True, {"value": True}):
-        invalid = False
+    inner = raw.get("value") if isinstance(raw, dict) else raw
+    if leaf.startswith("same_") and inner is True:
+        invalid = False  # the option's own on state, not a code
     assert errors == ([f"model.physics.stebbs.{leaf}"] if invalid else [])

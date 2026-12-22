@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from supy import SUEWSSimulation
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.physics,
@@ -51,9 +52,9 @@ def test_2207_snow_ohm_error_reaches_suews_simulation_run(tmp_path: Path) -> Non
         {
             "model": {
                 "physics": {
-                    "net_radiation": 3,
-                    "snow_use": 1,
-                    "storage_heat": 1,
+                    "net_radiation": {"narp": {"ldown": "air"}},
+                    "snow_use": "enabled",
+                    "storage_heat": "ohm",
                 }
             }
         },
@@ -74,6 +75,7 @@ def test_2207_snow_ohm_error_reaches_suews_simulation_run(tmp_path: Path) -> Non
 
     # Case 2: YAML with omitted active winter_wet.a1 loaded into SUEWSSimulation and run()
     doc = sim_live.config.model_dump(mode="json")
+    respell_options(doc)
     doc["model"]["control"]["forcing"]["file"] = None
     doc["sites"][0]["properties"]["snow"]["ohm_coef"]["winter_wet"].pop("a1", None)
     cfg_path = tmp_path / "snow_ohm_missing_a1.yml"
@@ -110,8 +112,8 @@ def test_2214_retired_experimental_ehc_env_vars_ignored_when_controls_enabled(
             {
                 "model": {
                     "physics": {
-                        "net_radiation": {"value": 3},
-                        "storage_heat": {"value": 5},
+                        "net_radiation": {"narp": {"ldown": "air"}},
+                        "storage_heat": {"value": "ehc"},
                         "ehc_surface_coupling": coupling,
                     }
                 }

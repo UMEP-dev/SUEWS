@@ -19,7 +19,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .report_writer import REPORT_WRITER
-from .report_schema import PhaseReport
+from .report_schema import (
+    JSON_REPORT_WRITER,
+    SEVERITY_ERROR,
+    SEVERITY_WARNING,
+    Issue,
+    PhaseReport,
+    ValidationReport,
+)
+from ..problem_codes import INTERNAL_ERROR
 
 
 def input_name_error(user_yaml_file: str | Path) -> str | None:
@@ -282,16 +290,41 @@ def publish_validation_outputs(
     ABCOutputError
         If writing or publishing a file fails.
     """
-    from .renderers import render_text_report
-    from .report_schema import JSON_REPORT_WRITER, ValidationReport
+    return _write_outputs(
+        Path(user_yaml_file),
+        ValidationReport(phases=list(phases)),
+        document,
+        document_phases,
+        mode=mode,
+        science_fixes=science_fixes,
+    )
 
-    user_path = Path(user_yaml_file)
+
+def _write_outputs(
+    user_path: Path,
+    validation_report: ValidationReport,
+    document: str | None,
+    document_phases: Sequence[str],
+    *,
+    mode: str,
+    science_fixes: str,
+) -> ABCPipelineResult:
+    """Stage and replace the output files; see :func:`publish_validation_outputs`."""
+    from .renderers import render_text_report
+
     final_yaml = user_path.parent / f"updated_{user_path.name}"
     final_report = user_path.parent / f"report_{user_path.stem}.txt"
-    phases = list(phases)
+    phases = validation_report.phases
     workspace = Path(
         tempfile.mkdtemp(prefix=".suews-validate-", dir=user_path.parent)
     )
+    # The phases name the published files; a failed publication puts back
+    # what they named before, so that no report names a file never written.
+    path_fields = ("text_report_path", "json_report_path", "yaml_in", "yaml_out")
+    named_before = [
+        {name: getattr(report, name) for name in path_fields} for report in phases
+    ]
+    replacing = False
     try:
         staged_yaml = workspace / final_yaml.name
         staged_report = workspace / final_report.name
@@ -301,9 +334,7 @@ def publish_validation_outputs(
         REPORT_WRITER.write(
             staged_report,
             render_text_report(
-                ValidationReport(phases=phases),
-                mode=mode,
-                science_fixes=science_fixes,
+                validation_report, mode=mode, science_fixes=science_fixes
             ),
         )
         resolved_input = user_path.resolve()
@@ -321,18 +352,33 @@ def publish_validation_outputs(
                 if document is not None and report.phase in document_phases
                 else None
             )
-        JSON_REPORT_WRITER.write(
-            report_json_sidecar(staged_report),
-            ValidationReport(phases=phases),
-        )
+        JSON_REPORT_WRITER.write(report_json_sidecar(staged_report), validation_report)
         publish_map: dict[Path, Path | None] = {
             final_yaml: staged_yaml if document is not None else None,
             final_report: staged_report,
             report_json_sidecar(final_report): report_json_sidecar(staged_report),
         }
+        replacing = True
         _publish_abc_outputs(publish_map, workspace, final_report)
-    except OSError as exc:
-        raise ABCOutputError(exc, workspace) from exc
+    except BaseException as exc:
+        for report, before in zip(phases, named_before):
+            for name, value in before.items():
+                setattr(report, name, value)
+        if isinstance(exc, OSError):
+            raise ABCOutputError(exc, workspace) from exc
+        if not replacing:
+            # Nothing was replaced yet, so the workspace holds only staged
+            # copies.
+            shutil.rmtree(workspace, ignore_errors=True)
+        else:
+            # It may hold the only backups of earlier outputs: keep it, and
+            # say where it is.
+            exc.add_note(f"Evidence preserved at: {workspace}")
+            try:
+                exc.evidence_dir = workspace
+            except AttributeError:  # An exception type that takes no attributes.
+                pass
+        raise
     cleanup_warning = None
     try:
         shutil.rmtree(workspace)
@@ -344,6 +390,127 @@ def publish_validation_outputs(
         yaml_path=final_yaml if document is not None else None,
         evidence_dir=workspace if workspace.exists() else None,
         cleanup_warning=cleanup_warning,
+    )
+
+
+@dataclass(frozen=True)
+class PublicationResult:
+    """What :func:`publish` wrote, or why it wrote nothing.
+
+    Attributes
+    ----------
+    report_path, yaml_path : pathlib.Path or None
+        The published text report and updated YAML.
+    evidence_dir : pathlib.Path or None
+        The private workspace, when it was kept after a failure.
+    cleanup_issue : Issue or None
+        A warning that the workspace could not be removed after publishing.
+    failure : Issue or None
+        The finding for a failed publication.
+    exception : Exception or None
+        The exception behind *failure*.
+    """
+
+    report_path: Path | None = None
+    yaml_path: Path | None = None
+    evidence_dir: Path | None = None
+    cleanup_issue: Issue | None = None
+    failure: Issue | None = None
+    exception: Exception | None = None
+
+    @property
+    def written(self) -> bool:
+        """Whether the outputs were published."""
+        return self.report_path is not None
+
+
+def publication_issue(exc: BaseException, *, write: bool) -> Issue:
+    """Return the finding for a publication stopped by *exc*.
+
+    *write* says that writing the files failed, rather than rendering them.
+    """
+    notes = [str(note) for note in getattr(exc, "__notes__", ())]
+    message = "; ".join([str(exc) or type(exc).__name__, *notes])
+    if not write:
+        message = f"Publishing the validation outputs failed: {type(exc).__name__}: {message}"
+    return Issue(
+        phase="C",
+        severity=SEVERITY_ERROR,
+        code=INTERNAL_ERROR,
+        message=message,
+        category="PIPELINE",
+        verdict="incomplete",
+        rule_id="pipeline_exception",
+        _envelope_error="FILE_WRITE_ERROR" if write else None,
+    )
+
+
+def _cleanup_issue(result: ABCPipelineResult) -> Issue | None:
+    """Return the warning for a workspace left behind, or ``None``."""
+    if not result.cleanup_warning:
+        return None
+    evidence_note = (
+        f" Evidence preserved at: {result.evidence_dir}" if result.evidence_dir else ""
+    )
+    return Issue(
+        phase="C",
+        severity=SEVERITY_WARNING,
+        code="validator.cleanup_warning",
+        message=f"{result.cleanup_warning}{evidence_note}",
+        category="PIPELINE",
+        rule_id="cleanup_warning",
+    )
+
+
+def publish(report: ValidationReport) -> PublicationResult:
+    """Write the outputs of *report* beside its input, and say what happened.
+
+    *report* must come from :func:`~supy.data_model.validation.engine.validate`
+    with ``render_document=True``. A failure is returned, not raised, and
+    leaves the earlier outputs as they were, unless restoring them also
+    failed, which its message says; an interruption propagates. A
+    report whose run stopped before any document existed publishes nothing,
+    which is not a failure.
+
+    Raises
+    ------
+    ValueError
+        If the report was made without ``render_document=True``.
+    """
+    if not report._render_requested:
+        raise ValueError(
+            "publish() needs a report made with ValidationOptions(render_document=True)."
+        )
+    # A document that could not be rendered is a failure even when the run
+    # also stopped early, so it is looked at first.
+    if report._document_error is not None:
+        return PublicationResult(
+            failure=publication_issue(report._document_error, write=False),
+            exception=report._document_error,
+        )
+    document = report._document
+    if document is None and report._stopped_early:
+        return PublicationResult()
+    try:
+        result = _write_outputs(
+            report._source_path,
+            report,
+            document.text if document is not None else None,
+            document.phases if document is not None else (),
+            mode=report._render_mode,
+            science_fixes=report._render_science_fixes,
+        )
+    except Exception as exc:
+        return PublicationResult(
+            evidence_dir=getattr(exc, "evidence_dir", None),
+            failure=publication_issue(exc, write=isinstance(exc, OSError)),
+            exception=exc,
+        )
+    return PublicationResult(
+        report_path=result.report_path,
+        yaml_path=result.yaml_path,
+        evidence_dir=result.evidence_dir,
+        cleanup_issue=_cleanup_issue(result),
     )
 
 

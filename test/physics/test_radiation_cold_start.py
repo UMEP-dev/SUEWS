@@ -25,6 +25,7 @@ from supy.data_model.core.state import (
 )
 from supy.suews_checkpoint import SUEWSCheckpoint
 from supy.util.converter.yaml_upgrade import YamlUpgradeError, upgrade_yaml
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.physics,
@@ -45,7 +46,7 @@ class _ShortSample:
     _df_state: pd.DataFrame
 
     def raw(self) -> dict:
-        """A private copy of ``config.model_dump(mode="json")``."""
+        """A private copy of the model dump, with its options by name."""
         return deepcopy(self._raw)
 
     def resolved(self) -> dict:
@@ -78,9 +79,11 @@ def short_sample(short_sample_sim):
     """
     sim = short_sample_sim()
     config = sim.config
+    raw = config.model_dump(mode="json")
+    respell_options(raw)
     return _ShortSample(
         sim,
-        config.model_dump(mode="json"),
+        raw,
         yaml.safe_load(config_to_engine_yaml(config)),
         tuple(_prepare_forcing_block(sim.forcing.df.iloc[:2]).ravel().tolist()),
         config.to_df_state(),
@@ -197,7 +200,7 @@ def test_cold_metadata_all_rows_and_complete_checkpoint_continuation(
 ):
     sim = short_sample_sim()
     sim.update_config(
-        {"model": {"physics": {"storage_heat": 6}}}, auto_load_forcing=False
+        {"model": {"physics": {"storage_heat": "dyohm"}}}, auto_load_forcing=False
     )
     forcing = sim.forcing.df.iloc[:24]
     full = run(sim, forcing)
@@ -213,7 +216,7 @@ def test_cold_metadata_all_rows_and_complete_checkpoint_continuation(
     assert saved["run"]["initialisation"] == full.metadata["initialisation"]
     first = short_sample_sim()
     first.update_config(
-        {"model": {"physics": {"storage_heat": 6}}}, auto_load_forcing=False
+        {"model": {"physics": {"storage_heat": "dyohm"}}}, auto_load_forcing=False
     )
     run(first, forcing.iloc[:12])
     payload = deepcopy(first.checkpoint.grid_states)
@@ -238,7 +241,7 @@ def test_cold_metadata_all_rows_and_complete_checkpoint_continuation(
 def test_checkpoint_keeps_distinct_all_fourteen_memories(short_sample_sim, tmp_path):
     sim = short_sample_sim()
     sim.update_config(
-        {"model": {"physics": {"storage_heat": 6}}}, auto_load_forcing=False
+        {"model": {"physics": {"storage_heat": "dyohm"}}}, auto_load_forcing=False
     )
     forcing = sim.forcing.df.iloc[:24]
     run(sim, forcing.iloc[:12])

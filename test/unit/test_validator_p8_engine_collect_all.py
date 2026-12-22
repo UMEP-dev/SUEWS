@@ -607,7 +607,7 @@ def test_r3_parent_abort(tmp_path, route):
 @pytest.mark.parametrize("route", ROUTES)
 def test_r3_dyohm(tmp_path, route):
     def mutate(cfg):
-        cfg["model"]["physics"]["storage_heat"] = 6
+        cfg["model"]["physics"]["storage_heat"] = "dyohm"
         _second_site(cfg)["lambda_c"] = 0
         _props(cfg)["lambda_c"] = -1
 
@@ -624,7 +624,7 @@ def test_r3_dyohm(tmp_path, route):
 @pytest.mark.parametrize("route", ROUTES)
 def test_r4_ohm_seasonal(tmp_path, route):
     def mutate(cfg):
-        cfg["model"]["physics"].update(storage_heat=1, ohm_inc_qf=0)
+        cfg["model"]["physics"].update(storage_heat="ohm", ohm_inc_qf="exclude")
         _props(cfg)["land_cover"]["grass"].update(
             soil_store_capacity="bad", ohm_threshold_summer_winter=None
         )
@@ -741,7 +741,7 @@ def test_r3_roughness_keeps_other_site():
 @pytest.mark.parametrize("route", ROUTES)
 def test_r4_ohm_nulls(tmp_path, route):
     def mutate(cfg):
-        cfg["model"]["physics"].update(storage_heat=1, ohm_inc_qf=0)
+        cfg["model"]["physics"].update(storage_heat="ohm", ohm_inc_qf="exclude")
         _props(cfg)["land_cover"]["grass"].update(
             ohm_threshold_wet_dry="bad", ohm_threshold_summer_winter=None
         )
@@ -836,7 +836,7 @@ def test_r4_irrigation_fraction(tmp_path, route, fault):
 @pytest.mark.parametrize("route", ROUTES)
 def test_r4_owner_validator(tmp_path, route):
     def mutate(cfg):
-        cfg["model"]["physics"].update(storage_heat=6, ohm_inc_qf=0)
+        cfg["model"]["physics"].update(storage_heat="dyohm", ohm_inc_qf="exclude")
         _props(cfg).update(timezone=999, lambda_c=True)
 
     cfg_path = _write(tmp_path, (mutate,))
@@ -890,7 +890,7 @@ def test_r4_root_field(tmp_path, route):
 @pytest.mark.parametrize("route", ROUTES)
 def test_r4_thermal_arrays(tmp_path, route):
     def mutate(cfg):
-        cfg["model"]["physics"].update(storage_heat=6, ohm_inc_qf=0)
+        cfg["model"]["physics"].update(storage_heat="dyohm", ohm_inc_qf="exclude")
         layers = _props(cfg)["land_cover"]["bldgs"]["thermal_layers"]
         layers.update(dz=123, k=[])
 
@@ -906,7 +906,7 @@ def test_r4_thermal_arrays(tmp_path, route):
 @pytest.mark.parametrize("route", ROUTES)
 def test_r4_inactive_dyohm(tmp_path, route):
     def mutate(cfg):
-        cfg["model"]["physics"].update(storage_heat=1, ohm_inc_qf=0)
+        cfg["model"]["physics"].update(storage_heat="ohm", ohm_inc_qf="exclude")
         _props(cfg)["lambda_c"] = True
 
     passed, entries = _run(route, _write(tmp_path, (mutate,)))
@@ -931,7 +931,7 @@ def test_r4_incomplete_record(monkeypatch):
 
 def test_r5_observed_water_ignores_daywat_placeholder():
     cfg = copy.deepcopy(_sample())
-    cfg["model"]["physics"]["water_use"] = 1
+    cfg["model"]["physics"]["water_use"] = "observed"
     _props(cfg)["irrigation"]["daywat"]["monday"] = 0.5
     report = validate_config(cfg, forcing="off")
     assert report.is_config_runnable, report.to_text()
@@ -942,7 +942,7 @@ def test_r5_observed_water_ignores_daywat_placeholder():
 
 def test_r5_irrigation_split_instances():
     cfg = copy.deepcopy(_sample())
-    cfg["model"]["physics"]["water_use"] = 1
+    cfg["model"]["physics"]["water_use"] = "observed"
     irr = _props(cfg)["irrigation"]
     irr["daywat"]["monday"] = 0.5
     irr["internalwateruse_h"] = None
@@ -1046,7 +1046,7 @@ def test_r5_albedo_endpoints_run_when_initial_blocked():
 
 def test_r5_biogenic_null_fields_independent():
     cfg = copy.deepcopy(_sample())
-    cfg["model"]["physics"]["emissions"] = 35
+    cfg["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "detailed", "biogenic": "bellucco_general"}}
     land = _props(cfg)["land_cover"]
     land["evetr"]["sfr"] = {"value": 0.05}
     paved_sfr = land["paved"]["sfr"]
@@ -1102,7 +1102,7 @@ def test_r6_hourly_profile_isolated_from_bad_sfr():
 
 def test_r6_observed_water_filters_daywat_switch_with_other_error():
     cfg = copy.deepcopy(_sample())
-    cfg["model"]["physics"]["water_use"] = 1
+    cfg["model"]["physics"]["water_use"] = "observed"
     _props(cfg)["irrigation"]["daywat"]["monday"] = 0.5
     _props(cfg)["anthropogenic_emissions"]["heat"]["ahprof_24hr"]["working_day"].pop(
         "23", None
@@ -1122,7 +1122,7 @@ def test_r6_observed_water_filters_daywat_switch_with_other_error():
 
 def test_r7_biogenic_enh_blocked_when_only_veg_sfr_out_of_range():
     cfg = copy.deepcopy(_sample())
-    cfg["model"]["physics"]["emissions"] = 35
+    cfg["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "detailed", "biogenic": "bellucco_general"}}
     land = _props(cfg)["land_cover"]
     land["evetr"]["sfr"] = 0.0
     land["dectr"]["sfr"] = 0.0
@@ -1158,7 +1158,7 @@ def test_r7_hourly_profile_short_circuits_established_activity():
     ), report.to_text()
 
     cfg2 = copy.deepcopy(_sample())
-    cfg2["model"]["physics"]["snow"] = 1
+    cfg2["model"]["physics"]["snow"] = "enabled"
     _paved(cfg2)["sfr"] = 1.2
     _props(cfg2)["snow"]["snow_profile_24hr"]["working_day"].pop("23", None)
     report2 = validate_config(cfg2, forcing="off")

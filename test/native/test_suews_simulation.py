@@ -446,12 +446,16 @@ class TestConfigFromDict:
         assert sim.config is not None
         assert sim._df_state_init is not None
 
-    def test_update_config_int_enum_revalidated(self, sim_from_yaml):
-        """A raw int for an enum field must be coerced, not stored verbatim."""
+    def test_update_config_named_enum_revalidated(self, sim_from_yaml):
+        """A named option must be coerced to its enum; a raw code is refused."""
         from supy.data_model import RefValue
         from supy.data_model.core.model import NetRadiationMethod
 
-        sim_from_yaml.update_config({"model": {"physics": {"net_radiation": 1}}})
+        with pytest.raises(ValueError, match="net_radiation"):
+            sim_from_yaml.update_config({"model": {"physics": {"net_radiation": 1}}})
+        sim_from_yaml.update_config({
+            "model": {"physics": {"net_radiation": {"narp": {"ldown": "observed"}}}}
+        })
 
         nr = sim_from_yaml.config.model.physics.net_radiation
         inner = nr.value if isinstance(nr, RefValue) else nr
@@ -468,7 +472,7 @@ class TestConfigFromDict:
         from supy.data_model.core.model import NetRadiationMethod
 
         sim_from_yaml.update_config({
-            "model": {"physics": {"net_radiation": {"value": 3}}}
+            "model": {"physics": {"net_radiation": {"narp": {"ldown": "air"}}}}
         })
 
         nr = sim_from_yaml.config.model.physics.net_radiation

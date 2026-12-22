@@ -119,7 +119,7 @@ def test_2025_10_observed_soil_context_preserves_wall_and_roof(tmp_path, entry_p
     assert not output_path.exists()
 
     upgraded = convert(context)
-    assert upgraded["model"]["physics"]["soil_moisture"]["value"] == "observed"
+    assert upgraded["model"]["physics"]["soil_moisture"] == "observed"
     soil = upgraded["sites"][0]["properties"]["soil_observation"]
     assert soil["layer_top"] == pytest.approx(0.0)
     assert soil["layer_depth"] == pytest.approx(0.2)

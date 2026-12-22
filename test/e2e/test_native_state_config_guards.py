@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from supy.data_model import SUEWSConfig
+from supy.data_model.core.physics_written import respell_options
 
 _run_rust = import_module("supy._run_rust")
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -46,6 +47,7 @@ def _state_config_base(sample_config_loaded, sample_forcing_parsed):
     cfg.model.control.end_time = "2012-01-01 12:00:00"
     cfg.model.control.output.freq = 3600
     resolved_doc = _load_yaml(_run_rust.config_to_engine_yaml(cfg))
+    respell_options(resolved_doc)
     # Establish positive baseline that the unmutated resolved dict passes SUEWSConfig.
     SUEWSConfig.from_dict(deepcopy(resolved_doc))
 
@@ -118,7 +120,7 @@ _WITNESS_CASES = [
     ),
     pytest.param(
         lambda d: (
-            d["model"]["physics"].__setitem__("storage_heat", {"value": 5}),
+            d["model"]["physics"].__setitem__("storage_heat", "ehc"),
             d["sites"][0]["initial_states"]["paved"].__setitem__(
                 "temperature", [15.0, 15.0]
             ),

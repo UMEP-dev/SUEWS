@@ -17,7 +17,7 @@ SNOW_STATE = {
 }
 
 
-def _run_initial_snow(make_sim, fields, snow_use=0):
+def _run_initial_snow(make_sim, fields, snow_use="disabled"):
     sim = make_sim()
     list_sites = [site.model_dump() for site in sim.config.sites]
     for site in list_sites:
@@ -71,9 +71,9 @@ def test_snow_off_ignores_initial_snow(short_sample_sim, fields):
 
 @pytest.mark.core
 def test_snow_on_keeps_initial_pack(short_sample_sim):
-    df_clear = _run_initial_snow(short_sample_sim, set(), snow_use=1)
+    df_clear = _run_initial_snow(short_sample_sim, set(), snow_use="enabled")
     df_snow = _run_initial_snow(
-        short_sample_sim, set(SNOW_STATE) | {"snowalb"}, snow_use=1
+        short_sample_sim, set(SNOW_STATE) | {"snowalb"}, snow_use="enabled"
     )
     ser_clear = df_clear.xs("snow", level="group", axis=1)["SWE_Paved"]
     ser_snow = df_snow.xs("snow", level="group", axis=1)["SWE_Paved"]

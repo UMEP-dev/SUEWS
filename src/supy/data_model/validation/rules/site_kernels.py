@@ -226,13 +226,13 @@ def check_roughness_length_order(z0m: Any, zdm: Any, site_name: str) -> str | No
     return None
 
 
-def forcing_height_gap_too_small(z: float, zdm: float, z0m: float) -> bool:
-    """Return True when the kernel stops on ``z`` for these two heights.
+def forcing_height_margin(z0m: float) -> float:
+    """Return the height above ``zdm`` that ``z`` must exceed for the kernel to run.
 
     ``SUEWS_cal_RoughnessParameters`` stops when ``z - zdm`` is negative, and
     ``cal_Stab`` when ``log((z - zdm) / z0m) < 0.001``.
     """
-    return z - zdm <= max(z0m * math.exp(0.001), 0.0)
+    return max(z0m * math.exp(0.001), 0.0)
 
 
 def check_forcing_height_gap(z: Any, zdm: Any, z0m: Any, site_name: str) -> str | None:
@@ -242,13 +242,13 @@ def check_forcing_height_gap(z: Any, zdm: Any, z0m: Any, site_name: str) -> str 
     """
     if not all(_is_finite_real_number(value) for value in (z, zdm, z0m)):
         return None
-    if not forcing_height_gap_too_small(float(z), float(zdm), float(z0m)):
+    gap, needed = float(z) - float(zdm), forcing_height_margin(float(z0m))
+    if gap > needed:
         return None
-    needed = max(float(z0m) * math.exp(0.001), 0.0)
     return (
         f"{site_name}: forcing height z ({z}) must lie above the displacement "
         f"height zdm_in ({zdm}) by more than the roughness length z0m_in ({z0m}); "
-        f"z - zdm_in is {float(z) - float(zdm):g} and must exceed {needed:g}"
+        f"z - zdm_in is {gap:g} and must exceed {needed:g}"
     )
 
 

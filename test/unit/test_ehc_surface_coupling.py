@@ -138,7 +138,7 @@ def test_optional_ehc_fields_load_from_yaml_and_mapping(sample_yaml_path, tmp_pa
         "resistance_ehc_indoor_roof", "resistance_ehc_indoor_wall",
     ):
         physics.pop(field, None)
-    physics["storage_heat"] = 5
+    physics["storage_heat"] = "ehc"
     if coupling is not None:
         physics["ehc_surface_coupling"] = coupling
     mapping["model"]["control"]["forcing"]["file"] = str(sample_yaml_path.parent / "Kc_2012_data_60.txt")
@@ -160,7 +160,7 @@ def test_nonfinite_thermal_properties_rejected_in_yaml_and_mapping(
     sample_yaml_path, tmp_path, property_name, invalid
 ):
     mapping = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
-    mapping["model"]["physics"]["storage_heat"] = 5
+    mapping["model"]["physics"]["storage_heat"] = "ehc"
     mapping["model"]["control"]["forcing"]["file"] = str(sample_yaml_path.parent / "Kc_2012_data_60.txt")
     thermal = mapping["sites"][0]["properties"]["land_cover"]["paved"]["thermal_layers"]
     thermal[property_name]["value"][1] = invalid
@@ -202,7 +202,7 @@ def test_dev17_to_dev18_migration_logs_default_coupling_change(sample_yaml_path,
 
     mapping = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
     mapping["schema_version"] = "2026.6.dev17"
-    mapping["model"]["physics"]["storage_heat"] = 5
+    mapping["model"]["physics"]["storage_heat"] = "ehc"
     mapping["model"]["physics"].pop("ehc_surface_coupling", None)
     migrated = SchemaMigrator().migrate(mapping, to_version="2026.6.dev18")
     err = capsys.readouterr().err

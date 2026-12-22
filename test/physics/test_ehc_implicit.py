@@ -18,6 +18,7 @@ import pytest
 
 from supy.data_model import SUEWSConfig
 from supy.suews_sim import SUEWSSimulation
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.physics,
@@ -38,9 +39,11 @@ TIMESTEPS_PER_DAY = 288
 def _ehc_sim(short_sample_sim, net_radiation, n_steps, coupling="implicit"):
     sim = short_sample_sim()
     cfg = sim.config.model_dump(exclude_none=True, mode="json")
+    respell_options(cfg)
     cfg["model"]["physics"]["net_radiation"] = {"value": net_radiation}
-    cfg["model"]["physics"]["storage_heat"] = {"value": 5}
+    cfg["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     cfg["model"]["physics"]["ehc_surface_coupling"] = {"value": coupling}
+    respell_options(cfg)
     for key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):
         cfg.pop(key, None)
     sim.update_config(cfg, auto_load_forcing=False)
@@ -176,6 +179,7 @@ def absent_layer_output(
 ):
     sim = _ehc_sim(short_sample_sim, net_radiation, TIMESTEPS_PER_DAY)
     cfg = sim.config.model_dump(exclude_none=True, mode="json")
+    respell_options(cfg)
     cfg["sites"][0]["properties"]["land_cover"][surface]["thermal_layers"][
         property_name
     ] = {"value": [absent_value] * 5}
@@ -230,6 +234,7 @@ def _site(sim):
 
 def _update_site(sim, edit):
     cfg = sim.config.model_dump(exclude_none=True, mode="json")
+    respell_options(cfg)
     edit(cfg)
     for key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):
         cfg.pop(key, None)
@@ -281,7 +286,7 @@ def test_implicit_building_qf_enters_through_the_indoor_boundary(
 def zero_qf_output(short_sample_sim, net_radiation):
     sim = _ehc_sim(short_sample_sim, net_radiation, TIMESTEPS_PER_DAY)
     _update_site(
-        sim, lambda cfg: cfg["model"]["physics"].update(emissions={"value": 0})
+        sim, lambda cfg: cfg["model"]["physics"].update(emissions={"value": "observed"})
     )
     forcing = sim.forcing.df.copy()
     forcing["qf"] = 0.0
@@ -311,7 +316,7 @@ def test_observed_qf_uses_building_energy_fraction_as_fallback(short_sample_sim)
     """Observed QF has no split by source: QF_Bldg = QF0_BEU x QF."""
     sim = _ehc_sim(short_sample_sim, 3, TIMESTEPS_PER_DAY)
     _update_site(
-        sim, lambda cfg: cfg["model"]["physics"].update(emissions={"value": 0})
+        sim, lambda cfg: cfg["model"]["physics"].update(emissions={"value": "observed"})
     )
     forcing = sim.forcing.df.copy()
     forcing["qf"] = 30.0
@@ -541,8 +546,8 @@ def august_checkpoint_outputs(control):
         _update_site(
             sim,
             lambda cfg: cfg["model"]["physics"].update(
-                storage_heat=5,
-                net_radiation=3,
+                storage_heat="ehc",
+                net_radiation={"narp": {"ldown": "air"}},
                 ehc_surface_coupling="implicit",
                 control_ehc_stability=control,
             ),
@@ -583,6 +588,7 @@ def other_storage_outputs(short_sample_sim, storage_heat, include_qf):
     for coupling in (None, "explicit"):
         sim = short_sample_sim()
         cfg = sim.config.model_dump(exclude_none=True, mode="json")
+        respell_options(cfg)
         physics = cfg["model"]["physics"]
         physics["storage_heat"] = {"value": storage_heat}
         physics["ohm_inc_qf"] = {"value": int(include_qf)}
@@ -590,7 +596,7 @@ def other_storage_outputs(short_sample_sim, storage_heat, include_qf):
         if coupling is not None:
             physics["ehc_surface_coupling"] = coupling
         if storage_heat == 7:
-            physics["net_radiation"] = {"value": 1003}
+            physics["net_radiation"] = {"spartacus": {"ldown": "air"}}
             physics["stebbs"]["enabled"] = True
         for key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):
             cfg.pop(key, None)
@@ -627,6 +633,7 @@ def malformed_layer_error(
 ):
     sim = _ehc_sim(short_sample_sim, net_radiation, 2)
     cfg = sim.config.model_dump(exclude_none=True, mode="json")
+    respell_options(cfg)
     thermal = cfg["sites"][0]["properties"]["land_cover"][surface]["thermal_layers"]
     thermal[property_name]["value"][layer] = invalid
     for key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):

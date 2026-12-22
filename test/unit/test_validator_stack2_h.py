@@ -14,6 +14,7 @@ import pytest
 from supy.cmd.validate_config import cli as validate_cli
 from supy.data_model import SUEWSConfig
 from supy.data_model.core._yaml_io import safe_dump_yaml, safe_load_yaml  # ruff: ignore[import-private-name]
+from supy.data_model.core.physics_written import WRITTEN_FORMS
 from supy.data_model.validation import (
     CANONICAL_BLOCKING_TABLE,
     STATIC_RULE_CATALOGUE,
@@ -647,7 +648,7 @@ def test_fix_recheck_loop_oscillation_cap_and_wwr_contradiction() -> None:
     # 3. WWR == 1.0 + same_albedo_wall == 1 contradiction terminates deterministically.
     wwr_cfg = _load_sample_dict()
     wwr_cfg["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
-    wwr_cfg["model"]["physics"]["stebbs"]["same_albedo_wall"] = {"value": 1}
+    wwr_cfg["model"]["physics"]["stebbs"]["same_albedo_wall"] = {"value": "enabled"}
     wwr_cfg["sites"][0]["properties"]["building_archetype"]["ratio_window_to_wall"] = {
         "value": 1.0
     }
@@ -717,7 +718,7 @@ def test_skip_when_stebbs_off_defaults_true_across_validation_entrypoints() -> N
 
     data = _load_sample_dict()
     data["model"]["physics"]["stebbs"]["enabled"] = {"value": False}
-    data["model"]["physics"]["stebbs"]["setpoint"] = {"value": 0}
+    data["model"]["physics"]["stebbs"]["setpoint"] = {"value": "constant"}
     assert plan_setpointmethod_patches(data).adjustments == []
     _, adj = adjust_model_option_setpointmethod(deepcopy(data))
     assert adj == []
@@ -732,7 +733,7 @@ def test_live_model_shape_check_skips_inactive_schemes_and_rejects_active_nulls(
 
     # Inactive scheme null (ohm_inc_qf=None under EHC=5) is skipped by live-model shape checks.
     data = _load_sample_dict()
-    data["model"]["physics"]["storage_heat"] = {"value": 5}
+    data["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     data["model"]["physics"]["ohm_inc_qf"] = None
     cfg_ehc = SUEWSConfig.from_dict(data)
     assert _validate_live_model_shapes(cfg_ehc, ref_value_cls=RefValue) == []
@@ -791,11 +792,11 @@ def test_phase_a_and_b_skip_inactive_stebbs_and_surface_leaves() -> None:
     """Phase A/B/C skip inactive STEBBS switches and inactive surface parameters."""
     data = _load_sample_dict()
     data["model"]["physics"]["stebbs"] = {"enabled": {"value": False}}
-    data["model"]["physics"]["storage_heat"] = {"value": 0}
+    data["model"]["physics"]["storage_heat"] = {"value": "observed"}
     data["model"]["physics"].pop("snow", None)
-    data["model"]["physics"]["snow_use"] = {"value": 0}
-    data["model"]["physics"]["soil_moisture"] = {"value": 0}
-    data["model"]["physics"]["emissions"] = {"value": 2}
+    data["model"]["physics"]["snow_use"] = {"value": "disabled"}
+    data["model"]["physics"]["soil_moisture"] = {"value": "modelled"}
+    data["model"]["physics"]["emissions"] = {"heat": "J11"}
 
     missing = find_missing_parameters_from_schema(data)
     assert not any(p.startswith("model.physics.stebbs.") for p, _, _ in missing)
@@ -857,8 +858,8 @@ def test_disabled_stebbs_nullification_preserves_ehc_shared_temp_fields() -> Non
     """When STEBBS is off under EHC implicit (storage_heat=5), shared temp fields stay intact."""
     data = _load_sample_dict()
     data["model"]["physics"]["stebbs"]["enabled"] = {"value": False}
-    data["model"]["physics"]["storage_heat"] = {"value": 5}
-    data["model"]["physics"]["ehc_surface_coupling"] = {"value": 1}
+    data["model"]["physics"]["storage_heat"] = {"value": "ehc"}
+    data["model"]["physics"]["ehc_surface_coupling"] = {"value": "implicit"}
     stebbs_props = data["sites"][0]["properties"]["stebbs"]
     props = data["sites"][0]["properties"]
     props["temperature_air_annual_mean"] = {"value": 12.5}
@@ -924,7 +925,7 @@ def test_apply_science_suggestions_enforces_wwr_contradiction_on_attached_and_fa
     """Selected suggestion application enforces WWR=1 vs same_*_wall=1 on both paths."""
     wwr_cfg = _load_sample_dict()
     wwr_cfg["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
-    wwr_cfg["model"]["physics"]["stebbs"]["same_albedo_wall"] = {"value": 1}
+    wwr_cfg["model"]["physics"]["stebbs"]["same_albedo_wall"] = {"value": "enabled"}
     wwr_cfg["sites"][0]["properties"]["building_archetype"]["ratio_window_to_wall"] = {
         "value": 1.0
     }
@@ -1005,8 +1006,8 @@ def test_canonical_ohm_thresholds_and_live_surface_temperature_null_skipped_when
 
     # Live SUEWSConfig accepts inactive SurfaceInitialState.temperature = None under storage_heat=0.
     data_obs = _load_sample_dict()
-    data_obs["model"]["physics"]["storage_heat"] = {"value": 0}
-    data_obs["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+    data_obs["model"]["physics"]["storage_heat"] = {"value": "observed"}
+    data_obs["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
     cfg_obs = SUEWSConfig.from_dict(data_obs)
     cfg_obs.sites[0].initial_states.paved.temperature = None
     rep_live = validate_config(cfg_obs, mode="public", forcing="off")
@@ -1016,7 +1017,7 @@ def test_canonical_ohm_thresholds_and_live_surface_temperature_null_skipped_when
 def test_phase_a_checks_active_snow_profile_and_skips_when_snow_off() -> None:
     """Phase A flags missing snow_profile_24hr keys when snow=1 and skips when snow=0."""
     data_on = _load_sample_dict()
-    data_on["model"]["physics"]["snow"] = {"value": 1}
+    data_on["model"]["physics"]["snow"] = {"value": "enabled"}
     data_on["sites"][0]["properties"]["snow"]["snow_profile_24hr"] = {
         "working_day": {str(h): 0.0 for h in range(1, 25)}
     }
@@ -1026,7 +1027,7 @@ def test_phase_a_checks_active_snow_profile_and_skips_when_snow_off() -> None:
     )
 
     data_off = deepcopy(data_on)
-    data_off["model"]["physics"]["snow"] = {"value": 0}
+    data_off["model"]["physics"]["snow"] = {"value": "disabled"}
     missing_off = find_missing_parameters_from_schema(data_off)
     assert not any("snow_profile_24hr" in path for path, _, _ in missing_off)
 
@@ -1034,7 +1035,7 @@ def test_phase_a_checks_active_snow_profile_and_skips_when_snow_off() -> None:
 def test_legacy_co2_qf_metabolism_aliases_preserved_in_raw_planner() -> None:
     """Legacy minqfmetab/maxqfmetab keys in CO2 block survive disabled-CO2 nullification."""
     data = _load_sample_dict()
-    data["model"]["physics"]["emissions"] = {"value": 2}
+    data["model"]["physics"]["emissions"] = {"heat": "J11"}
     co2 = data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"]
     co2["minqfmetab"] = {"value": 175.0}
     co2["maxqfmetab"] = {"value": 250.0}
@@ -1193,16 +1194,16 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
     for sh_code in (5, 6, 7):
         data = _load_sample_dict()
         data["model"]["physics"]["stebbs"]["enabled"] = {"value": False}
-        data["model"]["physics"]["storage_heat"] = {"value": sh_code}
+        data["model"]["physics"]["storage_heat"] = WRITTEN_FORMS["storage_heat"][sh_code]
         if sh_code == 5:
-            data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
-            data["model"]["physics"]["ehc_surface_coupling"] = {"value": 1}
+            data["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
+            data["model"]["physics"]["ehc_surface_coupling"] = {"value": "implicit"}
         elif sh_code == 6:
-            data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+            data["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
             data["sites"][0]["properties"]["lambda_c"] = {"value": 0.5}
         elif sh_code == 7:
-            data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
-            data["model"]["physics"]["net_radiation"] = {"value": 1001}
+            data["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
+            data["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "observed"}}
             lc = data["sites"][0]["properties"]["land_cover"]
             bldgs_sfr = lc["bldgs"]["sfr"]["value"]
             lc["paved"]["sfr"]["value"] = round(
@@ -1299,8 +1300,8 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
     # Contrast: when storage_heat=1 and STEBBS is off, stebbs has no shared temps so stebbs=None is skipped.
     data_ohm = _load_sample_dict()
     data_ohm["model"]["physics"]["stebbs"]["enabled"] = {"value": False}
-    data_ohm["model"]["physics"]["storage_heat"] = {"value": 1}
-    data_ohm["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+    data_ohm["model"]["physics"]["storage_heat"] = {"value": "ohm"}
+    data_ohm["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
     cfg_ohm = SUEWSConfig.from_dict(data_ohm)
     object.__setattr__(  # ruff: ignore[unnecessary-dunder-call]
         cfg_ohm.sites[0].properties, "stebbs", None
@@ -1316,9 +1317,9 @@ def test_phase_a_skips_inactive_vertical_layers_nlayer_and_dimensions(
 ) -> None:
     """Phase A skips nlayer limit and dimension checks when vertical_layers is inactive."""
     data = _load_sample_dict()
-    data["model"]["physics"]["storage_heat"] = {"value": 1}
-    data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
-    data["model"]["physics"]["net_radiation"] = {"value": 3}
+    data["model"]["physics"]["storage_heat"] = {"value": "ohm"}
+    data["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
+    data["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     vl = data["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"] = {"value": -1}
     vl["height"] = {"value": [0.0]}
@@ -1363,7 +1364,7 @@ def test_phase_a_skips_inactive_vertical_layers_nlayer_and_dimensions(
 
     # Active EHC (storage_heat=5) enforces both nlayer limits and dimension mismatches.
     data_active = deepcopy(data)
-    data_active["model"]["physics"]["storage_heat"] = {"value": 5}
+    data_active["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     rep_active = validate_config(
         data_active, mode="public", forcing="off", science_fixes="off"
     )
@@ -1602,10 +1603,10 @@ def test_ehc_only_skips_spartacus_veg_and_facet_arrays_in_phase_a() -> None:
     """EHC alone checks geometry arrays and skips SPARTACUS-only veg/roofs/walls arrays."""
     # 1. EHC-only (storage_heat=5, net_radiation=3): empty veg_frac and short roofs/walls are ignored.
     ehc_only = _load_sample_dict()
-    ehc_only["model"]["physics"]["storage_heat"] = {"value": 5}
+    ehc_only["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     # Replacing the OHM family removes its include_qf child; author the core choice.
-    ehc_only["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
-    ehc_only["model"]["physics"]["net_radiation"] = {"value": 3}
+    ehc_only["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
+    ehc_only["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
     vl = ehc_only["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"] = {"value": 3}
     vl["veg_frac"] = {"value": []}
@@ -1637,7 +1638,7 @@ def test_ehc_only_skips_spartacus_veg_and_facet_arrays_in_phase_a() -> None:
 
     # 3. SPARTACUS active (net_radiation=1001) flags veg_frac and roofs/walls mismatches.
     spartacus_cfg = deepcopy(ehc_only)
-    spartacus_cfg["model"]["physics"]["net_radiation"] = {"value": 1001}
+    spartacus_cfg["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "observed"}}
     rep_sp = validate_config(
         spartacus_cfg, mode="public", forcing="off", science_fixes="off"
     )
@@ -1653,7 +1654,7 @@ def test_surface_specific_thermal_layers_gating_for_storage_heat_7_and_8() -> No
     """Method 7 excludes bldgs thermal_layers; method 8 excludes non-bldgs thermal_layers."""
     # Method 7: bldgs thermal_layers inactive (skipped), paved thermal_layers active (enforced).
     m7_bldgs_null = _load_sample_dict()
-    m7_bldgs_null["model"]["physics"]["storage_heat"] = {"value": 7}
+    m7_bldgs_null["model"]["physics"]["storage_heat"] = {"value": "stebbs"}
     m7_bldgs_null["sites"][0]["properties"]["land_cover"]["bldgs"]["thermal_layers"] = {
         "dz": {"value": None},
         "k": {"value": None},
@@ -1669,7 +1670,7 @@ def test_surface_specific_thermal_layers_gating_for_storage_heat_7_and_8() -> No
     ), rep_m7_b.errors
 
     m7_paved_null = _load_sample_dict()
-    m7_paved_null["model"]["physics"]["storage_heat"] = {"value": 7}
+    m7_paved_null["model"]["physics"]["storage_heat"] = {"value": "stebbs"}
     m7_paved_null["sites"][0]["properties"]["land_cover"]["paved"]["thermal_layers"] = {
         "dz": {"value": None},
         "k": {"value": None},
@@ -1685,7 +1686,7 @@ def test_surface_specific_thermal_layers_gating_for_storage_heat_7_and_8() -> No
 
     # Method 8: paved thermal_layers inactive (skipped), bldgs thermal_layers active (enforced).
     m8_paved_null = _load_sample_dict()
-    m8_paved_null["model"]["physics"]["storage_heat"] = {"value": 8}
+    m8_paved_null["model"]["physics"]["storage_heat"] = {"value": "dyohm_building"}
     m8_paved_null["sites"][0]["properties"]["lambda_c"] = {"value": 0.5}
     m8_paved_null["sites"][0]["properties"]["land_cover"]["paved"]["thermal_layers"] = {
         "dz": {"value": None},
@@ -1702,7 +1703,7 @@ def test_surface_specific_thermal_layers_gating_for_storage_heat_7_and_8() -> No
     ), rep_m8_p.errors
 
     m8_bldgs_null = _load_sample_dict()
-    m8_bldgs_null["model"]["physics"]["storage_heat"] = {"value": 8}
+    m8_bldgs_null["model"]["physics"]["storage_heat"] = {"value": "dyohm_building"}
     m8_bldgs_null["sites"][0]["properties"]["lambda_c"] = {"value": 0.5}
     m8_bldgs_null["sites"][0]["properties"]["land_cover"]["bldgs"]["thermal_layers"] = {
         "dz": {"value": None},
@@ -1726,7 +1727,7 @@ def test_dry_run_preserves_authored_choice_and_inactive_value_boundaries(
 
     # Unified dry-run enforces authored input.
     inactive_data = _load_sample_dict()
-    inactive_data["model"]["physics"]["storage_heat"] = {"value": 5}
+    inactive_data["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     inactive_data["model"]["physics"]["ohm_inc_qf"] = None
     inactive_cfg = _write_yaml(tmp_path / "inactive_ohm_null.yml", inactive_data)
 
@@ -1740,7 +1741,7 @@ def test_dry_run_preserves_authored_choice_and_inactive_value_boundaries(
 
     # Active ohm_inc_qf: null under storage_heat=1 (OHM) is still rejected in dry-run.
     active_data = _load_sample_dict()
-    active_data["model"]["physics"]["storage_heat"] = {"value": 1}
+    active_data["model"]["physics"]["storage_heat"] = {"value": "ohm"}
     active_data["model"]["physics"]["ohm_inc_qf"] = None
     active_cfg = _write_yaml(tmp_path / "active_ohm_null.yml", active_data)
 
@@ -1834,7 +1835,7 @@ def test_dry_run_api_staged_parity_for_inactive_irrigation(tmp_path: Path) -> No
     """Dry-run, API, and staged paths accept inactive irrigation faut/profile nulls."""
     runner = CliRunner()
     irr_data = _load_sample_dict()
-    irr_data["model"]["physics"]["water_use"] = {"value": 1}
+    irr_data["model"]["physics"]["water_use"] = {"value": "observed"}
     irr = irr_data["sites"][0]["properties"]["irrigation"]
     irr["faut"] = None
     irr["wuprofa_24hr"] = None
@@ -1867,9 +1868,9 @@ def test_dry_run_api_staged_parity_for_spartacus_facet_thermal(
     """Dry-run, API, and staged paths accept SPARTACUS facet thermal_layers=None when EHC is off."""
     runner = CliRunner()
     sp_data = _load_sample_dict()
-    sp_data["model"]["physics"]["storage_heat"] = {"value": 1}
-    sp_data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
-    sp_data["model"]["physics"]["net_radiation"] = {"value": 1001}
+    sp_data["model"]["physics"]["storage_heat"] = {"value": "ohm"}
+    sp_data["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
+    sp_data["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "observed"}}
     sp_lc = sp_data["sites"][0]["properties"]["land_cover"]
     bldgs_sfr = sp_lc["bldgs"]["sfr"]["value"]
     sp_lc["paved"]["sfr"]["value"] = round(
@@ -2073,8 +2074,8 @@ def test_ohm_thermal_layers_validates_explicitly_supplied_k_and_rho_cp_and_skips
 
     # 1. Supplied malformed k array [None, ...] under OHM must be caught by Phase B and dry-run.
     bad_k = _load_sample_dict()
-    bad_k["model"]["physics"]["storage_heat"] = {"value": 1}
-    bad_k["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+    bad_k["model"]["physics"]["storage_heat"] = {"value": "ohm"}
+    bad_k["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
     bad_k["sites"][0]["properties"]["land_cover"]["paved"]["thermal_layers"]["k"] = {
         "value": [None, None, None, None, None]
     }
@@ -2105,8 +2106,8 @@ def test_ohm_thermal_layers_validates_explicitly_supplied_k_and_rho_cp_and_skips
 
     # 2. Under OHM, dz=None alone with valid k/rho_cp passes Phase B and dry-run.
     dz_null = _load_sample_dict()
-    dz_null["model"]["physics"]["storage_heat"] = {"value": 1}
-    dz_null["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+    dz_null["model"]["physics"]["storage_heat"] = {"value": "ohm"}
+    dz_null["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
     dz_null["sites"][0]["properties"]["land_cover"]["paved"]["thermal_layers"]["dz"] = (
         None
     )
@@ -2183,7 +2184,7 @@ def test_setpoint_cleanup_scalar_and_profile_branches_match_catalogue_flags() ->
     # setpoint == 2 (scalar cleanup)
     data_s2 = _load_sample_dict()
     data_s2["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
-    data_s2["model"]["physics"]["stebbs"]["setpoint"] = {"value": 2}
+    data_s2["model"]["physics"]["stebbs"]["setpoint"] = {"value": "scheduled"}
     ba = data_s2["sites"][0]["properties"]["building_archetype"]
     ba["setpoint_temperature_heating_air"] = {"value": 20.0}
     ba["setpoint_temperature_cooling_air"] = {"value": 26.0}
@@ -2198,7 +2199,7 @@ def test_setpoint_cleanup_scalar_and_profile_branches_match_catalogue_flags() ->
     # setpoint == 0 (profile cleanup)
     data_s0 = _load_sample_dict()
     data_s0["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
-    data_s0["model"]["physics"]["stebbs"]["setpoint"] = {"value": 0}
+    data_s0["model"]["physics"]["stebbs"]["setpoint"] = {"value": "constant"}
     plan_s0 = plan_setpointmethod_patches(data_s0)
     assert plan_s0.adjustments
     for adj in plan_s0.adjustments:
@@ -2214,9 +2215,9 @@ def test_dry_run_api_staged_parity_for_spartacus_inactive_facet_temperatures(
     """Dry-run (-p C and -p ABC), API, and staged paths accept null facet temperatures when SPARTACUS is active and EHC is off."""
     runner = CliRunner()
     sp_data = _load_sample_dict()
-    sp_data["model"]["physics"]["storage_heat"] = {"value": 1}
-    sp_data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
-    sp_data["model"]["physics"]["net_radiation"] = {"value": 1001}
+    sp_data["model"]["physics"]["storage_heat"] = {"value": "ohm"}
+    sp_data["model"]["physics"]["ohm_inc_qf"] = {"value": "exclude"}
+    sp_data["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "observed"}}
     sp_lc = sp_data["sites"][0]["properties"]["land_cover"]
     bldgs_sfr = sp_lc["bldgs"]["sfr"]["value"]
     sp_lc["paved"]["sfr"]["value"] = round(
@@ -2748,7 +2749,7 @@ def test_apply_science_suggestions_scopes_wwr_contradiction_guard_to_selected_si
 
     two_site = _load_sample_dict()
     two_site["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
-    two_site["model"]["physics"]["stebbs"]["same_albedo_wall"] = {"value": 1}
+    two_site["model"]["physics"]["stebbs"]["same_albedo_wall"] = {"value": "enabled"}
     site0 = deepcopy(two_site["sites"][0])
     site1 = deepcopy(two_site["sites"][0])
     site0["gridiv"] = 1
@@ -2772,7 +2773,7 @@ def test_apply_science_suggestions_scopes_wwr_contradiction_guard_to_selected_si
     assert site0_window
     assert site1_wall_refl == []
     stale = deepcopy(two_site)
-    stale["model"]["physics"]["stebbs"]["same_albedo_wall"] = 0
+    stale["model"]["physics"]["stebbs"]["same_albedo_wall"] = "disabled"
     site1_wall_refl = [s for s in collect_science_suggestions(stale, None, None)
                        if s.site_index == 1 and s.parameter == "building_archetype.reflectivity_wall_external"]
     assert len(site1_wall_refl) == 1

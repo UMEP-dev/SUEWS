@@ -32,6 +32,7 @@ import pytest
 
 from supy.suews_checkpoint import SUEWSCheckpoint
 from supy.suews_sim import SUEWSSimulation
+from supy.data_model.core.physics_written import respell_options
 
 pytestmark = [
     pytest.mark.physics,
@@ -69,9 +70,11 @@ def _load_stebbs_config_and_forcing(
     if storage_heat_method == 1:
         # SPARTACUS (net_radiation=1003) requires a facet-resolved storage heat method
         # (EHC=5 or coupled STEBBS=7); uncoupled STEBBS (storage_heat=1) pairs with NARP (3).
-        physics_update["net_radiation"] = {"value": 3}
+        physics_update["net_radiation"] = {"narp": {"ldown": "air"}}
+    patch = {"model": {"physics": physics_update}}
+    respell_options(patch)
     base_sim.update_config(
-        {"model": {"physics": physics_update}},
+        patch,
         auto_load_forcing=False,
     )
     cfg = copy.deepcopy(base_sim.config)

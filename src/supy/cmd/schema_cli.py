@@ -657,7 +657,7 @@ def migrate(ctx, files, from_version, target_version, output_dir, backup, dry_ru
         except Exception as e:
             cause = e.__cause__ if isinstance(e, click.ClickException) else None
             failures.append({**source, "message": str(e), **yaml_error_fields(cause or e)})
-            results.append((source, "Error", f"[red][X] {str(e)}[/red]"))
+            results.append((source, "Error", "failed"))
 
     if output_dir_error is not None:
         refuse([
@@ -696,9 +696,10 @@ def migrate(ctx, files, from_version, target_version, output_dir, backup, dry_ru
             "success": "[green][OK] Success[/green]",
             "needs_review": "[yellow][!] Needs review[/yellow]",
             "would_migrate": "[dim]Would migrate[/dim]",
+            "failed": "[red][X] Failed[/red]",
         }
         for source, migration, status in results:
-            table.add_row(source["file"], migration, labels.get(status, status))
+            table.add_row(source["file"], migration, labels[status])
 
         console.print(table)
 
@@ -706,9 +707,9 @@ def migrate(ctx, files, from_version, target_version, output_dir, backup, dry_ru
         click.echo(f"Warning: {surfaced_older_target_warning}", err=True)
 
     if failures:
-        if quiet:
-            for failure in failures:
-                click.echo(f"{failure['file']}: {failure['message']}", err=True)
+        # Below the table, whose cells would fold a long field path.
+        for failure in failures:
+            click.echo(f"{failure['file']}: {failure['message']}", err=quiet)
         ctx.exit(1)
 
 

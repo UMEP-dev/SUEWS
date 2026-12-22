@@ -10,6 +10,7 @@ Covers:
 
 from __future__ import annotations
 
+from importlib.resources import as_file, files
 import json
 from pathlib import Path
 
@@ -167,4 +168,39 @@ def test_init_run_output_path_resolves_under_case_dir(
     saved_paths = sim.save()
     assert Path(captured["path_dir_save"]) == expected_output_dir
     assert saved_paths == [expected_output_dir / "provenance.json"]
+    assert saved_paths[0].is_file()
+
+
+@pytest.mark.parametrize("chosen", [None, "results"])
+def test_packaged_sample_saves_into_the_working_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chosen: str | None
+) -> None:
+    """The packaged sample's relative output never lands in the package (gh#3057)."""
+    captured: dict[str, str] = {}
+
+    def fake_save_supy(**kwargs):
+        captured["path_dir_save"] = kwargs["path_dir_save"]
+        return []
+
+    monkeypatch.setattr(suews_sim, "_save_supy", fake_save_supy)
+    monkeypatch.chdir(tmp_path)
+
+    with as_file(files("supy") / "sample_data" / "sample_config.yml") as sample:
+        sim = SUEWSSimulation()
+        sim.update_config(sample, auto_load_forcing=False)
+        if chosen is not None:
+            sim.config.model.control.output.dir = chosen
+        sim._run_completed = True
+        sim._df_output = object()
+        sim._df_state_final = object()
+        packaged = sample.parent / (chosen or "Output")
+        existed = packaged.exists()
+
+        saved_paths = sim.save()
+
+        assert packaged.exists() == existed
+
+    expected = (tmp_path / (chosen or "Output")).resolve()
+    assert Path(captured["path_dir_save"]) == expected
+    assert saved_paths == [expected / "provenance.json"]
     assert saved_paths[0].is_file()

@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 import supy as sp
+from supy._run_rust import run_suews_rust  # ruff: ignore[import-private-name]
 from supy._supy_module import _save_supy
 from supy.data_model.core.model import OutputControl, RSLLevel
 from supy.data_model.core.type import RefValue
@@ -495,7 +496,10 @@ class TestDailyStateOutput:
     def test_zero_lai_cold_day_short_circuits_without_nan(
         self, sample_data_loaded, sample_yaml_path
     ):
-        """lai_id_prev == 0 with negative exponent and delta_gdd == 0 short-circuits cleanly."""
+        """lai_id_prev == 0 with negative exponent and delta_gdd == 0 short-circuits cleanly.
+
+        ``run()`` refuses this setup (#2997), so the kernel is called directly.
+        """
         _, df_forcing_base = sample_data_loaded
         sim = sp.SUEWSSimulation(str(sample_yaml_path))
         site = sim._config.sites[0]
@@ -514,10 +518,9 @@ class TestDailyStateOutput:
         df_cold = _make_constant_temp_window(
             df_forcing_base, "2012-03-01", n_days=2, temp_c=2.0
         )
-        sim.update_forcing(df_cold)
-        sim.run(start_date=df_cold.index[0], end_date=df_cold.index[-1])
+        df_output, _, _ = run_suews_rust(sim._config, df_cold)
 
-        ds = sim.output.loc[:, "DailyState"].dropna(how="all")
+        ds = df_output.loc[:, "DailyState"].dropna(how="all")
         assert np.isfinite(ds["LAI_DecTr"]).all()
         assert (ds["LAI_DecTr"] == 0.0).all()
 
@@ -531,7 +534,11 @@ class TestDailyStateOutput:
     def test_zero_lai_with_negative_exponent_and_nonzero_increment_raises_code_117(
         self, sample_data_loaded, sample_yaml_path, start_date, temp_c, branch
     ):
-        """Zero LAI under a negative exponent with active increment raises Fortran error 117."""
+        """Zero LAI under a negative exponent with active increment raises Fortran error 117.
+
+        ``run()`` refuses the setup before the kernel starts (#2997), so the
+        kernel guard is reached by calling the kernel directly.
+        """
         _, df_forcing_base = sample_data_loaded
         sim = sp.SUEWSSimulation(str(sample_yaml_path))
         site = sim._config.sites[0]
@@ -555,8 +562,10 @@ class TestDailyStateOutput:
             df_forcing_base, start_date, n_days=2, temp_c=temp_c
         )
         sim.update_forcing(df_win)
-        with pytest.raises(RuntimeError, match="code 117"):
+        with pytest.raises(ValueError, match="vegetation_lai_min_positive"):
             sim.run(start_date=df_win.index[0], end_date=df_win.index[-1])
+        with pytest.raises(RuntimeError, match="code 117"):
+            run_suews_rust(sim._config, df_win)
 
     def test_zero_lai_with_positive_exponent_is_absorbing_zero_state(
         self, sample_data_loaded, sample_yaml_path
@@ -573,6 +582,7 @@ class TestDailyStateOutput:
         _set_ref(lai_cfg, "lai_max", 5.0)
         _set_ref(lai_cfg.lai_power, "growth_lai", 0.5)
         _set_ref(lai_cfg.lai_power, "growth_gdd", 0.04)
+        _set_ref(lai_cfg.lai_power, "senescence_lai", 0.5)
         _set_ref(site.initial_states.dectr, "lai_id", 0.0)
         _set_ref(site.initial_states.dectr, "gdd_id", 0.0)
 

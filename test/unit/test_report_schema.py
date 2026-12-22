@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import json
 
 import pytest
@@ -14,6 +15,7 @@ from supy.data_model.validation.pipeline.report_schema import (
     JSONReportWriter,
     PhaseReport,
     ValidationReport,
+    json_safe,
 )
 from supy.data_model.validation.pipeline.report_writer import STOPPED_EARLY_LINE
 
@@ -187,3 +189,50 @@ def test_start_failure_message_reads_the_same_on_every_route():
         message = start_failure_message(rule_id, "bad")
         for name in RETIRED_STAGE_NAMES:
             assert name not in message
+
+
+def test_json_safe_leaves_valid_json_unchanged():
+    """A value JSON can hold is written exactly as before."""
+    value = {
+        "text": "caf\u00e9",
+        "numbers": [1, 2.5, float("nan"), float("inf"), None, True],
+        "nested": {"tuple": (1, 2), 1: "a", 2.5: "b", None: "c", False: "d"},
+    }
+
+    assert json.dumps(json_safe(value)) == json.dumps(value)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ([b"raw"], ["<unserialisable bytes>"]),
+        ({"day": datetime.date(2020, 1, 1)}, {"day": "<unserialisable date>"}),
+        ([10**5000], ["<unserialisable int>"]),
+        ({b"key": 1}, {"<unserialisable bytes>": 1}),
+        # The key that was written as text keeps its name.
+        ({1: "a", "1": "b"}, {"1#2": "a", "1": "b"}),
+        (
+            {b"x": 1, b"y": 2},
+            {"<unserialisable bytes>": 1, "<unserialisable bytes>#2": 2},
+        ),
+    ],
+)
+def test_json_safe_replaces_what_json_cannot_hold(value, expected):
+    """Every entry survives, under a distinct key."""
+    assert json_safe(value) == expected
+
+
+def test_sidecar_is_written_for_a_value_json_cannot_hold(tmp_path):
+    """A value read from the user's YAML cannot stop the report being written."""
+    issue = Issue(
+        phase="C",
+        severity=SEVERITY_ERROR,
+        code="value.invalid",
+        message="bad",
+        suggested_value=b"raw",
+    )
+    path = tmp_path / "report.json"
+
+    JSONReportWriter().write(path, ValidationReport([PhaseReport("C", issues=[issue])]))
+
+    assert "<unserialisable bytes>" in path.read_text(encoding="utf-8")

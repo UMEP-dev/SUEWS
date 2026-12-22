@@ -25,7 +25,7 @@ All diagnostics in this section are :bdg-danger:`Required; Errors from this rule
    * - :ref:`Configuration file not found <validation-rule-file-not-found>`
      - Reports when the requested configuration file path does not exist before YAML loading begins.
    * - :ref:`Configuration file unreadable <validation-rule-read-error>`
-     - Reports when an existing configuration file cannot be read from disk or decoded as UTF-8 text.
+     - The configuration must be a readable UTF-8 file whose name ends in ``.yml`` or ``.yaml``.
    * - :ref:`Configuration form not recognised <validation-rule-normalisation-error>`
      - Reports when the loaded configuration cannot be normalised into the canonical representation expected by the validator (for example a malformed physics selector block).
    * - :ref:`Conflicting field spellings <validation-rule-spelling-clash>`
@@ -64,10 +64,10 @@ Configuration file unreadable
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``read_error``
 
-*Applies when:* configuration file cannot be read or decoded.
+*Applies when:* the configuration is given as a path and something exists there.
 
-Reports when an existing configuration file cannot be read from disk or decoded
-as UTF-8 text.
+The configuration must be a readable UTF-8 file whose name ends in ``.yml`` or
+``.yaml``.
 
 .. container:: rulebook-refs
 

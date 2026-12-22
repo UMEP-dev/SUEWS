@@ -1596,8 +1596,8 @@ def _diag_read_error(
     tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
 ) -> DiagnosticObservation:
     tmp_path.mkdir(parents=True, exist_ok=True)
-    bad = tmp_path / "invalid_utf8.yml"
-    bad.write_bytes(b"\xff\xfe\x00")
+    bad = tmp_path / "config.txt"
+    bad.write_bytes(_sample_data_files()["sample_config.yml"])
     return _observe_report(supy.validate_config(bad))
 
 

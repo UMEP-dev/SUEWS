@@ -684,6 +684,9 @@ def _emit_validation_envelope(
                     "hint": str(err),
                 })
 
+    from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        json_safe,
+    )
     from ..data_model.validation.readiness import combine_verdicts
 
     file_verdicts = [
@@ -720,6 +723,10 @@ def _emit_validation_envelope(
         "is_valid": all_valid,
         "verdict": overall_verdict,
     }
+
+    data = json_safe(data)
+    list_errors = json_safe(list_errors)
+    list_warnings = json_safe(list_warnings)
 
     command_str = " ".join(sys.argv) if sys.argv else "suews validate"
     if all_valid:
@@ -1057,7 +1064,10 @@ def _render_pipeline_result(
     evidence_dir: Path | None = None, cleanup_warning: str | None = None,
 ) -> int:
     """Render this invocation's result without reading or writing published files."""
-    from ..data_model.validation.pipeline.report_schema import ValidationReport
+    from ..data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        ValidationReport,
+        json_safe,
+    )
 
     ok = not any(phase.has_errors for phase in phases)
     validation_report = ValidationReport(phases=list(phases))
@@ -1083,9 +1093,9 @@ def _render_pipeline_result(
             })
         if ok:
             Envelope.success(
-                data=data,
+                data=json_safe(data),
                 command=command,
-                warnings=warnings,
+                warnings=json_safe(warnings),
                 started_at=started_at,
             ).emit(ensure_ascii=True)
         else:
@@ -1106,9 +1116,9 @@ def _render_pipeline_result(
                 for issue in error_issues
             ]
             Envelope.error(
-                errors=errors or [{"message": "Pipeline reported errors"}],
+                errors=json_safe(errors) or [{"message": "Pipeline reported errors"}],
                 command=command,
-                data=data,
+                data=json_safe(data),
                 started_at=started_at,
             ).emit(ensure_ascii=True)
         return 0 if ok else 1

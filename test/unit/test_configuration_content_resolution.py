@@ -1281,7 +1281,7 @@ def test_r7_mapping_proxies(route, top_level):
     assert document["model"]["physics"] is physics
 
 
-@pytest.mark.parametrize("label", [None, CURRENT_SCHEMA_VERSION])
+@pytest.mark.parametrize("label", [None, pytest.param(CURRENT_SCHEMA_VERSION, id="current")])
 def test_r7_proxy_fast_path(label):
     original = {"schema_version": label, "model": {"physics": {}}}
     result = to_current_schema(_frozen(original)).document

@@ -120,6 +120,10 @@ sites:
         value: 0.06
       veg_ssa_sw:
         value: 0.46
+    temperature_air_annual_mean:
+      value: 10.738
+    temperature_air_month_mean_diffmax:
+      value: 12.947
     stebbs:
       convection_coefficient_wall_internal:
         value: 7.69
@@ -466,10 +470,6 @@ sites:
         value: 17.540002822875977
       temperature_air_indoor_initial:
         value: 17.540002822875977
-      temperature_air_annual_mean:
-        value: 10.738
-      temperature_air_month_mean_diffmax:
-        value: 12.947
       thickness_hot_water_tank_wall:
         value: 0.055
       temperature_mains_water:

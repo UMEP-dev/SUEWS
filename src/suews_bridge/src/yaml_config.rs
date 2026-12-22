@@ -4716,20 +4716,12 @@ fn apply_state_overrides(
         ehc_is_on(storage_heat_method) || spartacus_on || effective_nrad >= 10;
     let facet_tsfc_required = spartacus_on;
     // STEBBS initial temperatures are provided under properties.stebbs in YAML
-    // but consumed from stebbs_state by the physics core. Match the legacy
-    // Fortran initialisation where DeepSoilTemperature falls back to
-    // AnnualMeanAirTemperature when no explicit deep-soil state is supplied.
+    // but consumed from stebbs_state by the physics core.
     if let Some(stebbs_root) = get_path(site_root, &["properties", "stebbs"]) {
         let init_out =
             read_normalized_numeric_from_mapping(stebbs_root, "initial_outdoor_temperature");
         let init_in =
             read_normalized_numeric_from_mapping(stebbs_root, "initial_indoor_temperature");
-        let annual_mean_air_temperature =
-            read_normalized_numeric_from_mapping(stebbs_root, "annual_mean_air_temperature");
-        let deep_soil = read_normalized_numeric_from_mapping(stebbs_root, "deep_soil_temperature")
-            .or(annual_mean_air_temperature);
-        let month_mean_air_temperature_diffmax =
-            read_normalized_numeric_from_mapping(stebbs_root, "month_mean_air_temperature_diffmax");
         let mains_water =
             read_normalized_numeric_from_mapping(stebbs_root, "mains_water_temperature");
         let hot_water_setpoint = read_normalized_numeric_from_mapping(
@@ -4752,12 +4744,6 @@ fn apply_state_overrides(
             state.stebbs_state.window_indoor_surface_temperature = v;
             state.stebbs_state.ground_floor_indoor_surface_temperature = v;
         }
-        if let Some(v) = deep_soil {
-            state.stebbs_state.deep_soil_temperature = v;
-        }
-        if let Some(v) = month_mean_air_temperature_diffmax {
-            state.stebbs_state.month_mean_air_temperature_diffmax = v;
-        }
         if let Some(v) = mains_water {
             state.stebbs_state.mains_water_temperature = v;
         }
@@ -4771,6 +4757,21 @@ fn apply_state_overrides(
                 .domestic_hot_water_temperature_in_use_in_building = dhw_init;
             state.stebbs_state.internal_wall_dhw_vessel_temperature = dhw_init;
             state.stebbs_state.external_wall_dhw_vessel_temperature = dhw_init;
+        }
+    }
+    // The site's air-temperature climate also reaches the kernel through
+    // stebbs_state, where EHC, DyOHM and STEBBS read it. The annual mean is the
+    // deep-soil temperature.
+    if let Some(properties) = get_path(site_root, &["properties"]) {
+        if let Some(v) =
+            read_normalized_numeric_from_mapping(properties, "temperature_air_annual_mean")
+        {
+            state.stebbs_state.deep_soil_temperature = v;
+        }
+        if let Some(v) =
+            read_normalized_numeric_from_mapping(properties, "temperature_air_month_mean_diffmax")
+        {
+            state.stebbs_state.month_mean_air_temperature_diffmax = v;
         }
     }
 

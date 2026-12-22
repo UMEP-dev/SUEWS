@@ -24,7 +24,7 @@ Each mutated leaf must satisfy one of two strict contracts:
    schema-drift wrappers fail as ``unattributed_rejection``, or
 2. emit a finite value of the exact expected type and value from either:
    - runtime-derived formulas computed strictly from base anchor inputs
-     (``alb_id``, ``store_cap``, ``sdd_id``, ``deep_soil_temperature``), or
+     (``alb_id``, ``store_cap``, ``sdd_id``), or
    - ``expected_emitted_defaults.json``, which is an implementation-behaviour
      regression snapshot of current Pydantic model defaults (cross-checked
      against live ``SUEWSConfig`` defaults to guard against silent drift, not
@@ -1053,20 +1053,6 @@ def _resolve_runtime_derived_contract(
                 source="documented:sdd_id(#2006)",
             )
 
-    if path_str == "sites[0].properties.stebbs.deep_soil_temperature":
-        annual_mean = float(
-            _unwrap(
-                base_data["sites"][0]["properties"]["stebbs"][
-                    "temperature_air_annual_mean"
-                ]
-            )
-        )
-        return ExpectedContractValue(
-            expected_type="float",
-            value=annual_mean,
-            source="formula:temperature_air_annual_mean(#2008)",
-        )
-
     if path_str == "model.control.output.dir":
         return ExpectedContractValue(
             expected_type="str",
@@ -1508,7 +1494,7 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ),
         ("model.control.output.groups[0]", ("omit",)),
         # STEBBS annual-mean air temperature inactive under ordinary OHM with STEBBS off (#2823)
-        ("sites[0].properties.stebbs.temperature_air_annual_mean", ("wrapped_null",)),
+        ("sites[0].properties.temperature_air_annual_mean", ("wrapped_null",)),
         (
             "sites[0].properties.anthropogenic_emissions.co2.emission_co2_point_source",
             ("omit",),
@@ -1883,9 +1869,10 @@ def test_documented_known_good_and_known_open_controls(tmp_path: Path) -> None:
         land_cover["paved"]["storage_drain_params"]["store_cap"]
     ) == pytest.approx(0.48)
 
-    # ASSERT: closed #2008 deep_soil_temperature resolves to annual mean (10.0)
-    assert _unwrap(stebbs["deep_soil_temperature"]) == pytest.approx(10.0)
-    assert _unwrap(stebbs["temperature_air_annual_mean"]) == pytest.approx(10.0)
+    # ASSERT: the deep-soil temperature reaches the engine as the annual mean (10.0)
+    assert _unwrap(site["properties"]["temperature_air_annual_mean"]) == pytest.approx(
+        10.0
+    )
 
     # ASSERT: closed #2005 run-control switches emitted explicitly
     assert [_unwrap(control[k]) for k in ("diagnose", "diag_qs", "flag_test")] == [
@@ -1914,12 +1901,12 @@ def test_documented_known_good_and_known_open_controls(tmp_path: Path) -> None:
     )
     assert sdd_null_res.outcome == "rejected"
 
-    # ASSERT: closed #2008 negative control -- mismatching deep_soil_temperature rejected
+    # ASSERT: closed #2008 negative control -- deep_soil_temperature is not an input
     bad_deep = build_anchor_dict("all_surfaces_baseline")
     bad_deep["sites"][0]["properties"]["stebbs"]["deep_soil_temperature"] = {
         "value": 5.0
     }
-    with pytest.raises(ValueError, match="deep_soil_temperature is not an input"):
+    with pytest.raises(ValueError, match="deep_soil_temperature"):
         _load_engine_dict(bad_deep, tmp_path / "bad_deep.yml")
 
 

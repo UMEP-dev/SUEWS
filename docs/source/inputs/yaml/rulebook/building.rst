@@ -50,7 +50,7 @@ Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites
      - Require consumed STEBBS inputs whose presence no other rule checks.
      - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
    * - :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`
-     - Require both active STEBBS blocks or the temperatures consumed by storage heat.
+     - Require both active STEBBS blocks, or the indoor temperature implicit EHC reads.
      - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
    * - :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`
      - Require uniform wall or roof layer values equal to the archetype.
@@ -339,9 +339,9 @@ STEBBS blocks present
 
    :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`  Rule ID: ``stebbs_blocks_present``
 
-*Applies when:* STEBBS active or storage heat consumes shared temperatures.
+*Applies when:* STEBBS active, or implicit EHC reads the initial indoor temperature.
 
-Require both active STEBBS blocks or the temperatures consumed by storage heat.
+Require both active STEBBS blocks, or the indoor temperature implicit EHC reads.
 
 .. container:: rulebook-refs
 

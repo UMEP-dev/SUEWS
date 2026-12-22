@@ -221,11 +221,6 @@ pub const FIELD_RENAMES: &[(&str, &str)] = &[
     ),
     ("ground_depth", "GroundDepth"),
     ("external_ground_conductivity", "ExternalGroundConductivity"),
-    (
-        "month_mean_air_temperature_diffmax",
-        "MonthMeanAirTemperature_diffmax",
-    ),
-    ("annual_mean_air_temperature", "AnnualMeanAirTemperature"),
     ("metabolism_threshold", "MetabolismThreshold"),
     ("latent_sensible_ratio", "LatentSensibleRatio"),
     ("daylight_control", "DaylightControl"),
@@ -554,7 +549,6 @@ pub const FIELD_COMPAT_ALIASES: &[(&str, &str)] = &[
         "initialoutdoortemperature",
     ),
     ("temperature_air_indoor_initial", "initialindoortemperature"),
-    ("temperature_air_annual_mean", "annualmeanairtemperature"),
     ("thickness_hot_water_tank_wall", "watertankwallthickness"),
     ("temperature_water_mains", "mainswatertemperature"),
     ("area_hot_water_tank_surface", "watertanksurfacearea"),
@@ -629,10 +623,6 @@ pub const FIELD_COMPAT_ALIASES: &[(&str, &str)] = &[
     ("depth_ground", "GroundDepth"),
     ("rate_ventilation", "VentilationRate"),
     ("power_density_lighting", "LightingPowerDensity"),
-    (
-        "temperature_air_month_mean_diffmax",
-        "MonthMeanAirTemperature_diffmax",
-    ),
     // Schema 2026.5.dev12 Column D alignment (gh#1392 follow-up): sixteen more
     // STEBBS / Archetype fields adopt the Reading STEBBS team's "Column D"
     // names (D. Hertwig / S. Rognone, 2026-05). The current YAML carries the
@@ -2379,7 +2369,7 @@ mod tests {
     fn field_renames_registry_has_expected_size() {
         // Matches the bridge_renames(None) count in field_names.py.
         // Bump when ModelPhysics / SurfaceProperties / ... dicts change.
-        assert_eq!(FIELD_RENAMES.len(), 194);
+        assert_eq!(FIELD_RENAMES.len(), 192);
     }
 
     #[test]
@@ -2535,7 +2525,7 @@ model:
 sites:
   - properties:
       stebbs:
-        annual_mean_air_temperature: {value: 10.0}
+        mains_water_temperature: {value: 10.0}
 ";
         let mut root: Value = from_str(yaml).unwrap();
         normalize_field_names(&mut root).unwrap();
@@ -3535,7 +3525,7 @@ model:
 sites:
   - properties:
       stebbs:
-        annual_mean_air_temperature: {value: 10.0}
+        mains_water_temperature: {value: 10.0}
 ";
         let mut root: Value = from_str(yaml).unwrap();
         normalize_field_names(&mut root).unwrap();

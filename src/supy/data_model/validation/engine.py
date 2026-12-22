@@ -780,8 +780,7 @@ def _dump_suews_config(
     """Serialise an in-memory ``SUEWSConfig`` to a YAML-equivalent dict.
 
     Mirrors ``SUEWSConfig.to_yaml``: ``round_trip=True`` excludes computed
-    fields (such as ``stebbs.deep_soil_temperature``), ``exclude_none=True``
-    avoids inapplicable null slots while restoring explicit nulls on
+    fields, ``exclude_none=True`` avoids inapplicable null slots while restoring explicit nulls on
     non-optional fields, private bookkeeping keys are stripped, explicit
     runtime-null ``forcing.file`` is preserved, and unauthored required
     physics defaults are removed using live ``model_fields_set`` unless

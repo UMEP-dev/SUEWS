@@ -3050,20 +3050,20 @@ def test_schema_completeness_declares_writes_and_does_not_rename() -> None:
 def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
     """``initial_state_temperatures`` reads ``model.physics.stebbs`` and ``properties.stebbs``."""
     stebbs_keys = {
-        "temperature_air_outdoor_initial",
-        "temperature_air_indoor_initial",
+        "stebbs.temperature_air_outdoor_initial",
+        "stebbs.temperature_air_indoor_initial",
         "temperature_air_month_mean_diffmax",
         "temperature_air_annual_mean",
     }
 
-    stebbs_prefix = "sites[0].properties.stebbs."
+    prefix = "sites[0].properties."
 
     def _stebbs_suggestions(data: dict[str, Any]) -> set[str]:
         report = supy.validate_config(data, mode="dev", science_fixes="suggest")
         return {
-            i.yaml_path.removeprefix(stebbs_prefix)
+            i.yaml_path.removeprefix(prefix)
             for i in _rule_issues(report, "initial_state_temperatures")
-            if i.severity == "SUGGESTION" and i.yaml_path.startswith(stebbs_prefix)
+            if i.severity == "SUGGESTION" and i.yaml_path.startswith(prefix)
         }
 
     off = _load_sample_dict()
@@ -3075,7 +3075,7 @@ def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
     assert _stebbs_suggestions(off) == set()
     assert _stebbs_suggestions(on) == stebbs_keys
     assert _stebbs_suggestions(on_without_outdoor) == stebbs_keys - {
-        "temperature_air_outdoor_initial"
+        "stebbs.temperature_air_outdoor_initial"
     }
 
     catalogue = RulesRegistry.catalogue()

@@ -15,6 +15,7 @@ from supy.data_model.validation import validate_config
 from supy.data_model.validation.pipeline.structure_checks import (
     is_declared_schema_field,
 )
+from supy.util.converter.yaml_upgrade import to_current_schema
 
 pytestmark = [
     pytest.mark.unit,
@@ -30,6 +31,13 @@ def _fixture(name, *, labelled=True):
     cfg = yaml.safe_load((FIXTURES / name).read_text(encoding="utf-8"))
     if not labelled:
         del cfg["schema_version"]
+    return cfg
+
+
+def _current_canonical():
+    """Return ``canonical.yml`` in the current layout, without a schema label."""
+    cfg = to_current_schema(_fixture("canonical.yml")).document
+    del cfg["schema_version"]
     return cfg
 
 
@@ -68,7 +76,7 @@ def test_declared_optional_fields_are_schema_fields():
 
 @pytest.mark.parametrize("mode", ["public", "dev"])
 def test_current_observed_yaml_is_not_flagged(tmp_path, mode):
-    issues, _ = _validate(_fixture("canonical.yml", labelled=False), tmp_path, mode=mode)
+    issues, _ = _validate(_current_canonical(), tmp_path, mode=mode)
     assert _soil_findings(issues) == []
 
 
@@ -166,7 +174,7 @@ def test_legacy_selector_values_resolve_numerically(selector, expected):
 def test_selector_alias_without_a_label_is_reported_not_renamed(tmp_path, alias):
     from supy.data_model.core.config import _uses_legacy_observed_soil
 
-    cfg = _fixture("canonical.yml", labelled=False)
+    cfg = _current_canonical()
     physics = cfg["model"]["physics"]
     physics[alias] = physics.pop("soil_moisture")
     assert not _uses_legacy_observed_soil(cfg)
@@ -213,7 +221,7 @@ def test_misspelt_child_of_unsampled_optional_block_is_reported(tmp_path):
     from supy.data_model.validation.pipeline.structure_checks import find_extra_parameters
 
     standard = yaml.safe_load(SAMPLE.read_text(encoding="utf-8"))
-    cfg = yaml.safe_load((FIXTURES / "canonical.yml").read_text(encoding="utf-8"))
+    cfg = _current_canonical()
     assert find_extra_parameters(deepcopy(cfg), deepcopy(standard)) == []
     cfg["sites"][0]["properties"]["soil_observation"]["bogus"] = 1
     extras = find_extra_parameters(cfg, standard)

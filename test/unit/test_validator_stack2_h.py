@@ -880,16 +880,18 @@ def test_disabled_stebbs_nullification_preserves_ehc_shared_temp_fields() -> Non
     data["model"]["physics"]["storage_heat"] = {"value": 5}
     data["model"]["physics"]["ehc_surface_coupling"] = {"value": 1}
     stebbs_props = data["sites"][0]["properties"]["stebbs"]
-    stebbs_props["temperature_air_annual_mean"] = {"value": 12.5}
-    stebbs_props["temperature_air_month_mean_diffmax"] = {"value": 14.0}
+    props = data["sites"][0]["properties"]
+    props["temperature_air_annual_mean"] = {"value": 12.5}
+    props["temperature_air_month_mean_diffmax"] = {"value": 14.0}
     stebbs_props["temperature_air_indoor_initial"] = {"value": 20.0}
     stebbs_props["ratio_internal_wall_to_floor"] = {"value": 1.5}
 
     plan = plan_model_dependent_nullification_patches(data)
     applied = plan.apply_to_dict(data, in_place=False)
     res_stebbs = applied["sites"][0]["properties"]["stebbs"]
-    assert res_stebbs["temperature_air_annual_mean"] == {"value": 12.5}
-    assert res_stebbs["temperature_air_month_mean_diffmax"] == {"value": 14.0}
+    res_props = applied["sites"][0]["properties"]
+    assert res_props["temperature_air_annual_mean"] == {"value": 12.5}
+    assert res_props["temperature_air_month_mean_diffmax"] == {"value": 14.0}
     assert res_stebbs["temperature_air_indoor_initial"] == {"value": 20.0}
     assert res_stebbs["ratio_internal_wall_to_floor"] == {"value": None}
 
@@ -1230,7 +1232,8 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
             vl = data["sites"][0]["properties"]["vertical_layers"]
             vl["building_frac"]["value"] = [0.0, 0.0, 0.0]
 
-        # 1. Nulling the whole stebbs block via unchecked live mutation is rejected.
+        # 1. Nulling the whole stebbs block via unchecked live mutation is rejected
+        #    only where implicit EHC reads the initial indoor temperature from it.
         cfg_null_block = SUEWSConfig.from_dict(data)
         object.__setattr__(  # ruff: ignore[unnecessary-dunder-call]
             cfg_null_block.sites[0].properties, "stebbs", None
@@ -1241,8 +1244,12 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
             forcing="off",
             science_fixes="off",
         )
-        assert not rep_block.is_valid, f"storage_heat={sh_code} must reject stebbs=None"
-        assert any("stebbs" in i.message for i in rep_block.errors), rep_block.errors
+        blames_block = any(
+            i.rule_id == "stebbs_blocks_present" for i in rep_block.errors
+        )
+        assert blames_block is (sh_code == 5), (sh_code, rep_block.errors)
+        if sh_code == 5:
+            assert not rep_block.is_valid
 
         # 2. Child-level gating follows the compiled read_when graph: non-shared
         #    STEBBS fields (profile_appliance) are unread while STEBBS is off,
@@ -1289,11 +1296,16 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
             ])
         for field_name in shared_fields:
             cfg_shared = SUEWSConfig.from_dict(data)
-            stebbs_obj = cfg_shared.sites[0].properties.stebbs
-            object.__setattr__(  # ruff: ignore[unnecessary-dunder-call]
-                stebbs_obj, field_name, None
+            props_obj = cfg_shared.sites[0].properties
+            owner = (
+                props_obj.stebbs
+                if field_name == "temperature_air_indoor_initial"
+                else props_obj
             )
-            stebbs_obj.__pydantic_fields_set__.add(field_name)
+            object.__setattr__(  # ruff: ignore[unnecessary-dunder-call]
+                owner, field_name, None
+            )
+            owner.__pydantic_fields_set__.add(field_name)
             rep_shared = validate_config(
                 cfg_shared,
                 mode="dev",

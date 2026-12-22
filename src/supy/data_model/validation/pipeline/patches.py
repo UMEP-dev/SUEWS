@@ -1016,10 +1016,8 @@ def _plan_stebbs_temperature_patches(
     lng: float,
     month: int,
     avg_temp: float,
-    diffmax_val: float | None,
-    annual_temp: float | None,
 ) -> None:
-    """Append STEBBS initial and climatological temperature patches for one site."""
+    """Append STEBBS initial temperature patches for one site."""
     for key in (
         "temperature_air_outdoor_initial",
         "temperature_air_indoor_initial",
@@ -1053,59 +1051,48 @@ def _plan_stebbs_temperature_patches(
                 )
             )
 
-    if diffmax_val is not None and "temperature_air_month_mean_diffmax" in stebbs:
-        key = "temperature_air_month_mean_diffmax"
-        old_val = get_ref_or_bare(stebbs, key)
-        if old_val != diffmax_val:
-            plan.patches.append(
-                ConfigPatch(
-                    path=f"sites[{site_idx}].properties.stebbs.{key}",
-                    action="set",
-                    new_value=diffmax_val,
-                    old_value=old_val,
-                )
-            )
-            plan.record(
-                PlannedAdjustment(
-                    parameter=f"stebbs.{key}",
-                    site_index=site_idx,
-                    site_gridid=gid,
-                    old_value=str(old_val),
-                    new_value=f"{diffmax_val} C",
-                    reason=f"Set from CRU data for coordinates ({lat:.2f}, {lng:.2f})",
-                    physics=True,
-                    rule_id="initial_state_temperatures",
-                    code="initial_state.seasonal_value",
-                )
-            )
 
-    if annual_temp is not None and "temperature_air_annual_mean" in stebbs:
-        old_annual_val = get_ref_or_bare(stebbs, "temperature_air_annual_mean")
-        if old_annual_val != annual_temp:
-            plan.patches.append(
-                ConfigPatch(
-                    path=f"sites[{site_idx}].properties.stebbs.temperature_air_annual_mean",
-                    action="set",
-                    new_value=annual_temp,
-                    old_value=old_annual_val,
-                )
+def _plan_site_air_temperature_patches(
+    plan: PatchPlan,
+    site_idx: int,
+    gid: Any,
+    props: Mapping[str, Any],
+    climate: Mapping[str, tuple[Callable[[float, float], float | None], str]],
+    lat: float,
+    lng: float,
+) -> None:
+    """Append patches for the site's outdoor air-temperature climate.
+
+    *climate* gives each field's CRU lookup and the source its reason names.
+    """
+    for key, (lookup, source) in climate.items():
+        new_val = lookup(lat, lng) if key in props else None
+        if new_val is None:
+            continue
+        old_val = get_ref_or_bare(props, key)
+        if old_val == new_val:
+            continue
+        plan.patches.append(
+            ConfigPatch(
+                path=f"sites[{site_idx}].properties.{key}",
+                action="set",
+                new_value=new_val,
+                old_value=old_val,
             )
-            plan.record(
-                PlannedAdjustment(
-                    parameter="stebbs.temperature_air_annual_mean",
-                    site_index=site_idx,
-                    site_gridid=gid,
-                    old_value=str(old_annual_val),
-                    new_value=f"{annual_temp} C",
-                    reason=(
-                        "Set from CRU annual mean (1991-2020 normals) for "
-                        f"coordinates ({lat:.2f}, {lng:.2f})"
-                    ),
-                    physics=True,
-                    rule_id="initial_state_temperatures",
-                    code="initial_state.seasonal_value",
-                )
+        )
+        plan.record(
+            PlannedAdjustment(
+                parameter=key,
+                site_index=site_idx,
+                site_gridid=gid,
+                old_value=str(old_val),
+                new_value=f"{new_val} C",
+                reason=f"Set from {source} for coordinates ({lat:.2f}, {lng:.2f})",
+                physics=True,
+                rule_id="initial_state_temperatures",
+                code="initial_state.seasonal_value",
             )
+        )
 
 
 def _plan_roof_wall_temperature_patches(
@@ -1220,6 +1207,13 @@ def plan_surface_temperature_patches(
     if physics is None:
         return plan
     stebbs_enabled = _stebbs_enabled_state(physics) is not False
+    climate = {
+        "temperature_air_month_mean_diffmax": (get_diffmax_temp, "CRU data"),
+        "temperature_air_annual_mean": (
+            get_annual_temp,
+            "CRU annual mean (1991-2020 normals)",
+        ),
+    }
 
     for site_idx, site in _indexed_sites(yaml_data):
         if not isinstance(site, Mapping):
@@ -1269,27 +1263,12 @@ def plan_surface_temperature_patches(
                 )
 
         if stebbs_enabled and isinstance(stebbs, Mapping):
-            diffmax_val = (
-                get_diffmax_temp(lat, lng)
-                if "temperature_air_month_mean_diffmax" in stebbs
-                else None
-            )
-            annual_temp = (
-                get_annual_temp(lat, lng)
-                if "temperature_air_annual_mean" in stebbs
-                else None
-            )
             _plan_stebbs_temperature_patches(
-                plan,
-                site_idx,
-                gid,
-                stebbs,
-                lat,
-                lng,
-                month,
-                avg_temp,
-                diffmax_val,
-                annual_temp,
+                plan, site_idx, gid, stebbs, lat, lng, month, avg_temp
+            )
+        if stebbs_enabled:
+            _plan_site_air_temperature_patches(
+                plan, site_idx, gid, props, climate, lat, lng
             )
 
         _plan_roof_wall_temperature_patches(
@@ -1404,8 +1383,8 @@ def _plan_disabled_stebbs_patches(
             block = read_section(props, block_name).mapping
             if not block or not validate_ref_tree(block):
                 continue
-            # Preserve STEBBS temperature fields actively consumed by EHC
-            # implicit boundaries or DyOHM deep-soil temperature (#2363).
+            # Preserve the STEBBS temperature field actively consumed by EHC
+            # implicit boundaries (#2363).
             skip_keys = (
                 bridge_only
                 if block_name == "building_archetype"

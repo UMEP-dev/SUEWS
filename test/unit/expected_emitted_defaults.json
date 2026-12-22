@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_commit": "5b3c2366d7",
-  "description": "Implementation-behaviour regression snapshot of emitted static defaults for Layer 2 adversarial configuration mutations (gh#2098, part of gh#2083). This file locks current Pydantic and engine-export defaults against silent drift and is NOT an independently specified scientific reference. Every non-derived scalar leaf that resolves to a non-null value on omit must match both the declared finite type and exact snapshot value recorded here (cross-checked against live Pydantic defaults). Runtime-derived fields (alb_id, store_cap, sdd_id, deep_soil_temperature) are computed independently from base anchor inputs rather than listed statically.",
+  "description": "Implementation-behaviour regression snapshot of emitted static defaults for Layer 2 adversarial configuration mutations (gh#2098, part of gh#2083). This file locks current Pydantic and engine-export defaults against silent drift and is NOT an independently specified scientific reference. Every non-derived scalar leaf that resolves to a non-null value on omit must match both the declared finite type and exact snapshot value recorded here (cross-checked against live Pydantic defaults). Runtime-derived fields (alb_id, store_cap, sdd_id) are computed independently from base anchor inputs rather than listed statically.",
   "defaults": {
     "model.control.forcing.file": {
       "type": "str",
@@ -963,17 +963,9 @@
       "type": "float",
       "value": 2.0
     },
-    "sites[0].properties.stebbs.temperature_air_annual_mean": {
-      "type": "float",
-      "value": 10.0
-    },
     "sites[0].properties.stebbs.temperature_air_indoor_initial": {
       "type": "float",
       "value": 0.0
-    },
-    "sites[0].properties.stebbs.temperature_air_month_mean_diffmax": {
-      "type": "float",
-      "value": 10.0
     },
     "sites[0].properties.stebbs.temperature_air_outdoor_initial": {
       "type": "float",
@@ -1010,6 +1002,14 @@
     "sites[0].properties.stebbs.volume_hot_water": {
       "type": "float",
       "value": 0.05
+    },
+    "sites[0].properties.temperature_air_annual_mean": {
+      "type": "float",
+      "value": 10.0
+    },
+    "sites[0].properties.temperature_air_month_mean_diffmax": {
+      "type": "float",
+      "value": 10.0
     },
     "sites[0].properties.vertical_layers.nlayer": {
       "type": "int",

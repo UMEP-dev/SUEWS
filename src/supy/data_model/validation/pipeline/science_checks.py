@@ -26,6 +26,7 @@ from typing import Any, List, Optional, Tuple
 # Import from validation package
 from .. import logger_supy
 from ...core.field_errors import InvalidFieldValue
+from ...core.type import SITE_AIR_TEMPERATURE_FIELDS
 from ..applicability import (
     canonical_switch_path,
     decide_catalogue_applicability,
@@ -426,6 +427,11 @@ def _science_source(parameter: str, reason: str) -> str:
         return (
             "CRU TS climatology-derived STEBBS initialisation heuristic; review against "
             "observed building states, spin-up workflows, and case-specific assumptions."
+        )
+    if parameter_lower in SITE_AIR_TEMPERATURE_FIELDS:
+        return (
+            "CRU TS climatology (1991-2020 normals) at the site coordinates; review "
+            "against local observations where they exist."
         )
     if parameter_lower in {
         "timezone",

@@ -91,6 +91,7 @@ from . import exit_gate, shared_build
 from .type import (
     DataModelBase,
     RefValue,
+    SITE_AIR_TEMPERATURE_FIELDS,
     SurfaceType,
     _EHC_ACTIVE_CONTEXT,
     _EHC_IMPLICIT_CONTEXT,
@@ -99,6 +100,7 @@ from .type import (
     _OHM_ACTIVE_CONTEXT,
     _ROUGHNESS_IN_ACTIVE_CONTEXT,
     _RSL_METHOD_CONTEXT,
+    _SITE_AIR_TEMPERATURES_CONTEXT,
     _SNOW_ACTIVE_CONTEXT,
     _SOIL_OBSERVED_CONTEXT,
     _SPARTACUS_ACTIVE_CONTEXT,
@@ -129,6 +131,7 @@ from .type import (
     resolve_snow_use_code,
     resolve_soil_moisture_code,
     resolve_stebbs_method_code,
+    resolve_site_air_temperature_fields,
     resolve_stebbs_shared_temp_fields,
     resolve_storage_heat_code,
     site_non_water_active,
@@ -1301,7 +1304,7 @@ class SUEWSConfig(DataModelBase):
 
     @staticmethod
     def _resolve_stebbs_shared_temp_fields_for_context(data: Any) -> frozenset[str]:
-        """Return ``properties.stebbs`` temperature fields actively consumed by EHC/DyOHM."""
+        """Return ``properties.stebbs`` temperature fields actively consumed by EHC."""
         if not isinstance(data, (SUEWSConfig, Mapping)):
             return frozenset()
         return resolve_stebbs_shared_temp_fields(
@@ -1332,6 +1335,7 @@ class SUEWSConfig(DataModelBase):
                 "emissions_active": True,
                 "roughness_in_active": True,
                 "lambda_c_active": True,
+                "air_temperatures_read": frozenset(SITE_AIR_TEMPERATURE_FIELDS),
                 "rsl_method_code": None,
             }
         phys = cls._extract_physics_from_config_data(data)
@@ -1362,6 +1366,7 @@ class SUEWSConfig(DataModelBase):
             "emissions_active": is_anthropogenic_emissions_active(em_code),
             "roughness_in_active": is_roughness_in_active(mom_code, rsl_code),
             "lambda_c_active": is_lambda_c_active(sh_code),
+            "air_temperatures_read": resolve_site_air_temperature_fields(phys),
             "rsl_method_code": rsl_code,
         }
 
@@ -1384,6 +1389,7 @@ class SUEWSConfig(DataModelBase):
         emissions_active: bool = True,
         roughness_in_active: bool = True,
         lambda_c_active: bool = True,
+        air_temperatures_read: frozenset[str] = frozenset(SITE_AIR_TEMPERATURE_FIELDS),
         rsl_method_code: int | None = None,
     ):
         """Propagate scheme activation flags into nested model/site/surface/state validators."""
@@ -1411,11 +1417,13 @@ class SUEWSConfig(DataModelBase):
         tok_em = _EMISSIONS_ACTIVE_CONTEXT.set(emissions_active)
         tok_rough = _ROUGHNESS_IN_ACTIVE_CONTEXT.set(roughness_in_active)
         tok_lambda = _LAMBDA_C_ACTIVE_CONTEXT.set(lambda_c_active)
+        tok_air = _SITE_AIR_TEMPERATURES_CONTEXT.set(air_temperatures_read)
         tok_rsl = _RSL_METHOD_CONTEXT.set(rsl_method_code)
         try:
             yield
         finally:
             _RSL_METHOD_CONTEXT.reset(tok_rsl)
+            _SITE_AIR_TEMPERATURES_CONTEXT.reset(tok_air)
             _LAMBDA_C_ACTIVE_CONTEXT.reset(tok_lambda)
             _ROUGHNESS_IN_ACTIVE_CONTEXT.reset(tok_rough)
             _EMISSIONS_ACTIVE_CONTEXT.reset(tok_em)
@@ -2839,6 +2847,7 @@ class SUEWSConfig(DataModelBase):
         emissions_active = is_anthropogenic_emissions_active(em_code)
         roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
         lambda_c_active = is_lambda_c_active(sh_code)
+        air_temperatures_read = resolve_site_air_temperature_fields(physics)
 
         findings: list[RuleFinding] = []
 
@@ -3022,10 +3031,19 @@ class SUEWSConfig(DataModelBase):
             scalar_active = site_scheme_scalar_activity(
                 roughness_in_active=roughness_in_active,
                 lambda_c_active=lambda_c_active,
+                air_temperatures_read=air_temperatures_read,
                 non_water_active=non_water_on,
                 runoff_to_water_active=site_runoff_to_water_active(lc),
                 rsl_may_run=site_rsl_may_run(rsl_code, lc),
             )
+            for fname in SITE_AIR_TEMPERATURE_FIELDS:
+                # Set while unread, a numeric string is kept; it becomes a
+                # number once a scheme reads the field.
+                raw = getattr(props, fname, None)
+                if scalar_active[fname] and isinstance(_unwrap_value(raw), str):
+                    ok, normalised = normalise_inactive_stebbs_scalar(raw)
+                    if ok and not isinstance(_unwrap_value(normalised), str):
+                        setattr(props, fname, normalised)
             scalar_values = {
                 fname: _unwrap_value(getattr(props, fname, None))
                 for fname in scalar_active
@@ -7042,6 +7060,7 @@ class SUEWSConfig(DataModelBase):
         emissions_active = is_anthropogenic_emissions_active(em_code)
         roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
         lambda_c_active = is_lambda_c_active(sh_code)
+        air_temperatures_read = resolve_site_air_temperature_fields(physics)
 
         if physics is not None and hasattr(physics, "_sync_physics_validation_state"):
             physics._sync_physics_validation_state(
@@ -7072,6 +7091,7 @@ class SUEWSConfig(DataModelBase):
                         vertical_layers_active=vl_active,
                         roughness_in_active=roughness_in_active,
                         lambda_c_active=lambda_c_active,
+                        air_temperatures_read=air_temperatures_read,
                         rsl_method_code=rsl_code,
                         config=self,
                     )
@@ -9088,9 +9108,8 @@ class SUEWSConfig(DataModelBase):
         # A configuration built without validation is skipped by its admission.
         self.revalidate()
         # Use mode='json' to serialize enums as their values. round_trip
-        # leaves out computed fields (stebbs.deep_soil_temperature): they are
-        # derived, so a stale copy in the YAML would fail the next load once
-        # its source changed (gh#2001).
+        # leaves out computed fields: they are derived, so a stale copy in the
+        # YAML would fail the next load once its source changed (gh#2001).
         config_dict = self.model_dump(exclude_none=True, mode="json", round_trip=True)
 
         # An explicit null forcing file means "forcing supplied at runtime"

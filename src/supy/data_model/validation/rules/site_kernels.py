@@ -325,16 +325,14 @@ def computed_roughness_heights(
             0.794 * (sigmoid(-0.945 + 3.24 * pai) - sigmoid(-0.945))
             + 0.503 * (sigmoid(-5.09 + 31.6 * pai) - sigmoid(-5.09))
         )
-        dense = min(pai, 0.7)
-        z0m = zh * (
-            0.00208
-            + 0.0165 * dense
-            + 2.52 * dense**2
-            + 3.21 * dense**3
-            - 43.6 * dense**4
-            + 76.5 * dense**5
-            - 40.0 * dense**6
+        drawn = min(pai, 0.73)
+        added = (
+            drawn
+            * (1.0 - drawn) ** 2
+            * (0.302 + 0.589 * math.exp(-(((drawn - 0.347) / 0.209) ** 2)))
         )
+        # The curves refer to the total surface area: no weighting by ``pai``.
+        return zdm, zh * added + smooth
     return zdm * pai, z0m * pai + smooth
 
 

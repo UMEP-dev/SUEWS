@@ -592,11 +592,15 @@ def _unreadable_intervals(view):
             yield "model.control.output.freq"
 
 
-def plan_instances(items, view, inspection, metadata, levels, invalid_paths):
+def plan_instances(
+    items, view, inspection, metadata, levels, invalid_paths, *, build_model=True
+):
     """Plan before execution, independently of how refused switches are reported."""
     supplied = tuple(invalid_paths)
     model_invalid = ()
-    if levels is None or set(MAIN_PASS_LEVELS).intersection(levels):
+    if build_model and (
+        levels is None or set(MAIN_PASS_LEVELS).intersection(levels)
+    ):
         _, model_invalid = _build_model(thaw_for_source_view(view.raw))
     # The canonical switch keys include those covered by domain-specific
     # errors. Keep the original spelling of any more specific model error.

@@ -264,6 +264,17 @@ class SwitchInspection:
     site_count: int
     always_report: frozenset[str] = frozenset()
 
+    @classmethod
+    def of_model(cls, model: Any) -> "SwitchInspection":
+        """Read the switches from a built model, which refused invalid ones."""
+        return cls(
+            src_view=model,
+            written_paths={},
+            switch_errors={},
+            null_switch_errors={},
+            site_count=len(model.sites),
+        )
+
 
 def capture_written_paths(raw_data: Any) -> dict[str, str]:
     """Record how public aliases and folded physics switches were written at entry.

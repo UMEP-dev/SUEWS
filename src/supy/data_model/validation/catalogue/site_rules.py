@@ -368,7 +368,6 @@ def validate_site_required_scheme_fields(
             # Dedicated catalogue rules own these blocks and their severity.
             spartacus_active=False,
             vertical_layers_active=False,
-            snow_active=False,
             non_water_active=site_non_water_active(land_cover),
             runoff_to_water_active=site_runoff_to_water_active(land_cover),
         )

@@ -1080,7 +1080,8 @@ CONTAINS
             snowFracTemp = SnowFrac(is)
             IF (SnowFractionChoice == 2) THEN
                IF (SnowPack(is) > 0 .AND. mw_ind(is) > 0) THEN
-                  SnowFrac(is) = SnowDepletionCurve(is, SnowPack(is), SnowPackLimit(is))
+                  !The curve describes how melting uncovers ground, so it never spreads the pack
+                  SnowFrac(is) = MIN(SnowFrac(is), SnowDepletionCurve(is, SnowPack(is), SnowPackLimit(is)))
                   IF (SnowFrac(is) < 0.001) SnowFrac(is) = 0.001 !The snow fraction minimum is 1% of the surface
                ELSEIF (SnowPack(is) == 0) THEN
                   SnowFrac(is) = 0

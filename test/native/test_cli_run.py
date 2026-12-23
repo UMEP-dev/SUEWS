@@ -123,6 +123,23 @@ sites:
         # Error may be in stdout (click echo) or stderr
         assert "No forcing data" in result.stderr or "No forcing data" in result.stdout
 
+    def test_yaml_unloadable_forcing_ends_with_the_reason(
+        self, cli_runner, sample_yaml, tmp_path
+    ):
+        """A forcing file with a gap is named as the cause, not a missing setting."""
+        path_forcing = next((tmp_path / "forcing").iterdir())
+        lines = path_forcing.read_text(encoding="utf-8").splitlines(keepends=True)
+        path_forcing.write_text("".join(lines[:10] + lines[12:]), encoding="utf-8")
+
+        with pytest.warns(UserWarning, match="Could not load forcing"):
+            result = self.run_suews_run(cli_runner, str(sample_yaml), check=False)
+
+        assert result.returncode == 1
+        last_line = result.stderr.strip().splitlines()[-1]
+        assert last_line.startswith("Error: Could not load forcing from config:")
+        assert "gaps/duplicates" in last_line
+        assert "No forcing data found" not in result.stderr
+
     # ========== NAMELIST FORMAT TESTS ==========
 
     def test_namelist_with_p_option(self, cli_runner, sample_nml):

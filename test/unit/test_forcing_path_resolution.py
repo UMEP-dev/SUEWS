@@ -174,3 +174,11 @@ def test_missing_forcing_warns():
         with pytest.warns(UserWarning, match="Could not load forcing"):
             sim = SUEWSSimulation(str(config_path))
         assert sim._df_forcing is None
+        with pytest.raises(RuntimeError, match="Forcing path not found"):
+            sim.run()
+
+        # A later configuration change makes the recorded reason out of date.
+        sim.update_config({"model": {"control": {"forcing": {"file": "other.txt"}}}})
+        with pytest.raises(RuntimeError, match="No forcing data loaded") as excinfo:
+            sim.run()
+        assert "Could not load" not in str(excinfo.value)

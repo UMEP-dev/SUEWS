@@ -168,6 +168,8 @@ class SUEWSSimulation:
         self._config_path = None
         self._df_state_init = None
         self._df_forcing = None
+        # The configuration whose declared forcing failed to load, and why.
+        self._forcing_load_failure: Optional[tuple[SUEWSConfig, str]] = None
         self._df_output = None
         self._df_state_final = None
         self._checkpoint = None
@@ -822,6 +824,7 @@ class SUEWSSimulation:
         if self._config is None:
             return
 
+        self._forcing_load_failure = None
         try:
             if hasattr(self._config, "model") and hasattr(
                 self._config.model, "control"
@@ -863,7 +866,20 @@ class SUEWSSimulation:
         except Exception as e:
             if units is not None:
                 raise
-            warnings.warn(f"Could not load forcing from config: {e}", stacklevel=2)
+            message = f"Could not load forcing from config: {e}"
+            self._forcing_load_failure = (self._config, message)
+            warnings.warn(message, stacklevel=2)
+
+    def _forcing_load_error(self) -> Optional[str]:
+        """Say why the forcing named in the current configuration failed to load.
+
+        Returns None when it loaded, was not tried, or the configuration has
+        been replaced since the failure.
+        """
+        if self._forcing_load_failure is None:
+            return None
+        config, message = self._forcing_load_failure
+        return message if config is self._config else None
 
     def _forcing_declared_runtime(self) -> bool:
         """Return True when the config sets ``forcing.file`` explicitly to null."""
@@ -1230,6 +1246,8 @@ class SUEWSSimulation:
                     " The configuration sets model.control.forcing.file to "
                     "null, which means forcing must be supplied at runtime."
                 )
+            elif (load_error := self._forcing_load_error()) is not None:
+                message += f" {load_error}"
             raise RuntimeError(message)
         if self._config is None:
             # Backward-compatible path: allow runs initialised from df_state

@@ -206,3 +206,53 @@ def test_transparent_longwave_with_independent_emission(matrix_solvers, n):
     expected[:, 0, 3] = inputs[-1][0] * 4.0
     expected[:, 0, 4] = inputs[-1][0] * 16.0
     np.testing.assert_allclose(actual[0], expected, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("isolated", [0, 1, 2])
+@pytest.mark.parametrize("streams", [1, 2])
+@pytest.mark.parametrize("band", [0, 1], ids=["longwave", "shortwave"])
+def test_isolated_region_is_solved_as_if_alone(matrix_solvers, band, streams, isolated):
+    """A region that exchanges nothing with two coupled ones keeps its own solution."""
+    # ARRANGE: join the matrices of a coupled pair and of a single region.
+    coupled = [region for region in range(3) if region != isolated]
+    pair = _exchange_matrices([1.0], 2 * streams, 2, scattering=True)
+    alone = _exchange_matrices([0.05], streams, 1, scattering=True)
+    pair[0][0, 0, 1] = pair[0][0, 1, 0] = 0.05
+    direct = {"pair": coupled, "alone": [isolated]}
+    diffuse = {
+        name: [
+            region * streams + stream for region in regions for stream in range(streams)
+        ]
+        for name, regions in direct.items()
+    }
+    # Rows and columns of g0, g1, g2 and g3.
+    axes = [(direct, direct), (diffuse, diffuse), (diffuse, diffuse), (diffuse, direct)]
+    joint = [
+        np.zeros((
+            1,
+            3 * (streams if rows is diffuse else 1),
+            3 * (streams if columns is diffuse else 1),
+        ))
+        for rows, columns in axes
+    ]
+    emission = np.zeros((1, 3 * streams))
+    for name, parts in (("pair", pair), ("alone", alone)):
+        for target, (rows, columns), part in zip(joint, axes, parts[:4], strict=True):
+            target[np.ix_([0], rows[name], columns[name])] = part
+        emission[0, diffuse[name]] = parts[4][0]
+
+    # ACT
+    actual = matrix_solvers(band, *joint, emission)[0]
+    separate = {
+        "pair": matrix_solvers(band, *pair)[0],
+        "alone": matrix_solvers(band, *alone)[0],
+    }
+
+    # ASSERT: reflectance (0), transmittance (1) and direct transmittance (4).
+    checks = [(0, diffuse), (1, diffuse)] + ([(4, direct)] if band == 1 else [])
+    for item, axis in checks:
+        expected = np.zeros_like(actual[:, :, item])
+        for name, result in separate.items():
+            size = len(axis[name])
+            expected[np.ix_(axis[name], axis[name])] = result[:size, :size, item]
+        np.testing.assert_allclose(actual[:, :, item], expected, rtol=1e-9, atol=1e-12)

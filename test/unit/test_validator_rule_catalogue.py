@@ -31,6 +31,7 @@ import pkgutil
 import re
 from typing import Any
 
+from edited_sample import place
 import pytest
 import yaml
 
@@ -241,8 +242,10 @@ def _run_in_memory(
     cacheable: bool = False,
 ) -> InMemoryCase:
     """Build a case that calls ``supy.validate_config`` on an in-memory dict."""
-    changes = (_enable_stebbs,) * stebbs + (() if mutate is None else (mutate,))
-    return InMemoryCase(changes, dict(kwargs or {}), cacheable)
+    changes = [_enable_stebbs] if stebbs else []
+    if mutate is not None:
+        changes.append(mutate)
+    return InMemoryCase(tuple(changes), dict(kwargs or {}), cacheable)
 
 
 # The data model takes these two choices as a number only.
@@ -272,7 +275,7 @@ def _numbers_as_text(node: Any) -> Any:
     return f"{node:.12g}"
 
 
-@lru_cache
+@lru_cache  # Cases share a report when their changes are the same functions.
 def _each_site_twice(*, in_text: bool) -> Mutation:
     """Write each site of a case a second time, there with its numbers as text."""
 
@@ -543,11 +546,6 @@ def _provided_capacitance_with_unit_fraction(data: dict[str, Any]) -> None:
     }
 
 
-def _stebbs_capacitance_provided(data: dict[str, Any]) -> None:
-    _enable_stebbs(data)
-    _physics(data)["stebbs"]["capacitance"] = "provided"
-
-
 def _uniform_wall(data: dict[str, Any]) -> None:
     _enable_stebbs(data)
     _physics(data)["stebbs"]["same_albedo_wall"] = "enabled"
@@ -773,7 +771,7 @@ class RuleCaseSpec:
     # Each switches off what decides whether the rule applies. It is made on top of
     # the changes of ``reports``, so the problem is still there.
     off: tuple[Mutation, ...] = ()
-    # A run in which the rule does not apply that is no such change.
+    # A run in which the rule does not apply, where no change to the case shows that.
     not_applicable: CaseRunner | None = None
 
 
@@ -2922,6 +2920,40 @@ def test_verify_catalogue_case_table_rejects_omissions() -> None:
         },
         {"diag_rule": diag_spec},
     )
+
+
+# Rules that judge the switch itself: what turns them off changes the value there.
+_JUDGE_THE_SWITCH = {
+    "forced_rsl_canopy",
+    "macdonald_roughness_length",
+    "output_daylight_timezone",
+    "output_stream_chunk",
+}
+
+
+def _value_at(config: dict[str, Any], path: str | None) -> Any:
+    """Return what is written at *path*, None where a block on the way is missing."""
+    try:
+        block, key = place(config, path or "")
+        return block[key]
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+
+
+def test_what_switches_a_rule_off_leaves_the_reported_value_alone() -> None:
+    """A row's ``off`` must silence the rule while the problem is still there."""
+    repaired = set()
+    for rule_id, spec in RULE_CASES.items():
+        for switch in spec.off:
+            case = _load_sample_dict()
+            for change in spec.reports.changes:
+                change(case)
+            before = _value_at(case, spec.yaml_path)
+            switch(case)
+            if _value_at(case, spec.yaml_path) != before:
+                repaired.add(rule_id)
+
+    assert repaired == _JUDGE_THE_SWITCH
 
 
 # Findings that name no configuration position: the run summary, the forcing

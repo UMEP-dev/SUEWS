@@ -20,6 +20,7 @@ import pytest
 import yaml
 
 from supy.cmd.suews_cli import cli
+from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.field_names import unguarded_renames
 from supy.data_model.core.physics_families import (
     PHYSICS_PUBLIC_KEY_ALIASES,
@@ -76,25 +77,50 @@ def _parent(cfg: dict, path: tuple):
     return node
 
 
-# Distribute the full ledger walk across short, independent cases.
-_SPELLING_BATCHES = 5
+def _in_rounds(spellings: list[tuple[tuple, str, str]]) -> list[dict[tuple, str]]:
+    """Share the older spellings out, so that one configuration holds hundreds.
+
+    Two older names of one key exclude each other, and an older name of a block
+    hides the names inside it: these go into different rounds.
+    """
+    rounds: list[dict[tuple, str]] = []
+    for path, current, older in sorted(spellings, key=lambda found: -len(found[0])):
+        key = (*path, current)
+        for older_by_key in rounds:
+            if not any(other[: len(key)] == key for other in older_by_key):
+                older_by_key[key] = older
+                break
+        else:
+            rounds.append({key: older})
+    return rounds
 
 
-@pytest.mark.parametrize("batch", range(_SPELLING_BATCHES))
-def test_every_older_spelling_is_left_as_written(batch) -> None:
-    sample = _sample()
-    sites = _older_spellings(sample)
-    assert len(sites) > 100, "the sample should exercise most of the rename table"
+def test_every_older_spelling_is_left_as_written_and_refused() -> None:
+    spellings = _older_spellings(_sample())
+    assert len(spellings) > 400, "the sample should exercise most of the rename table"
+    for older_by_key in _in_rounds(spellings):
+        cfg, expected = _sample(), {}
+        for (*path, current), older in older_by_key.items():
+            parent = _parent(cfg, path)
+            parent[older] = parent.pop(current)
+            steps = (
+                f"[{s}]" if isinstance(s, int) else f".{s}" for s in (*path, older)
+            )
+            expected["".join(steps)[1:]] = f"renamed to '{current}'"
 
-    renamed = []
-    for path, current, older in sites[batch::_SPELLING_BATCHES]:
-        cfg = copy.deepcopy(sample)
-        parent = _parent(cfg, path)
-        parent[older] = parent.pop(current)
-        result = _parent(normalise_config(cfg, repair=True).data, path)
-        if older not in result or current in result:
-            renamed.append(".".join(map(str, (*path, older))))
-    assert not renamed, f"{len(renamed)} older spellings were renamed: {renamed}"
+        data = normalise_config(cfg, repair=True).data
+        for (*path, current), older in older_by_key.items():
+            assert older in _parent(data, path), (path, older)
+            assert current not in _parent(data, path), (path, older)
+
+        with pytest.raises(ValueError, match="renamed to"):
+            SUEWSConfig.from_dict(copy.deepcopy(cfg))
+        report = validate_config(cfg)
+        unknown = {
+            i.yaml_path: i.message for i in report.errors if i.code == "field.unknown"
+        }
+        assert unknown.keys() == expected.keys()
+        assert [path for path in expected if expected[path] not in unknown[path]] == []
 
 
 def test_normalise_leaves_its_input_untouched() -> None:
@@ -175,7 +201,9 @@ def test_validate_refuses_flat_switch_beside_nested_stebbs() -> None:
 
 
 @pytest.mark.parametrize("args", [[], ["--dry-run"]])
-def test_command_refuses_flat_switch_beside_nested_stebbs(tmp_path, args: list[str]) -> None:
+def test_command_refuses_flat_switch_beside_nested_stebbs(
+    tmp_path, args: list[str]
+) -> None:
     path = tmp_path / "config.yml"
     path.write_text(
         yaml.safe_dump(_sample_with_nested_and_flat_setpoint()), encoding="utf-8"

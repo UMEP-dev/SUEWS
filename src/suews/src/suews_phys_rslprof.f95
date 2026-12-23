@@ -1276,7 +1276,7 @@ CONTAINS
       ! print *, 'Lc/L_MOD:', lc_over_l
       DO WHILE ((err > 0.001) .AND. (it < 20))
          beta_x0 = beta0/phim
-         phim = stab_phi_heat(StabilityMethod, (beta_x0**2)*lc_over_l)
+         phim = stab_phi_mom(StabilityMethod, (beta_x0**2)*lc_over_l)
          ! TODO: how to deal with neutral condition when phim=0? TS 05 Feb 2021
          ! here we use beta=0.35 as a temporary workaround but a better solution is still neded.
          beta_x = beta0/phim

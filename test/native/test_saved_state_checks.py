@@ -6,6 +6,7 @@ write and read.
 """
 
 import copy
+from importlib import import_module
 from importlib.resources import files
 import json
 import math
@@ -14,7 +15,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from supy import SUEWSSimulation, suews_bridge, validate_config
+from supy import SUEWSSimulation, validate_config
 from supy.data_model.validation.readiness import (
     clear_simulation_validation_cache,
     validate_simulation_config_catalogue,
@@ -120,9 +121,9 @@ def sample_state(tmp_path_factory):
 
 
 MEMBERS = {
-    "hydro_state": suews_bridge.HydroState,
-    "phenology_state": suews_bridge.PhenologyState,
-    "snow_state": suews_bridge.SnowState,
+    "hydro_state": "HydroState",
+    "phenology_state": "PhenologyState",
+    "snow_state": "SnowState",
 }
 SAVED_NAMES = {
     "porosity": ("phenology_state", "porosity_id"),
@@ -139,6 +140,7 @@ SAVED_NAMES = {
 
 def _state(sample_state, *grids):
     """Return a saved state with one grid for each mapping of *grids*."""
+    suews_bridge = import_module("supy.suews_bridge")
     text = next(iter(sample_state.grid_states.values()))
     states = {}
     for number, values in enumerate(grids, start=1):
@@ -146,9 +148,9 @@ def _state(sample_state, *grids):
         members = payload.get("state", payload)["members"]
         for name, value in values.items():
             member, field = SAVED_NAMES[name]
-            names = list(MEMBERS[member].default().to_dict())
-            assert field in names
-            decoded = MEMBERS[member].from_values_payload(*_arguments(members[member]))
+            bridge_class = getattr(suews_bridge, MEMBERS[member])
+            assert field in bridge_class.default().to_dict()
+            decoded = bridge_class.from_values_payload(*_arguments(members[member]))
             decoded.set_field_value(field, value)
             members[member]["values"] = [
                 None if math.isnan(v) else v for v in decoded.to_values()
@@ -267,6 +269,21 @@ CAPACITY_100_START_90 = {**CAPACITY_100, **_all(START, "soilstore", 90.0)}
             _stores(120.0),
             id="snow-off",
         ),
+        pytest.param(
+            _all(COVER, "soil_store_capacity", 5.0),
+            _stores(120.0),
+            id="snow-off-small-capacity",
+        ),
+        pytest.param(
+            {COVER + "grass.soil_store_capacity": 0.0},
+            _stores(50.0),
+            id="snow-off-no-store-under-grass",
+        ),
+        pytest.param(
+            _all(COVER, "soil_store_capacity", 5.0),
+            _stores(math.nan),
+            id="saved-value-not-given",
+        ),
         pytest.param(_trees(0.2, 17.2), {"porosity": 0.6}, id="porosity-reversed"),
         pytest.param(
             {
@@ -303,6 +320,15 @@ def test_saved_values_that_pass(sample_state, change, saved):
             _stores(50.0, paved=150.0),
             {CAPACITY.format("paved"): ("'paved'", "150", "100")},
             id="one-surface",
+        ),
+        pytest.param(
+            _all(COVER, "soil_store_capacity", 0.0),
+            _stores(50.0),
+            {
+                CAPACITY.format("paved"): ("50", "With a capacity of 0"),
+                CAPACITY.format("bldgs"): ("50", "With a capacity of 0"),
+            },
+            id="snow-off-no-store-under-paving-and-buildings",
         ),
         pytest.param(
             {**CAPACITY_100, **_all(START, "soilstore", 90.0, ("paved",))},

@@ -46,13 +46,14 @@ _COUNTERPART = {
 _GIVEN = re.compile(r"initial_states\.((?:\w+\.)?\w+)")
 
 
-def _member(bridge_class: Any, payload: Mapping[str, Any]) -> dict[str, float]:
-    """Return one member of a saved state by field name."""
+def _member(bridge_class: Any, payload: Mapping[str, Any]) -> dict[str, float | None]:
+    """Return one member of a saved state by field name, ``None`` where NaN."""
     values = [math.nan if v is None else float(v) for v in payload["values"]]
     arguments = [payload["schema_version"], values]
     if "dims" in payload:
         arguments.append(payload["dims"])
-    return bridge_class.from_values_payload(*arguments).to_dict()
+    fields = bridge_class.from_values_payload(*arguments).to_dict()
+    return {k: None if math.isnan(v) else v for k, v in fields.items()}
 
 
 def read_saved_states(checkpoint: Any) -> SavedStates:
@@ -161,13 +162,18 @@ def _named(
         lambda match: f"saved {match[1]}" if saved_field(match[0]) else match[0],
         result.message,
     )
+    if not found and message == result.message:
+        return result
+    message = (
+        f"{message.rstrip('. ')}. The run continues from a saved state, "
+        "which holds this value."
+    )
     if not found:
         return replace(result, message=message)
     surface, field = found
     return replace(
         result,
-        message=f"{message.rstrip('. ')}. The run continues from a saved state, "
-        "which holds this value.",
+        message=message,
         path=_field_to_change(surface, field, site)
         if field in _COUNTERPART
         else result.path,

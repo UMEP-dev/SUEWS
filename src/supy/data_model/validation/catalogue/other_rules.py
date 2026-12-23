@@ -763,6 +763,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                             sfr_value,
                             snow_on=snow_on,
                             fixes_applied=context.fixes_starting_values,
+                            saved=context.judges_saved(site),
                         )
                     )
 
@@ -1656,6 +1657,7 @@ def _check_initial_soilstore(
     *,
     snow_on: bool,
     fixes_applied: bool,
+    saved: bool,
 ) -> list[ValidationResult]:
     """Check one active non-water surface's initial ``soilstore`` against capacity.
 
@@ -1672,6 +1674,10 @@ def _check_initial_soilstore(
     surfaces that start fully snow covered; there it is an error too, unless
     *fixes_applied* lets the planner lower it. The omitted default is evaluated
     so YAML and materialised model inputs agree.
+
+    A *saved* store is no value to initialise or repair, so it is an error only
+    where the model stops: with snow on as above, and on paved and building
+    surfaces with a capacity of 0, which keep the excess with snow off too.
     """
     cap_entry = next(
         (
@@ -1736,7 +1742,7 @@ def _check_initial_soilstore(
         if omitted
         else ""
     )
-    if condition in {"needs_input", "zero_capacity"}:
+    if condition in {"needs_input", "zero_capacity"} and not saved:
         current_label = "null" if current.state == "null" else f"{cur_val:g} mm"
         return [
             *results,
@@ -1769,10 +1775,12 @@ def _check_initial_soilstore(
 
     always_kept = surface_type in _SNOW_KEEPS_EXCESS_SOILSTORE
     if (
-        snow_on
-        and cur_val is not None
+        cur_val is not None
         and cur_val > cap_val
-        and (always_kept or _starts_fully_snow_covered(surf_state))
+        and (
+            (always_kept and (snow_on or cap_val == 0))
+            or (snow_on and _starts_fully_snow_covered(surf_state))
+        )
     ):
         # ``soilstore_initialisation`` lowers the store on request. An error
         # here would keep it from running, so it is only announced then.
@@ -1784,7 +1792,9 @@ def _check_initial_soilstore(
             f"{cap_val:g} mm."
         )
         where_kept = (
-            "With snow on"
+            "With a capacity of 0"
+            if cap_val == 0 and always_kept
+            else "With snow on"
             if always_kept
             else "Where the surface starts fully covered by snow (snowfrac 1)"
         )

@@ -1044,7 +1044,7 @@ def plan_surface_temperature_patches(
 ) -> PatchPlan:
     """Plan climatological temperature patches without mutating *yaml_data*.
 
-    Without *starting_values*, the ones of ``initial_states`` are left out.
+    Without *starting_values*, only the climate of the site is left.
     """
     plan = PatchPlan()
     month = datetime.strptime(start_date, "%Y-%m-%d").month
@@ -1107,7 +1107,7 @@ def plan_surface_temperature_patches(
                     )
                 )
 
-        if stebbs_enabled and isinstance(stebbs, Mapping):
+        if starting_values and stebbs_enabled and isinstance(stebbs, Mapping):
             _plan_stebbs_temperature_patches(
                 plan, site_idx, gid, stebbs, lat, lng, month, avg_temp
             )

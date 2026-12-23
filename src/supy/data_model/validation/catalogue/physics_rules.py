@@ -166,6 +166,9 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
     - A missing or empty ``model.physics`` section is reported as a warning
       and the remaining checks are skipped.
     - Each required option that is missing or null is an error.
+    - When ``storage_heat`` is left out, only ``storage_heat`` is reported as
+      missing. Whether ``ohm_inc_qf`` has to be written is asked once the
+      storage heat scheme is chosen.
     - A pass result is returned when every required option is set.
     """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(

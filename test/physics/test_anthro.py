@@ -473,20 +473,25 @@ def test_traffic_co2_stays_non_negative_when_metabolism_exceeds_its_share(
     With ``heat: L11`` at the sample site, metabolism is larger than the 12 %
     of the base heat that ``qf0_beu`` leaves for traffic. Traffic must then be
     zero, and buildings get only what metabolism leaves, whatever the share.
+    ``QF_Bldg``, which EHC reports, follows the same limit, also without CO2.
     """
     # ARRANGE
     _, df_forcing_2d = sample_forcing_parsed(RUN_STEPS)
 
-    def run(building_share: float) -> pd.DataFrame:
+    def run(building_share: float, *, co2: bool = True) -> pd.DataFrame:
         data = yaml.safe_load(
             files("supy")
             .joinpath("sample_data/sample_config.yml")
             .read_text(encoding="utf-8")
         )
-        data["model"]["physics"]["emissions"] = {
-            "heat": "L11",
-            "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"},
-        }
+        physics = data["model"]["physics"]
+        physics["storage_heat"] = "ehc"
+        physics["emissions"] = {"heat": "L11"}
+        if co2:
+            physics["emissions"]["co2"] = {
+                "anthropogenic": "qf_linked",
+                "biogenic": "rectangular",
+            }
         anthro = data["sites"][0]["properties"]["anthropogenic_emissions"]
         anthro["heat"]["qf0_beu"] = {
             "working_day": building_share,
@@ -497,10 +502,12 @@ def test_traffic_co2_stays_non_negative_when_metabolism_exceeds_its_share(
         sim = SUEWSSimulation(SUEWSConfig.from_dict(data))
         sim.update_forcing(df_forcing_2d)
         out = sim.run(start_date=df_forcing_2d.index[0], end_date=df_forcing_2d.index[-1])
-        return out.df["SUEWS"].astype(float)
+        result = out.df["SUEWS"].assign(QF_Bldg=out.df["EHC"]["QF_Bldg"])
+        return result.astype(float)
 
     # ACT
     shipped = run(0.88)
+    shipped_without_co2 = run(0.88, co2=False)
     no_traffic = run(1.0)
     all_traffic = run(0.0)
 
@@ -514,6 +521,12 @@ def test_traffic_co2_stays_non_negative_when_metabolism_exceeds_its_share(
         no_traffic.loc[crowded_out, "FcBuild"],
         rtol=1e-12,
     )
+    np.testing.assert_allclose(
+        shipped.loc[crowded_out, "QF_Bldg"],
+        no_traffic.loc[crowded_out, "QF_Bldg"],
+        rtol=1e-12,
+    )
+    np.testing.assert_array_equal(shipped_without_co2["QF_Bldg"], shipped["QF_Bldg"])
     # The split does not change the total heat, and traffic still gets its share
     # of the base heat where metabolism leaves room for it.
     np.testing.assert_allclose(shipped["QF"], no_traffic["QF"], rtol=1e-12)

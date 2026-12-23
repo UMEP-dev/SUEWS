@@ -403,6 +403,11 @@ def _scheme_config(name: str) -> dict:
             "timestamp_reference": "daylight",
             "groups": ["SUEWS"],
         }
+    if name == "spartacus":
+        # With snow on, a store above the capacity makes the snow cover matter.
+        for state in config["sites"][0]["initial_states"].values():
+            if isinstance(state, dict) and "soilstore" in state:
+                state["soilstore"] = {"value": 200.0}
     if name.startswith("stebbs_"):
         physics["stebbs"] = {"enabled": True, "capacitance": "parameterise"}
         ratio = float(name == "stebbs_windows_only")

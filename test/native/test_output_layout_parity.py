@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import warnings
 
+from conftest import model_step_forcing
 import numpy as np
 import pandas as pd
 import pyarrow as pa
@@ -156,7 +157,7 @@ def _locate_suews_engine() -> Path:
 
 
 def _write_short_engine_inputs(run_dir: Path) -> Path:
-    """Write a 2-row forcing prefix and resolved config for ``suews-engine run``."""
+    """Write 2 hours of forcing and a resolved config for ``suews-engine run``."""
     sample_dir = files("supy").joinpath("sample_data")
     with sample_dir.joinpath("sample_config.yml").open(encoding="utf-8") as handle:
         cfg = yaml.safe_load(handle)
@@ -185,7 +186,7 @@ def _write_short_engine_inputs(run_dir: Path) -> Path:
     )
     control["end_time"] = last_ts.strftime("%Y-%m-%d %H:%M:%S")
     (run_dir / forcing_name).write_text(
-        "\n".join(selected_lines) + "\n", encoding="utf-8"
+        model_step_forcing("\n".join(selected_lines) + "\n"), encoding="utf-8"
     )
     config_path = run_dir / "sample_config.yml"
     config_path.write_text(

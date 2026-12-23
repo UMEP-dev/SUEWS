@@ -61,7 +61,10 @@ def main(argv: list[str] | None = None) -> int:
         "-o",
         type=Path,
         default=None,
-        help="Destination contracts directory to materialise (e.g. _site/contracts).",
+        help=(
+            "Contracts directory to write (e.g. _site/contracts). After a run that "
+            "was stopped or failed its check, delete or restore it first."
+        ),
     )
     parser.add_argument(
         "--validate-only",
@@ -179,10 +182,6 @@ def main(argv: list[str] | None = None) -> int:
                     f"[OK] Validated {val['html_files_checked']} HTML page(s) and "
                     f"{val['relative_links_checked']} relative link(s)"
                 )
-            for warning in report.get("warnings") or []:
-                print(f"[WARN] {warning}")
-            if report.get("retained_backup"):
-                print(f"[WARN] Retained backup directory: {report['retained_backup']}")
         return 0
     except (
         OSError,

@@ -1134,7 +1134,7 @@ CONTAINS
                        + runoffTest*sfr_surf(is)
          CALL updateFlood( &
             is, runoff_snowfree, & ! input:
-            sfr_surf, PipeCapacity, RunoffToWater, &
+            sfr_surf, PipeCapacity, RunoffToWater, nsh_real, &
             runoffAGimpervious, surplusWaterBody, runoffAGveg, runoffPipes) ! inout:
 
          runoff_tot = runoffSnow_surf(is)*sfr_surf(is)*MAX(SnowFrac(is), snowfracOld) &

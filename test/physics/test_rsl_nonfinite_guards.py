@@ -9,7 +9,11 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from conftest import require_fortran_probe_toolchain, run_cli_command
+from conftest import (
+    model_step_forcing,
+    require_fortran_probe_toolchain,
+    run_cli_command,
+)
 import pandas as pd
 import pytest
 import yaml
@@ -626,7 +630,7 @@ def _locate_suews_engine() -> Path:
 
 
 def _run_suews_engine(run_dir: Path, mutate_config=None, mutate_resolved=None):
-    """Run ``suews-engine run`` on the sample case cut to four forcing rows.
+    """Run ``suews-engine run`` on the sample case cut to four hours of forcing.
 
     ``mutate_config`` edits the YAML mapping before ``SUEWSConfig`` validates
     it; ``mutate_resolved`` edits the resolved engine YAML afterwards, for
@@ -661,7 +665,7 @@ def _run_suews_engine(run_dir: Path, mutate_config=None, mutate_resolved=None):
         if line.strip()
     ]
     (run_dir / forcing_name).write_text(
-        "\n".join(forcing_lines[:5]) + "\n", encoding="utf-8"
+        model_step_forcing("\n".join(forcing_lines[:5]) + "\n"), encoding="utf-8"
     )
     config_path = run_dir / "engine_config.yml"
     config_path.write_text(yaml.safe_dump(resolved, sort_keys=False), encoding="utf-8")

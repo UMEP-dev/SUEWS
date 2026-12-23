@@ -398,7 +398,7 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
      - number
      - always
      - -
-     - :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Positive minimum LAI <validation-rule-vegetation-lai-min-positive>`
+     - :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Leaf area above zero <validation-rule-vegetation-lai-min-positive>`
    * - ``{evetr,dectr,grass}.gdd_id``
      - number
      - always
@@ -413,7 +413,7 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
      - number
      - always
      - -
-     - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Positive minimum LAI <validation-rule-vegetation-lai-min-positive>`
+     - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Leaf area above zero <validation-rule-vegetation-lai-min-positive>`
    * - ``dectr.porosity_id``
      - number: ``>= 0`` and ``<= 1``
      - always
@@ -1024,7 +1024,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number: ``>= 0`` and ``<= 20``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Positive minimum LAI <validation-rule-vegetation-lai-min-positive>`
+     - :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Leaf area above zero <validation-rule-vegetation-lai-min-positive>`
    * - ``{evetr,grass}.lai.lai_max``
      - number: ``>= 0`` and ``<= 20``
      - always
@@ -1049,7 +1049,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number
      - always
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - :ref:`Positive minimum LAI <validation-rule-vegetation-lai-min-positive>`
+     - :ref:`Leaf area above zero <validation-rule-vegetation-lai-min-positive>`
    * - ``{evetr,dectr,grass}.lai.lai_power.growth_gdd``
      - number
      - always
@@ -1059,7 +1059,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number
      - always
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - :ref:`Positive minimum LAI <validation-rule-vegetation-lai-min-positive>`
+     - :ref:`Leaf area above zero <validation-rule-vegetation-lai-min-positive>`
    * - ``{evetr,dectr,grass}.lai.lai_power.senescence_sdd``
      - number
      - always
@@ -1154,7 +1154,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number: ``>= 0`` and ``<= 20``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Positive minimum LAI <validation-rule-vegetation-lai-min-positive>`
+     - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Leaf area above zero <validation-rule-vegetation-lai-min-positive>`
    * - ``dectr.lai.lai_max``
      - number: ``>= 0`` and ``<= 20``
      - always

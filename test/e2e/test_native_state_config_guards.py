@@ -8,6 +8,7 @@ from importlib.resources import files
 from pathlib import Path
 import subprocess
 
+from conftest import model_step_forcing
 import pytest
 import yaml
 
@@ -40,7 +41,7 @@ def _state_config_base(sample_config_loaded, sample_forcing_parsed):
         encoding="utf-8"
     )
     forcing_lines = [line for line in raw_forcing.splitlines() if line.strip()]
-    short_forcing_text = "\n".join(forcing_lines[:13]) + "\n"
+    short_forcing_text = model_step_forcing("\n".join(forcing_lines[:13]) + "\n")
 
     cfg = sample_config_loaded.model_copy(deep=True)
     cfg.model.control.start_time = "2012-01-01 00:05:00"

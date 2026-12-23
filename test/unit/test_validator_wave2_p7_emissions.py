@@ -105,6 +105,7 @@ def test_hourly_applies_reports_and_quiet(path):
 
 def test_hourly_omitted_and_live_normalisation():
     assert not _findings(HOURLY, _context({}))
+    # Loading accepts a missing profile that no scheme reads.
     unread = {"properties": {**_SITE_SCALARS, **_props(AH, None)}}
     SUEWSConfig(model={"physics": {"emissions": "observed"}}, sites=[unread])
     cfg = SUEWSConfig(sites=[_MINIMAL_SITE])

@@ -64,7 +64,7 @@ def test_an_entry_that_is_no_site_keeps_its_place_in_the_list() -> None:
 
 
 def _validate(directory: Path, numbers: list[int], control: dict[str, Any], **options):
-    """Validate a copy of the sample with one site per number, and its forcing."""
+    """Validate a copy of the sample with one site per number."""
     sample = trv_supy_module / "sample_data" / "sample_config.yml"
     document = yaml.safe_load(sample.read_text(encoding="utf-8"))
     forcing = str(trv_supy_module / "sample_data" / "Kc_2012_data_60.txt")
@@ -75,7 +75,7 @@ def _validate(directory: Path, numbers: list[int], control: dict[str, Any], **op
     ]
     path = directory / "sites.yml"
     path.write_text(yaml.safe_dump(document), encoding="utf-8")
-    return supy.validate_config(path, forcing="on", science_fixes="off", **options)
+    return supy.validate_config(path, science_fixes="off", **options)
 
 
 @pytest.mark.parametrize("readable", [True, False])
@@ -93,6 +93,7 @@ def test_a_shared_number_is_reported_beside_other_errors(
         tmp_path,
         [87, 87],
         {"forcing": {"file": "missing.txt"}},
+        forcing="on",
         continue_on_error=False,
     )
     assert [error.rule_id for error in report.errors] == [
@@ -103,16 +104,17 @@ def test_a_shared_number_is_reported_beside_other_errors(
 
 
 @pytest.mark.parametrize(
-    ("step", "last", "refusal"),
+    ("forcing", "step", "last", "refusal"),
     [
-        (300, "00:30", None),
-        (600, "00:30", "timestep 600 s does not match configuration timestep 300 s"),
-        (300, "00:05", "leaving a gap after the checkpointed period"),
+        ("on", 300, "00:30", None),
+        ("off", 300, "00:30", None),
+        ("on", 600, "00:30", "600 s does not match configuration timestep 300 s"),
+        ("on", 300, "00:05", "leaving a gap after the checkpointed period"),
     ],
-    ids=["fits", "other step", "gap"],
+    ids=["fits", "fits, forcing unread", "other step", "gap"],
 )
 def test_a_checkpoint_is_judged_by_what_a_shared_number_leaves_of_it(
-    tmp_path: Path, step: int, last: str, refusal: str | None
+    tmp_path: Path, forcing: str, step: int, last: str, refusal: str | None
 ) -> None:
     """Its sites cannot be matched, which is no second error; its times can."""
     state = json.dumps({"state": {}, "timer": {"tstep": step}})
@@ -122,7 +124,9 @@ def test_a_checkpoint_is_judged_by_what_a_shared_number_leaves_of_it(
         grid_states={87: state, 42: state},
     )
     period = {"start_time": "2012-01-01 00:35:00", "end_time": "2012-01-01 01:00:00"}
-    report = _validate(tmp_path, [87, 87, 42, 42], period, checkpoint=checkpoint)
+    report = _validate(
+        tmp_path, [87, 87, 42, 42], period, forcing=forcing, checkpoint=checkpoint
+    )
 
     first, second, *others = report.errors
     assert "Duplicate gridiv 87 is shared by sites[0], sites[1]." in first.message
@@ -141,7 +145,7 @@ def test_a_checkpoint_is_judged_by_what_a_shared_number_leaves_of_it(
         assert refusal in error.message
 
 
-def test_a_run_refuses_a_shared_number_too() -> None:
+def test_the_model_refuses_a_shared_number_too() -> None:
     """The model checks the grids it is given, whether they were validated or not."""
     _run_rust._check_unique_grid_ids([87, 42])
     with pytest.raises(ValueError, match="Duplicate gridiv"):

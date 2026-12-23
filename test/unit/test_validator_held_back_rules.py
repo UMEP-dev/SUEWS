@@ -1,0 +1,605 @@
+"""A rule that reads an invalid field is held back there, and only there.
+
+A validation run lists every problem of a configuration, so a rule has to cope with
+fields that another check refuses. The rules named below are judged piece by piece,
+by site, surface, day or field: a piece whose inputs are valid reports, and one that
+reads an invalid field is recorded as blocked and names that field (gh#2670). A row
+of the rule table holds the rule's own problem and no other, so it shows none of
+this. ``test_validator_collect_all.py`` covers the routes of the command.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import copy
+from typing import Any
+
+from edited_sample import edit, sample_with
+import pytest
+
+from supy.data_model.core import SUEWSConfig
+from supy.data_model.validation import validate_config
+from supy.data_model.validation.catalogue.rules_core import (
+    blocking_field_paths,
+    normalise_field_path,
+)
+
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.cfg,
+    pytest.mark.contract("C-VALID"),
+]
+
+PIECEWISE = {
+    "active_scheme_nulls",
+    "deciduous_porosity_range",
+    "drainage_blocks_present",
+    "dyohm_storage_inputs",
+    "geographic",
+    "hourly_profile_complete",
+    "irrigation_engine_inputs_present",
+    "output_frequency_timestep",
+    "roughness_length_order",
+    "soil_depth_capacity",
+    "vegetation_albedo_range",
+}
+
+Change = Callable[[dict[str, Any]], Any]
+
+
+def _sample(*changes: Change) -> dict[str, Any]:
+    config = sample_with({})
+    for change in changes:
+        change(config)
+    return config
+
+
+def _at(path: str) -> str:
+    """Complete a path that starts at the properties of the first site."""
+    whole = path.startswith(("sites[", "model.", "strict_"))
+    return path if whole else f"sites[0].properties.{path}"
+
+
+def _set(path: str, value: Any) -> Change:
+    """Return a change that sets one field, or removes it when ``value`` is ``...``."""
+    return lambda config: edit(config, {_at(path): value})
+
+
+def _set_key(key: str, value: Any) -> Change:
+    """Return a change that adds a field to the site under ``key``, dots and all."""
+
+    def change(config: dict[str, Any]) -> None:
+        config["sites"][0]["properties"][key] = value
+
+    return change
+
+
+def _second_site(config: dict[str, Any]) -> None:
+    config["sites"].append({
+        **copy.deepcopy(config["sites"][0]),
+        "gridiv": 2,
+        "name": "Second",
+    })
+
+
+def _held(field: str, *rule_ids: str) -> dict[str, list[str]]:
+    """Say that these rules are held back by one invalid field."""
+    return {rule_id: [field] for rule_id in rule_ids}
+
+
+# Two errors that other checks report, in fields that few rules read.
+UNKNOWN_SCHEME = _set("model.physics.net_radiation", "not_a_scheme")
+WRONG_SUM = _set("land_cover.paved.sfr", 0.53)
+
+PAVED = "land_cover.paved"
+GRASS = "land_cover.grass"
+EVERGREEN = "land_cover.evetr"
+HEAT = "anthropogenic_emissions.heat"
+WATER = "irrigation"
+LAYERS = "land_cover.bldgs.thermal_layers"
+NO_DRAINAGE = _set(f"{PAVED}.storage_drain_params", ...)
+DRAINAGE = ("drainage_blocks_present", f"{PAVED}.storage_drain_params")
+NO_ROOF_DRAINAGE = _set("land_cover.bldgs.storage_drain_params", ...)
+ROOF_DRAINAGE = ("drainage_blocks_present", "land_cover.bldgs.storage_drain_params")
+BAD_FRACTION = _set(f"{PAVED}.sfr", "bad")
+LARGE_FRACTION = _set(f"{PAVED}.sfr", 1.2)
+READ_THE_FRACTION = _held(
+    f"{PAVED}.sfr", "drainage_blocks_present", "soil_depth_capacity"
+)
+NO_CAPACITY = (_set(f"{PAVED}.soil_depth", 0), _set(f"{PAVED}.soil_store_capacity", 10))
+NULL_MONDAY = _set(f"{WATER}.daywat.monday", None)
+BAD_MONDAY = _set(f"{WATER}.daywat.monday", "bad")
+WATER_ON_TUESDAY = _set(f"{WATER}.daywat.tuesday", 1)
+OBSERVED_WATER = _set("model.physics.water_use", "observed")
+OHM = _set("model.physics.storage_heat", "ohm")
+DYOHM = _set("model.physics.storage_heat", "dyohm")
+BIOGENIC = _set(
+    "model.physics.emissions",
+    {
+        "heat": "J11",
+        "co2": {"anthropogenic": "detailed", "biogenic": "bellucco_general"},
+    },
+)
+SHORT_HEAT_PROFILE = _set(f"{HEAT}.ahprof_24hr.working_day.23", ...)
+
+# What is wrong; the errors of the rules above, each with its path; and which of them
+# are held back, each with the invalid fields that it names.
+CASES: dict[
+    str, tuple[tuple[Change, ...], list[tuple[str, str]], dict[str, list[str]]]
+] = {
+    # An error elsewhere holds nothing back.
+    "an unknown scheme": (
+        (UNKNOWN_SCHEME, NO_DRAINAGE, NULL_MONDAY),
+        [DRAINAGE, ("active_scheme_nulls", f"{WATER}.daywat.monday")],
+        {},
+    ),
+    "a wrong sum of fractions": (
+        (WRONG_SUM, NO_DRAINAGE, NULL_MONDAY),
+        [DRAINAGE, ("active_scheme_nulls", f"{WATER}.daywat.monday")],
+        {},
+    ),
+    "a wrong value beside the surfaces": (
+        (_set("timezone", 999), NO_DRAINAGE),
+        [DRAINAGE],
+        {},
+    ),
+    "an unknown field": ((_set("bad-key", 999), NO_DRAINAGE), [DRAINAGE], {}),
+    "a field named like a path": (
+        (_set_key("land_cover.paved.sfr", 42), NO_DRAINAGE),
+        [DRAINAGE],
+        {},
+    ),
+    "a field named like a wildcard": ((_set("*", 42), NO_DRAINAGE), [DRAINAGE], {}),
+    # A surface.
+    "a fraction that is no number": (
+        (BAD_FRACTION, NO_DRAINAGE, NO_ROOF_DRAINAGE),
+        [ROOF_DRAINAGE],
+        READ_THE_FRACTION,
+    ),
+    "a fraction above 1": (
+        (LARGE_FRACTION, *NO_CAPACITY),
+        [],
+        READ_THE_FRACTION,
+    ),
+    "the fraction of water": (
+        (_set("land_cover.water.sfr", "bad"), NO_DRAINAGE),
+        [DRAINAGE],
+        {},
+    ),
+    "a soil depth": (
+        (_set(f"{PAVED}.soil_depth", "bad"),),
+        [],
+        _held(f"{PAVED}.soil_depth", "soil_depth_capacity"),
+    ),
+    "a surface that is left out": (
+        (UNKNOWN_SCHEME, _set(PAVED, ...)),
+        [DRAINAGE],
+        {},
+    ),
+    "an empty surface": ((UNKNOWN_SCHEME, _set(PAVED, {})), [DRAINAGE], {}),
+    "a surface without values": (
+        (UNKNOWN_SCHEME, _set(PAVED, {"ref": None})),
+        [DRAINAGE],
+        {},
+    ),
+    "no surfaces": (
+        (_set("land_cover", []),),
+        [],
+        _held(
+            "land_cover",
+            "active_scheme_nulls",
+            "deciduous_porosity_range",
+            "drainage_blocks_present",
+            "irrigation_engine_inputs_present",
+            "soil_depth_capacity",
+            "vegetation_albedo_range",
+        ),
+    ),
+    # One of two sites.
+    "a fraction in the first site": (
+        (
+            NO_DRAINAGE,
+            _second_site,
+            LARGE_FRACTION,
+            NO_ROOF_DRAINAGE,
+            _set("timezone", 999),
+        ),
+        [
+            ROOF_DRAINAGE,
+            (
+                "drainage_blocks_present",
+                f"sites[1].properties.{PAVED}.storage_drain_params",
+            ),
+        ],
+        READ_THE_FRACTION,
+    ),
+    "a fraction over soil in the first site": (
+        (*NO_CAPACITY, _second_site, LARGE_FRACTION),
+        [("soil_depth_capacity", f"sites[1].properties.{PAVED}.soil_depth")],
+        READ_THE_FRACTION,
+    ),
+    "a roughness length in the first site": (
+        (_set("z0m_in", 6.0), _set("zdm_in", 5.0), _second_site, _set("z0m_in", "bad")),
+        [("roughness_length_order", "sites[1].properties.z0m_in")],
+        _held("z0m_in", "roughness_length_order"),
+    ),
+    "a wall ratio in the first site": (
+        (DYOHM, _set("lambda_c", 0), _second_site, _set("lambda_c", -1)),
+        [("dyohm_storage_inputs", "sites[1].properties.lambda_c")],
+        _held("lambda_c", "dyohm_storage_inputs"),
+    ),
+    # Storage heat.
+    "a wall ratio that is a truth value": (
+        (DYOHM, _set("lambda_c", True)),
+        [],
+        _held("lambda_c", "dyohm_storage_inputs"),
+    ),
+    "a wall ratio that no scheme reads": ((OHM, _set("lambda_c", True)), [], {}),
+    "one of the wall's layers": (
+        (DYOHM, _set(f"{LAYERS}.dz", 123), _set(f"{LAYERS}.k", [])),
+        [("dyohm_storage_inputs", f"{LAYERS}.k")],
+        _held(f"{LAYERS}.dz", "dyohm_storage_inputs"),
+    ),
+    "one of a surface's coefficients": (
+        (
+            OHM,
+            _set(f"{GRASS}.ohm_threshold_wet_dry", "bad"),
+            _set(f"{GRASS}.ohm_threshold_summer_winter", None),
+            _set(f"{EVERGREEN}.sfr", "bad"),
+            _set(f"{EVERGREEN}.ohm_threshold_summer_winter", None),
+        ),
+        [
+            ("active_scheme_nulls", f"{EVERGREEN}.ohm_threshold_summer_winter"),
+            ("active_scheme_nulls", f"{GRASS}.ohm_threshold_summer_winter"),
+        ],
+        {
+            "active_scheme_nulls": [
+                f"{EVERGREEN}.sfr",
+                f"{GRASS}.ohm_threshold_wet_dry",
+            ],
+            "drainage_blocks_present": [f"{EVERGREEN}.sfr"],
+            "soil_depth_capacity": [f"{EVERGREEN}.sfr"],
+        },
+    ),
+    "the soil store behind a coefficient": (
+        (
+            OHM,
+            _set(f"{GRASS}.soil_store_capacity", "bad"),
+            _set(f"{GRASS}.ohm_threshold_summer_winter", None),
+        ),
+        [("active_scheme_nulls", f"{GRASS}.ohm_threshold_summer_winter")],
+        _held(
+            f"{GRASS}.soil_store_capacity", "active_scheme_nulls", "soil_depth_capacity"
+        ),
+    ),
+    # Irrigation.
+    "a surface that does not exist": (
+        (_set("land_cover.*", 42), _set(f"{GRASS}.irrigation_fraction", None)),
+        [("irrigation_engine_inputs_present", f"{GRASS}.irrigation_fraction")],
+        {},
+    ),
+    "one weekday": (
+        (BAD_MONDAY, WATER_ON_TUESDAY, _set(f"{WATER}.daywatper.tuesday", None)),
+        [("active_scheme_nulls", f"{WATER}.daywatper.tuesday")],
+        _held(f"{WATER}.daywat.monday", "active_scheme_nulls"),
+    ),
+    "a weekday written as text": (
+        (
+            UNKNOWN_SCHEME,
+            _set(f"{WATER}.daywat.monday", "1"),
+            _set(f"{WATER}.daywatper.monday", None),
+        ),
+        [("active_scheme_nulls", f"{WATER}.daywatper.monday")],
+        {},
+    ),
+    "a weekday that is neither 0 nor 1": (
+        (_set(f"{WATER}.daywat.monday", 999), _set(f"{WATER}.daywatper.monday", None)),
+        [],
+        _held(
+            f"{WATER}.daywat.monday",
+            "active_scheme_nulls",
+            "hourly_profile_complete",
+            "irrigation_engine_inputs_present",
+        ),
+    ),
+    "a weekday beside an irrigated fraction": (
+        (BAD_MONDAY, _set(f"{GRASS}.irrigation_fraction", None)),
+        [("irrigation_engine_inputs_present", f"{GRASS}.irrigation_fraction")],
+        _held(
+            f"{WATER}.daywat.monday",
+            "active_scheme_nulls",
+            "hourly_profile_complete",
+            "irrigation_engine_inputs_present",
+        ),
+    ),
+    "a weekday once another one irrigates": (
+        (
+            BAD_MONDAY,
+            WATER_ON_TUESDAY,
+            _set(f"{WATER}.wuprofa_24hr.working_day.23", ...),
+            _set(f"{WATER}.faut", 2.0),
+            _set(f"{WATER}.h_maintain", None),
+            _set(f"{WATER}.internalwateruse_h", None),
+        ),
+        [
+            ("hourly_profile_complete", f"{WATER}.wuprofa_24hr"),
+            ("irrigation_engine_inputs_present", f"{WATER}.h_maintain"),
+            ("irrigation_engine_inputs_present", f"{WATER}.internalwateruse_h"),
+        ],
+        {
+            "active_scheme_nulls": [f"{WATER}.daywat.monday"],
+            "irrigation_engine_inputs_present": [f"{WATER}.faut"],
+        },
+    ),
+    "a weekday that observed water leaves unread": (
+        (
+            OBSERVED_WATER,
+            _set(f"{WATER}.daywat.monday", 0.5),
+            _set(f"{WATER}.internalwateruse_h", None),
+            SHORT_HEAT_PROFILE,
+        ),
+        [
+            ("hourly_profile_complete", f"{HEAT}.ahprof_24hr"),
+            ("irrigation_engine_inputs_present", f"{WATER}.internalwateruse_h"),
+        ],
+        {},
+    ),
+    # Emissions.
+    "the emissions scheme": (
+        (
+            _set("model.physics.emissions", "bad"),
+            NULL_MONDAY,
+            _set(f"{HEAT}.baset_cooling.working_day", None),
+        ),
+        [
+            ("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day"),
+            ("active_scheme_nulls", f"{WATER}.daywat.monday"),
+        ],
+        _held(
+            "model.physics.emissions", "active_scheme_nulls", "hourly_profile_complete"
+        ),
+    ),
+    "one day of one profile": (
+        (
+            _set(f"{HEAT}.baset_cooling.working_day", "bad"),
+            _set(f"{HEAT}.baset_cooling.holiday", None),
+            _set(f"{HEAT}.baset_heating.working_day", None),
+        ),
+        [
+            ("active_scheme_nulls", f"{HEAT}.baset_cooling.holiday"),
+            ("active_scheme_nulls", f"{HEAT}.baset_heating.working_day"),
+        ],
+        _held(f"{HEAT}.baset_cooling.working_day", "active_scheme_nulls"),
+    ),
+    "a fraction that a profile does not read": (
+        (LARGE_FRACTION, SHORT_HEAT_PROFILE),
+        [("hourly_profile_complete", f"{HEAT}.ahprof_24hr")],
+        READ_THE_FRACTION,
+    ),
+    "a fraction once another surface has snow": (
+        (
+            _set("model.physics.snow", "enabled"),
+            LARGE_FRACTION,
+            _set("snow.snow_profile_24hr.working_day.23", ...),
+        ),
+        [("hourly_profile_complete", "snow.snow_profile_24hr")],
+        READ_THE_FRACTION,
+    ),
+    "one coefficient of the carbon uptake": (
+        (
+            BIOGENIC,
+            _set(f"{EVERGREEN}.sfr", 0.05),
+            _set(f"{PAVED}.sfr", 0.38),
+            _set(f"{EVERGREEN}.alpha_enh_bioco2", "bad"),
+            _set(f"{EVERGREEN}.beta_enh_bioco2", None),
+            _set(f"{EVERGREEN}.min_res_bioco2", None),
+        ),
+        [
+            ("active_scheme_nulls", f"{EVERGREEN}.beta_enh_bioco2"),
+            ("active_scheme_nulls", f"{EVERGREEN}.min_res_bioco2"),
+        ],
+        _held(f"{EVERGREEN}.alpha_enh_bioco2", "active_scheme_nulls"),
+    ),
+    "the only fraction with carbon uptake": (
+        (
+            BIOGENIC,
+            _set(f"{EVERGREEN}.sfr", 0.0),
+            _set("land_cover.dectr.sfr", 0.0),
+            _set(f"{GRASS}.sfr", 1.2),
+            _set(f"{EVERGREEN}.alpha_enh_bioco2", None),
+        ),
+        [],
+        _held(
+            f"{GRASS}.sfr",
+            "active_scheme_nulls",
+            "drainage_blocks_present",
+            "soil_depth_capacity",
+        ),
+    ),
+    # Limits of vegetation.
+    "a lowest albedo": (
+        (_set("land_cover.dectr.alb_min", None),),
+        [],
+        _held("land_cover.dectr.alb_min", "vegetation_albedo_range"),
+    ),
+    "a lowest porosity": (
+        (_set("land_cover.dectr.porosity_min_deciduous", None),),
+        [],
+        _held("land_cover.dectr.porosity_min_deciduous", "deciduous_porosity_range"),
+    ),
+    "the switch for the first albedo": (
+        (
+            _set("strict_initial_state_bounds", "bad"),
+            _set("sites[0].initial_states.evetr.alb_id", 0.9),
+            _set(f"{EVERGREEN}.alb_min", 0.8),
+            _set(f"{EVERGREEN}.alb_max", 0.2),
+        ),
+        [("vegetation_albedo_range", f"{EVERGREEN}.alb_min")],
+        _held("strict_initial_state_bounds", "vegetation_albedo_range"),
+    ),
+    "an unknown scheme over a surface that is left out": (
+        (
+            UNKNOWN_SCHEME,
+            _set(EVERGREEN, ...),
+            _set("sites[0].initial_states.evetr.alb_id", 0.9),
+        ),
+        [
+            ("drainage_blocks_present", f"{EVERGREEN}.storage_drain_params"),
+            ("vegetation_albedo_range", "sites[0].initial_states.evetr.alb_id"),
+        ],
+        {},
+    ),
+    # Times.
+    "a time step": (
+        (_set("model.control.tstep", "bad"),),
+        [],
+        _held("model.control.tstep", "output_frequency_timestep"),
+    ),
+    "a start time": (
+        (
+            _set("model.control.start_time", "bad"),
+            _set("model.control.tstep", 300),
+            _set("model.control.output.freq", 301),
+        ),
+        [("output_frequency_timestep", "model.control.output.freq")],
+        _held("model.control.start_time", "geographic"),
+    ),
+    "an output interval": (
+        (_set("model.control.output.freq", "bad"),),
+        [],
+        _held("model.control.output.freq", "output_frequency_timestep"),
+    ),
+    "an output interval that is a truth value": (
+        (
+            UNKNOWN_SCHEME,
+            _set("model.control.tstep", 300),
+            _set("model.control.output.freq", True),
+        ),
+        [("output_frequency_timestep", "model.control.output.freq")],
+        {},
+    ),
+    # The configuration is refused before it is a model.
+    "a field that the loader refuses": (
+        (_set("sites[0].initial_states.qn_surfs", [1]), LARGE_FRACTION, NO_DRAINAGE),
+        [],
+        READ_THE_FRACTION,
+    ),
+}
+
+
+def _whole(paths: list[str]) -> list[str]:
+    return [normalise_field_path(_at(path)) for path in paths]
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_an_invalid_field_holds_back_only_what_reads_it(case: str) -> None:
+    changes, errors, held = CASES[case]
+    report = validate_config(_sample(*changes), forcing="off")
+
+    found = [
+        (rule_id, normalise_field_path(issue.yaml_path))
+        for issue in report.errors
+        for rule_id in (issue.rule_id, *issue.also_reported_by)
+        if rule_id in PIECEWISE
+    ]
+    assert sorted(found) == sorted(
+        (rule_id, *_whole([path])) for rule_id, path in errors
+    )
+    records = {record["rule_id"]: record for record in report.rule_evaluations}
+    blocked = {
+        rule_id: [normalise_field_path(path) for path in records[rule_id]["blocked_by"]]
+        for rule_id in PIECEWISE
+        if records[rule_id]["status"] == "blocked"
+    }
+    assert blocked == {rule_id: _whole(paths) for rule_id, paths in held.items()}
+    # The error in a field, or in the block around it, names the rules that wait for it.
+    for rule_id in PIECEWISE:
+        waits_for = blocked.get(rule_id, [])
+        named = {
+            normalise_field_path(issue.yaml_path)
+            for issue in report.errors
+            if rule_id in issue.blocked_rules
+        }
+        assert len(named) == len(waits_for), rule_id
+        assert all(path.startswith(tuple(named)) for path in waits_for), rule_id
+    # A finding that is merged into another rule's counts there, and blocks here too.
+    for rule_id in PIECEWISE:
+        own = [issue for issue in report.issues if issue.rule_id == rule_id]
+        refuses = any(
+            rule_id in {i.rule_id, *i.also_reported_by} for i in report.errors
+        )
+        assert records[rule_id]["issue_count"] == len(own), rule_id
+        assert records[rule_id]["blocks"] == refuses, rule_id
+
+
+@pytest.mark.parametrize(
+    ("read", "invalid", "blocked"),
+    [
+        (
+            "sites.*.properties.*.paved.sfr",
+            "sites[0].properties.land_cover.paved.sfr",
+            True,
+        ),
+        ("sites.0.properties.lambda_c", "sites[0].properties.lambda_c", True),
+        # Who reads a block reads every field in it, and an invalid block has no valid one.
+        ("sites.*.properties.irrigation", "sites[2].properties.irrigation.faut", True),
+        ("sites.*.properties.irrigation.faut", "sites[2].properties.irrigation", True),
+        ("sites[1].properties.lambda_c", "sites[0].properties.lambda_c", False),
+        (
+            "sites.*.properties.land_cover.*.sfr",
+            "sites[0].properties.land_cover.paved.alb",
+            False,
+        ),
+    ],
+)
+def test_which_invalid_field_belongs_to_a_read(
+    read: str, invalid: str, blocked: bool
+) -> None:
+    assert blocking_field_paths((read,), (invalid,)) == ((invalid,) if blocked else ())
+
+
+def test_a_configuration_is_judged_as_it_is_now() -> None:
+    """Also what was changed after it was loaded, and nothing is written to it."""
+    config = SUEWSConfig.from_dict(_sample(NO_DRAINAGE))
+    states = config.sites[0].initial_states
+    states.evetr = states.evetr.model_copy(update={"sdd_id": None})
+    report = validate_config(config, forcing="off")
+    assert {(issue.rule_id, issue.yaml_path) for issue in report.errors} >= {
+        ("invalid_model_state", "sites[0].initial_states.evetr.sdd_id"),
+        (DRAINAGE[0], _at(DRAINAGE[1])),
+    }
+    assert states.evetr.sdd_id is None
+
+
+@pytest.mark.parametrize("name", ["sites", "model"])
+def test_a_configuration_without_a_part_is_refused(name: str) -> None:
+    config = SUEWSConfig.from_dict(_sample())
+    del config.__dict__[name]
+    (issue,) = validate_config(config, forcing="off").errors
+    assert (issue.rule_id, issue.yaml_path) == ("invalid_model_state", name)
+
+
+def test_the_check_before_a_run_stops_at_the_first_problem() -> None:
+    config = SUEWSConfig.from_dict(_sample(WRONG_SUM, NO_DRAINAGE))
+    with pytest.raises(ValueError, match=r"Surface fractions sum to 1\.1000") as error:
+        config.validate_for_engine()
+    assert "drainage" not in str(error.value)
+
+
+def test_a_model_check_that_fails_itself_is_incomplete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("unexpected model failure")
+
+    monkeypatch.setattr(SUEWSConfig, "_validate_raw_mapping", fail)
+    report = validate_config(_sample(), forcing="off")
+    records = {record["rule_id"]: record for record in report.rule_evaluations}
+    errors = [
+        issue.code for issue in report.errors if issue.rule_id == "pydantic_model"
+    ]
+    assert errors == ["validator.internal_error"]
+    record = records["pydantic_model"]
+    assert (record["status"], record["issue_count"]) == ("incomplete", 1)
+    assert record["verdict"] == "incomplete"
+    assert "unexpected model failure" in record["error"]

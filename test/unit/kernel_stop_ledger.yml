@@ -54,11 +54,10 @@ kernel:
     not_reachable: >-
       The initial soil store cannot be negative, and the water balance moves
       any excess over the capacity to runoff before the total is checked. With
-      snow on it does not on paved and building surfaces, where the check
-      refuses the excess.
+      snow on it does not on paved and building surfaces, nor on the other
+      surfaces that start fully snow covered, and there the check refuses the
+      excess.
     known_gap: >-
-      With snow on, a vegetated or bare soil surface that starts fully snow
-      covered (snowfrac 1) also keeps an initial soil store above the capacity.
       A run continued from a saved state starts from the soil stores of that
       state, which no check compares with the capacities, so with snow on it
       can stop where the configuration has a smaller capacity than the run
@@ -159,9 +158,7 @@ kernel:
     stops: 7
     refused_by: [data_model, vegetation_lai_min_positive, macdonald_roughness_length]
     known_gap: >-
-      An initial lai_id of 0 with a positive lai_min, when growth or senescence
-      is under way on the first day; and growth or senescence exponents so large
-      that the result overflows.
+      Growth or senescence exponents so large that the result overflows.
   118:  # timestep changed inside a day
     stops: 1
     not_reachable: >-

@@ -564,9 +564,9 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
     """Require LAI above zero where an LAI growth or senescence exponent is negative.
 
     When ``lai_power.growth_lai`` or ``lai_power.senescence_lai`` of an active
-    evergreen-tree, deciduous-tree or grass surface is negative, ``lai_min``
-    must be above zero. An initial ``lai_id`` below zero is reported too, and
-    one of zero when ``lai_min`` is not above zero either.
+    evergreen-tree, deciduous-tree or grass surface is negative, the surface
+    must start with a leaf area (``lai_id``) above zero, and ``lai_min`` must be
+    above zero as well.
 
     Parameters
     ----------
@@ -582,9 +582,10 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
     Notes
     -----
     Missing or null exponents, ``lai_min`` and ``lai_id`` are left to the
-    missing-parameter checks. An initial ``lai_id`` of zero with a positive
-    ``lai_min`` can still stop the run when growth or senescence is under way
-    on the first day (``gdd_id`` or ``sdd_id`` reaches its base that day).
+    missing-parameter checks. Whether an initial ``lai_id`` of zero stops the
+    run depends on the weather of the first day, when growth or senescence may
+    already be under way, so it is refused whatever ``lai_min`` is. A positive
+    ``lai_min`` is suggested in its place; it is never applied.
     """
     from ...core.site import LAIParams  # ruff: ignore[import-outside-top-level]
     from ...core.state import InitialStateVeg  # ruff: ignore[import-outside-top-level]
@@ -598,14 +599,15 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
             continue
         power = read_section(lai, "lai_power").mapping or {}
         state = read_section(site.initial_states, surface).mapping or {}
+        lai_min = read_field(
+            lai, "lai_min", default=LAIParams.model_fields["lai_min"].default
+        ).or_none()
         found = check_veg_lai_exponents(
             site_label=_site_label(site),
             surface=surface,
             growth_lai=as_float(power.get("growth_lai"), allow_bool=True),
             senescence_lai=as_float(power.get("senescence_lai"), allow_bool=True),
-            lai_min=read_field(
-                lai, "lai_min", default=LAIParams.model_fields["lai_min"].default
-            ).or_none(),
+            lai_min=lai_min,
             lai_id=as_float(
                 state.get("lai_id", InitialStateVeg.model_fields["lai_id"].default),
                 allow_bool=True,
@@ -626,6 +628,13 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
                     site_index=site.index,
                     site_gridid=site.model_gridiv,
                     message=message,
+                    suggested_value=(
+                        lai_min
+                        if field_name == "lai_id"
+                        and lai_min is not None
+                        and lai_min > 0.0
+                        else None
+                    ),
                     code="value.out_of_range",
                     verdict="needs_input",
                 )

@@ -367,14 +367,17 @@ enables biogenic CO2.
   This applies to the paved, building, evergreen, deciduous, grass and
   bare soil surfaces, not to water, whose soil store is not used.
 - With snow on, the soil store that a paved or building surface starts
-  with must not exceed the capacity of that surface. ``--science-fixes
-  apply`` lowers it to a capacity of at least 10 mm.
+  with must not exceed the capacity of that surface. The same holds for
+  an evergreen-tree, deciduous-tree, grass or bare soil surface that
+  starts fully covered by snow (``snowfrac`` 1 and ``snowpack`` above
+  zero). ``--science-fixes apply`` lowers the store to a capacity of at
+  least 10 mm.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`initial_state.soil_dry_start`, :term:`land_cover.all_fractions_zero`, :term:`land_cover.fraction_drift`, :term:`land_cover.fraction_sum`, :term:`land_cover.surface_inactive`, :term:`spartacus.lowest_layer_mismatch`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (7 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (394 settings), :input:option:`sites[*].properties.soil_observation <siteproperties.soil_observation>`, :input:option:`sites[*].initial_states <site.initial_states>` (6 settings), :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.veg_frac <verticallayers.veg_frac>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (7 settings), :input:option:`sites[*].initial_states <site.initial_states>` (18 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (394 settings), :input:option:`sites[*].properties.soil_observation <siteproperties.soil_observation>`, :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.veg_frac <verticallayers.veg_frac>`
 
 .. _validation-rule-soil-depth-capacity:
 
@@ -465,14 +468,15 @@ Positive minimum LAI
 Require LAI above zero where an LAI growth or senescence exponent is negative.
 
 When ``lai_power.growth_lai`` or ``lai_power.senescence_lai`` of an active
-evergreen-tree, deciduous-tree or grass surface is negative, ``lai_min``
-must be above zero. An initial ``lai_id`` below zero is reported too, and
-one of zero when ``lai_min`` is not above zero either.
+evergreen-tree, deciduous-tree or grass surface is negative, the surface
+must start with a leaf area (``lai_id``) above zero, and ``lai_min`` must be
+above zero as well.
 
 Missing or null exponents, ``lai_min`` and ``lai_id`` are left to the
-missing-parameter checks. An initial ``lai_id`` of zero with a positive
-``lai_min`` can still stop the run when growth or senescence is under way
-on the first day (``gdd_id`` or ``sdd_id`` reaches its base that day).
+missing-parameter checks. Whether an initial ``lai_id`` of zero stops the
+run depends on the weather of the first day, when growth or senescence may
+already be under way, so it is refused whatever ``lai_min`` is. A positive
+``lai_min`` is suggested in its place; it is never applied.
 
 .. container:: rulebook-refs
 

@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -63,30 +64,20 @@ class TestSaveSuPy:
                 header = lines[0]
                 assert "Kdown" in header, "Missing Kdown in header"
                 assert "QN" in header, "Missing QN in header"
-                assert "Fcld" in header, "Fcld should be in output even if NaN"
 
-    def test_save_with_nan_values(self, sample_output):
-        """Test that saving works correctly even with NaN values in some variables."""
+    def test_save_with_nan_values(self, sample_output, tmp_path):
+        """A variable without any value is saved as missing, not left out."""
         df_output, df_state_final = sample_output
+        df_output = df_output.copy()
+        df_output["SUEWS", "T2"] = np.nan
 
-        # Verify that Fcld has NaN values (this is what was causing the issue)
-        if "SUEWS" in df_output.columns.get_level_values("group"):
-            fcld_data = df_output.xs(("SUEWS", "Fcld"), level=("group", "var"), axis=1)
-            assert fcld_data.isna().all().all(), (
-                "Expected Fcld to be all NaN for this test"
-            )
+        list_files = _save_supy(
+            df_output, df_state_final, path_dir_save=tmp_path, site="test"
+        )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            # This should work despite NaN values
-            list_files = _save_supy(
-                df_output, df_state_final, path_dir_save=tmpdir, site="test"
-            )
-
-            # Verify SUEWS file was created
-            suews_files = [f for f in list_files if "SUEWS" in str(f)]
-            assert len(suews_files) > 0, (
-                "SUEWS file should be created despite NaN values"
-            )
+        (suews_file,) = [f for f in list_files if "_SUEWS_" in Path(f).name]
+        saved = pd.read_csv(suews_file, sep=r"\s+", dtype=str)
+        assert set(saved["T2"]) == {"-999.0000"}
 
     def test_save_output_groups_filter(self, sample_output):
         """Test filtering output groups using output_config."""

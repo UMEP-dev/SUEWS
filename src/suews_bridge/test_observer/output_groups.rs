@@ -192,7 +192,6 @@ fn incoming_shortwave_and_rain_reach_the_named_public_outputs() {
     let config = include_str!("../../../test/fixtures/bridge/sample_resolved.yml");
     let shortwave = [230.0, 490.0, 360.0];
     let rainfall = [0.5, 0.0, 0.125];
-    let cloud_fraction = [0.125, 0.5, 0.875];
     let mut forcing = Vec::new();
     for step in 0..shortwave.len() {
         let mut row = [0.0; FORCING_BLOCK_STRIDE];
@@ -205,7 +204,6 @@ fn incoming_shortwave_and_rain_reach_the_named_public_outputs() {
             (SuewsField::kdown, shortwave[step]),
             (SuewsField::rain, rainfall[step]),
             (SuewsField::ldown, 350.0 + 10.0 * step as f64),
-            (SuewsField::fcld, cloud_fraction[step]),
         ] {
             row[field.index()] = value;
         }
@@ -229,11 +227,7 @@ fn incoming_shortwave_and_rain_reach_the_named_public_outputs() {
         assert_eq!(row[2], 12.0, "datetime Hour, step {step}");
         assert_eq!(row[3], (5 * (step + 1)) as f64, "datetime Min, step {step}");
     }
-    for (name, inputs) in [
-        ("Kdown", shortwave),
-        ("Rain", rainfall),
-        ("Fcld", cloud_fraction),
-    ] {
+    for (name, inputs) in [("Kdown", shortwave), ("Rain", rainfall)] {
         let variable = variables
             .iter()
             .find(|v| v["group"] == "SUEWS" && v["name"] == name)

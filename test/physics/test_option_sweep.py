@@ -16,9 +16,9 @@ What the sweep asserts for each runnable value:
 
 - all active output groups (`SUEWS`, `BEERS`, `RSL`, `debug`, `DailyState`,
   plus `EHC` / `SPARTACUS` / `STEBBS` / `snow` when enabled) are finite and
-  non-sentinel on the exact forcing timestamps, with `SUEWS.Fcld` matching
-  supplied forcing and any kernel-documented absent diagnostics remaining
-  100% `NaN`, and
+  non-sentinel on the exact forcing timestamps, and any kernel-documented
+  absent diagnostics remain 100% `NaN` (`SUEWS.Fcld` has its own test in
+  `test_forcing_cloud_output.py`), and
 - the water balance closes to the same 1e-4 mm bound
   `test_core_physics.test_water_balance_consistency` uses.
 
@@ -60,7 +60,6 @@ from layer5_checks import (
     SUEWS_ABSENT_UNDER_OBSERVED_QN,
     SUEWS_ABSENT_UNDER_OBSERVED_SMD,
     SUEWS_ABSENT_UNDER_OHM,
-    assert_forcing_cloud,
     assert_simulation_output_finiteness,
     expected_dailystate_mask,
     strict_finite_array,
@@ -827,7 +826,7 @@ def assert_sweep_invariants(
     grid: int = 1,
     check_all_active_groups: bool = False,
 ) -> float:
-    """Assert timestamp alignment, active finiteness, cloud parity, and water closure."""
+    """Assert timestamp alignment, active finiteness, and water closure."""
     actual_times = df_output.loc[grid].index
     assert actual_times.equals(df_forcing.index), (
         f"Incomplete or misordered water output rows for grid={grid}: "
@@ -836,8 +835,6 @@ def assert_sweep_invariants(
     )
     residual = water_balance_residual_mm(df_output, state_or_config, grid=grid)
     suews = df_output.loc[grid, "SUEWS"]
-    assert "Fcld" in suews, "SUEWS: missing required output column Fcld"
-    assert_forcing_cloud(suews["Fcld"], df_forcing)
     suews_absent: tuple[str, ...] = ()
     if isinstance(state_or_config, SUEWSConfig):
         physics = state_or_config.model.physics
@@ -888,7 +885,6 @@ def assert_sweep_invariants(
             stebbs_enabled=stebbs_enabled,
             nlayer=nlayer,
             has_buildings=has_buildings,
-            forcing=df_forcing,
         )
 
     assert residual < WATER_CLOSURE_TOLERANCE_MM, (
@@ -1296,7 +1292,6 @@ def test_observed_qn_finiteness_guard_respects_snow_use(sample_sweep_base, tmp_p
         expected_timestamps=df_forcing.index,
         net_radiation=0,
         snow_use=0,
-        forcing=df_forcing,
     )
     with pytest.raises(AssertionError, match="non-finite"):
         assert_simulation_output_finiteness(
@@ -1305,7 +1300,6 @@ def test_observed_qn_finiteness_guard_respects_snow_use(sample_sweep_base, tmp_p
             expected_timestamps=df_forcing.index,
             net_radiation=0,
             snow_use=1,
-            forcing=df_forcing,
         )
 
     assert_simulation_output_finiteness(
@@ -1314,7 +1308,6 @@ def test_observed_qn_finiteness_guard_respects_snow_use(sample_sweep_base, tmp_p
         expected_timestamps=df_forcing.index,
         net_radiation=0,
         snow_use=1,
-        forcing=df_forcing,
     )
     with pytest.raises(AssertionError, match="declared absent actually hold values"):
         assert_simulation_output_finiteness(
@@ -1323,7 +1316,6 @@ def test_observed_qn_finiteness_guard_respects_snow_use(sample_sweep_base, tmp_p
             expected_timestamps=df_forcing.index,
             net_radiation=0,
             snow_use=0,
-            forcing=df_forcing,
         )
 
 

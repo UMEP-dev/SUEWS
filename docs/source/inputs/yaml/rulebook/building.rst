@@ -89,7 +89,9 @@ Validate the radiation properties of the building archetype.
 
 Applies when STEBBS is active. For the wall and the
 roof of each site's ``building_archetype``, the external reflectivity,
-absorptivity and transmissivity must sum to 1.
+absorptivity and transmissivity must sum to 1. A value that is left out
+takes the model's default. A wall or roof with a null value is left to
+``stebbs_required_parameters``.
 
 .. container:: rulebook-refs
 
@@ -265,9 +267,11 @@ Occupancy and metabolism
 Check that occupancy and the metabolism profile agree.
 
 Applies when STEBBS is active. When a site's
-``building_archetype.occupants`` is 0, every entry of
+``building_archetype.occupants`` is 0, every step of
 ``profile_metabolism`` in the ``working_day`` and ``holiday`` profiles
-must be 0 or null; nonzero entries are errors.
+must be 0. A profile that is left out takes the model's default, which is
+not 0. Null and missing steps are left to
+``stebbs_ten_minute_profiles_complete``.
 
 .. container:: rulebook-refs
 

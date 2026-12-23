@@ -1068,6 +1068,31 @@ def test_storage_drain_wrapped_null_maps_to_nan_and_bare_none_maps_to_zero():
     assert np.isnan(sim.state_init.loc[1, ("storedrainprm", "(3, 0)")])
 
 
+@pytest.mark.parametrize(
+    ("name", "start_values", "carried_over"),
+    [
+        ("dt_since_start", (0.0,), 300.0),
+        ("tair_av", (0.0, 273.15), 285.0),
+        ("tstep_prev", (0.0, 300.0), 600.0),
+        ("l_mod", (0.0,), -120.0),
+        ("ustar", (0.0,), 1.0),
+        ("ra_h", (0.0,), 40.0),
+        ("rb", (0.0,), 5.0),
+        ("rs", (0.0,), 80.0),
+    ],
+)
+def test_state_frame_cannot_continue_a_run(name, start_values, carried_over):
+    """A state frame starts a run, so it may only hold the value a run starts from."""
+    frame = InitialStates().to_df_state(1)
+    frame["tstep", "0"] = 300
+    for value in start_values:
+        frame[name, "0"] = value
+        InitialStates.from_df_state(frame, 1)
+    frame[name, "0"] = carried_over
+    with pytest.raises(ValueError, match=f"^{name} cannot initialise continuation"):
+        InitialStates.from_df_state(frame, 1)
+
+
 def test_submodel_to_df_state_and_multisite_column_contracts():
     """Submodel to_df_state preserves column multiplicity and mixed multi-site ordering."""
     import copy

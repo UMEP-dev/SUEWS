@@ -101,6 +101,9 @@ Reports use `ACTION NEEDED`, `REVIEW ADVISED`, `SUGGESTED UPDATES`,
 2. Register it with `RulesRegistry.add_rule("rule_id")`.
 3. Add the rule id to `DEFAULT_RULE_ORDER` in `catalogue/__init__.py`.
 4. Return `ValidationResult` objects with stable severity values.
+5. Give the rule a row in `RULE_CASES` in `test/unit/test_validator_rule_catalogue.py`:
+   a configuration with the problem, what is reported and where, one without the
+   problem, and what switches the rule off.
 
 ### Adding Scientific Transformations
 
@@ -112,10 +115,10 @@ Keep validation checks and transformations separate:
 
 ### Testing
 
-Run targeted validation tests first:
+Run the rule table and the targeted validation tests first:
 
 ```bash
-pytest test/data_model/test_validation.py test/data_model/test_yaml_processing.py test/umep/test_preprocessor.py -v
+pytest test/unit/test_validator_rule_catalogue.py test/unit/test_validation.py test/unit/test_yaml_processing.py -v
 ```
 
 Finish with:

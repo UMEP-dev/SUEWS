@@ -11,6 +11,7 @@ import sys
 from click.testing import CliRunner
 
 from supy.cmd.suews_cli import cli
+from supy.data_model.configuration.publisher import generate_json_schema
 from supy.util.converter.yaml_upgrade import (
     YamlUpgradeError,
     to_current_schema,
@@ -842,18 +843,24 @@ def test_r6_ambiguity_names_the_convert_command(tmp_path):
 
 def test_dev29_minimal_example_validates_with_suews_config():
     """The current JSON Schema minimal example must load through SUEWSConfig (gh#2856)."""
-    from supy.data_model.configuration.publisher import generate_json_schema
-
     schema = generate_json_schema(CURRENT_SCHEMA_VERSION)
     example = schema["examples"][0]
     config = SUEWSConfig.from_dict(example)
     assert config.schema_version == CURRENT_SCHEMA_VERSION
 
 
+def test_historical_dev16_schema_restores_day_of_year_limits():
+    """Published 2026.6.dev16 JSON Schema keeps daylight saving within days 1 to 366."""
+    dev16_emissions = generate_json_schema("2026.6.dev16")["$defs"][
+        "AnthropogenicEmissions"
+    ]
+    for name in ("startdls", "enddls"):
+        written = dev16_emissions["properties"][name]["anyOf"][0]
+        assert (written["ge"], written["le"]) == (1, 366)
+
+
 def test_historical_dev28_schema_restores_site_scalar_defaults():
     """Published 2026.6.dev28 JSON Schema restores pre-dev29 defaults and non-null types."""
-    from supy.data_model.configuration.publisher import generate_json_schema
-
     dev28_props = generate_json_schema("2026.6.dev28")["$defs"]["SiteProperties"][
         "properties"
     ]

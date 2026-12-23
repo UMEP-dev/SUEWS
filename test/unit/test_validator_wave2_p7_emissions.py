@@ -75,21 +75,27 @@ def _days(value="1.5"):
     ],
 )
 def test_hourly_applies_reports_and_quiet(path):
-    def check(value):
+    def context(value, **physics):
         props = _props(path, value)
         props.setdefault("irrigation", {})["daywat"] = {"monday": "1.0"}
-        return _findings(HOURLY, _context(props, snow="enabled", water_use="modelled"))
+        return _context(props, **physics)
+
+    def check(value):
+        return _findings(HOURLY, context(value, snow="enabled", water_use="modelled"))
 
     assert not check({})
     assert not check(_days())
     for raw, match in [
         (None, "is missing"),
+        ("flat", "must be a mapping"),
         ({"working_day": {}}, "missing hours"),
         ({"holiday": None}, "holiday is missing"),
     ]:
+        unread = context(raw, emissions="observed", water_use="observed")
+        assert not RulesRegistry.get_metadata(HOURLY).applies(unread.view)
         issues = check(raw)
-        if path == "snow.snow_profile_24hr" and raw is None:
-            assert not issues  # snow_block_present owns this case.
+        if path == "snow.snow_profile_24hr" and not isinstance(raw, dict):
+            assert not issues  # snow_block_present owns these two.
             continue
         assert any(match in issue.message for issue in issues)
         assert all(
@@ -99,6 +105,8 @@ def test_hourly_applies_reports_and_quiet(path):
 
 def test_hourly_omitted_and_live_normalisation():
     assert not _findings(HOURLY, _context({}))
+    unread = {"properties": {**_SITE_SCALARS, **_props(AH, None)}}
+    SUEWSConfig(model={"physics": {"emissions": "observed"}}, sites=[unread])
     cfg = SUEWSConfig(sites=[_MINIMAL_SITE])
     profile = cfg.sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr
     profile.working_day["01"] = profile.working_day.pop("1")

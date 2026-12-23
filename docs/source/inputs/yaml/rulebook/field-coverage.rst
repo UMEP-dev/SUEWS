@@ -36,8 +36,11 @@ field: whether it is known, given where it must be, and of the right type.
 Fields whose value can be worked out
 ------------------------------------
 
-For these 16 fields, SUEWS can work the value out from other
-fields, the forcing data or the run itself.
+A file may leave out these 18 fields. SUEWS then finds the value
+itself: from other fields, from the forcing data, or from what it
+falls back on when a run starts or its output is saved. A field that is not
+in this table may still have an ordinary default, which the
+:doc:`YAML Configuration Reference <../config-reference/index>` gives.
 
 .. list-table:: Fields whose value can be worked out
    :header-rows: 1
@@ -52,6 +55,8 @@ fields, the forcing data or the run itself.
      - From initial LAI (``lai_id``), LAI limits (``lai_min``, ``lai_max``), and surface albedo limits (``alb_min``, ``alb_max``) when omitted (decreasing with LAI from ``alb_max`` to ``alb_min``).
    * - ``sites[*].initial_states.{evetr,dectr}.alb_id``
      - From initial LAI (``lai_id``), LAI limits (``lai_min``, ``lai_max``), and surface albedo limits (``alb_min``, ``alb_max``) when omitted (increasing with LAI from ``alb_min`` to ``alb_max``).
+   * - ``sites[*].properties.vertical_layers.veg_ext``
+     - From the leaf area index of the trees during the run, in each layer left at ``-999`` (the default).
    * - ``sites[*].properties.land_cover.<surface>.storage_drain_params.store_cap``
      - From ``store_max`` when omitted.
    * - ``model.control.start_time``
@@ -59,17 +64,18 @@ fields, the forcing data or the run itself.
    * - ``model.control.end_time``
      - From the last row of the forcing data when omitted.
    * - ``model.control.output.freq``
-     - From hourly fallback (``3600`` s) when saving native output, or the held interval when saving fixed-frequency resampled output.
+     - From the hourly interval (``3600`` s) when saving native output, or the held interval when saving fixed-frequency resampled output.
    * - ``model.control.output.groups``
-     - From ``['SUEWS', 'DailyState']`` when omitted, for text output and streamed Parquet output; Parquet saved after an unstreamed run holds every group.
+     - From the list ``['SUEWS', 'DailyState']`` when omitted, for text output and streamed Parquet output; Parquet saved after an unstreamed run holds every group.
    * - ``model.control.output.dir``
      - From the current working directory when omitted.
+   * - ``model.control.output.timestamp_reference``
+     - From ``model.control.forcing.timestamp_reference`` when left at ``follow`` (the default).
 
 Two kinds of value are not in this table. Corrections that
 ``suews validate`` proposes are described with the rule that proposes them.
-Quantities the model computes during a run instead of reading a field, such
-as the roughness length, show in the *Read when* column of that field, or in
-its description where a marker such as -999 asks for them.
+Quantities the model computes in place of a field it then does not read,
+such as the roughness length, show in the *Read when* column of that field.
 
 Fields with neither a limit nor a rule
 --------------------------------------
@@ -603,7 +609,7 @@ Rules on ``walls``: :ref:`Uniform wall and roof layers <validation-rule-same-sur
      - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``veg_ext``
-     - list (number)
+     - list (number) (worked out)
      - net_radiation is spartacus
      - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
@@ -2736,7 +2742,7 @@ Fields of ``model.control``
      - -
      - -
    * - ``output.timestamp_reference``
-     - option: one of ``follow``, ``utc``, ``local_standard_time``, ``daylight``
+     - option: one of ``follow``, ``utc``, ``local_standard_time``, ``daylight`` (worked out)
      - always
      - -
      - :ref:`Output time zone and daylight saving <validation-rule-output-daylight-timezone>`, :ref:`Output interval and clocks <validation-rule-output-stream-chunk>`, :ref:`Restart and streaming output settings <validation-rule-restart-readiness>`

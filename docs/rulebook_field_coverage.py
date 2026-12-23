@@ -14,10 +14,11 @@ of defaults worked out when a field is omitted, and the parameter relations
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from enum import Enum
 from functools import cache
+import re
 from types import UnionType
 from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
@@ -32,7 +33,10 @@ from supy.data_model.core.physics_written import (
 from supy.data_model.core.read_when import IRRIGATION_WEEKDAYS
 from supy.data_model.core.resolution import get_default_registry
 from supy.data_model.validation.catalogue import RuleMetadata
-from supy.data_model.validation.derived_fields import derived_default
+from supy.data_model.validation.derived_fields import (
+    DERIVED_BY_DEFAULT,
+    derived_default,
+)
 from supy.data_model.validation.read_conditions import (
     ALWAYS,
     NEVER,
@@ -236,21 +240,36 @@ def _is_internal(node: FieldNode) -> bool:
     return bool(isinstance(extra, dict) and extra.get("internal_only"))
 
 
-def _related_values(fields: Iterable[str]) -> dict[str, list[str]]:
+def _writes_to(path: str, field: str) -> bool:
+    """Whether *path* names *field* or an entry of it; ``*`` stands for any name."""
+    named, needed = (re.findall(r"[^.\[\]]+", text) for text in (path, field))
+    return len(named) >= len(needed) and all(
+        "*" in pair or pair[0] == pair[1] for pair in zip(named, needed, strict=False)
+    )
+
+
+def _related_values(fields: Collection[str]) -> dict[str, list[str]]:
     """Return what the parameter relations say of each field they write.
 
     Raises
     ------
     ValueError
-        If a relation writes something other than one of *fields*, so that the
-        page cannot omit it.
+        If a path that a relation writes is not in or below one of *fields*,
+        such as a whole block, so that the page cannot omit it.
     """
     found: dict[str, list[str]] = {}
     for relation in get_default_registry():
+        written: dict[str, None] = {}
         for path in relation.writes:
-            found.setdefault(path.replace("[*]", ".*"), []).append(relation.description)
-    if unknown := sorted(set(found) - set(fields)):
-        raise ValueError(f"parameter relations write unknown fields: {unknown}")
+            matches = [field for field in fields if _writes_to(path, field)]
+            if not matches:
+                raise ValueError(
+                    f"parameter relation {relation.relation_id!r} writes {path!r}, "
+                    "which names no field"
+                )
+            written.update(dict.fromkeys(matches))
+        for field in written:
+            found.setdefault(field, []).append(relation.description)
     return found
 
 
@@ -272,7 +291,10 @@ def field_coverage(catalogue: Mapping[str, RuleMetadata]) -> list[FieldCoverage]
     for path, node in _field_nodes().items():
         info = node.owner.model_fields[node.name]
         type_text, limits = _type_and_limits(node.name, info)
-        default = derived_default(node.owner.__name__, node.name)
+        model = node.owner.__name__
+        source = derived_default(model, node.name) or DERIVED_BY_DEFAULT.get(
+            model, {}
+        ).get(node.name)
         rows.append(
             FieldCoverage(
                 path=path,
@@ -283,7 +305,7 @@ def field_coverage(catalogue: Mapping[str, RuleMetadata]) -> list[FieldCoverage]
                 alone=tuple(alone.get(path, ())),
                 together=tuple(together.get(path, ())),
                 worked_out=" ".join([
-                    *([f"From {default}."] if default else []),
+                    *([f"From {source}."] if source else []),
                     *related.get(path, ()),
                 ]),
             )
@@ -633,8 +655,11 @@ def render_field_coverage_page(
         "field: whether it is known, given where it must be, and of the right type.",
         "",
         *_heading("Fields whose value can be worked out", "-"),
-        f"For these {len(worked_out)} fields, SUEWS can work the value out from other",
-        "fields, the forcing data or the run itself.",
+        f"A file may leave out these {len(worked_out)} fields. SUEWS then finds the value",
+        "itself: from other fields, from the forcing data, or from what it",
+        "falls back on when a run starts or its output is saved. A field that is not",
+        "in this table may still have an ordinary default, which the",
+        ":doc:`YAML Configuration Reference <../config-reference/index>` gives.",
         "",
         *_table(
             "Fields whose value can be worked out",
@@ -646,9 +671,8 @@ def render_field_coverage_page(
         ),
         "Two kinds of value are not in this table. Corrections that",
         "``suews validate`` proposes are described with the rule that proposes them.",
-        "Quantities the model computes during a run instead of reading a field, such",
-        "as the roughness length, show in the *Read when* column of that field, or in",
-        "its description where a marker such as -999 asks for them.",
+        "Quantities the model computes in place of a field it then does not read,",
+        "such as the roughness length, show in the *Read when* column of that field.",
         "",
         *_heading("Fields with neither a limit nor a rule", "-"),
         f"The model may read these {len(unguarded)} fields, and no limit or rule of",

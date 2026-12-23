@@ -28,7 +28,10 @@ from supy.data_model.core.resolution import (
 from supy.data_model.core.type import FlexibleRefValue
 from supy.data_model.validation.catalogue import RuleMetadata, RulesRegistry
 from supy.data_model.validation.catalogue.field_paths import field_paths
-from supy.data_model.validation.derived_fields import DOC_DERIVED_DEFAULT
+from supy.data_model.validation.derived_fields import (
+    DERIVED_BY_DEFAULT,
+    DOC_DERIVED_DEFAULT,
+)
 from supy.data_model.validation.read_conditions import NEVER, Atom, Condition
 
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-VALID", "C-TOOLING")]
@@ -165,13 +168,19 @@ def _worked_out_rows(page: str) -> dict[str, str]:
     }
 
 
-def test_the_page_says_how_each_registered_default_is_worked_out() -> None:
-    """Every default in the register reaches the table, and nothing else does."""
+def test_the_page_says_how_each_registered_value_is_worked_out() -> None:
+    """Every entry of the two registers reaches the table, and nothing else does."""
     page = _page(RulesRegistry.catalogue())
     rows = _worked_out_rows(page)
     states = "sites.*.initial_states"
+    sources = {
+        (model, name): source
+        for register in (DOC_DERIVED_DEFAULT, DERIVED_BY_DEFAULT)
+        for model, names in register.items()
+        for name, source in names.items()
+    }
     expected = {
-        path: f"From {DOC_DERIVED_DEFAULT[model][path.rpartition('.')[2]]}."
+        path: f"From {sources[model, path.rpartition('.')[2]]}."
         for model, paths in {
             "StorageDrainParams": field_paths(
                 "sites.*.properties.land_cover.<surface>.storage_drain_params.store_cap"
@@ -179,7 +188,10 @@ def test_the_page_says_how_each_registered_default_is_worked_out() -> None:
             "InitialStateEvetr": (f"{states}.evetr.alb_id",),
             "InitialStateDectr": (f"{states}.dectr.alb_id",),
             "InitialStateGrass": (f"{states}.grass.alb_id",),
-            "OutputControl": field_paths("model.control.output.{dir,freq,groups}"),
+            "OutputControl": field_paths(
+                "model.control.output.{dir,freq,groups,timestamp_reference}"
+            ),
+            "VerticalLayers": ("sites.*.properties.vertical_layers.veg_ext",),
             "ModelControl": field_paths("model.control.{start_time,end_time}"),
             "SUEWSConfig": ("schema_version",),
         }.items()
@@ -210,13 +222,31 @@ def _relation(path: str) -> RelationRegistry:
     ])
 
 
-def test_a_parameter_relation_reaches_the_page(monkeypatch) -> None:
-    """A relation is listed once registered, and cannot be left out unnoticed."""
-    path = "sites.*.properties.land_cover.bldgs.alb"
-    monkeypatch.setattr(coverage, "get_default_registry", lambda: _relation(path))
-    assert _worked_out_rows(_page({}))[path] == "Mean over the roofs."
-    monkeypatch.setattr(coverage, "get_default_registry", lambda: _relation("sites"))
-    with pytest.raises(ValueError, match="write unknown fields"):
+@pytest.mark.parametrize(
+    ("written", "fields"),
+    [
+        ("sites[0].properties.land_cover.bldgs.alb", "land_cover.bldgs.alb"),
+        ("sites.*.properties.land_cover.*.sfr", "land_cover.<surface>.sfr"),
+        ("sites[*].properties.vertical_layers.height[1]", "vertical_layers.height"),
+    ],
+)
+def test_a_parameter_relation_reaches_the_page(
+    written: str, fields: str, monkeypatch
+) -> None:
+    """A relation is listed for the fields it writes, however it names them."""
+    monkeypatch.setattr(coverage, "get_default_registry", lambda: _relation(written))
+    rows = _worked_out_rows(_page({}))
+    named = {field for field, how in rows.items() if how == "Mean over the roofs."}
+    assert named == set(field_paths(f"sites.*.properties.{fields}"))
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["sites.*.properties.land_cover.bldgs", "sites.*.properties.albedo"],
+)
+def test_a_relation_that_names_no_field_stops_the_page(written, monkeypatch) -> None:
+    monkeypatch.setattr(coverage, "get_default_registry", lambda: _relation(written))
+    with pytest.raises(ValueError, match="names no field"):
         coverage.field_coverage({})
 
 

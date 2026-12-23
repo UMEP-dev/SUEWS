@@ -58,12 +58,12 @@ DOC_DERIVED_DEFAULT: dict[str, dict[str, str]] = {
     },
     "OutputControl": {
         "freq": (
-            "hourly fallback (``3600`` s) when saving native output, or the "
+            "the hourly interval (``3600`` s) when saving native output, or the "
             "held interval when saving fixed-frequency resampled output"
         ),
         "dir": "the current working directory when omitted",
         "groups": (
-            "``['SUEWS', 'DailyState']`` when omitted, for text output and "
+            "the list ``['SUEWS', 'DailyState']`` when omitted, for text output and "
             "streamed Parquet output; Parquet saved after an unstreamed run "
             "holds every group"
         ),
@@ -74,6 +74,24 @@ DOC_DERIVED_DEFAULT: dict[str, dict[str, str]] = {
     },
     "SUEWSConfig": {
         "schema_version": "the current schema version when omitted",
+    },
+}
+
+# Fields whose declared default stands for a value worked out elsewhere, so that
+# leaving the field out has the same effect as in ``DOC_DERIVED_DEFAULT``. They
+# are kept apart because they do have a default, which the reference shows.
+DERIVED_BY_DEFAULT: dict[str, dict[str, str]] = {
+    "VerticalLayers": {
+        "veg_ext": (
+            "the leaf area index of the trees during the run, in each layer left "
+            "at ``-999`` (the default)"
+        ),
+    },
+    "OutputControl": {
+        "timestamp_reference": (
+            "``model.control.forcing.timestamp_reference`` when left at "
+            "``follow`` (the default)"
+        ),
     },
 }
 

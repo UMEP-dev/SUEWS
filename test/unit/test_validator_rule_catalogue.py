@@ -25,6 +25,7 @@ from functools import lru_cache
 from importlib import import_module
 from importlib.resources import files
 import io
+from itertools import permutations
 import json
 from pathlib import Path
 import pkgutil
@@ -2965,6 +2966,16 @@ _PATHLESS_RULES = frozenset({
     "restart_readiness",
     "pydantic_model",
 })
+# Cases in which two checks list an error at one place, or at a block and inside it.
+_TWO_ERRORS_AT_A_PLACE = frozenset({
+    # Two mistakes: the height is too low for the roughness and for the canopy.
+    "forcing_height",
+    # One mistake that two checks list with different codes or places.
+    "ehc_facet_inputs_present",
+    "option_dependencies",
+    "output_stream_chunk",
+    "snow_initial_states_range",
+})
 
 
 def _on_several_sites(
@@ -3033,10 +3044,23 @@ def _assert_rule_reporting_contract(
         and i.rule_id not in _PATHLESS_RULES
     ]
     assert pathless == [], (rule_id, pathless)
+    # Two checks that notice the same mistake list it once (gh#2876).
+    placed = [i for i in report.errors if i.yaml_path is not None]
+    repeated = [
+        (first.rule_id, first.yaml_path, second.rule_id, second.yaml_path)
+        for first, second in permutations(placed, 2)
+        if first.rule_id != second.rule_id
+        and f"{second.yaml_path}.".startswith((
+            f"{first.yaml_path}.",
+            f"{first.yaml_path}[",
+        ))
+    ]
+    assert bool(repeated) is (rule_id in _TWO_ERRORS_AT_A_PLACE), (rule_id, repeated)
     catalogue = RulesRegistry.catalogue()
     for issue in report.issues:
         assert issue.severity != "PASS", (rule_id, issue.rule_id, issue.code)
         assert issue.rule_id in catalogue, (rule_id, issue.rule_id, issue.code)
+        assert catalogue.keys() >= {*issue.also_reported_by}, (rule_id, issue)
         assert issue.category == catalogue[issue.rule_id].category, (
             rule_id,
             issue.rule_id,

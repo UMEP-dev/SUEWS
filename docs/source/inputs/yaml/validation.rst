@@ -56,7 +56,8 @@ The other three mean that the configuration has not passed:
 - ``cannot_run``: at least one blocking error remains, including when
   ``--stop-on-error`` ended the run at that error.
 - ``incomplete``: a rule could not finish, the output files could not be written,
-  or a name given with ``--accept`` matched no suggestion.
+  or a name given with ``--accept`` matched no suggestion, whatever other errors
+  the file has.
 - ``partial``: only part of the configuration checks ran, and those found no
   blocking error. ``suews validate`` is not expected to end this way. If it
   does, the configuration has not passed, although the exit code is ``0``, so
@@ -228,7 +229,7 @@ names that you choose from one report in one command.
 A name takes the one suggestion that has it. Two forms take several:
 
 - ``PLACE.{a, b}`` takes ``PLACE.a`` and ``PLACE.b``. The report groups names in
-  this way, and you can copy such a line whole or delete the entries that you do
+  this way: copy all that follows ``Accept as:``, or delete the entries that you do
   not want.
 - ``PLACE.*`` takes every suggestion below ``PLACE``, for example
   ``"sites[0].initial_states.*"``.
@@ -238,20 +239,27 @@ A name must match a suggestion that the same command lists without
 written, the exit code is ``1``, and the message gives the right name where the
 validator can tell.
 
-Errors in the file affect ``--accept`` in different ways:
+An error in the file can get in the way. The exit code is then ``1``, and there
+are three cases:
 
-- Some errors, such as land-cover fractions that do not add up to 1, hold
-  suggestions back, so that the report does not list them. Correct the error in
-  your file and validate again. If the error has a name itself, you can accept
-  that first, and then choose from the new report by running the command on
-  ``updated_config.yml``.
-- Other errors do not stop the accepted changes. The exit code is still ``1``, so
-  check **APPLIED UPDATES** for what was written.
-- If the names are right but an error keeps the changes from being made, the
-  report says so in a warning and none of them is applied.
+- The report does not list the suggestions, for example because the land-cover
+  fractions do not add up to 1. Their names are then refused.
+- The report lists the suggestions, but none of the accepted ones is applied, for
+  example because the forcing file is not found or two sites have the same
+  ``gridiv``. The report says so in a warning.
+- The accepted changes are made and the error remains, for example a missing
+  building height.
+
+**APPLIED UPDATES** shows what was written. Correct the errors in your file and
+run the command again. If the only error has a name itself, you can also accept
+that one first and then choose from the new report by running the command on
+``updated_config.yml``. That run writes ``updated_updated_config.yml`` and
+``report_updated_config.txt``.
 
 ``--accept`` works with ``--dry-run``, where every file must have the suggestions
-that you name. It cannot be combined with ``--science-fixes apply`` or ``off``.
+that you name. Add ``--format json`` to see the accepted changes, because the text
+output of a dry run does not list them. ``--accept`` cannot be combined with
+``--science-fixes apply`` or ``off``.
 
 Output Files
 ------------
@@ -283,7 +291,8 @@ Some failures leave files out:
   ``schema_version`` is unknown or it cannot be converted, only the two reports are
   written, and an earlier ``updated_config.yml`` is removed.
 - When a name given with ``--accept`` matches no suggestion, nothing is written
-  and files from an earlier run stay as they were.
+  and files from an earlier run stay as they were. This also holds when the file is
+  refused as a whole.
 - When an output file cannot be written, earlier output files are kept and the
   verdict is ``incomplete``.
 

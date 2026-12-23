@@ -4052,6 +4052,20 @@ class SUEWSConfig(DataModelBase):
             )
         ]
 
+    def _spartacus_layer_boundary_findings(
+        self, site: Site, site_index: int
+    ) -> list[RuleFinding]:
+        return [
+            RuleFinding(
+                rule_id="spartacus_geometry",
+                code=f.code,
+                message=f.message,
+                path=f"sites[{site_index}].{f.path}",
+                site_index=site_index,
+            )
+            for f in layer_checks.layer_boundaries(_layer_site(site, site_index))
+        ]
+
     def _spartacus_sfr_findings(
         self, site: Site, site_index: int
     ) -> list[RuleFinding]:
@@ -4200,6 +4214,13 @@ class SUEWSConfig(DataModelBase):
 
             # SPARTACUS building height, sfr, and vegetation consistency checks
             if needs_spartacus:
+                boundary_findings = self._spartacus_layer_boundary_findings(site, idx)
+                if boundary_findings:
+                    self._validation_summary["issue_types"].add("SPARTACUS layer boundaries")
+                    if site_name not in self._validation_summary["sites_with_issues"]:
+                        self._validation_summary["sites_with_issues"].append(site_name)
+                    all_findings.extend(boundary_findings)
+
                 spartacus_findings = self._spartacus_building_height_findings(site, idx)
                 if spartacus_findings:
                     self._validation_summary["issue_types"].add("SPARTACUS building height")

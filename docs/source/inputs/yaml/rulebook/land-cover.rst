@@ -385,6 +385,11 @@ enables biogenic CO2.
   starts fully covered by snow (``snowfrac`` 1 and ``snowpack`` above
   zero). ``--science-fixes apply`` lowers the store to a capacity of at
   least 10 mm.
+- With SPARTACUS on, the building and the tree cover are compared with the
+  lowest entry of ``building_frac`` and ``veg_frac`` in
+  ``vertical_layers``; a difference is a non-blocking warning. A
+  ``veg_frac`` that is left out is compared with the tree cover at its
+  default of zeros, as if it were written out (#3081).
 
 *Continued runs:* when a run continues from a saved state, the starting
 values judged are :ref:`those of the saved state

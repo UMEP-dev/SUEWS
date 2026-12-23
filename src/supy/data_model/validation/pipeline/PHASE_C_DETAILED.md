@@ -308,6 +308,9 @@ def _spartacus_building_height_findings(self, site: Site, site_index: int) -> li
   - If `bldgh` exceeds the simulation domain top, an ACTION NEEDED report message is generated, and validation fails.
 
 
+- `_spartacus_layer_boundary_findings` checks the boundaries themselves: `vertical_layers.height` must start at 0, and each boundary must lie above the one before it. Until they do, no height is compared with the domain top.
+- `_spartacus_sfr_findings` also refuses an entry of `vertical_layers.veg_frac` below 0.
+
 ### 5. SPARTACUS Surface Fraction Validation
 
 ```python

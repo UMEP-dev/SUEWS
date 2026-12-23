@@ -700,9 +700,8 @@ default would exceed it. A supplied value from zero to the capacity is kept,
 including one below 10 mm, which the ``land_cover`` rule reports as a dry
 start.
 
-*Continued runs:* when a run continues from a saved state, the starting
-values judged are :ref:`those of the saved state
-<validation-rulebook-saved-states>`.
+*Continued runs:* no starting value is set when a run
+:ref:`continues from a saved state <validation-rulebook-saved-states>`.
 
 .. container:: rulebook-refs
 
@@ -729,6 +728,9 @@ layers), ``tsfc`` and ``tin``, including those of the initial-state ``roofs``
 and ``walls``. With STEBBS enabled, also proposes the initial indoor and
 outdoor air temperatures and the monthly and annual air-temperature metrics.
 Only fields that are present and differ from the target are changed.
+
+*Continued runs:* no starting value is set when a run
+:ref:`continues from a saved state <validation-rulebook-saved-states>`.
 
 .. container:: rulebook-refs
 
@@ -787,9 +789,8 @@ in spring and autumn, where only an ``alb_id`` that is already set is changed.
 In summer and in the tropics, proposes removing the initial snow albedo
 ``snowalb``.
 
-*Continued runs:* when a run continues from a saved state, the starting
-values judged are :ref:`those of the saved state
-<validation-rulebook-saved-states>`.
+*Continued runs:* no starting value is set when a run
+:ref:`continues from a saved state <validation-rulebook-saved-states>`.
 
 .. container:: rulebook-refs
 

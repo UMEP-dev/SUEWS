@@ -15,12 +15,10 @@ import pytest
 import yaml
 
 from supy import SUEWSSimulation, suews_bridge, validate_config
-from supy.data_model.validation.catalogue import RulesRegistry, ValidationContext
 from supy.data_model.validation.readiness import (
     clear_simulation_validation_cache,
     validate_simulation_config_catalogue,
 )
-from supy.data_model.validation.saved_state import read_saved_states
 from supy.suews_checkpoint import SUEWSCheckpoint
 
 pytestmark = [
@@ -229,7 +227,7 @@ def test_saved_porosity_puts_z_too_low(tmp_path):
     second = _config(_trees(0.6, 17.2))
     assert _errors(second, None) == {}
     message = _errors(second, state)["sites[0].properties.z"]
-    for fact in ("17.2", "z must exceed 21.8", "saved state", "0.2."):
+    for fact in ("17.2", "z must exceed 21.8", "in the saved state, 0.2;"):
         assert fact in message
 
 
@@ -324,7 +322,7 @@ def test_saved_values_that_pass(sample_state, change, saved):
         pytest.param(
             _trees(0.1, 17.2),
             {"porosity": 0.2},
-            {"sites[0].properties.z": ("0.2.", "21.8")},
+            {"sites[0].properties.z": ("saved state, 0.2;", "21.8")},
             id="message-gives-the-saved-porosity",
         ),
         pytest.param(
@@ -421,16 +419,59 @@ def test_run_refuses_what_validate_refuses(sample_state, tmp_path):
         simulation.run(end_date="2012-01-02 03:00:00")
 
 
-def test_scientific_fixes_leave_the_saved_values(sample_state):
-    """A fix changes ``initial_states``, which a continued run does not use."""
-    state = _state(sample_state, {"grass_albedo": 0.6})
-    data = _config({COVER + "grass.alb_max": 0.21})
-    found = RulesRegistry(rule_ids=("vegetation_albedo_range",)).run_validation(
-        ValidationContext(
-            yaml_data=data,
-            effective_fixes="apply",
-            saved_states=read_saved_states(state),
+@pytest.mark.parametrize("fixes", ["suggest", "apply"])
+def test_no_advice_on_starting_values_that_are_not_used(sample_state, fixes):
+    """Neither a warning, nor a note, nor a fix is about ``initial_states``."""
+    data = _config({**SNOW, START + "paved.soilstore": 200.0})
+
+    def about(checkpoint):
+        report = validate_config(
+            data,
+            mode="dev",
+            forcing="off",
+            science_fixes=fixes,
+            checkpoint=checkpoint,
         )
-    )
-    assert [r.status for r in found] == ["ERROR"]
-    assert not found[0].patches
+        return [
+            finding
+            for finding in report.findings
+            if "initial_states" in str(finding["yaml_path"])
+            and finding["rule_id"] != "default_applied"
+        ]
+
+    assert about(None)
+    assert about(_state(sample_state, _stores(5.0))) == []
+
+
+def test_configured_value_in_a_message_is_not_called_saved(sample_state):
+    """A run does not take ``tin`` from the state for the check of the material."""
+    data = _config({"model.physics.storage_heat": "ehc"})
+    data["sites"][0]["initial_states"]["paved"]["tin"] = None
+    assert not any("saved paved.tin" in m for m in _errors(data, sample_state).values())
+
+
+def test_saved_albedo_below_the_range_names_the_lower_limit(sample_state):
+    state = _state(sample_state, {"grass_albedo": 0.1})
+    assert list(_errors(_config({}), state)) == ["sites[0]." + COVER + "grass.alb_min"]
+
+
+def test_porosity_is_named_only_where_it_matters(sample_state):
+    message = _errors(_config({"properties.z": 5.0}), sample_state)
+    assert not any("porosity" in text for text in message.values())
+
+
+def test_damaged_state_does_not_hide_the_errors_of_the_configuration(sample_state):
+    record = _state(sample_state, {}).to_dict()
+    payload = json.loads(json.dumps(record["grid_states"]))
+    state = json.loads(payload["1"]) if isinstance(payload["1"], str) else payload["1"]
+    del state.get("state", state)["members"]["snow_state"]
+    record["grid_states"] = {"1": state}
+    damaged = SUEWSCheckpoint.from_dict(record)
+    data = _config({START + "grass.alb_id": 0.9, "properties.z": -1.0})
+    assert "sites[0].properties.z" in _errors(data, damaged)
+
+
+def test_configured_starting_values_are_not_judged_beside_an_unfit_state(sample_state):
+    state = _state(sample_state, {}, {})
+    data = _config({**SNOW, START + "paved.soilstore": 200.0})
+    assert list(_errors(data, state, mode="dev")) == [None]

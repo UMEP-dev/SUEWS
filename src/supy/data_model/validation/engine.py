@@ -2269,6 +2269,7 @@ def _run_phase_b_in_memory(
                 records=planner_records,
                 written_paths=written_switch_paths,
                 already_reported_paths=already_reported_paths,
+                continued=saved_states is not None,
             )
             if (
                 adjustments
@@ -2311,6 +2312,7 @@ def _run_phase_b_in_memory(
                 records=planner_records,
                 written_paths=written_switch_paths,
                 already_reported_paths=already_reported_paths,
+                continued=saved_states is not None,
             )
         else:
             invalid_start_paths = tuple(

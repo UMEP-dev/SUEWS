@@ -437,6 +437,26 @@ def _clean_when(when_description: str) -> str:
     return text
 
 
+def _continued_runs(meta: RuleMetadata) -> list[str]:
+    """Say what the rule does for a run that continues from a saved state."""
+    if "sites.*.initial_states" in meta.writes:
+        text = [
+            "*Continued runs:* no starting value is set when a run",
+            ":ref:`continues from a saved state <validation-rulebook-saved-states>`.",
+        ]
+    elif any(
+        map(saved_field, (*meta.reads, *meta.judges_alone, *meta.judges_together))
+    ):
+        text = [
+            "*Continued runs:* when a run continues from a saved state, the starting",
+            "values judged are :ref:`those of the saved state",
+            "<validation-rulebook-saved-states>`.",
+        ]
+    else:
+        return []
+    return ["", *text]
+
+
 def _render_rule(
     rule_id: str,
     meta: RuleMetadata,
@@ -458,14 +478,7 @@ def _render_rule(
     if when_clean.lower() != "always":
         lines.extend([f"*Applies when:* {when_clean}.", ""])
     lines.extend(_description(rule_id, meta, functions).splitlines())
-    judged = (*meta.reads, *meta.judges_alone, *meta.judges_together)
-    if any(map(saved_field, judged)):
-        lines.extend([
-            "",
-            "*Continued runs:* when a run continues from a saved state, the starting",
-            "values judged are :ref:`those of the saved state",
-            "<validation-rulebook-saved-states>`.",
-        ])
+    lines.extend(_continued_runs(meta))
 
     # Show only concise, user-facing cross-references with clickable tooltip
     # pills explaining each row (omit internal catalogue metadata).
@@ -1381,7 +1394,16 @@ def _render_reading_page(
         "This holds whenever a saved state is given and fits the configuration, for",
         "every rule marked *Continued runs*. Each grid is judged on its own",
         "saved state. A saved state that does not fit the grids, time step or number",
-        "of layers is refused by the restart check instead.",
+        "of layers is refused by the restart check instead, and no starting values are",
+        "judged.",
+        "",
+        "Only errors are reported for a saved value. Warnings and notes are left out,",
+        "because an earlier run reached the value, and so are the fixes that set",
+        "starting values.",
+        "",
+        "The starting values in the configuration must still be ones a configuration",
+        "can hold, or it cannot be loaded: an ``alb_id`` between ``alb_min`` and",
+        "``alb_max``, for example.",
         "",
         ".. _validation-rulebook-fields:",
         "",

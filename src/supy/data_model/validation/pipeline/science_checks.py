@@ -105,6 +105,14 @@ _START_DATE_PLANNER_RULES: frozenset[str] = frozenset({
 })
 
 
+#: The rules that only set initial states, which a continued run does not use.
+_STARTING_VALUE_RULES: frozenset[str] = frozenset(
+    rid
+    for rid, meta in STATIC_RULE_CATALOGUE.items()
+    if set(meta.writes) == {"sites.*.initial_states"}
+)
+
+
 def _skipped_planner_records() -> List[RuleEvaluationRecord]:
     """Return ``blocked`` (``parse_failed``) records for every Phase B planner rule."""
     return [
@@ -1237,6 +1245,7 @@ def _plan_all_scientific_patches(
     selected_rules: set[str] | None = None,
     identities: SiteIdentityIndex | None = None,
     already_reported_paths: frozenset[str] = frozenset(),
+    continued: bool = False,
 ) -> Tuple[Optional[dict], List[ScientificAdjustment]]:
     """Run all Phase B planners cleanly with optional bounded conflict-checked application.
 
@@ -1244,7 +1253,8 @@ def _plan_all_scientific_patches(
     in apply mode) unless a test has monkeypatched one of the ``adjust_*``
     symbols on this module, in which case that override runs on an isolated copy.
     When ``start_date`` is ``None`` (no ``start_time`` and no readable forcing),
-    the season-dependent steps are skipped.
+    the season-dependent steps are skipped. A run *continued* from a saved
+    state does not use the initial states, so the rules that set them are left out.
     """
     has_start = start_date is not None
     effective_year = (
@@ -1262,6 +1272,7 @@ def _plan_all_scientific_patches(
                 get_monthly_temp=get_mean_monthly_air_temperature,
                 get_diffmax_temp=get_monthly_air_temperature_diffmax,
                 get_annual_temp=get_mean_annual_air_temperature,
+                starting_values=not continued,
                 **kw,
             ),
             (start_date,),
@@ -1289,6 +1300,7 @@ def _plan_all_scientific_patches(
                 start_date,  # type: ignore[arg-type]
                 effective_year,  # type: ignore[arg-type]
                 dls_cls=DLSCheck,
+                starting_values=not continued,
                 **kw,
             ),
             (start_date, effective_year),
@@ -1326,6 +1338,12 @@ def _plan_all_scientific_patches(
         ),
     ]
 
+    if continued:
+        steps = [
+            (name, kept, *rest)
+            for name, rule_ids, *rest in steps
+            if (kept := tuple(r for r in rule_ids if r not in _STARTING_VALUE_RULES))
+        ]
     if selected_rules is not None:
         steps = [step for step in steps if selected_rules.intersection(step[1])]
 
@@ -1629,6 +1647,7 @@ def run_scientific_adjustment_pipeline(
     *,
     written_paths: Mapping[str, str] | None = None,
     already_reported_paths: frozenset[str] = frozenset(),
+    continued: bool = False,
 ) -> Tuple[dict, List[ScientificAdjustment]]:
     """Apply automatic scientific corrections in a single patch pass."""
     _assert_no_aliased_containers(yaml_data)
@@ -1641,6 +1660,7 @@ def run_scientific_adjustment_pipeline(
         apply_changes=True,
         written_paths=written_paths,
         already_reported_paths=already_reported_paths,
+        continued=continued,
     )
     assert updated_data is not None
     return updated_data, adjustments
@@ -1655,6 +1675,7 @@ def collect_science_suggestions(
     *,
     written_paths: Mapping[str, str] | None = None,
     already_reported_paths: frozenset[str] = frozenset(),
+    continued: bool = False,
 ) -> List[ScienceSuggestion]:
     """Collect scientific initialisation suggestions without copying or mutating *yaml_data*."""
     _assert_no_aliased_containers(yaml_data)
@@ -1667,6 +1688,7 @@ def collect_science_suggestions(
         apply_changes=False,
         written_paths=written_paths,
         already_reported_paths=already_reported_paths,
+        continued=continued,
     )
     return [_adjustment_to_suggestion(adjustment) for adjustment in adjustments]
 

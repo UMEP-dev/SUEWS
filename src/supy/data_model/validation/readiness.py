@@ -446,11 +446,11 @@ def fitting_saved_states(
     source_path: Path | None = None,
     config_obj: Any | None = None,
     tstep: int | None = None,
-) -> SavedStates | None:
+) -> SavedStates:
     """Return the starting values of *checkpoint* where it fits the configuration.
 
     A state that does not fit is refused by :func:`_check_checkpoint_compatibility`,
-    and without the compiled backend none can be read; both give None.
+    and without the compiled backend none can be read; both give an empty mapping.
     """
     from ..._run_rust import _check_rust_available  # ruff: ignore[import-outside-top-level]
     from ...suews_checkpoint import (  # ruff: ignore[import-outside-top-level]
@@ -461,8 +461,9 @@ def fitting_saved_states(
         _check_rust_available()
         if not isinstance(checkpoint, SUEWSCheckpoint):
             checkpoint = SUEWSCheckpoint.from_file(checkpoint)
+        saved = read_saved_states(checkpoint)
     except Exception:
-        return None
+        return {}
     issues, record = _check_checkpoint_compatibility(
         checkpoint,
         raw_data,
@@ -471,9 +472,7 @@ def fitting_saved_states(
         config_obj=config_obj,
         _entry_prepared=True,
     )
-    if issues or record.status != "completed":
-        return None
-    return read_saved_states(checkpoint)
+    return saved if not issues and record.status == "completed" else {}
 
 
 def _saved_states_for_config(checkpoint: Any, config: Any) -> SavedStates | None:

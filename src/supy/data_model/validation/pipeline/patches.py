@@ -1040,8 +1040,12 @@ def plan_surface_temperature_patches(
     get_monthly_temp: Callable[[float, float, int], float | None],
     get_diffmax_temp: Callable[[float, float], float | None],
     get_annual_temp: Callable[[float, float], float | None],
+    starting_values: bool = True,
 ) -> PatchPlan:
-    """Plan climatological initial-temperature patches without mutating *yaml_data*."""
+    """Plan climatological temperature patches without mutating *yaml_data*.
+
+    Without *starting_values*, the ones of ``initial_states`` are left out.
+    """
     plan = PatchPlan()
     month = datetime.strptime(start_date, "%Y-%m-%d").month
     physics = _read_physics_mapping(yaml_data)
@@ -1075,7 +1079,7 @@ def plan_surface_temperature_patches(
         if avg_temp is None:
             continue
 
-        for surface_type in SURFACE_TYPES:
+        for surface_type in SURFACE_TYPES if starting_values else ():
             surf = initial_states.get(surface_type)
             if model_mapping(surf) is None:
                 continue
@@ -1112,9 +1116,10 @@ def plan_surface_temperature_patches(
                 plan, site_idx, gid, props, climate, lat, lng
             )
 
-        _plan_roof_wall_temperature_patches(
-            plan, site_idx, gid, initial_states, lat, lng, month, avg_temp
-        )
+        if starting_values:
+            _plan_roof_wall_temperature_patches(
+                plan, site_idx, gid, initial_states, lat, lng, month, avg_temp
+            )
 
     return plan
 
@@ -1733,8 +1738,12 @@ def plan_seasonal_patches(
     model_year: int,
     *,
     dls_cls: type = DLSCheck,
+    starting_values: bool = True,
 ) -> PatchPlan:
-    """Plan seasonal LAI, snowalb, vegetation albedo, DLS, and timezone patches."""
+    """Plan seasonal LAI, snowalb, vegetation albedo, DLS, and timezone patches.
+
+    Without *starting_values*, only the last two, which are not initial states.
+    """
     plan = PatchPlan()
     # Validate start_date once up front so malformed dates surface as errors
     # rather than silently skipping every site.
@@ -1751,6 +1760,12 @@ def plan_seasonal_patches(
 
         lat = read_field(props, "lat", Kind.FLOAT).or_none()
         if lat is None:
+            continue
+
+        if not starting_values:
+            _plan_site_dls_and_tz_patches(
+                plan, site_idx, gid, props, lat, model_year, dls_cls
+            )
             continue
 
         season = get_season(start_date, lat)

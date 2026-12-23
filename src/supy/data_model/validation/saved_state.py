@@ -6,17 +6,18 @@ with those values put in place of its own, and what it says about them names
 the saved state.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import replace
 import json
 import math
+import re
 from typing import TYPE_CHECKING, Any
 
 from .pipeline.document import thaw_copy
-from .rules.typed_view import TypedConfigView
+from .rules.typed_view import TypedConfigView, read_field
 
 if TYPE_CHECKING:
-    from .catalogue import ValidationResult
+    from .catalogue import ValidationContext, ValidationResult
 
 #: Starting values by grid: ``snowalb``, and a mapping for each surface.
 SavedStates = Mapping[int, Mapping[str, Any]]
@@ -38,7 +39,11 @@ _COUNTERPART = {
     "soilstore": "properties.land_cover.{surface}.soil_store_capacity",
     "lai_id": "properties.land_cover.{surface}.lai.lai_power",
     "alb_id": "properties.land_cover.{surface}.alb_max",
+    "alb_min": "properties.land_cover.{surface}.alb_min",
 }
+
+#: A starting value of the configuration, as the messages name it.
+_GIVEN = re.compile(r"initial_states\.((?:\w+\.)?\w+)")
 
 
 def _member(bridge_class: Any, payload: Mapping[str, Any]) -> dict[str, float]:
@@ -115,38 +120,57 @@ def saved_field(path: str | None) -> tuple[str, str] | None:
     return (".".join(surface), field) if known else None
 
 
+def _field_to_change(surface: str, field: str, site: Any) -> str:
+    """Return the configuration field that sets the limit of a saved value."""
+    if field == "alb_id":
+        given = site.model_surface(surface) or {}
+        alb_min = read_field(given, "alb_min").or_none()
+        alb_id = read_field(site.initial_states[surface], "alb_id").or_none()
+        if None not in {alb_min, alb_id} and alb_id < alb_min:
+            field = "alb_min"
+    return f"sites[{site.index}].{_COUNTERPART[field].format(surface=surface)}"
+
+
 def name_saved_values(
-    result: "ValidationResult", porosity: float | None
+    results: Iterable["ValidationResult"], context: "ValidationContext"
+) -> Iterator["ValidationResult"]:
+    """Pass on the *results* of a rule, reworded where a saved state is judged."""
+    for result in results:
+        named = result if context.saved_states is None else _named(result, context)
+        if named is not None:
+            yield named
+
+
+def _named(
+    result: "ValidationResult", context: "ValidationContext"
 ) -> "ValidationResult | None":
     """Say that *result* judges the saved state, and where to act on it.
 
     A warning or note about a saved value is dropped: an earlier run reached
-    the value, and the configuration cannot change it. *porosity* is the saved
-    one, for the rules that compute with it.
+    the value, and the configuration cannot change it. So is any finding about
+    the starting values of a site whose saved state cannot be used.
     """
-    message = result.message.replace("initial_states.", "saved ").rstrip(". ") + "."
-    if porosity is not None and result.status == "ERROR":
-        message += (
-            " The run continues from a saved state, in which the porosity of the "
-            f"deciduous trees is {porosity:.4g}."
-        )
+    site = next((s for s in context.view.sites if s.index == result.site_index), None)
+    judged = site is not None and context.judges_saved(site)
     found = saved_field(result.path or result.parameter)
-    if found is None:
-        return replace(result, message=message)
-    if result.status != "ERROR":
+    if found and not (judged and result.status == "ERROR"):
         return None
+    if not judged:
+        return result
+    message = _GIVEN.sub(
+        lambda match: f"saved {match[1]}" if saved_field(match[0]) else match[0],
+        result.message,
+    )
+    if not found:
+        return replace(result, message=message)
     surface, field = found
-    if field not in _COUNTERPART:
-        path = result.path
-    else:
-        path = _COUNTERPART[field].format(surface=surface)
-        path = (
-            path if result.site_index is None else f"sites[{result.site_index}].{path}"
-        )
     return replace(
         result,
-        message=f"{message} The run continues from a saved state, which holds this value.",
-        path=path,
+        message=f"{message.rstrip('. ')}. The run continues from a saved state, "
+        "which holds this value.",
+        path=_field_to_change(surface, field, site)
+        if field in _COUNTERPART
+        else result.path,
         suggested_value=None,
         patches=(),
     )

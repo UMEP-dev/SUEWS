@@ -18,16 +18,22 @@ pytestmark = [
 STEPS_PER_HOUR = 12
 # Far below the runoff of the wettest steps, so that the pipes overflow.
 PIPE_CAPACITY = 0.6  # [mm h-1]
+GRASS, WATER = 4, 6
 
 
 @pytest.fixture(scope="module")
 def runoff() -> pd.DataFrame:
-    """Return the runoff of two wet days with small pipes, in mm per step."""
+    """Return the runoff of two wet days in which every overflow term is used."""
     state, forcing = load_sample_frames()
     state = state.iloc[[0]].copy()
     state.loc[:, ("pipecapacity", "0")] = PIPE_CAPACITY
     # Keep the overflow out of the water surface, so that ROImp and ROVeg hold it all.
     state.loc[:, ("runofftowater", "0")] = 0.0
+    # A full, shallow soil makes the grass run off, and a low limit the water body.
+    state.loc[:, ("soilstorecap_surf", f"({GRASS},)")] = 1.0
+    state.loc[:, ("soilstore_surf", f"({GRASS},)")] = 1.0
+    state.loc[:, ("statelimit_surf", f"({WATER},)")] = 1.0
+    state.loc[:, ("state_surf", f"({WATER},)")] = 1.0
     forcing = forcing.iloc[: 24 * STEPS_PER_HOUR * 2].copy()
     output, _ = run_simulation(forcing, state, serial_mode=True)
     return output["SUEWS"].astype(float)
@@ -35,15 +41,10 @@ def runoff() -> pd.DataFrame:
 
 def test_parts_of_the_runoff_add_up_to_the_total(runoff):
     """Pipes, above-ground runoff and water-body overflow hold all of the runoff."""
-    overflow = runoff["ROImp"] + runoff["ROVeg"]
+    parts = runoff[["ROPipe", "ROImp", "ROVeg", "ROWater"]]
 
-    assert (overflow > 0.0).any()
-    np.testing.assert_allclose(
-        runoff["ROPipe"] + overflow + runoff["ROWater"],
-        runoff["RO"],
-        rtol=0,
-        atol=1e-9,
-    )
+    assert (parts.sum() > 0.0).all()
+    np.testing.assert_allclose(parts.sum(axis=1), runoff["RO"], rtol=0, atol=1e-9)
 
 
 def test_pipes_take_no_more_than_their_share_of_the_hourly_capacity(runoff):

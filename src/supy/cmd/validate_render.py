@@ -21,12 +21,19 @@ from ..data_model.validation.problem_codes import INTERNAL_ERROR
 from .json_output import ErrorCode
 
 # A document finding maps by its problem code; any other finding by the class
-# its check stamped on it (``Issue._envelope_error``), else VALIDATION_FAILED.
+# its check stamped on it (``Issue._envelope_error``), else by ``_VALUE_CODES``,
+# else VALIDATION_FAILED.
 _DOCUMENT_CODES = {
     "document.yaml_syntax": "INVALID_YAML",
     "document.not_mapping": "INVALID_YAML",
     "document.not_found": "FILE_NOT_FOUND",
     "document.schema_unsupported": "SCHEMA_VERSION_MISMATCH",
+}
+# The model check stamps the class on these two, and does not run where an
+# earlier check has stopped the validation (gh#3098).
+_VALUE_CODES = {
+    "scheme.unknown_name": "INVALID_VALUE",
+    "value.wrong_type": "TYPE_ERROR",
 }
 
 _NO_CAUSE = "Pipeline reported errors"
@@ -38,12 +45,17 @@ def envelope_code(issue: Issue | None = None) -> dict[str, Any]:
     A model-check finding carries the class its check reported
     (``TYPE_ERROR``, ``INVALID_VALUE`` or ``MISSING_REQUIRED_FIELD``); a read
     failure carries ``FILE_READ_ERROR`` or ``INVALID_YAML``; a failed write
-    of the outputs carries ``FILE_WRITE_ERROR``. With no finding, or any
-    other finding, the class is ``VALIDATION_FAILED``.
+    of the outputs carries ``FILE_WRITE_ERROR``. A value of the wrong type or
+    an unknown scheme name has the same class whichever check found it. With
+    no finding, or any other finding, the class is ``VALIDATION_FAILED``.
     """
     name = None
     if issue is not None:
-        name = _DOCUMENT_CODES.get(issue.code) or issue._envelope_error
+        name = (
+            _DOCUMENT_CODES.get(issue.code)
+            or issue._envelope_error
+            or _VALUE_CODES.get(issue.code)
+        )
     code = ErrorCode[name] if name else ErrorCode.VALIDATION_FAILED
     return {"code": code.value, "code_name": code.name}
 

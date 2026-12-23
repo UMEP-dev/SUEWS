@@ -390,7 +390,7 @@ def test_all_eight_stebbs_checks_apply_whenever_stebbs_enabled(
         for r in check_internal_shading(ValidationContext(yaml_data=c4))
     )
 
-    # 5. stebbs_props: profile_flow_hot_water not in {0, 1}
+    # 5. stebbs_props: profile_flow_hot_water above 1
     c5 = deepcopy(cfg)
     c5["sites"][0]["properties"]["stebbs"]["profile_flow_hot_water"] = {
         "working_day": {"1": 2.0},

@@ -160,7 +160,7 @@ Validates the `rcmethod` parameter and related roof/wall options:
 
 Validates the `stebbsmethod` parameter and related STEBBS and building archetype options:
 
-- **hot_water_flow_profile Validation**: If `stebbsmethod == 1`, checks that all hourly values in `hot_water_flow_profile` for each site and day type (`working_day`, `holiday`) are either 0 or 1 (integer or float). Any invalid value generates an ERROR in the validation report, specifying the site, hour, and suggested correction.
+- **profile_flow_hot_water Validation**: If STEBBS is on, checks that every 10-minute step of `profile_flow_hot_water` for each site and day type (`working_day`, `holiday`) is a number from 0 to 1, the share of `rate_flow_hot_water` that flows during that step. A day with other values generates one ERROR in the validation report, naming the site and the first three of its steps with the number of the others. Null and missing steps are left to the check for complete profiles.
 
 - **occupants and metabolism_profile Validation**: If `occupants` is set to `0.0` for a site, all values in the corresponding `metabolism_profile` (for both `working_day` and `holiday`) must be `0`, `0.0`, or `None`. If any nonzero value is found, an ERROR is generated, listing the problematic entries and suggesting that all values be set to 0.
 

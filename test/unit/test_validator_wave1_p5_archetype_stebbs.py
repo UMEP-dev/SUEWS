@@ -1301,3 +1301,159 @@ def test_default_metabolism_is_judged_when_the_model_does_not_build(document):
         _example(document, changes), mode="dev", forcing="off"
     )
     assert _PEOPLE in {i.rule_id for i in report.errors}
+
+
+_FLOW = "stebbs_props"
+_SITE = "sites.0.properties.stebbs.profile_flow_hot_water"
+_SITE_2 = "sites.1.properties.stebbs.profile_flow_hot_water"
+
+
+def _all(value, **steps):
+    """One value at every step of a day."""
+    return dict.fromkeys(map(str, range(1, 145)), value) | {
+        name.removeprefix("s"): step for name, step in steps.items()
+    }
+
+
+# What each error must say; none for a profile that the rule accepts.
+_HOT_WATER_SHARES = {
+    # The examples of #3208.
+    "half": ({_SITE: {"working_day": _all(0.5), "holiday": _all(0.5)}}, []),
+    "both_ends": ({_SITE: {"working_day": _all(1), "holiday": _all(0)}}, []),
+    "left_out": ({_SITE: REMOVE}, []),
+    "one_step_above": ({f"{_SITE}.working_day.1": 1.5}, ["got working_day.1=1.5."]),
+    "per_cent": (
+        {f"{_SITE}.holiday": _all(50)},
+        ["got holiday.1=50.0, holiday.2=50.0, holiday.3=50.0 and 141 more."],
+    ),
+    "one_step_below": ({f"{_SITE}.holiday.144": -0.1}, ["got holiday.144=-0.1."]),
+    # Its edge cases.
+    "empty": ({_SITE: {}}, []),
+    "null_profile": ({_SITE: None}, []),
+    "true_and_false": (
+        {f"{_SITE}.working_day.1": True, f"{_SITE}.working_day.2": False},
+        [],
+    ),
+    "not_a_step": ({f"{_SITE}.holiday.145": 1.5}, ["got holiday.145=1.5."]),
+    # Written by a reviewer from the text of the issue alone.
+    "inside_the_ends": (
+        {
+            "sites.0.properties.stebbs.rate_flow_hot_water.value": 0.2,
+            _SITE: {
+                "working_day": _all(0, s1=1, s2=0.000001, s3=0.999999),
+                "holiday": _all(0.37),
+            },
+        },
+        [],
+    ),
+    "outside_the_ends": (
+        {f"{_SITE}.working_day.72": 1.0000001, f"{_SITE}.holiday.72": -0.0000001},
+        ["got working_day.72=1.0000001.", "got holiday.72=-1e-07."],
+    ),
+    "numbers_as_text": (
+        {f"{_SITE}.working_day": _all("0.25", s1="1", s2="0", s3="1e-3")},
+        [],
+    ),
+    "text_above_and_infinity": (
+        {f"{_SITE}.working_day.7": "1.5", f"{_SITE}.holiday.7": float("inf")},
+        ["got working_day.7=1.5.", "got holiday.7=inf."],
+    ),
+    "three_steps": (
+        {
+            f"{_SITE}.holiday.1": 2,
+            f"{_SITE}.holiday.73": -1,
+            f"{_SITE}.holiday.144": 1.01,
+        },
+        ["got holiday.1=2.0, holiday.73=-1.0, holiday.144=1.01."],
+    ),
+    "four_steps": (
+        {
+            f"{_SITE}.working_day.2": 50,
+            f"{_SITE}.working_day.9": -1,
+            f"{_SITE}.working_day.10": 2,
+            f"{_SITE}.working_day.100": 3,
+        },
+        ["got working_day.2=50.0, working_day.9=-1.0, working_day.10=2.0 and 1 more."],
+    ),
+    "not_numbers": (
+        {
+            f"{_SITE}.working_day": _all(2),
+            f"{_SITE}.holiday": _all(1, s1=-999, s2=float("nan"), s3="half", s4=""),
+        },
+        [
+            "working_day.3=2.0 and 141 more.",
+            "got holiday.1=-999.0, holiday.2=nan, holiday.3=half and 1 more.",
+        ],
+    ),
+    "two_sites": (
+        {
+            f"{_SITE}.holiday.10": 1.5,
+            f"{_SITE_2}.working_day.10": 7,
+            f"{_SITE_2}.holiday.10": 1.5,
+        },
+        ["got holiday.10=1.5.", "got working_day.10=7.0.", "got holiday.10=1.5."],
+    ),
+    "second_site": (
+        {_SITE: REMOVE, f"{_SITE_2}.working_day.144": 1.2},
+        ["got working_day.144=1.2."],
+    ),
+    "good_part_of_a_profile": (
+        {_SITE: {"working_day": {"1": 0.5, "144": 1}}},
+        [],
+    ),
+    "null_beside_too_much": (
+        {
+            f"{_SITE}.working_day.1": None,
+            f"{_SITE}.working_day.2": 1.5,
+            f"{_SITE}.holiday": None,
+        },
+        ["got working_day.2=1.5."],
+    ),
+    "empty_day": ({_SITE: {"working_day": {}, "holiday": _all(0.5)}}, []),
+}
+
+
+@pytest.mark.parametrize("name", _HOT_WATER_SHARES)
+def test_loading_and_the_report_agree_on_the_hot_water_shares(document, name):
+    changes, facts = _HOT_WATER_SHARES[name]
+    data = _example(document, changes)
+    report = supy.validate_config(data, mode="dev", forcing="off")
+    found = [i for i in report.errors if i.rule_id == _FLOW]
+    assert len(found) == len(facts)
+    for issue, fact in zip(found, facts, strict=True):
+        assert "must be from 0 to 1" in issue.message
+        assert fact in issue.message
+    try:
+        SUEWSConfig.from_dict(data)
+        refused = ""
+    except ValueError as error:
+        refused = str(error)
+    assert bool(refused) is not report.is_valid
+    if not facts:
+        assert "must be from 0 to 1" not in refused
+    # A value of the wrong kind or an unknown step already stops the model.
+    elif name not in {"not_numbers", "not_a_step"}:
+        assert all(fact in refused for fact in facts), refused
+
+
+def test_default_hot_water_profile_survives_a_save(document, tmp_path):
+    """The default is written out, and the saved file is accepted again."""
+    config = SUEWSConfig.from_dict(_example(document, {_SITE: REMOVE}))
+    config.to_yaml(tmp_path / "saved.yml")
+    saved = yaml.safe_load((tmp_path / "saved.yml").read_text(encoding="utf-8"))
+    step = saved["sites"][0]["properties"]["stebbs"]["profile_flow_hot_water"][
+        "holiday"
+    ]["144"]
+    assert step == pytest.approx(1 / 144)
+    assert supy.validate_config(saved, mode="dev", forcing="off").is_valid
+
+
+def test_hot_water_share_changed_in_memory_is_refused(document, tmp_path):
+    config = SUEWSConfig.from_dict(
+        _example(document, {"model.physics.stebbs.enabled": True})
+    )
+    config.sites[0].properties.stebbs.profile_flow_hot_water.holiday["1"] = 1.5
+    with pytest.raises(ValueError, match=r"holiday\.1=1\.5"):
+        config.to_yaml(tmp_path / "saved.yml")
+    with pytest.raises(ValueError, match=r"holiday\.1=1\.5"):
+        config.validate_for_engine()

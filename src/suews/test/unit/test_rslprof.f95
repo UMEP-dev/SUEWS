@@ -1,4 +1,4 @@
-! Weather limits of the T2 plausibility check (gh#3164).
+! Limits of the T2 plausibility check (gh#3164).
 !
 ! is_T2_implausible compares the departure of T2 from the forcing air
 ! temperature with what the wind, longwave radiation and humidity of the

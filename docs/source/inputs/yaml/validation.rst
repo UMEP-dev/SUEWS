@@ -28,12 +28,13 @@ report lists every issue:
   geography, irrigation, STEBBS, radiation, albedo, emissivity, and
   forcing-height consistency. Scientific initialisation transformations are
   suggestions by default (see `Scientific Fix Policy`_).
-- **Model checks**: validate the resulting configuration against the SUEWS
-  data model, including the per-surface ``waterdist`` rules set out in
-  :ref:`waterdist_yaml_rules`: when a ``waterdist`` block is present, an
-  active surface (``sfr > 0``) must supply all its applicable destinations
-  summing to ``1.0``, and an explicit ``0.0`` in an inapplicable slot is
-  normalised to absent at YAML load.
+- **Model checks**: load the resulting configuration into the SUEWS data model,
+  which refuses unknown names and values that the model cannot use.
+
+The per-surface ``waterdist`` rules are set out in :ref:`waterdist_yaml_rules`:
+when a ``waterdist`` block is present, an active surface (``sfr > 0``) must supply
+all its applicable destinations summing to ``1.0``, and an explicit ``0.0`` in an
+inapplicable slot is normalised to absent at YAML load.
 
 Validation ends in a readiness verdict. Two verdicts mean that nothing blocks
 the configuration:
@@ -332,8 +333,9 @@ Every finding has these keys:
 - ``site_gridid`` and ``site_index``: the ``gridiv`` of the site and its position
   in the file, counted from 0, or ``null``.
 - ``category``: the topic, for example ``LAND_COVER``.
-- ``suggested_value``: the proposed value, or ``null`` when there is none or when
-  several changes have different values.
+- ``suggested_value``: the value that every change proposes (a list that repeats
+  one value counts as that value), or ``null`` when there is none or the changes
+  propose different values.
 - ``applied_fix``: ``true`` when the change was made (in a dry run, in memory
   only).
 - ``verdict``: what to do about the finding, for example ``needs_input`` (see

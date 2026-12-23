@@ -131,6 +131,11 @@ def _held_model(annotation: Any) -> tuple[type[BaseModel] | None, bool]:
     return None, False
 
 
+def holds_model_list(annotation: Any) -> bool:
+    """Return whether a field so annotated holds a list of models, not one model."""
+    return _held_model(annotation)[1]
+
+
 def _leaf_kind(annotation: Any) -> tuple[str, type[Enum] | None]:
     """Classify a switch annotation as ``enum``, ``bool``, ``number`` or ``other``."""
     arms = _arms(annotation)

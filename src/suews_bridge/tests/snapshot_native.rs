@@ -1164,6 +1164,10 @@ fn activating_ehc_and_biogenic_co2_case_discriminates_lumps_ehc_and_stage14() {
     run.config.net_radiation_method = 3; // NARP modelled QN
     run.config.storage_heat_method = 5; // EHC modelled QS & roof temperature
     run.config.emissions_method = 11; // SAHP QF + rectangular-hyperbola biogenic CO2
+    // Leave part of the base heat to traffic, which varies between the rows. With the
+    // sample's 0.88 for buildings nothing remains after metabolism (gh#3129).
+    run.site.anthroemis.anthroheat.qf0_beu_working = 0.5;
+    run.site.anthroemis.anthroheat.qf0_beu_holiday = 0.5;
     run.config.water_use_method = 1;
     run.config.snow_use = 0;
     // Production default: heatState%iter_safe == true retains LUMPS QH/QE from i_iter == 1.

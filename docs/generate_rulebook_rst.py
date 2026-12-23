@@ -663,7 +663,7 @@ _READINESS_VERDICT_MEANINGS: tuple[tuple[str, str], ...] = (
     ),
     (
         "partial",
-        "Not every validation stage ran to completion (for example after ``--stop-on-error``). Re-run without ``--stop-on-error`` to see all findings.",
+        "Only part of the configuration checks ran, and those found no blocking error. ``suews validate`` is not expected to end this way. If it does, do not treat the configuration as passed.",
     ),
 )
 
@@ -872,6 +872,7 @@ _DIAGNOSTIC_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "Automatic fixes",
         (
+            "accepted_suggestion",
             "patch_conflict",
             "fix_oscillation",
             "fix_round_cap",
@@ -1022,6 +1023,7 @@ _RULE_TITLES: dict[str, str] = {
     "simulation_bounds": "Invalid start or end time",
     "seasonal_bounds_unavailable": "Start season unknown",
     "validation_initialization": "Checks could not start",
+    "accepted_suggestion": "Suggestion to accept not found or not applied",
     "patch_conflict": "Conflicting automatic fixes",
     "fix_oscillation": "Automatic fixes repeating",
     "fix_round_cap": "Automatic fix limit reached",

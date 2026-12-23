@@ -165,13 +165,13 @@ _INVALID_VALUE = (1003, "INVALID_VALUE")
 _TYPE_ERROR = (1004, "TYPE_ERROR")
 _MISSING = (1002, "MISSING_REQUIRED_FIELD")
 
-#: The dry run on master: exit status and errors in envelope order.
+#: The dry run: exit status and errors in envelope order.
 DRY_RUN_CURRENT = {
     "clean": (0, []),
     "yaml_syntax": (1, [(*_INVALID_YAML, "document.yaml_syntax")]),
-    "not_mapping": (1, [(*_INVALID_YAML, "document.not_mapping")] * 3),
+    "not_mapping": (1, [(*_INVALID_YAML, "document.not_mapping")]),
     "duplicate_key": (1, [(*_INVALID_YAML, "document.yaml_syntax")]),
-    "empty": (1, [(*_INVALID_YAML, "document.not_mapping")] * 3),
+    "empty": (1, [(*_INVALID_YAML, "document.not_mapping")]),
     "non_utf8": (1, [(*_INVALID_YAML, "document.unreadable")]),
     "suffix": (1, [(*_READ_ERROR, "document.unreadable")]),
     "directory": (1, [(*_READ_ERROR, "document.unreadable")]),
@@ -247,6 +247,20 @@ def test_the_dry_run_keeps_its_codes(tmp_path, break_on, case):
     assert _dry_run(path) == DRY_RUN_CURRENT[case]
 
 
+def test_an_unknown_scheme_name_has_one_code_with_and_without_stop_on_error(tmp_path):
+    path = tmp_path / "cfg.yml"
+    path.write_text(_edited(_SAMPLE, _set("model", "physics", "snow", value=999)), encoding="utf-8")
+
+    for options in ((), ("--stop-on-error",)):
+        result = CliRunner().invoke(
+            cli, [*options, "--forcing", "off", "--format", "json", str(path)]
+        )
+        assert [
+            (error["code"], error["code_name"], error["issue_code"])
+            for error in json.loads(result.stdout)["errors"]
+        ] == [(*_INVALID_VALUE, "scheme.unknown_name")], options
+
+
 @pytest.mark.parametrize("case", sorted({*_CURRENT, "missing"}))
 def test_validate_single_file_keeps_its_codes(tmp_path, break_on, case):
     name, content = _CURRENT.get(case, ("nothere.yml", False))
@@ -292,6 +306,7 @@ def _report(*issues: Issue, records=()) -> ValidationReport:
         (_issue("document.unreadable", _envelope_error="FILE_READ_ERROR"), _READ_ERROR),
         (_issue("value.wrong_type", _envelope_error="TYPE_ERROR"), _TYPE_ERROR),
         (_issue("validator.internal_error", _envelope_error="FILE_WRITE_ERROR"), (2003, "FILE_WRITE_ERROR")),
+        (_issue("scheme.unknown_name"), _INVALID_VALUE),
         (_issue("field.unknown"), _FAILED),
         (None, _FAILED),
     ],
@@ -403,6 +418,17 @@ def test_the_dry_run_reports_a_link_loop_as_unreadable(tmp_path):
     (error,) = rendered["errors"]
     assert (error["code"], error["code_name"], error["rule_id"]) == (*_READ_ERROR, "read_error")
     assert rendered["record"]["verdict"] == "cannot_run"
+
+
+@pytest.mark.os_compat
+@pytest.mark.parametrize("structural_schema", [None, _SMALL_SCHEMA])
+def test_a_path_with_a_nul_character_is_unreadable(structural_schema):
+    """Only a Python caller can give such a path; it is a finding, not an exception."""
+    options = engine.ValidationOptions(structural_schema=structural_schema)
+
+    (finding,) = engine.validate("a\0b.yml", options).issues
+    assert (finding.code, finding.rule_id) == ("document.unreadable", "read_error")
+    assert envelope_code(finding)["code_name"] == "FILE_READ_ERROR"
 
 
 def test_a_missing_file_in_a_dry_run_is_not_found(tmp_path):

@@ -318,9 +318,16 @@ EHC facet and layer inputs
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``ehc_facet_inputs_present``
 
-*Applies when:* EHC active or invalid thermal inputs read by another scheme.
+*Applies when:* ``storage_heat`` is ``ehc``, ``dyohm``, ``dyohm_building`` or ``stebbs``, or another scheme reads an invalid thermal input.
 
 Check material layers, exposed facet soil stores and initial temperatures.
+
+A surface whose thermal layers are read by the chosen storage heat scheme must
+have all three lists: thickness (``dz``), conductivity (``k``) and heat capacity
+(``rho_cp``). A missing list is an error. ``ehc`` and ``dyohm`` read them for
+every surface, ``dyohm_building`` for ``bldgs`` only and ``stebbs`` for every
+surface except ``bldgs``. Under ``dyohm`` and ``dyohm_building``,
+``dyohm_storage_inputs`` reports the lists of ``bldgs``.
 
 .. container:: rulebook-refs
 
@@ -378,6 +385,11 @@ enables biogenic CO2.
   starts fully covered by snow (``snowfrac`` 1 and ``snowpack`` above
   zero). ``--science-fixes apply`` lowers the store to a capacity of at
   least 10 mm.
+- With SPARTACUS on, the building and the tree cover are compared with the
+  lowest entry of ``building_frac`` and ``veg_frac`` in
+  ``vertical_layers``; a difference is a non-blocking warning. A
+  ``veg_frac`` that is left out is compared with the tree cover at its
+  default of zeros, as if it were written out (#3081).
 
 *Continued runs:* when a run continues from a saved state, the starting
 values judged are :ref:`those of the saved state

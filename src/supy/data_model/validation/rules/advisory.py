@@ -15,6 +15,7 @@ import math
 from typing import Any
 
 from ...output.contract import PROVISIONAL_OUTPUT_GROUPS
+from .spartacus_ehc_kernels import LayerSite, defaults_note
 from .typed_view import SiteView
 
 
@@ -160,9 +161,13 @@ def check_spartacus_lowest_layer_advisories(
     *,
     sfr_tol: float,
     spartacus_active: bool = True,
+    user_set_paths: frozenset[str] | None = None,
 ) -> list[AdvisoryFinding]:
-    """Emit advisories when SPARTACUS lowest-layer morphology differs from land cover."""
-    if not spartacus_active or not site.vertical_layers:
+    """Emit advisories when SPARTACUS lowest-layer morphology differs from land cover.
+
+    A ``veg_frac`` that is left out is compared at its schema default.
+    """
+    if not spartacus_active:
         return []
     findings: list[AdvisoryFinding] = []
     site_gridid = site.gridid
@@ -203,8 +208,17 @@ def check_spartacus_lowest_layer_advisories(
             )
         )
 
-    lowest_layer_veg_frac = site.first_vertical_value("veg_frac")
-    if lowest_layer_veg_frac is not None:
+    layers = LayerSite(
+        site.index,
+        "",  # Its messages do not name the site.
+        site.properties,
+        None,
+        strict=False,
+        user_set_paths=user_set_paths,
+    )
+    lowest_layer_veg_frac = layers.first("veg_frac")
+    # ``spartacus_geometry`` refuses a negative fraction.
+    if lowest_layer_veg_frac is not None and lowest_layer_veg_frac >= 0:
         dectr_sfr = site.surface_sfr("dectr") or 0.0
         evetr_sfr = site.surface_sfr("evetr") or 0.0
         current_tree_cover = dectr_sfr + evetr_sfr
@@ -226,7 +240,8 @@ def check_spartacus_lowest_layer_advisories(
                         "morphology data come from different sources or the "
                         "lowest layer is supposed to represent a trunk fraction. "
                         "Review which source should be trusted before changing "
-                        "either land cover fractions or vertical_layers.veg_frac."
+                        "either land cover fractions or vertical_layers.veg_frac"
+                        f"{defaults_note(layers, ('veg_frac',))}."
                     ),
                 )
             )

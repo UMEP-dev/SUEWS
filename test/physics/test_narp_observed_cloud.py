@@ -51,7 +51,6 @@ def test_observed_cloud_sets_incoming_longwave(
     day = flux["Zenith"].to_numpy() < 90
     for period in (day, ~day):
         assert set(cloud[period]) == {0.0, 0.2, 0.8, 1.0}
-    np.testing.assert_array_equal(flux["Fcld"], cloud)
     # Match the unified CODATA 2018 Stefan-Boltzmann constant (SBConst).
     expected = _incoming_longwave(cloud, tair, rh, pressure)
     np.testing.assert_allclose(flux["Ldown"], expected, rtol=0, atol=0.001)

@@ -715,6 +715,16 @@ def _diagnoses(rule_id, path, view):
             str(site.index) == path[1] and site.land_cover.get(path[4], {}) is None
             for site in view.sites
         )
+    # Both rules report the lists that a null block of thermal layers lacks.
+    if (
+        rule_id in {"ehc_facet_inputs_present", "dyohm_storage_inputs"}
+        and len(path) == 6
+        and path[2:4] == ("properties", "land_cover")
+        and path[5] == "thermal_layers"
+    ):
+        site = _site_by_index(view, path[1])
+        props = None if site is None else surface_properties(site, path[4])
+        return props is not None and props.get("thermal_layers", {}) is None
     if rule_id == "ehc_facet_inputs_present":
         return path[2:3] == ("initial_states",) and path[-1] == "temperature"
     if len(path) > 1:

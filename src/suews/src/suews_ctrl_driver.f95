@@ -1096,8 +1096,10 @@ CONTAINS
       REAL(KIND(1D0)) :: dif_tsfc_iter, dif_qh_iter, qh_flux_tol, ratio_iter, qh_resist_iter
       REAL(KIND(1D0)), DIMENSION(nsurf) :: qf_surf_ehc
       LOGICAL :: use_implicit
-      ! implicit EHC: water on the facet route keeps the legacy relaxed update
-      REAL(KIND(1D0)), PARAMETER :: ratio_iter_water = 0.3D0
+      ! implicit EHC: water on the facet route keeps the legacy relaxed update,
+      ! with a smaller step where this one would overshoot too far
+      REAL(KIND(1D0)), PARAMETER :: ratio_iter_water_legacy = 0.3D0
+      REAL(KIND(1D0)) :: ratio_iter_water
       ! implicit EHC outer-loop tolerances: solved Tsfc change [K] and facet
       ! balance closure [W m-2] for the coupled surface/conduction solve
       REAL(KIND(1D0)), PARAMETER :: tsfc_tol_implicit = 0.01D0
@@ -1168,8 +1170,14 @@ CONTAINS
             ! and the legacy relaxed update from its residual sensible heat.
 
             !============ calculate surface temperature ===============
+            ratio_iter_water = ratio_iter_water_legacy
             IF (use_implicit) THEN
                IF (use_building_facets_for_ehc) THEN
+                  ratio_iter_water = cal_ratio_iter( &
+                                     ratio_iter_water_legacy, siteInfo%lc_water%emis, tsfc0_out_surf(WaterSurf), &
+                                     siteInfo%ehc%k_surf(WaterSurf, :), siteInfo%ehc%dz_surf(WaterSurf, :), &
+                                     siteInfo%ehc%cp_surf(WaterSurf, :), clock%timer%tstep*1.0D0, &
+                                     avdens, avcp, RA_h)
                   tsfc_surf(WaterSurf) = tsfc0_out_surf(WaterSurf)*(1.0D0 - ratio_iter_water) &
                                          + ratio_iter_water*cal_tsfc( &
                                          QN_surf(WaterSurf) + qf_surf_ehc(WaterSurf) - QS_surf(WaterSurf) &
@@ -1252,11 +1260,14 @@ CONTAINS
 
             IF (use_implicit) THEN
                IF (use_building_facets_for_ehc) THEN
-                  ! water keeps its relaxed fixed-point step (omega 0.3), so a
+                  ! water keeps its relaxed fixed-point step (0.3 or less), so a
                   ! 0.01 K test on that step would need ~13 passes per kelvin
-                  ! of initial error; it keeps the legacy 0.05 K test instead
+                  ! of initial error; it keeps the legacy 0.05 K test instead,
+                  ! on the step it would take with 0.3: a smaller step must not
+                  ! pass for a smaller error
                   IF (sfr_surf(WaterSurf) > 0.0D0) THEN
-                     dif_tsfc_water = ABS(tsfc_surf(WaterSurf) - tsfc0_out_surf(WaterSurf))
+                     dif_tsfc_water = ABS(tsfc_surf(WaterSurf) - tsfc0_out_surf(WaterSurf)) &
+                                      *(ratio_iter_water_legacy/ratio_iter_water)
                   END IF
                   active_nonwater_mask = (sfr_surf > 0.0D0) .AND. [(i_surf /= WaterSurf, i_surf=1, nsurf)]
                   IF (ANY(active_nonwater_mask)) THEN
@@ -4914,6 +4925,54 @@ CONTAINS
 
          tsfc_C = qh/(dens_air*vcp_air)*RA + temp_C
       END FUNCTION cal_tsfc
+
+      PURE FUNCTION cal_ratio_iter(ratio_default, emis, tsfc_C, k, dz, rho_cp, dt, dens_air, cp_air, RA) RESULT(ratio)
+         ! Relaxation factor for the update of a surface temperature with
+         ! cal_tsfc (GH#3070).
+         !
+         ! One warmer degree at the surface emits R1 = 4*emis*sigma*Ts^3 more
+         ! and stores g more in the ground, so cal_tsfc answers with a
+         ! temperature lower by G = (R1 + g)*RA/(rho*cp). A pass with factor f
+         ! multiplies the error by 1 - f*(1 + G): the iterates move apart
+         ! where f*(1 + G) > 2, that is at a large RA.
+         ! The default factor stays unless it could overshoot by more than half
+         ! of the error. Elsewhere f = 1/(1 + G), which cannot overshoot, because
+         ! g is an upper limit: the smaller of what the top layer conducts while
+         ! the layer below keeps its temperature, and of what warms the whole
+         ! column by one degree in a timestep. Evaporation, which weakens the
+         ! response, is left out.
+         IMPLICIT NONE
+         REAL(KIND(1D0)), INTENT(in) :: ratio_default ! factor to use where it converges well [-]
+         REAL(KIND(1D0)), INTENT(in) :: emis ! surface emissivity [-]
+         REAL(KIND(1D0)), INTENT(in) :: tsfc_C ! current surface temperature [C]
+         REAL(KIND(1D0)), INTENT(in) :: k(:) ! thermal conductivity of each layer [W m-1 K-1]
+         REAL(KIND(1D0)), INTENT(in) :: dz(:) ! thickness of each layer [m]
+         REAL(KIND(1D0)), INTENT(in) :: rho_cp(:) ! volumetric heat capacity of each layer [J m-3 K-1]
+         REAL(KIND(1D0)), INTENT(in) :: dt ! timestep [s]
+         REAL(KIND(1D0)), INTENT(in) :: dens_air ! air density [kg m-3]
+         REAL(KIND(1D0)), INTENT(in) :: cp_air ! specific heat capacity of air [J kg-1 K-1]
+         REAL(KIND(1D0)), INTENT(in) :: RA ! aerodynamic resistance for heat [s m-1]
+         REAL(KIND(1D0)) :: ratio
+
+         ! 1 - f*(1 + G) = -0.5
+         REAL(KIND(1D0)), PARAMETER :: halving_limit = 1.5D0
+         REAL(KIND(1D0)) :: g_top, g_below ! conductances of the top layer to surface and next layer [W m-2 K-1]
+         REAL(KIND(1D0)) :: storage ! heat the top layer takes per degree in half a timestep [W m-2 K-1]
+         REAL(KIND(1D0)) :: response ! d(emission + storage)/d(Tsfc) [W m-2 K-1]
+
+         response = 4.0D0*emis*SBConst*(tsfc_C + C2K)**3
+         ! an absent column (no thickness or no heat capacity) stores nothing
+         IF (ALL(dz > 0.0D0) .AND. ALL(k > 0.0D0) .AND. ALL(rho_cp > 0.0D0)) THEN
+            ! warming of the top layer over one Crank-Nicolson step
+            g_top = 2.0D0*k(1)/dz(1)
+            g_below = 2.0D0*k(1)*k(2)/(k(1)*dz(2) + k(2)*dz(1))
+            storage = 2.0D0*rho_cp(1)*dz(1)/dt
+            response = response + MIN(g_top*(storage + g_below)/(storage + g_top + g_below), &
+                                      SUM(rho_cp*dz)/dt)
+         END IF
+         ratio = 1.0D0/(1.0D0 + response*MAX(RA, 0.0D0)/(dens_air*cp_air))
+         IF (ratio_default <= halving_limit*ratio) ratio = ratio_default
+      END FUNCTION cal_ratio_iter
 
       SUBROUTINE reset_ehc_heat_state_for_tsurf_iteration(state_iter, state_stepstart)
          ! Restore EHC material temperatures to the beginning of the physical

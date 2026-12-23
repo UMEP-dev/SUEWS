@@ -362,7 +362,10 @@ def export_cmd(
     type=click.Path(path_type=Path),
     metavar="DIRECTORY",
     required=True,
-    help="Target contracts directory (for example _site/contracts).",
+    help=(
+        "Contracts directory to write (for example _site/contracts). After a run "
+        "that was stopped or failed its check, delete or restore it first."
+    ),
 )
 @click.option(
     "--base-url",
@@ -417,14 +420,8 @@ def publish_cmd(
             started_at=started_at,
         )
 
-    warnings = report.get("warnings") or []
     if output_format.lower() == "json":
-        Envelope.success(
-            data=report,
-            command=command,
-            warnings=warnings,
-            started_at=started_at,
-        ).emit()
+        Envelope.success(data=report, command=command, started_at=started_at).emit()
     else:
         click.echo(f"[OK] Published contracts to {report['output_dir']}")
         for iface, details in report["interfaces"].items():
@@ -439,8 +436,6 @@ def publish_cmd(
                 f"[OK] Validated {val['html_files_checked']} HTML page(s) and "
                 f"{val['relative_links_checked']} relative link(s)"
             )
-        for warning in warnings:
-            click.echo(f"[WARN] {warning}")
     raise SystemExit(EXIT_OK)
 
 

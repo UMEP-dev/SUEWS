@@ -529,10 +529,10 @@ def check_veg_lai_exponents(
 
     ``calculate_lai`` raises the previous LAI to these exponents, which has no
     finite value at zero. ``limit_lai`` ends each day with LAI at or above
-    ``lai_min``, so a positive ``lai_min`` also lifts an initial ``lai_id`` of
-    zero, unless growth or senescence is under way on the first day.
-    That case is not judged. The kernel refuses a negative ``lai_id`` first. A
-    None value is left to the missing-parameter checks.
+    ``lai_min``, so ``lai_min`` must be above zero. The initial ``lai_id`` must
+    be too: growth or senescence can be under way on the first day, before
+    ``lai_min`` has lifted it. A None value is left to the missing-parameter
+    checks.
     """
     negative = [
         f"{name}={value:g}"
@@ -549,14 +549,13 @@ def check_veg_lai_exponents(
         f"is negative ({', '.join(negative)})"
     )
     found = []
-    zero_lai_min = lai_min is not None and lai_min <= 0.0
-    if zero_lai_min:
+    if lai_min is not None and lai_min <= 0.0:
         found.append((
             "lai_min",
             f"{site_label}, properties.land_cover.{surface}.lai.lai_min "
             f"({lai_min:g}) {reason}",
         ))
-    if lai_id is not None and (lai_id < 0.0 or (lai_id == 0.0 and zero_lai_min)):
+    if lai_id is not None and lai_id <= 0.0:
         found.append((
             "lai_id",
             f"{site_label}, initial_states.{surface}.lai_id ({lai_id:g}) {reason}",

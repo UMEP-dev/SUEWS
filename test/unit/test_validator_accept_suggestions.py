@@ -192,6 +192,14 @@ def test_dry_run_takes_the_same_names(config_file):
     assert "validator.suggestion_not_offered" in result.output
 
 
+def test_dry_run_names_a_wrong_name_before_the_other_errors(tmp_path):
+    path = tmp_path / "my.yml"
+    path.write_text("a: 1\n", encoding="utf-8")
+    result = CliRunner().invoke(cli, [str(path), "--dry-run", "--accept", "moon"])
+    assert result.exit_code == 1
+    assert "'moon'" in result.output
+
+
 def test_command_line(config_file):
     folder = config_file.parent
     run = lambda *args: CliRunner().invoke(  # noqa: E731
@@ -257,8 +265,8 @@ def test_an_unrelated_error_does_not_hide_the_request(config, tmp_path, break_fi
         validate(path, ValidationOptions(render_document=True, accept=["moon"]))
     ).report
     codes = [e["code"] for e in _errors(report)]
-    assert codes == [e["code"] for e in _errors(before)] + [
-        "validator.suggestion_not_offered"
+    assert codes == ["validator.suggestion_not_offered"] + [
+        e["code"] for e in _errors(before)
     ]
     assert _names(report) == _names(before)
     assert [p.name for p in tmp_path.iterdir()] == ["my.yml"]
@@ -269,6 +277,33 @@ def test_an_unrelated_error_does_not_hide_the_request(config, tmp_path, break_fi
         assert f"'{name}'" in note["message"]
         assert not _applied(report)
         assert _names(report) == _names(before)
+
+
+def test_an_error_met_only_while_applying_is_reported(config, tmp_path):
+    """Full glazing clears the outer wall values that the switch copies back."""
+    config["model"]["physics"]["stebbs"].update(
+        enabled=True, same_emissivity_wall="enabled"
+    )
+    properties = config["sites"][0]["properties"]
+    archetype = properties["building_archetype"]
+    archetype["ratio_window_to_wall"] = {"value": 1.0}
+    for wall in properties["vertical_layers"]["walls"]:
+        wall["emis"] = archetype["emissivity_wall_external"]
+    path = tmp_path / "my.yml"
+    path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    before = validate_config(path, mode="dev")
+    assert before.is_valid
+
+    report = validate_config(path, mode="dev", accept=[PAVED])
+    assert [e["code"] for e in _errors(report)] == ["validator.fix_oscillation"]
+    assert not _applied(report)
+    assert _names(report) == _names(before)
+
+    result = CliRunner().invoke(
+        cli, [str(path), "--mode", "dev", "--forcing", "off", "--accept", PAVED]
+    )
+    assert result.exit_code == 1
+    assert "validator.fix_oscillation" in result.output
 
 
 def test_a_suggestion_that_only_appears_afterwards_is_listed(config, monkeypatch):
@@ -296,6 +331,8 @@ def test_accept_needs_suggest(config, science_fixes):
         validate_config(config, science_fixes=science_fixes, accept=[PAVED])
     with pytest.raises(TypeError, match="as strings"):
         validate_config(config, accept=[1])
+    with pytest.raises(TypeError, match="as strings"):
+        validate_config(config, accept=None)
 
 
 def test_accept_needs_the_scientific_checks(config_file):

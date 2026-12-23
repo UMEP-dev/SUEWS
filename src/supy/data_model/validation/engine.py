@@ -8,7 +8,7 @@ memory with zero disk writes, executing the same Phase A (structural), Phase B
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -249,7 +249,8 @@ def _normalise_science_fixes_arg(science_fixes: str) -> str:
 
 def _normalise_accept_arg(accept: Sequence[str], fixes_norm: str) -> tuple[str, ...]:
     """Return the names in *accept* once each; one string is one name."""
-    names = (accept,) if isinstance(accept, str) else tuple(accept)
+    names = (accept,) if isinstance(accept, str) else accept
+    names = tuple(names) if isinstance(names, Iterable) else (names,)
     if not all(isinstance(name, str) for name in names):
         raise TypeError("accept must be the names of suggestions, as strings.")
     if names and fixes_norm != "suggest":
@@ -3401,22 +3402,32 @@ def _accept_suggestions(
     """Return the result of *run* with the suggestions *names* choose applied.
 
     *report* and *document* are the result with nothing accepted, so the names
-    are judged by what a ``suggest`` run of the same source lists. They are
-    returned, with the reason added, when a name chooses nothing (then
+    are judged by what a ``suggest`` run of the same source lists. The report
+    is returned, with the reason first, when a name chooses nothing (then
     without a document) and when errors keep the suggestions from being
-    applied.
+    applied. Such an error can arise only while applying: two switches that
+    undo each other's change, say.
     """
     accepted, unknown = phase_b.match_accepted(report.issues, names)
     if unknown:
         added, document = unknown, None
         report._stop = "selection"
     else:
-        updated = run(accepted=accepted)
-        if updated[0].applied_fixes:
-            return updated
-        added = [phase_b.accepted_not_applied(accepted)]
-    last = report.phases[-1]
-    last.issues.extend(replace(issue, phase=last.phase) for issue in added)
+        updated, document = run(accepted=accepted)
+        if updated.applied_fixes:
+            return updated, document
+        known = {(i.code, i.yaml_path, i.message) for i in report.errors}
+        added = [
+            phase_b.accepted_not_applied(accepted),
+            *(
+                i
+                for i in updated.errors
+                if (i.code, i.yaml_path, i.message) not in known
+            ),
+        ]
+        report.resolution_report = updated.resolution_report
+    first = report.phases[0]
+    first.issues[:0] = [replace(issue, phase=first.phase) for issue in added]
     return report, document
 
 

@@ -414,8 +414,8 @@ def patch_proposal(
 def _accept_name(patches: tuple[ConfigPatch, ...]) -> str | None:
     """Return the name that accepts the suggestion made of *patches*.
 
-    It is the position in the file that the suggestion is about. A value
-    changed elsewhere in the file does not change it.
+    It is the position in the file that the suggestion is about: the field,
+    or the block that holds all the fields it changes.
     """
     if not patches:
         return None

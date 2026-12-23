@@ -309,7 +309,8 @@ def _emit_validation_envelope(
     multiple=True,
     metavar="NAME",
     help=(
-        "Apply only the suggestion the report calls NAME, and list the others; "
+        "Apply only the suggestion called NAME, and list the others; the names "
+        "are in the report files, and in --format json for a dry run; "
         "repeat it for more. 'PLACE.*' takes every suggestion below PLACE. "
         "Quote the name: it contains brackets"
     ),

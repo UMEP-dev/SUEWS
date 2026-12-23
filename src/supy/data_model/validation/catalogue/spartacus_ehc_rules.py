@@ -383,7 +383,8 @@ def _check_thermal(view):
     switch_paths=(_STORAGE, _NET),
     when=_check_thermal,
     when_description=(
-        "EHC active, or missing or invalid thermal inputs read by another scheme"
+        "``storage_heat`` is ``ehc``, ``dyohm``, ``dyohm_building`` or ``stebbs``, "
+        "or another scheme reads an invalid thermal input"
     ),
     codes=(
         "field.missing",
@@ -401,7 +402,8 @@ def validate_thermal_inputs(context):
     have all three lists: thickness (``dz``), conductivity (``k``) and heat capacity
     (``rho_cp``). A missing list is an error. ``ehc`` and ``dyohm`` read them for
     every surface, ``dyohm_building`` for ``bldgs`` only and ``stebbs`` for every
-    surface except ``bldgs``.
+    surface except ``bldgs``. Under ``dyohm`` and ``dyohm_building``,
+    ``dyohm_storage_inputs`` reports the lists of ``bldgs``.
     """
     view = context.view
     return [

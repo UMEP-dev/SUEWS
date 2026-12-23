@@ -47,15 +47,15 @@ def _all(*surfaces: str) -> set[str]:
     return {_layers(surface, name) for surface in surfaces for name in LISTS}
 
 
-def _missing_layers(config: dict[str, Any], mode: str) -> set[str]:
+def _missing_layers(config: dict[str, Any], mode: str) -> list[str]:
     report = validate_config(config, mode=mode, forcing="off", science_fixes="suggest")
-    return {
+    return sorted(
         issue.yaml_path
         for issue in report.issues
         if issue.severity == "ERROR"
         and issue.yaml_path
         and ".thermal_layers" in issue.yaml_path
-    }
+    )
 
 
 CASES = [
@@ -94,12 +94,18 @@ CASES = [
         "public",
         id="dyohm, an absent surface",
     ),
-    # A block set to null is refused as a whole, whatever the scheme.
+    # A block set to null is itself refused too, whatever the scheme.
     pytest.param(
         {**DYOHM, _layers("water"): None},
-        {_layers("water")},
+        {_layers("water")} | _all("water"),
         "public",
         id="dyohm, null block",
+    ),
+    pytest.param(
+        {**DYOHM, _layers("bldgs"): None, _layers("grass", "k"): ...},
+        {_layers("bldgs"), _layers("grass", "k")} | _all("bldgs"),
+        "public",
+        id="dyohm, null block of the buildings",
     ),
     # Independent examples.
     pytest.param(
@@ -142,11 +148,11 @@ CASES = [
     pytest.param(
         {
             **STEBBS,
-            _layers("water"): ...,
+            _layers("water"): None,
             _layers("bldgs", "k"): None,
             _layers("evetr", "rho_cp"): ...,
         },
-        _all("water") | {_layers("evetr", "rho_cp")},
+        {_layers("water"), _layers("evetr", "rho_cp")} | _all("water"),
         "dev",
         id="stebbs, bldgs against the others",
     ),
@@ -168,7 +174,7 @@ CASES = [
 def test_a_missing_list_is_an_error_where_the_scheme_reads_it(
     edits: dict[str, Any], missing: set[str], mode: str
 ) -> None:
-    assert _missing_layers(sample_with(edits), mode) == missing
+    assert _missing_layers(sample_with(edits), mode) == sorted(missing)
 
 
 def test_each_site_is_checked() -> None:
@@ -179,7 +185,7 @@ def test_each_site_is_checked() -> None:
     dectr = _layers("dectr", "k").replace("sites[0]", "sites[1]")
     edit(config, {_layers("bsoil", "dz"): ..., dectr: ...})
 
-    assert _missing_layers(config, "public") == {_layers("bsoil", "dz"), dectr}
+    assert _missing_layers(config, "public") == [_layers("bsoil", "dz"), dectr]
 
 
 @pytest.mark.parametrize("scheme", [DYOHM, STEBBS], ids=["dyohm", "stebbs"])
@@ -188,3 +194,11 @@ def test_loading_refuses_the_file_too(scheme: dict[str, Any]) -> None:
 
     with pytest.raises(ValueError, match=r"paved\.thermal_layers\.k is missing"):
         SUEWSConfig.from_dict(config)
+
+
+def test_loading_names_a_missing_building_list_once() -> None:
+    """The building rule of DyOHM reports it, so the general one stays silent."""
+    with pytest.raises(ValueError, match=r"bldgs\.thermal_layers\.k") as refused:
+        SUEWSConfig.from_dict(sample_with({**DYOHM, _layers("bldgs", "k"): ...}))
+
+    assert "bldgs.thermal_layers.k is missing" not in str(refused.value)

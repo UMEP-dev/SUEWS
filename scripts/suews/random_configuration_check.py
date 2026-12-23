@@ -5,7 +5,7 @@ needs an unusual combination of options, land cover and weather can stay silent.
 This script draws such combinations and checks three things for each run:
 
 1. the radiation, heat and water budgets close;
-2. near-surface output is plausible, unless SUEWS itself warned about that step;
+2. near-surface output is plausible, unless SUEWS itself calls that step doubtful;
 3. the run does not stop.
 
 Run it from a checkout with SuPy installed::
@@ -21,8 +21,9 @@ with its issue: remove an entry when its issue is closed.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 import copy
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -52,6 +53,14 @@ WIND_RATIO = 3.0  # 10 m wind over forcing wind ...
 WIND_FLOOR = 1.5  # ... plus this much, because calm runs keep a convective wind [m s-1]
 TURBULENT_FLUX = 1500.0  # W m-2
 SPIN_UP_STEPS = 72  # six hours for the initial temperatures to settle
+MAX_ITERATIONS = 60  # passes for the surface temperature
+# The kernel's own statements that a step is doubtful. Other entries of its
+# warning log, such as notes on interpolation, say nothing about the results.
+DOUBTFUL = (
+    "surface temperature iteration did not converge",
+    "T2 is further from the forcing air temperature",
+)
+WARNING_LOG_SIZE = 512  # entries the kernel keeps per run
 
 
 @dataclass(frozen=True)
@@ -106,6 +115,17 @@ KNOWN_FAULTS = (
             "QH within range",
             "QE within range",
         )
+    ),
+    # The modelled frontal area of buildings is far too low, and the macdonald
+    # roughness length of a dense site then falls to almost zero.
+    KnownFault(
+        "run stopped",
+        3165,
+        lambda options: (
+            options["roughness"] == "macdonald"
+            and options["frontal_area"] == "modelled"
+            and options["fractions"][1] >= 0.6
+        ),
     ),
     # The wind profile keeps a gust speed in calm unstable air.
     KnownFault(
@@ -190,12 +210,13 @@ def _draw_physics(rng: random.Random, physics: dict) -> dict:
             "co2": {"anthropogenic": anthropogenic, "biogenic": biogenic},
         }
 
-    physics["roughness_length_momentum"] = rng.choice([
+    options["roughness"] = rng.choice([
         "fixed",
         "variable",
         "macdonald",
         "lambdap_dependent",
     ])
+    physics["roughness_length_momentum"] = options["roughness"]
     physics["roughness_length_heat"] = _value(rng.choice([1, 2, 3, 4, 5]))
     options["sublayer"] = rng.choice([0, 1, 2, 2])
     physics["roughness_sublayer"] = _value(options["sublayer"])
@@ -203,7 +224,8 @@ def _draw_physics(rng: random.Random, physics: dict) -> dict:
         rng.choice([3, 4] if options["sublayer"] else [2, 3, 4])
     )
     physics["roughness_sublayer_level"] = _value(rng.choice([0, 1, 2]))
-    physics["frontal_area_index"] = _value(rng.choice([0, 1]))
+    options["frontal_area"] = rng.choice(["observed", "modelled"])
+    physics["frontal_area_index"] = options["frontal_area"]
     physics["surface_conductance"] = _value(rng.choice([1, 2]))
     options["snow"] = (
         options["radiation"] == "narp" and storage == "ohm" and rng.random() < 0.5
@@ -531,6 +553,50 @@ def run_configuration(drawn: Configuration) -> tuple[pd.DataFrame, pd.DataFrame]
     return result.df.loc[1].astype(float), result.kernel_warnings
 
 
+def _doubted_steps(
+    times: pd.DatetimeIndex, iterations: pd.Series, kernel_warnings: pd.DataFrame
+) -> tuple[np.ndarray, np.ndarray]:
+    """Find the steps that SUEWS calls doubtful, and those its full log leaves open."""
+    logged = pd.DatetimeIndex(kernel_warnings["datetime"])
+    doubtful = kernel_warnings["message"].str.startswith(DOUBTFUL).to_numpy(dtype=bool)
+    doubted = times.isin(logged[doubtful]) | (iterations >= MAX_ITERATIONS).to_numpy()
+    if len(logged) < WARNING_LOG_SIZE:
+        return doubted, np.zeros(len(times), dtype=bool)
+    return doubted, np.asarray(times >= logged.max())
+
+
+def _check_near_surface(
+    drawn: Configuration,
+    fluxes: pd.DataFrame,
+    iterations: pd.Series,
+    kernel_warnings: pd.DataFrame,
+    record: Callable[[str, pd.Series, float, str], None],
+) -> None:
+    """Judge near-surface output in the steps that SUEWS does not call doubtful."""
+    doubted, open_ended = _doubted_steps(fluxes.index, iterations, kernel_warnings)
+    judged = (np.arange(len(fluxes)) >= SPIN_UP_STEPS) & ~doubted
+    values = fluxes[judged]
+    weather = drawn.forcing[judged].set_index(values.index)
+    ceiling = WIND_RATIO * weather["U"] + WIND_FLOOR
+    record(
+        "U10 near forcing wind",
+        values["U10"] - values["U10"].clip(0.0, ceiling),
+        1e-6,
+        "m s-1 beyond the limit",
+    )
+    for flux in ("QH", "QE"):
+        record(f"{flux} within range", values[flux], TURBULENT_FLUX, "W m-2")
+    # Once the log is full, a warning about T2 can be missing.
+    values, weather = values[~open_ended[judged]], weather[~open_ended[judged]]
+    record("T2 near air temperature", values["T2"] - weather["Tair"], T2_DEPARTURE, "K")
+    record(
+        "RH2 within 0-100 %",
+        values["RH2"] - values["RH2"].clip(0.0, 100.0),
+        1e-6,
+        "%",
+    )
+
+
 def check_output(
     drawn: Configuration, output: pd.DataFrame, kernel_warnings: pd.DataFrame
 ) -> dict[str, str]:
@@ -602,34 +668,7 @@ def check_output(
     record("water budget", (stored.diff() - supplied).iloc[1:], WATER_TOLERANCE, "mm")
     record("runoff is not negative", fluxes["RO"].clip(upper=0.0), 1e-9, "mm")
 
-    # A step that SUEWS itself reports as unreliable is not a silent fault.
-    # The warning log is capped, so also use the iteration count.
-    settled = np.arange(len(fluxes)) >= SPIN_UP_STEPS
-    warned = (
-        fluxes.index.isin(pd.DatetimeIndex(kernel_warnings["datetime"]))
-        | (debug["iter"] >= 60).to_numpy()
-    )
-    judged = fluxes[settled & ~warned]
-    weather = drawn.forcing[settled & ~warned].set_index(judged.index)
-    if len(judged):
-        record(
-            "T2 near air temperature", judged["T2"] - weather["Tair"], T2_DEPARTURE, "K"
-        )
-        record(
-            "RH2 within 0-100 %",
-            judged["RH2"] - judged["RH2"].clip(0.0, 100.0),
-            1e-6,
-            "%",
-        )
-        ceiling = WIND_RATIO * weather["U"] + WIND_FLOOR
-        record(
-            "U10 near forcing wind",
-            judged["U10"] - judged["U10"].clip(0.0, ceiling),
-            1e-6,
-            "m s-1 beyond the limit",
-        )
-        for flux in ("QH", "QE"):
-            record(f"{flux} within range", judged[flux], TURBULENT_FLUX, "W m-2")
+    _check_near_surface(drawn, fluxes, debug["iter"], kernel_warnings, record)
     return failures
 
 
@@ -654,6 +693,37 @@ def _initialise_worker() -> None:
     warnings.filterwarnings("ignore")
     logging.disable(logging.CRITICAL)
     _SAMPLE = _sample_inputs()
+
+
+def check_seeds(
+    seeds: Iterable[int], jobs: int
+) -> Iterator[tuple[int, dict, dict[str, str]]]:
+    """Check the seeds in parallel; a run that kills its process counts as stopped."""
+    # Each worker imports SuPy itself, so that no kernel state is inherited.
+    context = multiprocessing.get_context("spawn")
+
+    def pool(workers: int) -> ProcessPoolExecutor:
+        return ProcessPoolExecutor(
+            workers, mp_context=context, initializer=_initialise_worker
+        )
+
+    unfinished = []
+    with pool(jobs) as workers:
+        for seed, result in [
+            (seed, workers.submit(check_seed, seed)) for seed in seeds
+        ]:
+            try:
+                yield result.result()
+            except BrokenProcessPool:
+                unfinished.append(seed)
+    # One dead process ends the whole pool: repeat the rest one by one.
+    for seed in unfinished:
+        with pool(1) as worker:
+            try:
+                yield worker.submit(check_seed, seed).result()
+            except BrokenProcessPool:
+                options = draw_configuration(seed).options
+                yield seed, options, {"run stopped": "the process of this run died"}
 
 
 def known_issues(options: dict, check: str) -> list[int]:
@@ -687,30 +757,25 @@ def main(arguments: list[str] | None = None) -> int:
     print(f"Seeds {first} to {seeds[-1]}")
 
     new = known = 0
-    # Each worker imports SuPy itself, so that no kernel state is inherited.
-    context = multiprocessing.get_context("spawn")
-    with ProcessPoolExecutor(
-        options.jobs, mp_context=context, initializer=_initialise_worker
-    ) as pool:
-        for seed, drawn, failures in pool.map(check_seed, seeds):
-            unknown = {}
-            for check, detail in failures.items():
-                issues = known_issues(drawn, check)
-                if issues:
-                    known += 1
-                    print(
-                        f"[known] seed {seed}: {check}: {detail} (#{', #'.join(map(str, issues))})"
-                    )
-                else:
-                    unknown[check] = detail
-            if unknown:
-                new += 1
-                print(f"[X] seed {seed}: {drawn}")
-                for check, detail in unknown.items():
-                    print(f"    {check}: {detail}")
-                print(
-                    f"    repeat: python scripts/suews/random_configuration_check.py --seed {seed} --count 1"
-                )
+    for seed, drawn, failures in check_seeds(seeds, options.jobs):
+        unknown = {}
+        for check, detail in failures.items():
+            issues = known_issues(drawn, check)
+            if issues:
+                known += 1
+                numbers = ", ".join(f"#{issue}" for issue in issues)
+                print(f"[known] seed {seed}: {check}: {detail} ({numbers})", flush=True)
+            else:
+                unknown[check] = detail
+        if unknown:
+            new += 1
+            print(f"[X] seed {seed}: {drawn}")
+            for check, detail in unknown.items():
+                print(f"    {check}: {detail}")
+            print(
+                f"    repeat: python scripts/suews/random_configuration_check.py --seed {seed} --count 1",
+                flush=True,
+            )
     print(
         f"{options.count} configurations: {new} with a new fault, {known} known faults"
     )

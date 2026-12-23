@@ -79,7 +79,7 @@ jobs:
           if [ -n "$SEED" ]; then
             ARGS+=(--seed "$SEED")
           fi
-          python scripts/suews/random_configuration_check.py "${ARGS[@]}" | tee random-configurations.log
+          python scripts/suews/random_configuration_check.py "${ARGS[@]}" 2>&1 | tee random-configurations.log
 
       - name: Summarise
         if: always() && hashFiles('random-configurations.log') != ''

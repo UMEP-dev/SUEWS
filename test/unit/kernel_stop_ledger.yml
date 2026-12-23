@@ -47,7 +47,7 @@ kernel:
     not_reachable: Code 14 stops the same configurations earlier in the step.
   62:  # soil store below zero or above capacity
     stops: 3
-    refused_by: [data_model, land_cover]
+    refused_by: [data_model, land_cover, spartacus_geometry]
     not_reachable: >-
       The initial soil store cannot be negative, and the water balance moves
       any excess over the capacity to runoff before the total is checked. With
@@ -147,7 +147,11 @@ kernel:
       state with the same number of vertical layers.
   116:  # EHC layers, initial temperatures, indoor resistance or stability control
     stops: 11
-    refused_by: [data_model, thermal_layers_positive, ehc_facet_inputs_present]
+    refused_by:
+      - data_model
+      - thermal_layers_positive
+      - ehc_facet_inputs_present
+      - spartacus_geometry
     not_reachable: >-
       The array-size stops need a mismatch inside the kernel, and a temperature
       that turns non-finite later needs a numerical failure in the run.

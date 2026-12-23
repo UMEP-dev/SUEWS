@@ -298,6 +298,8 @@ def test_cli_phase_a_detects_nlayer_mismatch_from_shared_parse(
     updated_vl = updated["sites"][0]["properties"]["vertical_layers"]
     assert len(updated_vl["veg_frac"]["value"]) == 4
     assert updated_vl["veg_frac"]["value"][-1] is None
+    # Nothing else of the file is rewritten.
+    assert updated["model"]["physics"] == payload["model"]["physics"]
 
 
 # ---------------------------------------------------------------------------

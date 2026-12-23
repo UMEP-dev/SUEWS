@@ -450,6 +450,7 @@ def test_schema_migrate_refuses_unquoted_label_with_quoting_advice(
     assert "No migration path available from schema 2025.1 " in err
     assert "written without quotes" in err
     assert "number 2025.1" in err
+    assert "Put the label in quotes" in err
     assert "'float' object" not in err
 
 

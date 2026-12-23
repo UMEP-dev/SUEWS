@@ -31,6 +31,7 @@ from supy.data_model.core.model import (
     ModelPhysics,
     SetpointMethod,
 )
+from supy.data_model.core.site import ArchetypeProperties
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-ROUNDTRIP", "C-VALID")]
 
@@ -417,10 +418,17 @@ class TestLegacyDfStateStebbsDefaults(unittest.TestCase):
             as_file(trv_supy_module / "sample_data" / "sample_config.yml")
         )
         df = SUEWSConfig.from_yaml(path).to_df_state()
-        df_legacy = df.drop(columns=[("setpointmethod", "0")])
+        # The profile came with the method; the sample sets another than the default.
+        newer = ["setpointmethod", "heatingsetpointtemperatureprofile"]
+        df_legacy = df.drop(columns=newer, level=0)
         config = SUEWSConfig.from_df_state(df_legacy)
         self.assertEqual(
             config.model.physics.stebbs.setpoint.value, SetpointMethod.CONSTANT
+        )
+        archetype = config.sites[0].properties.building_archetype
+        self.assertEqual(
+            archetype.profile_setpoint_temperature_heating_air,
+            ArchetypeProperties().profile_setpoint_temperature_heating_air,
         )
 
 

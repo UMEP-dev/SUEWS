@@ -1,61 +1,51 @@
-"""Guard tests for the single field-name ledger (#2690).
+"""Keep the older names of a field in one table, and settle two names in one document.
 
-Verifies the ledger consumers and validation entry contract of #2690:
+``core/field_names.py`` lists every name that a field has had. Readers ask it for the
+older ones, so no other source file needs to hold them. Where a document gives one
+field under two names, the loaders and the converter refuse it. The validator reads
+the newest name, reports the other one and leaves both in the file it publishes.
 
-1. No old-to-new field-name mapping literal exists outside ``field_names.tsv`` /
-   ``field_names.py``, and ``field_renames.py`` is gone and unimported.
-2. Every consumer view derived from the ledger matches the ledger.
-3. Validation and loader routes scan written clashes exactly once.
+The last sections are about other documents that are refused: a part of the wrong
+shape, a loaded model whose label was changed, a key that is written twice.
 """
 
-from __future__ import annotations
-
 import ast
-import builtins
-from collections import Counter
-from collections.abc import Generator
-from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import replace
-from functools import cache
-from importlib.resources import files
-import importlib.util
-import io
-from itertools import combinations
 import json
 from pathlib import Path
 import re
-import sys
-from types import MappingProxyType
+from types import SimpleNamespace
 
-from click.testing import CliRunner
-import pandas as pd
+from edited_sample import sample_with
 import pytest
 import yaml
 
-from supy.cmd.validate_config import cli as validate_cli, validate_single_file
 from supy.data_model.configuration import (
     CURRENT_SCHEMA_VERSION,
     update_yaml_schema_version,
     validate_config_against_schema,
 )
-from supy.data_model.configuration.migration import SchemaMigrator
 from supy.data_model.core import (
     config as cfg_mod,
     field_names as fn,
     physics_families as pf,
-    profile as prof_mod,
-    site as site_mod,
 )
-import supy.data_model.core.df_column_renames as df_renames
+from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.df_column_renames import ANOHM_COLUMNS
 from supy.data_model.core.type import resolve_rsl_code
-import supy.data_model.doc_utils as docs_mod
-from supy.data_model.validation import engine, readiness, validate_config
+from supy.data_model.validation import engine, validate_config
 from supy.data_model.validation.core.yaml_helpers import get_value_safe
+from supy.data_model.validation.readiness import assess_simulation_readiness
 from supy.data_model.validation.rules.typed_view import PhysicsView
 from supy.suews_checkpoint import CURRENT_CHECKPOINT_SCHEMA_VERSION, SUEWSCheckpoint
-from supy.util.converter import yaml_upgrade as yu
-from supy.util.converter.soil_forcing import convert_soil_observation_files
+from supy.util.converter.yaml_upgrade import (
+    DuplicateKeyError,
+    YamlSpellingClashError,
+    YamlUpgradeError,
+    migrate_document,
+    to_current_schema,
+    upgrade_yaml,
+)
 
 pytestmark = [
     pytest.mark.unit,
@@ -63,2562 +53,891 @@ pytestmark = [
     pytest.mark.contract("C-MIGRATE", "C-VALID"),
 ]
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-_SRC_SUPY = _REPO_ROOT / "src" / "supy"
-_DOCS_DIR = _REPO_ROOT / "docs"
-_MCP_SRC = _REPO_ROOT / "mcp" / "src"
+REPO = Path(__file__).resolve().parents[2]
+NOW = CURRENT_SCHEMA_VERSION
 
 
-# ---------------------------------------------------------------------------
-# Guard 1: No old-to-new field-name mapping outside the ledger
-# ---------------------------------------------------------------------------
+# -- Older names in the source -----------------------------------------------
+
+#: Older names that are ordinary words too, so that finding one says nothing.
+WORDS = frozenset({
+    "Occupants",
+    "cp",
+    "depth",
+    "leaf_area_index",
+    "occupants",
+    "path",
+    "snow",
+    "wwr",
+})
+CATALOGUE = "src/supy/data_model/validation/catalogue"
+CONVERTER = "src/supy/util/converter"
+#: The older names that a file holds on purpose, and no others.
+KEEPS = {
+    # "rcmethod" is the id of a rule, and reports carry it.
+    f"{CATALOGUE}/__init__.py": {"rcmethod"},
+    f"{CATALOGUE}/rules_core.py": {"rcmethod"},
+    f"{CATALOGUE}/stebbs_rules.py": {"rcmethod", "stebbs_method"},
+    "docs/generate_rulebook_rst.py": {"rcmethod"},
+    # The arguments of a function that takes option codes, and the rule above.
+    f"{CATALOGUE}/physics_rules.py": {
+        "emissionsmethod",
+        "netradiationmethod",
+        "ohmincqf",
+        "rcmethod",
+        "rslmethod",
+        "stabilitymethod",
+        "stebbs_method",
+        "stebbsmethod",
+        "storageheatmethod",
+    },
+    # Names inside the program that are spelt like an older field.
+    f"{CATALOGUE}/emissions_rules.py": {"emissions_method"},
+    f"{CATALOGUE}/spartacus_ehc_rules.py": {"building_height", "stebbs_method"},
+    "src/supy/cmd/table_converter.py": {"output_file"},
+    "src/supy/data_model/core/config.py": {
+        "building_height",
+        "emissions_method",
+        "stebbs_method",
+    },
+    "src/supy/data_model/validation/rules/typed_view.py": {"stebbs_method"},
+    # Columns of the run table (df_state).
+    "docs/source/tutorials/tutorial_01_quick_start.py": {"dectreeh", "evetreeh"},
+    "docs/source/tutorials/tutorial_06_external_coupling.py": {
+        "emissionsmethod",
+        "snowuse",
+    },
+    "src/supy/data_model/doc_utils.py": {"sathydraulicconduct"},
+    # Conversion steps, which change the name that one release wrote.
+    f"{CONVERTER}/table/table.py": {"faimethod"},
+    f"{CONVERTER}/yaml_upgrade.py": {
+        "Roofx1",
+        "Wallx1",
+        "outer_cap_fraction",
+        "output_file",
+    },
+    # Text for readers who still search for the older name.
+    "docs/generate_temporal_profiles_rst.py": {
+        "appliance_profile",
+        "metabolism_profile",
+        "profile_hot_water_flow",
+        "profile_temperature_air_cooling_setpoint",
+        "profile_temperature_air_heating_setpoint",
+    },
+    "mcp/src/suews_mcp/tools/schema_search.py": {"maxconductance"},
+    "src/supy/cmd/SUEWS.py": {"output_file"},
+    "src/supy/data_model/core/model.py": {"output_file"},
+}
 
 
-def _ledger_rename_pairs() -> set[tuple[str, str]]:
-    """Return every (old, new) and (new, old) pair recorded in ``field_names.tsv``."""
-    pairs: set[tuple[str, str]] = set()
-    for event in fn.EVENTS:
-        if event.kind not in {"rename", "alias", "accept", "reader", "fold"}:
-            continue
-        if not event.old or not event.new or event.old == event.new:
-            continue
-        pairs.add((event.old, event.new))
-        pairs.add((event.new, event.old))
-        if "." in event.new:
-            container = event.new.split(".", 1)[0]
-            if event.kind == "fold" and container != event.old:
-                pairs.update(((event.old, container), (container, event.old)))
-            leaf = event.new.rsplit(".", 1)[-1]
-            if leaf != event.old:
-                pairs.add((event.old, leaf))
-                pairs.add((leaf, event.old))
-    for owner in fn.owners():
-        for old, new in fn.renames_for(owner).items():
-            pairs.add((old, new))
-            pairs.add((new, old))
-        for old, new in fn.folds_for(owner).items():
-            pairs.add((old, new))
-            pairs.add((new, old))
-            leaf = new.rsplit(".", 1)[-1]
-            if leaf != old:
-                pairs.add((old, leaf))
-                pairs.add((leaf, old))
-    return pairs
+def _names(path):
+    """The names of arguments and attributes in a Python file, and those in its text."""
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.keyword):
+            yield node.arg
+        elif isinstance(node, ast.Attribute):
+            yield node.attr
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            yield from re.split(r"[.\[\]]", node.value)
 
 
-def _str_literal(node: ast.AST | None) -> str | None:
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    return None
-
-
-def _ledger_query_literal_ids(tree: ast.AST) -> set[int]:
-    """Exclude ledger query arguments from copied-literal mapping candidates."""
-    query_literals = {
-        id(sub)
-        for call in ast.walk(tree)
-        if isinstance(call, ast.Call)
-        and (
-            (isinstance(call.func, ast.Name) and call.func.id == "bridge_columns")
-            or (
-                isinstance(call.func, ast.Attribute)
-                and call.func.attr == "bridge_columns"
-            )
-        )
-        for sub in ast.walk(call)
+def test_no_other_file_holds_an_older_name():
+    columns = {old for old, new in fn.bridge_renames(None).items() if old != new}
+    older = {*fn.renames_for(None), *columns, *ANOHM_COLUMNS.values()}
+    older = (older | {name.lower() for name in older}) - WORDS
+    found = {
+        path.relative_to(REPO).as_posix(): names
+        for root in ("src/supy", "docs", "mcp/src")
+        for path in (REPO / root).rglob("*.py")
+        if (names := older.intersection(_names(path)))
     }
-    for subscript in ast.walk(tree):
-        if (
-            isinstance(subscript, ast.Subscript)
-            and id(subscript.value) in query_literals
-        ):
-            query_literals.update(id(sub) for sub in ast.walk(subscript.slice))
-    return query_literals
-
-
-def _targets(stmt: ast.Assign | ast.AnnAssign):
-    return stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
-
-
-def _popped_key(value: ast.AST | None) -> str | None:
-    if (
-        isinstance(value, ast.Call)
-        and isinstance(value.func, ast.Attribute)
-        and value.func.attr == "pop"
-        and value.args
-    ):
-        return _str_literal(value.args[0])
-    return None
-
-
-def _fold_moves(stmt: ast.Assign | ast.AnnAssign, old: str | None):
-    if old is None:
-        return []
-    return [
-        (stmt.lineno, old, event.new)
-        for target in _targets(stmt)
-        if isinstance(target, ast.Subscript)
-        for event in fn.EVENTS
-        if event.kind == "fold"
-        and event.old == old
-        and event.new.rsplit(".", 1)[-1] == _str_literal(target.slice)
-    ]
-
-
-def _extract_function_fold_pairs(tree: ast.AST) -> list[tuple[int, str, str]]:
-    """Find split-statement folds within each function."""
-    found: list[tuple[int, str, str]] = []
-    fold_pairs = {
-        (event.old, part)
-        for event in fn.EVENTS
-        if event.kind == "fold"
-        and event.old
-        and event.new
-        and event.old not in event.new.split(".")
-        for part in (*event.new.split("."), event.new)
-        if part != event.old
-    }
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            # Track a popped legacy value across statements, including folds
-            # whose old flat spelling is also the current nested leaf name.
-            popped = {
-                target.id: old
-                for stmt in ast.walk(node)
-                if isinstance(stmt, (ast.Assign, ast.AnnAssign))
-                and (old := _popped_key(stmt.value)) is not None
-                for target in _targets(stmt)
-                if isinstance(target, ast.Name)
-            }
-            for stmt in ast.walk(node):
-                if not isinstance(stmt, (ast.Assign, ast.AnnAssign)) or not isinstance(
-                    stmt.value, ast.Name
-                ):
-                    continue
-                found.extend(_fold_moves(stmt, popped.get(stmt.value.id)))
-            literals = {_str_literal(sub) for sub in ast.walk(node)}
-            found.extend(
-                (node.lineno, old, new)
-                for old, new in fold_pairs
-                if old in literals and new in literals
-            )
-    return found
-
-
-def _attribute_pairs(node: ast.AST) -> list[tuple[int, str, str]]:
-    """Attribute/column associations in pairs, calls and assignments."""
-    if isinstance(node, (ast.Tuple, ast.List)) and len(node.elts) == 2:
-        first, second = node.elts
-        left, right = _str_literal(first), _str_literal(second)
-        if left and right:
-            return [(node.lineno, left, right)] if left != right else []
-        if left:
-            return [(node.lineno, left, sub.attr) for sub in ast.walk(second)
-                    if isinstance(sub, ast.Attribute) and sub.attr != left]
-        if right:
-            return [(node.lineno, sub.attr, right) for sub in ast.walk(first)
-                    if isinstance(sub, ast.Attribute) and sub.attr != right]
-    if isinstance(node, ast.Call):
-        attrs = [sub.attr for arg in node.args for sub in ast.walk(arg)
-                 if isinstance(sub, ast.Attribute)]
-        strings = [sub.value for arg in node.args for sub in ast.walk(arg)
-                   if isinstance(sub, ast.Constant) and isinstance(sub.value, str)]
-        return [(node.lineno, attr, text) for attr in attrs for text in strings
-                if attr != text]
-    if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
-        targets = [target.attr for target in _targets(node) if isinstance(target, ast.Attribute)]
-        targets.extend(value for target in _targets(node)
-                       if isinstance(target, ast.Subscript)
-                       and (value := _str_literal(target.slice)) is not None)
-        names = [
-            sub.attr if isinstance(sub, ast.Attribute) else _str_literal(sub)
-            for sub in ast.walk(node.value)
-        ]
-        return _fold_moves(node, _popped_key(node.value)) + [
-            (node.lineno, target, name)
-            for target in targets
-            for name in names
-            if name and target != name
-        ]
-    return []
-
-
-def _dict_pairs(node: ast.Dict) -> list[tuple[int, str, str]]:
-    found = []
-    for key, value in zip(node.keys, node.values):
-        left = _str_literal(key)
-        if not left or value is None:
-            continue
-        for sub in ast.walk(value):
-            right = sub.attr if isinstance(sub, ast.Attribute) else _str_literal(sub)
-            if right and right != left:
-                found.append((key.lineno, left, right))
-    return found
-
-
-@cache
-def _extract_string_pairs(source: str, filename: str) -> list[tuple[int, str, str]]:
-    """Find mapping literals, attribute/column assignments and split fold moves."""
-    found: list[tuple[int, str, str]] = []
-    tree = ast.parse(source, filename=filename)
-    query_literals = _ledger_query_literal_ids(tree)
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Call, ast.Tuple, ast.List, ast.Set, ast.BoolOp, ast.IfExp)):
-            strings = sorted({sub.value for sub in ast.walk(node)
-                              if isinstance(sub, ast.Constant)
-                              and isinstance(sub.value, str)
-                              and id(sub) not in query_literals
-                              and len(sub.value) < 80
-                              and not any(c.isspace() for c in sub.value)})
-            found.extend((node.lineno, left, right)
-                         for left, right in combinations(strings, 2))
-        if isinstance(node, ast.Call) and (
-            (isinstance(node.func, ast.Name) and node.func.id == "dict")
-            or (isinstance(node.func, ast.Attribute) and node.func.attr == "update")
-        ):
-            found.extend(
-                (kw.lineno, kw.arg, value)
-                for kw in node.keywords
-                if kw.arg is not None
-                for sub in ast.walk(kw.value)
-                if (value := sub.attr if isinstance(sub, ast.Attribute) else _str_literal(sub))
-                and kw.arg != value
-            )
-        if isinstance(node, ast.Dict):
-            found.extend(_dict_pairs(node))
-        else:
-            found.extend(_attribute_pairs(node))
-    found.extend(_extract_function_fold_pairs(tree))
-    return found
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        'self._extract_aliased_numeric(surface, "soil_store_capacity", "soilstorecap")',
-        '_rename_field(migrated, "path", "dir", "OutputControl", "model.control.output_file")',
-        'self.raw.get("net_radiation", self.raw.get("netradiationmethod", 0))',
-        '{"snow_use", "snowuse"}',
-        '("water_use", "water_use_method", "waterusemethod")',
-        '["water_use", "water_use_method", "waterusemethod"]',
-        '"snow_use" in raw or "snowuse" in raw',
-        'raw["snow_use"] if ok else raw["snowuse"]',
-        'def move(raw, nested):\n    legacy = raw.pop("setpoint")\n    nested["setpoint"] = legacy',
-        'forcing["file"] = control.pop("forcing_file")',
-        'def move(control, forcing):\n    legacy = control.pop("forcing_file")\n    forcing["file"] = legacy',
-        'def read(raw):\n    if "forcing_file" in raw:\n        return raw.get("forcing")',
-        '{"baset": self.base_temperature}',
-
-        'instance.porosity_min_deciduous = df.loc[grid_id, ("pormin_dec", "0")]',
-    ],
-)
-def test_ast_guard_detects_every_mapping_shape(source: str) -> None:
-    """Positive controls stop the guard silently missing a mapping syntax."""
-    pairs = {
-        (left, right) for _, left, right in _extract_string_pairs(source, "control.py")
-    }
-    assert pairs & _ledger_rename_pairs()
-
-
-def test_field_renames_module_is_deleted_and_unimported() -> None:
-    """``field_renames.py`` is retired and nothing in source, docs or MCP imports it."""
-    assert not (_SRC_SUPY / "data_model" / "core" / "field_renames.py").exists()
-
-    importers: list[str] = []
-    roots = [
-        _SRC_SUPY,
-        _DOCS_DIR,
-        _MCP_SRC,
-        _REPO_ROOT / "scripts",
-    ]
-    files = [path for root in roots if root.exists() for path in sorted(root.rglob("*.py"))]
-    for py_file in files:
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                imported = (node.module or "").endswith("field_renames") or any(
-                    alias.name == "field_renames" for alias in node.names
-                )
-            elif isinstance(node, ast.Import):
-                imported = any(alias.name.endswith("field_renames") for alias in node.names)
-            else:
-                continue
-            if imported:
-                importers.append(f"{py_file.relative_to(_REPO_ROOT)}:{node.lineno}")
-    assert importers == []
-
-
-def test_no_old_to_new_field_name_mapping_outside_ledger() -> None:
-    """No Python module under ``src/supy``, ``docs`` or ``mcp/src`` keeps a rename table."""
-    ledger_pairs = _ledger_rename_pairs()
-    # Non-rename pairs that happen to coincide with a field name (e.g. guarded
-    # shape/unit handler diagnostics or section-path metadata) must be explicitly
-    # documented here with a reason. Keep this set empty unless proven non-rename.
-    allowed_non_renames: dict[tuple[str, str, str], str] = {
-        # PHYSICS_OPTIONS recognises both the parent path and nested leaf path;
-        # it does not map these names to each other (the ledger fold changes shape).
-        (
-            "src/supy/data_model/validation/pipeline/structure_checks.py",
-            "enabled",
-            "stebbs",
-        ): "PHYSICS_OPTIONS lists the parent block and child leaf for path recognition",
-    }
-
-    allowed_non_renames[
-        "src/supy/data_model/validation/applicability.py", "stebbs", "enabled"
-    ] = "Reads the current nested STEBBS enable flag, not a scalar-to-block migration"
-
-    expected_counts = Counter(dict.fromkeys(allowed_non_renames, 1))
-    exception_counts: Counter = Counter()
-    violations: list[str] = []
-    scan_files: list[Path] = []
-    for root in (_SRC_SUPY, _DOCS_DIR, _MCP_SRC):
-        if root.exists():
-            scan_files.extend(sorted(root.rglob("*.py")))
-
-    for py_file in scan_files:
-        rel = py_file.relative_to(_REPO_ROOT).as_posix()
-        if rel == "src/supy/data_model/core/field_names.py":
-            continue
-        source = py_file.read_text(encoding="utf-8")
-        for lineno, left, right in _extract_string_pairs(source, rel):
-            if (left, right) not in ledger_pairs:
-                continue
-            exception = (rel, left, right)
-            if exception in allowed_non_renames:
-                exception_counts[exception] += 1
-            else:
-                violations.append(f"{rel}:{lineno}: ({left!r}, {right!r})")
-
-    assert exception_counts == expected_counts, "Mapping exception counts differ from justified occurrences"
-    assert violations == [], (
-        "Old-to-new field-name mapping literal found outside field_names.tsv:\n"
-        + "\n".join(violations)
+    assert found == KEEPS, (
+        "Ask supy.data_model.core.field_names for an older name. KEEPS lists exactly the"
+        " ones that a file holds, so one that has gone leaves the list."
     )
 
 
-@cache
-def _bridge_literal_hits(source: str) -> list[tuple[int, str]]:
-    """Find exact and lowercased bridge names, excluding ledger query arguments."""
-    names = {old for old, new in fn.bridge_renames(None).items() if old != new}
-    names.update(df_renames.ANOHM_COLUMNS.values())
-    names |= {name.lower() for name in names}
-    tree = ast.parse(source)
-    query_literals = _ledger_query_literal_ids(tree)
-    return [
-        (node.lineno, literal)
-        for node in ast.walk(tree)
-        if (literal := node.arg if isinstance(node, ast.keyword) else _str_literal(node)) in names
-        and id(node) not in query_literals
-    ]
+# -- What readers are told about older names ---------------------------------
 
-
-@pytest.mark.parametrize("literal", ["MaxHeatingPower", "maxheatingpower", "MaxCoolingPower", "maxcoolingpower", "buildingname"])
-def test_bridge_literal_guard_detects_case_projections(literal: str) -> None:
-    assert _bridge_literal_hits(f'columns = [{literal!r}]') == [(1, literal)]
-
-
-def _bridge_exceptions():
-    """Every source module derives legacy bridge names; non-bridge uses are explicit."""
-    exceptions = {
-        (
-            "data_model/core/site.py",
-            "Occupants",
-        ): "Human-readable display label, not a field lookup.",
-        (
-            "data_model/doc_utils.py",
-            "sathydraulicconduct",
-        ): "Legacy spelling recognised by documentation name-format heuristics.",
-        (
-            "data_model/validation/catalogue/__init__.py",
-            "rcmethod",
-        ): "Stable rule identifier for the capacitance rule.",
-        (
-            "data_model/validation/catalogue/physics_rules.py",
-            "rcmethod",
-        ): "Stable rule identifier for the capacitance rule.",
-        (
-            "data_model/validation/catalogue/rules_core.py",
-            "rcmethod",
-        ): "Stable rule identifier for the capacitance rule.",
-        (
-            "data_model/validation/catalogue/stebbs_rules.py",
-            "rcmethod",
-        ): "Stable rule identifier for the capacitance rule.",
-        (
-            "util/converter/table/table.py",
-            "faimethod",
-        ): "Historical RunControl.nml header list for pre-YAML table conversion.",
-    }
-    exceptions.update({
-        ("data_model/validation/rules/hard_invariants.py", "occupants"):
-            "Current ArchetypeProperties field in the required-field list.",
-        ("data_model/core/site.py", "occupants"):
-            "Current ArchetypeProperties field in the integer-field list.",
-        ("data_model/validation/catalogue/stebbs_rules.py", "occupants"):
-            "Current YAML field read by the occupancy rule, not a bridge column.",
-        ("data_model/validation/pipeline/science_checks.py", "wwr"):
-            "Acronym matched in diagnostic prose, not a bridge lookup.",
-    })
-    exceptions = {(f"src/supy/{path}", literal): reason
-                  for (path, literal), reason in exceptions.items()}
-    exceptions["mcp/src/suews_mcp/tools/schema_search.py", "maxconductance"] = (
-        "Free-text schema search token, not a field or bridge-column lookup."
+SAME = {
+    name: name
+    for name in (
+        "same_albedo_roof",
+        "same_albedo_wall",
+        "same_emissivity_roof",
+        "same_emissivity_wall",
     )
-    exceptions["docs/generate_rulebook_rst.py", "rcmethod"] = (
-        "Stable rule identifier for the capacitance rule."
-    )
-    expected_counts = Counter(dict.fromkeys(exceptions, 1))
-    helper_keywords = {
-        "rslmethod": 1,
-        "stabilitymethod": 1,
-        "storageheatmethod": 3,
-        "ohmincqf": 1,
-        "netradiationmethod": 3,
-        "stebbsmethod": 3,
-        "emissionsmethod": 1,
-        "rcmethod": 2,
+}
+
+
+def test_a_field_that_moved_into_a_block_is_known_by_its_older_names():
+    """The STEBBS options were flat switches before they moved into ``stebbs``."""
+    assert fn.fold_targets("ModelControl") == {"forcing_file": ("forcing", "file")}
+    names = fn.spellings_of("ModelControl", "forcing.file")
+    assert names == ("forcing.file", "forcing_file")
+    assert fn.folded_leaves("ModelPhysics", "stebbs", own_only=True) == SAME | {
+        "capacitance": "capacitance",
+        "outer_cap_fraction": "capacitance",
+        "rc_method": "capacitance",
+        "rcmethod": "capacitance",
+        "setpoint": "setpoint",
+        "setpointmethod": "setpoint",
     }
-    for literal, count in helper_keywords.items():
-        key = ("src/supy/data_model/validation/catalogue/physics_rules.py", literal)
-        exceptions[key] = (
-            "Existing validator helper parameter, not a mapping key or bridge lookup; "
-            "rcmethod also occurs once as a stable rule identifier."
-        )
-        expected_counts[key] = count
-    tutorial_literals = {
-        ("tutorial_01_quick_start.py", "evetreeh"): 1,
-        ("tutorial_01_quick_start.py", "dectreeh"): 1,
-        ("tutorial_06_external_coupling.py", "snowuse"): 1,
-        ("tutorial_06_external_coupling.py", "emissionsmethod"): 2,
+    assert fn.folded_bridge_columns("ModelPhysics", "stebbs") == SAME | {
+        "capacitance": "rcmethod",
+        "setpoint": "setpointmethod",
     }
-    for (tutorial, literal), count in tutorial_literals.items():
-        key = (f"docs/source/tutorials/{tutorial}", literal)
-        exceptions[key] = (
-            "User-facing Sphinx-Gallery tutorial indexing df_state directly; "
-            "internal field_names.bridge_columns is not public user tutorial API."
-        )
-        expected_counts[key] = count
-    return exceptions, expected_counts
+    # The forcing file was never a column of the former table.
+    assert fn.folded_bridge_columns("ModelControl", "forcing") == {}
 
 
-def test_df_state_methods_contain_no_legacy_bridge_column_literals() -> None:
-    """Audit every source module against the bridge ledger."""
-    exceptions, expected_counts = _bridge_exceptions()
-    exception_counts: Counter = Counter()
-    violations: list[str] = []
-    scan_files = [path for root in (_SRC_SUPY, _DOCS_DIR, _MCP_SRC)
-                  for path in sorted(root.rglob("*.py"))]
-    for py_file in scan_files:
-        rel = py_file.relative_to(_REPO_ROOT).as_posix()
-        if rel == "src/supy/data_model/core/field_names.py":
-            continue
-        for lineno, literal in _bridge_literal_hits(py_file.read_text(encoding="utf-8")):
-            exception = (rel, literal)
-            if exception in exceptions:
-                exception_counts[exception] += 1
-            else:
-                violations.append(f"{rel}:{lineno}: {literal!r}")
-    assert exception_counts == expected_counts
-    assert violations == [], (
-        "Hardcoded exact or lowercase legacy bridge column literal:\n"
-        + "\n".join(violations)
-    )
-
-
-# ---------------------------------------------------------------------------
-# Guard 2: Every derived view matches the ledger
-# ---------------------------------------------------------------------------
-
-
-def _assert_spelling_and_fold_views() -> None:
-    """Check every owner's spelling groups and fold paths directly against events."""
-    # Check every name group against the events, including guarded and retired names.
-    for owner in fn.owners():
-        assert fn.fold_targets(owner) == {
-            e.old: tuple(e.new.split(".")) for e in fn.EVENTS
-            if e.owner == owner and e.kind == "fold" and e.old and e.new
-        }
-        events = [
-            e
-            for e in fn.EVENTS
-            if e.owner == owner
-            and e.old
-            and e.new
-            and e.kind in {"rename", "alias", "accept"}
-        ]
-        for event in events:
-            expected = {event.new}
-            while True:
-                expanded = expected | {
-                    name
-                    for e in events
-                    if e.old in expected or e.new in expected
-                    for name in (e.old, e.new)
-                }
-                if expanded == expected:
-                    break
-                expected = expanded
-            actual = fn.spellings_of(owner, event.new, include_retired=True)
-            assert actual[0] == event.new
-            assert expected == set(actual)
-            assert len(actual) == len(set(actual))
-
-
-def test_fold_queries_match_event_spellings() -> None:
-    """Independently expand fold sources through the TSV rename/alias edges."""
-    for owner in fn.owners():
-        events = [event for event in fn.EVENTS if event.owner == owner]
-        expected: dict[str, str] = {}
-        for fold in events:
-            if fold.kind != "fold" or fold.guard:
-                continue
-            names = {fold.old}
-            while True:
-                expanded = names | {
-                    spelling for event in events
-                    if event.kind in {"rename", "alias", "accept"}
-                    and (event.old in names or event.new in names)
-                    for spelling in (event.old, event.new) if spelling
-                }
-                if expanded == names:
-                    break
-                names = expanded
-            expected.update(dict.fromkeys(names, fold.new))
-        blocks = {target.split(".", 1)[0] for target in expected.values()}
-        for block in blocks:
-            leaves = {name: target.split(".", 1)[1]
-                      for name, target in expected.items()
-                      if target.startswith(block + ".")}
-            assert fn.folded_leaves(owner, block, own_only=True) == leaves
-            recorded_flat_names = {spelling for event in events if event.kind != "fold"
-                                   for spelling in (event.old, event.new) if spelling}
-            roots = {name for name in leaves if name in recorded_flat_names and all(
-                event.new != name for event in events
-                if event.kind in {"rename", "accept", "alias"}
-            )}
-            # A root not renamed at 2026.5 may still be unchanged at the bridge epoch.
-            expected_bridge = {leaf: name for name, leaf in leaves.items() if name in roots}
-            assert fn.folded_bridge_columns(owner, block) == expected_bridge
-
-
-def test_every_derived_view_matches_the_ledger() -> None:
-    """Every reader view equals its derivation from ``field_names``."""
-    _assert_spelling_and_fold_views()
+def test_the_names_of_one_release_and_the_last_older_name():
+    assert fn.names_in("ModelPhysics", "2026.5") == {
+        "soil_moisture": "soil_moisture_deficit"
+    }
+    last = fn.latest_legacy_names("ModelPhysics")
+    assert last["roughness_sublayer"] == "rsl_method"
+    assert last["capacitance"] == "outer_cap_fraction"
+    assert last["stebbs"] == "stebbs_method"
+    # `snow` and `leaf_area_index` are today's names; the program uses the older ones.
+    assert fn.public_aliases("ModelPhysics", own_only=True) == {
+        "leaf_area_index": "laimethod",
+        "snow": "snow_use",
+    }
+    assert fn.public_aliases("StebbsPhysics", own_only=True) == {}
+    # Only a reader of old files is told of a name that a retired field had before.
     assert fn.spellings_of("StebbsPhysics", "parameters") == ("parameters",)
-    assert set(
-        fn.spellings_of("StebbsPhysics", "parameters", include_retired=True)
-    ) == {"parameters", "parameter_source"}
-
-    assert set(fn.spellings_of("ModelControl", "forcing.file")) == {
-        "forcing.file", "forcing_file"
-    }
-    assert fn.spellings_of("UnknownOwner", "unknown") == ("unknown",)
-    for canonical in ("snow_use", "soil_store_capacity", "parameters"):
-        assert set(fn.spellings_of(None, canonical, include_retired=True)) == {
-            spelling
-            for owner in fn.owners()
-            for spelling in fn.spellings_of(owner, canonical, include_retired=True)
-        }
-
-    # 1. Public physics aliases (ModelPhysics & StebbsPhysics)
-    assert fn.public_aliases(
-        "ModelPhysics", own_only=True
-    ) == pf.PHYSICS_PUBLIC_KEY_ALIASES
-    assert fn.public_aliases(
-        "StebbsPhysics", own_only=True
-    ) == pf.STEBBS_PUBLIC_KEY_ALIASES
-
-    # 2. Site bridge legacy column maps
-    assert {
-        new: old
-        for old, new in fn.bridge_renames(
-            "ArchetypeProperties", own_only=True
-        ).items()
-    } == site_mod.ArchetypeProperties._ARCHETYPE_LEGACY_COL_NAMES
-    assert {
-        new: old
-        for old, new in fn.bridge_renames("StebbsProperties", own_only=True).items()
-    } == site_mod.StebbsProperties._STEBBS_LEGACY_COL_NAMES
-
-    # 3. Config soil selector and soil-observation legacy key lists
-    assert cfg_mod._LEGACY_SOIL_SELECTORS == (
-        "soil_moisture_deficit",
-        "smdmethod",
-        "smd_method",
+    assert fn.spellings_of("StebbsPhysics", "parameters", include_retired=True) == (
+        "parameters",
+        "parameter_source",
     )
-    assert set(cfg_mod._LEGACY_SOIL_OBSERVATION_KEYS) == {
-        "depth",
-        "smcap",
-        "obs_sm_depth",
-        "obs_sm_smcap",
-    }
-
-    # 4. Profile alias groups (hourly & 10-minute)
-    all_unguarded = fn.unguarded_renames(None)
-    for section, canonical, names in prof_mod.TEN_MINUTE_PROFILE_ALIAS_GROUPS:
-        expected_aliases = tuple(
-            sorted(
-                old
-                for old, target in all_unguarded.items()
-                if target == canonical and old != canonical
-            )
-        )
-        assert names == (canonical, *expected_aliases), (section, canonical)
-
-    # 5. Documentation extractors (doc_utils & generate_temporal_profiles_rst)
-    expected_doc_legacy = {
-        owner: latest
-        for owner in fn.owners()
-        if (latest := fn.latest_legacy_names(owner))
-    }
-    assert expected_doc_legacy == docs_mod._LEGACY_NAME_BY_MODEL
-
-    spec = importlib.util.spec_from_file_location(
-        "generate_temporal_profiles_rst",
-        _DOCS_DIR / "generate_temporal_profiles_rst.py",
-    )
-    assert spec is not None and spec.loader is not None
-    tp_mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = tp_mod
-    try:
-        spec.loader.exec_module(tp_mod)
-    finally:
-        sys.modules.pop(spec.name, None)
-    assert all_unguarded == tp_mod._ALL_RENAMES
-
-    # 6. Converter loader tables match ledger unguarded renames per class
-    loader_tables = yu._loader_rename_tables()
-    assert set(loader_tables) <= set(fn.owners())
-
-    # 7. MCP knowledge lookup matches ledger bridge_renames(None) when installed
-    if importlib.util.find_spec("suews_mcp.tools.knowledge") is not None:
-        mcp_knowledge = importlib.import_module("suews_mcp.tools.knowledge")
-
-        mcp_knowledge._field_renames.cache_clear()
-        assert mcp_knowledge._field_renames() == fn.bridge_renames(None)
+    # Without a class the names of all classes count.
+    assert "storedrainprm" in fn.spellings_of(None, "storage_drain_params")
 
 
-@pytest.mark.parametrize("source", ['RENAMES = dict(snowuse="snow_use")', 'd.update(snowuse="snow_use")'])
-def test_r1_keyword_mapping_guard(source):
-    pairs = {(left, right) for _, left, right in _extract_string_pairs(source, "control.py")}
-    assert ("snowuse", "snow_use") in pairs
+def test_a_name_with_another_meaning_today_is_not_offered_as_an_older_one():
+    """``depth`` was in mm and ``layer_depth`` is in m: a new name is not enough."""
+    offered = fn.unguarded_renames(None)
+    assert (offered["path"], offered["cp"]) == ("dir", "rho_cp")
+    assert not {"depth", "output_file"} & offered.keys()
 
 
-@pytest.mark.parametrize("source", ['dict(MaxHeatingPower=1)', 'd.update(maxheatingpower=1)'])
-def test_r1_keyword_bridge_guard(source):
-    assert _bridge_literal_hits(source)
-
-
-@pytest.mark.parametrize("root_name", ["_SRC_SUPY", "_DOCS_DIR", "_MCP_SRC"])
-@pytest.mark.parametrize("literal", ["MaxHeatingPower", "maxheatingpower"])
-def test_r1_bridge_guard_visits_consumer_roots(monkeypatch, root_name, literal):
-    """Inject a lookup into each real scan root without changing repository files."""
-    root = globals()[root_name]
-    probe = root / "r1_probe.py"
-    exception_files = {_REPO_ROOT / path for path, _ in _bridge_exceptions()[0]}
-    original_read = Path.read_text
-
-    def rglob(path, pattern):
-        # The unpatched guard scans all files. Keep each injected case to
-        # its probe and the files containing the required exceptions.
-        yield from (file for file in exception_files if file.is_relative_to(path))
-        if path == root:
-            yield probe
-
-    def read_text(path, *args, **kwargs):
-        if path == probe:
-            return f"value = raw[{literal!r}]"
-        return original_read(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "rglob", rglob)
-    monkeypatch.setattr(Path, "read_text", read_text)
-    with pytest.raises(AssertionError, match=f"r1_probe.py:1: '{literal}'"):
-        test_df_state_methods_contain_no_legacy_bridge_column_literals()
-
-
-@pytest.mark.parametrize("source", [
-    'dict(roughness_sublayer=raw["rsl_method"])',
-    'd.update(roughness_sublayer=raw["rsl_method"])',
-    'dict(roughness_sublayer=raw.rsl_method)',
-    'd.update(roughness_sublayer=raw.rsl_method)',
-])
-def test_r2_keyword_lookup_mapping_guard(source):
-    pairs = {(left, right) for _, left, right in _extract_string_pairs(source, "control.py")}
-    assert ("roughness_sublayer", "rsl_method") in pairs
-
-
-@pytest.mark.parametrize("count", [0, 1, 2])
-def test_r2_mapping_exception_counts(monkeypatch, count):
-    """The real guard permits exactly one justified occurrence per exemption."""
-    target = _SRC_SUPY / "data_model/validation/applicability.py"
-
-    # The full scan is exercised independently. Only the two documented
-    # exceptions contribute to this count, so parse just their source files.
-    def exception_files(root, pattern):
-        if root == _SRC_SUPY:
-            yield target
-            yield target.parent / "pipeline/structure_checks.py"
-
-    monkeypatch.setattr(Path, "rglob", exception_files)
-    original = _extract_string_pairs
-
-    def extract(source, filename):
-        hits = original(source, filename)
-        if filename == target.relative_to(_REPO_ROOT).as_posix():
-            hits = [(line, left, right) for line, left, right in hits
-                    if (left, right) != ("stebbs", "enabled")]
-            hits.extend([(1, "stebbs", "enabled")] * count)
-        return hits
-
-    monkeypatch.setattr(sys.modules[__name__], "_extract_string_pairs", extract)
-    if count == 1:
-        test_no_old_to_new_field_name_mapping_outside_ledger()
-    else:
-        with pytest.raises(AssertionError, match="Mapping exception counts"):
-            test_no_old_to_new_field_name_mapping_outside_ledger()
-
-
-def test_r5_internal_mass_bridge_column():
-    frame = site_mod.ArchetypeProperties(area_internal_mass=237.5).to_df_state(1)
-    assert ("area_internal_mass", "0") not in frame.columns
-    assert frame.loc[1, ("internalmassarea", "0")] == pytest.approx(237.5, rel=0, abs=0)
-
-
-def test_r5_internal_mass_legacy_round_trip():
-    legacy = pd.DataFrame({("internalmassarea", "0"): [237.5]}, index=[1])
-    restored = site_mod.ArchetypeProperties.from_df_state(legacy, 1)
-    area = restored.area_internal_mass
-    assert getattr(area, "value", area) == pytest.approx(237.5, rel=0, abs=0)
-    assert restored.to_df_state(1).loc[1, ("internalmassarea", "0")] == pytest.approx(237.5, rel=0, abs=0)
-
-
-@pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize(
-    "key,preferred,older",
+    ("field", "newer", "older"),
     [
         ("roughness_sublayer", "rsl_method", "diagmethod"),
+        ("roughness_sublayer", "rslmethod", "diagmethod"),
         ("roughness_sublayer_level", "rsl_level", "localclimatemethod"),
-        ("fraction_heat_capacity_roof_external", "roof_outer_heat_capacity_fraction", "Roofx1"),
-        ("fraction_heat_capacity_wall_external", "wall_outer_heat_capacity_fraction", "Wallx1"),
-        ("temperature_air_indoor_initial", "initial_indoor_temperature", "IndoorAirStartTemperature"),
-        ("temperature_air_outdoor_initial", "initial_outdoor_temperature", "OutdoorAirStartTemperature"),
-        ("fraction_heat_capacity_roof_external", "fraction_roof_heat_capacity_outer", "Roofx1"),
-        ("fraction_heat_capacity_wall_external", "fraction_wall_heat_capacity_outer", "Wallx1"),
     ],
 )
-def test_r5_reader_priority(key, preferred, older, reverse):
-    pairs = [(preferred, 2), (older, 1)]
-    raw = dict(reversed(pairs) if reverse else pairs)
-    if key == "roughness_sublayer":
-        assert resolve_rsl_code(raw) == 2
-    # Building aliases are outside the physics readers' namespace.
-    expected = 2 if key.startswith("roughness_sublayer") else None
-    assert (
-        pf.read_physics_key(raw, key),
-        PhysicsView(raw).read(key),
-        get_value_safe(raw, key),
-    ) == (expected, expected, 2)
-
-
-@pytest.mark.parametrize("reverse", [False, True])
-@pytest.mark.parametrize(
-    "preferred,other",
-    list(combinations(("soil_moisture_deficit", "smdmethod", "smd_method"), 2)),
-)
-def test_r5_soil_context_priority(preferred, other, reverse):
-    pairs = [(preferred, 1), (other, 0)]
-    physics = dict(reversed(pairs) if reverse else pairs)
-    context = cfg_mod.SUEWSConfig._resolve_scheme_context_kwargs({"model": {"physics": physics}})
-    assert context["soil_observed"] is True
-
-
-@pytest.mark.parametrize("literal", ["chanohm", "cpanohm", "kkanohm"])
-def test_r5_anohm_bridge_guard(literal):
-    assert _bridge_literal_hits(f"columns = [{literal!r}]") == [(1, literal)]
-
-
-def test_r5_subscript_attribute_guard():
-    source = 'dest["roughness_sublayer"] = source.rsl_method'
-    assert (1, "roughness_sublayer", "rsl_method") in _extract_string_pairs(source, "control.py")
-
-
-@pytest.mark.parametrize("keys", [("rslmethod", "diagmethod"), ("diagmethod", "rslmethod")])
-def test_r6_default_raw_reader_prefers_bridge_spelling(keys):
-    values = {"rslmethod": 2, "diagmethod": 1}
-    data = {key: values[key] for key in keys}
-    assert pf.read_renamed_key(data, "roughness_sublayer") == 2
-
-
-def test_r6_guard_detects_annotated_column_assignment():
-    source = 'dest["roughness_sublayer"]: int = source.rsl_method'
-    assert (1, "roughness_sublayer", "rsl_method") in _extract_string_pairs(source, "control.py")
-
-
-def test_r6_guard_detects_direct_same_name_fold():
-    source = 'nested["setpoint"] = raw.pop("setpoint")'
-    assert (1, "setpoint", "stebbs.setpoint") in _extract_string_pairs(source, "control.py")
-
-
-_SAMPLE_CONFIG = files("supy") / "sample_data" / "sample_config.yml"
-_SAMPLE_CACHE = yaml.safe_load(_SAMPLE_CONFIG.read_text(encoding="utf-8"))
-_RELEASE_2026_4 = _REPO_ROOT / "test" / "fixtures" / "release_configs" / "2026.4.3.yml"
-
-# ---------------------------------------------------------------------------
-# Guard 3: Each public route applies the ledger views once
-# ---------------------------------------------------------------------------
-
-
-class _CallLog(Counter):
-    def __init__(self):
-        super().__init__()
-        self.events = []
-        self.order = []
-        self.handler_depth = 0
-        self.fallback_depths = []
-
-
-@contextmanager
-def _profile_calls(
-    *targets: object,
-) -> Generator[_CallLog]:
-    """Profile only the selected Python functions, without replacing them."""
-    monitor = sys.monitoring
-    start, finish = monitor.events.PY_START, monitor.events.PY_RETURN
-    targets_by_code = {target.__code__: target for target in targets}
-    counts = _CallLog()
-
-    def on_call(code, _offset):
-        target = targets_by_code[code]
-        counts.events.append(target)
-        counts[target] += 1
-        if target is yu.apply_migration_handler:
-            counts.handler_depth += 1
-            counts.order.append(target)
-        elif target is readiness._resolve_config_model_from_raw:
-            counts.fallback_depths.append(counts.handler_depth)
-
-    def on_return(code, _offset, _result):
-        target = targets_by_code[code]
-        if target is yu.apply_migration_handler:
-            counts.handler_depth -= 1
-        else:
-            counts.order.append(target)
-
-    tool = next(index for index in range(6) if monitor.get_tool(index) is None)
-    monitor.use_tool_id(tool, "entry order")
-    try:
-        monitor.register_callback(tool, start, on_call)
-        monitor.register_callback(tool, finish, on_return)
-        for code in targets_by_code:
-            monitor.set_local_events(tool, code, start | finish)
-        yield counts
-    finally:
-        for code in targets_by_code:
-            monitor.set_local_events(tool, code, 0)
-        monitor.register_callback(tool, start, None)
-        monitor.register_callback(tool, finish, None)
-        monitor.free_tool_id(tool)
-
-
-def test_pr2a_converter_applies_ledger_views_once(tmp_path: Path) -> None:
-    """File conversion scans the ledger once before its migration chain."""
-    path = tmp_path / "older.yml"
-    path.write_text(_RELEASE_2026_4.read_text(encoding="utf-8"), encoding="utf-8")
-    with _profile_calls(*_ENTRY_CALLS, yu._run_migration) as calls:
-        yu.upgrade_yaml(path, tmp_path / "converted.yml", from_ver="2026.4.3")
-    _assert_entry_order(calls, migrate=True)
-    assert calls[yu._run_migration] == 1
-    assert calls.events.index(fn.find_spelling_clashes) < calls.events.index(yu._run_migration)
+def test_readers_of_raw_options_take_the_newest_name(field, newer, older):
+    for raw in ({newer: 2, older: 1}, {older: 1, newer: 2}):
+        assert pf.read_physics_key(raw, field) == 2
+        assert pf.read_renamed_key(raw, field) == 2
+        assert PhysicsView(raw).read(field) == 2
+        assert get_value_safe(raw, field) == 2
+        if field == "roughness_sublayer":
+            assert resolve_rsl_code(raw) == 2
 
 
 @pytest.mark.parametrize(
-    "route",
+    ("newer", "older"),
     [
-        "yaml",
-        "dict",
-        "converter",
-        "memory",
-        "mapping",
-        "published",
-        "cli",
-        "dryrun",
-        "helper",
+        ("soil_moisture_deficit", "smdmethod"),
+        ("smdmethod", "smd_method"),
     ],
 )
-@pytest.mark.parametrize("label", ["2026.6.dev24", CURRENT_SCHEMA_VERSION])
-def test_pr2a_public_routes_apply_ledger_views_once(tmp_path, route, label):
-    """Every accepting loader and validator scans once, before any conversion."""
-    cfg = _model_sample()
-    cfg["schema_version"] = label
-    if label != CURRENT_SCHEMA_VERSION:
-        cfg["model"]["physics"]["netradiationmethod"] = cfg["model"]["physics"].pop(
-            "net_radiation"
-        )
-    path = tmp_path / "input.yml"
-    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
-    targets = (
-        *_ENTRY_CALLS,
-        yu._migrate_2026_6_dev24_to_2026_6_dev25,
-    )
-    with _profile_calls(*targets) as calls:
-        if route == "yaml":
-            cfg_mod.SUEWSConfig.from_yaml(str(path))
-        elif route == "dict":
-            cfg_mod.SUEWSConfig.from_dict(cfg)
-        elif route == "converter":
-            yu.to_current_schema(cfg)
-        elif route in {"memory", "mapping", "published"}:
-            assert validate_config(
-                cfg if route == "mapping" else path, write_outputs=route == "published"
-            ).is_valid
-        elif route in {"cli", "dryrun"}:
-            result = CliRunner().invoke(
-                validate_cli,
-                [
-                    "--forcing",
-                    "off",
-                    "--format",
-                    "json",
-                    "--stop-on-error",
-                    *(["--dry-run"] if route == "dryrun" else []),
-                    str(path),
-                ],
-            )
-            assert result.exit_code == 0, result.output
-        else:
-            assert validate_single_file(path, {})[0]
-    _assert_entry_order(
-        calls, migrate=label != CURRENT_SCHEMA_VERSION,
-        scan_in_converter=route in {"yaml", "dict", "converter"},
-    )
-    if label != CURRENT_SCHEMA_VERSION:
-        migrate = yu._migrate_2026_6_dev24_to_2026_6_dev25
-        assert calls.events.index(fn.find_spelling_clashes) < calls.events.index(migrate)
-    assert calls[yu._migrate_2026_6_dev24_to_2026_6_dev25] == (
-        label != CURRENT_SCHEMA_VERSION
-    )
+def test_the_newest_soil_switch_says_whether_soil_moisture_is_observed(newer, older):
+    for physics in ({newer: 1, older: 0}, {older: 0, newer: 1}):
+        context = SUEWSConfig._resolve_scheme_context_kwargs({
+            "model": {"physics": physics}
+        })
+        assert context["soil_observed"] is True
 
 
-def _load_sample() -> dict:
-    return deepcopy(_SAMPLE_CACHE)
+# -- Two names for one field -------------------------------------------------
+
+#: By case: the label, the part under ``model``, the names that lose by the name
+#: that counts, and what the validator reads.
+CLASHES = {
+    "two older names": (
+        "2026.6.dev24",
+        {"physics": {"netradiationmethod": 2, "net_radiation_method": 3}},
+        {"physics.net_radiation_method": {"physics.netradiationmethod"}},
+        {"physics": {"net_radiation_method": 3}},
+    ),
+    "three names, two older": (
+        NOW,
+        {"physics": {"snow": 0, "snow_use": 1, "snowuse": 1}},
+        {"physics.snow": {"physics.snow_use", "physics.snowuse"}},
+        {"physics": {"snow": 0}},
+    ),
+    "a block under two names": (
+        NOW,
+        {"control": {"output_file": {"path": "a"}, "output": {"dir": "b"}}},
+        {"control.output": {"control.output_file"}},
+        {"control": {"output": {"dir": "b"}}},
+    ),
+    "a block that holds a field twice": (
+        NOW,
+        {"control": {"output_file": {"path": "a", "dir": "b"}}},
+        {"control.output_file.dir": {"control.output_file.path"}},
+        {"control": {"output_file": {"dir": "b"}}},
+    ),
+    "both": (
+        "2026.6.dev24",
+        {"control": {"output_file": {"path": "a", "dir": "b"}, "output": {}}},
+        {
+            "control.output_file.dir": {"control.output_file.path"},
+            "control.output": {"control.output_file"},
+        },
+        {"control": {"output": {}}},
+    ),
+    "an older name for another field": (
+        NOW,
+        {"control": {"output_file": "a", "output": {"dir": "b"}}},
+        {},
+        {"control": {"output_file": "a", "output": {"dir": "b"}}},
+    ),
+    "a field that moved into a block": (
+        "2026.6.5",
+        {"control": {"forcing_file": "a", "forcing": {"file": "b"}}},
+        {"control.forcing.file": {"control.forcing_file"}},
+        {"control": {"forcing": {"file": "b"}}},
+    ),
+    "a field that was renamed and then moved": (
+        "2026.6.dev24",
+        {"physics": {"rcmethod": 0, "stebbs": {"capacitance": 1}}},
+        {"physics.stebbs.capacitance": {"physics.rcmethod"}},
+        {"physics": {"stebbs": {"capacitance": 1}}},
+    ),
+    "two older names beside the block": (
+        "2026.6.5",
+        {
+            "physics": {
+                "stebbs": {"enabled": True},
+                "rcmethod": 0,
+                "outer_cap_fraction": 1,
+            }
+        },
+        {"physics.outer_cap_fraction": {"physics.rcmethod"}},
+        {"physics": {"stebbs": {"enabled": True, "capacitance": 1}}},
+    ),
+    "a field with two older names in a block": (
+        "2026.6.dev27",
+        {"physics": {"stebbs": {"parameters": 1, "parameter_source": 2}}},
+        {"physics.stebbs.parameter_source": {"physics.stebbs.parameters"}},
+        {"physics": {"stebbs": {"parameter_source": 2}}},
+    ),
+    "two switches that became a block": (
+        "2026.6.dev24",
+        {"physics": {"stebbs_method": 2, "stebbsmethod": 0}},
+        {"physics.stebbs_method": {"physics.stebbsmethod"}},
+        {"physics": {"stebbs_method": 2}},
+    ),
+    "a code, before the switch became a block": (
+        "2026.4",
+        {"physics": {"stebbs": 0, "stebbs_method": 1}},
+        {"physics.stebbs": {"physics.stebbs_method"}},
+        {"physics": {"stebbs": 0}},
+    ),
+    "the block and its switch": (
+        "2026.5",
+        {"physics": {"stebbs": {"enabled": False}, "stebbs_method": 1}},
+        {"physics.stebbs.enabled": {"physics.stebbs_method"}},
+        {"physics": {"stebbs": {"enabled": False}}},
+    ),
+    "the block without its switch": (
+        "2026.5",
+        {"physics": {"stebbs": {"capacitance": 1}, "stebbs_method": 1}},
+        {"physics.stebbs": {"physics.stebbs_method"}},
+        {"physics": {"stebbs": {"capacitance": 1}}},
+    ),
+    "an option at three places": (
+        "2026.5",
+        {
+            "physics": {
+                "storage_heat": {"ohm": {"include_qf": False}},
+                "storage_heat_method": {"scheme": 1, "ohm_inc_qf": True},
+                "ohm_inc_qf": 0,
+            }
+        },
+        {
+            "physics.storage_heat.ohm.include_qf": {
+                "physics.storage_heat_method.ohm_inc_qf",
+                "physics.ohm_inc_qf",
+            },
+            "physics.storage_heat": {"physics.storage_heat_method"},
+        },
+        {"physics": {"storage_heat": {"ohm": {"include_qf": False}}}},
+    ),
+    "an option that moves into an empty block": (
+        NOW,
+        {
+            "physics": {
+                "storage_heat": {"ohm": {}},
+                "storage_heat_method": {"ohm": {"include_qf": False}},
+            }
+        },
+        {"physics.storage_heat": {"physics.storage_heat_method"}},
+        {"physics": {"storage_heat": {"ohm": {"include_qf": False}}}},
+    ),
+    "an option that only the older block gives": (
+        NOW,
+        {
+            "physics": {
+                "storage_heat": {"scheme": "ohm"},
+                "storage_heat_method": {"ohm": {"include_qf": False}},
+                "ohm_inc_qf": True,
+            }
+        },
+        {
+            "physics.storage_heat_method.ohm.include_qf": {"physics.ohm_inc_qf"},
+            "physics.storage_heat": {"physics.storage_heat_method"},
+        },
+        {"physics": {"storage_heat": {"value": "ohm"}, "ohm_inc_qf": "exclude"}},
+    ),
+    "the same, beside a code inside the block": (
+        "2026.6.dev32",
+        {
+            "physics": {
+                "storage_heat": {"ohm": {"value": 1}},
+                "storage_heat_method": {"ohm": {"include_qf": False}},
+            }
+        },
+        {"physics.storage_heat": {"physics.storage_heat_method"}},
+        {"physics": {"storage_heat": {"ohm": {"value": 1}}, "ohm_inc_qf": "exclude"}},
+    ),
+    "an older option in the older block, beside a code": (
+        "2026.6.5",
+        {
+            "physics": {
+                "storage_heat": 1,
+                "storage_heat_method": {"ohm": {"ohmincqf": 0}},
+            }
+        },
+        {"physics.storage_heat": {"physics.storage_heat_method"}},
+        {"physics": {"storage_heat": 1, "ohm_inc_qf": 0}},
+    ),
+}
 
 
-def _model_sample():
-    """Keep the sample physics and site values without citations or unused schedules."""
-
-    def without_refs(node):
-        if isinstance(node, dict):
-            return {k: without_refs(v) for k, v in node.items() if k != "ref"}
-        if isinstance(node, list):
-            return [without_refs(v) for v in node]
+def _reversed(node):
+    """The same mappings with their keys in the opposite order."""
+    if not isinstance(node, dict):
         return node
-
-    cfg = _load_sample()
-    props = cfg["sites"][0]["properties"]
-    for key in ("stebbs", "building_archetype", "irrigation", "lumps", "spartacus"):
-        props.pop(key, None)
-    return without_refs(cfg)
+    return {key: _reversed(node[key]) for key in reversed(node)}
 
 
-@pytest.mark.parametrize("route", ["cli", "library"])
-def test_published_updated_yaml_writes_current_spelling_after_older_schema_conversion(
-    tmp_path: Path,
-    route: str,
-) -> None:
-    """An older-labelled file is converted once at entry; the published YAML keeps the current spelling."""
-    case_dir = tmp_path / "case_older"
-    case_dir.mkdir()
-    older_doc = _model_sample()
-    older_doc["schema_version"] = "2026.6.dev24"
-    older_doc["model"]["physics"]["netradiationmethod"] = older_doc["model"][
-        "physics"
-    ].pop("net_radiation")
-    older_path = case_dir / "older_dev24.yml"
-    older_path.write_text(yaml.safe_dump(older_doc, sort_keys=False), encoding="utf-8")
-
-    if route == "cli":
-        result = CliRunner().invoke(
-            validate_cli,
-            ["--forcing", "off", "--format", "json", str(older_path)],
-        )
-        assert result.exit_code == 0, result.output
-    else:
-        report = validate_config(older_path, write_outputs=True)
-        assert report.is_valid
-
-    updated_path = older_path.with_name(f"updated_{older_path.name}")
-    assert updated_path.exists(), list(case_dir.iterdir())
-    published_doc = yaml.safe_load(updated_path.read_text(encoding="utf-8"))
-    assert published_doc["schema_version"] == CURRENT_SCHEMA_VERSION
-    assert "net_radiation" in published_doc["model"]["physics"]
-    assert "netradiationmethod" not in published_doc["model"]["physics"]
+def _enter(document):
+    """Start a validation of *document*: settle its names and convert it."""
+    return engine._prepare_validation_entry(document, document, None, first_phase="A")
 
 
-def test_unified_pipelines_report_ledger_ranked_clashes(tmp_path: Path) -> None:
-    """Unified publication reports clashes and retains both written spellings."""
-    base = _model_sample()
-    base["model"]["physics"]["netradiationmethod"] = 3
-    base["model"]["physics"]["net_radiation"] = 3
-
-    mem_path = tmp_path / "clash_mem.yml"
-    mem_path.write_text(yaml.safe_dump(base, sort_keys=False), encoding="utf-8")
-    rep = validate_config(mem_path)
-    assert any(
-        i.rule_id == "spelling_clash" and i.code == "field.spelling_clash"
-        for i in rep.errors
-    )
-
-    dir_cli = tmp_path / "cli_clash"
-    dir_cli.mkdir()
-    path_cli = dir_cli / "clash_cli.yml"
-    path_cli.write_text(yaml.safe_dump(base, sort_keys=False), encoding="utf-8")
-    res_cli = CliRunner().invoke(
-        validate_cli,
-        ["--forcing", "off", "--format", "json", str(path_cli)],
-    )
-    assert res_cli.exit_code != 0, res_cli.output
-    report_json = json.loads(
-        path_cli.with_name(f"report_{path_cli.stem}.json").read_text(encoding="utf-8")
-    )
-    rules_cli = {issue.get("rule_id") for issue in report_json.get("findings", [])}
-    assert "spelling_clash" in rules_cli, rules_cli
-    updated_cli = yaml.safe_load(
-        path_cli.with_name(f"updated_{path_cli.name}").read_text(encoding="utf-8")
-    )
-    assert "netradiationmethod" in updated_cli["model"]["physics"]
-    assert "net_radiation" in updated_cli["model"]["physics"]
-
-
-def test_clash_suppresses_science_fixes(tmp_path: Path) -> None:
-    """Science-fix publication retains raw values when a spelling clash exists."""
-    base = _load_sample()
-    base["model"]["physics"].update(netradiationmethod=3, net_radiation={"narp": {"ldown": "air"}})
-    dir_b = tmp_path / "cli_b"
-    dir_b.mkdir()
-    path_b = dir_b / "clash_b.yml"
-    cfg_b = deepcopy(base)
-    # Introduce an auto-fixable issue (sfr sum != 1) alongside the clash.
-    cfg_b["sites"][0]["properties"]["land_cover"]["paved"]["sfr"]["value"] = 0.99
-    path_b.write_text(yaml.safe_dump(cfg_b, sort_keys=False), encoding="utf-8")
-    res_b = CliRunner().invoke(
-        validate_cli,
-        [
-            "--forcing",
-            "off",
-            "--science-fixes",
-            "apply",
-            "--format",
-            "json",
-            str(path_b),
-        ],
-    )
-    assert res_b.exit_code != 0, res_b.output
-    report_b_json = json.loads(
-        path_b.with_name(f"report_{path_b.stem}.json").read_text(encoding="utf-8")
-    )
-    rules_b = {issue.get("rule_id") for issue in report_b_json.get("findings", [])}
-    assert "spelling_clash" in rules_b, rules_b
-    applied_fixes_b = [
-        issue
-        for issue in report_b_json.get("findings", [])
-        if issue.get("fix_applied") is True
-    ]
-    assert applied_fixes_b == [], applied_fixes_b
-
-    updated_b = yaml.safe_load(
-        path_b.with_name(f"updated_{path_b.name}").read_text(encoding="utf-8")
-    )
-    assert {"netradiationmethod", "net_radiation"} <= updated_b["model"][
-        "physics"
-    ].keys()
-    mem_path = tmp_path / "memory.yml"
-    mem_path.write_text(yaml.safe_dump(base), encoding="utf-8")
-    report = validate_config(mem_path, write_outputs=True)
-    assert any(
-        i.rule_id == "spelling_clash"
-        and i.code == "field.spelling_clash"
-        for i in report.errors
-    )
-    published = yaml.safe_load(
-        mem_path.with_name(f"updated_{mem_path.name}").read_text(encoding="utf-8")
-    )
-    assert {"netradiationmethod", "net_radiation"} <= published["model"][
-        "physics"
-    ].keys()
-
-
-_ENTRY_CALLS = (
-    engine.find_spelling_clashes,
-    fn.find_spelling_clashes,
-    yu.to_current_schema,
-    yu.apply_migration_handler,
-)
-
-
-def _assert_entry_order(calls, *, migrate, scan_in_converter=False):
-    for scan in (engine.find_spelling_clashes, fn.find_spelling_clashes):
-        assert calls[scan] == 1
-        if migrate:
-            assert calls[yu.apply_migration_handler] > 0
-            assert calls.order.index(scan) < calls.order.index(yu.apply_migration_handler)
-        else:
-            assert calls[yu.apply_migration_handler] == 0
-    assert calls[yu.to_current_schema] <= 1
-    if migrate and calls[yu.to_current_schema]:
-        converter = calls.events.index(yu.to_current_schema)
-        scan = calls.events.index(engine.find_spelling_clashes)
-        assert (converter < scan) == scan_in_converter
-
-
-@pytest.fixture
-def ranked_models(monkeypatch):
-    """Capture the actual pre-migration winners before any handler can edit them."""
-    ranked = []
-    original = engine._ranked_copy
-
-    def record(data, clashes):
-        result = original(data, clashes)
-        ranked.append(deepcopy(result.document["model"]))
-        return result
-
-    monkeypatch.setattr(engine, "_ranked_copy", record)
-    return ranked
-
-
-@pytest.mark.parametrize("loser", ["model.physics.snow_use"])
 @pytest.mark.parametrize(
-    "keep_going,snow,label,route,mode",
+    ("label", "model", "losers", "read"), CLASHES.values(), ids=CLASHES
+)
+def test_the_newest_name_counts(label, model, losers, read):
+    for written in (model, _reversed(model)):
+        document = {"schema_version": label, "model": written}
+        before = deepcopy(document)
+        entry = _enter(document)
+        # A list, so that a clash which is found twice is seen.
+        assert sorted((c.keep, sorted(c.removals)) for c in entry.clashes) == sorted(
+            (f"model.{winner}", sorted(f"model.{name}" for name in names))
+            for winner, names in losers.items()
+        )
+        assert entry.ranked == {"schema_version": label, "model": read}
+        # The rules read what a file with only the newest names converts to.
+        assert entry.document == to_current_schema(entry.ranked).document
+        # The converter leaves the choice to the author of the file.
+        if losers:
+            with pytest.raises(YamlSpellingClashError):
+                to_current_schema(document)
+        assert document == before
+
+
+@pytest.mark.parametrize(
+    ("control", "converted", "note"),
     [
-        (False, 1, CURRENT_SCHEMA_VERSION, "memory", "public"),
-        (True, 0, "2026.6.5", "memory", "dev"),
-        (True, 1, "2026.6.dev24", "memory", "dev"),
-        (True, 0, "2026.6.5", "memory", "public"),
-        (True, 0, "2026.6.dev24", "mapping", "dev"),
-        (False, 1, CURRENT_SCHEMA_VERSION, "mapping", "public"),
-        (True, 1, "2026.6.5", "mapping", "dev"),
-        (False, 0, "2026.6.5", "staged", "public"),
-        (True, 1, "2026.6.dev24", "staged", "dev"),
-        (False, 1, CURRENT_SCHEMA_VERSION, "staged", "public"),
-        (True, 1, "2026.6.5", "cli", "dev"),
-        (False, 0, "2026.6.dev24", "cli", "public"),
-        (True, 0, CURRENT_SCHEMA_VERSION, "cli", "public"),
-        (True, 1, "2026.6.5", "cli", "public"),
+        (
+            {"output_file": {"path": "a", "format": "txt"}},
+            {"output": {"dir": "a", "format": "txt"}},
+            "moved model.control.output_file -> model.control.output",
+        ),
+        (
+            {"output_file": "a.txt", "output": {"dir": "b"}},
+            {"output": {"dir": "b"}},
+            "dropped model.control.output_file: model.control.output is also given",
+        ),
+        ({"output_file": "a.txt"}, {}, "dropped model.control.output_file string"),
     ],
 )
-def test_policy_clashes_rank_raw_spellings_once(
-    tmp_path, keep_going, snow, label, route, mode, loser, ranked_models
+def test_the_older_output_option_is_moved_or_dropped_with_a_note(
+    control, converted, note
 ):
-    """All routes judge policy on the public winner and retain clash evidence."""
-    cfg = _model_sample()
-    cfg["schema_version"] = label
-    cfg["model"]["physics"].update(snow=snow, snow_use=1 - snow)
-    path = tmp_path / "policy.yml"
-    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
-    with _profile_calls(*_ENTRY_CALLS) as calls:
-        if route == "cli":
-            result = CliRunner().invoke(
-                validate_cli,
-                [
-                    "--mode",
-                    mode,
-                    "--forcing",
-                    "off",
-                    "--format",
-                    "json",
-                    "--continue-on-error" if keep_going else "--stop-on-error",
-                    str(path),
-                ],
-            )
-            assert result.exit_code == 1, result.output
-            payload = json.loads(result.stdout)
-            findings = payload["data"]["validation_report"]["findings"]
-            rule_ids = [f.get("rule_id") for f in [*payload["errors"], *findings]]
-            assert [(e["rule_id"], e["yaml_path"]) for e in payload["errors"]
-                    if e["rule_id"] == "spelling_clash"] == [
-                ("spelling_clash", loser)
-            ]
-            restricted = "experimental_features" in rule_ids
-            if mode == "public":
-                assert restricted == bool(snow), payload
-            else:
-                dev_exp = [
-                    f for f in findings
-                    if f["rule_id"] == "experimental_features" and f["severity"] in {"WARNING", "INFO"}
-                ]
-                assert bool(dev_exp) == bool(snow), payload
-        else:
-            report = validate_config(
-                cfg if route == "mapping" else path,
-                mode=mode,
-                forcing="off",
-                continue_on_error=keep_going,
-                write_outputs=route == "staged",
-            )
-            issues = [i for phase in report.phases for i in phase.issues]
-            assert [(i.rule_id, i.yaml_path) for i in issues if i.rule_id == "spelling_clash"] == [
-                ("spelling_clash", loser)
-            ]
-            assert any(
-                i.code == "scheme.experimental" and i.severity == "ERROR" for i in issues
-            ) == (bool(snow) and mode == "public")
-            if mode == "dev":
-                assert any(
-                    i.code == "scheme.experimental" and i.severity == "WARNING"
-                    for i in issues
-                ) == bool(snow)
-            assert not any(
-                i.code == "document.schema_unsupported"
-                or (i.code == "field.omitted" and i.yaml_path == "schema_version")
-                for i in issues
-            )
-            assert "".join(p.phase for p in report.phases) == (
-                "ABC" if keep_going else "A"
-            )
-    _assert_entry_order(calls, migrate=label != CURRENT_SCHEMA_VERSION)
-    [checked] = ranked_models
-    assert checked["physics"]["snow"] == snow
-    assert "snow_use" not in checked["physics"]
+    """It was a block, or the name of a file that was never written."""
+    document = {"schema_version": "2026.6.dev24", "model": {"control": control}}
+    current = to_current_schema(document)
+    assert current.document["model"]["control"] == converted
+    [told] = current.advisories
+    assert note in told
 
 
-@pytest.mark.parametrize(
-    "label,kind", [("2026.6.5", "forcing"), ("2026.6.dev24", "emissions")]
-)
-def test_old_schema_clashes_survive_conversion(tmp_path, label, kind, ranked_models):
-    """Conversion reports a clash once even for folded keys."""
-    cfg = _model_sample()
-    cfg["schema_version"] = label
-    if kind == "forcing":
-        cfg["model"]["control"].update(
-            forcing_file="loser.txt", forcing={"file": "winner.txt"}
-        )
-    else:
-        cfg["model"]["physics"].update(emissions=0, emissions_method=1)
-    path = tmp_path / "older.yml"
-    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
-    with _profile_calls(*_ENTRY_CALLS) as calls:
-        report, document = engine.ValidationEngine()._validate_in_memory(
-            path,
-            mode_norm="public",
-            forcing_norm="off",
-            fixes_norm="suggest",
-            continue_on_error=True,
-            want_document=True,
-        )
-    assert document is not None
-    _assert_entry_order(calls, migrate=True)
-    issues = [i for phase in report.phases for i in phase.issues]
-    expected = "control.forcing_file" if kind == "forcing" else "physics.emissions_method"
-    assert [i.yaml_path for i in issues if i.rule_id == "spelling_clash"] == [
-        f"model.{expected}"
-    ]
-    [checked] = ranked_models
-    published = yaml.safe_load(document.text)["model"]
-    for model, emissions in ((checked, 0), (published, "observed")):
-        if kind == "forcing":
-            assert model["control"]["forcing"]["file"] == "winner.txt"
-            assert "forcing_file" not in model["control"]
-        else:
-            assert model["physics"]["emissions"] == emissions
-            assert "emissions_method" not in model["physics"]
-    assert not any(
-        i.rule_id == "schema_version"
-        or i.code == "document.schema_unsupported"
-        or (i.code == "field.omitted" and i.yaml_path == "schema_version")
-        for i in issues
-    )
+def test_the_newest_name_counts_in_a_site():
+    paved = {"soil_store_capacity": 1, "soilstorecap": 2}
+    cover = {"land_cover": {"paved": paved}}
+    entry = _enter({"schema_version": NOW, "sites": [{"properties": cover}]})
+    [clash] = entry.clashes
+    place = "sites[0].properties.land_cover.paved"
+    assert clash.keep == f"{place}.soil_store_capacity"
+    assert clash.removals == (f"{place}.soilstorecap",)
+    [site] = entry.ranked["sites"]
+    assert site["properties"]["land_cover"]["paved"] == {"soil_store_capacity": 1}
 
 
-@pytest.mark.parametrize(
-    "case,loser,winner,expected",
-    [
-        ("legacy_pair", "physics.netradiationmethod", "physics.net_radiation_method", 3),
-        ("renamed_parent", "control.output_file.path", "control.output_file.dir", "new"),
-        ("parent_pair", "control.output_file", "control.output", {"dir": "new"}),
-        ("stebbs_old", "physics.capacitance", "physics.stebbs.capacitance", 1),
-        ("stebbs_current", "physics.capacitance", "physics.stebbs.capacitance", 1),
-    ],
-)
-def test_entry_clash_regressions(
-    tmp_path, case, loser, winner, expected, ranked_models
-):
-    cfg = _model_sample()
-    cfg["schema_version"] = (
-        CURRENT_SCHEMA_VERSION if case == "stebbs_current" else "2026.6.dev24"
-    )
-    physics = cfg["model"]["physics"]
-    control = cfg["model"]["control"]
-    if case == "legacy_pair":
-        physics.pop("net_radiation")
-        physics.update(netradiationmethod=2, net_radiation_method=3)
-    elif case == "renamed_parent":
-        control.pop("output", None)
-        control["output_file"] = {"path": "old", "dir": "new"}
-    elif case == "parent_pair":
-        control.update(output_file={"path": "old"}, output={"dir": "new"})
-    else:
-        physics["capacitance"] = 0
-        physics["stebbs"]["capacitance"] = 1
-    path = tmp_path / "clash.yml"
-    path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
-    result = CliRunner().invoke(
-        validate_cli,
-        ["--forcing", "off", "--format", "json", str(path)],
-    )
-    assert result.exit_code == 1, result.output
-    payload = json.loads(result.stdout)
-    rule_ids = [e["rule_id"] for e in payload["errors"]]
-    assert rule_ids.count("spelling_clash") == 1
-    assert [e["yaml_path"] for e in payload["errors"] if e["rule_id"] == "spelling_clash"] == [
-        f"model.{loser}"
-    ]
-    [checked] = ranked_models
-    retained = checked
-    for key in winner.split("."):
-        retained = retained[key]
-    assert retained == expected
-    parent = checked
-    *parts, lost_key = loser.split(".")
-    for key in parts:
-        parent = parent[key]
-    assert lost_key not in parent
-    if case != "stebbs_current":
-        issues = payload["data"]["validation_report"]["findings"]
-        warnings = [i["rule_id"] for i in issues if i["severity"] == "WARNING"]
-        assert warnings.count("schema_converted") == 1
-    assert "schema_version" not in rule_ids
+# -- What a clash does to a validation ---------------------------------------
+
+SNOW_TWICE = {"model.physics.snow": "disabled", "model.physics.snow_use": "enabled"}
 
 
-@pytest.mark.parametrize("route", ["yaml", "dict", "converter"])
-@pytest.mark.parametrize("label", ["2026.6.dev24", CURRENT_SCHEMA_VERSION, None])
-def test_loader_entry_clash_rejection_once(tmp_path, route, label):
-    cfg = _model_sample()
-    if label is None:
-        cfg.pop("schema_version")
-    else:
-        cfg["schema_version"] = label
-    cfg["model"]["control"].update(forcing_file="old.txt", forcing={"file": "new.txt"})
-    path = tmp_path / "clash.yml"
-    path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
-    with (
-        _profile_calls(*_ENTRY_CALLS) as calls,
-        pytest.raises((ValueError, yu.YamlUpgradeError), match="forcing_file"),
-    ):
-        if route == "yaml":
-            cfg_mod.SUEWSConfig.from_yaml(str(path))
-        elif route == "dict":
-            cfg_mod.SUEWSConfig.from_dict(cfg)
-        else:
-            yu.to_current_schema(cfg)
-    _assert_entry_order(calls, migrate=False)
-
-
-def _clash_path(tmp_path, cfg):
-    path = tmp_path / "clash.yml"
-    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+def _write(tmp_path, document):
+    path = tmp_path / "input.yml"
+    path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
     return path
 
 
-@pytest.mark.parametrize("case", ["flat", "nested", "ohm", "snow"])
-def test_competing_spellings(tmp_path, case):
-    cfg = _load_sample()
-    cfg["schema_version"] = "2026.6.5"
-    physics = cfg["model"]["physics"]
-    block = physics
-    if case == "flat":
-        physics["stebbs"].pop("capacitance", None)
-        written = {"rcmethod": 0, "outer_cap_fraction": 1}
-    elif case == "nested":
-        block = physics["stebbs"]
-        written = {"outer_cap_fraction": 0, "capacitance": 1}
-    elif case == "ohm":
-        written = {"storage_heat": {"scheme": 1, "ohm_inc_qf": 1}, "ohm_inc_qf": 0}
-    else:
-        written = {"snow": 0, "snow_use": 1, "snowuse": 1}
-    block.update(written)
-    path = _clash_path(tmp_path, cfg)
-    report, _ = engine.validate_for_publication(path, forcing="off")
-    clashes = [i for i in report.errors if i.rule_id == "spelling_clash"]
-    assert len(clashes) == 1
-    assert not any(i.rule_id == "schema_version" for i in report.errors)
-    for name in written:
-        assert name in clashes[0].message
+def _publish(source, **options):
+    """Validate the file *source*: return the report and the file that is written."""
+    report = validate_config(source, forcing="off", write_outputs=True, **options)
+    updated = source.with_name(f"updated_{source.name}")
+    return report, updated.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("label", [CURRENT_SCHEMA_VERSION, "2026.6.dev24"])
-@pytest.mark.parametrize("mismatch", [True, False])
-def test_pr2a_r5_rejected_checkpoint(tmp_path, label, monkeypatch, mismatch):
-    snapshots = []
-    resolve = readiness._resolve_config_model_from_raw
-
-    def record(raw_data, **kwargs):
-        snapshots.append(deepcopy(raw_data))
-        return resolve(raw_data, **kwargs)
-
-    monkeypatch.setattr(readiness, "_resolve_config_model_from_raw", record)
-    cfg = _model_sample()
-    cfg["schema_version"] = label
-    cfg["model"]["control"]["tstep"] = "invalid"
-    cfg["model"]["physics"].update(snow="disabled", snow_use="enabled")
-    path = _clash_path(tmp_path, cfg)
-    checkpoint = SUEWSCheckpoint(
-        checkpoint_schema_version=CURRENT_CHECKPOINT_SCHEMA_VERSION,
-        last_timestamp="2012-01-01T00:30:00",
-        grid_states={(999 if mismatch else 1): json.dumps({"state": {"members": {}}})},
-    )
-    checkpoint.validate_for_continuation()
-    with _profile_calls(
-        *_ENTRY_CALLS,
-        readiness._resolve_config_model_from_raw,
-    ) as calls:
-        result = validate_config(path, forcing="off", checkpoint=checkpoint)
-    [snapshot] = snapshots
-    assert snapshot["schema_version"] == CURRENT_SCHEMA_VERSION
-    assert snapshot["model"]["control"]["tstep"] == "invalid"
-    physics = snapshot["model"]["physics"]
-    assert physics["snow"] == "disabled"
-    assert {"snow_use", "snowuse"}.isdisjoint(physics)
-    assert any(
-        issue.code == "runtime.restart_grid_mismatch"
-        for phase in result.phases for issue in phase.issues
-    ) is mismatch
-    assert calls[readiness._resolve_config_model_from_raw] == 1
-    _assert_entry_order(calls, migrate=label != CURRENT_SCHEMA_VERSION)
-    assert calls.fallback_depths == [0]
-    fallback = calls.events.index(readiness._resolve_config_model_from_raw)
-    assert all(calls.events.index(scan) < fallback for scan in _ENTRY_CALLS[:2])
-    if label != CURRENT_SCHEMA_VERSION:
-        assert max(i for i, event in enumerate(calls.events) if event is yu.apply_migration_handler) < fallback
-    issues = [i for phase in result.phases for i in phase.issues]
-    assert any(i.rule_id == "spelling_clash" for i in issues)
+def _found(report):
+    return [(issue.rule_id, issue.code, issue.yaml_path) for issue in report.errors]
 
 
-def test_malformed_cli(tmp_path):
-    path = _clash_path(tmp_path, {"schema_version": "2026.6.dev8", "model": None})
-    result = CliRunner().invoke(validate_cli, ["--format", "json", str(path)])
-    assert result.exit_code == 1
-    payload = json.loads(result.stdout)
-    assert payload["status"] == "error"
-    assert payload["errors"][0]["rule_id"] == "schema_version"
-    assert "model must be a mapping" in payload["errors"][0]["message"]
+CLASH = ("spelling_clash", "field.spelling_clash", "model.physics.snow_use")
 
 
-@pytest.mark.parametrize("route", ["engine", "cli", "library"])
-def test_unreadable_label(tmp_path, route):
-    cfg = _load_sample()
-    cfg["schema_version"] = "unreadable"
-    cfg["model"]["physics"].update(snow="disabled", snow_use="enabled")
-    path = _clash_path(tmp_path, cfg)
-    if route == "engine":
-        report, document = engine.validate_for_publication(path)
-        rule_ids = [i.rule_id for i in report.errors]
-    elif route == "library":
-        report = validate_config(path, write_outputs=True)
-        rule_ids = [i.rule_id for i in report.errors]
-    else:
-        result = CliRunner().invoke(
-            validate_cli, ["--format", "json", str(path)]
-        )
-        assert result.exit_code == 1
-        rule_ids = [e["rule_id"] for e in json.loads(result.stdout)["errors"]]
-    assert sorted(rule_ids) == ["schema_version", "spelling_clash"]
-
-    if route == "engine":
-        assert document is not None
-        text = document.text
-    else:
-        [updated] = tmp_path.glob("updated*.yml")
-        text = updated.read_text(encoding="utf-8")
-    assert text == path.read_text(encoding="utf-8")
-    assert yaml.safe_load(text)["model"]["physics"] == cfg["model"]["physics"]
+def test_a_clash_is_reported_and_the_file_stays_as_it_is(tmp_path):
+    """Nothing is renamed or repaired while the author still has to choose a name."""
+    document = sample_with(SNOW_TWICE)
+    source = _write(tmp_path, document)
+    report, published = _publish(source, science_fixes="apply")
+    assert CLASH in _found(report)
+    [clash] = [issue for issue in report.errors if issue.rule_id == "spelling_clash"]
+    assert "'snow'" in clash.message
+    assert not any(issue.applied_fix for issue in report.issues)
+    assert yaml.safe_load(published) == document
 
 
-def test_clash_snapshot(tmp_path, monkeypatch):
-    cfg = _load_sample()
-    cfg["model"]["physics"].update(snow="disabled", snow_use="enabled")
-    path = _clash_path(tmp_path, cfg)
-    original = Path.read_text
-    reads = []
+def test_a_short_list_is_filled_up_and_nothing_else_changes(tmp_path):
+    height = "sites[0].properties.vertical_layers.height"
+    edits = SNOW_TWICE | {
+        "model.physics.storage_heat": "ehc",
+        f"{height}.value": [0, 9],
+    }
+    source = _write(tmp_path, sample_with(edits))
+    written, noted = source.read_text(encoding="utf-8"), "tstep: 300  # five minutes"
+    source.write_text(written.replace("tstep: 300", noted), encoding="utf-8")
+    report, published = _publish(source)
+    short = "vertical_layer_dimensions", "vertical_layers.dimension_mismatch", height
+    assert {CLASH, short} <= {*_found(report)}
+    assert noted in published
+    filled = edits | {f"{height}.value": [0, 9, None, None]}
+    assert yaml.safe_load(published) == sample_with(filled)
 
-    def read_text(self, *args, **kwargs):
-        if self == path:
-            reads.append(self)
-        return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_text", read_text)
-    validate_config(path, forcing="off", write_outputs=True)
-    assert reads == [path]
-    assert yaml.safe_load(next(tmp_path.glob("updated*.yml")).read_text(encoding="utf-8")) == cfg
-
-
-@pytest.mark.parametrize("route", ["yaml", "dict", "converter"])
-def test_mixed_ohm_rejected_before_migration(tmp_path, route):
-    cfg = _load_sample()
-    cfg["schema_version"] = "2026.5"
-    cfg["model"]["physics"]["storage_heat"]["ohm_inc_qf"] = 1
-    path = _clash_path(tmp_path, cfg)
-    with (
-        _profile_calls(*_ENTRY_CALLS) as calls,
-        pytest.raises((ValueError, yu.YamlUpgradeError)) as caught,
+@pytest.mark.parametrize("mode", ["public", "dev"])
+def test_the_name_that_counts_decides_the_other_findings(mode):
+    """Snow is experimental: refused in public mode, noted in development mode."""
+    severity = {"public": "ERROR", "dev": "WARNING"}[mode]
+    for snow, snow_use, noted in (
+        ("enabled", "disabled", [severity]),
+        ("disabled", "enabled", []),
     ):
-        if route == "yaml":
-            cfg_mod.SUEWSConfig.from_yaml(str(path))
-        elif route == "dict":
-            cfg_mod.SUEWSConfig.from_dict(cfg)
-        else:
-            yu.to_current_schema(cfg)
-    _assert_entry_order(calls, migrate=False)
-    assert "storage_heat.ohm.include_qf" in str(caught.value)
-    assert "storage_heat.ohm_inc_qf" in str(caught.value)
+        document = sample_with({
+            "model.physics.snow": snow,
+            "model.physics.snow_use": snow_use,
+        })
+        report = validate_config(document, mode=mode)
+        assert CLASH in _found(report)
+        assert [
+            issue.severity
+            for issue in report.issues
+            if issue.code == "scheme.experimental"
+        ] == noted
 
 
-def test_retired_stebbs_aliases(tmp_path):
-    cfg = _load_sample()
-    cfg["schema_version"] = "2026.6.dev27"
-    block = cfg["model"]["physics"]["stebbs"]
-    block.update(parameters=1, parameter_source=2)
-    path = _clash_path(tmp_path, cfg)
-    with _profile_calls(*_ENTRY_CALLS) as calls:
-        report, _ = engine.validate_for_publication(path, forcing="off")
-    _assert_entry_order(calls, migrate=True)
-    [issue] = [i for i in report.errors if i.rule_id == "spelling_clash"]
-    assert issue.yaml_path == "model.physics.stebbs.parameters"
-    assert "parameter_source" in issue.message
-    assert not any(i.rule_id == "schema_version" for i in report.errors)
-
-
-@pytest.mark.parametrize("missing_physics", [False, True])
-def test_pr2a_staged_snapshot(tmp_path, monkeypatch, missing_physics):
-    cfg = _model_sample()
-    if missing_physics:
-        del cfg["model"]["physics"]["net_radiation"]
-    path = _clash_path(tmp_path, cfg)
-    reads = []
-
-    def observe(reader):
-        def tracked(file, *args, **kwargs):
-            if isinstance(file, (str, Path)) and Path(file) == path:
-                reads.append(reader.__name__)
-            return reader(file, *args, **kwargs)
-
-        return tracked
-
-    monkeypatch.setattr(builtins, "open", observe(builtins.open))
-    monkeypatch.setattr(Path, "read_text", observe(Path.read_text))
-    report = validate_config(
-        path, forcing="off", continue_on_error=True, write_outputs=True
-    )
-    assert "".join(p.phase for p in report.phases) == "ABC"
-    if missing_physics:
-        assert report.phases[0].has_errors
-    assert len(reads) == 1, reads
-
-
-@pytest.mark.parametrize(
-    "label, physics, paths",
-    [
-        (
-            "2026.5",
-            {"storage_heat_method": {"scheme": 1, "ohm_inc_qf": 0}, "ohm_inc_qf": 1},
-            ("storage_heat_method.ohm_inc_qf", "ohm_inc_qf"),
-        ),
-        (
-            "2026.4",
-            {"stebbsmethod": {"value": 0}, "stebbs_method": {"value": 1}},
-            ("stebbsmethod", "stebbs_method"),
-        ),
-    ],
-)
-@pytest.mark.parametrize("route", ["mapping", "file"])
-def test_pr2a_historical_clash(tmp_path, label, physics, paths, route):
-    cfg = {"schema_version": label, "model": {"physics": physics}}
-    with _profile_calls(*_ENTRY_CALLS) as calls, pytest.raises(yu.YamlUpgradeError) as exc:
-        if route == "mapping":
-            yu.to_current_schema(cfg)
-        else:
-            yu.upgrade_yaml(_clash_path(tmp_path, cfg), tmp_path / "converted.yml")
-    _assert_entry_order(calls, migrate=False)
-    assert set(paths) <= set(re.findall(r"[a-z_]+(?:\.[a-z_]+)*", str(exc.value)))
-
-
-@pytest.mark.parametrize("text", ["null", "[]"])
-def test_pr2a_non_mapping_snapshot(tmp_path, text):
-    path = _clash_path(tmp_path, _load_sample())
-    report, _ = engine.validate_for_publication(path, source_text=text)
-    assert any(
-        i.rule_id == "yaml_not_mapping" and i.code == "document.not_mapping"
-        for i in report.errors
-    )
-    issues, _ = readiness.evaluate_runtime_readiness_for_config(
-        yaml.safe_load(text), source_path=path, forcing="off", phases=[], _entry_prepared=True
-    )
-    assert any("mapping is unavailable" in issue.message for issue in issues)
-
-
-def test_pr2a_bad_migration_shape(tmp_path):
-    cfg = {
-        "schema_version": "2026.6.dev8",
-        "model": {"physics": {"snow": 0, "snow_use": 1}},
-        "sites": [{"properties": None}],
+def test_an_older_file_is_published_with_the_names_of_today(tmp_path):
+    release = REPO / "test/fixtures/release_configs/2026.6.5.yml"
+    document = yaml.safe_load(release.read_text(encoding="utf-8"))
+    document["schema_version"] = "2026.6.5"
+    document["model"]["control"] |= {
+        "forcing_file": "old.txt",
+        "forcing": {"file": "new.txt"},
     }
-    path = _clash_path(tmp_path, cfg)
-    report, document = engine.validate_for_publication(path, forcing="off")
-    assert document.text == path.read_text(encoding="utf-8")
-    assert any(i.rule_id == "spelling_clash" for i in report.errors)
-    assert any("sites[0].properties" in i.message for i in report.errors)
-
-
-def test_pr2a_mutated_snapshot_label():
-    model = cfg_mod.SUEWSConfig.from_dict(_load_sample())
-    mutated = model.model_copy(update={"schema_version": "unreadable"})
-    with pytest.raises(ValueError, match="unreadable"):
-        mutated.revalidate()
-
-
-@pytest.mark.parametrize("text, path, marks", [
-    ("model:\n  physics:\n    stebbs:\n      enabled: false\n      'enabled': true\n",
-     "model.physics.stebbs.enabled", ((3, 6), (4, 6))),
-    ("sites:\n- &site {x: 1, x: 1}\n- *site\n", "sites[0].x", ((1, 9), (1, 15))),
-    ("1: a\n1.0: b\n", "1.0", ((0, 0), (1, 0))),
-    ("model: {<<: {x: 1, x: 2}}", "model.<<.x", ((0, 13), (0, 19))),
-])
-def test_pr2a_r5_duplicates(tmp_path, text, path, marks):
-    source = tmp_path / "input.yml"
-    source.write_text(text, encoding="utf-8")
-    target = tmp_path / "out.yml"
-    with _profile_calls(yu.apply_migration_handler) as calls:
-        with pytest.raises(yaml.constructor.ConstructorError) as caught:
-            cfg_mod.SUEWSConfig.from_yaml(str(source))
-        error = caught.value
-        assert error.path == path
-        assert tuple((m.line, m.column) for m in (error.first_mark, error.problem_mark)) == marks
-        [issue] = validate_config(source).errors
-        assert issue.rule_id == "yaml_parse_error"
-        assert issue.code == "document.yaml_syntax"
-        assert issue.yaml_path == path
-        assert f"line {marks[1][0] + 1}" in issue.message
-        with pytest.raises(yu.YamlUpgradeError) as refused:
-            yu.upgrade_yaml(source, target)
-        assert isinstance(refused.value.__cause__, type(error))
-    assert calls[yu.apply_migration_handler] == 0
-    assert not target.exists()
-    assert source.read_text(encoding="utf-8") == text
-
-
-def test_pr2a_r5_merge_controls():
-    data = cfg_mod.load_user_yaml(
-        "a: &a {k: 1}\nb: &b {k: 2}\nc: {<<: *a, k: 3}\n"
-        "d: {k: 4, <<: *a}\ne: {<<: [*a, *b]}\nf: &f {<<: *f}\ng: {'<<': 5}"
-    )
-    assert [data[k]["k"] for k in "cde"] == [3, 4, 1]
-    assert data["f"] == {}
-    assert data["g"] == {"<<": 5}
-
-
-@pytest.mark.medium
-def test_pr2a_r5_shared_anchor(tmp_path, monkeypatch):
-    text = (_RELEASE_2026_4.parent / "2026.6.5.yml").read_text(encoding="utf-8")
-    text = text.replace("file:\n        value: Kc_2012_data_60.txt",
-                        "file: &shared\n        value: provided", 1)
-    text = text.replace("frontal_area_index: observed", "frontal_area_index: *shared", 1)
-    source, target = tmp_path / "shared.yml", tmp_path / "result.yml"
-    # The retired selector value fits no frozen release under the reused label.
-    source.write_text(text, encoding="utf-8")
-    with pytest.raises(yu.YamlUpgradeError, match="no release fits"):
-        yu.upgrade_yaml(source, target)
-    assert not target.exists()
-    # The authoritative release tag selects the source on every route.
-    text = text.replace("schema_version: '2026.5'", "schema_version: '2026.6.5'", 1)
-    cfg = yaml.safe_load(text)
-    before = deepcopy(cfg)
-    source.write_text(text, encoding="utf-8")
-
-    def check(document):
-        model = document["model"]
-        assert model["physics"]["frontal_area_index"] == "observed"
-        assert model["control"]["forcing"]["file"] == {"value": "provided"}
-
-    yu.upgrade_yaml(source, target, from_ver="2026.6.5")
-    check(yaml.safe_load(target.read_text(encoding="utf-8")))
-    check(yu.migrate_document(cfg, "2026.6.5"))
-    check(yu.to_current_schema(cfg, from_ver="2026.6.5").document)
-    check(yu.to_current_schema(cfg).document)
-    for obj in (cfg_mod.SUEWSConfig.from_yaml(str(source)), cfg_mod.SUEWSConfig.from_dict(cfg)):
-        assert obj.model.physics.frontal_area_index.value.name == "OBSERVED"
-        assert obj.model.control.forcing.file.value == "provided"
-
-    seen = []
-    prepare = engine._prepare_validation_entry
-
-    def capture(*args, **kwargs):
-        result = prepare(*args, **kwargs)
-        seen.append(deepcopy(result.document))
-        return result
-
-    monkeypatch.setattr(engine, "_prepare_validation_entry", capture)
-    validate_config(source)
-    validate_config(cfg)
-    assert len(seen) == 2
-    for document in seen:
-        check(document)
-    assert cfg == before
-    assert cfg["model"]["physics"]["frontal_area_index"] is cfg["model"]["control"]["forcing"]["file"]
-
-
-@pytest.mark.parametrize("reverse", [True, False])
-@pytest.mark.parametrize("nested", [None, {"enabled": False}, {"capacitance": "provided"}])
-def test_pr2a_r5_master(tmp_path, nested, reverse, monkeypatch):
-    keys = ["stebbs_method", "stebbsmethod"]
-    preferred = "stebbs_method"
-    physics = {key: 2 if key == preferred else 0 for key in keys}
-    if nested is not None:
-        physics["stebbs"] = nested
-    if reverse:
-        physics = dict(reversed(physics.items()))
-    cfg = {"schema_version": "2026.4", "model": {"physics": physics}}
-    with pytest.raises(yu.YamlSpellingClashError):
-        yu.upgrade_yaml(_clash_path(tmp_path, cfg), tmp_path / "converted.yml")
-    with pytest.raises(ValueError):
-        cfg_mod.SUEWSConfig.from_dict(cfg)
-    decomposed = []
-    decompose = yu._decompose_stebbs_master_value
-
-    def record(value):
-        result = decompose(value)
-        decomposed.append(deepcopy(result))
-        return result
-
-    monkeypatch.setattr(yu, "_decompose_stebbs_master_value", record)
-    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
-    [clash] = entry.clashes
-    assert entry.refusal is None
-    ranked = entry.ranked["model"]["physics"]
-    block = entry.document["model"]["physics"]["stebbs"]
-    for path in (clash.keep, *clash.removals):
-        parent = cfg
-        for key in path.split("."):
-            assert key in parent
-            parent = parent[key]
-    if nested is not None:
-        suffix = ".enabled" if "enabled" in nested else ""
-        assert clash.keep == f"model.physics.stebbs{suffix}"
-        assert set(clash.removals) == {"model.physics." + k for k in keys}
-        assert ranked == {"stebbs": nested} and block == nested
-        assert not engine.check_public_mode_restrictions(entry.document)
-        assert not decomposed
-    else:
-        assert ranked == {preferred: 2}
-        assert decomposed == [({"value": True}, {"value": 2})]
-        assert block["enabled"] == {"value": True}
-        assert "parameters" not in block
-
-
-def test_pr2a_r5_output(tmp_path, capsys):
-    control = {"output_file": {"path": "old"}, "output": {"dir": "new"}}
-    cfg = {"schema_version": "2026.6.dev24", "model": {"control": control}}
-    target = tmp_path / "converted.yml"
-    with _profile_calls(yu.apply_migration_handler) as calls:
-        with pytest.raises(ValueError, match="output_file"):
-            cfg_mod.SUEWSConfig.from_dict(cfg)
-        with pytest.raises(yu.YamlSpellingClashError):
-            yu.upgrade_yaml(_clash_path(tmp_path, cfg), target)
-        with pytest.raises(yu.YamlSpellingClashError):
-            yu.migrate_document(cfg, cfg["schema_version"])
-    assert not target.exists() and not calls[yu.apply_migration_handler]
-    report = validate_config(cfg)
-    assert any(i.rule_id == "spelling_clash" and i.yaml_path == "model.control.output_file"
-               for i in report.errors)
-    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
-    assert entry.ranked["model"]["control"] == {"output": {"dir": "new"}}
-    for schema in (CURRENT_SCHEMA_VERSION, ""):
-        [clash] = engine.find_spelling_clashes(cfg, schema=schema)
-        assert clash.path == "model.control.output_file"
-        assert clash.keep == "model.control.output"
-    control["output_file"] = "legacy"
-    for schema in (CURRENT_SCHEMA_VERSION, "", cfg["schema_version"]):
-        assert not engine.find_spelling_clashes(cfg, schema=schema)
-    converted = yu.to_current_schema(cfg)
-    assert converted.document["model"]["control"]["output"] == {"dir": "new"}
-    assert "output_file" not in converted.document["model"]["control"]
-    yu.upgrade_yaml(_clash_path(tmp_path, cfg), target)
-    assert "dropped model.control.output_file" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("reverse", [False, True])
-def test_pr2a_r5_all_ohm_paths(reverse):
-    physics = {"storage_heat": {"ohm": {"include_qf": False}},
-               "storage_heat_method": {"scheme": 1, "ohm_inc_qf": True}, "ohm_inc_qf": 0}
-    cfg = {"model": {"physics": dict(reversed(physics.items())) if reverse else physics}}
-    clashes = engine.find_spelling_clashes(cfg, schema="2026.5")
-    assert len(clashes) == 2
-    [leaf] = [item for item in clashes if len(item.removals) == 2]
-    assert leaf.keep == "model.physics.storage_heat.ohm.include_qf"
-    assert set(leaf.removals) == {"model.physics.storage_heat_method.ohm_inc_qf", "model.physics.ohm_inc_qf"}
-    assert engine._ranked_copy(cfg, clashes).document["model"]["physics"] == {
-        "storage_heat": {"ohm": {"include_qf": False}}
-    }
-
-
-def test_pr2a_r5_mixed_converter(tmp_path):
-    ledger = {"netradiationmethod": 1, "net_radiation": 2}
-    fold = {"storage_heat": {"ohm": {"include_qf": False}}, "ohm_inc_qf": 1}
-
-    def refuse(physics):
-        cfg = {"schema_version": "2026.5", "model": {"physics": physics}}
-        target = tmp_path / "converted.yml"
-        with pytest.raises(yu.YamlUpgradeError) as caught:
-            yu.upgrade_yaml(_clash_path(tmp_path, cfg), target)
-        assert not target.exists()
-        return caught.value
-
-    plain = refuse(ledger)
-    assert isinstance(plain, yu.YamlSpellingClashError)
-    assert str(plain) == str(fn.SpellingClashError("model.physics", plain.clashes))
-    single = refuse(fold)
-    assert type(single) is yu.YamlUpgradeError
-    combined = refuse(ledger | fold)
-    assert isinstance(combined, yu.YamlSpellingClashError)
-    assert len(combined.clashes) == len(combined.fold_clashes) == 1
-    assert str(combined) == f"{plain}; {single}"
-
-
-@pytest.mark.parametrize("text", [None, "null", "[]"])
-def test_pr2a_r5_staged_replace(tmp_path, monkeypatch, text):
-    source = tmp_path / "input.yml"
-    source.write_text(text or _SAMPLE_CONFIG.read_text(encoding="utf-8"), encoding="utf-8")
-    options = {"forcing": "off", "continue_on_error": True, "write_outputs": True}
-    baseline = validate_config(source, **options)
-    reads = []
-    original = Path.read_text
-    opened = builtins.open
-
-    replacement = (
-        "schema_version: replacement\nmodel: {physics: {stebbs: {enabled: true}}}"
-    )
-
-    def swap_source():
-        staged = source.with_suffix(".replacement")
-        staged.write_text(replacement, encoding="utf-8")
-        staged.replace(source)
-
-    def track(reader):
-        def observe(file, *args, **kwargs):
-            if isinstance(file, (Path, str)) and Path(file) == source:
-                reads.append(reader.__name__)
-                data = reader(file, *args, **kwargs)
-                if len(reads) == 1:
-                    swap_source()
-                return data
-            return reader(file, *args, **kwargs)
-        return observe
-
-    monkeypatch.setattr(Path, "read_text", track(original))
-    monkeypatch.setattr(builtins, "open", track(opened))
-
-    result = validate_config(source, **options)
-    assert "replacement" in original(source, encoding="utf-8")
-    assert len(reads) == 1
-    assert [i.code for p in result.phases for i in p.issues] == [
-        i.code for p in baseline.phases for i in p.issues
+    report, published = _publish(_write(tmp_path, document))
+    assert _found(report) == [
+        ("spelling_clash", "field.spelling_clash", "model.control.forcing_file")
     ]
-    assert "replacement" not in str(result.phases)
-    if text:
-        with pytest.raises(ValueError, match="unavailable"):
-            readiness._load_effective_config_forcing(yaml.safe_load(text), source)
-        assert len(reads) == 1
+    assert [issue.rule_id for issue in report.issues].count("schema_converted") == 1
+    published = yaml.safe_load(published)
+    assert published["schema_version"] == NOW
+    assert published["model"]["control"]["forcing"]["file"] == "new.txt"
+    assert "forcing_file" not in published["model"]["control"]
 
 
-@pytest.mark.parametrize("label", ["unreadable", "2026.5", "2099.1", 12, CURRENT_SCHEMA_VERSION.encode()])
-def test_pr2a_r6_typed_label(label):
-    model = cfg_mod.SUEWSConfig.from_dict(_load_sample())
-    assert not validate_config(model).errors
-    mutated = model.model_copy(update={"schema_version": label})
-    with _profile_calls(yu.apply_migration_handler) as calls:
-        for result in (validate_config(mutated), engine.ValidationEngine().validate(mutated)):
-            [issue] = result.errors
-            assert issue.rule_id == "schema_version"
-            assert issue.code == "document.schema_unsupported"
-            assert issue.yaml_path == "schema_version" and str(label) in issue.message
-        with pytest.raises(ValueError, match=str(label)):
-            mutated.revalidate()
-        with pytest.raises(ValueError, match=str(label)):
-            cfg_mod.SUEWSConfig._prepare_raw_input({"schema_version": label}, _entry_prepared=True)
-    assert calls[yu.apply_migration_handler] == 0
-
-
-@pytest.mark.parametrize("label", sorted(s for s, t in yu._HANDLERS if t == CURRENT_SCHEMA_VERSION and s != t))
-@pytest.mark.parametrize("shape, path", [
-    ({"model": ["x"]}, "model"),
-    ({"model": {"physics": []}}, "model.physics"),
-    ({"model": {"control": "x"}}, "model.control"),
-    ({"sites": [1]}, "sites[0]"),
-    ({"sites": [{"properties": ["x"]}]}, "sites[0].properties"),
-])
-def test_pr2a_r5_migration_spine(label, shape, path):
-    cfg = {"schema_version": label, **shape}
-    before = deepcopy(cfg)
-    with _profile_calls(yu.apply_migration_handler) as calls:
-        for convert in (yu.to_current_schema, lambda doc: yu.migrate_document(doc, label)):
-            with pytest.raises(yu.YamlUpgradeError) as caught:
-                convert(cfg)
-            assert path in str(caught.value)
-            assert "unexpected structure" not in str(caught.value)
-    assert calls[yu.apply_migration_handler] == 0 and cfg == before
-
-
-def test_pr2a_r5_malformed_collect():
-    cfg = {"schema_version": "2026.6.dev17",
-           "model": {"control": "x", "physics": {"snow": 0, "snow_use": 1}},
-           "sites": [{"properties": []}]}
-    issues = validate_config(cfg).errors
-    assert {i.rule_id for i in issues} == {"spelling_clash", "schema_version"}
-    [error] = [i for i in issues if i.rule_id == "schema_version"]
-    assert "model.control" in error.message and "sites[0].properties" in error.message
-    with pytest.raises(yu.YamlUpgradeError, match=r"sites\[0\]\.properties\.land_cover"):
-        yu.to_current_schema({"schema_version": "2026.6.dev10",
-                              "sites": [{"properties": {"land_cover": [1]}}]})
-
-
-@pytest.mark.parametrize("release", sorted(_RELEASE_2026_4.parent.glob("*.yml")), ids=lambda p: p.stem)
-def test_pr2a_r5_release(release, tmp_path):
-    target = tmp_path / release.name
-    yu.upgrade_yaml(release, target, from_ver=release.stem)
-    assert cfg_mod.SUEWSConfig.from_yaml(str(target)).schema_version == CURRENT_SCHEMA_VERSION
-
-
-def test_pr2a_r5_below_spine():
-    def handler(document):
-        return document["model"]["control"]["forcing"].get("file")
-
-    cfg = {"model": {"control": {"forcing": [1]}}}
-    with pytest.raises(yu.YamlUpgradeError, match="unexpected structure") as caught:
-        yu.migrate_document(cfg, "2026.6.5", steps=[(("2026.5", CURRENT_SCHEMA_VERSION), handler)])
-    assert isinstance(caught.value.__cause__, AttributeError)
-    assert "2026.5 -> " + CURRENT_SCHEMA_VERSION + " (handler)" in str(caught.value)
-
-
-@pytest.mark.parametrize("value", [0, 1, 2])
-def test_pr2a_r5_wrapped_master_and_scalar_selector(value):
-    physics = {"stebbs": {"value": value}, "stebbs_method": 1, "net_radiation": 1}
-    cfg = {"schema_version": "2026.4", "model": {"physics": physics}}
-    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
-    assert entry.ranked["model"]["physics"] == {
-        "stebbs": {"value": value}, "net_radiation": 1
-    }
-    assert entry.document["model"]["physics"]["stebbs"]["enabled"] == {"value": bool(value)}
-    assert "parameters" not in entry.document["model"]["physics"]["stebbs"]
-
-
-def test_pr2a_r6_ohm_winner_in_losing_parent():
-    cfg = {"model": {"physics": {
-        "storage_heat": {"scheme": "ohm"},
-        "storage_heat_method": {"ohm": {"include_qf": False}},
-        "ohm_inc_qf": True,
-    }}}
-    clashes = engine.find_spelling_clashes(cfg, schema="2026.5")
-    ranked = engine._ranked_copy(cfg, clashes).document
-    control = _load_sample()
-    control["model"]["physics"]["storage_heat"] = {"ohm": {"include_qf": False}}
-    candidate = deepcopy(control)
-    candidate["model"]["physics"].update(ranked["model"]["physics"])
-    assert cfg_mod.SUEWSConfig.from_dict(candidate).model.physics == (
-        cfg_mod.SUEWSConfig.from_dict(control).model.physics
-    )
-    report = validate_config(candidate)
-    assert not report.errors
-    assert report.issues == validate_config(control).issues
-    assert ranked["model"]["physics"] == {
-        "storage_heat": {"value": "ohm"}, "ohm_inc_qf": "exclude"
-    }
-    assert cfg["model"]["physics"]["storage_heat"] == {"scheme": "ohm"}
-
-
-@pytest.mark.parametrize("schema", ["2026.5", "2026.6.dev24"])
-@pytest.mark.parametrize("nested", [True, False])
-def test_pr2a_r6_master_window(schema, nested):
-    physics = {"stebbs_method": 2}
-    if nested:
-        physics["stebbs"] = {"enabled": False}
-    else:
-        physics["stebbsmethod"] = 0
-    cfg = {"schema_version": schema, "model": {"physics": physics}}
-    with pytest.raises(yu.YamlSpellingClashError):
-        yu.to_current_schema(cfg)
-    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
-    assert entry.refusal is None
-    assert len(entry.clashes) == 1
-    assert entry.ranked["model"]["physics"] == (
-        {"stebbs": {"enabled": False}} if nested else {"stebbs_method": 2}
-    )
-
-
-def test_pr2a_r6_thermal_capture(tmp_path, monkeypatch):
-    cfg = _load_sample()
-    paved = cfg["sites"][0]["properties"]["land_cover"]["paved"]
-    assert paved["sfr"]["value"] > 0 and "ohm" in cfg["model"]["physics"]["storage_heat"]
-    layers = paved["thermal_layers"]
-    assert layers["dz"] and layers["k"]
-    capacity = layers.pop("rho_cp")
-    source = _clash_path(tmp_path, cfg)
-    baseline = validate_config(source)
-    layers["cp"] = capacity
-    replacement = yaml.safe_dump(cfg)
-    reads = []
-    prepare = engine._prepare_validation_entry
-
-    def replace_after_capture(*args, **kwargs):
-        source.write_text(replacement, encoding="utf-8")
-        return prepare(*args, **kwargs)
-
-    def track(reader):
-        def observe(file, mode="r", *args, **kwargs):
-            if "r" in mode and isinstance(file, (str, Path)) and Path(file) == source:
-                reads.append(file)
-            return reader(file, mode, *args, **kwargs)
-        return observe
-
-    with monkeypatch.context() as patch:
-        patch.setattr(engine, "_prepare_validation_entry", replace_after_capture)
-        patch.setattr(builtins, "open", track(builtins.open))
-        patch.setattr(io, "open", track(io.open))
-        result = validate_config(source)
-    assert source.read_text(encoding="utf-8") == replacement
-    assert len(reads) == 1
-    assert result.phases[-1].phase == "C"
-    assert result.issues == baseline.issues
-
-
-def test_pr2a_r6_duplicate_readers(tmp_path, capsys):
-    source = tmp_path / "input.yml"
-    original = b"model:\n  control:\n    tstep: 300\n    tstep: 600\n"
-    source.write_bytes(original)
-    assert not update_yaml_schema_version(source, CURRENT_SCHEMA_VERSION)
-    assert source.read_bytes() == original
-    assert "duplicate key at model.control.tstep" in capsys.readouterr().out
-
-
-def test_pr2a_r6_duplicate_schema_validation(tmp_path):
-    source = tmp_path / "input.yml"
-    source.write_text("model:\n  control:\n    tstep: 300\n    tstep: 600\n", encoding="utf-8")
-    schema = tmp_path / "schema.json"
-    schema.write_text("{}", encoding="utf-8")
-    with pytest.raises(yu.DuplicateKeyError, match=r"model\.control\.tstep"):
-        validate_config_against_schema(source, schema)
-
-
-@pytest.mark.parametrize(("model", "path"), [
-    (None, "model"), ({"physics": None}, "model.physics"), ({"control": None}, "model.control"),
-])
-def test_pr2a_r6_null_pair(tmp_path, model, path):
-    cfg = {"schema_version": "2026.5", "model": model}
-    source = _clash_path(tmp_path, cfg)
-    forcing = tmp_path / "forcing.txt"
-    forcing.write_text("iy id it imin sm\n2026 1 0 0 0.2\n", encoding="utf-8")
-    outputs = [tmp_path / name for name in ("out.yml", "out.txt", "manifest.json")]
-    with pytest.raises(yu.YamlUpgradeError, match=f"{path} must be a mapping"):
-        convert_soil_observation_files(source, forcing, *outputs)
-    assert not any(output.exists() for output in outputs)
-    with pytest.raises(yu.YamlUpgradeError, match=f"{path} must be a mapping"):
-        yu.to_current_schema(cfg)
-
-
-def test_pr2a_r6_context_error():
-    def bad_context(document):
-        return document["missing"]
-
-    with pytest.raises(yu.YamlUpgradeError, match="missing") as caught:
-        yu.migrate_document({}, "2026.5", migration_context=bad_context)
-    assert isinstance(caught.value.__cause__, KeyError)
-
-
-def test_pr2a_r6_scalar_alias_marks():
-    with pytest.raises(yu.DuplicateKeyError) as caught:
-        cfg_mod.load_user_yaml("&field tstep: 300\n*field : 600\n")
-    error = caught.value
-    assert (error.first_mark.line + 1, error.duplicate_mark.line + 1) == (1, 2)
-    with pytest.raises(yu.YamlUpgradeError) as bounded:
-        yu.load_yaml_bounded("&field tstep: 300\n*field : 600\n")
-    assert bounded.value.__cause__.duplicate_mark.line == 1
-
-
-@pytest.mark.parametrize("parent", ["ohm", {"value": "ohm"}, {"scheme": "ohm"}, {"ohm": {}}])
-def test_pr2a_r7_ohm_parent(parent):
-    control = _load_sample()
-    control["model"]["physics"]["storage_heat"] = {"ohm": {"include_qf": False}}
-    cfg = deepcopy(control)
-    cfg["model"]["physics"].update({
-        "storage_heat": parent,
-        "storage_heat_method": {"ohm": {"include_qf": False}},
-        "ohm_inc_qf": True,
+def test_an_option_that_moved_is_reported_where_it_was_written():
+    """The option counts although its block, under the older name, does not."""
+    document = sample_with({
+        "model.physics.storage_heat": "ohm",
+        "model.physics.storage_heat_method": {"ohm": {"include_qf": True}},
     })
-    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
-    ranked, issues = entry.ranked, entry.entry_issues("A")
-    assert len(issues) == 2
-    assert cfg_mod.SUEWSConfig.from_dict(ranked).model.physics == (
-        cfg_mod.SUEWSConfig.from_dict(control).model.physics
-    )
-    expected = validate_config(control)
-    assert not expected.errors
-    assert validate_config(ranked).issues == expected.issues
-    assert [i for i in validate_config(cfg).issues if i.rule_id != "spelling_clash"] == expected.issues
-
-
-@pytest.mark.parametrize("winner", [{"dir": "new"}, {}])
-def test_pr2a_r7_output_parent(winner):
-    cfg = {"schema_version": "2026.6.dev24", "model": {"control": {
-        "output_file": {"path": "older", "dir": "stale"}, "output": winner,
-    }}}
-    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
-    ranked, issues = entry.ranked, entry.entry_issues("A")
-    assert ranked["model"]["control"] == {"output": winner}
-    assert {i.yaml_path for i in issues} == {"model.control.output_file", "model.control.output_file.path"}
-    assert all(i.rule_id == "spelling_clash" for i in issues)
-
-
-@pytest.mark.parametrize("model", [None, {"control": None}, {"physics": None}])
-def test_pr2a_r7_malformed_spine(model):
-    cfg = {"schema_version": "2026.5", "model": model, "sites": {}}
-    with pytest.raises(yu.YamlUpgradeError, match=r"model.*must be a mapping"):
-        yu.to_current_schema(cfg)
-    with pytest.raises(yu.YamlUpgradeError, match=r"model.*must be a mapping"):
-        yu.migrate_document(cfg, "2026.5")
-
-
-def test_pr2a_r7_skipped_migration():
-    cfg = {"schema_version": "2026.6.5", "model": {}, "sites": {}}
-    current = yu.to_current_schema(cfg)
-    assert (current.document, current.source_label) == (cfg, None)
-
-
-def test_pr2a_r7_deleted_label():
-    model = cfg_mod.SUEWSConfig.from_dict(_load_sample())
-    del model.schema_version
-    for result in (validate_config(model), engine.ValidationEngine().validate(model)):
-        [issue] = result.errors
-        assert issue.rule_id == "schema_version"
-        assert issue.code == "document.schema_unsupported"
-        assert issue.yaml_path == "schema_version" and "missing" in issue.message
-    with pytest.raises(ValueError, match=r"schema_version.*missing"):
-        model.revalidate()
-
-
-@pytest.mark.parametrize("legacy", [0, 1])
-def test_pr2a_r7_thermal_sites(tmp_path, monkeypatch, legacy):
-    cfg = _load_sample()
-    cfg["sites"].append(deepcopy(cfg["sites"][0]))
-    model = cfg_mod.SUEWSConfig.from_dict(deepcopy(cfg))
-    layers = cfg["sites"][legacy]["properties"]["land_cover"]["paved"]["thermal_layers"]
-    layers["cp"] = layers.pop("rho_cp")
-    source = _clash_path(tmp_path, cfg)
-    model._yaml_path = str(source)
-    model._yaml_raw = cfg
-
-    def unexpected_open(*args, **kwargs):
-        pytest.fail("thermal checks reopened the captured file")
-
-    monkeypatch.setattr(builtins, "open", unexpected_open)
-    monkeypatch.setattr(io, "open", unexpected_open)
-    for index, site in enumerate(model.sites):
-        # Both typed surfaces need the raw-key check, even on the control site.
-        site.properties.land_cover.paved.thermal_layers.rho_cp = None
-        model._validation_summary["issue_types"].clear()
-        model._validate_site_parameters(site, site_index=index)
-        found = "Incorrect naming of thermal layer parameters" in model._validation_summary["issue_types"]
-        assert found == (index == legacy)
-
-
-def _deep_cycle():
-    root = []
-    cursor = root
-    for _ in range(1100):
-        child = []
-        cursor.append(child)
-        cursor = child
-    cursor.append(root)
-    return root
-
-
-def _merge_graph():
-    # Every merge produces just one distinct key after construction.
-    rows = ["schema_version: '2026.5'", "a0: &a0 {x: 1}"]
-    for i in range(1, 19):
-        rows.append(f"a{i}: &a{i} {{<<: [*a{i - 1}, *a{i - 1}]}}")
-    return "\n".join(rows)
-
-
-def test_pr2a_r8_merge_limit(tmp_path, monkeypatch):
-    text = _merge_graph()
-    source = tmp_path / "input.yml"
-    source.write_text(text, encoding="utf-8")
-    target = tmp_path / "output.yml"
-
-    def unexpected_construction(loader, node):
-        pytest.fail("oversized merge reached construction")
-
-    monkeypatch.setattr(yaml.SafeLoader, "construct_document", unexpected_construction)
-    with pytest.raises(ValueError, match="repeated entries"):
-        cfg_mod.load_user_yaml(text)
-    assert any("repeated entries" in i.message for i in validate_config(source).errors)
-    with pytest.raises(ValueError, match="repeated entries"):
-        cfg_mod.SUEWSConfig.from_yaml(source)
-    with pytest.raises(yu.YamlUpgradeError, match="repeated entries"):
-        yu.upgrade_yaml(source, target)
-    assert not target.exists()
-
-
-@pytest.mark.parametrize("parent", [{"ohm": {"value": 1}}, {"ohm": {"value": 1, "ref": {"desc": "test"}}}])
-def test_pr2a_r8_ohm_numeric(parent):
-    control = _load_sample()
-    control["schema_version"] = "2026.6.dev32"  # the last label whose files hold codes
-    control["model"]["physics"].update(storage_heat=parent, ohm_inc_qf="exclude")
-    cfg = deepcopy(control)
-    cfg["model"]["physics"].update(
-        storage_heat_method={"ohm": {"include_qf": False}}, ohm_inc_qf=True
-    )
-    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
-    ranked, issues = entry.ranked, entry.entry_issues("A")
-    assert len(issues) == 2
-    assert ranked == control
-    _check_ohm_control(cfg, ranked, control)
-
-
-def _check_ohm_control(cfg, ranked, control):
-    validate = cfg_mod.ModelPhysics.model_validate
-    # Validating reads options in place, so hand it copies: the reports are compared below.
-    assert validate(deepcopy(ranked["model"]["physics"])) == validate(
-        deepcopy(control["model"]["physics"])
-    )
-    assert cfg_mod.SUEWSConfig.from_dict(ranked).model.physics == (
-        cfg_mod.SUEWSConfig.from_dict(control).model.physics
-    )
-    expected = validate_config(control)
-    assert not expected.errors
-    assert validate_config(ranked).issues == expected.issues
-    assert [i for i in validate_config(cfg).issues if i.rule_id != "spelling_clash"] == expected.issues
-
-
-@pytest.mark.parametrize("historical, flat", [(False, False), (True, False), (True, True)])
-def test_pr2a_r8_displaced_ohm(historical, flat):
-    parent, older = ("storage_heat_method", "storageheatmethod") if historical else (
-        "storage_heat", "storage_heat_method"
-    )
-    cfg = _load_sample()
-    physics = cfg["model"]["physics"]
-    physics.pop("storage_heat", None)
-    physics.pop("ohm_inc_qf", None)
-    physics[parent] = {"ohm": {}} if historical else "ohm"
-    physics[older] = {"ohm": {"include_qf": True}}
-    if flat:
-        physics["ohm_inc_qf"] = "exclude"
-    control = deepcopy(cfg)
-    winner = control["model"]["physics"]
-    winner.pop(older)
-    winner.pop("ohm_inc_qf", None)
-    if historical:
-        cfg["schema_version"] = control["schema_version"] = "2026.6.5"
-        winner[parent] = {"ohm": {"include_qf": True}}
-    else:
-        winner["ohm_inc_qf"] = "include"
-    entry = engine._prepare_validation_entry(cfg, cfg, None, first_phase="A")
-    ranked, issues = entry.ranked, entry.entry_issues("A")
-    assert len(issues) == 1 + int(flat)
-    assert ranked == control
-    current = yu.to_current_schema(ranked).document
-    expected = yu.to_current_schema(control).document
-    assert cfg_mod.ModelPhysics.model_validate(current["model"]["physics"]) == (
-        cfg_mod.ModelPhysics.model_validate(expected["model"]["physics"])
-    )
-    # Keeping the authored True exposes the same dependency error as the control.
-    report = validate_config(control)
-    assert [i.rule_id for i in report.errors] == ["option_dependencies"]
-    assert [i.code for i in report.errors] == ["scheme.incompatible"]
-    assert validate_config(ranked).issues == report.issues
-    # Both flat and nested transfers must name the originally authored leaf.
-    expected = [
-        replace(issue, yaml_path=f"model.physics.{older}.ohm.include_qf")
-        if issue.code == "scheme.incompatible" else issue
-        for issue in report.issues
+    report = validate_config(document)
+    assert _found(report) == [
+        (
+            "spelling_clash",
+            "field.spelling_clash",
+            "model.physics.storage_heat_method",
+        ),
+        (
+            "option_dependencies",
+            "scheme.incompatible",
+            "model.physics.storage_heat_method.ohm.include_qf",
+        ),
     ]
-    assert [i for i in validate_config(cfg).issues if i.rule_id != "spelling_clash"] == expected
 
 
-@pytest.mark.parametrize("label", sorted(
-    {s for s, t in yu._HANDLERS if t == CURRENT_SCHEMA_VERSION and s != t}
-    | set(yu._PACKAGE_TO_SCHEMA)
-))
-@pytest.mark.parametrize("shape, path", [
-    ({"model": None}, "model"),
-    ({"model": {"control": None}}, "model.control"),
-    ({"model": {"physics": None}}, "model.physics"),
-    ({"sites": None}, "sites"),
-    ({"sites": [None]}, "sites[0]"),
-    ({"sites": [{"properties": None}]}, "sites[0].properties"),
-    ({"sites": [{"properties": {"land_cover": None}}]}, "sites[0].properties.land_cover"),
-])
-def test_pr2a_r8_null_spine(tmp_path, label, shape, path):
-    cfg = {"schema_version": label, "model": {}, **shape}
-    before = deepcopy(cfg)
-    schema = yu._resolve_package_to_schema(label)
-    for convert in (yu.to_current_schema, lambda doc: yu.migrate_document(doc, schema)):
-        with pytest.raises(yu.YamlUpgradeError, match=re.escape(path)):
-            convert(cfg)
-    with pytest.raises(ValueError, match=re.escape(path)):
-        cfg_mod.SUEWSConfig.from_dict(cfg)
-    source = _clash_path(tmp_path, cfg)
-    target = tmp_path / "output.yml"
-    with pytest.raises(ValueError, match=re.escape(path)):
-        cfg_mod.SUEWSConfig.from_yaml(source)
-    with pytest.raises(yu.YamlUpgradeError, match=re.escape(path)):
-        yu.upgrade_yaml(source, target)
-    assert cfg == before and not target.exists()
+#: By case: the label, the part under ``model.physics``, and where the wrong value is.
+WRONG = {
+    "in the block that does not count": (
+        NOW,
+        {
+            "storage_heat": "ohm",
+            "storage_heat_method": {"ohm": {"include_qf": "wrong"}},
+        },
+        "storage_heat_method.ohm.include_qf",
+    ),
+    "under an older name in that block": (
+        "2026.6.5",
+        {"storage_heat": 1, "storage_heat_method": {"ohm": {"ohmincqf": "wrong"}}},
+        "storage_heat_method.ohm.ohmincqf",
+    ),
+    "in the block that counts": (
+        "2026.6.5",
+        {"storageheatmethod": {"scheme": 1, "ohmincqf": "wrong"}, "ohm_inc_qf": 0},
+        "storageheatmethod.ohmincqf",
+    ),
+    "in a field that moved into a block": (
+        NOW,
+        {
+            "capacitance": "wrong",
+            "outer_cap_fraction": 0,
+            "stebbs": {"enabled": True},
+        },
+        "capacitance",
+    ),
+}
 
 
-@pytest.mark.parametrize("file", [True, False])
-def test_pr2a_r8_soil_clash(tmp_path, file):
-    cfg = {
+@pytest.mark.parametrize(("label", "physics", "place"), WRONG.values(), ids=WRONG)
+def test_a_wrong_value_is_reported_once_where_it_was_written(label, physics, place):
+    document = {"schema_version": label, "model": {"physics": physics}}
+    report = validate_config(document, mode="dev")
+    assert "spelling_clash" in {issue.rule_id for issue in report.errors}
+    assert [found for found in _found(report) if found[1] == "scheme.unknown_name"] == [
+        ("invalid_field_value", "scheme.unknown_name", f"model.physics.{place}")
+    ]
+
+
+def test_a_rule_that_waits_for_a_wrong_value_names_its_place():
+    _, physics, place = WRONG["in a field that moved into a block"]
+    report = validate_config({"model": {"physics": physics}}, mode="dev")
+    waits = {
+        path for row in report.rule_evaluations for path in row.get("blocked_by", ())
+    }
+    assert f"model.physics.{place}" in waits
+    assert "model.physics.stebbs.capacitance" not in waits
+
+
+def test_a_run_that_stops_at_an_error_keeps_what_was_found_before():
+    _, physics, _ = WRONG["in the block that does not count"]
+    document = {"model": {"physics": physics | {"snow": "enabled"}}}
+    report = validate_config(document, continue_on_error=False)
+    assert [issue.rule_id for issue in report.errors] == [
+        "spelling_clash",
+        "invalid_field_value",
+        "experimental_features",
+    ]
+
+
+def test_a_clash_alone_stops_such_a_run():
+    document = sample_with(SNOW_TWICE)
+    for keep_going, stages in ((True, "ABC"), (False, "A")):
+        report = validate_config(document, continue_on_error=keep_going)
+        assert "".join(stage.phase for stage in report.phases) == stages
+
+
+def test_a_checkpoint_is_compared_although_the_file_is_refused(tmp_path):
+    source = _write(tmp_path, sample_with({**SNOW_TWICE, "model.control.tstep": "x"}))
+    for grid, wrong in ((1, False), (999, True)):
+        checkpoint = SUEWSCheckpoint(
+            checkpoint_schema_version=CURRENT_CHECKPOINT_SCHEMA_VERSION,
+            last_timestamp="2012-01-01T00:30:00",
+            grid_states={grid: json.dumps({"state": {"members": {}}})},
+        )
+        report = validate_config(source, forcing="off", checkpoint=checkpoint)
+        assert CLASH in _found(report)
+        codes = {issue.code for issue in report.issues}
+        assert ("runtime.restart_grid_mismatch" in codes) == wrong
+
+
+def test_a_clash_is_listed_beside_a_document_that_cannot_be_converted(tmp_path):
+    unreadable = sample_with({**SNOW_TWICE, "schema_version": "unreadable"})
+    misshapen = {
+        "schema_version": "2026.6.dev17",
+        "model": {"control": "x", "physics": {"snow": 0, "snow_use": 1}},
+        "sites": [{"properties": []}],
+    }
+    for document, words in (
+        (unreadable, ["unreadable"]),
+        (misshapen, ["model.control", "sites[0].properties"]),
+    ):
+        source = _write(tmp_path, document)
+        report, published = _publish(source)
+        found = {issue.rule_id: issue for issue in report.errors}
+        assert set(found) == {"schema_version", "spelling_clash"}
+        assert len(report.errors) == 2
+        assert all(word in found["schema_version"].message for word in words)
+        assert published == source.read_text(encoding="utf-8")
+
+
+# -- Documents that a loader or the converter refuses ------------------------
+
+
+def _refusal(document):
+    """Convert *document* and return the error, which leaves the document alone."""
+    before = deepcopy(document)
+    with pytest.raises(YamlUpgradeError) as refused:
+        to_current_schema(document)
+    assert document == before
+    return refused.value
+
+
+#: By case: the part under ``model``, how the refusal starts, and the names it gives.
+TWICE = {
+    "two names for one field": (
+        {"physics": {"netradiationmethod": 1, "net_radiation": 2}},
+        "More than one spelling of a field at model.physics: ",
+        ["netradiationmethod", "net_radiation"],
+    ),
+    "a field that moved into a block": (
+        {"control": {"forcing_file": "a", "forcing": {"file": "b"}}},
+        "More than one spelling of a field at model.control: ",
+        ["forcing_file", "forcing.file"],
+    ),
+    "a block under two names": (
+        {"control": {"output_file": {"path": "a"}, "output": {"dir": "b"}}},
+        "More than one spelling of a field at model.control: ",
+        ["model.control.output_file", "model.control.output"],
+    ),
+    "an option at two places": (
+        {"physics": {"storage_heat": {"ohm": {"include_qf": 0}}, "ohm_inc_qf": 1}},
+        "model.physics.ohm_inc_qf: ",
+        ["storage_heat.ohm.include_qf", "ohm_inc_qf"],
+    ),
+    "two names in the block of STEBBS": (
+        {"physics": {"stebbs": {"capacitance": 1, "rc_method": 1}}},
+        "Multiple nested STEBBS physics switches. ",
+        ["stebbs.capacitance", "stebbs.rc_method"],
+    ),
+    "a switch inside and outside that block": (
+        {"physics": {"stebbs": {"capacitance": 1}, "capacitance": 1}},
+        "Both nested and flat STEBBS physics switches. ",
+        ["stebbs.capacitance", "'capacitance'"],
+    ),
+}
+
+
+@pytest.mark.parametrize(("model", "start", "names"), TWICE.values(), ids=TWICE)
+def test_a_document_that_gives_two_names_is_refused(model, start, names):
+    for label in ("2026.6.dev24", NOW):
+        said = str(_refusal({"schema_version": label, "model": model}))
+        assert said.startswith(start)
+        assert all(name in said for name in names)
+
+
+def test_every_clash_is_named_at_once():
+    """A pair of names and a field that moved are found by two different scans."""
+    pair, moved = TWICE["two names for one field"], TWICE["an option at two places"]
+    physics = pair[0]["physics"] | moved[0]["physics"]
+    error = _refusal({"schema_version": "2026.5", "model": {"physics": physics}})
+    assert isinstance(error, YamlSpellingClashError)
+    assert len(error.clashes) == len(error.fold_clashes) == 1
+    assert all(name in str(error) for name in pair[-1] + moved[-1])
+
+
+def test_a_clash_is_named_beside_an_unclear_soil_moisture_option(tmp_path):
+    document = {
         "schema_version": "2026.5",
         "model": {"physics": {"snow": 0, "snow_use": 1, "soil_moisture": 2}},
         "sites": [{"properties": {"soil_observation": {"layer_top": 0}}}],
     }
-    with pytest.raises(ValueError, match="legacy xsmd") as caught:
-        if file:
-            cfg_mod.SUEWSConfig.from_yaml(_clash_path(tmp_path, cfg))
-        else:
-            cfg_mod.SUEWSConfig.from_dict(cfg)
-    message = str(caught.value)
-    assert "snow_use" in message and "'snow'" in message and "layer_top" in message
-
-
-def test_pr2a_r9_frozen_control():
-    control = {"output_file": {"path": "old"}, "output": {"dir": "new"}}
-    messages = []
-    for node in (control, MappingProxyType(control)):
-        cfg = {"model": {"control": node}}
-        with pytest.raises(yu.YamlSpellingClashError, match="output_file") as caught:
-            yu.migrate_document(cfg, "2026.6.dev24")
-        messages.append(str(caught.value))
-        assert yu.scan_entry_clashes(cfg, schema="2026.6.dev24")
-    assert messages[0] == messages[1]
-    assert control == {"output_file": {"path": "old"}, "output": {"dir": "new"}}
-
-
-@pytest.mark.parametrize("site", [None, {"properties": None}, {"properties": {"land_cover": None}}])
-def test_pr2a_r9_tuple_sites(site):
-    messages = []
-    for sites in ([site], (site,)):
-        with pytest.raises(yu.YamlUpgradeError, match=r"sites\[0\]") as caught:
-            yu.migrate_document({"model": {}, "sites": sites}, "2026.6.dev24")
-        messages.append(str(caught.value))
-    assert messages[0] == messages[1]
-
-
-def test_pr2a_r9_migrator_depth():
-    with pytest.raises(yu.YamlUpgradeError, match="depth"):
-        SchemaMigrator().migrate({"extra": _deep_cycle()}, "2026.6.dev24")
-
-
-def test_pr2a_r9_large_independent_sites():
-    # More than one million entries, with no shared containers.
-    sites = [{"gridiv": i, "properties": dict.fromkeys(range(3200), 0)} for i in range(160)]
-    assert yu._detached({"sites": sites})["sites"] == sites
-    # A zero repeat budget also permits every independently written YAML pair.
-    text = "sites:\n" + "".join(f"- gridiv: {i}\n  properties: {{x: 0}}\n" for i in range(160))
-    assert len(cfg_mod.load_user_yaml(text, limit=0)["sites"]) == 160
-
-
-def test_pr2a_r9_merge_before_construction(monkeypatch):
-    def unexpected_construction(loader, node):
-        pytest.fail("oversized merge reached construction")
-
-    monkeypatch.setattr(yaml.SafeLoader, "construct_document", unexpected_construction)
-    with pytest.raises(yu.YamlUpgradeError, match="repeated entries"):
-        yu.load_yaml_bounded(_merge_graph())
-
-
-def test_pr2a_r9_excess_boundary():
-    shared = [0] * 999
-    assert len(yu._detached({"sites": [shared] * 1001})["sites"]) == 1001
-    with pytest.raises(yu.YamlUpgradeError, match="repeated entries"):
-        yu._detached({"sites": [shared] * 1002})
-    assert cfg_mod.load_user_yaml("a: [&s x, *s]", limit=1) == {"a": ["x", "x"]}
-    with pytest.raises(ValueError, match="repeated entries"):
-        cfg_mod.load_user_yaml("a: [&s x, *s, *s]", limit=1)
-
-
-@pytest.mark.parametrize("label", [None, CURRENT_SCHEMA_VERSION, "2026.5", "2026.6.dev24"])
-@pytest.mark.parametrize("legacy", [{"path": "old"}, [], 1, 0.5, None, False, "txt"])
-@pytest.mark.parametrize("output", [{"dir": "new"}, [], 0, 0.5, None, False, "other"])
-@pytest.mark.parametrize("reverse", [False, True])
-def test_r16_output_pair(label, legacy, output, reverse, monkeypatch):
-    control = {"output_file": legacy, "output": output}
-    if reverse:
-        control = dict(reversed(control.items()))
-    data = {"model": {"control": control}}
-    if label is not None:
-        data["schema_version"] = label
-    clashes = engine.find_spelling_clashes(data, schema=label or "")
-    if isinstance(legacy, str):
-        assert not clashes
-        return
-
-    def forbidden(*args, **kwargs):
-        pytest.fail("handler ran before the spelling check")
-
-    monkeypatch.setattr(yu, "apply_migration_handler", forbidden)
-    with pytest.raises(yu.YamlSpellingClashError, match=r"model\.control\.output_file"):
-        yu.to_current_schema(data)
-    with pytest.raises(ValueError, match=r"model\.control\.output_file"):
-        cfg_mod.SUEWSConfig.from_dict(data)
-    [clash] = clashes
-    assert (clash.path, clash.keep) == ("model.control.output_file", "model.control.output")
-    assert engine._ranked_copy(data, clashes).document["model"]["control"] == {"output": output}
-    assert control == {"output_file": legacy, "output": output}
-
-
-@pytest.mark.parametrize("label", ["2026.5.dev7", "2026.6.dev24"])
-@pytest.mark.parametrize("control", [
-    {"output_file": None}, {"output_file": False}, {"output_file": []},
-    {"forcing_file": "old", "forcing": False},
-])
-def test_r16_malformed_legacy_control(label, control):
-    cfg = {"schema_version": label, "model": {"control": control}}
-    before = deepcopy(cfg)
-    with pytest.raises(yu.YamlUpgradeError, match=r"model\.control\.(output_file|forcing)"):
-        yu.to_current_schema(cfg)
-    assert cfg == before
-
-
-@pytest.mark.parametrize("route", ["publication", "cli"])
-def test_pr2b_dimension_repair_preserves_readable_physics_and_clashes(
-    tmp_path: Path, route: str
-) -> None:
-    """Dimension repair pads vertical_layers without flattening physics or dropping clashes."""
-    cfg = _load_sample()
-    expected = {
-        k: deepcopy(cfg["model"]["physics"][k])
-        for k in ("net_radiation", "kdown_split_method", "emissions")
-    }
-    # Activate vertical_layers (EHC) and shorten height so Phase A pads with null.
-    cfg["model"]["physics"]["storage_heat"] = {"value": "ehc"}
-    cfg["sites"][0]["properties"]["vertical_layers"]["height"]["value"] = [0.0, 10.0]
-    # Add a current-schema spelling clash alongside readable physics spellings
-    # AND a nested vertical_layers thermal-layer clash (cp + rho_cp) in roofs[0].
-    cfg["model"]["physics"].update(snow="disabled", snow_use="enabled")
-    cfg["sites"][0]["properties"]["vertical_layers"]["roofs"][0]["thermal_layers"][
-        "cp"
-    ] = {"value": [1200000.0, 1200000.0, 1200000.0, 1200000.0, 1200000.0]}
-
-    path = _clash_path(tmp_path, cfg)
-    path.write_text(
-        path.read_text(encoding="utf-8").replace(
-            "tstep: 300\n", "tstep: 300  # keep-dim-comment\n", 1
-        ),
-        encoding="utf-8",
-    )
-    if route == "publication":
-        _, document = engine.validate_for_publication(
-            path, forcing="off", continue_on_error=True
+    for load, source in (
+        (SUEWSConfig.from_dict, document),
+        (SUEWSConfig.from_yaml, _write(tmp_path, document)),
+    ):
+        with pytest.raises(ValueError, match="legacy xsmd") as refused:
+            load(source)
+        assert all(
+            name in str(refused.value) for name in ("snow_use", "'snow'", "layer_top")
         )
-        assert document is not None
-        text = document.text
+
+
+#: A part of a document that has the wrong shape, and what the refusal says.
+MISSHAPEN = [
+    ({"model": None}, "model must be a mapping"),
+    ({"model": ["x"]}, "model must be a mapping"),
+    ({"model": {"control": None}}, "model.control must be a mapping"),
+    ({"model": {"control": "x"}}, "model.control must be a mapping"),
+    ({"model": {"physics": None}}, "model.physics must be a mapping"),
+    ({"model": {"physics": []}}, "model.physics must be a mapping"),
+    ({"sites": None}, "sites must be a list of mappings"),
+    ({"sites": [None]}, "sites[0] must be a mapping"),
+    ({"sites": [1]}, "sites[0] must be a mapping"),
+    ({"sites": [{"properties": None}]}, "sites[0].properties must be a mapping"),
+    ({"sites": [{"properties": ["x"]}]}, "sites[0].properties must be a mapping"),
+    (
+        {"sites": [{"properties": {"land_cover": None}}]},
+        "sites[0].properties.land_cover must be a mapping",
+    ),
+    (
+        {"sites": [{"properties": {"land_cover": [1]}}]},
+        "sites[0].properties.land_cover must be a mapping",
+    ),
+    (
+        {"model": {"control": {"output_file": None}}},
+        "model.control.output_file must be a string or a mapping",
+    ),
+    (
+        {"model": {"control": {"output_file": []}}},
+        "model.control.output_file must be a string or a mapping",
+    ),
+    (
+        {"model": {"control": {"forcing_file": "a", "forcing": False}}},
+        "model.control.forcing",
+    ),
+]
+
+
+@pytest.mark.parametrize(("part", "message"), MISSHAPEN)
+def test_a_part_of_the_wrong_shape_is_named(part, message):
+    """The steps of a conversion read these parts, so they are checked before."""
+    for label in ("2026.5", "2026.6.dev24"):
+        said = str(_refusal({"schema_version": label, **part}))
+        assert message in said
+        assert "unexpected structure" not in said
+
+
+def test_a_step_that_fails_is_named():
+    def step(document):
+        return document["model"]["control"]["forcing"].get("file")
+
+    document = {"model": {"control": {"forcing": [1]}}}
+    with pytest.raises(YamlUpgradeError, match="unexpected structure") as refused:
+        migrate_document(document, "2026.6.5", steps=[(("2026.5", NOW), step)])
+    assert f"2026.5 -> {NOW} (step)" in str(refused.value)
+    assert isinstance(refused.value.__cause__, AttributeError)
+
+
+# -- The label of a model that is already loaded -----------------------------
+
+
+@pytest.mark.parametrize("label", ["unreadable", "2026.5", "2099.1", 12, None])
+def test_a_model_cannot_change_its_label(label):
+    """A loaded model has today's fields, whatever its label is changed to.
+
+    Nothing is run after the refusal: the forcing and the checkpoint are no such things.
+    """
+    model = SUEWSConfig.from_dict(sample_with({}))
+    if label is None:
+        del model.schema_version
+        word = "missing"
     else:
-        res = CliRunner().invoke(
-            validate_cli,
-            ["--forcing", "off", "--continue-on-error", "--format", "json", str(path)],
+        model = model.model_copy(update={"schema_version": label})
+        word = str(label)
+    simulation = SimpleNamespace(
+        _config=model, _df_forcing=object(), _checkpoint=object()
+    )
+    for report in (validate_config(model), assess_simulation_readiness(simulation)):
+        [issue] = report.errors
+        assert (issue.rule_id, issue.code, issue.yaml_path) == (
+            "schema_version",
+            "document.schema_unsupported",
+            "schema_version",
         )
-        assert res.exit_code == 1, res.output
-        [updated] = tmp_path.glob("updated*.yml")
-        text = updated.read_text(encoding="utf-8")
-
-    assert "# keep-dim-comment" in text
-    published = yaml.safe_load(text)
-    assert published["sites"][0]["properties"]["vertical_layers"]["height"]["value"] == [
-        0.0,
-        10.0,
-        None,
-        None,
-    ]
-    pub_roof0_tl = published["sites"][0]["properties"]["vertical_layers"]["roofs"][0][
-        "thermal_layers"
-    ]
-    assert {"cp", "rho_cp"} <= pub_roof0_tl.keys()
-    pub_physics = published["model"]["physics"]
-    for key, expected_val in expected.items():
-        assert pub_physics[key] == expected_val
-    assert "sw_dn_direct_frac" not in pub_physics
-    assert pub_physics["snow"] == "disabled"
-    assert pub_physics["snow_use"] == "enabled"
+        assert word in issue.message
+    with pytest.raises(ValueError, match=word):
+        model.revalidate()
 
 
-def test_pr2b_dimension_repair_preserves_migrated_ohmincqf_and_spartacus_storage(
-    tmp_path: Path,
-) -> None:
-    """Post-migration dimension repair retains the migrated ohm_inc_qf choice and readable selectors."""
-    cfg = _load_sample()
-    cfg["schema_version"] = "2026.6.dev24"
-    expected_kdown = deepcopy(cfg["model"]["physics"]["kdown_split_method"])
-    # Activate SPARTACUS so vertical_layers checks run with OHM storage_heat + migrated ohmincqf.
-    cfg["model"]["physics"]["net_radiation"] = {"value": 1003}
-    cfg["model"]["physics"]["storage_heat"] = {"value": 1}
-    cfg["model"]["physics"]["ohmincqf"] = {"value": 0}
-    cfg["sites"][0]["properties"]["vertical_layers"]["height"]["value"] = [0.0, 10.0]
+# -- Keys that a YAML file writes twice --------------------------------------
 
-    path = _clash_path(tmp_path, cfg)
-    _, document = engine.validate_for_publication(
-        path, forcing="off", continue_on_error=True
+
+@pytest.mark.parametrize(
+    ("text", "path", "marks"),
+    [
+        (
+            "model:\n  control:\n    tstep: 300\n    'tstep': 600\n",
+            "model.control.tstep",
+            [(2, 4), (3, 4)],
+        ),
+        ("sites:\n- &a {x: 1, x: 1}\n- *a\n", "sites[0].x", [(1, 6), (1, 12)]),
+        ("1: a\n1.0: b\n", "1.0", [(0, 0), (1, 0)]),
+        ("model: {<<: {x: 1, x: 2}}", "model.<<.x", [(0, 13), (0, 19)]),
+        ("&a tstep: 300\n*a : 600\n", "tstep", [(0, 0), (1, 0)]),
+    ],
+)
+def test_a_key_that_is_written_twice_is_refused(tmp_path, capsys, text, path, marks):
+    source, target = tmp_path / "input.yml", tmp_path / "out.yml"
+    source.write_text(text, encoding="utf-8")
+    with pytest.raises(DuplicateKeyError) as refused:
+        SUEWSConfig.from_yaml(source)
+    error = refused.value
+    assert error.path == path
+    assert [(m.line, m.column) for m in (error.first_mark, error.problem_mark)] == marks
+    [issue] = validate_config(source).errors
+    assert (issue.rule_id, issue.code, issue.yaml_path) == (
+        "yaml_parse_error",
+        "document.yaml_syntax",
+        path,
     )
-    assert document is not None
-
-    published = yaml.safe_load(document.text)
-    assert published["schema_version"] == CURRENT_SCHEMA_VERSION
-    assert published["sites"][0]["properties"]["vertical_layers"]["height"]["value"] == [
-        0.0,
-        10.0,
-        None,
-        None,
-    ]
-    pub_physics = published["model"]["physics"]
-    assert pub_physics["kdown_split_method"] == expected_kdown
-    assert pub_physics["storage_heat"] == {"ohm": {"include_qf": False}}
-    assert {"ohm_inc_qf", "ohmincqf"}.isdisjoint(pub_physics)
+    assert f"line {marks[1][0] + 1}" in issue.message
+    with pytest.raises(YamlUpgradeError):
+        upgrade_yaml(source, target)
+    schema = tmp_path / "schema.json"
+    schema.write_text("{}", encoding="utf-8")
+    with pytest.raises(DuplicateKeyError):
+        validate_config_against_schema(source, schema)
+    assert not update_yaml_schema_version(source, NOW)
+    assert f"duplicate key at {path}" in capsys.readouterr().out
+    assert source.read_text(encoding="utf-8") == text
+    assert not target.exists()
 
 
-def test_pr2b_unified_publication_preserves_readable_physics_spellings(
-    tmp_path: Path,
-) -> None:
-    """Unified publication preserves readable physics selectors and comments."""
-    cfg = _load_sample()
-    expected_physics = deepcopy(cfg["model"]["physics"])
-    # Trigger hourly profile key normalisation alongside unified publication.
-    prof = cfg["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]["ahprof_24hr"]["working_day"]
-    expected_hour_1 = prof.pop("1")
-    prof["01"] = expected_hour_1
-    path = _clash_path(tmp_path, cfg)
-    raw_text = path.read_text(encoding="utf-8").replace(
-        "tstep: 300\n", "tstep: 300  # keep-phase-bc-comment\n", 1
+def test_a_merged_key_may_be_written_again():
+    """``<<`` fills in what a mapping does not write itself; the first source counts."""
+    data = cfg_mod.load_user_yaml(
+        "a: &a {k: 1}\nb: &b {k: 2}\nc: {<<: *a, k: 3}\nd: {k: 4, <<: *a}\n"
+        "e: {<<: [*a, *b]}\nf: &f {<<: *f}\ng: {'<<': 5}"
     )
-    path.write_text(raw_text, encoding="utf-8")
-
-    report, document = engine.validate_for_publication(path, forcing="off")
-    assert report.is_valid, report.errors
-    assert document is not None
-    text = document.text
-
-    assert "# keep-phase-bc-comment" in text
-    published = yaml.safe_load(text)
-    assert published["model"]["physics"] == expected_physics
-    assert "ohm_inc_qf" not in published["model"]["physics"]
-    assert "sw_dn_direct_frac" not in published["model"]["physics"]
-    pub_working_day = published["sites"][0]["properties"]["anthropogenic_emissions"][
-        "heat"
-    ]["ahprof_24hr"]["working_day"]
-    assert pub_working_day["1"] == expected_hour_1
-    assert "01" not in pub_working_day
-    # Revalidating previously published YAML must not duplicate the processor header.
-    reval_path = tmp_path / "reval.yml"
-    reval_path.write_text(text, encoding="utf-8")
-    report2, doc2 = engine.validate_for_publication(reval_path, forcing="off")
-    assert report2.is_valid, report2.errors
-    assert doc2 is not None
-    assert doc2.text.count("# Updated YAML") == 1
-    assert "# keep-phase-bc-comment" in doc2.text
+    assert [data[name] for name in "cdefg"] == [
+        {"k": 3},
+        {"k": 4},
+        {"k": 1},
+        {},
+        {"<<": 5},
+    ]

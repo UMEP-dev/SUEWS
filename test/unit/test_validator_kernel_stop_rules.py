@@ -2072,6 +2072,62 @@ def test_soil_store_nulls_are_left_to_their_checks() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("edits", "remove"),
+    [
+        pytest.param({f"{_STORE.format('grass')}.value": None}, (), id="store-null"),
+        pytest.param({f"{_STORE.format('grass')}.value": "wet"}, (), id="store-text"),
+        pytest.param(
+            {f"{_SNOW_STATE.format('grass')}snowpack.value": None},
+            (),
+            id="snowpack-null",
+        ),
+        pytest.param({}, (_CAPACITY.format("grass"),), id="capacity-omitted"),
+    ],
+)
+def test_unusable_values_on_a_covered_surface_are_not_compared(
+    edits: dict[str, Any], remove: tuple[str, ...]
+) -> None:
+    """Counter-examples of #3114: these are left to their own checks."""
+    report = supy.validate_config(
+        _edited({**_SNOW_ON, **_covered("grass", 250), **edits}, remove),
+        mode="dev",
+        forcing="off",
+    )
+    assert not [i for i in report.errors if "above soil_store" in i.message]
+    assert not [
+        i
+        for i in report.errors
+        if i.rule_id == "land_cover" and i.code == "value.out_of_range"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("switch", "path"),
+    [
+        ({"model.physics.leaf_area_index": "observed"}, _STORE.format("grass")),
+        ({"model.physics.snow": "disabled"}, _LAI_ID.format("grass")),
+    ],
+)
+def test_starting_value_rules_follow_their_own_switch(
+    switch: dict[str, Any], path: str
+) -> None:
+    """Counter-example of #3114: one switch off leaves the other rule's error."""
+    report = supy.validate_config(
+        _edited({
+            **_SNOW_ON,
+            **_covered("grass", 250),
+            f"{_LAI_ID.format('grass')}.value": 0,
+            **_exponents("grass", 0.02, -1.5),
+            **switch,
+        }),
+        mode="dev",
+        forcing="off",
+    )
+    rules = {"land_cover", "vegetation_lai_min_positive"}
+    assert {i.yaml_path for i in report.errors if i.rule_id in rules} == {path}
+
+
 def test_snow_soil_store_can_be_lowered_on_request() -> None:
     """The error offers the capacity, and applying the fixes sets it (#3046)."""
     excess = _edited({

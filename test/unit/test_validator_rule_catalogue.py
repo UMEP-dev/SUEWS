@@ -1367,7 +1367,9 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         off=(_disable_stebbs,),
     ),
     "stebbs_blocks_present": RuleCaseSpec(
-        reports=_run_in_memory(_set(("stebbs",), None, _props), stebbs=True, kwargs={"mode": "public"}),
+        reports=_run_in_memory(
+            _set(("building_archetype",), None, _props), stebbs=True, kwargs={"mode": "public"}
+        ),
         severity="ERROR",
         code="field.needed_by_scheme",
         verdict="cannot_run",

@@ -35,12 +35,12 @@ Counts include both configuration checks and diagnostics.
      - Blocks in ``dev``
    * - :bdg-danger:`Required`
      - Must hold in every mode; violations would crash or invalidate a run.
-     - 88
+     - 92
      - yes
      - yes
    * - :bdg-warning:`Experimental`
      - Use of an experimental scheme.
-     - 5
+     - 1
      - yes
      - no
    * - :bdg-info:`Advisory`

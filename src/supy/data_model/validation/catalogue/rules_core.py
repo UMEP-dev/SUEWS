@@ -148,8 +148,8 @@ VALID_BLOCKING_CLASSES: frozenset[str] = frozenset({
 # (Decision 37 / #2348 Open Decision 5 / #2363):
 # - ``invariant``: engine-crashing or invalidating invariants block in all profiles.
 # - ``experimental_feature``: using an experimental scheme (STEBBS, snow) blocks
-#   in ``public`` and warns in ``dev``. A wrong value in active snow inputs is an
-#   ``invariant``: the model refuses it in every mode.
+#   in ``public`` and warns in ``dev``. A wrong value in the inputs of an active
+#   experimental scheme is an ``invariant``: the model refuses it in every mode.
 # - ``inactive_scheme``: parameters belonging to inactive physical schemes are
 #   skipped across all profiles (#2363).
 # - ``advisory``: Tier-2 scientific guidance never blocks.

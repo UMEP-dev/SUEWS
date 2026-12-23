@@ -11,6 +11,7 @@ from collections import Counter
 import copy
 import json
 from pathlib import Path
+import re
 from typing import Any
 
 from click.testing import CliRunner
@@ -338,3 +339,29 @@ def test_a_list_and_a_mapping_confused_are_named_beside_the_other_errors(
         ("land_cover.fraction_sum", f"{COVER}.sfr"),
     } <= found
     assert "validator.internal_error" not in {code for code, _ in found}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # One field for each class that defines its own __init__.
+        "model.control.tstep",
+        "sites[0].properties.land_cover.dectr.waterdist",
+        "sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr",
+        "sites[0].properties.stebbs.profile_appliance",
+    ],
+)
+def test_a_number_as_key_is_named_beside_the_other_errors(path) -> None:
+    """Pydantic would hand it to the class as the name of an argument (gh#3171)."""
+    config = sample_with({path: {0: 1}, f"{COVER}.sfr": 0.9})
+
+    found = {(code, where) for _, code, where in _found(validate_config(config))}
+    assert {
+        ("value.invalid", f"{path}.0"),
+        ("land_cover.fraction_sum", f"{COVER}.sfr"),
+    } <= found
+    assert "validator.internal_error" not in {code for code, _ in found}
+
+    field = path.replace("sites[0]", "sites[gridiv=1]")
+    with pytest.raises(ValueError, match=re.escape(f"{field}.0\n  Keys should be")):
+        SUEWSConfig.from_dict(config)

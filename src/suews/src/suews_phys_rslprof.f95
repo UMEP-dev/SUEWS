@@ -15,6 +15,7 @@ MODULE module_phys_rslprof
 
    INTEGER, PARAMETER :: nz = 30 ! number of levels 10 levels in canopy plus 20 (3 x Zh) above the canopy
    REAL(KIND(1D0)), PARAMETER :: ZH_MIN = 2.0D0 ! minimum effective canopy height used in RSL module [m]
+   REAL(KIND(1D0)), PARAMETER :: T2_DEPARTURE_LIMIT = 20.0D0 ! 2 m air temperature further than this from the forcing is implausible [degC]
 
 CONTAINS
 
@@ -527,6 +528,14 @@ CONTAINS
             END IF
             ! get relative humidity:
             RH2 = qa2RH(q2_gkg, press_hPa, T2_C)
+            ! No ordinary weather puts T2 this far from the forcing: a step that gets
+            ! there has gone wrong upstream, whatever scheme caused it (gh#3125)
+            IF (ABS(T2_C - Temp_C) > T2_DEPARTURE_LIMIT) THEN
+               CALL modState%errorstate%report( &
+                  message='T2 is more than 20 degC away from the forcing air temperature; '// &
+                  'results of this timestep are implausible', &
+                  location='RSLProfile', is_fatal=.FALSE.)
+            END IF
             ! get wind speed and air temp at half building height
             U_hbh = dataoutLineURSL(10)
             T_half_bldg_C = dataoutLineTRSL(10)

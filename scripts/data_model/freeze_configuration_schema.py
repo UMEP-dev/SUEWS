@@ -26,16 +26,17 @@ releases one to one, a supplement's bytes do not give the digest
 ``schema.json`` digest of its release's manifest.
 
 ``--release`` reads and validates the index before it installs anything,
-prepares every file it will write, and then publishes them together:
-temporary files renamed into place, the index last. If any step fails, the
-artefact tree is left as it was. A released artefact never changes: for a
-release that already has a leaf, ``--release`` succeeds without writing when
-the new export gives the same ``schema.json`` and the same manifest apart
-from the record of the freezing environment (``ENVIRONMENT_FIELDS``: the
-interpreter and pydantic versions, the wheel and its sha256, the dependency
-cut-off), saying so when that record differs, and otherwise refuses,
-naming what differs, unless ``--force`` is given (to fix the generator
-only).
+prepares every file it will write, and only then writes them, the index
+last, and checks the result as ``--check`` does (without the input-form
+supplements, which a new leaf does not have yet). Nothing is undone if
+writing or that check fails: git has the artefacts as they were. A released
+artefact never changes: ``--release`` keeps the leaf that a release already
+has when the new export gives the same ``schema.json`` and the same manifest
+apart from the record of the freezing environment (``ENVIRONMENT_FIELDS``:
+the interpreter and pydantic versions, the wheel and its sha256, the
+dependency cut-off), saying so when that record differs, and otherwise
+refuses, naming what differs, unless ``--force`` is given (to fix the
+generator only).
 
 The export runs inside each release's own environment, in
 ``freeze_configuration_schema_inner.py``, which also holds the closing rule
@@ -209,6 +210,7 @@ PRE_SCHEMA_RELEASES: frozenset[str] = frozenset({
 })
 
 LEAF_FILES = ("schema.json", "manifest.json")
+UNDO = "undo it with git (git status lists what was written)"
 RELEASE_TAG = re.compile(r"\d+\.\d+\.\d+(\.\d+)?")
 RELEASE_LABEL = re.compile(r"\d{4}\.\d{1,2}")
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
@@ -1034,79 +1036,18 @@ def prepare_release(
     return lineage, schema_bytes, dump_json(manifest)
 
 
-def _publish_files(files: dict[Path, bytes]) -> None:
-    """Write ``files`` together, or not at all.
+def _write_files(files: dict[Path, bytes]) -> None:
+    """Write ``files`` in order.
 
-    Every file is first written to a temporary file beside its target; the
-    temporary files are then renamed into place in order. If any step
-    fails or is interrupted, the targets already replaced get their old
-    bytes back (or are removed if they did not exist) and the directories
-    made here are removed; an ``OSError`` is raised as ``FreezeFailure``,
-    anything else (such as ``KeyboardInterrupt``) as it was.
+    Nothing is undone if one cannot be written: the artefacts are in git,
+    which has them as they were.
     """
-    originals = {path: path.read_bytes() if path.is_file() else None for path in files}
-    made: list[Path] = []
-    temps: dict[Path, Path] = {}
-    replaced: list[Path] = []
-    try:
-        for path, data in files.items():
-            temps[path] = _stage(path, data, made)
-        for path, temp in temps.items():
-            # Recorded first, so an interrupt between the rename and the
-            # record cannot leave a replaced target out of the rollback.
-            replaced.append(path)
-            os.replace(temp, path)
-    except BaseException as exc:
-        # An interrupt between two renames would otherwise leave a leaf with
-        # no index entry; it is rolled back too, then re-raised as it was.
-        _roll_back(originals, replaced, made)
-        if not isinstance(exc, OSError):
-            raise
-        raise FreezeFailure(
-            f"publishing failed, artefacts left as they were: {exc}"
-        ) from exc
-    finally:
-        for temp in temps.values():
-            temp.unlink(missing_ok=True)
-
-
-def _stage(path: Path, data: bytes, made: list[Path]) -> Path:
-    """Write ``data`` to a temporary file beside ``path``; record directories made."""
-    missing = []
-    parent = path.parent
-    while not parent.exists():
-        missing.append(parent)
-        parent = parent.parent
-    for directory in reversed(missing):
-        directory.mkdir()
-        made.append(directory)
-    handle, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    try:
-        with os.fdopen(handle, "wb") as stream:
-            stream.write(data)
-    except BaseException:
-        Path(name).unlink(missing_ok=True)
-        raise
-    return Path(name)
-
-
-def _roll_back(
-    originals: dict[Path, bytes | None], replaced: list[Path], made: list[Path]
-) -> None:
-    """Give replaced targets their old bytes back and remove what was made.
-
-    ``replaced`` may name a target whose rename never happened; a new one
-    is then simply absent, and an existing one gets its own bytes again.
-    """
-    for path in reversed(replaced):
-        if originals[path] is None:
-            path.unlink(missing_ok=True)
-        else:
-            path.write_bytes(originals[path])
-    for directory in reversed(made):
-        for leftover in directory.iterdir():
-            leftover.unlink()
-        directory.rmdir()
+    for path, data in files.items():
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        except OSError as exc:
+            raise FreezeFailure(f"writing stopped at {path}: {exc}; {UNDO}") from exc
 
 
 # Manifest fields that record the environment a release was frozen in rather
@@ -1167,7 +1108,7 @@ def freeze_releases(
     source_commit: str | None = None,
     base_ref: str = DEFAULT_BASE_REF,
 ) -> None:
-    """Freeze ``versions``: validate, prepare every leaf, then publish them together.
+    """Freeze ``versions``: check, prepare every leaf, write them all and check again.
 
     The committed artefacts must pass ``check()`` first, so a damaged index or
     leaf is reported before any wheel is fetched and is never rewritten.
@@ -1220,7 +1161,12 @@ def freeze_releases(
         extra[lineage, version] = manifest_bytes
     index = build_index([tag for tag in pending if tag not in prepared], extra)
     files[INDEX] = dump_json(index)
-    _publish_files(files)
+    _write_files(files)
+    problems = check()
+    if problems:
+        raise FreezeFailure(
+            f"the artefacts written do not pass --check; {UNDO}: " + "; ".join(problems)
+        )
     for version, (lineage, schema_bytes, _) in prepared.items():
         state = "unchanged" if version in unchanged else "froze"
         print(
@@ -1255,7 +1201,7 @@ def mark_pending(tag: str) -> None:
     if tag in pending:
         print(f"{tag} is already pending in artefacts/index.json")
         return
-    _publish_files({INDEX: dump_json(build_index([*pending, tag]))})
+    _write_files({INDEX: dump_json(build_index([*pending, tag]))})
     print(f"marked {tag} pending in artefacts/index.json")
 
 

@@ -6,8 +6,7 @@ configuration loaded and was refused only by the engine bridge at run time.
 Defaulted companions (OHM thresholds, enhanced biogenic coefficients)
 accepted an explicit null that did the same. The gates follow
 what the kernel reads and never exceed the bridge's own requirements. Each is now rejected where the
-selected scheme reads it, and still accepted where it does not (gh#2363), as
-recorded in ``known_mutation_gaps.json``.
+selected scheme reads it, and still accepted where it does not (gh#2363).
 
 Each case perturbs the packaged sample through ``SUEWSConfig.from_dict``; one
 case per family also goes through ``from_yaml``, and programmatic construction

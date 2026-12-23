@@ -8,14 +8,11 @@ import gzip
 import importlib.resources
 import importlib.util
 import json
-import os
 from pathlib import Path
 import re
 import shutil
-import stat
 import subprocess
 import sys
-import threading
 from types import ModuleType
 
 from click.testing import CliRunner
@@ -265,15 +262,21 @@ def test_write_forcing_published_snapshot_workflow_and_overwrite_protection(
     assert write_forcing_published_snapshot("2.2.0", fake_repo) == digest
 
     # Refuses to overwrite differing bytes.
-    (snap_dir / "catalogue.schema.json").write_bytes(b"{}\n")
+    schema = snap_dir / "catalogue.schema.json"
+    written = schema.read_bytes()
+    schema.write_bytes(b"{}\n")
+    with pytest.raises(ContractPublicationError, match="refusing to overwrite"):
+        write_forcing_published_snapshot("2.2.0", fake_repo)
+
+    # Nor does it complete a snapshot that only lacks a file, as after a stopped run.
+    schema.write_bytes(written)
+    (snap_dir / "manifest.json").unlink()
     with pytest.raises(ContractPublicationError, match="refusing to overwrite"):
         write_forcing_published_snapshot("2.2.0", fake_repo)
 
 
-def test_publish_rejects_unrelated_destination_and_handles_permissions_and_cleanup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Reject unrelated directories, use readable POSIX mode, and report backup cleanup failure."""
+def test_publish_rejects_unrelated_destination(tmp_path: Path) -> None:
+    """Refuse a directory that holds something else, and leave it as it is."""
     unrelated = tmp_path / "site"
     unrelated.mkdir()
     (unrelated / "CNAME").write_text("suews.io\n", encoding="ascii")
@@ -283,58 +286,6 @@ def test_publish_rejects_unrelated_destination_and_handles_permissions_and_clean
     with pytest.raises(ContractPublicationError, match="unrecognised entries"):
         publish_contracts_site(unrelated)
     assert _snapshot_tree(unrelated) == before_unrelated
-
-    # POSIX directory mode should match normal umask-derived creation rather than
-    # mkdtemp's private 0700, and preserve an existing destination's mode.
-    fresh = tmp_path / "published_contracts"
-    publish_contracts_site(fresh, base_url="https://suews.io", validate=True)
-    if os.name == "posix":
-        control = tmp_path / "umask_control_dir"
-        control.mkdir()
-        assert stat.S_IMODE(fresh.stat().st_mode) == stat.S_IMODE(
-            control.stat().st_mode
-        )
-        fresh.chmod(0o755)
-        publish_contracts_site(fresh, base_url="https://suews.io", validate=True)
-        assert stat.S_IMODE(fresh.stat().st_mode) == 0o755
-
-    # Post-commit backup cleanup failure still reports committed publication + warning.
-    real_rmtree = shutil.rmtree
-    retained_paths: list[Path] = []
-
-    def fail_on_backup(path, *args, **kwargs):
-        p = Path(path)
-        if ".backup-" in p.name:
-            retained_paths.append(p)
-            raise PermissionError("simulated cleanup failure")
-        return real_rmtree(path, *args, **kwargs)
-
-    monkeypatch.setattr(contracts_mod.shutil, "rmtree", fail_on_backup)
-    runner = CliRunner()
-    res = runner.invoke(
-        cli,
-        [
-            "contracts",
-            "publish",
-            "--output-dir",
-            str(fresh),
-            "--base-url",
-            "https://suews.io/preview/pr-9",
-            "--format",
-            "json",
-        ],
-    )
-    assert res.exit_code == 0, res.output
-    env = json.loads(res.output)
-    assert env["status"] == "warning"
-    assert env["warnings"]
-    assert env["data"]["retained_backup"]
-    # Destination reflects the newly committed base URL.
-    committed_idx = json.loads((fresh / "index.json").read_text(encoding="ascii"))
-    assert committed_idx["base_url"] == "https://suews.io/preview/pr-9"
-    for p in retained_paths:
-        if p.exists():
-            real_rmtree(p)
 
 
 def test_validator_rejects_nan_json_blank_root_html_and_missing_hist_links(
@@ -491,7 +442,7 @@ def test_publish_materialises_versioned_and_latest_artefacts(tmp_path: Path) -> 
     assert _snapshot_tree(preserved_dir) == _snapshot_tree(out_dir)
 
 
-def test_publish_preserves_historical_releases_and_keeps_destination_atomic(
+def test_publish_preserves_historical_releases_and_writes_nothing_on_conflict(
     tmp_path: Path,
     published_site: Callable[[Path], Path],
 ) -> None:
@@ -758,14 +709,14 @@ def test_standalone_script_builds_validates_and_ignores_stale_installed_supy(
             str(out_dir),
             "--base-url",
             "https://suews.io",
-            "--json",
         ],
         capture_output=True,
         text=True,
         check=False,
     )
     assert build.returncode == 0, build.stdout + build.stderr
-    assert json.loads(build.stdout)["validated"] is True
+    assert f"[OK] Published contracts to {out_dir.resolve()}\n" in build.stdout
+    assert "[OK] Validated " in build.stdout
 
     check = subprocess.run(
         [
@@ -813,38 +764,43 @@ def test_standalone_script_builds_validates_and_ignores_stale_installed_supy(
     )
 
 
-def test_publish_dotdot_destination_alias_normalises_and_rolls_back(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    published_site: Callable[[Path], Path],
+def test_publishing_again_into_the_same_folder_replaces_the_site(
+    tmp_path: Path, published_site: Callable[[Path], Path]
 ) -> None:
-    """A destination containing ``..`` normalises cleanly and rolls back intact on rename error."""
-    dest = tmp_path / "contracts"
-    published_site(dest)
-    alias = dest / ".." / "contracts"
-
-    # Successful overwrite through a ``contracts/../contracts`` alias.
-    report = publish_contracts_site(
-        alias, base_url="https://suews.io/preview/pr-7", validate=True
+    """A second run keeps the releases that it finds and writes everything else anew."""
+    site = published_site(tmp_path / "contracts")
+    release = site / "forcing" / "1.0.0"
+    _add_indexed_historical_release(
+        site,
+        "forcing",
+        "0.9.0",
+        (release / "catalogue.json").read_bytes(),
+        (release / "catalogue.schema.json").read_bytes(),
     )
-    assert report["output_dir"] == str(dest.resolve())
-    before_fail = _snapshot_tree(dest)
+    base_url, fresh = "https://suews.io/preview/pr-7", tmp_path / "fresh"
+    publish_contracts_site(fresh, base_url=base_url, preserve_from=site)
 
-    # Simulated failure when moving staging into place rolls back to the original tree.
-    orig_rename = Path.rename
+    # The same folder, written with a ``..``.
+    report = publish_contracts_site(site / ".." / "contracts", base_url=base_url)
+    assert report["output_dir"] == str(site.resolve())
+    assert "0.9.0" in report["interfaces"]["forcing"]["versions"]
+    assert _snapshot_tree(site) == _snapshot_tree(fresh)
 
-    def fail_staging_install(self: Path, target: Path) -> Path:
-        if ".staging-" in self.name and target == dest.resolve():
-            raise OSError("simulated staging install failure")
-        return orig_rename(self, target)
 
-    monkeypatch.setattr(Path, "rename", fail_staging_install)
-    with pytest.raises(OSError, match="simulated staging install failure"):
-        publish_contracts_site(alias, base_url="https://suews.io", validate=True)
-    assert dest.is_dir()
-    assert _snapshot_tree(dest) == before_fail
-    assert not list(tmp_path.glob(".contracts.backup-*"))
-    assert not list(tmp_path.glob(".contracts.staging-*"))
+def test_publishing_fails_when_the_written_site_is_wrong(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check at the end reads the written files, and its errors stop the run."""
+    monkeypatch.setattr(
+        contracts_mod, "_render_root_index_html", lambda _index: "<html></html>\n"
+    )
+    site = tmp_path / "contracts"
+    with pytest.raises(ContractPublicationError, match=r"index\.html: missing") as err:
+        publish_contracts_site(site, base_url="https://suews.io")
+    assert str(err.value).endswith(
+        f"The files are in {site.resolve()}: delete or restore that directory before "
+        "publishing again"
+    )
 
 
 def test_preservation_validates_prior_index_inventory_and_digests(
@@ -929,282 +885,6 @@ def test_ownership_check_protects_nested_unrecognised_content(
     ):
         publish_contracts_site(dest_ver, base_url="https://suews.io")
     assert keep_ver.read_text(encoding="ascii") == "stay-put\n"
-
-
-def test_write_forcing_snapshot_atomic_on_interrupted_second_write(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An interrupted second write leaves no partial snapshot directory and retries cleanly."""
-    fake_repo = tmp_path / "repo_atomic"
-    art_dir = fake_repo / "src/supy/data_model/forcing/artefacts"
-    art_dir.mkdir(parents=True)
-    src_cat = (
-        PROJECT_ROOT / "src/supy/data_model/forcing/artefacts/2.1.0.json"
-    ).read_bytes()
-    (art_dir / "2.3.0.json").write_bytes(src_cat)
-
-    orig_write_bytes = Path.write_bytes
-    failed_once = {"done": False}
-
-    def fail_manifest_write(self: Path, data: bytes) -> int:
-        if self.name == "manifest.json" and not failed_once["done"]:
-            failed_once["done"] = True
-            raise OSError("simulated disk full on second write")
-        return orig_write_bytes(self, data)
-
-    monkeypatch.setattr(Path, "write_bytes", fail_manifest_write)
-    with pytest.raises(OSError, match="simulated disk full"):
-        write_forcing_published_snapshot("2.3.0", fake_repo)
-
-    snap_parent = fake_repo / "src/supy/data_model/contract_artefacts/forcing"
-    snap_dir = snap_parent / "2.3.0"
-    assert not snap_dir.exists()
-    assert not list(snap_parent.glob(".2.3.0.staging-*"))
-
-    # Retry succeeds cleanly after the transient failure clears.
-    digest = write_forcing_published_snapshot("2.3.0", fake_repo)
-    assert digest.startswith("sha256:")
-    assert {p.name for p in snap_dir.iterdir()} == {
-        "catalogue.schema.json",
-        "manifest.json",
-    }
-
-
-def test_standalone_script_text_mode_surfaces_backup_cleanup_warnings(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    published_site: Callable[[Path], Path],
-) -> None:
-    """Standalone text output displays retained backup path and cleanup warnings."""
-    spec = importlib.util.spec_from_file_location(
-        "publish_contracts_warn_test", SCRIPT_PATH
-    )
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    loaded = mod._load_contracts_module()
-    out_dir = published_site(tmp_path / "script_warn_site")
-
-    real_rmtree = shutil.rmtree
-    retained_paths: list[Path] = []
-
-    def fail_on_backup(path, *args, **kwargs):
-        p = Path(path)
-        if ".backup-" in p.name:
-            retained_paths.append(p)
-            raise PermissionError("simulated cleanup failure")
-        return real_rmtree(path, *args, **kwargs)
-
-    monkeypatch.setattr(loaded.shutil, "rmtree", fail_on_backup)
-    try:
-        rc = mod.main(["--output-dir", str(out_dir), "--base-url", "https://suews.io"])
-        captured = capsys.readouterr()
-        assert rc == 0
-        assert "[WARN]" in captured.out
-        assert "Retained backup directory:" in captured.out
-        assert retained_paths and str(retained_paths[0]) in captured.out
-    finally:
-        for p in retained_paths:
-            if p.exists():
-                real_rmtree(p)
-
-
-def test_concurrent_thread_publishers_preserve_historical_releases(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    published_site: Callable[[Path], Path],
-) -> None:
-    """Concurrent in-process publishers serialise on the destination lock."""
-    dest = tmp_path / "contracts"
-    published_site(dest)
-
-    hist_src = tmp_path / "hist_src"
-    published_site(hist_src)
-    cat_bytes = (hist_src / "forcing" / "1.0.0" / "catalogue.json").read_bytes()
-    schema_bytes = (
-        hist_src / "forcing" / "1.0.0" / "catalogue.schema.json"
-    ).read_bytes()
-    _add_indexed_historical_release(
-        hist_src, "forcing", "0.9.0", cat_bytes, schema_bytes
-    )
-
-    a_entered_staging = threading.Event()
-    b_started = threading.Event()
-    orig_write_iface = contracts_mod._write_interface_dir
-
-    def gated_write_iface(iface, staging_dir, base, bundles, preserved):
-        if iface == "forcing" and "0.9.0" in bundles and not a_entered_staging.is_set():
-            a_entered_staging.set()
-            assert b_started.wait(timeout=30.0)
-            contracts_mod.time.sleep(0.15)
-        return orig_write_iface(iface, staging_dir, base, bundles, preserved)
-
-    monkeypatch.setattr(contracts_mod, "_write_interface_dir", gated_write_iface)
-
-    errors: list[BaseException] = []
-    reports: dict[str, dict] = {}
-
-    def run_a() -> None:
-        try:
-            reports["a"] = publish_contracts_site(
-                dest,
-                base_url="https://suews.io",
-                preserve_from=hist_src,
-                validate=False,
-            )
-        except BaseException as exc:  # pragma: no cover - diagnostic capture
-            errors.append(exc)
-
-    def run_b() -> None:
-        try:
-            assert a_entered_staging.wait(timeout=30.0)
-            b_started.set()
-            reports["b"] = publish_contracts_site(
-                dest,
-                base_url="https://suews.io",
-                validate=False,
-            )
-        except BaseException as exc:  # pragma: no cover - diagnostic capture
-            errors.append(exc)
-
-    t_a = threading.Thread(target=run_a)
-    t_b = threading.Thread(target=run_b)
-    t_a.start()
-    t_b.start()
-    t_a.join(timeout=60.0)
-    t_b.join(timeout=60.0)
-    assert not errors, f"concurrent publishers raised: {errors}"
-    assert "0.9.0" in reports["b"]["interfaces"]["forcing"]["versions"]
-    assert (dest / "forcing" / "0.9.0" / "catalogue.json").read_bytes() == cat_bytes
-    assert not list(tmp_path.glob(".contracts.publish.lock"))
-    validate_published_contracts(dest, base_url="https://suews.io")
-
-
-def test_concurrent_process_publishers_preserve_historical_releases(
-    tmp_path: Path,
-    published_site: Callable[[Path], Path],
-) -> None:
-    """Concurrent OS processes serialise on the destination lock without dropping history."""
-    dest = tmp_path / "contracts"
-    published_site(dest)
-
-    hist_src = tmp_path / "hist_src"
-    published_site(hist_src)
-    cat_bytes = (hist_src / "forcing" / "1.0.0" / "catalogue.json").read_bytes()
-    schema_bytes = (
-        hist_src / "forcing" / "1.0.0" / "catalogue.schema.json"
-    ).read_bytes()
-    _add_indexed_historical_release(
-        hist_src, "forcing", "0.8.0", cat_bytes, schema_bytes
-    )
-
-    ready_flag = tmp_path / "child_locked.flag"
-    helper_code = (
-        "from pathlib import Path\n"
-        "import sys, time\n"
-        "from supy.data_model import contracts\n"
-        "dest = Path(sys.argv[1])\n"
-        "src = Path(sys.argv[2])\n"
-        "flag = Path(sys.argv[3])\n"
-        "orig = contracts._write_interface_dir\n"
-        "state = {'signalled': False}\n"
-        "def hook(iface, staging_dir, base, bundles, preserved):\n"
-        "    if not state['signalled']:\n"
-        "        state['signalled'] = True\n"
-        "        flag.write_text('locked', encoding='ascii')\n"
-        "        time.sleep(0.3)\n"
-        "    return orig(iface, staging_dir, base, bundles, preserved)\n"
-        "contracts._write_interface_dir = hook\n"
-        "contracts.publish_contracts_site("
-        "dest, base_url='https://suews.io', preserve_from=src, validate=False)\n"
-    )
-    child = subprocess.Popen([
-        sys.executable,
-        "-c",
-        helper_code,
-        str(dest),
-        str(hist_src),
-        str(ready_flag),
-    ])
-    try:
-        deadline = contracts_mod.time.monotonic() + 30.0
-        while not ready_flag.exists():
-            assert contracts_mod.time.monotonic() < deadline, (
-                "child did not acquire lock"
-            )
-            contracts_mod.time.sleep(0.02)
-        parent_report = publish_contracts_site(
-            dest, base_url="https://suews.io", validate=False
-        )
-        assert child.wait(timeout=60.0) == 0
-    finally:
-        if child.poll() is None:
-            child.kill()
-            child.wait(timeout=5.0)
-    assert "0.8.0" in parent_report["interfaces"]["forcing"]["versions"]
-    assert (dest / "forcing" / "0.8.0" / "catalogue.json").read_bytes() == cat_bytes
-    assert not list(tmp_path.glob(".contracts.publish.lock"))
-    validate_published_contracts(dest, base_url="https://suews.io")
-
-
-def test_commit_keyboard_interrupt_rolls_back_destination(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """KeyboardInterrupt after moving the prior destination restores it intact."""
-    dest = tmp_path / "contracts"
-    publish_contracts_site(dest, base_url="https://suews.io/before", validate=True)
-    before = _snapshot_tree(dest)
-
-    orig_rename = Path.rename
-
-    def interrupt_staging_install(self: Path, target: Path) -> Path:
-        if ".staging-" in self.name and target == dest.resolve():
-            raise KeyboardInterrupt("simulated Ctrl-C during swap")
-        return orig_rename(self, target)
-
-    monkeypatch.setattr(Path, "rename", interrupt_staging_install)
-    with pytest.raises(KeyboardInterrupt, match="simulated Ctrl-C"):
-        publish_contracts_site(dest, base_url="https://suews.io/after", validate=True)
-
-    assert dest.is_dir()
-    assert _snapshot_tree(dest) == before
-    assert not list(tmp_path.glob(".contracts.backup-*"))
-    assert not list(tmp_path.glob(".contracts.staging-*"))
-    validate_published_contracts(dest, base_url="https://suews.io/before")
-
-
-def test_publish_recovers_orphaned_backup_after_crash_window(
-    tmp_path: Path, published_site: Callable[[Path], Path]
-) -> None:
-    """An orphaned backup left when destination is missing is recovered automatically."""
-    dest = tmp_path / "contracts"
-    hist_src = tmp_path / "hist_src"
-    published_site(hist_src)
-    cat_bytes = (hist_src / "forcing" / "1.0.0" / "catalogue.json").read_bytes()
-    schema_bytes = (
-        hist_src / "forcing" / "1.0.0" / "catalogue.schema.json"
-    ).read_bytes()
-    _add_indexed_historical_release(
-        hist_src, "forcing", "0.9.0", cat_bytes, schema_bytes
-    )
-    publish_contracts_site(
-        dest, base_url="https://suews.io", preserve_from=hist_src, validate=True
-    )
-
-    # Simulate an abrupt crash (e.g. SIGKILL) after moving dest to backup and before
-    # installing the new staging directory.
-    orphaned_backup = tmp_path / ".contracts.backup-crashed"
-    dest.rename(orphaned_backup)
-    assert not dest.exists()
-
-    report = publish_contracts_site(dest, base_url="https://suews.io", validate=True)
-    assert dest.is_dir()
-    assert "0.9.0" in report["interfaces"]["forcing"]["versions"]
-    assert (dest / "forcing" / "0.9.0" / "catalogue.json").read_bytes() == cat_bytes
-    assert not orphaned_backup.exists()
-    validate_published_contracts(dest, base_url="https://suews.io")
 
 
 def test_forcing_contract_artefacts_gitattributes_enforce_lf() -> None:
@@ -1628,6 +1308,7 @@ def test_standalone_script_reads_the_checkout_registry(tmp_path: Path) -> None:
         check=False,
     )
     assert build.returncode == 0, build.stdout + build.stderr
+    assert json.loads(build.stdout)["validated"] is True
     root_index = json.loads((out_dir / "index.json").read_text(encoding="ascii"))
     assert [rel["supy_release"] for rel in root_index["releases"]] == ["2099.1.1"]
     # The installed SuPy's registry, read in this process, has no such release.

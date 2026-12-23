@@ -310,6 +310,10 @@ CONTAINS
       REAL(KIND(1D0)), ALLOCATABLE :: top_flux_dn_sw(:, :) ! Total shortwave (direct+diffuse)
       REAL(KIND(1D0)), ALLOCATABLE :: top_flux_dn_direct_sw(:, :) ! direct shortwave
       REAL(KIND(1D0)), ALLOCATABLE :: top_flux_dn_lw(:, :) ! longwave
+      ! Stands in for the solar elevation while the sun is down. The solver skips shortwave
+      ! unless cos_sza is positive; the value itself only affects the direct beam.
+      REAL(KIND(1D0)), PARAMETER :: COS_SZA_TWILIGHT = 0.01D0
+      LOGICAL :: is_twilight ! shortwave arrives although the sun is not above the horizon
 
       ! surface temperature and air temperature in Kelvin
       REAL(KIND(1D0)), DIMENSION(nlayer) :: tsfc_roof_K, tsfc_wall_K
@@ -546,6 +550,11 @@ CONTAINS
       ! set cos_sza, nlay, ncol, ntotlay
       ! Guard against negative night-time values to keep radiation geometry physical.
       canopy_props%cos_sza = MAX(0.0D0, COS(zenith_deg*DEG2RAD))
+      ! The sun sits below the horizon for part of the averaging period around sunrise and
+      ! sunset (and in twilight), so its position and the measured shortwave can disagree.
+      ! Such light has no direct beam: solve for it as diffuse instead of dropping it.
+      is_twilight = kdown > eps_fp .AND. COS(zenith_deg*DEG2RAD) <= 0.0D0
+      IF (is_twilight) canopy_props%cos_sza = COS_SZA_TWILIGHT
       canopy_props%nlay = nlay
       canopy_props%ncol = ncol
       canopy_props%ntotlay = nlayer
@@ -693,6 +702,10 @@ CONTAINS
       top_flux_dn_sw = kdown ! diffuse + direct
       top_flux_dn_direct_sw = kdown_direct
       top_flux_dn_diffuse_sw = kdown_diffuse
+      IF (is_twilight) THEN
+         top_flux_dn_direct_sw = 0.0D0
+         top_flux_dn_diffuse_sw = kdown
+      END IF
       top_flux_dn_lw = ldown
 
       !!!!!!!!!!!!!! allocate and set sw_spectral_props !!!!!!!!!!!!!!

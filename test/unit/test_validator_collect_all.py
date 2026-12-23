@@ -2,7 +2,7 @@
 
 A row of the rule table holds one problem of one rule. This file holds what no row can:
 a problem for each stage of a run, all in one configuration; and values written at two
-places, which are found while the file is read and belong to no rule.
+places, where the row of ``spelling_clash`` holds one pair and this file seven others.
 """
 
 from __future__ import annotations
@@ -311,3 +311,30 @@ def test_a_clash_that_reading_missed_is_still_an_error(monkeypatch) -> None:
 
     (error,) = (error for error in errors if error.rule_id == "normalisation_error")
     assert _refusal(config) in error.message
+
+
+@pytest.mark.parametrize(
+    ("path", "shape", "scheme"),
+    [
+        # One mapping belongs here: a stray "-" before its first key makes it a list.
+        ("sites[0].properties.land_cover.dectr.lai", [{"base_temperature": 5.0}], {}),
+        ("model.control.output", [{}], {}),
+        # A list belongs here, and SPARTACUS reads it.
+        (
+            "sites[0].properties.vertical_layers.roofs",
+            {"alb": 0.1},
+            {f"{PHYSICS}.net_radiation": 1003},
+        ),
+    ],
+)
+def test_a_list_and_a_mapping_confused_are_named_beside_the_other_errors(
+    path, shape, scheme
+) -> None:
+    """The search for missing values passes over what has the wrong shape (gh#3151)."""
+    report = validate_config(sample_with({**scheme, path: shape, f"{COVER}.sfr": 0.9}))
+    found = {(code, where) for _, code, where in _found(report)}
+    assert {
+        ("value.wrong_type", path),
+        ("land_cover.fraction_sum", f"{COVER}.sfr"),
+    } <= found
+    assert "validator.internal_error" not in {code for code, _ in found}

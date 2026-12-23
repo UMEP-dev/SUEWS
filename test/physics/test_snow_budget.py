@@ -36,7 +36,11 @@ import pytest
 
 from supy import SUEWSSimulation
 from supy.data_model.core.config import SUEWSConfig
-from supy.data_model.core.model import SnowUse
+from supy.data_model.core.model import (
+    NetRadiationMethod,
+    SnowUse,
+    StorageHeatMethod,
+)
 
 pytestmark = [pytest.mark.physics, pytest.mark.contract("C-BALANCE", "C-RESPONSE")]
 
@@ -90,6 +94,7 @@ class SnowRun:
         snowfall_day: int = DAY_SNOWFALL,
         warm_rain_mm_h: float = 0.0,
         warm_rain_day: int = DAY_WARM_RAIN,
+        warm_air_c: float = T_WARM_C,
     ) -> None:
         sim = SUEWSSimulation.from_sample_data()
         cfg = sim._config
@@ -131,7 +136,7 @@ class SnowRun:
             .astype(int)
             .to_numpy()
         )
-        forcing["Tair"] = np.where(day <= DAY_HOLD, T_COLD_C, T_WARM_C)
+        forcing["Tair"] = np.where(day <= DAY_HOLD, T_COLD_C, warm_air_c)
         forcing["rain"] = np.where(day == snowfall_day, snowfall_mm_h * TSTEP_H, 0.0)
         # Optional liquid rain; by default once the pack has gone, falling on
         # snow-free surfaces while the snow path is still running.
@@ -428,6 +433,36 @@ def test_heavy_snowfall_stays_in_the_pack(heavy_snowfall_run: SnowRun):
         if surface != "Water" and run.sfr[surface] > 0:
             assert (run.snow_fraction(surface)[snowing] == 1).all(), surface
     assert run.suews["RO"][snowing].sum() < WET_MM
+
+
+def test_snow_falling_on_a_patchy_pack_does_not_remove_it():
+    """The depletion curve holds for melt, not for the steps in which snow falls.
+
+    At +1 degC snow falls on ground that is still below freezing while the pack
+    already melts. It spreads the pack thinly; the curve then took that thin pack
+    for one that had melted and uncovered the ground again, in every step.
+    """
+
+    def patchy_melt(cfg: SUEWSConfig) -> None:
+        cfg.model.physics.net_radiation = NetRadiationMethod(13)
+        cfg.model.physics.storage_heat = StorageHeatMethod.EHC
+        for surface in LAND_COVER_KEYS.values():
+            getattr(
+                cfg.sites[0].properties.land_cover, surface
+            ).snowpack_limit.value = 10.0
+
+    run = SnowRun(
+        configure=patchy_melt,
+        snowfall_mm_h=0.4,
+        warm_rain_mm_h=1.0,
+        warm_rain_day=DAY_HOLD + 2,
+        warm_air_c=1.0,
+    )
+    snowing = run.on_days(DAY_HOLD + 2)
+    for surface in ("Paved", "Grass"):
+        pack = (run.snow[f"SWE_{surface}"] * run.snow_fraction(surface))[snowing]
+        assert pack.iloc[0] > 0, surface
+        assert pack.diff().min() > 0, surface
 
 
 def test_warm_rain_does_not_spread_a_patchy_pack(rain_on_patchy_snow_run: SnowRun):

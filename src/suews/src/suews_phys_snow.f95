@@ -631,6 +631,7 @@ CONTAINS
       REAL(KIND(1D0)) :: packOld !SnowPack at the start of the step [mm]
       REAL(KIND(1D0)) :: ev_from_imperv
       REAL(KIND(1D0)) :: runoffTest
+      LOGICAL :: accumulates !Snow falls or the pack spreads in this step
       LOGICAL :: snow_settles !Snow falls on ground below freezing and covers all of it
       REAL(KIND(1D0)) :: solid_new !Snow and ice that the newly covered area brings to the pack [mm on the snow-free area]
       REAL(KIND(1D0)) :: frac_freeze !Share of the snow-free area that becomes covered in this step
@@ -1065,8 +1066,9 @@ CONTAINS
                   mass_snow = SnowPack(is)*(1 - snowFracOld)
                END IF
                state_avail = state_id(is) + FreezState(is)
-               solid_new = frac_freeze*state_avail
-               IF (snow_settles) solid_new = MIN(Precip + FreezState(is), state_avail)
+               solid_new = FreezState(is)
+               IF (snow_settles) solid_new = solid_new + Precip
+               solid_new = MIN(solid_new, frac_freeze*state_avail) !the rest, such as rain of this step, is still liquid
                mass_snow = mass_snow + (1 - snowFracOld)*(solid_new - FreezState(is))
                IF (mass_snow > 0) THEN
                   SnowFrac(is) = snowFracOld + (1 - snowFracOld)*frac_freeze
@@ -1089,8 +1091,10 @@ CONTAINS
             !                                    2) päivitys voi tapahtua millon vain
             !if (SnowFractionChoice==2.and.imin==(nsh_real-1)/nsh_real*60) then
             snowFracTemp = SnowFrac(is)
+            accumulates = frac_freeze > 0 .OR. (Precip > 0 .AND. rainOnSnow(is) == 0)
             IF (SnowFractionChoice == 2) THEN
-               IF (SnowPack(is) > 0 .AND. mw_ind(is) > 0) THEN
+               !The curve holds for melt. While snow falls or water freezes on the snow-free area the pack spreads instead.
+               IF (SnowPack(is) > 0 .AND. mw_ind(is) > 0 .AND. .NOT. accumulates) THEN
                   !The curve describes how melting uncovers ground, so it never spreads the pack
                   SnowFrac(is) = MIN(SnowFrac(is), SnowDepletionCurve(is, SnowPack(is), SnowPackLimit(is)))
                   SnowFrac(is) = MAX(SnowFrac(is), MIN(snowFracTemp, 0.001D0)) !The curve leaves at least 0.1 % covered

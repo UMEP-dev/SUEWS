@@ -5,6 +5,9 @@ a notice says so. Nothing after that renames or moves a value (gh#2671), so an o
 form under the current label, or under none, is refused by the loader and by every
 way to validate. ``test_validator_normalise.py`` goes through all older names of the
 sample; the forms here are more than another name.
+
+This is not in a row of the rule table, because it is not about one rule, but about how
+a file is read, by the loader and by each way to validate.
 """
 
 from __future__ import annotations

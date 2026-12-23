@@ -12,8 +12,7 @@ the CO2 methods), an explicit null is now refused when the configuration loads a
 the engine handoff (``validate_for_engine``), which every run and engine export
 passes through. Omission is not refused at load, so older sparse
 configurations that the schema migrations carry forward still load. Where the
-method does not read them, both are still accepted (gh#2363), as recorded in
-``known_mutation_gaps.json``.
+method does not read them, both are still accepted (gh#2363).
 
 Each case perturbs one of the physics anchors used by the adversarial mutation
 harness through ``SUEWSConfig.from_dict``; one case per family also goes

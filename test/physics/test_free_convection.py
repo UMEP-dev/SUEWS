@@ -11,7 +11,7 @@ w_f. With the same W_MIN on both sides, r_a is continuous where (z-d)/L
 changes sign whenever w_f <= W_MIN, and at fixed wind and roughness W_MIN
 introduces no additional stable-side dip; a retained w_f above W_MIN can still make r_a differ across the sign
 change. The routine does not modify u*. Between outer passes w_f is under-relaxed with
-the (z-d)/L schedule. The previous pass's value is a local of the timestep
+the (z-d)/L rule. The previous pass's value is a local of the timestep
 call that owns the outer loop, reset to zero at the start of every timestep:
 it is never in a saved local, a module variable or the carried state, so
 grids run together give the same output as each grid alone.
@@ -42,9 +42,8 @@ _run_rust = import_module("supy._run_rust")
 GRAV = float(np.float32(9.80665))  # single-precision literal in the Fortran
 C2K = 273.15  # defining Celsius-to-Kelvin offset [K]
 K2 = float(np.float32(0.16))  # single-precision literal in the Fortran
-ZL_RELAX = 0.3  # relax_zl factor for the first passes
-ZL_RELAX_PASSES = 10  # passes at the full factor
-ZL_RELAX_DECAY = 0.7  # per-pass decay after that
+PASS_RELAX = 0.3  # relax_pass factor at the start of a timestep
+PASS_RELAX_SHRINK = 0.7  # applied each time the change turns round
 MAX_OUTER_PASSES = 60  # max_iter_default in the driver
 RA_FLOOR = 10.0  # retained lower limit [s m-1]
 W_MIN = 0.1  # minimum velocity scale, every step [m s-1] (#1979)
@@ -57,7 +56,7 @@ ROUGH_LEN_HEAT_METHOD = 2  # Kawai et al. (2007), the sample's setting
 
 PROBE = """program probe
 use module_phys_resist, only: AerodynamicResistance
-use module_phys_atmmoiststab, only: free_convection_velocity, relax_free_convection, &
+use module_phys_atmmoiststab, only: free_convection_velocity, relax_free_convection, pass_damping, &
                                     stab_psi_mom, stab_psi_heat
 use module_ctrl_type, only: SUEWS_STATE
 use module_ctrl_const_datain, only: SuppressWarnings
@@ -65,6 +64,7 @@ implicit none
 integer :: mode, n, i, meth, rlh
 real(kind(1d0)) :: a, b, c, d, e, f, g, ra, z0v, psim, psih
 type(SUEWS_STATE) :: state
+type(pass_damping) :: damping
 SuppressWarnings = 0
 read(*, *) mode, n
 do i = 1, n
@@ -75,7 +75,10 @@ do i = 1, n
   else if (mode == 2) then
     ! previous w_f, new w_f, pass number, relaxation flag (1 or 0)
     read(*, *) a, b, c, d
-    write(*, '(ES26.17E3)') relax_free_convection(a, b, nint(c), d > 0.5d0)
+    ! pass 1 starts a new timestep
+    if (nint(c) == 1) damping = pass_damping()
+    call relax_free_convection(a, b, nint(c), d > 0.5d0, damping, e)
+    write(*, '(ES26.17E3)') e
   else
     ! zzd, z0m, U, L, u*, w_f, VegFraction, stability method, roughness-length method
     read(*, *) a, b, c, d, e, f, g, meth, rlh
@@ -475,32 +478,25 @@ def test_free_convection_velocity(probe):
     np.testing.assert_array_equal(w_f[3:], [0.0, 0.0])
 
 
-def test_relaxed_free_convection_follows_the_stability_schedule(probe):
-    # ARRANGE: a unit step from w_f = 0 to 1 at every pass number
+def test_relaxed_free_convection_follows_the_stability_rule(probe):
+    # ARRANGE: a unit step up on passes 1 to 30, then down, then up again
     passes = np.arange(1, MAX_OUTER_PASSES + 1, dtype=float)
-    relaxed = np.column_stack([
-        np.zeros_like(passes),
-        np.ones_like(passes),
-        passes,
-        np.ones_like(passes),
-    ])
+    down = (passes > 30) & (passes <= 40)
+    previous, new = np.where(down, 1.0, 0.0), np.where(down, 0.0, 1.0)
+    relaxed = np.column_stack([previous, new, passes, np.ones_like(passes)])
     unrelaxed = relaxed.copy()
     unrelaxed[:, 3] = 0.0
 
     # ACT
-    step = probe(2, relaxed)
-    step_unrelaxed = probe(2, unrelaxed)
+    w_f = probe(2, relaxed)
+    w_f_unrelaxed = probe(2, unrelaxed)
 
-    # ASSERT: pass 1 and the undamped call take the new value; later passes
-    # move by the (z-d)/L factor, which decays after ZL_RELAX_PASSES
-    factor = np.where(
-        passes <= ZL_RELAX_PASSES,
-        ZL_RELAX,
-        ZL_RELAX * ZL_RELAX_DECAY ** (passes - ZL_RELAX_PASSES),
-    )
-    expected = np.where(passes == 1, 1.0, factor)
-    np.testing.assert_allclose(step, expected, rtol=1e-14, atol=0)
-    np.testing.assert_array_equal(step_unrelaxed, np.ones_like(passes))
+    # ASSERT: pass 1 and the undamped call take the new value; later passes move
+    # by the full factor, which shrinks once each time the change turns round
+    turns = np.where(passes > 40, 2, np.where(passes > 30, 1, 0))
+    factor = np.where(passes == 1, 1.0, PASS_RELAX * PASS_RELAX_SHRINK**turns)
+    np.testing.assert_allclose(w_f, previous + factor * (new - previous), rtol=1e-14, atol=0)
+    np.testing.assert_array_equal(w_f_unrelaxed, new)
 
 
 def test_relaxed_free_convection_keeps_fixed_points(probe):

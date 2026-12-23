@@ -100,8 +100,9 @@ readiness verdict (``findings`` and ``rule_evaluations`` left out here):
 
 - ``verdict`` is the worst verdict among the files, in the order ``incomplete``, ``cannot_run``, ``partial``,
   ``config_runnable``, ``run_ready``.
-- ``valid`` and ``is_valid`` only say that no blocking error was found. They are also ``true`` for ``partial``,
-  where only part of the checks ran, so read ``verdict``.
+- ``valid`` and ``is_valid`` only say that no blocking error was found. They would also be ``true`` for
+  ``partial``, where only part of the checks ran, so read ``verdict``. The check of a file against an older schema
+  (``validate_single_file`` with ``schema_version``) is the one that ends ``partial``.
 - Forcing checks are left out unless ``--forcing on`` is given, so the best verdict is otherwise ``config_runnable``.
 - A file that is missing or cannot be read has its own entry and error; the other files are still checked.
 

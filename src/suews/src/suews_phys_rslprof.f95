@@ -565,7 +565,7 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(in) :: Temp_C ! forcing air temperature [degC]
       REAL(KIND(1D0)), INTENT(in) :: avU1 ! forcing wind speed [m s-1]
       REAL(KIND(1D0)), INTENT(in) :: kdown ! incoming shortwave radiation [W m-2]
-      REAL(KIND(1D0)), INTENT(in) :: ldown ! incoming longwave radiation [W m-2]
+      REAL(KIND(1D0)), INTENT(in) :: ldown ! incoming longwave radiation, NaN where net radiation is observed [W m-2]
       REAL(KIND(1D0)), INTENT(in) :: vpd_hPa ! vapour pressure deficit [hPa]
       REAL(KIND(1D0)), INTENT(in) :: s_hPa ! slope of the saturation vapour pressure curve [hPa K-1]
       REAL(KIND(1D0)), INTENT(in) :: psyc_hPa ! psychrometric constant [hPa K-1]
@@ -586,7 +586,11 @@ CONTAINS
 
       heat_loss = avdens*avcp*COEF_HEAT*MAX(avU1, U_CALM) + 4.0D0*SBConst*(Temp_C + C2K)**3
       warming_solar = SHARE_WARM*ABSORPTIVITY*MAX(kdown, 0.0D0)/heat_loss
-      cooling_longwave = MAX(SBConst*(Temp_C + C2K)**4 - ldown, 0.0D0)/heat_loss
+      IF (IEEE_IS_NAN(ldown)) THEN
+         cooling_longwave = T2_DEPARTURE_MAX ! sky unknown: only the fixed limit holds
+      ELSE
+         cooling_longwave = MAX(SBConst*(Temp_C + C2K)**4 - ldown, 0.0D0)/heat_loss
+      END IF
       cooling_evap = MAX(vpd_hPa, 0.0D0)/(s_hPa + psyc_hPa) ! wet-bulb depression, linearised
 
       limit_warm = MIN(MARGIN_WARM + warming_solar, T2_DEPARTURE_MAX)

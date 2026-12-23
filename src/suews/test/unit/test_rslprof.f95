@@ -8,6 +8,7 @@ PROGRAM test_rslprof
    USE module_ctrl_const_physconst, ONLY: C2K, SBConst
    USE module_phys_rslprof, ONLY: is_T2_implausible
    USE module_test_framework
+   USE, INTRINSIC :: ieee_arithmetic, ONLY: ieee_value, ieee_quiet_nan
    IMPLICIT NONE
 
    ! Air of 1.2 kg m-3 and 1005 J kg-1 K-1 at 15 degC, 1013 hPa
@@ -21,6 +22,7 @@ PROGRAM test_rslprof
    CALL test_sun_and_wind_set_the_warm_limit()
    CALL test_sky_and_dry_air_set_the_cold_limit()
    CALL test_never_above_twenty_degrees()
+   CALL test_unknown_sky_leaves_the_fixed_limit()
    CALL finish_suite()
 
 CONTAINS
@@ -80,5 +82,14 @@ CONTAINS
       CALL check_limit(20.0D0, 0.1D0, 5000.0D0, L_BLACK, 0.0D0, 'warm')
       CALL check_limit(-20.0D0, 0.1D0, 0.0D0, L_BLACK, 60.0D0, 'cold')
    END SUBROUTINE test_never_above_twenty_degrees
+
+   SUBROUTINE test_unknown_sky_leaves_the_fixed_limit()
+      ! With observed net radiation the kernel carries NaN for the longwave flux
+      REAL(KIND(1D0)) :: unknown
+      unknown = ieee_value(unknown, ieee_quiet_nan)
+      CALL start_case('incoming longwave unknown: 20 degC below the forcing, warm side unchanged')
+      CALL check_limit(-20.0D0, 3.0D0, 0.0D0, unknown, 0.0D0, 'cold, sky unknown')
+      CALL check_limit(5.0D0, 3.0D0, 0.0D0, unknown, 0.0D0, 'warm, sky unknown')
+   END SUBROUTINE test_unknown_sky_leaves_the_fixed_limit
 
 END PROGRAM test_rslprof

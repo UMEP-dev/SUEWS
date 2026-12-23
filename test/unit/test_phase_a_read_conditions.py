@@ -573,7 +573,9 @@ def test_presence_omitted_physics_containers_report_authored_switches(sample, co
         and _absent_code(i)
         and i.severity == "ERROR"
     }
-    assert {f"model.physics.{name}" for name in REQUIRED_PHYSICS_OPTIONS} <= critical
+    # storage_heat is itself missing, so ohm_inc_qf is not asked for (gh#3159).
+    required = {f"model.physics.{name}" for name in REQUIRED_PHYSICS_OPTIONS}
+    assert required - critical == {"model.physics.ohm_inc_qf"}
 
 
 @pytest.mark.parametrize("enabled", [True, False])

@@ -41,15 +41,17 @@ Configuration completeness
 Compares the configuration with the ``SUEWSConfig`` schema, skipping parameters
 of inactive schemes. Missing physics options are blocking errors; other missing
 fields without a default, and keys that are not in the schema, are warnings.
-When an unknown key is a unique, high-confidence typo of a strictly absent
-sibling key (excluding explicit nulls, known legacy renames, moved paths, and
-unknown keys strictly closer to an already-present valid sibling), it is
-consolidated with that missing finding into a single ``field.unknown`` finding
-with a rename suggestion, promoting severity to a blocking error when the
-absorbed missing finding is an error. Outdated parameter names are not renamed:
-they are keys not in the schema, and the model check refuses them as the loader
-does. Observed soil moisture set the legacy way is a blocking error until the
-configuration is converted.
+When ``storage_heat`` is left out, only ``storage_heat`` is reported as
+missing: whether ``ohm_inc_qf`` has to be written is asked once the storage
+heat scheme is chosen. When an unknown key is a unique, high-confidence typo of
+a strictly absent sibling key (excluding explicit nulls, known legacy renames,
+moved paths, and unknown keys strictly closer to an already-present valid
+sibling), it is consolidated with that missing finding into a single
+``field.unknown`` finding with a rename suggestion, promoting severity to a
+blocking error when the absorbed missing finding is an error. Outdated
+parameter names are not renamed: they are keys not in the schema, and the model
+check refuses them as the loader does. Observed soil moisture set the legacy
+way is a blocking error until the configuration is converted.
 
 .. container:: rulebook-refs
 
@@ -498,6 +500,9 @@ and reports each one that is missing or null.
 - A missing or empty ``model.physics`` section is reported as a warning
   and the remaining checks are skipped.
 - Each required option that is missing or null is an error.
+- When ``storage_heat`` is left out, only ``storage_heat`` is reported as
+  missing. Whether ``ohm_inc_qf`` has to be written is asked once the
+  storage heat scheme is chosen.
 - A pass result is returned when every required option is set.
 
 .. container:: rulebook-refs

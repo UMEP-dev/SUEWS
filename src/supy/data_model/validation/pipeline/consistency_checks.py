@@ -128,9 +128,10 @@ def critical_physics_findings(
             None if isinstance(field.value, str) and not field.value else field.value
         )
 
-    if entries.keys().isdisjoint({"storage_heat", "ohm_inc_qf"}):
+    if "storage_heat" not in physics and "ohm_inc_qf" not in entries:
         # Whether ohm_inc_qf has to be written depends on a storage heat
-        # scheme that the user has still to choose (gh#3159).
+        # scheme that is itself reported as missing, also where it is written
+        # under an outdated name (gh#3159).
         ohm_active = False
 
     findings = []

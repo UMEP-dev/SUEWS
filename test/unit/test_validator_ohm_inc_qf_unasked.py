@@ -14,6 +14,9 @@ import pytest
 import yaml
 
 from supy.data_model.validation import validate_config
+from supy.data_model.validation.pipeline.consistency_checks import (
+    critical_physics_findings,
+)
 
 pytestmark = [
     pytest.mark.unit,
@@ -47,7 +50,7 @@ def _run(edits: dict[str, Any], tmp_path: Path) -> tuple[set[str], dict[str, Any
         if issue.yaml_path in {STORAGE, INC_QF}
         and issue.code in {"field.missing", "field.needed_by_scheme"}
     }
-    return asked, updated["model"]["physics"]
+    return asked, updated.get("model", {}).get("physics", {})
 
 
 @pytest.mark.parametrize(
@@ -58,6 +61,24 @@ def _run(edits: dict[str, Any], tmp_path: Path) -> tuple[set[str], dict[str, Any
         pytest.param({STORAGE: ...}, {STORAGE}, None, NOT_WRITTEN, id="left out"),
         pytest.param({STORAGE: "ohm"}, {INC_QF}, "ohm", None, id="flat"),
         pytest.param({STORAGE: None}, {STORAGE}, None, NOT_WRITTEN, id="null"),
+        # Nothing is written into a block that the file does not have.
+        pytest.param(
+            {"model.physics": ...},
+            {STORAGE},
+            NOT_WRITTEN,
+            NOT_WRITTEN,
+            id="no physics block",
+        ),
+        pytest.param(
+            {"model": ...}, {STORAGE}, NOT_WRITTEN, NOT_WRITTEN, id="no model block"
+        ),
+        pytest.param(
+            {STORAGE: ..., "model.physics.storageheatmethod": 1},
+            {STORAGE},
+            None,
+            NOT_WRITTEN,
+            id="outdated name",
+        ),
         # Written from the issue alone, by an agent that had not seen the code.
         pytest.param(
             {STORAGE: ..., INC_QF: None},
@@ -126,6 +147,17 @@ def test_a_null_beside_a_nested_scheme_is_still_reported() -> None:
     )
 
     assert INC_QF in [i.yaml_path for i in report.issues if i.severity == "ERROR"]
+
+
+@pytest.mark.parametrize("ohm_inc_qf", [None, ...], ids=["null", "left out"])
+def test_the_later_check_asks_the_same(ohm_inc_qf: Any) -> None:
+    config = sample_with({STORAGE: ...})
+    if ohm_inc_qf is None:
+        config["model"]["physics"]["ohm_inc_qf"] = None
+
+    paths = {path for path, *_ in critical_physics_findings(config)}
+    assert STORAGE in paths
+    assert (INC_QF in paths) == (ohm_inc_qf is None)
 
 
 def test_leaving_out_the_stebbs_options_does_not_stop_the_check() -> None:

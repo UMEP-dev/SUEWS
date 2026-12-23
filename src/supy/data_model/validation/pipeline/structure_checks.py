@@ -430,8 +430,8 @@ def _undecided_switch_view(user_data: dict, read_view: dict) -> dict:
     known yet: ``ohm_inc_qf`` belongs only to some choices of ``storage_heat``
     (gh#3159).
     """
-    model = user_data.get("model")
-    authored = model.get("physics") if isinstance(model, dict) else None
+    model = user_data.get("model", {})
+    authored = model.get("physics", {}) if isinstance(model, dict) else None
     if not isinstance(authored, dict):
         return read_view
     unknown = {

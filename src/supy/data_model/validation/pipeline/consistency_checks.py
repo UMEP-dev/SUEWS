@@ -718,7 +718,11 @@ def validate_phase_c(
         )
         config = SUEWSConfig._validate_raw_mapping(prepared)
     except ValidationError as exc:
-        from ...core.field_errors import InvalidFieldValue, StructuredRuleError
+        from ...core.field_errors import (
+            InvalidFieldValue,
+            StructuredRuleError,
+            pydantic_message,
+        )
 
         has_extra_forbidden = False
         pydantic_err_count = 0
@@ -740,7 +744,7 @@ def validate_phase_c(
             loc_tuple = err.get("loc", ())
             err_type = err.get("type", "value_error")
             envelope_error = pydantic_envelope_error(err_type)
-            message = err.get("msg", str(err))
+            message = pydantic_message(err)
             cause = err.get("ctx", {}).get("error") if isinstance(err.get("ctx"), dict) else None
 
             inferred_site_index = (

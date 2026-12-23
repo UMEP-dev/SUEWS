@@ -2572,7 +2572,7 @@ sites:
         ie_m:
           value: 0.0
         fai_evergreen_tree:
-          value: -999.0
+          value: 1.0
         height_evergreen_tree:
           value: 13.1
       dectr:

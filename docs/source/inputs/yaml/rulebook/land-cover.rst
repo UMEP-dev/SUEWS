@@ -366,7 +366,9 @@ enables biogenic CO2.
   positive capacity is kept and reported as a dry start (warning). When
   the capacity is below 10 mm, zero included, a null value or one above
   the capacity (including the 150 mm default of an omitted value) is an
-  error that needs user input.
+  error that needs user input. A store from a saved state is an error
+  only above the capacity and with snow on, as described below; with snow
+  off the model moves the excess to runoff.
 - The soil store capacity of a surface with cover must not be negative.
   This applies to the paved, building, evergreen, deciduous, grass and
   bare soil surfaces, not to water, whose soil store is not used.

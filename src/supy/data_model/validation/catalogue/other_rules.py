@@ -535,7 +535,9 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
       positive capacity is kept and reported as a dry start (warning). When
       the capacity is below 10 mm, zero included, a null value or one above
       the capacity (including the 150 mm default of an omitted value) is an
-      error that needs user input.
+      error that needs user input. A store from a saved state is an error
+      only above the capacity and with snow on, as described below; with snow
+      off the model moves the excess to runoff.
     - The soil store capacity of a surface with cover must not be negative.
       This applies to the paved, building, evergreen, deciduous, grass and
       bare soil surfaces, not to water, whose soil store is not used.
@@ -1676,8 +1678,7 @@ def _check_initial_soilstore(
     so YAML and materialised model inputs agree.
 
     A *saved* store is no value to initialise or repair, so it is an error only
-    where the model stops: with snow on as above, and on paved and building
-    surfaces with a capacity of 0, which keep the excess with snow off too.
+    with *snow_on*, as above; with snow off the model moves the excess to runoff.
     """
     cap_entry = next(
         (
@@ -1775,12 +1776,10 @@ def _check_initial_soilstore(
 
     always_kept = surface_type in _SNOW_KEEPS_EXCESS_SOILSTORE
     if (
-        cur_val is not None
+        snow_on
+        and cur_val is not None
         and cur_val > cap_val
-        and (
-            (always_kept and (snow_on or cap_val == 0))
-            or (snow_on and _starts_fully_snow_covered(surf_state))
-        )
+        and (always_kept or _starts_fully_snow_covered(surf_state))
     ):
         # ``soilstore_initialisation`` lowers the store on request. An error
         # here would keep it from running, so it is only announced then.
@@ -1792,9 +1791,7 @@ def _check_initial_soilstore(
             f"{cap_val:g} mm."
         )
         where_kept = (
-            "With a capacity of 0"
-            if cap_val == 0 and always_kept
-            else "With snow on"
+            "With snow on"
             if always_kept
             else "Where the surface starts fully covered by snow (snowfrac 1)"
         )

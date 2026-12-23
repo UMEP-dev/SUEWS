@@ -57,7 +57,9 @@ kernel:
     known_gap: >-
       With snow on, a vegetated or bare soil surface that starts with snowfrac 1
       but no snowpack also keeps an initial soil store above the capacity when
-      its surface water freezes in the first step.
+      its surface water freezes in the first step. With snow off, a run that
+      continues from a saved state can stop where a paved or building surface
+      has a capacity of exactly 0 and a large saved store.
   71:  # unknown conductance model
     stops: 1
     refused_by: [data_model]

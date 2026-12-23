@@ -275,9 +275,9 @@ CAPACITY_100_START_90 = {**CAPACITY_100, **_all(START, "soilstore", 90.0)}
             id="snow-off-small-capacity",
         ),
         pytest.param(
-            {COVER + "grass.soil_store_capacity": 0.0},
-            _stores(50.0),
-            id="snow-off-no-store-under-grass",
+            _all(COVER, "soil_store_capacity", 0.0, ("paved", "bldgs", "grass")),
+            _stores(5.0),
+            id="snow-off-no-capacity",
         ),
         pytest.param(
             _all(COVER, "soil_store_capacity", 5.0),
@@ -320,15 +320,6 @@ def test_saved_values_that_pass(sample_state, change, saved):
             _stores(50.0, paved=150.0),
             {CAPACITY.format("paved"): ("'paved'", "150", "100")},
             id="one-surface",
-        ),
-        pytest.param(
-            _all(COVER, "soil_store_capacity", 0.0),
-            _stores(50.0),
-            {
-                CAPACITY.format("paved"): ("50", "With a capacity of 0"),
-                CAPACITY.format("bldgs"): ("50", "With a capacity of 0"),
-            },
-            id="snow-off-no-store-under-paving-and-buildings",
         ),
         pytest.param(
             {**CAPACITY_100, **_all(START, "soilstore", 90.0, ("paved",))},

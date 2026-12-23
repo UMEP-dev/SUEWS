@@ -36,7 +36,11 @@ import pytest
 
 from supy import SUEWSSimulation
 from supy.data_model.core.config import SUEWSConfig
-from supy.data_model.core.model import SnowUse
+from supy.data_model.core.model import (
+    NetRadiationMethod,
+    SnowUse,
+    StorageHeatMethod,
+)
 
 pytestmark = [pytest.mark.physics, pytest.mark.contract("C-BALANCE", "C-RESPONSE")]
 
@@ -54,6 +58,8 @@ T_COLD_C = -5.0
 T_WARM_C = 5.0
 SNOWFALL_RATE_MM_H = 1.0
 SNOWFALL_TOTAL_MM = SNOWFALL_RATE_MM_H * 24.0
+HEAVY_SNOWFALL_MM_H = 20.0
+WET_MM = 0.4  # water on the ground in the heavy snowfall run
 WARM_RAIN_MM_H = 2.0
 TSTEP_H = 24.0 / TIMESTEPS_PER_DAY  # 5 min in hours
 
@@ -84,7 +90,11 @@ class SnowRun:
         self,
         configure: Callable[[SUEWSConfig], None] | None = None,
         *,
+        snowfall_mm_h: float = SNOWFALL_RATE_MM_H,
+        snowfall_day: int = DAY_SNOWFALL,
         warm_rain_mm_h: float = 0.0,
+        warm_rain_day: int = DAY_WARM_RAIN,
+        warm_air_c: float = T_WARM_C,
     ) -> None:
         sim = SUEWSSimulation.from_sample_data()
         cfg = sim._config
@@ -126,13 +136,11 @@ class SnowRun:
             .astype(int)
             .to_numpy()
         )
-        forcing["Tair"] = np.where(day <= DAY_HOLD, T_COLD_C, T_WARM_C)
-        forcing["rain"] = np.where(
-            day == DAY_SNOWFALL, SNOWFALL_RATE_MM_H * TSTEP_H, 0.0
-        )
-        # Optional liquid rain once the pack has gone, falling on snow-free
-        # surfaces while the snow path is still running.
-        forcing.loc[day == DAY_WARM_RAIN, "rain"] = warm_rain_mm_h * TSTEP_H
+        forcing["Tair"] = np.where(day <= DAY_HOLD, T_COLD_C, warm_air_c)
+        forcing["rain"] = np.where(day == snowfall_day, snowfall_mm_h * TSTEP_H, 0.0)
+        # Optional liquid rain; by default once the pack has gone, falling on
+        # snow-free surfaces while the snow path is still running.
+        forcing.loc[day == warm_rain_day, "rain"] = warm_rain_mm_h * TSTEP_H
         forcing["RH"] = 80.0
         forcing["U"] = 3.0
         forcing["pres"] = 1013.0
@@ -201,6 +209,83 @@ def wet_run() -> SnowRun:
     return SnowRun(warm_rain_mm_h=WARM_RAIN_MM_H)
 
 
+@pytest.fixture(scope="module")
+def frozen_puddle_run() -> SnowRun:
+    """The wet event, starting with water on every land surface and no water body.
+
+    The initial water freezes in part on the first step, so packs form on part of
+    each surface and snow later falls next to unfrozen water. The water body is
+    left out because its evaporation is not yet taken from its depth (gh#1927).
+    """
+    initial_state_mm = {
+        "paved": 0.4,
+        "bldgs": 0.2,
+        "evetr": 1.0,
+        "dectr": 0.5,
+        "grass": 1.5,
+        "bsoil": 0.5,
+    }
+
+    def wet_surfaces(cfg: SUEWSConfig) -> None:
+        land_cover = cfg.sites[0].properties.land_cover
+        land_cover.bsoil.sfr.value += land_cover.water.sfr.value
+        land_cover.water.sfr.value = 0.0
+        for surface, state in initial_state_mm.items():
+            getattr(cfg.sites[0].initial_states, surface).state.value = state
+
+    return SnowRun(configure=wet_surfaces, warm_rain_mm_h=WARM_RAIN_MM_H)
+
+
+@pytest.fixture(scope="module")
+def deep_puddle_run() -> SnowRun:
+    """The event starting with 1.5 mm on every land surface, enough to drain."""
+
+    def deep_puddles(cfg: SUEWSConfig) -> None:
+        for surface in LAND_COVER_KEYS.values():
+            if surface != "water":
+                getattr(cfg.sites[0].initial_states, surface).state.value = 1.5
+
+    return SnowRun(configure=deep_puddles)
+
+
+@pytest.fixture(scope="module")
+def heavy_snowfall_run() -> SnowRun:
+    """Snow on wet ground from the first step, above the 10 mm h-1 of intense rain.
+
+    The 0.4 mm of water on the ground is more than can freeze in one step.
+    """
+
+    def wet_ground(cfg: SUEWSConfig) -> None:
+        for surface in LAND_COVER_KEYS.values():
+            if surface != "water":
+                getattr(cfg.sites[0].initial_states, surface).state.value = WET_MM
+
+    return SnowRun(
+        configure=wet_ground, snowfall_mm_h=HEAVY_SNOWFALL_MM_H, snowfall_day=DAY_SPIN
+    )
+
+
+@pytest.fixture(scope="module")
+def rain_on_patchy_snow_run() -> SnowRun:
+    """The event with warm rain on the first melt day, while the pack retreats.
+
+    ``snowpack_limit`` switches on the snow depletion curve, which is off in the
+    sample, so the melting pack uncovers part of each surface.
+    """
+
+    def patchy_melt(cfg: SUEWSConfig) -> None:
+        land_cover = cfg.sites[0].properties.land_cover
+        for surface in LAND_COVER_KEYS.values():
+            if surface != "water":
+                getattr(land_cover, surface).snowpack_limit.value = 40.0
+
+    return SnowRun(
+        configure=patchy_melt,
+        warm_rain_mm_h=WARM_RAIN_MM_H,
+        warm_rain_day=DAYS_MELT[0],
+    )
+
+
 # Regression tests for the kernel defects ------------------------------------
 
 
@@ -231,34 +316,19 @@ def test_grid_swe_is_area_weighted_sum_of_surface_packs(run: SnowRun):
     ``SUEWS_cal_snow`` so the grid column only ever carried the water surface.
     ``SnowCalc`` accumulates ``SWE`` over the non-water surfaces (the water
     branch keeps its own book-keeping), so the identity is checked against the
-    non-water sum. During the hold day the snow fractions are constant, so the
-    identity is exact; during melt the depletion curve updates the fraction
-    after the sum is taken, so only bounds are asserted there.
+    non-water sum.
     """
     grid = run.suews["SWE"]
     rebuilt = run.area_weighted_pack(exclude_water=True)
-    unweighted = sum(
-        run.snow[f"SWE_{s}"] * run.sfr[s] for s in SURFACES if s != "Water"
-    )
 
-    hold = run.on_days(DAY_HOLD)
-    assert grid[hold].max() > SNOWFALL_TOTAL_MM * 0.5
-    np.testing.assert_allclose(grid[hold], rebuilt[hold], rtol=0, atol=1e-9)
+    assert grid[run.on_days(DAY_HOLD)].max() > SNOWFALL_TOTAL_MM * 0.5
+    np.testing.assert_allclose(grid, rebuilt, rtol=0, atol=1e-9)
 
-    melt = run.on_days(*DAYS_MELT)
-    assert (grid[melt] >= rebuilt[melt] - 1e-9).all()
-    assert (grid[melt] <= unweighted[melt] + 1e-9).all()
-
-    # The melt-water store aggregates the same way (non-water surfaces, snow
-    # fraction taken before the depletion-curve update).
+    # The melt-water store aggregates the same way.
     store_grid = run.suews["MeltWStore"]
     store_rebuilt = run.area_weighted("MwStore", exclude_water=True)
-    store_unweighted = sum(
-        run.snow[f"MwStore_{s}"] * run.sfr[s] for s in SURFACES if s != "Water"
-    )
-    assert store_grid[melt].max() > 0.0
-    assert (store_grid[melt] >= store_rebuilt[melt] - 1e-9).all()
-    assert (store_grid[melt] <= store_unweighted[melt] + 1e-9).all()
+    assert store_grid[run.on_days(*DAYS_MELT)].max() > 0.0
+    np.testing.assert_allclose(store_grid, store_rebuilt, rtol=0, atol=1e-9)
 
 
 # Conservation --------------------------------------------------------------
@@ -285,9 +355,8 @@ def test_water_budget_closes_over_the_snow_event(run: SnowRun):
 
     Per timestep during accumulation and hold the budget closes to better
     than 1e-3 mm. Over the whole event (snowfall through to the last melt) the
-    cumulative residual is bounded by 1 % of the snowfall: the only open terms
-    are the snow-fraction weighting at the step where a pack disappears and
-    evaporation drawn from the soil store, which this budget leaves out.
+    cumulative residual is bounded by 1 % of the snowfall: the only open term
+    is evaporation drawn from the soil store, which this budget leaves out.
     """
     s = run.suews
     store = (
@@ -304,6 +373,113 @@ def test_water_budget_closes_over_the_snow_event(run: SnowRun):
     event = run.on_days(DAY_SNOWFALL, DAY_HOLD, *DAYS_MELT)
     assert abs(residual[event].sum()) < 0.01 * SNOWFALL_TOTAL_MM
     assert s["Rain"][event].sum() == pytest.approx(SNOWFALL_TOTAL_MM, rel=1e-9)
+
+
+def test_water_budget_closes_when_surface_water_freezes(frozen_puddle_run: SnowRun):
+    """No water appears or vanishes while packs form, spread and melt.
+
+    Regression for gh#1920 and gh#3132: every call of ``SnowCalc`` reset the
+    surface water of all surfaces, and a pack that formed on part of a surface
+    was counted on 0.95 of it, so about 3.6 mm appeared in this event.
+    Snow and meltwater are depths on the covered area, ``St*`` on the snow-free
+    area.
+    """
+    run = frozen_puddle_run
+    s = run.suews
+    land = [surf for surf in SURFACES if surf != "Water"]
+    store = sum(
+        run.sfr[surf]
+        * (
+            (run.snow[f"SWE_{surf}"] + run.snow[f"MwStore_{surf}"])
+            * run.snow_fraction(surf)
+            + s[f"St{surf}"] * (1 - run.snow_fraction(surf))
+            - s[f"SMD{surf}"]
+        )
+        for surf in land
+    )
+    residual = (s["Rain"] - s["Evap"] - s["RO"] - store.diff()).iloc[1:]
+    np.testing.assert_allclose(residual, 0.0, rtol=0, atol=1e-6)
+
+    # Partly frozen surfaces are partly covered, and the pack then fills up.
+    first_day = run.on_days(DAY_SPIN)
+    for surf in ("Paved", "Bldgs", "Grass"):
+        fraction = run.snow_fraction(surf)
+        assert 0.0 < fraction[first_day].iloc[0] < 1.0
+        assert fraction[run.on_days(DAY_HOLD)].min() == pytest.approx(1.0)
+
+
+def test_water_that_drains_does_not_also_freeze(deep_puddle_run: SnowRun):
+    """Water leaves a surface once: by drainage or by freezing.
+
+    Both used to take from the water at the start of the step. What was taken
+    twice came back as evaporation below zero, a condensation of several
+    hundred W m-2 in the first step (gh#3132). At 80 % RH and -5 degC real
+    condensation stays within a few W m-2.
+    """
+    cold = deep_puddle_run.on_days(DAY_SPIN)
+    drained = deep_puddle_run.suews["RO"][cold]
+    assert drained.iloc[0] > 0.0  # the case does drain and freeze at once
+    assert deep_puddle_run.suews["QE"][cold].min() > -20.0
+
+
+def test_heavy_snowfall_stays_in_the_pack(heavy_snowfall_run: SnowRun):
+    """Snow settles on wet ground and does not run off as intense rain does.
+
+    Only the water that lay on the ground before can leave.
+    """
+    run = heavy_snowfall_run
+    snowing = run.on_days(DAY_SPIN)
+    for surface in run.sfr:
+        if surface != "Water" and run.sfr[surface] > 0:
+            assert (run.snow_fraction(surface)[snowing] == 1).all(), surface
+    assert run.suews["RO"][snowing].sum() < WET_MM
+
+
+def test_snow_falling_on_a_patchy_pack_does_not_remove_it():
+    """The depletion curve holds for melt, not for the steps in which snow falls.
+
+    At +1 degC snow falls on ground that is still below freezing while the pack
+    already melts. It spreads the pack thinly; the curve then took that thin pack
+    for one that had melted and uncovered the ground again, in every step.
+    """
+
+    def patchy_melt(cfg: SUEWSConfig) -> None:
+        cfg.model.physics.net_radiation = NetRadiationMethod(13)
+        cfg.model.physics.storage_heat = StorageHeatMethod.EHC
+        for surface in LAND_COVER_KEYS.values():
+            getattr(
+                cfg.sites[0].properties.land_cover, surface
+            ).snowpack_limit.value = 10.0
+
+    run = SnowRun(
+        configure=patchy_melt,
+        snowfall_mm_h=0.4,
+        warm_rain_mm_h=1.0,
+        warm_rain_day=DAY_HOLD + 2,
+        warm_air_c=1.0,
+    )
+    snowing = run.on_days(DAY_HOLD + 2)
+    for surface in ("Paved", "Grass"):
+        pack = (run.snow[f"SWE_{surface}"] * run.snow_fraction(surface))[snowing]
+        assert pack.iloc[0] > 0, surface
+        assert pack.diff().min() > 0, surface
+
+
+def test_warm_rain_does_not_spread_a_patchy_pack(rain_on_patchy_snow_run: SnowRun):
+    """Rain above freezing joins the meltwater and leaves cover and pack alone.
+
+    Jarvi et al. (2014, p. 1694): a pack forms from solid precipitation, while
+    rain stays liquid. Rain on dry ground between the snow must not cover it.
+    """
+    run = rain_on_patchy_snow_run
+    raining = run.on_days(DAYS_MELT[0])
+    for surf in ("Paved", "Bldgs", "Grass"):
+        fraction = run.snow_fraction(surf)[raining]
+        depth = run.snow[f"SWE_{surf}"][raining]
+        assert 0.0 < fraction.iloc[-1] < 0.9
+        assert fraction.diff().max() <= 0.0
+        # Degree-day and radiation melt take well below 0.2 mm in 5 minutes.
+        assert depth.diff().min() > -0.2
 
 
 @pytest.mark.core

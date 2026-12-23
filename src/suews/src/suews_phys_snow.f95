@@ -607,7 +607,7 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(nsurf) :: chang
       REAL(KIND(1D0)), DIMENSION(nsurf) :: changSnow
       REAL(KIND(1D0)), DIMENSION(nsurf) :: SnowToSurf
-      REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(out) :: state_id
+      REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(inout) :: state_id
       REAL(KIND(1D0)), DIMENSION(nsurf) :: SnowDepth
       REAL(KIND(1D0)), DIMENSION(nsurf) :: ev_snow
       REAL(KIND(1D0)), DIMENSION(2), INTENT(inout) :: SnowRemoval
@@ -628,10 +628,18 @@ CONTAINS
       ! REAL(KIND(1d0))::Evap_SUEWS_Snow
       REAL(KIND(1D0)) :: MeltExcess !Excess melt water that needs to leave SnowPack
       REAL(KIND(1D0)) :: snowTotInit
+      REAL(KIND(1D0)) :: packOld !SnowPack at the start of the step [mm]
       REAL(KIND(1D0)) :: ev_from_imperv
       REAL(KIND(1D0)) :: runoffTest
-      REAL(KIND(1D0)) :: snowFracFresh1 !Snow fraction for newly formed SnowPack
-      REAL(KIND(1D0)) :: snowFracFresh2 !Snow fraction for newly formed SnowPack from state_id only
+      LOGICAL :: accumulates !Snow falls or the pack spreads in this step
+      LOGICAL :: snow_settles !Snow falls on ground below freezing and covers all of it
+      REAL(KIND(1D0)) :: solid_new !Snow and ice that the newly covered area brings to the pack [mm on the snow-free area]
+      REAL(KIND(1D0)) :: frac_freeze !Share of the snow-free area that becomes covered in this step
+      REAL(KIND(1D0)) :: state_undrained !Surface water left after drainage at the start of this step [mm]
+      REAL(KIND(1D0)) :: mass_snow !Water in the pack per unit area of the surface type [mm]
+      REAL(KIND(1D0)) :: mass_melt !Meltwater in the pack per unit area of the surface type [mm]
+      REAL(KIND(1D0)) :: snowFracTemp !Snow fraction before the depletion curve is applied
+      REAL(KIND(1D0)) :: state_avail !Surface water per snow-free area before freezing [mm]
       REAL(KIND(1D0)) :: snowFracOld
       REAL(KIND(1D0)) :: WaterHoldCapFrac
       REAL(KIND(1D0)) :: FWC !Water holding capacity of snow in mm
@@ -656,7 +664,7 @@ CONTAINS
       !mwstore = 0
       !runoffwaterbody = 0
       rss_surf = 0.
-      state_id = stateOld
+      state_id(is) = stateOld(is)
       SnowDepth = 0.
       ev_snow = 0.
       ! SnowRemoval = 0.
@@ -675,12 +683,14 @@ CONTAINS
       SnowToSurf(is) = 0.
       ev_from_imperv = 0.0D0
       ev_snowfree = 0.
-      snowFracFresh1 = 0.
-      snowFracFresh2 = 0.
-      snowFracOld = 0.
+      snowFracOld = SnowFrac(is)
+      frac_freeze = 0.
+      snow_settles = .FALSE.
+      state_undrained = stateOld(is) - drain(is) !the water that MeltHeat could freeze
 
       !Initial SnowPack + meltwater in it
       snowTotInit = SnowPack(is) + SnowWater(is)
+      packOld = SnowPack(is)
 
       !Calculate water holding capacity (Jin et al. 1999)
       IF (SnowDens(is) >= 200) THEN
@@ -843,7 +853,6 @@ CONTAINS
                   !If freezing meltwater inside this timestep, remove it from the SnowWater
                   SnowWater(is) = SnowWater(is) - freezMelt(is) + mw_ind(is) + SnowPack(is)
                   SnowPack(is) = 0.0 !Set the snow pack and snow
-                  snowFracOld = 1
                   SnowFrac(is) = 0
                   snowDens(is) = 0
 
@@ -854,7 +863,7 @@ CONTAINS
                      SnowWater(is) = 0
                   ELSE
                      chang(is) = SnowWater(is) !Meltwater goes to surface state_id as no snow exists anymore
-                     state_id(is) = state_id(is) + chang(is)
+                     state_id(is) = chang(is)
                      SnowWater(is) = 0
                   END IF
                END IF !SnowPack negative or positive
@@ -878,61 +887,31 @@ CONTAINS
                   END IF
                   SnowPack(is) = SnowPack(is) + changSnow(is)
 
-                  !The fraction of snow will update when:
-                  !a) Surface state_id is dry but precipitation occurs =1
-                  !b) There is both precipitation and all surface state_id freezes =1
-                  !c) No precipitation but all state_id freezes at a single timestep =2
-                  !d) Part of the surface freezes
-                  IF (Precip > 0 .AND. FreezState(is) == state_id(is)) THEN !both a) and b)
-                     snowFracFresh1 = 1
-                  ELSEIF (Precip == 0 .AND. FreezState(is) > 0 .AND. FreezState(is) == state_id(is)) THEN
-                     snowFracFresh1 = 1
-
-                     !snowFracFresh1=SnowDepletionCurve(is,SnowPack(is),SnowPackLimit(is))
-                     !if (snowFracFresh1<0.001) snowFracFresh1=0.001
-                  ELSEIF (FreezState(is) > 0 .AND. FreezState(is) < state_id(is)) THEN !This if not all water freezes
-                     snowFracFresh1 = 0.95 !Now this fraction set to something close to one. Should be improved in the future at some point
-                     !if (is==1)then
-                     ! write(*,*) id,it,imin,SnowFrac(is),FreezState(is),state_id(is)
-                     ! pause
-                     !endif
+                  !Rain above freezing goes to the meltwater store and does not spread the pack
+                  snow_settles = Precip > 0 .AND. rainOnSnow(is) == 0 .AND. Tsurf_ind(is) < 0
+                  IF (snow_settles) THEN
+                     frac_freeze = 1
+                  ELSEIF (FreezState(is) > 0) THEN
+                     frac_freeze = FreezState(is)/state_undrained
                   END IF
 
-                  !SnowPack can also form at the current timestep (2). If this forms purely from snowfall or/and all water at surface freezes,
-                  !the whole surface will be covered with snow. If there is water on ground this snowfall can immediately melt
-                  !and in this case the snow fraction is not necessarily 1 but its information is saved to snowFracFresh that
-                  !is taken into account in snow fraction after calculation of state_id.
+                  !SnowPack can also form at the current timestep (2). Snowfall settles evenly on ground below freezing
+                  !and covers all of it, wet or dry. Without snowfall only the share whose water froze becomes covered.
+                  !frac_freeze keeps that share until the snow-free surface has been calculated.
                ELSEIF (SnowPack(is) == 0 .AND. Tsurf_ind(is) < 0) THEN
 
-                  !The fraction of snow will get a value of 1 (ie full snow cover):
-                  !Surface state_id is dry but precipitation occurs, no precipitation but all state_id freezes at a single timestep,
-                  !There is both precipitation and all surface state_id freezes
-                  IF ((Precip > 0 .AND. state_id(is) == 0) .OR. (Precip == 0 .AND. FreezState(is) == state_id(is)) .OR. &
-                      (Precip > 0 .AND. FreezState(is) == state_id(is))) THEN
-
-                     !ev=ev+ev_from_imperv
-                     changSnow(is) = Precip + FreezStateVol(is)
-                     SnowPack(is) = SnowPack(is) + changSnow(is) !Update SnowPack
-
-                     snowFracFresh1 = 1
+                  snow_settles = Precip > 0
+                  IF (snow_settles) THEN
+                     frac_freeze = 1
                      iceFrac(is) = FreezState(is)/(FreezState(is) + Precip)
                      SnowDens(is) = SnowDensMin
-                  END IF
-
-                  IF (FreezState(is) > 0 .AND. FreezState(is) < state_id(is)) THEN
-
-                     changSnow(is) = Precip + freezStateVol(is)
-                     SnowPack(is) = SnowPack(is) + changSnow(is) !Update SnowPack
-                     snowFracFresh2 = 0.95 !Now this fraction set to something close to one. Should be improved in the future at some point
-
-                     !snowFracFresh2=SnowDepletionCurve(is,SnowPack(is),SnowPackLimit(is))
-                     !if (snowFracFresh2<0.001) snowFracFresh2=0.001
+                  ELSEIF (FreezState(is) > 0) THEN
+                     frac_freeze = FreezState(is)/state_undrained
                      iceFrac(is) = 1
                      SnowDens(is) = SnowDensMin
-                     !write(*,*) 2,is,id,it,imin,SnowFrac(is),FreezState(is),state_id(is),state_id(is)+Precip
-                     !pause
-
                   END IF
+                  changSnow(is) = FreezStateVol(is)
+                  SnowPack(is) = changSnow(is)
                END IF
 
                !---------If SnowPack exists after the state_id calculations
@@ -975,8 +954,7 @@ CONTAINS
                   SnowWater(is) = SnowWater(is) - freezMelt(is) + mw_ind(is) + SnowPack(is)
 
                   SnowPack(is) = 0.0 !Set the snow pack and snow
-                  snowFracFresh1 = 0
-                  snowFracFresh2 = 0
+                  frac_freeze = 0
                   snowDens(is) = 0
 
                   IF (SnowWater(is) < 0) THEN !Not enough water in the meltwater store,
@@ -995,8 +973,8 @@ CONTAINS
                IF ((is == PavSurf .OR. is == BldgSurf) .AND. SnowFrac(is) < 1) THEN !Impervious surfaces (paved, buildings)
 
                   !Surface store update. If precipitation is greater than the threshold, the exceeding water
-                  !goes directly to runoff
-                  IF (precip > IPThreshold_mmhr/nsh_real) THEN
+                  !goes directly to runoff, unless the pack takes all water of this step (frac_freeze = 1)
+                  IF (precip > IPThreshold_mmhr/nsh_real .AND. frac_freeze < 1) THEN
                      !runoff = runoff + (precipitation+water from the snow surface+water from other surfaces-the thereshold limit)
                     runoff_snowfree(is) = runoff_snowfree(is) + (Precip + SnowToSurf(is) + AddWater(is) - IPThreshold_mmhr/nsh_real)
                      chang(is) = IPThreshold_mmhr/nsh_real - (drain(is) + ev_snowfree + freezState(is))
@@ -1025,7 +1003,8 @@ CONTAINS
 
                   !Change in water stores
                   IF (VegFraction > 0) THEN
-                     IF (Precip + addVeg*(sfr_surf(is)/VegFraction) > (IPThreshold_mmhr/nsh_real)) THEN !if 5min precipitation is larger than 10 mm
+                     IF (Precip + addVeg*(sfr_surf(is)/VegFraction) > (IPThreshold_mmhr/nsh_real) &
+                         .AND. frac_freeze < 1) THEN !if 5min precipitation is larger than 10 mm
                         runoff_snowfree(is) = runoff_snowfree(is) + (Precip + addVeg*(sfr_surf(is)/VegFraction) + &
                                                                      SnowToSurf(is) + AddWater(is) - (IPThreshold_mmhr/nsh_real))
                         chang(is) = (IPThreshold_mmhr/nsh_real) - (drain(is) + ev_snowfree + freezState(is))
@@ -1074,31 +1053,36 @@ CONTAINS
             END IF !Surface fraction
             !-------------------------------------------------------------------------------------------------------------------
 
-            !Calculate change in SnowPack and state_id for the respective surface areas
-            !Here the case where not all surface state_id freezes is handled
-            IF (snowFracFresh2 > 0) THEN
-               surf_chang_tot = (state_id(is) - stateOld(is))*sfr_surf(is)*(1 - SnowFrac(is)) &
-                                - Precip*sfr_surf(is)*(1 - snowFracFresh2)
-               chSnow_tot = ((SnowPack(is) + SnowWater(is)) - snowTotInit)*sfr_surf(is)*(1 - SnowFrac(is)) &
-                            - Precip*sfr_surf(is)*snowFracFresh2
-            ELSE
-               surf_chang_tot = (state_id(is) - stateOld(is))*sfr_surf(is)*(1 - SnowFrac(is))
-               chSnow_tot = ((SnowPack(is) + SnowWater(is)) - snowTotInit)*sfr_surf(is)*MAX(SnowFrac(is), snowfracOld)
+            !Cover the share of the snow-free area on which the surface water has frozen
+            !or on which snow settles. All water on that share goes to the pack, what is
+            !still liquid under new snow to its meltwater store; the rest of the
+            !snow-free area keeps its own water. SnowPack and SnowWater are
+            !depths on the covered area and state_id on the snow-free area, so the water
+            !is moved as an amount per area of the surface type (#1920, #3132).
+            IF (frac_freeze > 0) THEN
+               IF (packOld > 0 .AND. snowFracOld > 0) THEN
+                  mass_snow = SnowPack(is)*snowFracOld !includes the frozen water, FreezStateVol
+               ELSE
+                  mass_snow = SnowPack(is)*(1 - snowFracOld)
+               END IF
+               state_avail = state_id(is) + FreezState(is)
+               solid_new = FreezState(is)
+               IF (snow_settles) solid_new = solid_new + Precip
+               solid_new = MIN(solid_new, frac_freeze*state_avail) !the rest, such as rain of this step, is still liquid
+               mass_snow = mass_snow + (1 - snowFracOld)*(solid_new - FreezState(is))
+               IF (mass_snow > 0) THEN
+                  SnowFrac(is) = snowFracOld + (1 - snowFracOld)*frac_freeze
+                  mass_melt = SnowWater(is)*snowFracOld + (1 - snowFracOld)*(frac_freeze*state_avail - solid_new)
+                  IF (SnowFrac(is) > 0.999) THEN ! a sliver left without snow counts as covered
+                     mass_melt = mass_melt + (1 - SnowFrac(is))*state_avail
+                     state_avail = 0
+                     SnowFrac(is) = 1
+                  END IF
+                  SnowPack(is) = mass_snow/SnowFrac(is)
+                  SnowWater(is) = mass_melt/SnowFrac(is)
+                  state_id(is) = state_avail
+               END IF
             END IF
-
-            !===Update snow depth, weighted SWE, and Mwstore
-            IF (SnowDens(is) /= 0) THEN
-               SnowDepth(is) = SnowPack(is)*waterDens/SnowDens(is)
-            END IF
-
-            ! Calculate overall snow water equivalent
-            swe = swe + SnowPack(is)*sfr_surf(is)*MAX(SnowFrac(is), snowfracOld)
-            MwStore = MwStore + SnowWater(is)*sfr_surf(is)*MAX(SnowFrac(is), snowfracOld)
-
-            !Only now update the new snow fractions both in the case that snow existing already on ground
-            !and snow forms at the current timestep
-            IF (snowFracFresh1 > 0) SnowFrac(is) = snowFracFresh1
-            IF (snowFracFresh2 > 0) SnowFrac(is) = snowFracFresh2
 
             !Calculate new snow fraction here.
             !Tässä ongelmana että snow fraction muuttuu vain kun on sulamisvettä ja on vika tunti.
@@ -1106,49 +1090,47 @@ CONTAINS
             !Kokeile tässä ajaa kahdella tavalla 1) ei tarvita Mw:tä
             !                                    2) päivitys voi tapahtua millon vain
             !if (SnowFractionChoice==2.and.imin==(nsh_real-1)/nsh_real*60) then
+            snowFracTemp = SnowFrac(is)
+            accumulates = frac_freeze > 0 .OR. (Precip > 0 .AND. rainOnSnow(is) == 0)
             IF (SnowFractionChoice == 2) THEN
-               IF (SnowPack(is) > 0 .AND. mw_ind(is) > 0) THEN
-                  SnowFrac(is) = SnowDepletionCurve(is, SnowPack(is), SnowPackLimit(is))
-                  IF (SnowFrac(is) < 0.001) SnowFrac(is) = 0.001 !The snow fraction minimum is 1% of the surface
+               !The curve holds for melt. While snow falls or water freezes on the snow-free area the pack spreads instead.
+               IF (SnowPack(is) > 0 .AND. mw_ind(is) > 0 .AND. .NOT. accumulates) THEN
+                  !The curve describes how melting uncovers ground, so it never spreads the pack
+                  SnowFrac(is) = MIN(SnowFrac(is), SnowDepletionCurve(is, SnowPack(is), SnowPackLimit(is)))
+                  SnowFrac(is) = MAX(SnowFrac(is), MIN(snowFracTemp, 0.001D0)) !The curve leaves at least 0.1 % covered
                ELSEIF (SnowPack(is) == 0) THEN
                   SnowFrac(is) = 0
                END IF
             END IF
+            !Where the pack retreats, the water of the snow-free area spreads over more ground
+            IF (SnowFrac(is) < snowFracTemp) state_id(is) = state_id(is)*(1 - snowFracTemp)/(1 - SnowFrac(is))
+
+            surf_chang_tot = (state_id(is)*(1 - SnowFrac(is)) - stateOld(is)*(1 - snowFracOld))*sfr_surf(is)
+            chSnow_tot = ((SnowPack(is) + SnowWater(is))*SnowFrac(is) - snowTotInit*snowFracOld)*sfr_surf(is)
+            IF (SnowDens(is) /= 0) SnowDepth(is) = SnowPack(is)*waterDens/SnowDens(is)
+            swe = swe + SnowPack(is)*sfr_surf(is)*SnowFrac(is)
+            MwStore = MwStore + SnowWater(is)*sfr_surf(is)*SnowFrac(is)
          END IF !end snowCalcSwitch
 
-         !Add evaporation to total
-         IF (is == BldgSurf .OR. is == PavSurf) THEN
-            ev_tot = ev_snowfree*sfr_surf(is)*(1 - SnowFrac(is)) + ev_snow(is)*sfr_surf(is)*MAX(SnowFrac(is), snowfracOld)
-            qe_tot = ev_snow(is)*tlv_sub*sfr_surf(is)*SnowFrac(is) + ev_snowfree*tlv*sfr_surf(is)*(1 - SnowFrac(is))
-         ELSE
-            ev_tot = ev_snowfree*sfr_surf(is)*(1 - SnowFrac(is)) + ev_snow(is)*sfr_surf(is)*MAX(SnowFrac(is), snowfracOld)
-          qe_tot = ev_snow(is)*tlv_sub*sfr_surf(is)*MAX(SnowFrac(is), snowfracOld) + ev_snowfree*tlv*sfr_surf(is)*(1 - SnowFrac(is))
-         END IF
+         !Add evaporation to total, on the areas the step started with
+         ev_tot = ev_snowfree*sfr_surf(is)*(1 - snowFracOld) + ev_snow(is)*sfr_surf(is)*snowFracOld
+         qe_tot = ev_snowfree*tlv*sfr_surf(is)*(1 - snowFracOld) + ev_snow(is)*tlv_sub*sfr_surf(is)*snowFracOld
 
          !========RUNOFF=======================
 
          !Add runoff to pipes
          runoffPipes = runoffPipes &
-                       + runoffSnow_surf(is)*sfr_surf(is)*MAX(SnowFrac(is), snowfracOld) &
-                       + runoff_snowfree(is)*sfr_surf(is)*(1 - SnowFrac(is)) &
+                       + runoffSnow_surf(is)*sfr_surf(is)*snowFracOld &
+                       + runoff_snowfree(is)*sfr_surf(is)*(1 - snowFracOld) &
                        + runoffTest*sfr_surf(is)
          CALL updateFlood( &
             is, runoff_snowfree, & ! input:
             sfr_surf, PipeCapacity, RunoffToWater, nsh_real, &
             runoffAGimpervious, surplusWaterBody, runoffAGveg, runoffPipes) ! inout:
 
-         runoff_tot = runoffSnow_surf(is)*sfr_surf(is)*MAX(SnowFrac(is), snowfracOld) &
-                      + runoff_snowfree(is)*sfr_surf(is)*(1 - SnowFrac(is)) &
+         runoff_tot = runoffSnow_surf(is)*sfr_surf(is)*snowFracOld &
+                      + runoff_snowfree(is)*sfr_surf(is)*(1 - snowFracOld) &
                       + runoffTest*sfr_surf(is)
-
-         ! !===Update snow depth, weighted SWE, and Mwstore
-         ! IF (SnowDens(is) /= 0) THEN
-         !    SnowDepth(is) = SnowPack(is)*waterDens/SnowDens(is)
-         ! END IF
-
-         ! ! Calculate overall snow water equivalent
-         ! swe = swe + SnowPack(is)*sfr_surf(is)*MAX(SnowFrac(is), snowfracOld)
-         ! MwStore = MwStore + SnowWater(is)*sfr_surf(is)*MAX(SnowFrac(is), snowfracOld)
 
       END IF !end of surface loop
 

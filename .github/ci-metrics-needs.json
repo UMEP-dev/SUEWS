@@ -209,7 +209,7 @@
   "Schema version audit / *": [],
   "Tolerance spread / *": [
     "Determine build matrix",
-    "Build and test (*) / wheel | *"
+    "Build and test (*) / *"
   ],
   "Workflow security / *": [
     "Detect code changes"

@@ -246,6 +246,19 @@ def _normalise_science_fixes_arg(science_fixes: str) -> str:
     return normalised
 
 
+def _normalise_accept_arg(accept: Sequence[str], fixes_norm: str) -> tuple[str, ...]:
+    """Return the names in *accept* once each; one string is one name."""
+    names = (accept,) if isinstance(accept, str) else tuple(accept)
+    if not all(isinstance(name, str) for name in names):
+        raise TypeError("accept must be the names of suggestions, as strings.")
+    if names and fixes_norm != "suggest":
+        raise ValueError(
+            f"accept cannot be combined with science_fixes={fixes_norm!r}: it "
+            "applies the named suggestions and lists the others."
+        )
+    return tuple(dict.fromkeys(name.strip() for name in names))
+
+
 def _strip_unauthored_critical_physics(
     config: SUEWSConfig, raw_data: dict[str, Any]
 ) -> None:
@@ -2123,6 +2136,7 @@ def _run_phase_b_in_memory(
     source_path: Path | None,
     science_fixes: str,
     upstream_has_errors: bool,
+    accept: Sequence[str] = (),
     collect_all: bool = False,
     mode: str = "public",
     base_dir: Path | None = None,
@@ -2133,8 +2147,13 @@ def _run_phase_b_in_memory(
 ) -> tuple[Any, PhaseReport]:
     """Run Phase B scientific checks and optional in-memory adjustments.
 
-    A rule that reads one of *held_paths* is held back.
+    A rule that reads one of *held_paths* is held back. The suggestions named
+    in *accept* are applied: the rules first judge the document as before
+    ``apply``, so that an error a suggestion corrects does not hold it back,
+    and then as in ``suggest``, so that one not accepted is still reported.
     """
+    if accept:
+        science_fixes = "apply"
     if not isinstance(working_data, Mapping):
         return (
             working_data,
@@ -2258,15 +2277,28 @@ def _run_phase_b_in_memory(
     planner_records: list[RuleEvaluationRecord] = []
     if not critical_errors:
         if effective_fixes == "apply":
-            data, adjustments = phase_b.run_scientific_adjustment_pipeline(
-                data,
-                start_date,
-                model_year,
-                errors=adjustment_errors,
-                records=planner_records,
-                written_paths=written_switch_paths,
-                already_reported_paths=already_reported_paths,
-            )
+            if accept:
+                data, adjustments, suggestions = phase_b.run_accepted_suggestions(
+                    data,
+                    accept,
+                    start_date,
+                    model_year,
+                    adjustment_errors,
+                    planner_records,
+                    written_paths=written_switch_paths,
+                    already_reported_paths=already_reported_paths,
+                )
+                effective_fixes = "suggest"
+            else:
+                data, adjustments = phase_b.run_scientific_adjustment_pipeline(
+                    data,
+                    start_date,
+                    model_year,
+                    errors=adjustment_errors,
+                    records=planner_records,
+                    written_paths=written_switch_paths,
+                    already_reported_paths=already_reported_paths,
+                )
             if (
                 adjustments
                 and not any(r.status == "ERROR" for r in adjustment_errors)
@@ -2284,8 +2316,10 @@ def _run_phase_b_in_memory(
                 post_results, eval_records = RulesRegistry(
                     context=post_ctx, levels=MAIN_PASS_LEVELS
                 ).run_validation_with_records(profile=mode)
+                # Before accepted suggestions, a note can announce a change
+                # that was not accepted; the second pass reports it.
                 pre_fix_infos = [
-                    r for r in rule_results if r.status == "INFO"
+                    r for r in rule_results if r.status == "INFO" and not accept
                 ]
                 post_info_keys = {
                     (r.parameter, r.site_index, r.message)
@@ -2365,6 +2399,8 @@ def _run_phase_b_in_memory(
     )
     if has_blocking_result or has_blocking_eval:
         adjustments = []
+        if accept:
+            suggestions = []
         data = thaw_copy(working_data) if isinstance(working_data, Mapping) else {}
 
     if applied_fix_paths_out is not None and adjustments:
@@ -2669,6 +2705,7 @@ class ValidationEngine:
         mode: str = "public",
         forcing: str = "off",
         science_fixes: str = "suggest",
+        accept: Sequence[str] = (),
         continue_on_error: bool = True,
         write_outputs: bool = False,
         checkpoint: Any = None,
@@ -2700,6 +2737,7 @@ class ValidationEngine:
                 mode=mode,
                 forcing=forcing,
                 science_fixes=science_fixes,
+                accept=accept,
                 continue_on_error=continue_on_error,
                 checkpoint=checkpoint,
                 render_document=write_outputs,
@@ -2725,6 +2763,7 @@ class ValidationEngine:
         forcing_norm: str,
         fixes_norm: str,
         continue_on_error: bool,
+        accept: Sequence[str] = (),
         checkpoint: Any = None,
         preserve_resolved_defaults: bool = False,
         want_document: bool = False,
@@ -2809,6 +2848,7 @@ class ValidationEngine:
                         mode_norm=mode_norm,
                         forcing_norm=forcing_norm,
                         fixes_norm=fixes_norm,
+                        accept=accept,
                         continue_on_error=continue_on_error,
                         checkpoint=checkpoint,
                         preserve_resolved_defaults=preserve_resolved_defaults,
@@ -3015,6 +3055,7 @@ class ValidationEngine:
                 source_path=source_path,
                 science_fixes=fixes_norm,
                 upstream_has_errors=has_errors or bool(clashes),
+                accept=accept,
                 collect_all=continue_on_error,
                 mode=mode_norm,
                 base_dir=bound_base_dir,
@@ -3164,6 +3205,10 @@ class ValidationEngine:
         )
         populate_blocked_rules(phases)
 
+        stop = "refused" if refusal is not None else None
+        if any(i.rule_id == "accepted_suggestion" for p in phases for i in p.issues):
+            stop, document, refused_document = "selection", None, None
+
         return (
             ValidationReport(
                 phases=phases,
@@ -3171,7 +3216,7 @@ class ValidationEngine:
                 _render_science_fixes=fixes_norm,
                 resolution_report=resolution_report,
                 _document_error=document_error,
-                _stop="refused" if refusal is not None else None,
+                _stop=stop,
             ),
             PublishedDocument(document, tuple(document_phases))
             if document is not None and document_error is None
@@ -3204,6 +3249,9 @@ class ValidationOptions:
     ----------
     mode, forcing, science_fixes, continue_on_error, checkpoint
         As the :func:`validate_config` parameters of the same names.
+    accept : sequence of str
+        As the :func:`validate_config` parameter; it cannot be combined with
+        *structural_schema*.
     structural_schema : Mapping or str, optional
         Check the file as written against an older saved JSON Schema instead
         of running the engine's checks: the schema itself, or the schema
@@ -3217,6 +3265,7 @@ class ValidationOptions:
     mode: str = "public"
     forcing: str = "off"
     science_fixes: str = "suggest"
+    accept: Sequence[str] = ()
     continue_on_error: bool = True
     checkpoint: Any = None
     structural_schema: Mapping[str, Any] | str | None = None
@@ -3279,6 +3328,7 @@ def validate(
     mode_norm = _normalise_mode_arg(options.mode)
     forcing_norm = _normalise_forcing_arg(options.forcing)
     fixes_norm = _normalise_science_fixes_arg(options.science_fixes)
+    accept = _normalise_accept_arg(options.accept, fixes_norm)
     is_path = isinstance(source, (str, Path))
     if not is_path and not isinstance(
         source, (Mapping, SUEWSConfig)
@@ -3299,6 +3349,8 @@ def validate(
             raise ValueError(
                 "structural_schema requires a YAML file path (str or Path)."
             )
+        if accept:
+            raise ValueError("structural_schema cannot be combined with accept.")
         if options.render_document:
             raise ValueError(
                 "structural_schema cannot be combined with render_document=True."
@@ -3317,6 +3369,7 @@ def validate(
             mode_norm=mode_norm,
             forcing_norm=forcing_norm,
             fixes_norm=fixes_norm,
+            accept=accept,
             continue_on_error=options.continue_on_error,
             checkpoint=options.checkpoint,
             preserve_resolved_defaults=context.preserve_resolved_defaults,
@@ -3469,6 +3522,7 @@ def validate_config(
     mode: str = "public",
     forcing: str = "off",
     science_fixes: str = "suggest",
+    accept: Sequence[str] = (),
     continue_on_error: bool = True,
     write_outputs: bool = False,
     checkpoint: Any = None,
@@ -3497,6 +3551,12 @@ def validate_config(
     science_fixes : str, default "suggest"
         Scientific transformation policy: ``"suggest"``, ``"apply"``,
         or ``"off"``.
+    accept : sequence of str, optional
+        Names of the suggestions to apply, as ``accept_as`` gives them in the
+        findings of an earlier run; the others are listed, not applied. A
+        name that ends in ``.*`` takes every suggestion below that position.
+        If a name matches no suggestion, that is an error in the report and
+        nothing is applied or written. Only with ``science_fixes="suggest"``.
     continue_on_error : bool, default True
         Collect every issue: later checks still run after an earlier one
         reports a blocking error, so one run lists everything to correct.
@@ -3529,7 +3589,8 @@ def validate_config(
     Raises
     ------
     ValueError
-        If an option is not one of its accepted values, or *write_outputs*
+        If an option is not one of its accepted values, *accept* is given
+        with another *science_fixes* than ``"suggest"``, or *write_outputs*
         is set for a source that is not a file path.
     TypeError
         If *source* is of an unsupported type.
@@ -3542,6 +3603,7 @@ def validate_config(
         mode=mode,
         forcing=forcing,
         science_fixes=science_fixes,
+        accept=accept,
         continue_on_error=continue_on_error,
         write_outputs=write_outputs,
         checkpoint=checkpoint,

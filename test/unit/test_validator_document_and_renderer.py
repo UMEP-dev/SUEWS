@@ -527,7 +527,11 @@ def test_sample_updates_are_short_and_name_every_position(science_fixes) -> None
         "at site [1]: temperature, tsfc, tin 2 -> 4.793 degC"
     ) in lines
     assert "   sites[0].initial_states.grass at site [1]: alb_id 0.18 -> 0.21" in lines
-    assert len(lines) <= len(updates)
+    # Each group of changes that can be accepted has one line of names, no more.
+    names = [line for line in lines if line.startswith("   Accept as: ")]
+    groups = [line for line in lines if line.startswith("-- ")]
+    assert len(names) == (len(groups) if science_fixes == "suggest" else 0)
+    assert len(lines) - len(names) <= len(updates)
     assert max(map(len, lines)) < 400
     for source in {issue.source for issue in updates}:
         assert "\n".join(lines).count(source) == 1

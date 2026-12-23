@@ -222,6 +222,16 @@ def _change_lines(issues: Sequence[Issue]) -> list[str]:
     return lines
 
 
+def _accept_lines(issues: Sequence[Issue]) -> list[str]:
+    """Return the names that accept *issues* one by one, one line per site."""
+    by_site: dict[str, list[str]] = {}
+    for issue in issues:
+        if issue.action_kind == "tool_apply" and issue.accept_as is not None:
+            site = issue.accept_as.partition(".")[0]
+            by_site.setdefault(site, []).append(issue.accept_as)
+    return [f"   Accept as: {_joined_paths(names)}" for names in by_site.values()]
+
+
 def _render_tool_change(issue: Issue) -> list[str]:
     """Return the change ``--science-fixes apply`` can make for *issue*, if any.
 
@@ -233,7 +243,7 @@ def _render_tool_change(issue: Issue) -> list[str]:
     return [
         f"   Suggested fix (--science-fixes apply can make it): {line}"
         for line in _change_lines([issue])
-    ]
+    ] + _accept_lines([issue])
 
 
 def _render_fix(issue: Issue) -> list[str]:
@@ -260,6 +270,7 @@ def _render_grouped_changes(issues: Sequence[Issue]) -> list[str]:
             if changed:
                 lines.append(f"-- {reason}:")
                 lines.extend(f"   {line}" for line in _change_lines(changed))
+                lines.extend(_accept_lines(changed))
             for issue in group:
                 if not issue.changes:
                     lines.append(
@@ -425,8 +436,10 @@ def _render_suggested_updates(
     ]
     if science_fixes == "suggest":
         lines.append(
-            "- Re-run with --science-fixes apply to apply them to the updated YAML, "
-            "or --science-fixes off to suppress scientific transformation suggestions."
+            "- Re-run with --science-fixes apply to apply them all to the updated "
+            "YAML, with --accept 'NAME' to apply only the one called NAME below "
+            "(repeat it for more; 'PLACE.*' takes all below PLACE), or with "
+            "--science-fixes off to suppress scientific transformation suggestions."
         )
     lines.extend(_render_grouped_changes(issues))
     return lines

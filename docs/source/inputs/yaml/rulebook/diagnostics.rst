@@ -490,7 +490,7 @@ Automatic fixes
 
 All diagnostics in this section are :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`.
 
-.. list-table:: Automatic fixes (6 diagnostics)
+.. list-table:: Automatic fixes (7 diagnostics)
    :header-rows: 1
    :widths: 30 70
    :class: rulebook-table
@@ -509,6 +509,8 @@ All diagnostics in this section are :bdg-danger:`Required; Errors from this rule
      - Reports an unexpected failure while applying a planned batch of scientific fix patches.
    * - :ref:`Failure tracking fix progress <validation-rule-fix-loop-fingerprint>`
      - Reports an unexpected failure while computing a canonical state fingerprint inside the fix-recheck loop.
+   * - :ref:`Suggestion to accept not found <validation-rule-accepted-suggestion>`
+     - Reports a name given to ``--accept`` that no suggestion for this file has.
 
 .. _validation-rule-fix-round-cap:
 
@@ -607,6 +609,24 @@ Failure tracking fix progress
 Reports an unexpected failure while computing a canonical state fingerprint
 inside the fix-recheck loop. Emits only the shared execution code
 ``validator.rule_failed``.
+
+.. _validation-rule-accepted-suggestion:
+
+Suggestion to accept not found
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``accepted_suggestion``
+
+*Applies when:* a suggestion chosen with --accept is not offered.
+
+Reports a name given to ``--accept`` that no suggestion for this file has. No
+suggestion is then applied and no file is written.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`validator.suggestion_not_offered`
 
 Validator internals
 -------------------

@@ -2007,7 +2007,7 @@ class VerticalLayers(DataModelBase):
                     spartacus_active=(True if sp_ctx is None else bool(sp_ctx)),
                     ehc_active=(True if ehc_ctx is None else bool(ehc_ctx)),
                 )
-            return inst
+            return inst._match_omitted_veg_ext_to_nlayer()
 
         vl_active = True if vl_ctx is None else bool(vl_ctx)
         sp_active = True if sp_ctx is None else bool(sp_ctx)
@@ -2049,22 +2049,13 @@ class VerticalLayers(DataModelBase):
             spartacus_active=sp_active,
             ehc_active=ehc_active,
         )
-        return inst
+        return inst._match_omitted_veg_ext_to_nlayer()
 
-    # Defined after the wrap validator, so it also sees an ``nlayer`` that
-    # validator sets aside while no scheme reads the block.
-    @model_validator(mode="after")
     def _match_omitted_veg_ext_to_nlayer(self) -> "VerticalLayers":
         """Give an omitted ``veg_ext`` one "derive from LAI" entry per layer (gh#3190)."""
         nlayer = self.nlayer.value if isinstance(self.nlayer, RefValue) else self.nlayer
-        # Pydantic runs this again when the block is assigned to a site, so a
-        # list edited in place since then is told apart by its values.
-        still_default = "veg_ext" not in self.model_fields_set and (
-            isinstance(self.veg_ext, list)
-            and all(value == VEG_EXT_FROM_LAI for value in self.veg_ext)
-        )
         if (
-            still_default
+            "veg_ext" not in self.model_fields_set
             and isinstance(nlayer, int)
             and not isinstance(nlayer, bool)
             and 1 <= nlayer <= 15

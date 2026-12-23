@@ -164,6 +164,35 @@ def test_absent_land_cover_passes_the_daily_dyohm_update(paved, buildings):
     assert np.isfinite(fluxes[["QN", "QS", "QH", "QE"]].to_numpy()).all()
 
 
+@pytest.mark.parametrize("ehc_surface_coupling", [1, 0], ids=["implicit", "explicit"])
+def test_little_open_ground_below_trees_converges(ehc_surface_coupling):
+    """A forest site with several small ground covers runs to the end.
+
+    Open ground takes the radiation of the ground beneath crowns too. If its
+    own emission were scaled up with it, the surface would answer to its
+    temperature more strongly than the EHC coupling assumes, and the implicit
+    run would stop with code 116.
+    """
+    state, forcing = load_sample_frames()
+    state = state.iloc[[0]].copy()
+    state.loc[:, ("netradiationmethod", "0")] = 1003
+    state.loc[:, ("storageheatmethod", "0")] = 5
+    state.loc[:, ("ehc_surface_coupling", "0")] = ehc_surface_coupling
+    buildings, trees = 0.08, 0.85
+    for index, fraction in enumerate([0.02, buildings, 0.45, 0.40, 0.03, 0.02, 0.0]):
+        state.loc[:, ("sfr_surf", f"({index},)")] = fraction
+    taper = buildings / state[("building_frac", "(0,)")].iloc[0]
+    for layer in range(3):
+        state.loc[:, ("building_frac", f"({layer},)")] *= taper
+        state.loc[:, ("veg_frac", f"({layer},)")] = trees if layer == 0 else 0.0
+        state.loc[:, ("veg_scale", f"({layer},)")] = 10.0 if layer == 0 else 0.0
+    output, _ = run_simulation(forcing.loc["2012-07-01 00:05":"2012-07-04 00:00"], state)
+    fluxes = output["SUEWS"]
+    assert np.isfinite(fluxes[["QN", "QS", "QH", "QE"]].to_numpy()).all()
+    if ehc_surface_coupling == 1:
+        assert output["debug"]["iter"].max() < 60
+
+
 def test_direct_albedo_flag_reaches_the_kernel():
     """A direct-albedo multiplier must change the ground shortwave the run reports."""
     diffuse_only, _, _ = run_surface_case(direct_albedo=False)

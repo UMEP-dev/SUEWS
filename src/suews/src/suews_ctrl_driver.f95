@@ -3205,8 +3205,6 @@ CONTAINS
       REAL(KIND(1D0)) :: qe_free !latent heat flux from a snow-free surface [W m-2]
       REAL(KIND(1D0)), DIMENSION(nsurf) :: state_free !surface state from the snow-free water balance [mm]
       REAL(KIND(1D0)), DIMENSION(nsurf) :: runoff_free !runoff from the snow-free water balance [mm]
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: state_snowfree !surface state of the surfaces handled as snow-free [mm]
-      LOGICAL, DIMENSION(nsurf) :: is_snowfree !surface handled by the snow-free water balance this timestep
 
       REAL(KIND(1D0)), DIMENSION(7) :: capStore_surf ! current storage capacity [mm]
 
@@ -3423,8 +3421,7 @@ CONTAINS
                   Qm_melt, Qm_freezState, Qm_rain, FreezMelt, FreezState, FreezStateVol, &
                   rainOnSnow, SnowDepth, mw_ind)
 
-               is_snowfree = .FALSE.
-               state_snowfree = state_id_in
+               state_id_surf = state_id_in
                DO is = 1, nsurf !For each surface in turn
                   qe_tot = 0
                   ev_tot = 0
@@ -3477,10 +3474,7 @@ CONTAINS
                         surplusWaterBody, ev_shortfall_imperv, runoffwaterbody, & ! inout:
                         runoff_free, state_free, & !output:
                         modState)
-                     ! kept aside: SnowCalc, called for later surfaces on the same array,
-                     ! resets every surface's state to its value at the start of the timestep
-                     is_snowfree(is) = .TRUE.
-                     state_snowfree(is) = state_free(is)
+                     state_id_surf(is) = state_free(is)
                      runoff_surf(is) = runoff_free(is)
                      ev_tot = ev_free*sfr_surf(is)
                      qe_tot = ev_free*tlv*sfr_surf(is)
@@ -3502,7 +3496,6 @@ CONTAINS
                   ev_surf(is) = ev_tot
 
                END DO
-               WHERE (is_snowfree) state_id_surf = state_snowfree
 
                qe = qe_per_tstep
 

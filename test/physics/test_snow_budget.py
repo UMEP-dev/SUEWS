@@ -201,6 +201,33 @@ def wet_run() -> SnowRun:
     return SnowRun(warm_rain_mm_h=WARM_RAIN_MM_H)
 
 
+@pytest.fixture(scope="module")
+def frozen_puddle_run() -> SnowRun:
+    """The wet event, starting with water on every land surface and no water body.
+
+    The initial water freezes in part on the first step, so packs form on part of
+    each surface and snow later falls next to unfrozen water. The water body is
+    left out because its evaporation is not yet taken from its depth (gh#1927).
+    """
+    initial_state_mm = {
+        "paved": 0.4,
+        "bldgs": 0.2,
+        "evetr": 1.0,
+        "dectr": 0.5,
+        "grass": 1.5,
+        "bsoil": 0.5,
+    }
+
+    def wet_surfaces(cfg: SUEWSConfig) -> None:
+        land_cover = cfg.sites[0].properties.land_cover
+        land_cover.bsoil.sfr.value += land_cover.water.sfr.value
+        land_cover.water.sfr.value = 0.0
+        for surface, state in initial_state_mm.items():
+            getattr(cfg.sites[0].initial_states, surface).state.value = state
+
+    return SnowRun(configure=wet_surfaces, warm_rain_mm_h=WARM_RAIN_MM_H)
+
+
 # Regression tests for the kernel defects ------------------------------------
 
 
@@ -231,34 +258,19 @@ def test_grid_swe_is_area_weighted_sum_of_surface_packs(run: SnowRun):
     ``SUEWS_cal_snow`` so the grid column only ever carried the water surface.
     ``SnowCalc`` accumulates ``SWE`` over the non-water surfaces (the water
     branch keeps its own book-keeping), so the identity is checked against the
-    non-water sum. During the hold day the snow fractions are constant, so the
-    identity is exact; during melt the depletion curve updates the fraction
-    after the sum is taken, so only bounds are asserted there.
+    non-water sum.
     """
     grid = run.suews["SWE"]
     rebuilt = run.area_weighted_pack(exclude_water=True)
-    unweighted = sum(
-        run.snow[f"SWE_{s}"] * run.sfr[s] for s in SURFACES if s != "Water"
-    )
 
-    hold = run.on_days(DAY_HOLD)
-    assert grid[hold].max() > SNOWFALL_TOTAL_MM * 0.5
-    np.testing.assert_allclose(grid[hold], rebuilt[hold], rtol=0, atol=1e-9)
+    assert grid[run.on_days(DAY_HOLD)].max() > SNOWFALL_TOTAL_MM * 0.5
+    np.testing.assert_allclose(grid, rebuilt, rtol=0, atol=1e-9)
 
-    melt = run.on_days(*DAYS_MELT)
-    assert (grid[melt] >= rebuilt[melt] - 1e-9).all()
-    assert (grid[melt] <= unweighted[melt] + 1e-9).all()
-
-    # The melt-water store aggregates the same way (non-water surfaces, snow
-    # fraction taken before the depletion-curve update).
+    # The melt-water store aggregates the same way.
     store_grid = run.suews["MeltWStore"]
     store_rebuilt = run.area_weighted("MwStore", exclude_water=True)
-    store_unweighted = sum(
-        run.snow[f"MwStore_{s}"] * run.sfr[s] for s in SURFACES if s != "Water"
-    )
-    assert store_grid[melt].max() > 0.0
-    assert (store_grid[melt] >= store_rebuilt[melt] - 1e-9).all()
-    assert (store_grid[melt] <= store_unweighted[melt] + 1e-9).all()
+    assert store_grid[run.on_days(*DAYS_MELT)].max() > 0.0
+    np.testing.assert_allclose(store_grid, store_rebuilt, rtol=0, atol=1e-9)
 
 
 # Conservation --------------------------------------------------------------
@@ -304,6 +316,39 @@ def test_water_budget_closes_over_the_snow_event(run: SnowRun):
     event = run.on_days(DAY_SNOWFALL, DAY_HOLD, *DAYS_MELT)
     assert abs(residual[event].sum()) < 0.01 * SNOWFALL_TOTAL_MM
     assert s["Rain"][event].sum() == pytest.approx(SNOWFALL_TOTAL_MM, rel=1e-9)
+
+
+def test_water_budget_closes_when_surface_water_freezes(frozen_puddle_run: SnowRun):
+    """No water appears or vanishes while packs form, spread and melt.
+
+    Regression for gh#1920 and gh#3132: every call of ``SnowCalc`` reset the
+    surface water of all surfaces, and a pack that formed on part of a surface
+    was counted on 0.95 of it, so about 3.6 mm appeared in this event.
+    Snow and meltwater are depths on the covered area, ``St*`` on the snow-free
+    area.
+    """
+    run = frozen_puddle_run
+    s = run.suews
+    land = [surf for surf in SURFACES if surf != "Water"]
+    store = sum(
+        run.sfr[surf]
+        * (
+            (run.snow[f"SWE_{surf}"] + run.snow[f"MwStore_{surf}"])
+            * run.snow_fraction(surf)
+            + s[f"St{surf}"] * (1 - run.snow_fraction(surf))
+            - s[f"SMD{surf}"]
+        )
+        for surf in land
+    )
+    residual = (s["Rain"] - s["Evap"] - s["RO"] - store.diff()).iloc[1:]
+    np.testing.assert_allclose(residual, 0.0, rtol=0, atol=1e-6)
+
+    # Partly frozen surfaces are partly covered, and the pack then fills up.
+    first_day = run.on_days(DAY_SPIN)
+    for surf in ("Paved", "Bldgs", "Grass"):
+        fraction = run.snow_fraction(surf)
+        assert 0.0 < fraction[first_day].iloc[0] < 1.0
+        assert fraction[run.on_days(DAY_HOLD)].min() == pytest.approx(1.0)
 
 
 @pytest.mark.core

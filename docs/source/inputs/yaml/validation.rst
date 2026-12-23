@@ -56,9 +56,9 @@ The other three mean that the configuration has not passed:
   ``--stop-on-error`` ended the run at that error.
 - ``incomplete``: a rule could not finish, or the output files could not be
   written.
-- ``partial``: only part of the checks ran. A dry run gives this verdict when
-  ``--schema-version`` names an older schema, because it then checks only the
-  structure of the file against that schema. The exit code is still ``0``, so
+- ``partial``: only part of the configuration checks ran, and those found no
+  blocking error. ``suews validate`` is not expected to end this way. If it
+  does, the configuration has not passed, although the exit code is ``0``, so
   scripts should read the verdict (see `CI/CD Integration`_).
 
 Which findings block is set by each rule's blocking class and the validation
@@ -312,12 +312,11 @@ ran, so use the verdict to decide whether a configuration has passed.
   ``report_config.json``), ``findings`` (the same list as in the report),
   ``verdict``, ``report_file`` and ``updated_yaml``. The last two are ``null``
   when the file was not written.
-- With ``--dry-run``: ``files``, ``is_valid``, ``verdict`` (the worst one among
-  the files) and ``schema_version`` (the value of ``--schema-version``, or
-  ``null``). Each entry in ``files`` has ``file``, ``valid``, ``error_count``,
-  ``verdict``, ``findings`` and ``rule_evaluations``. ``is_valid`` and ``valid``
-  only say that no blocking error was found, so they are also ``true`` for
-  ``partial``.
+- With ``--dry-run``: ``files``, ``is_valid`` and ``verdict`` (the worst one
+  among the files). Each entry in ``files`` has ``file``, ``valid``,
+  ``error_count``, ``verdict``, ``findings`` and ``rule_evaluations``.
+  ``is_valid`` and ``valid`` only say that no blocking error was found, so they
+  are also ``true`` for ``partial``.
 
 ``errors`` lists the blocking findings and ``warnings`` the findings of severity
 ``WARNING`` that do not block. Suggestions, notes and applied fixes are in

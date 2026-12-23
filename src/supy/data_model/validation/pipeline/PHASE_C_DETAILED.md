@@ -281,21 +281,11 @@ def _validate_storage(self, site: Site, site_index: int) -> List[str]:
 ### 3. STEBBS Method Validation
 
 ```python
-def _needs_stebbs_validation(self) -> bool:
-    """Return True if STEBBS should be validated.
-    Only triggers validation if stebbsmethod == 1 AND the value was explicitly set
-    (not just the default value)."""
-    # Implementation checks both method value and explicit configuration
-    # Returns False by default to avoid triggering on default physics values
-
-def _validate_stebbs(self, site: Site, site_index: int) -> List[str]:
-    """If stebbsmethod==1, enforce that site.properties.stebbs
-    has all required parameters with non-null values."""
+def _stebbs_findings(self) -> list[RuleFinding]:
+    """Return what the catalogue refuses in the STEBBS inputs a scheme reads."""
 ```
 
-- **Logic**: When `stebbsmethod == 1`, validates all required STEBBS building energy parameters are present and non-null
-- **Required Parameters**: Defined in `STEBBS_REQUIRED_PARAMS` constant
-- **Convection Coefficient Constraints**: Validates that STEBBS convection coefficients are greater than 0 (physically sensible)
+- **Logic**: When STEBBS is on, or an EHC scheme reads the STEBBS indoor air temperature, passes the current values to the rules in `STEBBS_MODEL_RULES` (`validation/catalogue/stebbs_rules.py`) and returns what they refuse. `suews validate` runs the same rules, so the conditions are stated only there.
 
 ### 4. SPARTACUS Building Height Validation
 
@@ -365,7 +355,7 @@ This ensures that vegetation is not present above the physical height of the tal
 
 ### Orchestration Pattern
 
-`_collect_conditional_findings()` asks each `_needs_...` method once, then runs the checks that are needed on every site and returns all their findings together. `_validate_conditional_parameters()` returns the messages of those findings.
+`_collect_conditional_findings()` asks the STEBBS rules once for the whole configuration, asks each `_needs_...` method once, then runs the checks that are needed on every site and returns all their findings together. `_validate_conditional_parameters()` returns the messages of those findings.
 
 ## SUEWS-Specific Field Validators
 

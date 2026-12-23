@@ -35,12 +35,12 @@ Counts include both configuration checks and diagnostics.
      - Blocks in ``dev``
    * - :bdg-danger:`Required`
      - Must hold in every mode; violations would crash or invalidate a run.
-     - 88
+     - 92
      - yes
      - yes
    * - :bdg-warning:`Experimental`
      - Use of an experimental scheme.
-     - 5
+     - 1
      - yes
      - no
    * - :bdg-info:`Advisory`
@@ -85,7 +85,7 @@ The overall **readiness verdict** at the top of a validation report
 - ``config_runnable``: The YAML configuration is valid and passed without blocking errors. Run-time checks (such as forcing data) were skipped or not requested (for example during ``--dry-run`` without ``--forcing on``).
 - ``cannot_run``: At least one blocking error or ``needs_input`` finding remains. Fix those items and re-run validation.
 - ``incomplete``: A rule could not finish running. Check the error message before relying on the rest of the report.
-- ``partial``: Not every validation stage ran to completion (for example after ``--stop-on-error``). Re-run without ``--stop-on-error`` to see all findings.
+- ``partial``: Only part of the configuration checks ran, and those found no blocking error. ``suews validate`` is not expected to end this way. If it does, do not treat the configuration as passed.
 
 What should I do about a finding?
 ---------------------------------

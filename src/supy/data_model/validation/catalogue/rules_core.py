@@ -148,8 +148,8 @@ VALID_BLOCKING_CLASSES: frozenset[str] = frozenset({
 # (Decision 37 / #2348 Open Decision 5 / #2363):
 # - ``invariant``: engine-crashing or invalidating invariants block in all profiles.
 # - ``experimental_feature``: using an experimental scheme (STEBBS, snow) blocks
-#   in ``public`` and warns in ``dev``. A wrong value in active snow inputs is an
-#   ``invariant``: the model refuses it in every mode.
+#   in ``public`` and warns in ``dev``. A wrong value in the inputs of an active
+#   experimental scheme is an ``invariant``: the model refuses it in every mode.
 # - ``inactive_scheme``: parameters belonging to inactive physical schemes are
 #   skipped across all profiles (#2363).
 # - ``advisory``: Tier-2 scientific guidance never blocks.
@@ -1052,7 +1052,10 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "Compares the configuration with the ``SUEWSConfig`` schema, skipping "
             "parameters of inactive schemes. Missing physics options are blocking "
             "errors; other missing fields without a default, and keys that are not "
-            "in the schema, are warnings. When an unknown key is a unique, "
+            "in the schema, are warnings. When ``storage_heat`` is left out, only "
+            "``storage_heat`` is reported as missing: whether ``ohm_inc_qf`` has to "
+            "be written is asked once the storage heat scheme is chosen. When an "
+            "unknown key is a unique, "
             "high-confidence typo of a strictly absent sibling key (excluding explicit "
             "nulls, known legacy renames, moved paths, and unknown keys strictly closer "
             "to an already-present valid sibling), it is consolidated with that missing "
@@ -1300,7 +1303,9 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "``dyohm_building``, which read it). An option set "
             "explicitly to null is a blocking error. Options missing altogether are "
             "reported here only when ``schema_completeness`` did not run, as it "
-            "reports them otherwise."
+            "reports them otherwise. When ``storage_heat`` is left out, only "
+            "``storage_heat`` is reported as missing: whether ``ohm_inc_qf`` has to "
+            "be written is asked once the storage heat scheme is chosen."
         ),
         category="CONFIG_CONSISTENCY",
         blocking_class="invariant",

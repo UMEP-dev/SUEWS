@@ -663,7 +663,7 @@ _READINESS_VERDICT_MEANINGS: tuple[tuple[str, str], ...] = (
     ),
     (
         "partial",
-        "Not every validation stage ran to completion (for example after ``--stop-on-error``). Re-run without ``--stop-on-error`` to see all findings.",
+        "Only part of the configuration checks ran, and those found no blocking error. ``suews validate`` is not expected to end this way. If it does, do not treat the configuration as passed.",
     ),
 )
 

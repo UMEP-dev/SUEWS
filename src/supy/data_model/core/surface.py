@@ -2057,8 +2057,14 @@ class VerticalLayers(DataModelBase):
     def _match_omitted_veg_ext_to_nlayer(self) -> "VerticalLayers":
         """Give an omitted ``veg_ext`` one "derive from LAI" entry per layer (gh#3190)."""
         nlayer = self.nlayer.value if isinstance(self.nlayer, RefValue) else self.nlayer
+        # Pydantic runs this again when the block is assigned to a site, so a
+        # list edited in place since then is told apart by its values.
+        still_default = "veg_ext" not in self.model_fields_set and (
+            isinstance(self.veg_ext, list)
+            and all(value == VEG_EXT_FROM_LAI for value in self.veg_ext)
+        )
         if (
-            "veg_ext" not in self.model_fields_set
+            still_default
             and isinstance(nlayer, int)
             and not isinstance(nlayer, bool)
             and 1 <= nlayer <= 15

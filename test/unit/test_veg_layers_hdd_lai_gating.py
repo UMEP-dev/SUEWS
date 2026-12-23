@@ -184,6 +184,17 @@ def test_omitted_veg_ext_has_one_entry_per_layer(anchors, anchor, count):
     assert (exported == -999.0).all(axis=None)
 
 
+def test_veg_ext_edited_in_place_survives_reassigning_the_block(anchors):
+    """Assigning the block validates it again, which must not restore the default."""
+    config = SUEWSConfig.from_dict(_without_veg_ext(anchors, SPARTACUS, 3))
+    properties = config.sites[0].properties
+    layers = properties.vertical_layers
+    layers.veg_ext[0] = 0.5
+    properties.vertical_layers = layers
+    assert properties.vertical_layers.veg_ext == [0.5, -999.0, -999.0]
+    assert config.to_df_state()["veg_ext"].iloc[0].tolist() == [0.5, -999.0, -999.0]
+
+
 @pytest.mark.parametrize("count", [2, 4])
 def test_given_veg_ext_of_another_length_is_still_refused(anchors, count):
     data = _without_veg_ext(anchors, SPARTACUS, count)

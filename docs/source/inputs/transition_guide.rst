@@ -973,7 +973,8 @@ any later-schema checks on newer installations). It always checks against the
 installed schema: a file labelled with an older version is converted in memory
 first, and then gets the same checks. If it cannot be converted, the report says
 why. A missing active runoff fraction, for example, is reported for the older
-file as well as for the migrated one.
+file as it is for a current one; ``suews schema migrate`` stops at the same fault
+and writes no copy.
 
 Migration preserves supplied coefficients, including legacy ``storedrainprm``
 input and reference metadata. For a declared equation 1, 2 or 3, a missing or

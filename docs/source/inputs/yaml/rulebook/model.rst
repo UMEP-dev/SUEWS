@@ -364,7 +364,7 @@ Warn when provisional output groups are requested without opt-in.
    * - :ref:`Experimental schemes in use <validation-rule-experimental-features>`
      - Checks whether ``model.physics`` enables an experimental scheme (STEBBS, or snow with ``snow_use: enabled``).
      - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
-   * - :ref:`Unused STEBBS and CO2 inputs <validation-rule-disabled-scheme-nullification>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
+   * - :ref:`Unused STEBBS and CO2 inputs <validation-rule-disabled-scheme-nullification>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`
      - When STEBBS is switched off, proposes nulling each site's ``stebbs`` and ``building_archetype`` blocks, keeping the fields other active schemes still read.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
 
@@ -571,7 +571,7 @@ Unused STEBBS and CO2 inputs
 
 .. container:: rulebook-meta
 
-   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`  Rule ID: ``disabled_scheme_nullification``
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`  Rule ID: ``disabled_scheme_nullification``
 
 *Applies when:* disabled STEBBS or CO2 options with populated unused blocks.
 

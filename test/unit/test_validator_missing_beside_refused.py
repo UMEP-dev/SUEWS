@@ -337,3 +337,59 @@ def test_a_refused_fraction_does_not_hide_the_coefficients_of_another_surface() 
     edits = {f"{COVER}.dectr.sfr": 1.7, OHM_SLOPE: ...}
 
     assert [found[0] for found in _reported(edits, OHM_SLOPE)] == ["ERROR"]
+
+
+@pytest.mark.parametrize(
+    "option", ["snow", "net_radiation", "emissions", "water_use", "roughness_sublayer"]
+)
+@pytest.mark.parametrize("misspelt", ["option", "choice"])
+def test_a_coefficient_that_every_choice_needs_is_an_error(
+    option: str, misspelt: str
+) -> None:
+    path = f"model.physics.{option}"
+    chosen = sample_with({})["model"]["physics"][option]
+    wrong = {path: "zz"} if misspelt == "choice" else {path: ..., f"{path}x": chosen}
+
+    assert [found[0] for found in _reported({OHM_SLOPE: ..., **wrong}, OHM_SLOPE)] == [
+        "ERROR"
+    ]
+
+
+def test_a_value_needed_under_one_split_of_two_refused_fractions() -> None:
+    """The conductances are read only where there is vegetation."""
+    conductance = f"{SITE}.conductance.g_t"
+    edits = {
+        f"{COVER}.dectr.sfr": "x",
+        f"{COVER}.water.sfr": "x",
+        f"{COVER}.grass.sfr": 0.0,
+        f"{COVER}.evetr.sfr": 0.0,
+        conductance: ...,
+        HEIGHT: ...,
+    }
+
+    assert "ERROR" not in [found[0] for found in _reported(edits, conductance)]
+    assert [found[0] for found in _reported(edits, HEIGHT)] == ["ERROR"]
+
+
+def test_a_refused_coefficient_does_not_ask_for_those_of_another_surface() -> None:
+    """A missing one would: the model then reads the coefficients of ``dectr``."""
+    missing = f"{COVER}.dectr.alpha_enh_bioco2"
+    edits = {
+        "model.physics.emissions": {
+            "heat": "J11",
+            "co2": {"anthropogenic": "qf_linked", "biogenic": "bellucco_general"},
+        },
+        missing: None,
+        f"{COVER}.evetr.alpha_bio_co2": "no",
+    }
+    report = validate_config(
+        sample_with(edits), mode="public", forcing="off", science_fixes="suggest"
+    )
+
+    rules = [
+        rule
+        for issue in report.issues
+        if issue.yaml_path == missing
+        for rule in (issue.rule_id, *issue.also_reported_by)
+    ]
+    assert "active_scheme_nulls" not in rules

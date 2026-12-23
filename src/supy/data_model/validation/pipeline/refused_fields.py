@@ -12,7 +12,7 @@ they meant is not known. A finding is kept only if it holds whatever that was.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from copy import deepcopy
 from functools import lru_cache
 import logging
@@ -27,6 +27,7 @@ from ...core.physics_families import (
     preferred_physics_name,
     public_model_physics_key,
 )
+from ..normalise import normalise_config
 from ..problem_codes import ABSENT_FIELD_CODES
 from ..read_conditions import compile_activation_graph, pattern_of
 from ..source_values import source_view
@@ -46,6 +47,11 @@ _OPTIONS_OUTSIDE_READ_CONDITIONS = {
     "frontal_area_index": (0, 1),
 }
 
+#: The one rule whose demand on a value hangs on other values that are neither
+#: switches nor fractions: a missing or ``-999`` biogenic coefficient of one
+#: surface makes the model read the enhancement coefficients of another.
+_RULE_WITH_DECIDING_VALUES = "active_scheme_nulls"
+
 _SITE_BLOCKS = ("properties", "land_cover")
 _PHYSICS = "model.physics"
 
@@ -64,6 +70,22 @@ def _blocks() -> dict[str, tuple[str, ...]]:
         parent, _, name = pattern.rpartition(".")
         children.setdefault(parent.removesuffix(".*"), []).append(name)
     return {block: tuple(names) for block, names in children.items()}
+
+
+@lru_cache(maxsize=1)
+def _deciding_values() -> frozenset[str]:
+    """Return the patterns of the values :data:`_RULE_WITH_DECIDING_VALUES` hangs on."""
+    from ..catalogue import (  # ruff: ignore[import-outside-top-level]
+        RulesRegistry,
+    )
+
+    rule = RulesRegistry.get_metadata(_RULE_WITH_DECIDING_VALUES)
+    judged = {*rule.judges_alone, *rule.judges_together}
+    return frozenset(
+        path
+        for path in rule.reads
+        if ".land_cover." in path and not path.endswith(".sfr") and path not in judged
+    )
 
 
 def _is_block(value: Any) -> bool:
@@ -121,7 +143,8 @@ class _ReadableCopy:
 
     It records what the copy cannot speak for: blocks (:attr:`undecided`),
     values that are written under another name (:attr:`written`), physics
-    options (:attr:`options`) and surface fractions (:attr:`fractions`).
+    options (:attr:`options`), surface fractions (:attr:`fractions`) and the
+    values that another demand hangs on (:attr:`deciding`).
     """
 
     def __init__(self, document: Mapping[str, Any]) -> None:
@@ -129,7 +152,8 @@ class _ReadableCopy:
         self.undecided: set[str] = set()
         self.written: set[str] = set()
         self.options: set[str] = set()
-        self.fractions: dict[tuple[int, str], None] = {}
+        self.fractions: dict[int, list[str]] = {}
+        self.deciding: set[str] = set()
 
     def set_aside(self, errors: Sequence[Mapping[str, Any]]) -> bool:
         """Take the fields that *errors* name out of the copy.
@@ -233,6 +257,9 @@ class _ReadableCopy:
     def _note_unknown_value(self, path: str) -> None:
         """Record what cannot be told once the value or block at *path* is not known."""
         parent, _, name = path.rpartition(".")
+        pattern = pattern_of(path)
+        if any(f"{known}.".startswith(f"{pattern}.") for known in _deciding_values()):
+            self.deciding.add(path.partition(".")[0])
         if name in _SITE_BLOCKS:
             # Without the fractions, nothing in the site is known to be needed.
             self.undecided.add(path.partition(".")[0])
@@ -248,7 +275,10 @@ class _ReadableCopy:
     def _note_unknown_fraction(self, surface_path: str) -> None:
         self.undecided.add(surface_path)
         site = int(re.findall(r"\d+", surface_path)[0])
-        self.fractions[site, surface_path.rpartition(".")[2]] = None
+        names = self.fractions.setdefault(site, [])
+        name = surface_path.rpartition(".")[2]
+        if name not in names:
+            names.append(name)
 
     def _note_unknown_name(self, container: Any, parent: str, value: Any) -> None:
         """Record what an unknown name may stand for: a field its block lacks.
@@ -257,8 +287,9 @@ class _ReadableCopy:
         other the misspelt name of a fraction or of a physics option.
         """
         blocks = _blocks()
+        in_physics = parent == _PHYSICS
         pattern = pattern_of(parent).removesuffix(".*") if parent else ""
-        present = {_option_name(key) for key in container}
+        present = {_option_name(key) if in_physics else key for key in container}
         for name in blocks.get(pattern, ()):
             if name in present or name == "ref":
                 continue
@@ -267,44 +298,62 @@ class _ReadableCopy:
                 if _is_block(value):
                     self.undecided.add(path)
                     self._note_unknown_value(path)
-            elif name == "sfr" or parent == _PHYSICS:
+            elif in_physics or name == "sfr":
                 self._note_unknown_value(path)
 
-    def fill_fractions(self) -> None:
-        """Give the surfaces without a readable fraction what the others leave.
+    def readings(self) -> Iterator[dict[str, Any]]:
+        """Yield the copy once for each thing the unknown entries may have meant.
 
-        The default fraction would stand in for them otherwise, and a sum other
+        One reading is enough to find what the model asks for. Whatever it
+        asks for has to stand in all of them.
+        """
+        count = max([1, *(len(names) for names in self.fractions.values())])
+        if not self.options.isdisjoint(_OPTIONS_OUTSIDE_READ_CONDITIONS):
+            count = max(count, 2)
+        for n in range(count):
+            document = detached_copy(self.document)
+            self._choose_options(document, n)
+            self._fill_fractions(document, n)
+            yield document
+
+    def _choose_options(self, document: dict[str, Any], n: int) -> None:
+        """Choose the unknown options that the read conditions do not know."""
+        for name, codes in _OPTIONS_OUTSIDE_READ_CONDITIONS.items():
+            if name not in self.options:
+                continue
+            physics = document.setdefault("model", {}).setdefault("physics", {})
+            for key in [key for key in physics if _option_name(key) == name]:
+                del physics[key]
+            code = codes[n % len(codes)]
+            physics[public_model_physics_key(name)] = preferred_physics_name(name, code)
+
+    def _fill_fractions(self, document: dict[str, Any], n: int) -> None:
+        """Give one surface without a readable fraction what the others leave.
+
+        The default fraction would stand in for it otherwise, and a sum other
         than 1 would stop the model before it asks for every value.
         """
         if not self.fractions:
             return
-        view = source_view(self.document)
-        for site in {site for site, _ in self.fractions}:
-            names = [name for i, name in self.fractions if i == site]
-            land_cover = self.document["sites"][site]["properties"]["land_cover"]
-            others = view["sites"][site]["properties"]["land_cover"]
-            taken = [others[name]["sfr"] for name in _surfaces() if name not in names]
+        view = source_view(document)
+        for site, names in self.fractions.items():
+            land_cover = document["sites"][site]["properties"]["land_cover"]
+            known = view["sites"][site]["properties"]["land_cover"]
+            taken = [known[name]["sfr"] for name in _surfaces() if name not in names]
             left = max(0.0, 1.0 - sum(v for v in taken if isinstance(v, (int, float))))
             for name in names:
                 if not isinstance(land_cover.get(name), dict):
                     land_cover[name] = {}
-                land_cover[name]["sfr"] = left
-                left = 0.0
+                land_cover[name]["sfr"] = left if name == names[n % len(names)] else 0.0
 
-    def with_options(self, choice: int) -> dict[str, Any]:
-        """Return the copy with each unknown option outside the read conditions chosen."""
-        document = detached_copy(self.document)
-        physics = document.setdefault("model", {}).setdefault("physics", {})
-        for name, codes in _OPTIONS_OUTSIDE_READ_CONDITIONS.items():
-            if name in self.options:
-                physics.pop(name, None)
-                physics[public_model_physics_key(name)] = preferred_physics_name(
-                    name, codes[choice]
-                )
-        return document
-
-    def speaks_for(self, path: str) -> bool:
-        """Return whether what the copy lacks at *path* is lacking in the document."""
+    def speaks_for(self, issue: Issue) -> bool:
+        """Return whether what *issue* finds in the copy also holds for the document."""
+        path = issue.yaml_path or ""
+        if (
+            issue.rule_id == _RULE_WITH_DECIDING_VALUES
+            and path.partition(".")[0] in self.deciding
+        ):
+            return False
         return path not in self.written and not any(
             path == block or path.startswith(f"{block}.") for block in self.undecided
         )
@@ -315,7 +364,8 @@ class _ReadableCopy:
         unknown = {f"{_PHYSICS}.{name}" for name in self.options} & set(graph.sources)
         if not unknown:
             return set(paths)
-        view = source_view(self.document)
+        # The switches as the structure check reads them, one value for each.
+        view = source_view(normalise_config(self.document).data)
         physics = view["model"]["physics"]
         for path in unknown:
             physics[path.rpartition(".")[2]] = None
@@ -417,7 +467,7 @@ def missing_values_behind(
             for issue in found
             if issue.code in ABSENT_FIELD_CODES
             and issue.yaml_path in missing_paths
-            and readable.speaks_for(issue.yaml_path)
+            and readable.speaks_for(issue)
         ]
         return absent, still_refused
 
@@ -435,19 +485,18 @@ def _findings_of(
     readable: _ReadableCopy, refused: list[Mapping[str, Any]], ask: Ask
 ) -> list[Issue]:
     """Set the *refused* fields aside until the model reads the rest, then ask it."""
-    found: list[Issue] = []
     for _ in range(_MAX_ATTEMPTS):
         if not readable.set_aside(refused):
             return []
-        readable.fill_fractions()
-        found, refused = ask(readable.document)
+        first, *others = readable.readings()
+        found, refused = ask(first)
         if not refused:
             break
     else:
         return []
     needed = readable.needs({issue.yaml_path for issue in found})
-    if needed and not readable.options.isdisjoint(_OPTIONS_OUTSIDE_READ_CONDITIONS):
-        for choice in (0, 1):
-            issues, _ = ask(readable.with_options(choice))
+    for other in others:
+        if needed:
+            issues, _ = ask(other)
             needed &= {issue.yaml_path for issue in issues}
     return [issue for issue in found if issue.yaml_path in needed]

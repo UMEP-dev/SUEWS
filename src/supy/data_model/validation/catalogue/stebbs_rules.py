@@ -107,7 +107,7 @@ def check_archetype_radiation_properties(archetype_data, facet):
             category="Archetype",
             parameter=parameter,
             path=path,
-            message=f"Facet reflectivity, absorptivity and transmissivity must sum to 1. Current total = {radiation_properties_total}",
+            message=f"Facet {facet} reflectivity, absorptivity and transmissivity must sum to 1. Current total = {radiation_properties_total}",
             code="building.facet_radiation_sum",
         )
     return ValidationResult(
@@ -234,7 +234,9 @@ def check_occupants_metabolism(context):
             if building_archetype is None:
                 continue
             occupants = _parameter(site, "building_archetype", _OCCUPANTS)
-            metabolism_profile = building_archetype.get("profile_metabolism", {})
+            metabolism_profile = ten_minute_profile(
+                site, "building_archetype", "profile_metabolism"
+            )
             if occupants == 0.0 and model_mapping(metabolism_profile) is not None:
                 problematic_entries = []
                 for daytype in ("working_day", "holiday"):
@@ -876,6 +878,8 @@ STEBBS_MODEL_RULES = (
     "rcmethod",
     "daylight_control",
     "same_surface_property_uniform",
+    "archetype_properties",
+    "occupants_metabolism",
 )
 
 _OMITTED = object()

@@ -1149,3 +1149,64 @@ def test_export_of_a_model_from_a_state_table_is_judged(document, tmp_path):
     with pytest.raises(ValueError, match="depth_ground"):
         config.to_yaml(target)
     assert not target.exists()
+
+
+_SHARES = "archetype_properties"
+_PEOPLE = "occupants_metabolism"
+_NO_HEAT = dict.fromkeys(["working_day", "holiday"], {str(i): 0.0 for i in range(1, 145)})
+_EMPTY = {f"{_ARCH}.occupants.value": 0}
+
+
+@pytest.mark.parametrize(
+    "changes,rule,facts",
+    [
+        (
+            {
+                f"{_ARCH}.reflectivity_wall_external.value": 0.5,
+                f"{_ARCH}.absorptivity_wall_external.value": 0.3,
+                f"{_ARCH}.transmissivity_wall_external.value": 0.2,
+            },
+            _SHARES,
+            None,
+        ),
+        ({**_EMPTY, f"{_ARCH}.profile_metabolism": _NO_HEAT}, _PEOPLE, None),
+        (
+            {f"{_ARCH}.reflectivity_wall_external.value": 0.9},
+            _SHARES,
+            ["wall", "1.555"],
+        ),
+        (
+            {"sites.1.properties.building_archetype.absorptivity_roof_external.value": 0},
+            _SHARES,
+            ["roof"],
+        ),
+        (_EMPTY, _PEOPLE, ["occupants is 0", "profile_metabolism"]),
+        # What is left out takes the default of the model.
+        ({f"{_ARCH}.reflectivity_wall_external": REMOVE}, _SHARES, ["wall", "0.855"]),
+        ({**_EMPTY, f"{_ARCH}.profile_metabolism": REMOVE}, _PEOPLE, ["profile_met"]),
+        ({**_EMPTY, f"{_ARCH}.profile_metabolism": {}}, _PEOPLE, ["profile_metabolism"]),
+        # An empty value belongs to the check for required inputs.
+        ({f"{_ARCH}.reflectivity_wall_external.value": None}, _SHARES, None),
+        ({f"{_ARCH}.occupants.value": None}, _PEOPLE, None),
+        ({**_EMPTY, f"{_ARCH}.profile_metabolism": None}, _PEOPLE, None),
+    ],
+)
+def test_loading_and_the_report_agree_on_the_heat_of_a_building(
+    document, changes, rule, facts
+):
+    """The rule table runs a rule in the report only; these also load the file."""
+    data = _example(document, changes)
+    report = supy.validate_config(data, mode="dev", forcing="off")
+    found = "\n".join(i.message for i in report.issues if i.rule_id == rule)
+    try:
+        SUEWSConfig.from_dict(data)
+        refused = ""
+    except ValueError as error:
+        refused = str(error)
+    assert bool(refused) is not report.is_valid
+    for text in (found, refused):
+        if facts is None:
+            assert "must sum to 1" not in text
+            assert "occupants is" not in text
+        else:
+            assert all(fact in text for fact in facts), text

@@ -25,7 +25,7 @@ from __future__ import annotations
 import difflib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -853,7 +853,7 @@ def _match_written_prefix(
     return None
 
 
-def _rewrite_one_path(
+def rewrite_path(
     yaml_path: str,
     written_paths: Mapping[str, str],
     *,
@@ -908,18 +908,70 @@ def _rewrite_one_path(
     return hit[0] + hit[1]
 
 
+#: Rules whose findings already carry the path as the user wrote it.
+_WRITTEN_PATH_RULES = frozenset({"spelling_clash", "schema_version"})
+
+
+def drop_findings_within(phases: Sequence[PhaseReport], places: Iterable[str]) -> None:
+    """Drop the findings at or below *places*, which are reported already.
+
+    The paths compared are those of the document checked, so this runs before
+    :func:`rewrite_written_paths`.
+    """
+    from ..applicability import (  # ruff: ignore[import-outside-top-level]
+        canonical_switch_path,
+    )
+
+    def steps(path: str) -> list[str]:
+        # The switch of a block, as in ``stebbs.enabled``, has a name of its own.
+        path = path.encode("ascii", "backslashreplace").decode("ascii")
+        return _BRACKET_INDEX_RE.sub(r".\1", canonical_switch_path(path)).split(".")
+
+    reported = [steps(place) for place in places]
+    if not reported:
+        return
+
+    def is_reported(issue: Issue) -> bool:
+        path = public_yaml_path(issue.yaml_path, site_index=issue.site_index, rooted=issue._rooted)
+        if not path or issue.rule_id in _WRITTEN_PATH_RULES:
+            return False
+        return any(steps(path)[: len(place)] == place for place in reported)
+
+    for phase_rep in phases:
+        kept: list[Issue] = []
+        dropped: dict[str, int] = {}
+        for issue in phase_rep.issues:
+            if is_reported(issue):
+                rule_id = (issue.rule_id or "").strip()
+                dropped[rule_id] = dropped.get(rule_id, 0) + 1
+            else:
+                kept.append(issue)
+        if dropped:
+            phase_rep.issues = kept
+            _decrement_phase_evaluations(phase_rep, dropped)
+
+
 def rewrite_written_paths(
     phases: Sequence[PhaseReport],
     written_paths: Mapping[str, str],
 ) -> None:
-    """Rewrite finding paths in *phases* to the user's authored public aliases."""
+    """Rewrite the paths of findings, and of their changes, to those the user wrote."""
     if not written_paths:
         return
     for phase_rep in phases:
         for issue in phase_rep.issues:
-            if not issue.yaml_path or issue.rule_id == "spelling_clash":
+            issue.changes = tuple(
+                {
+                    **change,
+                    "yaml_path": rewrite_path(
+                        change["yaml_path"], written_paths, site_index=issue.site_index
+                    ),
+                }
+                for change in issue.changes
+            )
+            if not issue.yaml_path or issue.rule_id in _WRITTEN_PATH_RULES:
                 continue
-            rewritten = _rewrite_one_path(
+            rewritten = rewrite_path(
                 issue.yaml_path,
                 written_paths,
                 site_index=issue.site_index,
@@ -936,12 +988,14 @@ def rewrite_written_paths(
                 blocked_by = rec.get("blocked_by")
                 if not blocked_by:
                     continue
-                rewritten_paths = [
-                    _rewrite_one_path(path, written_paths, site_index=None)
-                    if isinstance(path, str) and path
-                    else path
-                    for path in blocked_by
-                ]
+                rewritten_paths = list(
+                    dict.fromkeys(
+                        rewrite_path(path, written_paths, site_index=None)
+                        if isinstance(path, str) and path
+                        else path
+                        for path in blocked_by
+                    )
+                )
                 if rewritten_paths != list(blocked_by):
                     rec["blocked_by"] = rewritten_paths
 

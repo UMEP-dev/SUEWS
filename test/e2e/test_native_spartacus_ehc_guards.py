@@ -8,6 +8,7 @@ from importlib.resources import files
 from pathlib import Path
 import subprocess
 
+from conftest import model_step_forcing
 import pytest
 import yaml
 
@@ -41,7 +42,7 @@ def _spartacus_ehc_base(sample_config_loaded, sample_forcing_parsed):
         encoding="utf-8"
     )
     forcing_lines = [line for line in raw_forcing.splitlines() if line.strip()]
-    short_forcing_text = "\n".join(forcing_lines[:13]) + "\n"
+    short_forcing_text = model_step_forcing("\n".join(forcing_lines[:13]) + "\n")
 
     repo_root = Path(__file__).resolve().parents[2]
     fixture = repo_root / "test" / "fixtures" / "bridge" / "stebbs_resolved.yml"

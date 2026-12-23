@@ -7,7 +7,7 @@ use suews_bridge::option_codes::SmdMethod;
 use suews_bridge::write_output_arrow;
 #[cfg(all(feature = "physics", feature = "arrow-output"))]
 use suews_bridge::{
-    interpolate_forcing, load_run_config, read_forcing_block, run_from_config_str_and_forcing,
+    load_run_config, read_forcing_block, require_model_timestep, run_from_config_str_and_forcing,
     slice_forcing_to_period, validate_forcing_for_config,
 };
 
@@ -19,7 +19,8 @@ use suews_bridge::{
 const RESOLVED_YAML_HINT: &str = "suews-engine is a developer and test binary: `suews-engine run` expects \
 resolved YAML, as `suews run` hands it to the engine. To run a hand-written \
 config, use `suews run <config>`, which validates and resolves it through the \
-SUEWS data model first. Resolved site properties require finite lat, lng, alt, \
+SUEWS data model first. The forcing file must already be at `model.control.tstep`: \
+SuPy resamples forcing, the engine does not. Resolved site properties require finite lat, lng, alt, \
 timezone, surfacearea and z. Use lng for site longitude.";
 
 /// Text after the top-level help: the resolved-YAML pointer when this build can
@@ -51,7 +52,8 @@ enum Commands {
     /// Run SUEWS from resolved YAML with `model.control.output.dir` set.
     ///
     /// The config must be resolved YAML, as `suews run` hands it to the
-    /// engine. Hand-written configs go through `suews run <config>`.
+    /// engine. Hand-written configs go through `suews run <config>`. The
+    /// forcing file must already be at `model.control.tstep`.
     ///
     /// For direct engine runs, put the destination in `model.control.output.dir`.
     /// Source YAML uses the legacy `model.control.output_file.path` only if the
@@ -112,8 +114,8 @@ fn run_physics_command(config_path: &str) -> Result<(), String> {
     if run_cfg.config.smd_method != SmdMethod::Modelled.as_i32() {
         return Err("Observed soil moisture requires Python soil-content preparation; use SUEWSSimulation".into());
     }
-    let raw_forcing = read_forcing_block(&run_cfg.forcing_path)?;
-    let forcing = interpolate_forcing(&raw_forcing, run_cfg.timer.tstep)?;
+    let forcing = read_forcing_block(&run_cfg.forcing_path)?;
+    require_model_timestep(&forcing, run_cfg.timer.tstep)?;
     let forcing = slice_forcing_to_period(&forcing, &run_cfg.run_period, run_cfg.timer.tstep)?;
     validate_forcing_for_config(&forcing, &run_cfg.config)?;
 

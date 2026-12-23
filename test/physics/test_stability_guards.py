@@ -681,3 +681,31 @@ def test_same_thread_tls_recovery_after_code_112(
     assert recovered[0] == "finite" and np.isfinite(recovered[1])
     assert recovered[1] == pytest.approx(clean[1], rel=0.0, abs=0.0)
     assert recovered[2] == 0 and recovered[3] == 0 and not recovered[4]
+
+
+@pytest.mark.core
+@pytest.mark.parametrize("lc_over_l", [-2.0, -1.0, -0.5, -0.1, 0.1, 0.5, 1.0])
+@pytest.mark.parametrize(
+    "method,unstable_coefficient",
+    [(3, 16.0), (4, 19.3)],
+    ids=["CN98", "BH71"],
+)
+def test_beta_satisfies_momentum_similarity_at_canopy_top(
+    stability_nonfinite_probe, method, unstable_coefficient, lc_over_l
+):
+    """Beta solves beta * phi_m(beta**2 * Lc/L) = beta_N (Harman 2012, Eq. 11)."""
+    beta_neutral = 0.35  # the value the probe passes to cal_beta_lc
+    cls, beta, flag, _, _ = stability_nonfinite_probe(
+        "caller", "cal_beta_lc", method, 0, "finite", lc_over_l
+    )
+    assert (cls, flag) == ("finite", 0)
+
+    zeta = beta**2 * lc_over_l
+    if zeta < 0:
+        phi_m = (1 - unstable_coefficient * zeta) ** -0.25
+    elif method == 3:
+        phi_m = 1 + 6 * zeta / (1 + zeta)
+    else:
+        phi_m = 1 + 6 * zeta
+    # cal_beta_lc stops once two successive values of beta differ by less than 0.001.
+    assert beta * phi_m == pytest.approx(beta_neutral, abs=2e-3)

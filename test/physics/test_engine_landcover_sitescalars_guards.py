@@ -6,6 +6,7 @@ from importlib.resources import files
 from pathlib import Path
 import subprocess
 
+from conftest import model_step_forcing
 import numpy as np
 import pandas as pd
 from pyarrow import ipc
@@ -40,12 +41,12 @@ def _dump_yaml(doc: dict) -> str:
 
 @pytest.fixture(scope="module")
 def _short_forcing_text() -> str:
-    """Cache 13-line hourly forcing prefix from packaged sample data."""
+    """Cache 13 hours of model-step forcing from packaged sample data."""
     raw = (files("supy") / "sample_data" / "Kc_2012_data_60.txt").read_text(
         encoding="utf-8"
     )
     lines = raw.splitlines()
-    return "\n".join(lines[:14]) + "\n"
+    return model_step_forcing("\n".join(lines[:14]) + "\n")
 
 
 def _stage_engine_case(

@@ -11,6 +11,7 @@ from pathlib import Path
 import struct
 import subprocess
 
+from conftest import model_step_forcing
 import numpy as np
 from pyarrow import ipc
 import pytest
@@ -81,11 +82,11 @@ def _sample_resolved_doc(base_cache: dict, run_dir: Path | None = None) -> dict:
 def _write_wet_day_cli_inputs(
     base_cache: dict, run_dir: Path, doc: dict, forcing_hours: int = 25
 ) -> Path:
-    """Write resolved YAML and wet-day hourly forcing prefix (2012-01-01) to ``run_dir``."""
+    """Write resolved YAML and wet-day forcing (from 2012-01-01) to ``run_dir``."""
     forcing_name = base_cache["forcing_name"]
     lines = base_cache["forcing_lines"]
     prefix = "\n".join(lines[: forcing_hours + 1]) + "\n"
-    (run_dir / forcing_name).write_text(prefix, encoding="utf-8")
+    (run_dir / forcing_name).write_text(model_step_forcing(prefix), encoding="utf-8")
     doc = deepcopy(doc)
     doc["model"]["control"].pop("start_time", None)
     doc["model"]["control"].pop("end_time", None)

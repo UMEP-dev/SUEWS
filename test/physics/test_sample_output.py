@@ -32,7 +32,7 @@ import sys
 import tempfile
 from unittest import TestCase
 
-from conftest import TIMESTEPS_PER_DAY
+from conftest import TIMESTEPS_PER_DAY, model_step_forcing
 import numpy as np
 import pandas as pd
 import pytest
@@ -98,8 +98,10 @@ def _resolve_fail_fast_steps(
     return min(requested, total_steps)
 
 
-def _write_forcing_prefix(source: Path, destination: Path, data_rows: int) -> None:
-    """Write the forcing header plus the requested number of data rows."""
+def _write_forcing_prefix(
+    source: Path, destination: Path, data_rows: int, tstep: int
+) -> None:
+    """Write the first ``data_rows`` source rows, prepared at the model timestep."""
     lines = [
         line for line in source.read_text(encoding="utf-8").splitlines() if line.strip()
     ]
@@ -107,7 +109,9 @@ def _write_forcing_prefix(source: Path, destination: Path, data_rows: int) -> No
         raise ValueError(f"Forcing file is empty: {source}")
 
     rows_to_write = [lines[0], *lines[1 : data_rows + 1]]
-    destination.write_text("\n".join(rows_to_write) + "\n", encoding="utf-8")
+    destination.write_text(
+        model_step_forcing("\n".join(rows_to_write) + "\n", tstep), encoding="utf-8"
+    )
 
 
 def _sample_data_dir():
@@ -229,7 +233,7 @@ def _write_run_inputs(
     forcing_name = _forcing_filename(control)
     forcing_rows = _forcing_rows_for(validation_steps, tstep, truncated)
     _write_forcing_prefix(
-        sample_dir / forcing_name, run_dir / forcing_name, forcing_rows
+        sample_dir / forcing_name, run_dir / forcing_name, forcing_rows, tstep
     )
     return config_path, forcing_rows
 

@@ -44,7 +44,6 @@ def test_simulated_surface_ground_budget(direct_albedo):
     solver = output["SPARTACUS"]
     layers = range(1, 4)
     canopy = solver[[f"{band}VegAbs_{i}" for band in "KL" for i in layers]].sum(axis=1)
-    ground = solver["KNet_Grnd"] + solver["LNet_Grnd"]
     # Facet diagnostics are per unit roof or wall area; weight them back to the grid.
     building = sum(
         solver[f"{band}Net_{facet}_{i}"] * solver[f"sfr_{facet}_{i}"]
@@ -52,10 +51,12 @@ def test_simulated_surface_ground_budget(direct_albedo):
     )
     # The solver's longwave integration closes to a few mW m-2; the surfaces
     # share what is left, so that they sum to the grid value to round-off.
-    leftover = solver["Qn"] - ground - canopy - building
+    ground_sw, ground_lw = solver["KNet_Grnd"], solver["LNet_Grnd"]
+    leftover = solver["Qn"] - ground_sw - ground_lw - canopy - building
     np.testing.assert_allclose(leftover, 0.0, rtol=0, atol=0.02)
-    open_ground, trees = [0, 4, 5, 6], [2, 3]
-    for tiles, budget in ((open_ground, ground), (trees, canopy), ([1], building)):
+    # test_spartacus_ground_budget.py checks how open ground and trees share the
+    # budgets of ground and canopy.
+    for tiles, budget in (([1], building), (GROUND, ground_sw + ground_lw + canopy)):
         area = fractions[tiles].sum()
         np.testing.assert_allclose(
             surface_qn[:, tiles] @ fractions[tiles],

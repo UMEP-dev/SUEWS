@@ -135,33 +135,29 @@ CONTAINS
 
    SUBROUTINE allocate_surface_longwave(fractions, emissivity, temperature_K, &
       ground_net, vegetation_net, surface_net)
-      ! Map solver longwave budgets (W m-2 of grid) to SUEWS category areas,
-      ! with the same area rule as allocate_surface_shortwave (GH#3133).
-      ! Trees take the canopy budget. Non-tree categories take the whole ground
-      ! budget, including the ground beneath crowns: they share one incoming flux
-      ! and differ only by their own emission. That emission belongs to their own
-      ! area. Unlike absorbed shortwave it must not be scaled up to the ground
-      ! beneath crowns: it answers to the surface temperature, and the EHC
-      ! coupling, which counts it once, then diverges where open ground is scarce.
+      ! Map solver longwave budgets (W m-2 of grid) to SUEWS category areas
+      ! (GH#3133). All categories but buildings share the ground budget: they
+      ! receive one flux and differ by their own emission. Trees take part for the
+      ! ground beneath their crowns, and take the canopy budget on top.
+      ! The temperature of the solver's ground averages the same categories, trees
+      ! included. If trees took no part, a change of their temperature would change
+      ! the longwave of the open ground only, and nothing would damp a growing
+      ! temperature difference between the two.
       REAL(KIND(1D0)), INTENT(IN) :: fractions(NSURF), emissivity(NSURF), temperature_K(NSURF)
       REAL(KIND(1D0)), INTENT(IN) :: ground_net, vegetation_net
       REAL(KIND(1D0)), INTENT(OUT) :: surface_net(NSURF)
-      INTEGER, PARAMETER :: GROUND(4) = [PavSurf, GrassSurf, BSoilSurf, WaterSurf]
+      INTEGER, PARAMETER :: GROUND(6) = &
+         [PavSurf, ConifSurf, DecidSurf, GrassSurf, BSoilSurf, WaterSurf]
       INTEGER, PARAMETER :: TREES(2) = [ConifSurf, DecidSurf]
-      REAL(KIND(1D0)) :: ground_frac, tree_frac, emitted(4)
+      REAL(KIND(1D0)) :: ground_frac, tree_frac, emitted(6)
 
       surface_net = 0.0D0
       ground_frac = SUM(fractions(GROUND))
+      IF (ground_frac <= eps_fp) RETURN
+      emitted = SBConst*emissivity(GROUND)*temperature_K(GROUND)**4
+      surface_net(GROUND) = (ground_net + DOT_PRODUCT(emitted, fractions(GROUND)))/ground_frac - emitted
       tree_frac = SUM(fractions(TREES))
-      IF (tree_frac > eps_fp) surface_net(TREES) = vegetation_net/tree_frac
-      IF (ground_frac > eps_fp) THEN
-         emitted = SBConst*emissivity(GROUND)*temperature_K(GROUND)**4
-         surface_net(GROUND) = ground_net/ground_frac + &
-            DOT_PRODUCT(emitted, fractions(GROUND))/ground_frac - emitted
-      ELSE IF (tree_frac > eps_fp) THEN
-         ! Pure forest: the understorey has no category of its own, as for shortwave.
-         surface_net(TREES) = surface_net(TREES) + ground_net/tree_frac
-      END IF
+      IF (tree_frac > eps_fp) surface_net(TREES) = surface_net(TREES) + vegetation_net/tree_frac
    END SUBROUTINE allocate_surface_longwave
 
    FUNCTION vegetation_absorption(veg_abs, do_band, do_vegetation, first_layer, layer_count, &
@@ -1322,8 +1318,8 @@ CONTAINS
       lw_up_grnd = SBConst*DOT_PRODUCT(emis_grnd_ind*tsfc_grnd_ind_K**4, sfr_grnd_ind)/SUM(sfr_grnd_ind)
       lw_dn_grnd = lw_up_grnd + lw_net_grnd
 
-      ! Longwave follows the same rule, so that every facet keeps its own net
-      ! longwave (Hogan 2019, doi:10.1007/s10546-019-00457-0, Eqs 37-39).
+      ! Every facet keeps its own net longwave (Hogan 2019,
+      ! doi:10.1007/s10546-019-00457-0, Eqs 37-39).
       veg_net_lw = vegetation_absorption(lw_flux%veg_abs, config%do_lw, config%do_vegetation, &
          canopy_props%istartlay(1), canopy_props%nlay(1), 'LW', errorState)
       IF (lw_is_flat) THEN
@@ -1334,14 +1330,10 @@ CONTAINS
          CALL allocate_surface_longwave(sfr_surf, emis_surf, tsfc_surf_K, &
             grnd_net_lw_spc, veg_net_lw, lw_surf)
          ! Land covers that the site does not have carry no weight in the budget, but
-         ! schemes such as DyOHM still read them: give them the longwave of the ground.
-         ! Where buildings cover the whole site there is no ground, so take the site's
-         ! net radiation. An absent building tile stays at zero.
-         IF (SUM(sfr_grnd_ind) > eps_fp) THEN
-            WHERE (sfr_surf <= eps_fp) lw_surf = lw_dn_grnd - SBConst*emis_surf*tsfc_surf_K**4
-         ELSE
-            WHERE (sfr_surf <= eps_fp) lw_surf = qn_spc
-         END IF
+         ! schemes such as DyOHM still read them. They have the longwave of the ground
+         ! or, where buildings cover the whole site, the site's net radiation. An
+         ! absent building tile stays at zero.
+         IF (SUM(sfr_grnd_ind) <= eps_fp) lw_surf = qn_spc
          lw_surf(BldgSurf) = 0.0D0
       END IF
       qn_surf = sw_surf + lw_surf

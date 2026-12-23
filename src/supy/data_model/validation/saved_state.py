@@ -34,6 +34,20 @@ _SURFACES = {
 _VEGETATED = ("evetr", "dectr", "grass")
 _SNOW_FIELDS = ("snowfrac", "snowpack", "snowwater", "snowdens", "icefrac")
 
+#: What is known of the starting values where the saved state cannot be used.
+_UNKNOWN: Mapping[str, Any] = {
+    "snowalb": None,
+    **{
+        surface: dict.fromkeys((
+            "soilstore",
+            *_SNOW_FIELDS,
+            *(("lai_id", "alb_id") if surface in _VEGETATED else ()),
+            *(("porosity_id",) if surface == "dectr" else ()),
+        ))
+        for surface in _SURFACES
+    },
+}
+
 #: The configuration field to change where a saved value is refused.
 _COUNTERPART = {
     "soilstore": "properties.land_cover.{surface}.soil_store_capacity",
@@ -96,15 +110,19 @@ def _overlaid(given: Any, saved: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def with_saved_states(data: Any, saved: SavedStates | None) -> Any:
-    """Return *data* with the saved starting values in place of its own."""
-    if not saved or not isinstance(data, Mapping):
+    """Return *data* with the saved starting values in place of its own.
+
+    A site without one, because the state cannot be used, gets none at all: no
+    rule may judge the configured values, which the run does not start from.
+    """
+    if saved is None or not isinstance(data, Mapping):
         return data
     judged = thaw_copy(data)
     for site in TypedConfigView.from_mapping(data).sites:
-        states = saved.get(site.model_gridiv)
-        if states is not None:
-            entry = judged["sites"][site.index]
-            entry["initial_states"] = _overlaid(entry.get("initial_states"), states)
+        entry = judged["sites"][site.index]
+        entry["initial_states"] = _overlaid(
+            entry.get("initial_states"), saved.get(site.model_gridiv, _UNKNOWN)
+        )
     return judged
 
 
@@ -153,17 +171,15 @@ def _named(
     """
     site = next((s for s in context.view.sites if s.index == result.site_index), None)
     judged = site is not None and context.judges_saved(site)
-    found = saved_field(result.path or result.parameter)
-    if found and not (judged and result.status == "ERROR"):
-        return None
-    if not judged:
-        return result
     message = _GIVEN.sub(
         lambda match: f"saved {match[1]}" if saved_field(match[0]) else match[0],
         result.message,
     )
+    found = saved_field(result.path or result.parameter)
     if not found and message == result.message:
         return result
+    if not judged or (found and result.status != "ERROR"):
+        return None
     message = (
         f"{message.rstrip('. ')}. The run continues from a saved state, "
         "which holds this value."

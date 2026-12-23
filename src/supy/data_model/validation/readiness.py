@@ -2213,6 +2213,10 @@ def validate_simulation_config_catalogue(
     if not is_runnable:
         blocking_errors, _ = report.partition_findings()
         lines = [_format_blocking_issue(issue) for issue in blocking_errors]
+        if not lines and saved_states is not None and not saved_states:
+            # Only the starting values are unknown: the state cannot be used,
+            # and the restart check of the run says why.
+            return
         if not lines:
             if report.incomplete_rules:
                 lines = [

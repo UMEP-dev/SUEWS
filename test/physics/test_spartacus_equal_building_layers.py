@@ -32,6 +32,7 @@ def _grid(df_state, vegetation, regions, second_layer):
     df_grid.loc[:, ("ohmincqf", "0")] = 0
     df_grid.loc[:, ("n_vegetation_region_urban", "0")] = regions
     df_grid.loc[:, ("dectreeh", "0")] = 20.0
+    df_grid.loc[:, ("veg_scale", "(1,)")] = 10.0  # as in the lowest layer
     layers = zip((BUILDING_FRACTION, second_layer, 0.04), (0.01, vegetation, 0.0))
     for layer, (built, vegetated) in enumerate(layers):
         df_grid.loc[:, ("building_frac", f"({layer},)")] = built

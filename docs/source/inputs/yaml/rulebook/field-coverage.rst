@@ -621,7 +621,7 @@ Rules on ``walls``: :ref:`Uniform wall and roof layers <validation-rule-same-sur
      - list (number)
      - storage_heat is ehc; or net_radiation is spartacus
      - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
-     - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``walls[*].alb``
      - number: ``>= 0`` and ``<= 1``
      - net_radiation is spartacus

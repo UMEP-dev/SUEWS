@@ -18,7 +18,7 @@ applies is an entry in the validator's rule catalogue, listed with its
 blocking class, fix policy and the configuration paths it reads and writes in
 the :ref:`validation_rulebook`, which is generated from the catalogue in SuPy.
 The rules fall into three groups, and by default all three run, so that one
-report lists every issue:
+report covers them all:
 
 - **Structural checks**: find unknown and outdated parameter names, missing
   critical physics options and omitted parameters directly against the
@@ -30,6 +30,11 @@ report lists every issue:
   suggestions by default (see `Scientific Fix Policy`_).
 - **Model checks**: load the resulting configuration into the SUEWS data model,
   which refuses unknown names and values that the model cannot use.
+
+An unknown or outdated name is listed as a warning by the structural checks and
+refused as an error by the model checks. While such a name remains, a missing
+parameter may be listed only as a warning, so correct the names first and validate
+again.
 
 The per-surface ``waterdist`` rules are set out in :ref:`waterdist_yaml_rules`:
 when a ``waterdist`` block is present, an active surface (``sfr > 0``) must supply
@@ -146,8 +151,9 @@ What ``suews validate`` does with an older file depends on the
       suews convert -i config.yml -o config_converted.yml
       suews validate config_converted.yml
 
-  If the command cannot tell which release wrote the file, it asks for the
-  release with ``--from`` (see :ref:`yaml_unsigned_release_configs`).
+  ``suews convert`` lists the changes it makes. If it cannot tell which release
+  wrote the file, it stops and asks for the release with ``--from`` (see
+  :ref:`yaml_unsigned_release_configs`).
 
 In a file for the current version, an outdated name such as ``soildepth`` for
 ``soil_depth`` is an error, with or without ``--dry-run`` and whatever
@@ -194,9 +200,10 @@ When you run ``suews validate config.yml`` (without ``--dry-run``), it writes
 beside the input file:
 
 - ``updated_config.yml`` - the configuration that was checked, with any changes
-  made by ``--science-fixes apply``. A missing required physics option is added
-  with the value ``null`` for you to fill in. The file is also written when
-  blocking errors remain, so it does not show that the configuration is valid
+  made by ``--science-fixes apply``. A required option that is missing from the
+  ``physics`` block is added with the value ``null`` for you to fill in. The
+  file is also written when blocking errors remain, so it does not show that the
+  configuration is valid
 - ``report_config.txt`` - the consolidated validation report
 - ``report_config.json`` - the same findings in machine-readable form, with the
   keys ``overall_status``, ``verdict``, ``findings`` and ``rule_evaluations``.
@@ -239,8 +246,9 @@ not run`` names the rules that had to be left out because of another error, and
 run.`` marks a run that ended early, because of ``--stop-on-error`` or because
 the file was refused, for example for its ``schema_version`` label.
 
-Example excerpt for a configuration with buildings but no building height, with
-long messages shortened to ``...`` and the other sections left out:
+Example excerpt for a configuration with buildings from which the line for the
+building height, ``bldgh``, was deleted. Long messages are shortened to ``...`` and
+the other sections are left out:
 
 .. code-block:: text
 
@@ -313,7 +321,9 @@ ran, so use the verdict to decide whether a configuration has passed.
 
 ``errors`` lists the blocking findings and ``warnings`` the findings of severity
 ``WARNING`` that do not block. Suggestions, notes and applied fixes are in
-``findings`` only.
+``findings`` only. An entry in ``errors`` or ``warnings`` is the finding with the
+``file`` it belongs to. There, ``code`` is a number for the broad kind of failure,
+and the problem code is in ``issue_code``.
 
 Findings
 ~~~~~~~~
@@ -331,7 +341,7 @@ Every finding has these keys:
   from 0 in the order they appear in the file. It is ``null`` when the finding
   is not about one place in the file.
 - ``site_gridid`` and ``site_index``: the ``gridiv`` of the site and its position
-  in the file, counted from 0, or ``null``.
+  in the file, counted from 0. Either can be ``null``.
 - ``category``: the topic, for example ``LAND_COVER``.
 - ``suggested_value``: the value that every change proposes (a list that repeats
   one value counts as that value), or ``null`` when there is none or the changes

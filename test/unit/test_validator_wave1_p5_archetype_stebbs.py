@@ -1118,6 +1118,26 @@ def test_example_does_not_apply_with_stebbs_off(document, changes, rule, mode):
     assert not [i for i in report.issues if i.rule_id == rule]
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"{_ARCH}.fraction_heat_capacity_wall_external",
+        f"{_ST}.temperature_air_outdoor_initial",
+        f"{_ST}.temperature_air_indoor_initial",
+    ],
+)
+def test_dev_mode_does_not_fill_a_missing_input(document, path):
+    """The three inputs that a science suggestion could fill are errors first."""
+    data = _example(document, {f"{_SWITCHES}.enabled": True, f"{path}.value": None})
+    report = supy.validate_config(
+        data, mode="dev", forcing="off", science_fixes="apply"
+    )
+    (error,) = report.errors
+    assert error.rule_id == REQUIRED
+    assert path.rsplit(".", 1)[1] in error.message
+    assert not report.applied_fixes
+
+
 def test_export_of_a_model_from_a_state_table_is_judged(document, tmp_path):
     """Such a model is not validated again on export, so only the rules refuse."""
     loaded = SUEWSConfig.from_dict(

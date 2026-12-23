@@ -872,7 +872,7 @@ STEBBS_MODEL_RULES = (
     "stebbs_ten_minute_profiles_complete",
     "stebbs_required_parameters",
     "setpoint",
-    "internal_shading",
+    "internal_shading",  # ``StebbsProperties`` refuses the same values itself.
     "rcmethod",
     "daylight_control",
     "same_surface_property_uniform",

@@ -593,7 +593,7 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
     from ...core.state import InitialStateVeg  # ruff: ignore[import-outside-top-level]
 
     seasonal_values_set = (
-        str(context.effective_fixes).lower() == "apply"
+        context.fixes_starting_values
         and context.start_date is not None
     )
     results: list[ValidationResult] = []

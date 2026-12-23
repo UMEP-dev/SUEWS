@@ -176,7 +176,7 @@ Schema version
      - What it reports
      - Level
    * - :ref:`Errors against an older schema <validation-rule-older-schema-validation>`
-     - Checked against an older saved schema named with ``--schema-version``, the file must match that schema; when the check cannot be done, the report says so.
+     - Checked against an older saved schema named by the caller, the file must match that schema; when the check cannot be done, the report says so.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Unsupported schema version <validation-rule-schema-version>`
      - Reports when the configuration declares a ``schema_version`` (or legacy version metadata) that the validator cannot read or convert.
@@ -194,10 +194,10 @@ Errors against an older schema
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``older_schema_validation``
 
-*Applies when:* ``suews validate --dry-run --schema-version`` or ``validate_single_file`` names an older schema version.
+*Applies when:* ``validate_single_file`` names an older schema version.
 
-Checked against an older saved schema named with ``--schema-version``, the file
-must match that schema; when the check cannot be done, the report says so.
+Checked against an older saved schema named by the caller, the file must match
+that schema; when the check cannot be done, the report says so.
 
 .. container:: rulebook-refs
 

@@ -46,6 +46,7 @@ from .pipeline.report_schema import (
     ValidationReport,
 )
 from .problem_codes import FIELD_MISSING, PARSE_FAILURE_CODES
+from .saved_state import SavedStates, read_saved_states
 
 if TYPE_CHECKING:
     from ...suews_sim import SUEWSSimulation
@@ -435,6 +436,54 @@ def _check_checkpoint_compatibility(
             blocks=False,
             issue_count=0,
         ),
+    )
+
+
+def fitting_saved_states(
+    checkpoint: Any,
+    raw_data: Any,
+    *,
+    source_path: Path | None = None,
+    config_obj: Any | None = None,
+    tstep: int | None = None,
+) -> SavedStates:
+    """Return the starting values of *checkpoint* where it fits the configuration.
+
+    A state that does not fit is refused by :func:`_check_checkpoint_compatibility`,
+    and without the compiled backend none can be read; both give an empty mapping.
+    """
+    from ..._run_rust import _check_rust_available  # ruff: ignore[import-outside-top-level]
+    from ...suews_checkpoint import (  # ruff: ignore[import-outside-top-level]
+        SUEWSCheckpoint,
+    )
+
+    try:
+        _check_rust_available()
+        if not isinstance(checkpoint, SUEWSCheckpoint):
+            checkpoint = SUEWSCheckpoint.from_file(checkpoint)
+        saved = read_saved_states(checkpoint)
+    except Exception:
+        return {}
+    issues, record = _check_checkpoint_compatibility(
+        checkpoint,
+        raw_data,
+        tstep=tstep,
+        source_path=source_path,
+        config_obj=config_obj,
+        _entry_prepared=True,
+    )
+    return saved if not issues and record.status == "completed" else {}
+
+
+def _saved_states_for_config(checkpoint: Any, config: Any) -> SavedStates | None:
+    """Return the saved starting values for a run of the built *config*."""
+    if checkpoint is None:
+        return None
+    return fitting_saved_states(
+        checkpoint,
+        None,
+        config_obj=config,
+        tstep=int(_unwrap_ref_or_value(config.model.control.tstep)),
     )
 
 
@@ -1497,6 +1546,9 @@ def assess_simulation_readiness(
         continue_on_error=True,
         _preserve_resolved_defaults=True,
         _authored_provenance=orig_provenance,
+        _saved_states=_saved_states_for_config(
+            getattr(sim, "_checkpoint", None), config_obj
+        ),
     )
     if not admitted:
         if not isinstance(sim, Mapping) and report.phases:
@@ -2071,6 +2123,7 @@ def validate_simulation_config_catalogue(
     mode: str = "dev",
     effective_start_time: str | None = None,
     effective_end_time: str | None = None,
+    checkpoint: Any = None,
 ) -> None:
     """Validate *config* against the ``config_runnable`` rule catalogue for ``run()``.
 
@@ -2084,6 +2137,9 @@ def validate_simulation_config_catalogue(
     via ``update_forcing()``), those bounds override omitted or superseded
     ``model.control.start_time``/``end_time`` values during validation and enter
     the cache key so stale on-disk forcing files cannot override runtime forcing.
+
+    With a *checkpoint* that fits, the saved starting values are judged in place
+    of the configuration's own, and enter the cache key.
     """
     from ..core import exit_gate  # ruff: ignore[import-outside-top-level]
     from ..core.resolution import (  # ruff: ignore[import-outside-top-level]
@@ -2100,6 +2156,7 @@ def validate_simulation_config_catalogue(
     effective_config = _with_effective_bounds(
         config, effective_start_time, effective_end_time
     )
+    saved_states = _saved_states_for_config(checkpoint, config)
     if _depends_on_external_forcing_dates(effective_config):
         cache_key = None
     else:
@@ -2123,6 +2180,7 @@ def validate_simulation_config_catalogue(
                     orig_provenance.container_paths,
                     orig_provenance.metadata_only_paths,
                 ),
+                repr(saved_states),
             )
             if orig_hash is not None and eff_hash is not None
             else None
@@ -2147,6 +2205,7 @@ def validate_simulation_config_catalogue(
         continue_on_error=True,
         _preserve_resolved_defaults=True,
         _authored_provenance=orig_provenance,
+        _saved_states=saved_states,
     )
     verdict = report.verdict
     is_runnable = report.is_config_runnable
@@ -2154,6 +2213,10 @@ def validate_simulation_config_catalogue(
     if not is_runnable:
         blocking_errors, _ = report.partition_findings()
         lines = [_format_blocking_issue(issue) for issue in blocking_errors]
+        if not lines and saved_states is not None and not saved_states:
+            # Only the starting values are unknown: the state cannot be used,
+            # and the restart check of the run says why.
+            return
         if not lines:
             if report.incomplete_rules:
                 lines = [

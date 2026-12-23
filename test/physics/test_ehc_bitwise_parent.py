@@ -1,6 +1,8 @@
 """Annual EHC comparisons against the explicit Step-1 parent and the previous EHC head.
 
-Explicit coupling must preserve every parent column over the entire year.
+Explicit coupling must preserve every parent column over the entire year. The
+Step-1 outputs must be made with the relaxation factors of gh#3107 or later,
+which changed the output of explicit coupling.
 Default implicit coupling must preserve all recorded columns with stability
 control off, bit for bit. Set SUEWS_EHC_EXPLICIT_REFERENCE to the Step-1
 annual output directory and SUEWS_EHC_IMPLICIT_REFERENCE to the previous EHC

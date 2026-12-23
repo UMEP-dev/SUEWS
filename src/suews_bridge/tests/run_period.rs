@@ -175,7 +175,7 @@ mod cli {
     use std::fs::File;
     use std::path::Path;
     use std::process::Command;
-    use suews_bridge::{interpolate_forcing, read_forcing_block};
+    use suews_bridge::{from_seconds, to_seconds};
 
     const SAMPLE_FORCING_REL: &str = "../supy/sample_data/Kc_2012_data_60.txt";
 
@@ -189,15 +189,44 @@ mod cli {
             .collect()
     }
 
-    fn write_forcing_slice(dest: &Path, lines: &[String], start_row_1based: usize, count: usize) {
-        let mut out = String::new();
-        out.push_str(&lines[0]);
-        out.push('\n');
-        for line in &lines[start_row_1based..start_row_1based + count] {
-            out.push_str(line);
-            out.push('\n');
+    /// Write hourly rows as forcing at the 300 s model timestep.
+    ///
+    /// Each hour's values are held over its twelve steps and its rain is split
+    /// evenly. This is enough for these tests, which check which rows run, not
+    /// how SuPy resamples.
+    fn write_model_step_forcing(dest: &Path, header: &str, hourly_rows: &[String]) {
+        let columns: Vec<&str> = header.split_whitespace().collect();
+        let mut out = format!("{header}\n");
+        for line in hourly_rows {
+            let values: Vec<&str> = line.split_whitespace().collect();
+            let time = |i: usize| values[i].parse::<i32>().unwrap();
+            let year = time(TIME_COLUMNS.iy);
+            let end = to_seconds(
+                year,
+                time(TIME_COLUMNS.id),
+                time(TIME_COLUMNS.it),
+                time(TIME_COLUMNS.imin),
+                year,
+            );
+            for step in 1..=12 {
+                let (iy, id, it, imin) = from_seconds(end - 3600 + step * 300, year);
+                out.push_str(&format!("{iy} {id} {it} {imin}"));
+                for (name, value) in columns.iter().zip(&values).skip(TIME_COLUMNS.imin + 1) {
+                    if name.eq_ignore_ascii_case("rain") {
+                        out.push_str(&format!(" {}", value.parse::<f64>().unwrap() / 12.0));
+                    } else {
+                        out.push_str(&format!(" {value}"));
+                    }
+                }
+                out.push('\n');
+            }
         }
         fs::write(dest, out).unwrap();
+    }
+
+    fn write_forcing_slice(dest: &Path, lines: &[String], start_row_1based: usize, count: usize) {
+        let rows = &lines[start_row_1based..start_row_1based + count];
+        write_model_step_forcing(dest, &lines[0], rows);
     }
 
     fn run_engine(config_path: &Path) -> std::process::Output {
@@ -265,34 +294,6 @@ mod cli {
         }
     }
 
-    fn write_5min_forcing_from_hourly(hourly_path: &Path, dest: &Path) {
-        let raw = read_forcing_block(hourly_path).unwrap();
-        let interp = interpolate_forcing(&raw, 300).unwrap();
-        let mut out = String::from(
-            "iy id it imin qn qh qe qs qf U RH Tair pres rain kdown snow ldown fcld wuh sm lai kdiff kdir wdir\n",
-        );
-        let t = TIME_COLUMNS;
-        for row in 0..interp.len_sim {
-            let b = row * interp.stride;
-            let iy = interp.block[b + t.iy] as i32;
-            let id = interp.block[b + t.id] as i32;
-            let it = interp.block[b + t.it] as i32;
-            let imin = interp.block[b + t.imin] as i32;
-            // Convert kernel pressure (hPa) back to file units (kPa).
-            let pres_kpa = interp.block[b + SuewsField::pres.index()] / 10.0;
-            out.push_str(&format!(
-                "{iy} {id} {it} {imin} -999 -999 -999 -999 -999 {:.6} {:.6} {:.6} {:.6} {:.6} {:.6} -999 -999 -999 -999 -999 -999 -999 -999 -999\n",
-                interp.block[b + SuewsField::u.index()],
-                interp.block[b + SuewsField::rh.index()],
-                interp.block[b + SuewsField::temp_c.index()],
-                pres_kpa,
-                interp.block[b + SuewsField::rain.index()],
-                interp.block[b + SuewsField::kdown.index()],
-            ));
-        }
-        fs::write(dest, out).unwrap();
-    }
-
     struct ValidCase {
         label: &'static str,
         start: Option<&'static str>,
@@ -310,13 +311,11 @@ mod cli {
     }
 
     #[test]
-    fn cli_enforces_period_bounds_before_kernel_on_hourly_and_5min_forcing() {
+    fn cli_enforces_period_bounds_before_kernel() {
         let dir = tempfile::tempdir().unwrap();
         let lines = sample_forcing_lines();
-        let hourly_path = dir.path().join("weather_60.txt");
-        write_forcing_slice(&hourly_path, &lines, 1, 48); // 2012-01-01 01:00 .. 2012-01-03 00:00
-        let fivemin_path = dir.path().join("weather_5.txt");
-        write_5min_forcing_from_hourly(&hourly_path, &fivemin_path);
+        // 2012-01-01 00:05 .. 2012-01-03 00:00
+        write_forcing_slice(&dir.path().join("weather_5.txt"), &lines, 1, 48);
 
         let cases = [
             ValidCase {
@@ -377,87 +376,77 @@ mod cli {
             },
         ];
 
-        for forcing_name in ["weather_60.txt", "weather_5.txt"] {
-            let mut full_series: Option<ArrowSeries> = None;
-            let mut late_series: Option<ArrowSeries> = None;
+        let mut full_series: Option<ArrowSeries> = None;
+        let mut late_series: Option<ArrowSeries> = None;
 
-            for case in &cases {
-                let out_dir = dir
-                    .path()
-                    .join(format!("out_{forcing_name}_{}", case.label));
-                let cfg = config_with_bounds(
-                    case.start,
-                    case.end,
-                    forcing_name,
-                    out_dir.to_str().unwrap(),
-                );
-                let cfg_path = dir
-                    .path()
-                    .join(format!("cfg_{forcing_name}_{}.yml", case.label));
-                fs::write(&cfg_path, serde_yaml::to_string(&cfg).unwrap()).unwrap();
-
-                let output = run_engine(&cfg_path);
-                assert!(
-                    output.status.success(),
-                    "{forcing_name}/{} failed: {}",
-                    case.label,
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                let series = read_arrow_series(&out_dir.join("suews_output.arrow"));
-                assert_eq!(
-                    series.timestamps.len(),
-                    case.expected_rows,
-                    "{forcing_name}/{}",
-                    case.label
-                );
-                assert_eq!(
-                    series.timestamps[0], case.first_ts,
-                    "{forcing_name}/{} first",
-                    case.label
-                );
-                assert_eq!(
-                    *series.timestamps.last().unwrap(),
-                    case.last_ts,
-                    "{forcing_name}/{} last",
-                    case.label
-                );
-                if case.label == "unbounded" {
-                    full_series = Some(series);
-                } else if case.label == "inside_late" {
-                    late_series = Some(series);
-                }
-            }
-
-            // Negative control against post-run cropping: cold-starting at 12:05
-            // produces meaningfully different fluxes than cropping the 00:05 run.
-            let full = full_series.unwrap();
-            let late = late_series.unwrap();
-            let offset = full
-                .timestamps
-                .iter()
-                .position(|&ts| ts == (2012, 1, 12, 5))
-                .unwrap();
-            assert_eq!(
-                &full.timestamps[offset..offset + late.timestamps.len()],
-                &late.timestamps[..]
+        for case in &cases {
+            let out_dir = dir.path().join(format!("out_{}", case.label));
+            let cfg = config_with_bounds(
+                case.start,
+                case.end,
+                "weather_5.txt",
+                out_dir.to_str().unwrap(),
             );
-            let max_qh_diff = late
-                .qh
-                .iter()
-                .enumerate()
-                .map(|(i, &v)| (v - full.qh[offset + i]).abs())
-                .fold(0.0_f64, f64::max);
-            let max_qs_diff = late
-                .qs
-                .iter()
-                .enumerate()
-                .map(|(i, &v)| (v - full.qs[offset + i]).abs())
-                .fold(0.0_f64, f64::max);
+            let cfg_path = dir.path().join(format!("cfg_{}.yml", case.label));
+            fs::write(&cfg_path, serde_yaml::to_string(&cfg).unwrap()).unwrap();
+
+            let output = run_engine(&cfg_path);
             assert!(
-                max_qh_diff > 1.0 && max_qs_diff > 1.0,
-                "{forcing_name}: expected pre-kernel evolution difference vs post-run crop, got dQH={max_qh_diff}, dQS={max_qs_diff}"
+                output.status.success(),
+                "{} failed: {}",
+                case.label,
+                String::from_utf8_lossy(&output.stderr)
             );
+            let series = read_arrow_series(&out_dir.join("suews_output.arrow"));
+            assert_eq!(
+                series.timestamps.len(),
+                case.expected_rows,
+                "{}",
+                case.label
+            );
+            assert_eq!(series.timestamps[0], case.first_ts, "{} first", case.label);
+            assert_eq!(
+                *series.timestamps.last().unwrap(),
+                case.last_ts,
+                "{} last",
+                case.label
+            );
+            if case.label == "unbounded" {
+                full_series = Some(series);
+            } else if case.label == "inside_late" {
+                late_series = Some(series);
+            }
         }
+
+        // Negative control against post-run cropping: cold-starting at 12:05
+        // produces meaningfully different fluxes than cropping the 00:05 run.
+        let full = full_series.unwrap();
+        let late = late_series.unwrap();
+        let offset = full
+            .timestamps
+            .iter()
+            .position(|&ts| ts == (2012, 1, 12, 5))
+            .unwrap();
+        assert_eq!(
+            &full.timestamps[offset..offset + late.timestamps.len()],
+            &late.timestamps[..]
+        );
+        let max_qh_diff = late
+            .qh
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| (v - full.qh[offset + i]).abs())
+            .fold(0.0_f64, f64::max);
+        let max_qs_diff = late
+            .qs
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| (v - full.qs[offset + i]).abs())
+            .fold(0.0_f64, f64::max);
+        assert!(
+            max_qh_diff > 1.0 && max_qs_diff > 1.0,
+            "expected pre-kernel evolution difference vs post-run crop, got dQH={max_qh_diff}, dQS={max_qs_diff}"
+        );
     }
 
     #[test]
@@ -475,14 +464,14 @@ mod cli {
                     && cols.next() == Some("0")
             })
             .expect("2012-02-28 01:00 row must exist");
-        let forcing_path = dir.path().join("leap_60.txt");
+        let forcing_path = dir.path().join("leap_5.txt");
         write_forcing_slice(&forcing_path, &lines, leap_start, 72); // Feb 28, Feb 29, Mar 1
 
         let out_dir = dir.path().join("out_leap");
         let cfg = config_with_bounds(
             Some("'2012-02-29'"),
             Some("'2012-02-29'"),
-            "leap_60.txt",
+            "leap_5.txt",
             out_dir.to_str().unwrap(),
         );
         let cfg_path = dir.path().join("leap.yml");
@@ -504,7 +493,7 @@ mod cli {
     fn cli_keeps_period_on_forcing_clock_under_utc_with_nonzero_timezone() {
         let dir = tempfile::tempdir().unwrap();
         let lines = sample_forcing_lines();
-        write_forcing_slice(&dir.path().join("weather_60.txt"), &lines, 1, 48);
+        write_forcing_slice(&dir.path().join("weather_5.txt"), &lines, 1, 48);
 
         let mut results = Vec::new();
         for (tag, tz) in [("plus575", 5.75_f64), ("minus350", -3.5_f64)] {
@@ -512,7 +501,7 @@ mod cli {
             let mut cfg = config_with_bounds(
                 Some("'2012-01-01 06:05'"),
                 Some("'2012-01-01 18:00'"),
-                "weather_60.txt",
+                "weather_5.txt",
                 out_dir.to_str().unwrap(),
             );
             cfg["model"]["control"]["forcing"]["timestamp_reference"] = Value::from("utc");
@@ -557,7 +546,7 @@ mod cli {
     fn cli_rejects_invalid_and_uncovered_periods_with_zero_output_created() {
         let dir = tempfile::tempdir().unwrap();
         let lines = sample_forcing_lines();
-        write_forcing_slice(&dir.path().join("weather_60.txt"), &lines, 1, 48);
+        write_forcing_slice(&dir.path().join("weather_5.txt"), &lines, 1, 48);
 
         let cases = [
             InvalidCase {
@@ -631,7 +620,7 @@ mod cli {
             let cfg = config_with_bounds(
                 case.start,
                 case.end,
-                "weather_60.txt",
+                "weather_5.txt",
                 out_dir.to_str().unwrap(),
             );
             let cfg_path = dir.path().join(format!("bad_{}.yml", case.label));
@@ -661,6 +650,34 @@ mod cli {
     }
 
     #[test]
+    fn cli_refuses_forcing_coarser_than_the_model_timestep() {
+        let dir = tempfile::tempdir().unwrap();
+        let lines = sample_forcing_lines();
+        fs::write(
+            dir.path().join("weather_60.txt"),
+            lines[..=48].join("\n") + "\n",
+        )
+        .unwrap();
+
+        let out_dir = dir.path().join("out_hourly");
+        // One requested row must not hide the step of the whole file.
+        let noon = Some("'2012-01-01 12:00'");
+        for (start, end) in [(None, None), (noon, noon)] {
+            let cfg = config_with_bounds(start, end, "weather_60.txt", out_dir.to_str().unwrap());
+            let cfg_path = dir.path().join("hourly.yml");
+            fs::write(&cfg_path, serde_yaml::to_string(&cfg).unwrap()).unwrap();
+
+            let output = run_engine(&cfg_path);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "hourly forcing must not run");
+            for needle in ["3600 s apart", "is 300 s", "suews run <config>"] {
+                assert!(stderr.contains(needle), "missing {needle:?} in: {stderr}");
+            }
+            assert!(!out_dir.exists());
+        }
+    }
+
+    #[test]
     fn cli_validates_observed_qf_on_selected_period_only() {
         let dir = tempfile::tempdir().unwrap();
         let lines = sample_forcing_lines();
@@ -670,15 +687,14 @@ mod cli {
             .position(|c| c.eq_ignore_ascii_case("qf"))
             .expect("qf column");
 
-        // Day 1 (first 24 hourly rows) + first hour of day 2 (knot at 00:30) has valid qf;
-        // later day 2 hours carry -999 sentinel.
-        let mut mutated = vec![lines[0].clone()];
+        // Day 1 has valid qf; day 2 carries the -999 sentinel.
+        let mut mutated = Vec::new();
         for (i, line) in lines[1..49].iter().enumerate() {
             let mut cols: Vec<&str> = line.split_whitespace().collect();
-            cols[qf_idx] = if i < 25 { "25.0" } else { "-999" };
+            cols[qf_idx] = if i < 24 { "25.0" } else { "-999" };
             mutated.push(cols.join(" "));
         }
-        fs::write(dir.path().join("qf_split.txt"), mutated.join("\n") + "\n").unwrap();
+        write_model_step_forcing(&dir.path().join("qf_split.txt"), &lines[0], &mutated);
 
         // Day 1 is fully valid -> succeeds.
         let out_ok = dir.path().join("out_qf_day1");

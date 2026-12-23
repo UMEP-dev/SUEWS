@@ -40,6 +40,7 @@ from supy.data_model.validation.problem_codes import (
     PROBLEM_CODES,
     SHARED_EXECUTION_CODES,
 )
+from supy.data_model.validation.saved_state import saved_field
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT / "docs") not in sys.path:
@@ -436,6 +437,26 @@ def _clean_when(when_description: str) -> str:
     return text
 
 
+def _continued_runs(meta: RuleMetadata) -> list[str]:
+    """Say what the rule does for a run that continues from a saved state."""
+    if "sites.*.initial_states" in meta.writes:
+        text = [
+            "*Continued runs:* no starting value is set when a run",
+            ":ref:`continues from a saved state <validation-rulebook-saved-states>`.",
+        ]
+    elif any(
+        map(saved_field, (*meta.reads, *meta.judges_alone, *meta.judges_together))
+    ):
+        text = [
+            "*Continued runs:* when a run continues from a saved state, the starting",
+            "values judged are :ref:`those of the saved state",
+            "<validation-rulebook-saved-states>`.",
+        ]
+    else:
+        return []
+    return ["", *text]
+
+
 def _render_rule(
     rule_id: str,
     meta: RuleMetadata,
@@ -457,6 +478,7 @@ def _render_rule(
     if when_clean.lower() != "always":
         lines.extend([f"*Applies when:* {when_clean}.", ""])
     lines.extend(_description(rule_id, meta, functions).splitlines())
+    lines.extend(_continued_runs(meta))
 
     # Show only concise, user-facing cross-references with clickable tooltip
     # pills explaining each row (omit internal catalogue metadata).
@@ -875,6 +897,7 @@ _PAGE_LABELS: tuple[str, ...] = (
     "validation-rulebook-levels",
     "validation-rulebook-badges",
     "validation-rulebook-verdicts",
+    "validation-rulebook-saved-states",
     "validation-rulebook-fields",
     *(str(spec["label"]) for spec in _CHECK_PAGES),
     rulebook_field_coverage.PAGE_LABEL,
@@ -1363,6 +1386,27 @@ def _render_reading_page(
     ]
     lines.extend(_render_policy_tables(class_counts, used_badge_keys))
     lines.extend([
+        ".. _validation-rulebook-saved-states:",
+        "",
+        *_heading("Runs that continue from a saved state", "-"),
+        "When a run continues from a saved state, the checks on starting values judge",
+        "the values in the saved state, because those are the ones the run starts",
+        "from. The starting values in the configuration are not judged for that run.",
+        "",
+        "This holds whenever a saved state is given and fits the configuration, for",
+        "every rule marked *Continued runs*. Each grid is judged on its own",
+        "saved state. A saved state that does not fit the grids, time step or number",
+        "of layers is refused by the restart check instead, and no starting values are",
+        "judged.",
+        "",
+        "These rules report only errors about a saved value. Their warnings and notes",
+        "are left out, because an earlier run reached the value, and so are the fixes",
+        "that set starting values.",
+        "",
+        "The starting values in the configuration must still be ones a configuration",
+        "can hold, or it cannot be loaded: an ``alb_id`` between ``alb_min`` and",
+        "``alb_max``, for example.",
+        "",
         ".. _validation-rulebook-fields:",
         "",
         *_heading("Lines shown under each rule", "-"),

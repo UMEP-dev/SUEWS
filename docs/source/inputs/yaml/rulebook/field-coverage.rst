@@ -14,6 +14,8 @@ where two rules judge the same one.
 - **Type and limits**: the limits written on the field itself. Where none
   is given, a rule may still refuse a value. *Internal* marks a field the
   model keeps for itself, which a configuration does not normally set.
+  *Worked out* marks a field whose value can come from elsewhere: the
+  table below says how.
 - **Read when**: the options and site data under which the model may read
   the field. *Own* stands for the surface the field belongs to.
 - **Judged alone**: rules whose finding rests on the field's own value,
@@ -30,6 +32,53 @@ named above the table of that block, not against each field in it.
 These rules judge no single field: :ref:`Simulation engine available <validation-rule-backend-readiness>`, :ref:`Unused STEBBS and CO2 inputs <validation-rule-disabled-scheme-nullification>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`External heat capacity fix <validation-rule-rcmethod-capacity-fix>`, :ref:`Configuration completeness <validation-rule-schema-completeness>`, :ref:`Clear unused setpoint inputs <validation-rule-setpoint-cleanup>`.
 Of these, :ref:`Configuration completeness <validation-rule-schema-completeness>`, :ref:`Field types and value limits <validation-rule-pydantic-model>` cover every
 field: whether it is known, given where it must be, and of the right type.
+
+Fields whose value can be worked out
+------------------------------------
+
+SUEWS can find the value of these 19 fields itself: from other
+fields, from the forcing data, or from what it falls back on when a run
+starts or its output is saved. The table says when it does so. A field that
+is not in this table may still have an ordinary default, which the
+:doc:`YAML Configuration Reference <../config-reference/index>` gives.
+
+.. list-table:: Fields whose value can be worked out
+   :header-rows: 1
+   :widths: 40 60
+   :class: rulebook-table
+
+   * - Field
+     - How it is worked out
+   * - ``schema_version``
+     - From the current schema version when omitted.
+   * - ``sites[*].initial_states.grass.alb_id``
+     - From initial LAI (``lai_id``), LAI limits (``lai_min``, ``lai_max``), and surface albedo limits (``alb_min``, ``alb_max``) when omitted (decreasing with LAI from ``alb_max`` to ``alb_min``).
+   * - ``sites[*].initial_states.{evetr,dectr}.alb_id``
+     - From initial LAI (``lai_id``), LAI limits (``lai_min``, ``lai_max``), and surface albedo limits (``alb_min``, ``alb_max``) when omitted (increasing with LAI from ``alb_min`` to ``alb_max``).
+   * - ``sites[*].properties.vertical_layers.veg_ext``
+     - From the leaf area index of the trees during the run, in each layer given as ``-999``. The default is ``-999`` for three layers; a site with another number of layers has to give the list.
+   * - ``sites[*].properties.land_cover.<surface>.storage_drain_params.store_cap``
+     - From ``store_max`` when omitted.
+   * - ``sites[*].properties.stebbs.temperature_air_indoor_initial``
+     - From a fixed 20 degC in the implicit EHC scheme when the value is ``0`` (the default), unless STEBBS gives the indoor temperature.
+   * - ``model.control.start_time``
+     - From the first row of the forcing data when omitted.
+   * - ``model.control.end_time``
+     - From the last row of the forcing data when omitted.
+   * - ``model.control.output.freq``
+     - From the hourly interval (``3600`` s) when omitted; output resampled to a fixed frequency is by default saved at its held interval, whatever this field says.
+   * - ``model.control.output.groups``
+     - From the list ``['SUEWS', 'DailyState']`` when omitted, for text output and streamed Parquet output; Parquet saved after an unstreamed run holds every group.
+   * - ``model.control.output.dir``
+     - From the current working directory when omitted.
+   * - ``model.control.output.timestamp_reference``
+     - From ``model.control.forcing.timestamp_reference`` when left at ``follow`` (the default).
+
+The table is not a list of everything the model computes. Under some options
+it uses a value of its own in place of one the file gives, such as the
+roughness length, or the initial roof and wall temperatures with the
+implicit EHC scheme. Corrections that ``suews validate`` proposes are
+described with the rule that proposes them.
 
 Fields with neither a limit nor a rule
 --------------------------------------
@@ -107,7 +156,7 @@ Top-level fields
      - -
      - -
    * - ``schema_version``
-     - text
+     - text (worked out)
      - always
      - :ref:`Unsupported schema version <validation-rule-schema-version>`
      - -
@@ -390,7 +439,7 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
      - :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`
    * - ``{evetr,dectr,grass}.alb_id``
-     - number: ``>= 0`` and ``<= 1``
+     - number: ``>= 0`` and ``<= 1`` (worked out)
      - always
      - :ref:`Initial vegetation albedo set <validation-rule-veg-albedo>`
      - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
@@ -563,7 +612,7 @@ Rules on ``walls``: :ref:`Uniform wall and roof layers <validation-rule-same-sur
      - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``veg_ext``
-     - list (number)
+     - list (number) (worked out)
      - net_radiation is spartacus
      - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
@@ -771,7 +820,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``<surface>.storage_drain_params.store_cap``
-     - number: ``>= 0``
+     - number: ``>= 0`` (worked out)
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
@@ -2189,7 +2238,7 @@ Rules on ``profile_flow_hot_water``: :ref:`Required STEBBS inputs <validation-ru
      - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
      - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`
    * - ``temperature_air_indoor_initial``
-     - number
+     - number (worked out)
      - stebbs.enabled is true; or ehc_surface_coupling is implicit, and storage_heat is ehc
      - :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
      - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`
@@ -2661,12 +2710,12 @@ Fields of ``model.control``
      - -
      - -
    * - ``start_time``
-     - text
+     - text (worked out)
      - always
      - :ref:`Invalid start or end time <validation-rule-simulation-bounds>`
      - :ref:`Daylight saving dates <validation-rule-dls-schedule-mismatch>`, :ref:`Forcing files readable and valid <validation-rule-forcing-data>`, :ref:`Site location <validation-rule-geographic>`, :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`, :ref:`Irrigation season window <validation-rule-irrigation>`, :ref:`Forcing covers the run period <validation-rule-run-period>`, :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`
    * - ``end_time``
-     - text
+     - text (worked out)
      - always
      - :ref:`Invalid start or end time <validation-rule-simulation-bounds>`
      - :ref:`Forcing files readable and valid <validation-rule-forcing-data>`, :ref:`Forcing covers the run period <validation-rule-run-period>`
@@ -2676,12 +2725,12 @@ Fields of ``model.control``
      - -
      - -
    * - ``output.freq``
-     - whole number
+     - whole number (worked out)
      - always
      - -
      - :ref:`Output frequency and timestep <validation-rule-output-frequency-timestep>`, :ref:`Output interval and clocks <validation-rule-output-stream-chunk>`, :ref:`Restart and streaming output settings <validation-rule-restart-readiness>`
    * - ``output.groups``
-     - list (text)
+     - list (text) (worked out)
      - always
      - -
      - :ref:`Provisional output groups <validation-rule-output-provisional-groups>`, :ref:`Restart and streaming output settings <validation-rule-restart-readiness>`
@@ -2691,12 +2740,12 @@ Fields of ``model.control``
      - -
      - :ref:`Provisional output groups <validation-rule-output-provisional-groups>`, :ref:`Restart and streaming output settings <validation-rule-restart-readiness>`
    * - ``output.dir``
-     - text
+     - text (worked out)
      - always
      - -
      - -
    * - ``output.timestamp_reference``
-     - option: one of ``follow``, ``utc``, ``local_standard_time``, ``daylight``
+     - option: one of ``follow``, ``utc``, ``local_standard_time``, ``daylight`` (worked out)
      - always
      - -
      - :ref:`Output time zone and daylight saving <validation-rule-output-daylight-timezone>`, :ref:`Output interval and clocks <validation-rule-output-stream-chunk>`, :ref:`Restart and streaming output settings <validation-rule-restart-readiness>`

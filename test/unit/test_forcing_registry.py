@@ -234,7 +234,7 @@ def test_rust_file_aliases_exclude_internal_positions() -> None:
     csv_name_groups = [
         tuple(re.findall(r'"([^"]+)"', names))
         for names in re.findall(
-            r"\(\w+,\s*\d+,\s*\[([^\]]+)\],\s*InterpKind::\w+",
+            r"\(\w+,\s*\d+,\s*\[([^\]]+)\],\s*(?:true|false)\)",
             rust_source,
         )
     ]
@@ -259,11 +259,7 @@ def test_rust_file_aliases_exclude_internal_positions() -> None:
     bulk_wuh = next(
         variable for variable in FORCING_REGISTRY.variables if variable.name == "Wuh"
     )
-    assert re.search(
-        r'\(wu_mm,\s*18,\s*\["wu_mm",\s*"wuh"\],\s*'
-        r"InterpKind::Sum",
-        rust_source,
-    )
+    assert re.search(r'\(wu_mm,\s*18,\s*\["wu_mm",\s*"wuh"\],', rust_source)
     assert bulk_wuh.temporal == "sum"
     assert all(
         variable.legacy_position is None

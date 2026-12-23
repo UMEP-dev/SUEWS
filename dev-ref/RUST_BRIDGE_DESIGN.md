@@ -17,11 +17,11 @@ separates existing checks from known deviations and unverified coverage.
 | Python data model and configuration tools | Public configuration schema, documented defaults, conditional requirements, resolution and migration | A second set of defaults hidden in Rust or C-API shadow types |
 | Bridge transport core | Names and representation, dimensions, ABI packing, checked buffer access, kernel invocation, state/output transfer and diagnostics | Scientific equations, new physical assumptions, automatic parameter repair or heuristic fallback |
 | Fortran model | Scientific calculations, option semantics, model evolution and diagnostic meaning | Dependence on an undocumented bridge-specific substitute for an input |
-| Forcing and output I/O | File formats, established column/unit/time contracts and format conversions | New scientific policy disguised as parsing or serialisation |
+| Forcing and output I/O | File formats, established column/unit/time contracts and format conversions | New scientific policy disguised as parsing or serialisation; a second copy of SuPy's forcing resampling |
 | Maintainers | Requirements, scope, scientific decisions and acceptance criteria | A requirement to manually maintain every generated implementation detail |
 
 The crate directory is broader than the transport core. It already contains a
-standalone CLI, forcing interpolation and an optional Arrow writer. Those are
+standalone CLI, a forcing file reader and an optional Arrow writer. Those are
 adjacent responsibilities, not permission to add arbitrary preprocessing to
 the codecs or YAML loader. A new capability must name its owner and establish
 why it belongs there, following the repository's
@@ -148,13 +148,13 @@ buffer reach and integer conversions before passing pointers to `ffi.rs`.
 An `unsafe` declaration alone provides none of those guarantees. Changes to
 parallelism or GIL handling must re-establish them explicitly.
 
-`forcing_io.rs` implements the engine's file-reader/interpolation contract,
-including the existing pressure conversion and distinct instantaneous,
-average and cumulative treatments. That policy belongs to forcing I/O and
-must stay consistent with the Python forcing contract. `output_io.rs` writes
-Arrow when enabled; generated group widths and manually maintained names are
-different sources of evidence. A correct width does not prove a correct name
-or unit.
+`forcing_io.rs` implements the engine's file-reader contract, including the
+existing pressure conversion. SuPy alone resamples forcing, with its distinct
+instantaneous, average and cumulative treatments; the engine reads rows that
+are already at the model timestep, and `run_period.rs` refuses any other step.
+`output_io.rs` writes Arrow when enabled; generated group widths and manually
+maintained names are different sources of evidence. A correct width does not
+prove a correct name or unit.
 
 ## Module map and audit surface
 
@@ -165,7 +165,7 @@ or unit.
 | Parameter transport | `src/*_prm.rs`, `src/bioco2.rs`, `src/conductance.rs`, `src/soil.rs`, `src/lai.rs`, `src/water_dist.rs`, corresponding `c_api/` files | Field order, nested offsets and unpack destination |
 | Site and orchestration | `src/suews_site.rs`, `src/sim.rs`, `src/timer.rs`, `c_api/driver.f95` | Member table of contents, dimensions, call lifetime and diagnostics |
 | State and restart | `src/*_state.rs`, `src/checkpoint.rs`, `src/core.rs`, `src/atm.rs`, `src/solar.rs`, `src/phenology.rs`, `src/roughness.rs`, `src/snow.rs`, `src/anthroemis.rs`, `src/flag.rs` | Full member set, timer continuity and restart compatibility |
-| Forcing | `src/forcing.rs`, `src/forcing_io.rs`, `src/forcing_time.rs` | Columns, time, units, optional values and interpolation |
+| Forcing | `src/forcing.rs`, `src/forcing_io.rs`, `src/forcing_time.rs`, `src/run_period.rs` | Columns, time, units, optional values and the model-timestep check |
 | Outputs | `src/output_line.rs`, `src/output_io.rs` | Widths, names, group order, dimensions and memory layout |
 | Shared representation | `src/codec.rs`, `src/ffi.rs`, `src/error.rs`, `c_api/` | Length/version checks, unsafe preconditions and error transfer |
 | Build and packaging | `build.rs`, `Cargo.toml`, `pyproject.toml` | Feature-specific sources, native linking and extension ABI |

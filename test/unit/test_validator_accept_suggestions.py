@@ -15,6 +15,7 @@ import yaml
 from supy.cmd.validate_config import cli
 from supy.data_model.validation.engine import (
     ValidationOptions,
+    _RunContext,
     validate,
     validate_config,
 )
@@ -323,6 +324,26 @@ def test_a_suggestion_that_only_appears_afterwards_is_listed(config, monkeypatch
     report = validate_config(config, accept=[PAVED])
     assert [f["yaml_path"] for f in _applied(report)] == [PAVED]
     assert ALBEDO in _names(report)
+
+
+def test_a_continued_run_gets_no_starting_values(config):
+    """A run from a saved state does not use the initial states."""
+
+    def check(*accept):
+        # An empty mapping: the run continues, from a state that gives no value.
+        return validate(
+            config,
+            ValidationOptions(accept=accept),
+            _context=_RunContext(saved_states={}),
+        )
+
+    names = _names(check())
+    co2 = "sites[0].properties.land_cover"
+    assert co2 in names
+    report = check(co2)
+    assert [f["yaml_path"] for f in _applied(report)] == [co2]
+    assert _names(report) == [name for name in names if name != co2]
+    assert not any(name.startswith(STATES) for name in names)
 
 
 @pytest.mark.parametrize("science_fixes", ["apply", "off"])

@@ -1432,6 +1432,21 @@ def initial_dectr_porosity(site) -> float:
     return porosity
 
 
+def porosity_note(context, site, porosity: float) -> str:
+    """Say which porosity of the deciduous trees a finding is about.
+
+    Nothing is said about the initial one, unless a saved state holds it.
+    """
+    if porosity != initial_dectr_porosity(site):
+        return f" once the porosity of the deciduous trees reaches {porosity:.2g}"
+    if context.judges_saved(site) and (site.surface_sfr("dectr") or 0.0) > 0.0:
+        return (
+            " with the porosity of the deciduous trees in the saved state, "
+            f"{porosity:.4g}"
+        )
+    return ""
+
+
 def seasonal_dectr_porosities(site) -> tuple[float, ...]:
     """Return the lowest and highest porosity deciduous trees can reach in a run.
 
@@ -1752,9 +1767,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
 
         zh_rsl, porosity_zh = _highest_rsl_canopy(site, rslmethod_val)
         zh_season = (
-            f" once the porosity of the deciduous trees reaches {porosity_zh:.2g}"
-            if porosity_zh not in {None, initial_dectr_porosity(site)}
-            else ""
+            "" if porosity_zh is None else porosity_note(context, site, porosity_zh)
         )
 
         bldgs = site.model_surface("bldgs")

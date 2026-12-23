@@ -39,7 +39,7 @@ Validation ends in a readiness verdict. Two verdicts mean that nothing blocks
 the configuration:
 
 - ``config_runnable``: every configuration rule that applies has completed and
-  no blocking issue remains, but the run-time checks were left out.
+  no blocking issue remains, but run-time checks were left out or could not run.
 - ``run_ready``: ``config_runnable`` plus the run-time checks on the forcing
   data, the run period, restart continuity and the backend, all completed
   without blocking errors.
@@ -130,14 +130,15 @@ What ``suews validate`` does with an older file depends on the
 - **Labelled with an older version**: the file is converted in memory, in the
   same way as when SUEWS loads it, and the converted configuration is checked.
   The report carries a warning that lists the changes, and
-  ``updated_config.yml`` holds the converted configuration. If the contents do
-  not match the label, for example because a name is misspelt, or match more than
-  one release that used it, the file is refused and the report says why.
+  ``updated_config.yml`` holds the converted configuration. A file that cannot be
+  converted, for example because a name is misspelt, is refused and the report
+  says why. Some labels cannot be checked against the contents, so make sure that
+  the label is right.
 - **Labelled with a version that SUEWS does not know, or a newer one**: an error.
 - **No label**: the file is read as a current one and is not converted. The sample
   configurations of releases 2025.10.15 to 2026.4.3 had no label, so a file made
-  from one of them gives a long list of missing and unknown parameters. Do not correct the
-  names by hand: convert the file first, then validate the result.
+  from one of them gives a long list of missing and unknown parameters. Do not
+  correct the names by hand: convert the file first, then validate the result.
 
   .. code-block:: bash
 
@@ -210,10 +211,9 @@ Some failures leave files out:
   experimental feature in public mode, nothing is written and the errors appear
   in the terminal output only. Files from an earlier run stay as they were, so do
   not read them as the result of this one.
-- When the file is read but refused as a whole (a ``schema_version`` label that is
-  unknown or does not match the contents, or a top level that is not a mapping),
-  only the two reports are written, and an earlier ``updated_config.yml`` is
-  removed.
+- When the file is read but refused as a whole, for example because its
+  ``schema_version`` is unknown or it cannot be converted, only the two reports are
+  written, and an earlier ``updated_config.yml`` is removed.
 - When an output file cannot be written, earlier output files are kept and the
   verdict is ``incomplete``.
 
@@ -236,7 +236,7 @@ The header records the validation mode and the readiness verdict
 not run`` names the rules that had to be left out because of another error, and
 ``# Validation stopped after a check reported an error; later checks did not
 run.`` marks a run that ended early, because of ``--stop-on-error`` or because
-the ``schema_version`` label was refused.
+the file was refused, for example for its ``schema_version`` label.
 
 Example excerpt for a configuration with buildings but no building height, with
 long messages shortened to ``...`` and the other sections left out:
@@ -372,11 +372,14 @@ run cannot be mistaken for one that passed. Each entry has ``rule_id``,
   it needs is wrong; ``blocked_by`` lists the paths), ``upstream_failed`` (an
   earlier check reported an error), ``parse_failed`` (the file could not be
   read), ``deferred_input`` (the forcing data it needs were not loaded) or
-  ``backend_unavailable`` (the SUEWS engine could not be loaded).
+  ``backend_unavailable`` (the SUEWS engine could not be loaded; ``error`` holds
+  the reason).
 - ``incomplete``: the rule failed while running. ``error`` holds the reason, and
   the verdict of the whole run is ``incomplete``.
 
-A rule that ``--stop-on-error`` kept from starting may have no entry.
+A rule that never started may have no entry. This happens after
+``--stop-on-error``, when the file could not be read or was refused, and in a
+``partial`` run.
 
 CI/CD Integration
 -----------------
@@ -394,7 +397,9 @@ runners. For GitHub Actions:
 
 GitHub Actions stops at the first command that fails, so the step fails when
 ``suews validate`` finds a blocking error. The ``jq -e`` line also fails the step
-when the verdict is ``partial``, for which the exit code is ``0``.
+when the verdict is ``partial``, for which the exit code is ``0``. The reasons for
+a failure are in ``results.json``; to read them as text, run
+``suews validate --dry-run config.yml``.
 
 .. warning::
 

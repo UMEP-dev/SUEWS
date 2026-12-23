@@ -497,15 +497,18 @@ def test_damaged_state_does_not_hide_the_errors_of_the_configuration(sample_stat
     ],
 )
 def test_configured_starting_values_are_not_judged_beside_an_unfit_state(
-    sample_state, tmp_path, change
+    sample_state, change
 ):
     state = _state(sample_state, {}, {})
-    data = _config(change)
-    assert list(_errors(data, state, mode="dev")) == [None]
+    assert list(_errors(_config(change), state, mode="dev")) == [None]
 
+
+def test_run_names_the_reason_an_unfit_state_is_refused(sample_state, tmp_path):
     path = tmp_path / "second.yml"
-    path.write_text(yaml.safe_dump(data), encoding="utf-8")
-    simulation = SUEWSSimulation.from_checkpoint(str(path), state)
+    path.write_text(yaml.safe_dump(_config(_trees(0.2, 17.2))), encoding="utf-8")
+    simulation = SUEWSSimulation.from_checkpoint(
+        str(path), _state(sample_state, {}, {})
+    )
     simulation.update_forcing(FORCING)
     with pytest.raises(ValueError, match="Checkpoint grid IDs do not match"):
         simulation.run(start_date="2012-01-02 01:05:00", end_date="2012-01-02 03:00:00")
@@ -520,3 +523,9 @@ def test_nothing_is_judged_where_the_state_cannot_be_read(sample_state, monkeypa
     monkeypatch.setattr("supy._run_rust._check_rust_available", unavailable)
     state = _state(sample_state, {"porosity": 0.6})
     assert _errors(_config(_trees(0.2, 17.2)), state) == {}
+
+
+def test_sites_written_as_a_mapping_keep_their_findings(sample_state):
+    data = _config({"properties.z": -1.0})
+    data["sites"] = {"KCL": data["sites"][0]}
+    assert "sites[0].properties.z" in _errors(data, _state(sample_state, {}))

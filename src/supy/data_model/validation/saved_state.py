@@ -118,8 +118,11 @@ def with_saved_states(data: Any, saved: SavedStates | None) -> Any:
     if saved is None or not isinstance(data, Mapping):
         return data
     judged = thaw_copy(data)
+    entries = judged.get("sites")
+    if isinstance(entries, Mapping):  # refused, but its sites are still judged
+        entries = list(entries.values())
     for site in TypedConfigView.from_mapping(data).sites:
-        entry = judged["sites"][site.index]
+        entry = entries[site.index]
         entry["initial_states"] = _overlaid(
             entry.get("initial_states"), saved.get(site.model_gridiv, _UNKNOWN)
         )

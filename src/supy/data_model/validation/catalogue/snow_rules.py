@@ -18,13 +18,27 @@ from .rules_core import RulesRegistry, ValidationResult
 _SWITCH = "model.physics.snow_use"
 _STORAGE = "model.physics.storage_heat"
 
+#: The model asks these rules instead of checking an active snow scheme again:
+#: the first tuple on every construction, the second wherever it looks for
+#: missing engine inputs (user files and the engine handoff).
+SNOW_VALUE_RULES = (
+    "snow_block_present",
+    "snow_parameter_order",
+    "snow_initial_states_range",
+)
+SNOW_INPUT_RULES = ("snow_engine_inputs_present",)
+
 
 def _active(view):
-    return resolve_snow_use_code(view.physics.read("snow_use", 0)) == 1
+    # An unreadable switch counts as on, so a live model cannot skip the check.
+    return resolve_snow_use_code(view.physics.read("snow_use", 0)) != 0
 
 
-def _number(block, field, default):
-    return model_number(unwrap_entry(block.get(field, default)), allow_bool=True)
+def _number(context, block, field, default):
+    value = block.get(field, default)
+    if context.model is not None:
+        return value
+    return model_number(unwrap_entry(value), allow_bool=True)
 
 
 def _findings(site, parameter, errors):
@@ -46,11 +60,11 @@ def _findings(site, parameter, errors):
 @RulesRegistry.add_rule(
     "snow_block_present",
     category="MODEL_OPTIONS",
-    blocking_class="experimental_feature",
     reads=(
         *field_paths("sites.*.{name,gridiv}", "model.physics.snow_use"),
-        *property_paths("snow.snow_profile_24hr", "land_cover.<surface>.sfr"),
+        *property_paths("land_cover.<surface>.sfr"),
     ),
+    judges_alone=property_paths("snow", "snow.snow_profile_24hr"),
     switch_paths=(_SWITCH,),
     when=_active,
     when_description="snow_use is enabled",
@@ -60,7 +74,7 @@ def _findings(site, parameter, errors):
     ),
 )
 def validate_snow_block(context):
-    """Require snow parameters and a profile where non-water surfaces are active."""
+    """Require a snow block on every site, and a snow profile where land has an area."""
     results = []
     for site in context.view.sites:
         snow = model_block(site.properties, "snow")
@@ -87,16 +101,17 @@ def validate_snow_block(context):
 @RulesRegistry.add_rule(
     "snow_parameter_order",
     category="MODEL_OPTIONS",
-    blocking_class="experimental_feature",
-    reads=(
-        *field_paths("sites.*.{name,gridiv}", "model.physics.snow_use"),
-        *property_paths(
-            "snow.{narp_emissivity_snow,precipitation_threshold_albedo_reset,"
-            "radiation_melt_factor,snow_albedo_max,snow_albedo_min,"
-            "snow_depth_limit_building,snow_depth_limit_paved,tau_cold_snow,"
-            "tau_melting_snow,tau_refreezing_snow,temperature_melt_factor,"
-            "water_holding_capacity_max,water_holding_capacity_min}",
-        ),
+    reads=field_paths("sites.*.{name,gridiv}", "model.physics.snow_use"),
+    judges_alone=property_paths(
+        "snow.{narp_emissivity_snow,precipitation_threshold_albedo_reset,"
+        "radiation_melt_factor,snow_albedo_max,snow_albedo_min,"
+        "snow_depth_limit_building,snow_depth_limit_paved,tau_cold_snow,"
+        "tau_melting_snow,tau_refreezing_snow,temperature_melt_factor,"
+        "water_holding_capacity_max,water_holding_capacity_min}",
+    ),
+    judges_together=property_paths(
+        "snow.{snow_albedo_max,snow_albedo_min,water_holding_capacity_max,"
+        "water_holding_capacity_min}",
     ),
     switch_paths=(_SWITCH,),
     when=_active,
@@ -111,7 +126,13 @@ def validate_snow_block(context):
     ),
 )
 def validate_snow_parameters(context):
-    """Check snow water retention, albedo, emissivity and reset thresholds."""
+    """Check that the snow parameters are finite, in range and in order.
+
+    Every numeric snow parameter with a default holds a finite number, the
+    minimum water holding capacity and albedo are below their maxima, these four
+    values and the snow emissivity are in [0, 1], and the precipitation that
+    resets the albedo is not negative.
+    """
     from ...core.site import SnowParams  # ruff: ignore[import-outside-top-level]
 
     results = []
@@ -120,7 +141,7 @@ def validate_snow_parameters(context):
         if snow is None:
             continue
         values = {
-            field: _number(snow, field, SnowParams.model_fields[field].default)
+            field: _number(context, snow, field, SnowParams.model_fields[field].default)
             for field in SnowParams._SNOW_NON_OPTIONAL_SCALAR_FIELDS
         }
         errors = checks.check_snow_parameters(site.model_name, values)
@@ -131,10 +152,10 @@ def validate_snow_parameters(context):
 @RulesRegistry.add_rule(
     "snow_initial_states_range",
     category="MODEL_OPTIONS",
-    blocking_class="experimental_feature",
-    reads=field_paths(
-        "sites.*.{name,gridiv}",
-        "model.physics.snow_use",
+    reads=field_paths("sites.*.{name,gridiv}", "model.physics.snow_use"),
+    judges_alone=field_paths(
+        "sites.*.initial_states",
+        "sites.*.initial_states.<surface>",
         "sites.*.initial_states.<surface>.{icefrac,snowdens,snowfrac,snowpack,"
         "snowwater}",
         "sites.*.initial_states.snowalb",
@@ -151,21 +172,25 @@ def validate_snow_parameters(context):
     ),
 )
 def validate_snow_states(context):
-    """Check initial snow albedo, fractions, stores and density."""
+    """Check the initial snow albedo and the snow state of every surface.
+
+    The snow albedo, snow fractions and ice fractions are in [0, 1]; snowpack,
+    snow water and snow density are not negative; no surface state is missing.
+    """
     results = []
     for site in context.view.sites:
         states = model_block(site.raw, "initial_states")
         surfaces = {}
         albedo = None
         if states is not None:
-            albedo = _number(states, "snowalb", 0.5)
+            albedo = _number(context, states, "snowalb", 0.5)
             for key in LAND_COVER_SURFACES:
                 state = model_block(states, key)
                 surfaces[key] = (
                     None
                     if state is None
                     else {
-                        field: _number(state, field, 0.0)
+                        field: _number(context, state, field, 0.0)
                         for field in checks.STATE_FIELDS
                     }
                 )
@@ -177,14 +202,14 @@ def validate_snow_states(context):
 @RulesRegistry.add_rule(
     "snow_engine_inputs_present",
     category="MODEL_OPTIONS",
-    blocking_class="experimental_feature",
     reads=(
         *field_paths("sites.*.{name,gridiv}", "model.physics.{snow_use,storage_heat}"),
-        *property_paths(
-            "land_cover.<land>.{sfr,snowpack_limit}",
-            "snow.ohm_coef.winter_wet.{a1,a2,a3}",
-            "snow.{snow_density_max,snow_density_min,temperature_rain_snow_threshold}",
-        ),
+        *property_paths("land_cover.<land>.sfr"),
+    ),
+    judges_alone=property_paths(
+        "land_cover.<land>.snowpack_limit",
+        "snow.ohm_coef.winter_wet.{a1,a2,a3}",
+        "snow.{snow_density_max,snow_density_min,temperature_rain_snow_threshold}",
     ),
     switch_paths=(_SWITCH, _STORAGE),
     when=_active,
@@ -195,7 +220,12 @@ def validate_snow_states(context):
     ),
 )
 def validate_snow_inputs(context):
-    """Require active snow scalars, surface limits and winter wet OHM inputs."""
+    """Require the inputs without a usable default that the snow scheme reads.
+
+    These are the rain-snow temperature threshold, the minimum and maximum snow
+    density, the snowpack limit of each non-water surface with an area, and the
+    winter wet OHM coefficients when the storage heat method calls OHM.
+    """
     view = context.view
     results = []
     for site in view.sites:
@@ -225,8 +255,7 @@ def validate_snow_inputs(context):
                     surface_fraction(surface),
                     unwrap_entry(surface.get("snowpack_limit", 10.0)),
                 )
-        for field, _, reason in checks.missing_snow_inputs(
-            resolve_snow_use_code(view.physics.read("snow_use", 0)),
+        for field, reason in checks.missing_snow_inputs(
             view.physics.code("storage_heat", 1),
             values,
             coefficients,

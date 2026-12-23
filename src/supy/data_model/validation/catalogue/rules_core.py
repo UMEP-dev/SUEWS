@@ -30,6 +30,7 @@ from typing import Any, Literal, Optional
 
 from ..applicability import (
     RuleApplicability,
+    SwitchInspection,
     canonical_switch_path,
     decide_rule_applicability,
     display_switch_path,
@@ -46,7 +47,7 @@ from ..problem_codes import (
 from ..rules.typed_view import TypedConfigView, stebbs_switch as _switch
 from ..read_conditions import absent_field_code
 from ..rules.site_kernels import switch_value_code
-from ..pipeline.document import deep_freeze, thaw_copy
+from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
 from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
 
 
@@ -145,8 +146,9 @@ VALID_BLOCKING_CLASSES: frozenset[str] = frozenset({
 # Single source of truth for blocking-vs-warning policy across profiles
 # (Decision 37 / #2348 Open Decision 5 / #2363):
 # - ``invariant``: engine-crashing or invalidating invariants block in all profiles.
-# - ``experimental_feature``: experimental schemes (STEBBS, snow) block in
-#   ``public`` and warn in ``dev``.
+# - ``experimental_feature``: using an experimental scheme (STEBBS, snow) blocks
+#   in ``public`` and warns in ``dev``. A wrong value in active snow inputs is an
+#   ``invariant``: the model refuses it in every mode.
 # - ``inactive_scheme``: parameters belonging to inactive physical schemes are
 #   skipped across all profiles (#2363).
 # - ``advisory``: Tier-2 scientific guidance never blocks.
@@ -210,6 +212,22 @@ class RuleMetadata:
     whether that block is there. ``test_validator_field_reads.py`` compares the
     declaration with what the check reads when it runs.
 
+    ``judges_alone`` and ``judges_together`` name the fields the check can find
+    fault with: alone when the finding rests on the field's own value (given,
+    of the right type, in range, one of the allowed options), together when it
+    rests on how the value compares with other fields or with other sites. A
+    field may be in both. They are added to ``reads``, which then only needs to
+    name what the check uses without judging: the labels of a site, the scheme
+    switches and fractions that decide whether the check applies. A judged
+    block whose fields are read one by one is not added to ``reads`` itself.
+
+    ``judges_on_load`` names further fields that are judged under this rule's ID
+    outside its own check, while the file is loaded. A diagnostic, which has no
+    check, names its fields here too. They are not added to ``reads``: a wrong
+    value in one of them does not stop the check.
+
+    The field coverage page of the rulebook lists the judged fields.
+
     ``description`` is the user-facing explanation rendered in the generated
     validation rulebook (``docs/generate_rulebook_rst.py``). Rules registered
     through ``RulesRegistry.add_rule`` may leave it empty, in which case
@@ -234,6 +252,9 @@ class RuleMetadata:
     description: str = ""
     kind: RuleKind = "check"
     codes: tuple[str, ...] = ()
+    judges_alone: tuple[str, ...] = ()
+    judges_together: tuple[str, ...] = ()
+    judges_on_load: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.blocking_class not in VALID_BLOCKING_CLASSES:
@@ -286,7 +307,22 @@ class RuleMetadata:
             raise ValueError(
                 f"Rule {self.rule_id!r}: duplicate problem code(s) {duplicates!r}"
             )
-        object.__setattr__(self, "reads", tuple(self.reads))
+        object.__setattr__(self, "judges_alone", tuple(self.judges_alone))
+        object.__setattr__(self, "judges_together", tuple(self.judges_together))
+        object.__setattr__(self, "judges_on_load", tuple(self.judges_on_load))
+        named = tuple(
+            dict.fromkeys((*self.reads, *self.judges_alone, *self.judges_together))
+        )
+        object.__setattr__(
+            self,
+            "reads",
+            tuple(
+                path
+                for path in named
+                if path in self.reads
+                or not any(other.startswith(f"{path}.") for other in named)
+            ),
+        )
         object.__setattr__(self, "writes", tuple(self.writes))
         object.__setattr__(self, "depends_on", tuple(self.depends_on))
         object.__setattr__(self, "read_when_paths", tuple(self.read_when_paths))
@@ -1003,7 +1039,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="POLICY",
         blocking_class="experimental_feature",
         fix="none",
-        reads=field_paths("model.physics.snow_use", "model.physics.stebbs.enabled"),
+        judges_alone=("model.physics.snow_use", "model.physics.stebbs.enabled"),
         switch_paths=("model.physics.stebbs.enabled", "model.physics.snow_use"),
         when_description="always",
         level="config_runnable",
@@ -1057,19 +1093,24 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="STRUCTURE",
         blocking_class="invariant",
         fix="none",
-        reads=(
-            *field_paths(
-                "sites.*.{name,gridiv}",
-                "model.physics.{net_radiation,storage_heat}",
-                "sites.*.initial_states.{roofs,walls}",
-            ),
+        reads=field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.{net_radiation,storage_heat}",
+        ),
+        judges_alone=property_paths(
+            "vertical_layers",
+            "vertical_layers.{building_frac,building_scale,height,ndepth,nlayer,"
+            "veg_ext,veg_frac,veg_scale}",
+            "vertical_layers.roofs.*.{alb,emis,roof_albedo_dir_mult_fact,state_limit,"
+            "wet_threshold}",
+            "vertical_layers.walls.*.{alb,emis,state_limit,wall_specular_frac,"
+            "wet_threshold}",
+        ),
+        judges_together=(
+            *field_paths("sites.*.initial_states.{roofs,walls}"),
             *property_paths(
-                "vertical_layers.roofs.*.{alb,emis,roof_albedo_dir_mult_fact,"
-                "state_limit,wet_threshold}",
-                "vertical_layers.walls.*.{alb,emis,state_limit,wall_specular_frac,"
-                "wet_threshold}",
-                "vertical_layers.{building_frac,building_scale,height,ndepth,nlayer,"
-                "veg_ext,veg_frac,veg_scale}",
+                "vertical_layers.{building_frac,building_scale,height,nlayer,roofs,"
+                "veg_ext,veg_frac,veg_scale,walls}",
             ),
         ),
         read_when_paths=("sites.*.properties.vertical_layers",),
@@ -1101,7 +1142,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="SITE",
         blocking_class="invariant",
         fix="none",
-        reads=("sites.*.gridiv",),
+        judges_together=("sites.*.gridiv",),
         when=lambda view: len(view.sites) > 1,
         when_description="when two or more sites are configured",
         level="config_runnable",
@@ -1122,10 +1163,13 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         blocking_class="invariant",
         fix="none",
         reads=field_paths(
-            "model.control.forcing.file",
-            "model.control.{end_time,start_time,tstep}",
             "model.physics.{emissions,laimethod,net_radiation,snow_use,soil_moisture,"
             "storage_heat,water_use}",
+        ),
+        judges_alone=("model.control.forcing.file",),
+        judges_together=field_paths(
+            "model.control.forcing.file",
+            "model.control.{end_time,start_time,tstep}",
         ),
         when_description="forcing validation enabled",
         level="run_ready",
@@ -1149,10 +1193,12 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         blocking_class="invariant",
         fix="none",
         reads=field_paths(
-            "model.control.forcing.file",
-            "model.control.{end_time,start_time,tstep}",
             "model.physics.{emissions,laimethod,net_radiation,snow_use,soil_moisture,"
             "storage_heat,water_use}",
+        ),
+        judges_together=field_paths(
+            "model.control.forcing.file",
+            "model.control.{end_time,start_time,tstep}",
         ),
         when_description="forcing validation enabled",
         level="run_ready",
@@ -1173,7 +1219,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="RUNTIME",
         blocking_class="invariant",
         fix="none",
-        reads=field_paths(
+        judges_together=field_paths(
             "sites.*.gridiv",
             "model.control.forcing.timestamp_reference",
             "model.control.output.{freq,groups,include_provisional,stream_chunk,"
@@ -1258,7 +1304,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="CONFIG_CONSISTENCY",
         blocking_class="invariant",
         fix="none",
-        reads=field_paths(
+        judges_alone=field_paths(
             "model.physics.stebbs.{capacitance,enabled,setpoint}",
             "model.physics.{emissions,frontal_area_index,net_radiation,ohm_inc_qf,"
             "roughness_length_heat,roughness_length_momentum,roughness_sublayer,"
@@ -1281,10 +1327,9 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="LAND_COVER",
         blocking_class="invariant",
         fix="none",
-        reads=(
-            *field_paths("sites.*.gridiv"),
-            *property_paths("land_cover.<surface>.sfr"),
-        ),
+        reads=("sites.*.gridiv",),
+        judges_alone=property_paths("land_cover.<surface>.sfr"),
+        judges_together=property_paths("land_cover.<surface>.sfr"),
         when_description="always",
         level="config_runnable",
         codes=(
@@ -1312,10 +1357,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=False,
         destructive=False,
-        reads=(
-            *field_paths("sites.*.gridiv"),
-            *property_paths("land_cover.<surface>.sfr"),
-        ),
+        reads=("sites.*.gridiv",),
+        judges_together=property_paths("land_cover.<surface>.sfr"),
         writes=("sites.*.properties.land_cover",),
         depends_on=("land_cover",),
         when_description="land-cover sum drift within 1e-4",
@@ -1338,14 +1381,12 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=True,
         destructive=False,
-        reads=(
+        reads=("sites.*.gridiv", "model.physics.stebbs.enabled"),
+        judges_together=(
             *field_paths(
-                "sites.*.gridiv",
                 "model.control.start_time",
-                "model.physics.stebbs.enabled",
                 "sites.*.initial_states.<surface>.{temperature,tin,tsfc}",
-                "sites.*.initial_states.roofs.*.{temperature,tin,tsfc}",
-                "sites.*.initial_states.walls.*.{temperature,tin,tsfc}",
+                "sites.*.initial_states.{roofs,walls}.*.{temperature,tin,tsfc}",
             ),
             *property_paths(
                 "stebbs.{temperature_air_indoor_initial,"
@@ -1386,15 +1427,18 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         physics=True,
         destructive=True,
         reads=(
+            *field_paths("sites.*.gridiv"),
+            *property_paths("land_cover.<vegetated>.sfr"),
+        ),
+        judges_together=(
             *field_paths(
-                "sites.*.gridiv",
                 "model.control.start_time",
                 "sites.*.initial_states.<vegetated>.alb_id",
                 "sites.*.initial_states.dectr.lai_id",
                 "sites.*.initial_states.snowalb",
             ),
             *property_paths(
-                "land_cover.<vegetated>.{alb_max,alb_min,sfr}",
+                "land_cover.<vegetated>.{alb_max,alb_min}",
                 "land_cover.dectr.lai.{lai_max,lai_min}",
                 "lat",
             ),
@@ -1422,8 +1466,13 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         physics=True,
         destructive=False,
         reads=(
-            *field_paths("sites.*.gridiv", "sites.*.initial_states.<land>.soilstore"),
-            *property_paths("land_cover.<land>.{sfr,soil_store_capacity}"),
+            *field_paths("sites.*.gridiv"),
+            *property_paths("land_cover.<land>.sfr"),
+        ),
+        judges_alone=field_paths("sites.*.initial_states.<land>.soilstore"),
+        judges_together=(
+            *field_paths("sites.*.initial_states.<land>.soilstore"),
+            *property_paths("land_cover.<land>.soil_store_capacity"),
         ),
         writes=("sites.*.initial_states",),
         depends_on=("land_cover",),
@@ -1446,7 +1495,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=True,
         destructive=False,
-        reads=property_paths(
+        judges_together=property_paths(
             "anthropogenic_emissions.{enddls,startdls}",
             "{lat,lng,timezone}",
         ),
@@ -1603,24 +1652,28 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         reads=(
             *field_paths(
                 "sites.*.gridiv",
-                "model.physics.stebbs.{capacitance,enabled,same_albedo_wall,"
-                "same_emissivity_wall}",
+                "model.physics.stebbs.{capacitance,enabled}",
             ),
             *property_paths(
                 "building_archetype.{absorptivity_wall_external,"
                 "absorptivity_window_external,conductivity_wall,conductivity_window,"
                 "density_wall,density_window,emissivity_wall_external,"
                 "emissivity_wall_internal,emissivity_window_external,"
-                "emissivity_window_internal,ratio_window_to_wall,"
-                "reflectivity_wall_external,reflectivity_window_external,"
-                "specific_heat_capacity_wall,specific_heat_capacity_window,"
-                "thickness_wall,thickness_window,transmissivity_wall_external,"
-                "transmissivity_window_external}",
+                "emissivity_window_internal,reflectivity_wall_external,"
+                "reflectivity_window_external,specific_heat_capacity_wall,"
+                "specific_heat_capacity_window,thickness_wall,thickness_window,"
+                "transmissivity_wall_external,transmissivity_window_external}",
                 "stebbs.{convection_coefficient_wall_external,"
                 "convection_coefficient_wall_internal,"
                 "convection_coefficient_window_external,"
                 "convection_coefficient_window_internal}",
             ),
+        ),
+        judges_together=(
+            *field_paths(
+                "model.physics.stebbs.{same_albedo_wall,same_emissivity_wall}",
+            ),
+            *property_paths("building_archetype.ratio_window_to_wall"),
         ),
         writes=("sites.*.properties.building_archetype", "sites.*.properties.stebbs"),
         depends_on=("archetype_properties", "same_albedo", "same_emissivity"),
@@ -1746,11 +1799,15 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "A configuration saved by an earlier release must fit exactly one "
             "release that wrote its label. When it fits none, the report names "
             "each place where it departs from the closest of those releases, and "
-            "what is wrong there."
+            "what is wrong there. When one release is clearly the closest, the "
+            "other checks then read a copy of the file converted as that release; "
+            "a check that needs one of the places named is held back. The file "
+            "itself stays refused."
         ),
         category="PIPELINE",
         blocking_class="invariant",
         fix="none",
+        judges_on_load=("schema_version",),
         when_description=(
             "the declared schema version is unsupported or invalid, or is the "
             "label of an earlier release"
@@ -1943,6 +2000,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="INITIALIZATION",
         blocking_class="invariant",
         fix="none",
+        judges_on_load=field_paths("model.control.{end_time,start_time}"),
         when_description="simulation start or end time is malformed or unordered",
         level="config_runnable",
         kind="diagnostic",
@@ -2138,6 +2196,9 @@ class ValidationResult:
     verdict: Optional[str] = None
     rule_id: Optional[str] = None
     covered_switches: tuple[str, ...] = ()
+    #: The writes of apply mode that resolve this finding, when *source* says
+    #: where their values come from.
+    patches: tuple[ConfigPatch, ...] = ()
     #: Carried to ``Issue._layer_check`` (see there).
     _layer_check: Optional[str] = field(default=None, repr=False, compare=False)
 
@@ -2245,6 +2306,7 @@ class ValidationResult:
         ``report_schema`` module's import order.
         """
         from ..pipeline.report_schema import Issue, SEVERITY_INFO
+        from ..pipeline.science_checks import patch_proposal  # ruff: ignore[import-outside-top-level]
 
         severity = (self.severity or self.status or SEVERITY_INFO).upper()
         # A passing check reports no fault in any one field, and its path
@@ -2261,13 +2323,14 @@ class ValidationResult:
             site_gridid=self.site_gridid,
             site_index=self.site_index,
             category=self.category,
-            suggested_value=self.suggested_value,
+            source=self.source if self.patches else None,
             applied_fix=bool(self.applied_fix),
             verdict=self.verdict,
             rule_id=self.rule_id,
             _source_path=source_path,
             _layer_check=self._layer_check,
             _covered_switches=self.covered_switches,
+            **patch_proposal(self.patches, self.site_index, self.suggested_value),
         )
 
 
@@ -2284,6 +2347,11 @@ class ValidationContext:
     # Paths the user set, as the resolution step records them; None if unknown.
     user_set_paths: frozenset[str] | None = None
     blocked_instances: tuple[tuple[int, str], ...] = ()
+    # The built model that ``yaml_data`` was dumped from, when it asks about
+    # itself (``..model_judge``). Its switches are then read as typed, it is not
+    # built again, and its values are judged as they are: nothing will convert
+    # the text "0.3" to a number, as the loader does for a document.
+    model: Any = None
     _cached_view: TypedConfigView = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
@@ -2299,7 +2367,7 @@ class ValidationContext:
                         f"expected one of {sorted(VALID_PROFILES)}"
                     )
                 object.__setattr__(self, f.name, norm)
-            else:
+            elif f.name != "model":
                 object.__setattr__(self, f.name, self._deep_freeze(value))
         view = TypedConfigView.from_mapping(self.yaml_data)
         excluded = {i for i, branch in self.blocked_instances if branch == "site"}
@@ -2333,8 +2401,13 @@ class RulesRegistry:
         rule_order=None,
         *,
         levels: Collection[str] | None = None,
+        rule_ids: Collection[str] | None = None,
     ):
         self.context = context
+        self.rule_ids = frozenset(rule_ids) if rule_ids is not None else None
+        unknown = (self.rule_ids or frozenset()).difference(self.rules)
+        if unknown:
+            raise ValueError(f"No such validation rule: {', '.join(sorted(unknown))}")
         self.rule_order = tuple(rule_order) if rule_order is not None else None
         self.levels = frozenset(levels) if levels is not None else None
         self.last_evaluations: list[RuleEvaluationRecord] = []
@@ -2345,12 +2418,14 @@ class RulesRegistry:
         With no ``levels`` every registered rule is selected. The science
         checks select :data:`MAIN_PASS_LEVELS`; a registered ``run_ready``
         rule is an engine-contract check, run by the readiness stage
-        (:mod:`..engine_contract`) beside other model errors.
+        (:mod:`..engine_contract`) beside other model errors. ``rule_ids``
+        narrows the selection to the named rules.
         """
-        if self.levels is None:
-            return tuple(self.rules)
         return tuple(
-            rid for rid in self.rules if self.get_metadata(rid).level in self.levels
+            rid
+            for rid in self.rules
+            if (self.rule_ids is None or rid in self.rule_ids)
+            and (self.levels is None or self.get_metadata(rid).level in self.levels)
         )
 
     def __getitem__(self, item):
@@ -2408,6 +2483,9 @@ class RulesRegistry:
         physics: bool = False,
         destructive: bool = False,
         reads: Sequence[str] = (),
+        judges_alone: Sequence[str] = (),
+        judges_together: Sequence[str] = (),
+        judges_on_load: Sequence[str] = (),
         writes: Sequence[str] = (),
         depends_on: Sequence[str] = (),
         read_when_paths: Sequence[str] = (),
@@ -2426,6 +2504,9 @@ class RulesRegistry:
             physics=physics,
             destructive=destructive,
             reads=tuple(reads),
+            judges_alone=tuple(judges_alone),
+            judges_together=tuple(judges_together),
+            judges_on_load=tuple(judges_on_load),
             writes=tuple(writes),
             depends_on=tuple(depends_on),
             read_when_paths=tuple(read_when_paths),
@@ -2447,11 +2528,21 @@ class RulesRegistry:
     def _plan_instances(self, items, context, view, invalid_paths):
         from ..engine_contract import plan_instances  # ruff: ignore[import-outside-top-level]
 
-        inspection = inspect_switches(
-            view.raw, written_paths=getattr(context, "written_switch_paths", None)
-        )
+        model = getattr(context, "model", None)
+        if model is not None:
+            inspection = SwitchInspection.of_model(model)
+        else:
+            inspection = inspect_switches(
+                view.raw, written_paths=getattr(context, "written_switch_paths", None)
+            )
         return inspection, plan_instances(
-            items, view, inspection, self.get_metadata, self.levels, invalid_paths
+            items,
+            view,
+            inspection,
+            self.get_metadata,
+            self.levels,
+            invalid_paths,
+            build_model=model is None,
         )
 
     def run_validation_with_records(
@@ -2669,6 +2760,7 @@ class RulesRegistry:
                             else rule_id
                         ),
                         covered_switches=raw_result.covered_switches,
+                        patches=raw_result.patches,
                         _layer_check=raw_result._layer_check,
                     )
                     # Canonical blocking policy controls actual blocking across

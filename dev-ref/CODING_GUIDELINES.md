@@ -270,7 +270,7 @@ See **[testing/TESTING_GUIDELINES.md](testing/TESTING_GUIDELINES.md)** and [`.cl
 
 ### 6.1 Test File Organisation
 
-All Python tests MUST live under `test/` and name exactly one axis at module level (`pytestmark = pytest.mark.tooling`, `unit`, `native` or `physics`), in the directory of that axis. The directory tree is in [testing/TESTING_GUIDELINES.md](testing/TESTING_GUIDELINES.md#3-test-file-organisation), section 3, and what each axis means in section 4.
+All Python tests MUST live under `test/` and name exactly one axis at module level (`pytestmark = pytest.mark.tooling`, `unit`, `native` or `physics`), in the directory of that axis, or in `test/e2e/` when the whole file is marked `e2e`. The directory tree is in [testing/TESTING_GUIDELINES.md](testing/TESTING_GUIDELINES.md#3-test-file-organisation), section 3, and what each axis means in section 4.
 
 ### 6.2 Running Tests
 

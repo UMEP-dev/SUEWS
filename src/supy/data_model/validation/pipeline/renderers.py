@@ -7,7 +7,9 @@ scraping intermediate ``.txt`` files via regular expressions or line parsers.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+import math
+from typing import Any
 
 from ..problem_codes import ABSENT_FIELD_CODES, INTERNAL_ERROR
 from .report_schema import (
@@ -48,6 +50,223 @@ def _issue_label(issue: Issue) -> str:
     if issue.yaml_path:
         return issue.yaml_path
     return issue.rule_id or issue.code or "configuration"
+
+
+#: Significant digits of a number in the text report; the structured findings
+#: hold the full value.
+_DISPLAY_DIGITS = 4
+#: The most different values, or cleared fields of one block, written out.
+_LISTED_VALUES = 5
+_OMITTED = "omitted (the model default applies)"
+
+
+def _leaves(value: Any) -> Iterator[Any]:
+    """Yield the scalars held by *value*, which may be a list or a mapping."""
+    if isinstance(value, Mapping):
+        value = list(value.values())
+    if not isinstance(value, (list, tuple)):
+        yield value
+        return
+    for item in value:
+        yield from _leaves(item)
+
+
+def _scalar_text(value: Any, digits: int) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, float):
+        text = f"{value:.{digits}g}"
+        return f"{value:.0f}" if 10**digits <= abs(float(text)) < 1e15 else text
+    text = " ".join(str(value).split())
+    if isinstance(value, str):
+        # Quote text that would read as a number, null or a boolean, or as nothing.
+        try:
+            quoted = math.isfinite(float(text))
+        except ValueError:
+            quoted = text.lower() in {"", "null", "true", "false"}
+        return f"'{text}'" if quoted else text
+    return text
+
+
+def _value_text(value: Any, digits: int = _DISPLAY_DIGITS) -> str:
+    """Return *value* in short form; a profile that repeats one value shows it once."""
+    leaves = list(_leaves(value))
+    if not leaves:
+        return "empty"
+    first = leaves[0]
+    if len(leaves) == 1 or all(
+        v == first and isinstance(v, bool) == isinstance(first, bool) for v in leaves
+    ):
+        return _scalar_text(first, digits)
+    if len(leaves) > _LISTED_VALUES:
+        return f"{len(leaves)} values"
+    return f"[{', '.join(_scalar_text(v, digits) for v in leaves)}]"
+
+
+def _distinct_items(texts: Sequence[str]) -> int:
+    return len({item for text in texts for item in text.strip("[]").split(", ")})
+
+
+def _value_pair(current: Any, proposed: Any) -> tuple[str, str]:
+    """Return both values with enough digits to show the size of the change."""
+    exact = _value_text(current, 17), _value_text(proposed, 17)
+    if exact[0] == exact[1]:  # Only the type or the length changes.
+        texts = _value_text(current), _value_text(proposed)
+        sizes = len(list(_leaves(current))), len(list(_leaves(proposed)))
+        return tuple(
+            text if size == 1 else f"{size} values of {text}"
+            for text, size in zip(texts, sizes, strict=True)
+        )
+    for digits in range(_DISPLAY_DIGITS, 18):
+        pair = _value_text(current, digits), _value_text(proposed, digits)
+        if pair[0] == pair[1]:
+            continue
+        try:
+            shown = float(pair[1]) - float(pair[0])
+            change = float(exact[1]) - float(exact[0])
+        except ValueError:  # Not two numbers: keep the items of a list apart.
+            if _distinct_items(pair) == _distinct_items(exact):
+                break
+            continue
+        if not abs(shown - change) > 0.1 * abs(change):
+            break
+    return pair
+
+
+def _field_changes(changes: Sequence[Mapping[str, Any]]) -> Iterator[dict[str, Any]]:
+    """Yield *changes*, with a block that clears a few fields as one change per field."""
+    for change in changes:
+        cleared = change.get("current_value")
+        if (
+            change["action"] == "nullify_tree"
+            and isinstance(cleared, Mapping)
+            and len(cleared) <= _LISTED_VALUES
+        ):
+            for below, value in cleared.items():
+                yield {
+                    "yaml_path": f"{change['yaml_path']}.{below}",
+                    "action": "set",
+                    "suggested_value": None,
+                    "current_value": value,
+                }
+        else:
+            yield dict(change)
+
+
+def _changes_text(changes: Sequence[Mapping[str, Any]]) -> str:
+    """Return what *changes*, which all write below one position, do to its fields.
+
+    Fields that go from the same value to the same value share an entry, and
+    so do the fields that are cleared.
+    """
+    entries: dict[str, list[str]] = {}
+    for change in changes:
+        field = str(change["yaml_path"]).rsplit(".", 1)[-1]
+        unit = change.get("unit")
+        unit = "" if unit in {None, "", "1"} else f" {unit}"
+        removed = change["action"] == "delete"
+        proposed = change["suggested_value"]
+        if change["action"] == "nullify_tree":
+            # The change lists what is cleared, not what else the block holds.
+            count = len(change.get("current_value") or ())
+            entries.setdefault(" -> null", []).append(
+                f"{count} values in {field} (any others are kept)"
+            )
+            continue
+        if "current_value" in change:
+            current, new = _value_pair(change["current_value"], proposed)
+        else:
+            current, new = "not set", _value_text(proposed)
+        if removed or new == "null":
+            unit = "" if current == "not set" else unit
+            field = f"{field} ({current}{unit})"
+            entries.setdefault(f" -> {_OMITTED if removed else new}", []).append(field)
+        else:
+            entries.setdefault(f" {current} -> {new}{unit}", []).append(field)
+    return "; ".join(f"{', '.join(fields)}{end}" for end, fields in entries.items())
+
+
+def _joined_paths(paths: Sequence[str]) -> str:
+    """Return *paths* as one, with braces round the parts that differ."""
+    split = [path.split(".") for path in paths]
+    shared = 0
+    while all(len(p) > shared + 1 and p[shared] == split[0][shared] for p in split):
+        shared += 1
+    if len(paths) == 1:
+        return paths[0]
+    prefix = "".join(f"{part}." for part in split[0][:shared])
+    return f"{prefix}{{{', '.join('.'.join(p[shared:]) for p in split)}}}"
+
+
+def _change_lines(issues: Sequence[Issue]) -> list[str]:
+    """Return one line per set of positions that *issues* change in the same way.
+
+    Every line belongs to one site, also where two sites share a grid ID.
+    """
+    by_site: dict[tuple[str, str], dict[str, list[dict[str, Any]]]] = {}
+    for issue in issues:
+        for change in _field_changes(issue.changes):
+            parent = str(change["yaml_path"]).rpartition(".")[0]
+            site = by_site.setdefault((parent.split(".")[0], _site_suffix(issue)), {})
+            site.setdefault(parent, []).append(change)
+    lines: list[str] = []
+    for (_, suffix), parents in by_site.items():
+        alike: dict[str, list[str]] = {}
+        for parent, changes in parents.items():
+            alike.setdefault(_changes_text(changes), []).append(parent)
+        lines.extend(
+            f"{_joined_paths(paths)}{suffix}: {text}" for text, paths in alike.items()
+        )
+    return lines
+
+
+def _render_tool_change(issue: Issue) -> list[str]:
+    """Return the change ``--science-fixes apply`` can make for *issue*, if any.
+
+    An apply run that stops at another error leaves the change unmade, so the
+    text does not say that it was made.
+    """
+    if issue.action_kind != "tool_apply":
+        return []
+    return [
+        f"   Suggested fix (--science-fixes apply can make it): {line}"
+        for line in _change_lines([issue])
+    ]
+
+
+def _render_fix(issue: Issue) -> list[str]:
+    """Return what to do about *issue*: a change a tool can make, or guidance."""
+    if issue.action_kind == "guidance":
+        return [f"   Suggested fix (guidance): {issue.suggested_value}"]
+    return _render_tool_change(issue)
+
+
+def _render_grouped_changes(issues: Sequence[Issue]) -> list[str]:
+    """Render scientific updates by source and reason, each stated once."""
+    by_source: dict[str | None, dict[str, list[Issue]]] = {}
+    for issue in issues:
+        by_source.setdefault(issue.source, {}).setdefault(issue.message, []).append(
+            issue
+        )
+    lines: list[str] = []
+    for source, by_reason in by_source.items():
+        if source is not None:
+            count = sum(len(group) for group in by_reason.values())
+            lines.append(f"- Source of {count} update(s): {source}")
+        for reason, group in by_reason.items():
+            changed = [issue for issue in group if issue.changes]
+            if changed:
+                lines.append(f"-- {reason}:")
+                lines.extend(f"   {line}" for line in _change_lines(changed))
+            for issue in group:
+                if not issue.changes:
+                    lines.append(
+                        f"-- {_issue_label(issue)}{_site_suffix(issue)}: {reason}"
+                    )
+                    lines.extend(_render_fix(issue))
+    return lines
 
 
 _COULD_NOT_FINISH = "Validation could not finish:"
@@ -96,8 +315,7 @@ def _render_action_needed(issues: list[Issue]) -> list[str]:
                 lines.append(f"-- {issue.message}")
                 if issue.yaml_path and issue.yaml_path not in issue.message:
                     lines.append(f"   Location: {issue.yaml_path}")
-                if issue.suggested_value is not None:
-                    lines.append(f"   Suggested fix: {issue.suggested_value}")
+                lines.extend(_render_fix(issue))
 
     if phase_b:
         lines.append(
@@ -106,8 +324,7 @@ def _render_action_needed(issues: list[Issue]) -> list[str]:
         for issue in phase_b:
             label = _issue_label(issue)
             lines.append(f"-- {label}{_site_suffix(issue)}: {issue.message}")
-            if issue.suggested_value is not None:
-                lines.append(f"   Suggested fix: {issue.suggested_value}")
+            lines.extend(_render_fix(issue))
 
     if phase_c:
         lines.append(
@@ -123,8 +340,7 @@ def _render_action_needed(issues: list[Issue]) -> list[str]:
             lines.append(f"-- {field_name}: {issue.message}")
             if path and path != "configuration":
                 lines.append(f"   Location: {path}")
-            if issue.suggested_value is not None:
-                lines.append(f"   Suggested fix: {issue.suggested_value}")
+            lines.extend(_render_fix(issue))
 
     return lines
 
@@ -161,8 +377,7 @@ def _render_review_advised(issues: list[Issue]) -> list[str]:
         )
         for issue in a_extra:
             lines.append(f"-- {issue.yaml_path or issue.message}")
-            if issue.suggested_value is not None:
-                lines.append(f"   Suggested fix: {issue.suggested_value}")
+            lines.extend(_render_fix(issue))
 
     if a_other:
         lines.append(
@@ -173,17 +388,14 @@ def _render_review_advised(issues: list[Issue]) -> list[str]:
                 lines.append(f"-- {issue.yaml_path}: {issue.message}")
             else:
                 lines.append(f"-- {issue.message}")
+            lines.extend(_render_tool_change(issue))
 
     if b_warnings:
         lines.append(f"- Review ({len(b_warnings)}) scientific warning(s):")
         for issue in b_warnings:
             label = _issue_label(issue)
             lines.append(f"-- {label}{_site_suffix(issue)}: {issue.message}")
-            if (
-                "land_cover_fraction_fix" in issue.also_reported_by
-                and issue.suggested_value is not None
-            ):
-                lines.append(f"   Suggested fix: {issue.suggested_value}")
+            lines.extend(_render_tool_change(issue))
 
     if c_warnings:
         lines.append(
@@ -192,6 +404,7 @@ def _render_review_advised(issues: list[Issue]) -> list[str]:
         for issue in c_warnings:
             label = _issue_label(issue)
             lines.append(f"-- {label}{_site_suffix(issue)}: {issue.message}")
+            lines.extend(_render_tool_change(issue))
 
     return lines
 
@@ -215,9 +428,7 @@ def _render_suggested_updates(
             "- Re-run with --science-fixes apply to apply them to the updated YAML, "
             "or --science-fixes off to suppress scientific transformation suggestions."
         )
-    for issue in issues:
-        label = _issue_label(issue)
-        lines.append(f"-- {label}{_site_suffix(issue)}: {issue.message}")
+    lines.extend(_render_grouped_changes(issues))
     return lines
 
 
@@ -226,9 +437,7 @@ def _render_applied_updates(applied_issues: list[Issue]) -> list[str]:
     lines: list[str] = []
     if applied_issues:
         lines.append(f"- Applied ({len(applied_issues)}) scientific update(s):")
-        for issue in applied_issues:
-            label = _issue_label(issue)
-            lines.append(f"-- {label}{_site_suffix(issue)}: {issue.message}")
+        lines.extend(_render_grouped_changes(applied_issues))
     return lines
 
 
@@ -247,6 +456,7 @@ def _render_info(info_issues: list[Issue]) -> list[str]:
         for issue in other_infos:
             label = _issue_label(issue)
             lines.append(f"-- {label}{_site_suffix(issue)}: {issue.message}")
+            lines.extend(_render_tool_change(issue))
 
     return lines
 

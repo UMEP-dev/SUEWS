@@ -187,6 +187,7 @@ py.install_sources(
         [
             'data_model/validation/__init__.py',
             'data_model/validation/applicability.py',
+            'data_model/validation/closest_release.py',
             'data_model/validation/engine.py',
             'data_model/validation/normalise.py',
             'data_model/validation/older_schema.py',
@@ -195,6 +196,7 @@ py.install_sources(
             'data_model/validation/source_values.py',
             'data_model/validation/readiness.py',
             'data_model/validation/engine_contract.py',
+            'data_model/validation/model_judge.py',
             'data_model/validation/core/__init__.py',
             'data_model/validation/core/utils.py',
             'data_model/validation/core/yaml_helpers.py',

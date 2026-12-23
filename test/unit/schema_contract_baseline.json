@@ -20,10 +20,10 @@
       "reason": "Optional nested sub-model or temporal profile that may be None when its governing physics option is inactive."
     },
     "nullable_irrigation_fraction_gated": {
-      "reason": "Defaulted irrigation fraction read on every land cover when water use is modelled (water_use=0), matching the engine bridge's irrfrac gate; SUEWSConfig._iter_active_snow_irrigation_issues rejects an explicit null there, and null is accepted under observed water use, which does not read it (gh#2309; witness: test/unit/test_snow_irrigation_param_gating.py and test_schema_contract_nullable_witnesses.py)."
+      "reason": "Defaulted irrigation fraction read on every land cover when water use is modelled (water_use=0), matching the engine bridge's irrfrac gate; SUEWSConfig._iter_active_irrigation_issues rejects an explicit null there, and null is accepted under observed water use, which does not read it (gh#2309; witness: test/unit/test_snow_irrigation_param_gating.py and test_schema_contract_nullable_witnesses.py)."
     },
     "nullable_snowpack_limit_gated": {
-      "reason": "Defaulted snowpack limit read on each non-water surface with sfr > 0 when snow is enabled, matching the engine bridge (snowpack_limit_required); SUEWSConfig._iter_active_snow_irrigation_issues rejects an explicit null there and null is accepted with snow off (gh#1982, gh#2309; witness: test_snow_irrigation_param_gating.py and test_schema_contract_nullable_witnesses.py)."
+      "reason": "Defaulted snowpack limit read on each non-water surface with sfr > 0 when snow is enabled, matching the engine bridge (snowpack_limit_required); SUEWSConfig._iter_snow_input_issues rejects an explicit null there and null is accepted with snow off (gh#1982, gh#2309; witness: test_snow_irrigation_param_gating.py and test_schema_contract_nullable_witnesses.py)."
     },
     "nullable_bioco2_enh_evergreen": {
       "reason": "Evergreen biogenic CO2 enhancement coefficient read only by the general Bellucco model (emissions 31-36) when any vegetation is present, matching the bridge's enh_required gate; SUEWSConfig._iter_active_defaulted_null_issues rejects an explicit null there, and null is accepted under every other method (gh#2309; witness: test_active_scheme_param_gating.py and test_schema_contract_nullable_witnesses.py)."

@@ -133,7 +133,6 @@ def site_required_field_names(
     roughness_in_active: bool,
     spartacus_active: bool,
     vertical_layers_active: bool,
-    snow_active: bool,
     non_water_active: bool,
     runoff_to_water_active: bool,
 ) -> list[str]:
@@ -148,8 +147,6 @@ def site_required_field_names(
         ``net_radiation`` selects SPARTACUS.
     vertical_layers_active : bool
         EHC storage heat or SPARTACUS reads ``vertical_layers``.
-    snow_active : bool
-        ``snow_use`` is not 0.
     non_water_active : bool
         A non-water surface has a positive fraction.
     runoff_to_water_active : bool
@@ -167,8 +164,6 @@ def site_required_field_names(
         names.append("spartacus")
     if vertical_layers_active:
         names.append("vertical_layers")
-    if snow_active:
-        names.append("snow")
     if non_water_active:
         names.append("pipecapacity")
     if runoff_to_water_active:
@@ -314,8 +309,10 @@ def computed_roughness_heights(
     zh = sum(heights[name] * area for name, area in plan.items()) / pai
 
     if method == 2:
-        return 0.7 * zh * pai, 0.1 * zh * pai + smooth
-    if method == 3:
+        density = min(1.0, pai / 0.35)
+        zdm = 0.7 * zh * density
+        added = 0.1 * density
+    elif method == 3:
         relative = 1.0 + 4.43 ** (-pai) * (pai - 1.0)
         fai = max(
             sum(
@@ -343,7 +340,7 @@ def computed_roughness_heights(
             * (1.0 - drawn) ** 2
             * (0.302 + 0.589 * math.exp(-(((drawn - 0.347) / 0.209) ** 2)))
         )
-    # Both methods use areas relative to the total surface: no weighting by ``pai``.
+    # Each method gives the heights of the whole site: no weighting by ``pai``.
     return zdm, zh * added + smooth
 
 

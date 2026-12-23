@@ -8,7 +8,7 @@ null on ``initial_states.<surface>.tsfc`` (read under every method), on
 ``tin`` under EHC, and on the roof and wall ``tsfc``/``tin`` where SPARTACUS
 and EHC read them dropped the key, so the model ran from another value. Each is
 now refused where the scheme reads it and still accepted where it does not
-(gh#2363), as recorded in ``known_mutation_gaps.json``.
+(gh#2363).
 
 Each case perturbs one of the physics anchors used by the adversarial mutation
 harness through ``SUEWSConfig.from_dict``; one case per family also goes

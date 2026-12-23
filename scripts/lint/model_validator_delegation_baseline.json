@@ -1,7 +1,7 @@
 {
   "description": "AST inventory at 674dd36cb211933ee850de9c86b4fc93b3a83c7b. D1 includes switch-gated presence/finiteness; partial delegation stays pending. Engine keys cover direct boundary calls and every inline raise site (including aggregate raises), not approximate transitive leaf counts. See check_model_validator_delegation.py for ratchet maintenance.",
   "source_revision": "674dd36cb211933ee850de9c86b4fc93b3a83c7b",
-  "pending_ceiling": 32,
+  "pending_ceiling": 30,
   "entries": {
     "config.py:SUEWSConfig._bind_scheme_owner_refs": {
       "status": "out_of_scope:setter",
@@ -95,9 +95,8 @@
       "pr_slice": "P3a"
     },
     "config.py:SUEWSConfig.validate_snow_parameters": {
-      "status": "pending",
-      "reason": "Active snow presence, finiteness and paired bounds; experimental_feature under D3.",
-      "pr_slice": "P6"
+      "status": "delegates:snow_parameter_order",
+      "reason": "Asks the catalogue snow rules (model_judge); no check of its own while snow is on."
     },
     "config.py:SUEWSConfig.validate_stebbs_parameters": {
       "status": "pending",
@@ -247,9 +246,8 @@
       "pr_slice": "P3a"
     },
     "engine:self.validate_snow_parameters": {
-      "status": "pending",
-      "reason": "Active snow presence, finiteness and paired bounds; experimental_feature under D3.",
-      "pr_slice": "P6"
+      "status": "delegates:snow_parameter_order",
+      "reason": "Asks the catalogue snow rules (model_judge); no check of its own while snow is on."
     },
     "engine:self.validate_soil_depths": {
       "status": "delegates:soil_depth_capacity",

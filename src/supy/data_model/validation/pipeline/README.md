@@ -102,7 +102,7 @@ updated_data, applied = apply_science_suggestions(
 Targeted validation tests:
 
 ```bash
-pytest test/data_model/test_validation.py test/data_model/test_yaml_processing.py test/umep/test_preprocessor.py -v
+pytest test/unit/test_validation.py test/unit/test_yaml_processing.py -v
 ```
 
 Smoke check:

@@ -111,13 +111,11 @@ def test_required_field_kernel_reports_missing_and_valueless_fields():
         roughness_in_active=True,
         spartacus_active=False,
         vertical_layers_active=False,
-        snow_active=False,
         non_water_active=True,
         runoff_to_water_active=False,
     )
     assert {"z0m_in", "zdm_in", "pipecapacity", "irrigation"} <= set(required)
     assert "spartacus" not in required
-    assert "snow" not in required
     states = dict.fromkeys(required, FIELD_PRESENT)
     states["irrigation"] = FIELD_MISSING
     states["z0m_in"] = FIELD_NO_VALUE
@@ -396,7 +394,7 @@ def _model_irrigation_errors(data: dict[str, Any]) -> list[str]:
     config = SUEWSConfig.model_validate(copy.deepcopy(data))
     return [
         issue["error_text"]
-        for issue in config._iter_active_snow_irrigation_issues()
+        for issue in config._iter_active_irrigation_issues()
         if "irrigation" in issue["path"]
     ]
 

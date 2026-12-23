@@ -401,14 +401,14 @@ class MomentumRoughnessMethod(Enum):
     Method for calculating momentum roughness length (z0m).
 
     1: FIXED - Fixed roughness length from site parameters
-    2: VARIABLE - Variable based on vegetation LAI using rule of thumb (Grimmond & Oke 1999)
-    3: MACDONALD - MacDonald et al. (1998) morphometric method based on building geometry
+    2: VARIABLE - Rule of thumb, 0.1 of the mean height of buildings and trees (Grimmond & Oke 1999), less below a plan area index of 0.35
+    3: MACDONALD - MacDonald et al. (1998) morphometric method based on the height, plan area and frontal area of buildings and trees
     4: LAMBDAP_DEPENDENT - Varies with plan area fraction λp (Grimmond & Oke 1999)
     5: ALTERNATIVE - Reserved / unimplemented; not available (rejected at validation)
     """
 
     FIXED = 1  # Fixed roughness length
-    VARIABLE = 2  # Variable roughness length based on vegetation state
+    VARIABLE = 2  # Rule of thumb on the mean height
     MACDONALD = 3  # MacDonald 1998 method
     LAMBDAP_DEPENDENT = 4  # lambdaP dependent method
     ALTERNATIVE = 5  # Alternative method

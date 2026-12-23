@@ -9,9 +9,8 @@ the engine YAML, leaving the bridge to refuse the run. ``{value: null}`` in a
 schema drift, naming neither the profile nor the slot.
 
 A null is now rejected where the selected scheme reads the value and still
-accepted where it does not (gh#2363), as recorded in
-``known_mutation_gaps.json``; a mapping in a slot is rejected everywhere,
-naming the slot.
+accepted where it does not (gh#2363); a mapping in a slot is rejected
+everywhere, naming the slot.
 
 Each case perturbs one of the physics anchors used by the adversarial
 mutation harness through ``SUEWSConfig.from_dict``; one case per family also

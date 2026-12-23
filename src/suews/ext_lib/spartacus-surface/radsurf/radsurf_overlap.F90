@@ -268,7 +268,7 @@ contains
         overlap_matrix(2,2)   = frac_lower(2)
         overlap_matrix(3,3)   = frac_lower(3)
         overlap_matrix(2,1)   = frac_lower(1) * 0.5_jprb
-        overlap_matrix(3,1)   = overlap_matrix(1,2)
+        overlap_matrix(3,1)   = overlap_matrix(2,1)
         ! Roof in lower layer, vegetation in upper layer
         overlap_matrix(2,4)   = (frac_lower(4) - frac_upper(1)) * 0.5_jprb
         overlap_matrix(3,4)   = overlap_matrix(2,4)
@@ -374,10 +374,13 @@ contains
       ! Add the area of exposed roof
       if (jlay < nlay) then
         frac_lower(nreg+1) = sum(region_fracs(:,jlay+1)) - sum(region_fracs(:,jlay))
-        if (frac_lower(nreg+1) < 0.0_jprb) then
+        ! Two layers with the same building fraction can give sums that
+        ! differ by rounding: only a larger decrease is an error
+        if (frac_lower(nreg+1) < -10.0_jprb*epsilon(1.0_jprb)) then
           call radiation_abort('Building fraction cannot increase with height')
           return
         end if
+        frac_lower(nreg+1) = max(0.0_jprb, frac_lower(nreg+1))
       else if (jlay == nlay) then
         frac_lower(nreg+1) = 1.0_jprb - sum(region_fracs(:,jlay))
       end if

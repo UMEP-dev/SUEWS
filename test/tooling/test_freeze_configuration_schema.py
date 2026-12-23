@@ -443,112 +443,6 @@ def test_check_and_freeze_refuse_a_development_lineage(isolated: Path) -> None:
         freezer.release_lineage(NEW_RELEASE)
 
 
-def test_publish_removes_a_temporary_file_whose_write_fails(
-    isolated: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    lineage, release = _newest_frozen(isolated)
-    target = isolated / lineage / release / "manifest.json"
-    before = _snapshot(isolated)
-    real_fdopen = os.fdopen
-
-    class FailingStream:
-        def __init__(self, handle, mode):
-            self._stream = real_fdopen(handle, mode)
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            self._stream.close()
-            return False
-
-        def write(self, data):
-            raise OSError("simulated failure writing a temporary file")
-
-    monkeypatch.setattr(freezer.os, "fdopen", FailingStream)
-    with pytest.raises(freezer.FreezeFailure, match="artefacts left as they were"):
-        freezer._publish_files({target: b"replacement"})
-    assert _snapshot(isolated) == before
-
-
-def test_publish_rolls_back_when_interrupted_between_renames(
-    isolated: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The new leaf's files are renamed into place, then an interrupt arrives
-    # before the index: the leaf and its directories go again, and the
-    # interrupt is re-raised as it was.
-    before = _snapshot(isolated)
-    leaf = isolated / NEW_LINEAGE / NEW_RELEASE
-    real_replace = os.replace
-
-    def replace(src, dst):
-        if Path(dst) == freezer.INDEX:
-            raise KeyboardInterrupt
-        return real_replace(src, dst)
-
-    monkeypatch.setattr(freezer.os, "replace", replace)
-    with pytest.raises(KeyboardInterrupt):
-        freezer._publish_files({
-            leaf / "schema.json": b"{}\n",
-            leaf / "manifest.json": b"{}\n",
-            freezer.INDEX: b"{}\n",
-        })
-    assert _snapshot(isolated) == before
-
-
-@pytest.mark.parametrize(
-    "when", ["after the rename", "before the rename"], ids=["after", "before"]
-)
-def test_publish_rolls_back_an_interrupt_at_either_side_of_a_rename(
-    isolated: Path, monkeypatch: pytest.MonkeyPatch, when: str
-) -> None:
-    # An interrupt arrives during a rename, just after the file is in place
-    # or just before: either way the tree is left as it was. After: a file
-    # that existed must get its old bytes back. Before: a file that did not
-    # exist must not be looked for. Both sit in directories that exist, so
-    # removing new directories cannot tidy up for the rollback.
-    before = _snapshot(isolated)
-    lineage, release = _newest_frozen(isolated)
-    leaf = isolated / lineage / release
-    target = leaf / ("manifest.json" if when == "after the rename" else "new.json")
-    real_replace = os.replace
-
-    def replace(src, dst):
-        if Path(dst) == target:
-            if when == "after the rename":
-                real_replace(src, dst)
-            raise KeyboardInterrupt
-        return real_replace(src, dst)
-
-    monkeypatch.setattr(freezer.os, "replace", replace)
-    with pytest.raises(KeyboardInterrupt):
-        freezer._publish_files({target: b"{}\n", freezer.INDEX: b"{}\n"})
-    assert _snapshot(isolated) == before
-
-
-def test_publish_restores_the_old_bytes_of_a_replaced_file(
-    isolated: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A file that existed is replaced, then the index rename fails: the file
-    # gets its old bytes back (the other branch of the rollback removes a
-    # file that did not exist).
-    lineage, release = _newest_frozen(isolated)
-    target = isolated / lineage / release / "manifest.json"
-    before = _snapshot(isolated)
-    real_replace = os.replace
-
-    def replace(src, dst):
-        if Path(dst) == freezer.INDEX:
-            assert target.read_bytes() == b"replacement"
-            raise OSError("simulated failure renaming the index")
-        return real_replace(src, dst)
-
-    monkeypatch.setattr(freezer.os, "replace", replace)
-    with pytest.raises(freezer.FreezeFailure, match="artefacts left as they were"):
-        freezer._publish_files({target: b"replacement", freezer.INDEX: b"{}\n"})
-    assert _snapshot(isolated) == before
-
-
 def test_install_refuses_a_wheel_whose_sha256_differs_from_pypi(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1396,31 +1290,6 @@ def test_main_refuses_an_export_before_writing(
 
 @posix_only
 @pytest.mark.os_compat
-def test_main_leaves_the_tree_unchanged_when_publishing_fails(
-    isolated: Path, tmp_path: Path, monkeypatch, capsys, exports
-) -> None:
-    # The two leaf files are renamed into place, then the index rename fails:
-    # the leaf must go again, with the directories it needed.
-    _add_release()
-    _write_index([NEW_RELEASE])
-    before = _snapshot(isolated)
-    _exported_release(tmp_path, monkeypatch, exports["closable"])
-    real_replace = os.replace
-
-    def replace(src, dst):
-        if Path(dst) == freezer.INDEX:
-            raise OSError("simulated failure renaming the index")
-        return real_replace(src, dst)
-
-    monkeypatch.setattr(freezer.os, "replace", replace)
-    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
-    assert freezer.main(argv) == 1
-    assert "publishing failed, artefacts left as they were" in capsys.readouterr().err
-    assert _snapshot(isolated) == before
-
-
-@posix_only
-@pytest.mark.os_compat
 def test_main_writes_the_leaf_and_drops_the_tag_from_pending(
     isolated: Path, tmp_path: Path, monkeypatch
 ) -> None:
@@ -1441,6 +1310,30 @@ def test_main_writes_the_leaf_and_drops_the_tag_from_pending(
     assert manifest["source"] == FAKE_SOURCE
     assert freezer.read_pending() == []
     assert freezer.check() == []
+
+
+@posix_only
+@pytest.mark.os_compat
+@pytest.mark.parametrize("case", ["a file cannot be written", "the check fails"])
+def test_release_leaves_it_to_git_to_undo_a_failed_freeze(
+    isolated: Path, tmp_path: Path, monkeypatch, capsys, exports, case
+) -> None:
+    _add_release()
+    _write_index([NEW_RELEASE])
+    schema_bytes, record = exports["closable"]
+    if case == "the check fails":
+        schema_bytes += b"\n"
+        message = f"{NEW_LINEAGE}/{NEW_RELEASE}/schema.json is not canonical"
+    else:
+        (isolated / NEW_LINEAGE).write_text("in the way", encoding="utf-8")
+        message = "writing stopped at "
+    _exported_release(tmp_path, monkeypatch, (schema_bytes, record))
+    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
+    assert freezer.main(argv) == 1
+    (line,) = capsys.readouterr().err.splitlines()
+    assert line.startswith("FAIL ")
+    assert message in line
+    assert freezer.UNDO in line
 
 
 @posix_only

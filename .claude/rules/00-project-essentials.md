@@ -32,8 +32,9 @@ Rules that apply to all coding-agent sessions in this repository. [decision: sof
 ## Before Committing
 
 - **Default**: Run `make test-smoke` before committing (fast, critical tests)
-- **Everyday suite**: Run `make test` (core, data model, physics, I/O; excludes
-  slow tests and peripheral surfaces) when changes affect:
+- **Everyday suite**: Run `make test` (every folder of `test/`, without the tests
+  marked `slow` or `qgis` [fact: git grep -n 'pytest test -m "not slow and not qgis"' Makefile])
+  when changes affect:
   - Test files in `test/`
   - Core physics modules
   - Data model changes

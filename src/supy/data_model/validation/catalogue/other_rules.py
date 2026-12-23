@@ -23,7 +23,19 @@ from ..core.yaml_helpers import (
     read_section,
     resolve_dst_schedule,
 )
-from ..pipeline.document import is_ref_only, is_ref_wrapper, read_scalar, unwrap_entry
+from ..pipeline.document import (
+    ConfigPatch,
+    is_ref_only,
+    is_ref_wrapper,
+    read_scalar,
+    unwrap_entry,
+)
+from ..pipeline.patches import (
+    DAYLIGHT_SAVING_SOURCE,
+    LAND_COVER_SOURCE,
+    SOILSTORE_SOURCE,
+    land_cover_drift_patch,
+)
 from ..read_conditions import absent_field_code, compile_activation_graph
 from ..required_fields import (
     DRAINAGE_REQUIRED_EQUATIONS,
@@ -407,37 +419,56 @@ def _specialist_errors(context, view):
             "sites.*.gridiv",
             "model.physics.{emissions,laimethod,net_radiation,roughness_sublayer,"
             "snow_use,soil_moisture,storage_heat}",
-            "sites.*.initial_states.<land>.soilstore",
         ),
         *property_paths(
-            "land_cover.<surface>.ohm_coef.summer_dry.{a1,a2,a3}",
-            "land_cover.<surface>.ohm_coef.summer_wet.{a1,a2,a3}",
-            "land_cover.<surface>.ohm_coef.winter_dry.{a1,a2,a3}",
-            "land_cover.<surface>.ohm_coef.winter_wet.{a1,a2,a3}",
-            "land_cover.<surface>.storage_drain_params.{drain_coef_1,drain_coef_2,"
-            "drain_eq,store_cap,store_max,store_min}",
-            "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
+            "land_cover.<land>.storage_drain_params.drain_eq",
             "land_cover.<surface>.waterdist.{to_<surface>,to_runoff,to_soilstore}",
-            "land_cover.<surface>.{emis,irrigation_fraction,"
-            "ohm_threshold_summer_winter,ohm_threshold_wet_dry,"
-            "saturated_hydraulic_conductivity,sfr,snowpack_limit,soil_density,"
-            "soil_depth,soil_field_capacity,soil_store_capacity,state_limit,"
-            "wet_threshold}",
-            "land_cover.<vegetated>.lai.lai_power.{growth_gdd,growth_lai,"
-            "senescence_lai,senescence_sdd}",
-            "land_cover.<vegetated>.lai.{base_temperature,base_temperature_senescence,"
-            "gdd_base,gdd_full,lai_max,lai_min,lai_type,sdd_base,sdd_full}",
-            "land_cover.<vegetated>.{alb_max,alb_min,alpha_bio_co2,alpha_enh_bioco2,"
-            "beta_bio_co2,beta_enh_bioco2,ie_a,ie_m,max_conductance,min_res_bioco2,"
-            "resp_a,resp_b,theta_bio_co2}",
-            "land_cover.bldgs.{bldgh,faibldg}",
-            "land_cover.dectr.{capacity_max_deciduous,capacity_min_deciduous,"
-            "fai_deciduous_tree,height_deciduous_tree,porosity_max_deciduous,"
-            "porosity_min_deciduous}",
-            "land_cover.evetr.{fai_evergreen_tree,height_evergreen_tree}",
-            "land_cover.water.flowchange",
-            "land_cover.{paved,bldgs,bsoil,water}.alb",
+            "land_cover.<land>.snowpack_limit",
+            "land_cover.<surface>.{soil_density,soil_field_capacity}",
+            # Not judged for water: null passes, and only an empty text, which
+            # the type check refuses as well, is reported as missing.
+            "land_cover.water.{saturated_hydraulic_conductivity,soil_depth,"
+            "soil_store_capacity}",
             "soil_observation",
+        ),
+    ),
+    judges_alone=property_paths(
+        "land_cover.<surface>.ohm_coef.{summer_dry,summer_wet,winter_dry,"
+        "winter_wet}.{a1,a2,a3}",
+        "land_cover",
+        "land_cover.<surface>.{ohm_coef,storage_drain_params,thermal_layers}",
+        "land_cover.<vegetated>.lai",
+        "land_cover.<vegetated>.lai.lai_power",
+        "land_cover.<surface>.ohm_coef.{summer_dry,summer_wet,winter_dry,winter_wet}",
+        "land_cover.<surface>.storage_drain_params.{drain_coef_1,drain_coef_2}",
+        "land_cover.water.storage_drain_params.drain_eq",
+        "land_cover.<surface>.storage_drain_params.{store_cap,store_max,store_min}",
+        "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
+        "land_cover.<surface>.{emis,irrigation_fraction,ohm_threshold_summer_winter,"
+        "ohm_threshold_wet_dry,sfr,state_limit,wet_threshold}",
+        "land_cover.<land>.{saturated_hydraulic_conductivity,soil_depth,"
+        "soil_store_capacity}",
+        "land_cover.water.snowpack_limit",
+        "land_cover.<vegetated>.lai.lai_power.{growth_gdd,growth_lai,senescence_lai,"
+        "senescence_sdd}",
+        "land_cover.<vegetated>.lai.{base_temperature,base_temperature_senescence,"
+        "gdd_base,gdd_full,lai_max,lai_min,lai_type,sdd_base,sdd_full}",
+        "land_cover.<vegetated>.{alb_max,alb_min,alpha_bio_co2,alpha_enh_bioco2,"
+        "beta_bio_co2,beta_enh_bioco2,ie_a,ie_m,max_conductance,min_res_bioco2,resp_a,"
+        "resp_b,theta_bio_co2}",
+        "land_cover.bldgs.{bldgh,faibldg}",
+        "land_cover.dectr.{capacity_max_deciduous,capacity_min_deciduous,"
+        "fai_deciduous_tree,height_deciduous_tree,porosity_max_deciduous,"
+        "porosity_min_deciduous}",
+        "land_cover.evetr.{fai_evergreen_tree,height_evergreen_tree}",
+        "land_cover.water.flowchange",
+        "land_cover.{paved,bldgs,bsoil,water}.alb",
+    ),
+    judges_together=(
+        *field_paths("sites.*.initial_states.<land>.soilstore"),
+        *property_paths(
+            "land_cover.<surface>.sfr",
+            "land_cover.<land>.soil_store_capacity",
             "vertical_layers.{building_frac,veg_frac}",
         ),
     ),
@@ -632,6 +663,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                         )
                     )
                 else:
+                    drift_patch = land_cover_drift_patch(site_idx, fractions, sum_check)
                     results.append(
                         ValidationResult(
                             status=sum_check.severity,
@@ -644,6 +676,8 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                             suggested_value=sum_check.violation.suggested_value,
                             code=sum_check.violation.code,
                             verdict="auto_fix",
+                            source=LAND_COVER_SOURCE,
+                            patches=(drift_patch,) if drift_patch else (),
                         )
                     )
             elif sum_check.band == "error" and sum_check.violation is not None:
@@ -810,6 +844,7 @@ def _half_configured_dls_result(
     site_gridid: object,
     startdls: object,
     enddls: object,
+    missing_is_written: bool,
     lat: object,
     lng: object,
     dls_year: Optional[int],
@@ -887,7 +922,6 @@ def _half_configured_dls_result(
                         f"{missing_key}={computed_val} will be calculated from "
                         "site coordinates"
                     ),
-                    suggested_value=computed_val,
                 )
             return ValidationResult(
                 status="ERROR",
@@ -903,6 +937,18 @@ def _half_configured_dls_result(
                     "/ omit both to disable daylight saving"
                 ),
                 suggested_value=computed_val,
+                source=DAYLIGHT_SAVING_SOURCE,
+                patches=(
+                    ConfigPatch(
+                        path=(
+                            f"sites[{site_idx}].properties"
+                            f".anthropogenic_emissions.{missing_key}"
+                        ),
+                        action="set",
+                        new_value=computed_val,
+                        had_original=missing_is_written,
+                    ),
+                ),
             )
 
         if schedule.has_no_dst:
@@ -953,12 +999,14 @@ def _half_configured_dls_result(
     category="GEOGRAPHY",
     blocking_class="invariant",
     fix="none",
-    reads=(
-        *field_paths("sites.*.gridiv", "model.control.start_time"),
-        *property_paths(
-            "anthropogenic_emissions.{enddls,startdls}",
-            "{lat,lng,timezone}",
-        ),
+    reads=("sites.*.gridiv",),
+    judges_alone=property_paths(
+        "{lat,lng,timezone}",
+        "anthropogenic_emissions.{enddls,startdls}",
+    ),
+    judges_together=(
+        *field_paths("model.control.start_time"),
+        *property_paths("{lat,lng}", "anthropogenic_emissions.{enddls,startdls}"),
     ),
     when_description="always",
     level="config_runnable",
@@ -1156,6 +1204,10 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                         site_gridid=site_gridid,
                         startdls=startdls,
                         enddls=enddls,
+                        missing_is_written=(
+                            "startdls" in anthro_emissions
+                            and "enddls" in anthro_emissions
+                        ),
                         lat=lat,
                         lng=lng,
                         dls_year=dls_year,
@@ -1338,10 +1390,8 @@ def validate_irrigation_doy(
     category="IRRIGATION",
     blocking_class="invariant",
     fix="none",
-    reads=(
-        *field_paths("sites.*.{name,gridiv}", "model.physics.water_use"),
-        *property_paths("irrigation.daywat.<weekday>"),
-    ),
+    reads=field_paths("sites.*.{name,gridiv}", "model.physics.water_use"),
+    judges_alone=property_paths("irrigation.daywat.<weekday>"),
     switch_paths=("model.physics.water_use",),
     when=lambda view: daywat_flags_read(
         resolve_water_use_code(view.physics.read("water_use", 0))
@@ -1367,16 +1417,13 @@ def validate_irrigation_weekday_flags(context) -> list[ValidationResult]:
     blocking_class="invariant",
     fix="none",
     reads=(
-        *field_paths(
-            "sites.*.{name,gridiv}",
-            "model.control.start_time",
-            "model.physics.water_use",
-        ),
-        *property_paths(
-            "irrigation.daywat.<weekday>",
-            "irrigation.{ie_end,ie_start}",
-            "lat",
-        ),
+        *field_paths("sites.*.{name,gridiv}", "model.physics.water_use"),
+        *property_paths("irrigation.daywat.<weekday>"),
+    ),
+    judges_alone=property_paths("irrigation.{ie_end,ie_start}"),
+    judges_together=(
+        *field_paths("model.control.start_time"),
+        *property_paths("irrigation.{ie_end,ie_start}", "lat"),
     ),
     depends_on=("geographic",),
     read_when_paths=("sites.*.properties.irrigation.ie_start",),
@@ -1480,9 +1527,10 @@ def validate_irrigation_parameters(context) -> List[ValidationResult]:
     blocking_class="advisory",
     fix="none",
     reads=(
-        *field_paths("sites.*.gridiv", "sites.*.initial_states.<vegetated>.alb_id"),
+        *field_paths("sites.*.gridiv"),
         *property_paths("land_cover.<vegetated>.sfr"),
     ),
+    judges_alone=field_paths("sites.*.initial_states.<vegetated>.alb_id"),
     depends_on=("land_cover",),
     when_description="active vegetated surfaces (sfr > 0)",
     level="config_runnable",
@@ -1729,6 +1777,20 @@ def _check_initial_soilstore(
                     if planned
                     else "Correct soil_store_capacity first."
                 ),
+                source=SOILSTORE_SOURCE,
+                patches=(
+                    (
+                        ConfigPatch(
+                            path=f"sites[{site_idx}].{parameter}",
+                            action="set",
+                            new_value=cap_val,
+                            old_value=None if omitted else cur_val,
+                            had_original=not omitted,
+                        ),
+                    )
+                    if planned and not fixes_applied
+                    else ()
+                ),
                 verdict="suggest" if planned else "needs_input",
             ),
         ]
@@ -1809,7 +1871,7 @@ def _control_result(
     "output_stream_chunk",
     category="MODEL_CONTROL",
     blocking_class="invariant",
-    reads=(
+    judges_together=(
         "model.control.output.stream_chunk",
         "model.control.output.freq",
         "model.control.output.timestamp_reference",
@@ -1847,7 +1909,7 @@ def validate_output_stream_chunk(context: ValidationContext) -> list[ValidationR
     "output_provisional_groups",
     category="MODEL_CONTROL",
     blocking_class="advisory",
-    reads=("model.control.output.groups", "model.control.output.include_provisional"),
+    judges_together=field_paths("model.control.output.{groups,include_provisional}"),
     codes=("output.provisional_groups",),
 )
 def validate_output_provisional_groups(
@@ -1884,7 +1946,7 @@ def validate_output_provisional_groups(
     "output_frequency_timestep",
     category="MODEL_CONTROL",
     blocking_class="invariant",
-    reads=("model.control.output.freq", "model.control.tstep"),
+    judges_together=("model.control.output.freq", "model.control.tstep"),
     codes=("output.frequency_timestep",),
 )
 def validate_output_frequency(context: ValidationContext) -> list[ValidationResult]:
@@ -1915,12 +1977,10 @@ def _uses_local_clock(view: TypedConfigView) -> bool:
     "output_daylight_timezone",
     category="MODEL_CONTROL",
     blocking_class="invariant",
-    reads=(
-        "model.control.output.timestamp_reference",
-        "sites.*.name",
-        "sites.*.properties.timezone",
-        "sites.*.properties.anthropogenic_emissions.startdls",
-        "sites.*.properties.anthropogenic_emissions.enddls",
+    reads=("sites.*.name",),
+    judges_together=(
+        *field_paths("model.control.output.timestamp_reference"),
+        *property_paths("timezone", "anthropogenic_emissions.{startdls,enddls}"),
     ),
     when=_uses_local_clock,
     when_description="output.timestamp_reference is local_standard_time or daylight",
@@ -1959,7 +2019,8 @@ def validate_output_daylight(context: ValidationContext) -> list[ValidationResul
     "net_radiation_observed_ldown_sample_forcing",
     category="MODEL_CONTROL",
     blocking_class="advisory",
-    reads=("model.physics.net_radiation", "model.control.forcing.file"),
+    reads=("model.physics.net_radiation",),
+    judges_alone=("model.control.forcing.file",),
     switch_paths=("model.physics.net_radiation",),
     when=lambda view: view.physics.code("net_radiation") == 1,
     when_description="net_radiation is {narp: {ldown: observed}}",

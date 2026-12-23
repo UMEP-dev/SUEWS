@@ -1,498 +1,204 @@
-"""Every validate route gives the loader's verdict on outdated names and forms.
+"""Validation reads a file as the loader does, also one in an outdated form.
 
-``suews validate`` and ``validate_config`` answer one question: will
-``SUEWSConfig.from_yaml`` load this file? Before gh#2671 the pre-check renamed
-outdated spellings and folded older forms itself, so a current or unlabelled
-file that the loader refuses could be reported runnable. Now the only
-conversion is the converter's, at the entry, for files labelled with an older
-schema; nothing after the entry renames or moves a value.
+A file that is labelled with an older schema is converted once, when it is read, and
+a notice says so. Nothing after that renames or moves a value (gh#2671), so an older
+form under the current label, or under none, is refused by the loader and by every
+way to validate. ``test_validator_normalise.py`` goes through all older names of the
+sample; the forms here are more than another name.
 
-Each case writes the sample configuration with one outdated name or older form
-and runs the loader and every public route on it. The check is that the route
-agrees with the loader: refused by the loader means the library reports
-``cannot_run`` and the command exits 1; loaded means neither. Two controls keep
-the test honest: the unchanged sample loads, and an outdated name in a file
-labelled with an older schema is converted and loads.
-
-What it does not cover: spellings older than a file's own label (the
-older-than-label check belongs to the conversion line, gh#2734), and inputs
-other than the sample configuration.
+This is not in a row of the rule table, because it is not about one rule, but about how
+a file is read, by the loader and by each way to validate.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 import copy
-from importlib.resources import files
+import json
 from pathlib import Path
 from typing import Any
 
 from click.testing import CliRunner
+from edited_sample import sample_with
 import pytest
 import yaml
 
 from supy.cmd.suews_cli import cli
-from supy.data_model.core._yaml_io import GraphError, safe_dump_yaml  # ruff: ignore[import-private-name]
-from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core import SUEWSConfig
+from supy.data_model.core._yaml_io import (  # ruff: ignore[import-private-name]
+    safe_dump_yaml,
+)
 from supy.data_model.validation import validate_config
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
-_SAMPLE_DIR = files("supy") / "sample_data"
-_FORCING_NAME = "Kc_2012_data_60.txt"
-_BASE = yaml.safe_load((_SAMPLE_DIR / "sample_config.yml").read_text(encoding="utf-8"))
-_RELEASE = yaml.safe_load(
-    (Path(__file__).parents[1] / "fixtures" / "release_configs" / "2026.6.5.yml").read_text(
-        encoding="utf-8"
-    )
-)
+RELEASE = Path(__file__).parents[1] / "fixtures" / "release_configs" / "2026.6.5.yml"
+CONVERTED = "schema_converted"
+UNKNOWN = "field.unknown"
+PHYSICS = "model.physics"
 
 
-def _release_config() -> dict:
-    """Use the actual reused-label release shape with the available forcing year."""
-    cfg = copy.deepcopy(_RELEASE)
-    for key in ("start_time", "end_time"):
-        cfg["model"]["control"][key] = _BASE["model"]["control"][key]
-    return cfg
+def _read(source: Any) -> dict[str, Any]:
+    return yaml.safe_load(source.read_text(encoding="utf-8"))
 
 
-def _paved(cfg: dict) -> dict:
-    return cfg["sites"][0]["properties"]["land_cover"]["paved"]
+def _older(label: str = "2026.5") -> dict[str, Any]:
+    """Return a configuration in the form of an older release, labelled as such."""
+    config = _read(RELEASE)
+    for bound in ("start_time", "end_time"):
+        config["model"]["control"][bound] = sample_with({})["model"]["control"][bound]
+    _forcing_file(config)
+    config["schema_version"] = label
+    return config
 
 
-def _soildepth(cfg: dict) -> None:
-    _paved(cfg)["soildepth"] = _paved(cfg).pop("soil_depth")
+def _physics(**changes: Any) -> Callable[[dict[str, Any]], None]:
+    return lambda config: config["model"]["physics"].update(copy.deepcopy(changes))
 
 
-def _netradiationmethod(cfg: dict) -> None:
-    physics = cfg["model"]["physics"]
-    physics["netradiationmethod"] = physics.pop("net_radiation")
-
-
-def _forcing_file(cfg: dict) -> None:
-    control = cfg["model"]["control"]
+def _forcing_file(config: dict[str, Any]) -> None:
+    control = config["model"]["control"]
     control["forcing_file"] = control.pop("forcing")["file"]
 
 
-def _nested_ohm_inc_qf(cfg: dict) -> None:
-    # The 2026.5 spelling, storage_heat.ohm_inc_qf.
-    storage = cfg["model"]["physics"]["storage_heat"]
+def _heat_in_storage(config: dict[str, Any]) -> None:
+    storage = config["model"]["physics"]["storage_heat"]
     storage["ohm_inc_qf"] = storage.pop("ohm")["include_qf"]
 
 
-def _flat_stebbs_toggle(cfg: dict) -> None:
-    # The flat master toggle that predates the nested stebbs block.
-    cfg["model"]["physics"]["stebbs"] = 0
+@pytest.mark.parametrize("labelled", [True, False])
+@pytest.mark.parametrize(
+    ("change", "findings"),
+    [
+        (_forcing_file, {("model.control.forcing_file", UNKNOWN)}),
+        (
+            _heat_in_storage,
+            {
+                (f"{PHYSICS}.storage_heat", "scheme.unknown_name"),
+                (f"{PHYSICS}.storage_heat.ohm_inc_qf", UNKNOWN),
+            },
+        ),
+        (_physics(stebbs=0), {(f"{PHYSICS}.stebbs", "value.wrong_type")}),
+        (
+            _physics(stebbs={"value": 9}),
+            {
+                (f"{PHYSICS}.stebbs.capacitance", "field.needed_by_scheme"),
+                (f"{PHYSICS}.stebbs.setpoint", "field.needed_by_scheme"),
+                (f"{PHYSICS}.stebbs.value", UNKNOWN),
+            },
+        ),
+        (_physics(stebbsmethod={"value": 0}), {(f"{PHYSICS}.stebbsmethod", UNKNOWN)}),
+        (
+            _physics(setpoint="variable"),
+            {(f"{PHYSICS}.setpoint", "field.spelling_clash")},
+        ),
+    ],
+    ids=["forcing_file", "ohm_inc_qf", "switch", "option", "stebbsmethod", "setpoint"],
+)
+def test_an_outdated_form_is_refused_where_it_stands(
+    change, findings, labelled
+) -> None:
+    config = sample_with({})
+    change(config)
+    if not labelled:
+        del config["schema_version"]
+    with pytest.raises(ValueError):
+        SUEWSConfig.from_dict(copy.deepcopy(config))
+    report = validate_config(config)
+    assert report.verdict == "cannot_run"
+    assert {(issue.yaml_path, issue.code) for issue in report.errors} >= findings
 
 
-def _flat_stebbs_toggle_unreadable(cfg: dict) -> None:
-    # The older scalar master toggle with a value no release accepted.
-    cfg["model"]["physics"]["stebbs"] = {"value": 9}
-
-
-def _stebbsmethod_beside_stebbs(cfg: dict) -> None:
-    # An older master-toggle spelling beside the current nested block.
-    cfg["model"]["physics"]["stebbsmethod"] = {"value": 0}
-
-
-def _flat_leaf_beside_stebbs(cfg: dict) -> None:
-    # An older flat STEBBS switch beside the current nested block.
-    cfg["model"]["physics"]["setpoint"] = "variable"
-
-
-def _older_leaf_inside_stebbs(cfg: dict) -> None:
-    # An older leaf spelling inside the nested block.
-    stebbs = cfg["model"]["physics"]["stebbs"]
-    stebbs["outer_cap_fraction"] = stebbs.pop("capacitance")
-
-
-def _storageheatmethod(cfg: dict) -> None:
-    physics = cfg["model"]["physics"]
-    physics["storageheatmethod"] = physics.pop("storage_heat")
-
-
-def _unchanged(cfg: dict) -> None:
-    return None
-
-
-# (name, edit, schema_version written: None drops the label, "keep" keeps it).
-_CASES: list[tuple[str, Callable[[dict], None], str | None]] = [
-    ("soildepth_unlabelled", _soildepth, None),
-    ("soildepth_current", _soildepth, "keep"),
-    ("netradiationmethod_unlabelled", _netradiationmethod, None),
-    ("forcing_file_unlabelled", _forcing_file, None),
-    ("forcing_file_current", _forcing_file, "keep"),
-    ("nested_ohm_inc_qf_unlabelled", _nested_ohm_inc_qf, None),
-    ("flat_stebbs_toggle_unlabelled", _flat_stebbs_toggle, None),
-    ("flat_stebbs_toggle_unreadable_current", _flat_stebbs_toggle_unreadable, "keep"),
-    ("stebbsmethod_beside_stebbs_current", _stebbsmethod_beside_stebbs, "keep"),
-    ("flat_leaf_beside_stebbs_current", _flat_leaf_beside_stebbs, "keep"),
-    ("older_leaf_inside_stebbs_current", _older_leaf_inside_stebbs, "keep"),
-    ("storageheatmethod_current", _storageheatmethod, "keep"),
-    # Controls: these load.
-    ("sample_unchanged", _unchanged, "keep"),
-    ("forcing_file_labelled_2026_5", _forcing_file, "2026.5"),
-]
-_LOADS = {"sample_unchanged", "forcing_file_labelled_2026_5"}
-
-# Raw YAML is needed to express merge edges without flattening them on dump.
-_MERGES = {
-    "r25_direct_self_merge": "*model",
-    "r25_sequence_self_merge": "[*model, {}]",
-    "r25_indirect_merge_cycle": "&other {<<: *model}",
-}
-_LOADS.update({"r25_direct_self_merge", "r25_sequence_self_merge"})
-
-
-_ROUTES: dict[str, list[str] | None] = {
-    "library": None,
-    "command": [],
-    "command_dev": ["--mode", "dev"],
-    "dry_run": ["--dry-run"],
-    "dry_run_apply": ["--dry-run", "--science-fixes", "apply"],
-}
-
-
-def _write(tmp_path: Path, edit: Callable[[dict], None], label: str | None) -> Path:
-    cfg: dict[str, Any] = _release_config() if label == "2026.5" else copy.deepcopy(_BASE)
-    edit(cfg)
-    if label is None:
-        cfg.pop("schema_version", None)
-    elif label != "keep":
-        cfg["schema_version"] = label
-    (tmp_path / _FORCING_NAME).write_bytes((_SAMPLE_DIR / _FORCING_NAME).read_bytes())
-    path = tmp_path / "config.yml"
-    path.write_text(safe_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
+def _older_file(folder: Path, config: dict[str, Any]) -> Path:
+    path = folder / "older.yml"
+    path.write_text(safe_dump_yaml(config, sort_keys=False), encoding="utf-8")
     return path
 
 
-def _loader_refuses(path: Path) -> bool:
-    try:
-        SUEWSConfig.from_yaml(str(path))
-    except ValueError:  # pydantic's ValidationError is a ValueError
-        return True
-    return False
-
-
-def _route_refuses(route: str, path: Path) -> bool:
-    extra = _ROUTES[route]
-    if extra is None:
-        return validate_config(path, forcing="on").verdict == "cannot_run"
-    result = CliRunner().invoke(
-        cli, ["validate", str(path), "--forcing", "on", "--format", "json", *extra]
-    )
-    if result.exception is not None and not isinstance(result.exception, SystemExit):
-        raise result.exception
-    assert result.exit_code in {0, 1}, result.output
-    return result.exit_code == 1
-
-
-def _write_case(tmp_path: Path, case: str) -> Path:
-    if case in _MERGES:
-        path = _write(tmp_path, _unchanged, "keep")
-        text = path.read_text(encoding="utf-8")
-        assert "model:\n" in text
-        merged = text.replace("model:\n", f"model: &model\n  <<: {_MERGES[case]}\n", 1)
-        path.write_text(merged, encoding="utf-8")
-        return path
-    edit, label = next((e, lab) for name, e, lab in _CASES if name == case)
-    return _write(tmp_path, edit, label)
-
-
-@pytest.fixture(scope="module", params=[name for name, _, _ in _CASES] + list(_MERGES))
-def loader_case(request, tmp_path_factory):
-    """Write each input and obtain its loader verdict once for all five routes."""
-    case = request.param
-    path = _write_case(tmp_path_factory.mktemp(case), case)
-    if case == "r25_indirect_merge_cycle":
-        with pytest.raises(GraphError, match="recursive alias"):
-            SUEWSConfig.from_yaml(str(path))
-        return case, path, True
-    return case, path, _loader_refuses(path)
-
-
-@pytest.mark.parametrize("route", tuple(_ROUTES))
-def test_route_gives_the_loader_verdict(loader_case, route: str) -> None:
-    """The route refuses exactly when the loader refuses."""
-    case, path, refused = loader_case
-    # Pin the loader side too, so a case that stops exercising a refusal
-    # (or a control that stops loading) fails here rather than passing.
-    assert refused == (case not in _LOADS)
-    if case == "r25_indirect_merge_cycle" and route == "library":
-        # Graph failures become a structured INVALID_DOCUMENT refusal on validate_config.
-        report = validate_config(path, forcing="on")
-        assert report.verdict == "cannot_run"
-        assert [i.rule_id for i in report.errors] == ["invalid_document"]
-        assert report.errors[0].verdict == "needs_input"
-        assert "recursive alias" in report.errors[0].message
-        return
-    assert _route_refuses(route, path) == refused
-
-
-@pytest.mark.parametrize("case", sorted(_LOADS))
-def test_controls_have_no_errors_on_the_library(tmp_path: Path, case: str) -> None:
-    """A control is not merely "not refused": the validator finds no error in it.
-
-    Whether it is also ``run_ready`` depends on the run-time environment (a
-    source checkout without the built bridge stops at ``config_runnable``),
-    so the verdict is pinned to the two that carry no error.
-    """
-    path = _write_case(tmp_path, case)
-    report = validate_config(path, forcing="on")
-    assert report.errors == [], [(i.code, i.message) for i in report.errors]
-    assert report.verdict in {"run_ready", "config_runnable"}
-
-
-def _sweep_sites() -> list[tuple[tuple, str, str]]:
-    from test_validator_normalise import _older_spellings, _sample  # noqa: PLC0415
-
-    return _older_spellings(_sample())
-
-
-_SWEEP = _sweep_sites()
-
-
-@pytest.mark.slow(
-    reason="Sweeps every older spelling the sample can hold (~475 loader and "
-    "validate pairs, about 12 CPU-minutes); nightly/manual validation only"
-)
-@pytest.mark.parametrize(
-    ("site", "current", "older"),
-    _SWEEP,
-    ids=[".".join(map(str, (*site, older))) for site, _, older in _SWEEP],
-)
-def test_every_older_spelling_gets_the_loader_verdict(
-    tmp_path: Path, site: tuple, current: str, older: str
-) -> None:
-    """Each older spelling the sample can hold: validate refuses as the loader does.
-
-    Sweeps the rename table over the sample (the sites
-    ``test_validator_normalise`` enumerates), one older spelling at a time,
-    on the in-memory library route; the hand-picked cases above cover the
-    other routes.
-    """
-    from test_validator_normalise import _parent  # noqa: PLC0415
-
-    cfg = copy.deepcopy(_BASE)
-    parent = _parent(cfg, site)
-    parent[older] = parent.pop(current)
-    target = tmp_path / "config.yml"
-    target.write_text(safe_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
-    refused = _loader_refuses(target)
-    assert (validate_config(cfg).verdict == "cannot_run") == refused
-
-
-def test_the_sweep_covers_most_of_the_rename_table() -> None:
-    assert len(_SWEEP) > 100
-
-
-# ---------------------------------------------------------------------------
-# The entry conversion itself: one notice, one error, every route.
-# ---------------------------------------------------------------------------
-
-_CONVERTED = "schema_converted"
-_UNREADABLE = "schema_version"
-
-
-def _cli_json(path: Path, *extra: str) -> tuple[int, dict]:
-    import json  # noqa: PLC0415
-
-    result = CliRunner().invoke(
-        cli,
-        ["validate", str(path), "--forcing", "off", "--format", "json", *extra],
-    )
-    if result.exception is not None and not isinstance(result.exception, SystemExit):
-        raise result.exception
-    return result.exit_code, json.loads(result.stdout)
-
-
-def _report_rule_ids(envelope: dict) -> list[str]:
-    report = envelope["data"]["validation_report"]
-    return [issue["rule_id"] for issue in report["findings"]]
-
-
-def test_r13_hybrid_packaged_sample_is_refused(tmp_path: Path) -> None:
-    """Changing the forcing spelling leaves current-only physics in the sample."""
-    cfg = copy.deepcopy(_BASE)
-    assert "kdown_split_method" in cfg["model"]["physics"]
-    _forcing_file(cfg)
-    cfg["schema_version"] = "2026.5"
-    path = tmp_path / "hybrid.yml"
-    path.write_text(safe_dump_yaml(cfg, sort_keys=False), encoding="utf-8")
-    reason = "no release fits. Candidates: 2026.6.5"
-    for load, source in ((SUEWSConfig.from_yaml, path), (SUEWSConfig.from_dict, cfg)):
-        with pytest.raises(ValueError) as error:
-            load(source)
-        assert reason in str(error.value)
-
-    written = validate_config(path, write_outputs=True)
-    for report in (validate_config(path), validate_config(cfg), written):
-        assert report.verdict == "cannot_run"
-        assert any(reason in issue.message for issue in report.errors), report.errors
-
-    for extra in _ROUTES.values():
-        if extra is None:
-            continue
-        exit_code, envelope = _cli_json(path, *extra)
-        assert exit_code == 1
-        assert envelope["data"]["verdict"] == "cannot_run"
-        if "--dry-run" in extra:
-            issues = envelope["errors"]
-        else:
-            issues = envelope["data"]["validation_report"]["findings"]
-        assert any(reason in issue["message"] for issue in issues), issues
-
-
-def test_library_reports_one_notice_for_an_older_label(tmp_path: Path) -> None:
-    path = _write(tmp_path, _forcing_file, "2026.5")
-    report = validate_config(path)
-    rule_ids = [issue.rule_id for issue in report.warnings]
-    assert rule_ids.count(_CONVERTED) == 1, rule_ids
-    assert report.verdict != "cannot_run"
-
-
-def test_mapping_input_is_converted_and_left_unchanged(tmp_path: Path) -> None:
-    cfg = _release_config()
-    _forcing_file(cfg)
-    before = copy.deepcopy(cfg)
-    report = validate_config(cfg)
-    assert cfg == before
-    assert sum(i.rule_id == _CONVERTED for i in report.warnings) == 1
-    assert report.verdict != "cannot_run"
-
-
-@pytest.mark.parametrize("extra", [[], ["--mode", "dev"]], ids=["public", "dev"])
-def test_command_reports_one_notice_for_an_older_label(
-    tmp_path: Path, extra: list[str]
-) -> None:
-    path = _write(tmp_path, _forcing_file, "2026.5")
-    exit_code, envelope = _cli_json(path, *extra)
-    rule_ids = _report_rule_ids(envelope)
-    assert rule_ids.count(_CONVERTED) == 1, rule_ids
-    assert exit_code == 0, envelope["errors"]
-
-
-@pytest.mark.parametrize(
-    "extra", [["--dry-run"], ["--dry-run", "--science-fixes", "apply"]]
-)
-def test_dry_run_reports_the_conversion_once(tmp_path: Path, extra: list[str]) -> None:
-    path = _write(tmp_path, _forcing_file, "2026.5")
-    exit_code, envelope = _cli_json(path, *extra)
-    messages = [
-        w if isinstance(w, str) else w.get("message", "") for w in envelope["warnings"]
-    ]
-    assert sum("labelled schema 2026.5" in m for m in messages) == 1, messages
-    assert exit_code == 0, envelope["errors"]
-
-
-def test_command_written_route_converts_an_older_label_at_the_entry(
-    tmp_path: Path,
-) -> None:
-    """The CLI command converts an older labelled file at the entry before writing."""
-    path = _write(tmp_path, _soildepth, "2026.5")
-    _exit_code, envelope = _cli_json(path, "--mode", "dev")
-    rule_ids = _report_rule_ids(envelope)
-    assert rule_ids.count(_CONVERTED) == 1, rule_ids
-    all_issues = envelope["data"]["validation_report"]["findings"]
-    assert not any(
-        issue["rule_id"] in {"schema_completeness", "pydantic_model"}
-        and (
-            "soildepth" in (issue.get("yaml_path") or "")
-            or "soildepth" in issue.get("message", "")
+def _validate(way: str, path: Path, **choices: Any) -> tuple[bool, list[Any]]:
+    """Return whether *path* is refused, and the rule, code and text of each finding."""
+    if way.startswith("library"):
+        report = validate_config(
+            path, write_outputs=way == "library_written", **choices
         )
-        for issue in all_issues
-    ), all_issues
-    updated = yaml.safe_load(
-        Path(envelope["data"]["updated_yaml"]).read_text(encoding="utf-8")
-    )
-    paved = updated["sites"][0]["properties"]["land_cover"]["paved"]
-    assert "soil_depth" in paved
-    assert "soildepth" not in paved
+        findings = [vars(issue) for issue in report.issues]
+        return report.verdict == "cannot_run", findings
+    command = ["validate", str(path), "--forcing", "off", "--format", "json"]
+    result = CliRunner().invoke(cli, command + ["--dry-run"] * (way == "dry_run"))
+    data = json.loads(result.stdout)["data"]
+    report = data["files"][0] if way == "dry_run" else data["validation_report"]
+    return result.exit_code == 1, report["findings"]
 
 
-def test_library_written_route_converts_like_the_in_memory_route(
-    tmp_path: Path,
+WAYS = ("library", "library_written", "command", "dry_run")
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_an_older_file_is_converted_once_when_it_is_read(
+    way: str, tmp_path: Path
 ) -> None:
-    path = _write(tmp_path, _soildepth, "2026.5")
-    written = validate_config(path, write_outputs=True)
-    in_memory = validate_config(path)
-    for report in (written, in_memory):
-        rule_ids = [issue.rule_id for issue in report.warnings]
-        assert rule_ids.count(_CONVERTED) == 1, rule_ids
-        assert not any(
-            issue.rule_id in {"schema_completeness", "pydantic_model"}
-            and (
-                "soildepth" in (issue.yaml_path or "")
-                or "soildepth" in issue.message
-            )
-            for issue in report.issues
-        )
+    """The refusal of another field names the label that the user wrote."""
+    config = _older("2026.1")
+    paved = config["sites"][0]["properties"]["land_cover"]["paved"]
+    paved["soildepth"] = paved.pop("soil_depth")
+    config["sites"][0]["properties"]["not_a_field"] = 123
+    refused, findings = _validate(way, _older_file(tmp_path, config))
+    assert refused
+    assert [f["rule_id"] for f in findings].count(CONVERTED) == 1
+    unknown = [f["message"] for f in findings if f["code"] == UNKNOWN]
+    assert len(unknown) == 1, unknown
+    assert "labelled 2026.1 and was converted in memory" in unknown[0]
+    updated = [_read(written) for written in tmp_path.glob("updated_*")]
+    assert len(updated) == (way in {"library_written", "command"})
+    for config in updated:
+        paved = config["sites"][0]["properties"]["land_cover"]["paved"]
+        assert "soil_depth" in paved
+        assert "soildepth" not in paved
 
 
-def test_unreadable_label_is_one_error_on_the_library(tmp_path: Path) -> None:
-    path = _write(tmp_path, _unchanged, "2099.1")
-    report = validate_config(path)
+def test_an_older_mapping_is_converted_and_left_as_it_is() -> None:
+    config = _older()
+    before = copy.deepcopy(config)
+    report = validate_config(config)
+    assert config == before
+    assert report.errors == []
+    assert [issue.rule_id for issue in report.issues].count(CONVERTED) == 1
+
+
+@pytest.mark.parametrize("way", ["library", "library_written"])
+def test_the_notice_stays_when_the_mode_ends_the_check(
+    way: str, tmp_path: Path
+) -> None:
+    config = _older()
+    config["model"]["physics"]["stebbs"]["enabled"] = True
+    path = _older_file(tmp_path, config)
+    refused, findings = _validate(way, path, continue_on_error=False)
+    assert refused
+    rule_ids = [finding["rule_id"] for finding in findings]
+    assert "experimental_features" in rule_ids
+    assert rule_ids.count(CONVERTED) == 1
+
+
+def _refused_for_its_label(config: dict[str, Any], reason: str) -> list[str]:
+    """Load and validate; return the rules that report an error."""
+    with pytest.raises(ValueError, match=reason):
+        SUEWSConfig.from_dict(copy.deepcopy(config))
+    report = validate_config(config)
     assert report.verdict == "cannot_run"
-    assert [issue.rule_id for issue in report.errors] == [_UNREADABLE]
+    assert reason in report.errors[0].message
+    return [error.rule_id for error in report.errors]
 
 
-def test_unreadable_label_is_one_error_on_the_command(
-    tmp_path: Path,
-) -> None:
-    path = _write(tmp_path, _unchanged, "2099.1")
-    exit_code, envelope = _cli_json(path, "--mode", "dev")
-    rule_ids = _report_rule_ids(envelope)
-    assert exit_code == 1
-    assert rule_ids == [_UNREADABLE], rule_ids
+def test_a_file_from_a_newer_suews_is_refused_and_not_judged() -> None:
+    """Its fields may have another meaning there, so its empty latitude is no finding."""
+    config = sample_with({"schema_version": "2099.1", "sites[0].properties.lat": None})
+    reason = "it was written by a newer SUEWS"
+    assert _refused_for_its_label(config, reason) == ["schema_version"]
 
 
-def _unknown_site_key(cfg: dict) -> None:
-    cfg["sites"][0]["properties"]["unexpected_drifted_key"] = 123
-
-
-_LABEL_HINT = "labelled 2026.1 and was converted in memory"
-
-
-def test_library_refusal_names_the_label_the_user_wrote(tmp_path: Path) -> None:
-    """The model check sees the entry's source label, as the loader does."""
-    path = _write(tmp_path, _unknown_site_key, "2026.1")
-    report = validate_config(path)
-    assert not any(i.code == "validator.schema_drift_hint" for i in report.issues)
-    hints = [i.message for i in report.issues if i.code == "field.unknown"]
-    assert len(hints) == 1, hints
-    assert _LABEL_HINT in hints[0]
-
-
-def test_command_refusal_names_the_label_the_user_wrote(
-    tmp_path: Path,
-) -> None:
-    path = _write(tmp_path, _unknown_site_key, "2026.1")
-    exit_code, envelope = _cli_json(path)
-    assert exit_code == 1
-    findings = envelope["data"]["validation_report"]["findings"]
-    hints = [
-        issue["message"]
-        for issue in findings
-        if _LABEL_HINT in issue["message"]
-    ]
-    assert len(hints) == 1, hints
-    assert "already declares the current schema version" not in hints[0]
-
-
-def _forcing_file_and_stebbs_on(cfg: dict) -> None:
-    _forcing_file(cfg)
-    cfg["model"]["physics"]["stebbs"]["enabled"] = True
-
-
-def test_written_route_keeps_the_notice_when_the_mode_gate_stops_it(
-    tmp_path: Path,
-) -> None:
-    """A run stopped by the public-mode gate still reports the conversion."""
-    path = _write(tmp_path, _forcing_file_and_stebbs_on, "2026.5")
-    in_memory = validate_config(path, continue_on_error=False)
-    written = validate_config(path, write_outputs=True, continue_on_error=False)
-    for report in (in_memory, written):
-        assert report.verdict == "cannot_run"
-        rule_ids = [issue.rule_id for issue in report.issues]
-        assert rule_ids.count(_CONVERTED) == 1, rule_ids
-        assert "experimental_features" in rule_ids, rule_ids
+def test_a_file_that_fits_no_release_is_refused() -> None:
+    """It has an older name beside fields that only the current schema has."""
+    config = sample_with({"schema_version": "2026.5"})
+    _forcing_file(config)
+    reason = "no release fits. Candidates: 2026.6.5"
+    assert _refused_for_its_label(config, reason)[0] == "schema_version"

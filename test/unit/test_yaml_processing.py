@@ -319,7 +319,7 @@ def test_phase_b_disabled_co2_clears_biogenic_parameters():
         "grass": {"resp_a": None, "resp_b": {"value": None}, "beta_bio_co2": None},
         "paved": {"sfr": 0.4},
     }
-    assert "on dectr, evetr, grass" in adjustment.reason
+    assert "on dectr, evetr, grass" in adjustment.old_value
 
 
 def test_get_mean_monthly_air_temperature_with_cru_data(cru_data_available):

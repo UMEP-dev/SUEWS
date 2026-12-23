@@ -14,7 +14,7 @@ from scripts.suews.ci_phase_metrics import (
     start_phase,
     stop_phase,
 )
-from scripts.suews.run_ci_tests import metrics_paths
+from scripts.suews.run_ci_tests import main, metrics_paths
 
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-TOOLING")]
 
@@ -191,6 +191,32 @@ def test_physics_metrics_path_and_linux_transport_are_stable(tmp_path: Path) -> 
     assert "start install" in action
     assert "{project}/scripts/suews/ci_phase_metrics.py" not in action
     assert action.count("if: always()") >= 2
+
+
+@pytest.mark.core
+@pytest.mark.parametrize("fails", ["make", "pytest", "check_bridge_manifest.py", None])
+def test_the_physics_tests_of_a_wheel_fail_with_each_of_their_parts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: str | None
+) -> None:
+    """The wheel job and the physics shards see only the exit code of this script."""
+    calls = []
+
+    def call(command: list[str], env: dict[str, str] | None = None) -> int:
+        calls.append(command)
+        return 3 if any(part.endswith(str(fails)) for part in command) else 0
+
+    monkeypatch.setattr("subprocess.call", call)
+    monkeypatch.setattr("sys.argv", ["run_ci_tests.py", str(tmp_path), "-m", "physics"])
+    monkeypatch.setenv("SUEWS_REFERENCE_LANE", "1")
+    monkeypatch.delenv("SUEWS_FORTRAN_PROBES_PREBUILT", raising=False)
+    monkeypatch.setenv("SUEWS_CI_METRICS_DIR", str(tmp_path))
+    monkeypatch.setenv("SUEWS_CI_PHASES", str(tmp_path / "phases.json"))
+    assert main() == (3 if fails else 0)
+    if fails:
+        assert any(part.endswith(fails) for part in calls[-1])
+    else:
+        assert len(calls) == 3
+        assert calls[1][-3:] == [str(tmp_path / "test"), "-m", "physics"]
 
 
 @pytest.mark.core

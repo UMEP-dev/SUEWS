@@ -1,6 +1,6 @@
 {
-  "source_ref": "ffc32aa8479f9e3101b3c78032c398612cbe7b27",
-  "source_commit": "ffc32aa8479f9e3101b3c78032c398612cbe7b27",
+  "source_ref": "https://github.com/UMEP-dev/SUEWS/pull/3143",
+  "source_commit": null,
   "source_tree": "894d65c6201a1a4fe332a3fb256aa5435c8ebfe1",
   "generator": "scripts/suews/gen_stebbs_output.py",
   "generated_date": "2026-12-23",

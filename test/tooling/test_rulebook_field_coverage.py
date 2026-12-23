@@ -20,9 +20,15 @@ from validator_field_reads import configurations, schema_fields
 
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.field_errors import RuleFinding, StructuredRuleError
+from supy.data_model.core.resolution import (
+    ParameterRelation,
+    RelationOutcome,
+    RelationRegistry,
+)
 from supy.data_model.core.type import FlexibleRefValue
 from supy.data_model.validation.catalogue import RuleMetadata, RulesRegistry
 from supy.data_model.validation.catalogue.field_paths import field_paths
+from supy.data_model.validation.derived_fields import DOC_DERIVED_DEFAULT
 from supy.data_model.validation.read_conditions import NEVER, Atom, Condition
 
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-VALID", "C-TOOLING")]
@@ -146,6 +152,72 @@ def test_the_gap_list_on_the_page_is_complete() -> None:
     listed = [field for cell in named for field in _fields_of("", cell)]
     expected = {f.path for f in coverage.field_coverage(catalogue) if f.unguarded}
     assert sorted(listed) == sorted(expected)
+
+
+def _worked_out_rows(page: str) -> dict[str, str]:
+    """Return how each field is worked out, from the table about those fields."""
+    title = "Fields whose value can be worked out"
+    section = page.split(f"{title}\n---", 1)[1].split("\nTwo kinds of value", 1)[0]
+    return {
+        field: how
+        for cell, how in re.findall(r"^   \* - ``(.+)``\n     - (.+)$", section, re.M)
+        for field in _fields_of("", cell)
+    }
+
+
+def test_the_page_says_how_each_registered_default_is_worked_out() -> None:
+    """Every default in the register reaches the table, and nothing else does."""
+    page = _page(RulesRegistry.catalogue())
+    rows = _worked_out_rows(page)
+    states = "sites.*.initial_states"
+    expected = {
+        path: f"From {DOC_DERIVED_DEFAULT[model][path.rpartition('.')[2]]}."
+        for model, paths in {
+            "StorageDrainParams": field_paths(
+                "sites.*.properties.land_cover.<surface>.storage_drain_params.store_cap"
+            ),
+            "InitialStateEvetr": (f"{states}.evetr.alb_id",),
+            "InitialStateDectr": (f"{states}.dectr.alb_id",),
+            "InitialStateGrass": (f"{states}.grass.alb_id",),
+            "OutputControl": field_paths("model.control.output.{dir,freq,groups}"),
+            "ModelControl": field_paths("model.control.{start_time,end_time}"),
+            "SUEWSConfig": ("schema_version",),
+        }.items()
+        for path in paths
+    }
+    assert rows == expected
+    marked = {
+        field
+        for block, table in _tables(page).items()
+        for cell, type_cell, *_ in table
+        if type_cell.endswith("worked out)")
+        for field in _fields_of(block, cell)
+    }
+    assert marked == set(expected)
+
+
+def _relation(path: str) -> RelationRegistry:
+    return RelationRegistry([
+        ParameterRelation(
+            relation_id="tried",
+            rule_id="tried",
+            description="Mean over the roofs.",
+            reads=(),
+            writes=(path,),
+            depends_on=(),
+            apply=lambda _: RelationOutcome(),
+        )
+    ])
+
+
+def test_a_parameter_relation_reaches_the_page(monkeypatch) -> None:
+    """A relation is listed once registered, and cannot be left out unnoticed."""
+    path = "sites.*.properties.land_cover.bldgs.alb"
+    monkeypatch.setattr(coverage, "get_default_registry", lambda: _relation(path))
+    assert _worked_out_rows(_page({}))[path] == "Mean over the roofs."
+    monkeypatch.setattr(coverage, "get_default_registry", lambda: _relation("sites"))
+    with pytest.raises(ValueError, match="write unknown fields"):
+        coverage.field_coverage({})
 
 
 def _with_value(config: dict, field: str, value: object) -> dict:

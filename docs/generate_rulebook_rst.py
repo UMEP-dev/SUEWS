@@ -872,6 +872,7 @@ _DIAGNOSTIC_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "Automatic fixes",
         (
+            "accepted_suggestion",
             "patch_conflict",
             "fix_oscillation",
             "fix_round_cap",
@@ -1022,6 +1023,7 @@ _RULE_TITLES: dict[str, str] = {
     "simulation_bounds": "Invalid start or end time",
     "seasonal_bounds_unavailable": "Start season unknown",
     "validation_initialization": "Checks could not start",
+    "accepted_suggestion": "Suggestion to accept not found or not applied",
     "patch_conflict": "Conflicting automatic fixes",
     "fix_oscillation": "Automatic fixes repeating",
     "fix_round_cap": "Automatic fix limit reached",

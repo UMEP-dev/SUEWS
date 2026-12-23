@@ -1959,6 +1959,14 @@ def _diag_clean_file(
     return _observe_report(supy.validate_config(cfg_path, mode="dev", science_fixes="off"))
 
 
+def _diag_accepted_suggestion(name: str) -> DiagnosticRunner:
+    def _run(_tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        report = supy.validate_config(_load_sample_dict(), mode="dev", accept=[name])
+        return _observe_report(report)
+
+    return _run
+
+
 def _diag_mutated_dict(
     mutate: Mutation, *, kwargs: Mapping[str, Any] | None = None
 ) -> DiagnosticRunner:
@@ -2511,6 +2519,15 @@ DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
         code="run.season_unknown",
         verdict="config_runnable",
         yaml_path="model.control.start_time",
+    ),
+    "accepted_suggestion": DiagnosticCaseSpec(
+        reports=_diag_accepted_suggestion("not a suggestion"),
+        clean=_diag_accepted_suggestion("sites[0].initial_states.paved"),
+        severity="ERROR",
+        code="validator.suggestion_not_offered",
+        verdict="incomplete",
+        allow_pathless=True,
+        finding_verdict="incomplete",
     ),
     "patch_conflict": DiagnosticCaseSpec(
         reports=_diag_fix_loop("conflict"),

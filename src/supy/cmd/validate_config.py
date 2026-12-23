@@ -63,6 +63,7 @@ def _dry_run_file(
     forcing: str,
     science_fixes: str,
     continue_on_error: bool,
+    accept: tuple[str, ...] = (),
 ) -> dict:
     """Validate *file* without publishing, as the dry run lists it.
 
@@ -81,6 +82,7 @@ def _dry_run_file(
             mode=mode,
             forcing=forcing,
             science_fixes=science_fixes,
+            accept=accept,
             continue_on_error=continue_on_error,
         ),
     )
@@ -291,6 +293,17 @@ def _emit_validation_envelope(
     help="Handle scientific transformations",
 )
 @click.option(
+    "--accept",
+    multiple=True,
+    metavar="NAME",
+    help=(
+        "Apply only the suggestion called NAME, and list the others; the names "
+        "are in the report files, and in --format json for a dry run; "
+        "repeat it for more. 'PLACE.*' takes every suggestion below PLACE. "
+        "Quote the name: it contains brackets"
+    ),
+)
+@click.option(
     "--continue-on-error/--stop-on-error",
     default=True,
     show_default=True,
@@ -309,6 +322,7 @@ def cli(
     out_format,
     forcing,
     science_fixes,
+    accept,
     continue_on_error,
 ):
     """SUEWS Configuration Validator.
@@ -317,6 +331,10 @@ def cli(
     ``--dry-run FILES...`` for the same checks without writing files;
     use ``suews schema`` for schema lifecycle operations.
     """
+    if accept and science_fixes != "suggest":
+        raise click.UsageError(
+            f"--accept cannot be combined with --science-fixes {science_fixes}."
+        )
     # Dry-run handler: the full run's entry and checks, without publishing
     # (gh#2680).
     if dry_run:
@@ -346,6 +364,7 @@ def cli(
                         mode=mode,
                         forcing=dry_run_forcing,
                         science_fixes=science_fixes,
+                        accept=accept,
                         continue_on_error=continue_on_error,
                     )
                 )
@@ -386,6 +405,7 @@ def cli(
         mode=mode,
         forcing=forcing,
         science_fixes=science_fixes,
+        accept=accept,
         out_format=out_format,
         continue_on_error=continue_on_error,
     )
@@ -486,6 +506,7 @@ def _execute_pipeline(
     science_fixes="suggest",
     out_format: str = "table",
     continue_on_error: bool = True,
+    accept: tuple[str, ...] = (),
 ):
     """Validate *file*, publish its outputs beside it and present the result.
 
@@ -538,6 +559,7 @@ def _execute_pipeline(
                     mode=mode,
                     forcing=forcing,
                     science_fixes=science_fixes,
+                    accept=accept,
                     continue_on_error=continue_on_error,
                     render_document=True,
                 ),

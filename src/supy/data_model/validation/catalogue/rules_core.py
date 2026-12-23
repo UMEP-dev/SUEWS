@@ -2092,6 +2092,22 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         kind="diagnostic",
         codes=(),
     ),
+    "accepted_suggestion": RuleMetadata(
+        rule_id="accepted_suggestion",
+        description=(
+            "Reports a name given to ``--accept`` that no suggestion for this "
+            "file has. No suggestion is then applied and no file is written. "
+            "It also warns when errors in the file kept the accepted "
+            "suggestions from being applied."
+        ),
+        category="VALIDATOR",
+        blocking_class="invariant",
+        fix="none",
+        when_description="a suggestion chosen with --accept is not offered or not applied",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("validator.suggestion_not_applied", "validator.suggestion_not_offered"),
+    ),
     "fix_loop_fingerprint": RuleMetadata(
         rule_id="fix_loop_fingerprint",
         description=(

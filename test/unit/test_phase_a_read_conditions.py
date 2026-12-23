@@ -573,7 +573,9 @@ def test_presence_omitted_physics_containers_report_authored_switches(sample, co
         and _absent_code(i)
         and i.severity == "ERROR"
     }
-    assert {f"model.physics.{name}" for name in REQUIRED_PHYSICS_OPTIONS} <= critical
+    # storage_heat is itself missing, so ohm_inc_qf is not asked for (gh#3159).
+    required = {f"model.physics.{name}" for name in REQUIRED_PHYSICS_OPTIONS}
+    assert required - critical == {"model.physics.ohm_inc_qf"}
 
 
 @pytest.mark.parametrize("enabled", [True, False])
@@ -698,7 +700,11 @@ def test_presence_historical_reports_and_scientific_fix_boundary(case, tmp_path)
         and finding.get("code")
         == absent_field_code(str(finding["yaml_path"]), unresolved=FIELD_MISSING)
     }
-    expected_critical = {f"model.physics.{name}" for name in REQUIRED_PHYSICS_OPTIONS}
+    # storage_heat is itself missing, so whether ohm_inc_qf is needed is still
+    # open and only storage_heat is asked for (gh#3159).
+    expected_critical = {
+        f"model.physics.{name}" for name in REQUIRED_PHYSICS_OPTIONS if name != "ohm_inc_qf"
+    }
     assert pre_critical == expected_critical
     final_critical = {
         i.yaml_path
@@ -753,10 +759,11 @@ def test_presence_traffic_profile_uses_model_default(sample):
     ("missing_bldgs", 21, "WARNING", "notice"),
     # Each release file also carries the 21 AnOHM land-cover keys retired in
     # gh#2907, now reported as not in the current schema (+21 each).
-    ("release_2025.10.15", 421, "FAILED", "needs_input"),
-    ("release_2025.11.20", 422, "FAILED", "needs_input"),
-    ("release_2026.1.28", 425, "FAILED", "needs_input"),
-    ("release_2026.4.3", 430, "FAILED", "needs_input"),
+    # None names storage_heat, so ohm_inc_qf is not asked for yet (gh#3159).
+    ("release_2025.10.15", 420, "FAILED", "needs_input"),
+    ("release_2025.11.20", 421, "FAILED", "needs_input"),
+    ("release_2026.1.28", 424, "FAILED", "needs_input"),
+    ("release_2026.4.3", 429, "FAILED", "needs_input"),
 ])
 @pytest.mark.parametrize("mode, science_fixes", [
     ("public", "suggest"), ("dev", "suggest"), ("public", "apply"),

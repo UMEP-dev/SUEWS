@@ -78,7 +78,7 @@ def test_inactive_keys_always_apply(document):
 
 
 @pytest.mark.parametrize("mode", ["public", "dev"])
-def test_active_checks_and_downgrade(document, mode):
+def test_active_checks_block_in_every_mode(document, mode):
     switches = document["model"]["physics"]["stebbs"]
     switches.update(enabled=True, same_albedo_wall="enabled")
     props = document["sites"][0]["properties"]
@@ -98,32 +98,29 @@ def test_active_checks_and_downgrade(document, mode):
     for rule in (BLOCKS, PROFILES, REQUIRED, SURFACES):
         result = _one(block_results, rule) if rule == BLOCKS else _one(results, rule)
         record = _one(block_records, rule) if rule == BLOCKS else _one(records, rule)
-        assert result.status == ("ERROR" if mode == "public" else "WARNING")
-        assert record.blocks == (mode == "public")
+        assert result.status == "ERROR"
+        assert record.blocks
 
 
 @pytest.mark.parametrize(
-    "prop,field,attr",
-    [("albedo", "alb", "reflectivity"), ("emissivity", "emis", "emissivity")],
+    "prop,field",
+    [("albedo", "alb"), ("emissivity", "emis")],
 )
 @pytest.mark.parametrize("facet", ["roof", "wall"])
-def test_same_surface_adapter(document, prop, field, attr, facet):
+def test_same_surface_adapter(document, prop, field, facet):
     cfg = SUEWSConfig.from_dict(document)
     key = f"same_{prop}_{facet}"
     document["model"]["physics"]["stebbs"].update(enabled=True, **{key: "enabled"})
     layers = f"{facet}s"
-    arch_key = f"{attr}_{facet}_external"
     props = document["sites"][0]["properties"]
     props["vertical_layers"][layers][0][field] = 0.01
     site = cfg.sites[0]
     setattr(getattr(site.properties.vertical_layers, layers)[0], field, 0.01)
     results = RulesRegistry.rules[SURFACES](ValidationContext(document))
     assert results[0].code == "building.same_value_layers_differ"
-    assert [
-        result.message for result in results
-    ] == cfg._validate_same_surface_property(
-        site, 0, facet, layers, field, arch_key, key, prop
-    )
+    cfg.model.physics.stebbs.enabled = True
+    setattr(cfg.model.physics.stebbs, key, 1)
+    assert [f.message for f in cfg._stebbs_findings()] == [r.message for r in results]
 
 
 def test_block_and_required_adapter(document):
@@ -135,13 +132,37 @@ def test_block_and_required_adapter(document):
     props["stebbs"]["depth_ground"] = None
     vars(site.properties.stebbs)["depth_ground"] = None
     results, _ = _run(document)
-    assert cfg._validate_stebbs(site, 0) == [_one(results, REQUIRED).message]
+    assert [f.message for f in cfg._stebbs_findings()] == [
+        _one(results, REQUIRED).message
+    ]
     props["stebbs"] = None
     vars(site.properties)["stebbs"] = None
     results, _ = _run(document)
     with pytest.raises(ValueError, match="Required field") as exc:
-        cfg.validate_stebbs_parameters()
+        cfg.validate_for_engine()
     assert _one(results, BLOCKS).message in str(exc.value)
+
+
+def test_loader_refuses_an_unknown_daylight_switch(document):
+    document["model"]["physics"]["stebbs"]["enabled"] = True
+    cfg = SUEWSConfig.from_dict(document)
+    document["sites"][0]["properties"]["stebbs"]["daylight_control"] = 2
+    assert _one(_run(document)[0], "daylight_control").code == "value.not_allowed"
+    with pytest.raises(ValueError, match="daylight_control flag must be 0"):
+        SUEWSConfig.from_dict(document)
+    cfg.sites[0].properties.stebbs.daylight_control = 2
+    with pytest.raises(ValueError, match="daylight_control flag must be 0"):
+        cfg.validate_for_engine()
+
+
+def test_a_model_finding_names_its_field_and_site(document):
+    document["model"]["physics"]["stebbs"]["enabled"] = True
+    document["sites"].append(copy.deepcopy(document["sites"][0]))
+    cfg = SUEWSConfig.from_dict(document)
+    key = "setpoint_temperature_heating_air"
+    vars(cfg.sites[1].properties.building_archetype)[key] = None
+    (finding,) = cfg._stebbs_findings()
+    assert (finding.site_index, finding.path) == (1, f"building_archetype.{key}")
 
 
 def test_active_profile_adapter(document):
@@ -154,7 +175,7 @@ def test_active_profile_adapter(document):
     )
     results, _ = _run(document)
     with pytest.raises(ValueError, match="144") as exc:
-        cfg.validate_stebbs_parameters()
+        cfg.validate_for_engine()
     assert _one(results, PROFILES).message in str(exc.value)
 
 
@@ -186,9 +207,8 @@ def test_wwr_and_capacitance_kernel():
     stebbs = dict.fromkeys(checks.STEBBS_REQUIRED_PARAMS, 0)
     arch = dict.fromkeys(checks.ARCHETYPE_INPUTS, 1)
     arch["thickness_wall"] = None
-    findings = checks.check_stebbs_required_findings
-    assert not findings(stebbs, arch, setpoint=0, capacitance=0)
-    _, _, message, _ = findings(stebbs, arch, setpoint=0, capacitance=2)[0]
+    assert checks.check_stebbs_required(stebbs, arch, capacitance=0) is None
+    _, message, _ = checks.check_stebbs_required(stebbs, arch, capacitance=2)
     assert "thickness_wall" in message
 
 
@@ -212,7 +232,9 @@ def test_existing_setpoint_rule_owns_missing_scalar(document):
     vars(site.properties.building_archetype)[key] = None
     results, _ = _run(document)
     assert REQUIRED not in [r.rule_id for r in results]
-    assert cfg._validate_stebbs(site, 0) == [_one(results, "setpoint").message]
+    assert [f.message for f in cfg._stebbs_findings()] == [
+        _one(results, "setpoint").message
+    ]
 
 
 @pytest.mark.parametrize("mode", ["public", "dev"])
@@ -805,3 +827,325 @@ def test_r20_structured_merge_preserves_independent_findings():
     merge_phase_findings([PhaseReport("B", slots), model])
     assert model.issues == [independent]
     assert all(s.verdict == "needs_input" for s in slots)
+
+
+REMOVE = object()
+_PROPS = "sites.0.properties"
+_ST = f"{_PROPS}.stebbs"
+_ARCH = f"{_PROPS}.building_archetype"
+_LAYERS = f"{_PROPS}.vertical_layers"
+_SWITCHES = "model.physics.stebbs"
+_EHC = {f"{_SWITCHES}.enabled": False, "model.physics.storage_heat": "ehc"}
+_ALL_SAME = {
+    f"{_SWITCHES}.same_{prop}_{facet}": "enabled"
+    for prop in ("albedo", "emissivity")
+    for facet in ("wall", "roof")
+}
+
+
+def _layer_values(facet, field, values):
+    return {
+        f"{_LAYERS}.{facet}.{i}.{field}.value": value for i, value in enumerate(values)
+    }
+
+
+#: The examples of gh#3154, then those a reviewer wrote from its text alone.
+#: Each is a change to the sample configuration with STEBBS on, the rule it is
+#: about, and the facts the refusal must give (None: applies, reports nothing).
+_EXAMPLES = {
+    "sample": ({}, REQUIRED, None),
+    "no_window": (
+        {
+            f"{_ARCH}.ratio_window_to_wall.value": 0,
+            f"{_ARCH}.thickness_window.value": None,
+        },
+        REQUIRED,
+        None,
+    ),
+    "walls_agree": (
+        {
+            f"{_SWITCHES}.same_albedo_wall": "enabled",
+            **_layer_values("walls", "alb", [0.345] * 3),
+        },
+        SURFACES,
+        None,
+    ),
+    "archetype_null": ({_ARCH: None}, BLOCKS, ["building_archetype"]),
+    "depth_null": ({f"{_ST}.depth_ground.value": None}, REQUIRED, ["depth_ground"]),
+    "step_null": (
+        {f"{_ST}.profile_appliance.holiday.1": None},
+        PROFILES,
+        ["profile_appliance.holiday.1 "],
+    ),
+    "walls_differ_from_archetype": (
+        {f"{_SWITCHES}.same_albedo_wall": "enabled"},
+        SURFACES,
+        ["same_albedo_wall", "walls[0]=0.5", "reflectivity_wall_external (0.345)"],
+    ),
+    "omitted_blocks": ({_ST: REMOVE, _ARCH: REMOVE}, BLOCKS, None),
+    "second_site_archetype_null": (
+        {"sites.1.properties.building_archetype": None},
+        BLOCKS,
+        ["second", "building_archetype"],
+    ),
+    "ehc_reads_only_the_indoor_temperature": (
+        {
+            **_EHC,
+            _ARCH: None,
+            f"{_ST}.depth_ground.value": None,
+            f"{_ST}.temperature_air_indoor_initial.value": -999,
+        },
+        BLOCKS,
+        None,
+    ),
+    "ehc_indoor_temperature_at_two_sites": (
+        {
+            **_EHC,
+            f"{_ST}.temperature_air_indoor_initial.value": float("nan"),
+            "sites.1.properties.stebbs.temperature_air_indoor_initial.value": None,
+        },
+        BLOCKS,
+        [
+            "KCL: stebbs.temperature_air_indoor_initial",
+            "second: stebbs.temperature_air_indoor_initial",
+        ],
+    ),
+    "ehc_block_null": (
+        {**_EHC, _ST: None},
+        BLOCKS,
+        ["properties.stebbs", "temperature_air_indoor_initial"],
+    ),
+    "no_window_as_text": (
+        {
+            f"{_ARCH}.ratio_window_to_wall.value": "0",
+            **{
+                f"{_ARCH}.{key}_window.value": None
+                for key in (
+                    "thickness",
+                    "conductivity",
+                    "density",
+                    "specific_heat_capacity",
+                )
+            },
+        },
+        REQUIRED,
+        None,
+    ),
+    "only_window": (
+        {
+            f"{_ARCH}.ratio_window_to_wall.value": 1,
+            **{
+                f"{_ARCH}.{key}_wall.value": None
+                for key in (
+                    "thickness",
+                    "conductivity",
+                    "density",
+                    "specific_heat_capacity",
+                )
+            },
+        },
+        REQUIRED,
+        None,
+    ),
+    "small_window_reads_both": (
+        {
+            f"{_ARCH}.ratio_window_to_wall.value": 0.01,
+            f"{_ARCH}.thickness_window.value": None,
+            f"{_ARCH}.thickness_wall.value": None,
+        },
+        REQUIRED,
+        ["thickness_window", "thickness_wall"],
+    ),
+    "left_to_the_option_checks": (
+        {
+            f"{_SWITCHES}.capacitance": "provided",
+            f"{_ARCH}.setpoint_temperature_heating_air.value": None,
+            f"{_ARCH}.thickness_wall_outer.value": None,
+            f"{_ARCH}.fraction_heat_capacity_wall_external.value": None,
+            f"{_ST}.threshold_lighting_illuminance.value": None,
+            f"{_ST}.temperature_threshold_shading.value": None,
+        },
+        REQUIRED,
+        None,
+    ),
+    "given_is_not_plausible": (
+        {
+            f"{_ST}.depth_ground.value": -999,
+            f"{_ST}.temperature_mains_water.value": "10.0",
+            f"{_ST}.thermal_conductivity_ground": REMOVE,
+        },
+        REQUIRED,
+        None,
+    ),
+    "empty_profile_and_odd_steps": (
+        {
+            f"{_ST}.profile_appliance": {},
+            f"{_ARCH}.profile_metabolism.working_day.72": "0.3",
+            f"{_ST}.profile_flow_hot_water.holiday.144": -999,
+        },
+        PROFILES,
+        None,
+    ),
+    "partial_profiles": (
+        {
+            f"{_ARCH}.profile_metabolism.holiday.144": REMOVE,
+            f"{_ST}.profile_appliance.working_day": REMOVE,
+        },
+        PROFILES,
+        ["profile_metabolism.holiday.144", "profile_appliance.working_day"],
+    ),
+    "constant_setpoint": (
+        {
+            f"{_ARCH}.profile_setpoint_temperature_cooling_air.working_day.144": None,
+        },
+        PROFILES,
+        None,
+    ),
+    "scheduled_setpoint": (
+        {
+            f"{_SWITCHES}.setpoint": "scheduled",
+            f"{_ARCH}.profile_setpoint_temperature_cooling_air.working_day.144": None,
+        },
+        PROFILES,
+        ["profile_setpoint_temperature_cooling_air.working_day.144"],
+    ),
+    "all_surfaces_agree": (
+        {
+            **_ALL_SAME,
+            **_layer_values("walls", "alb", [0.345, "0.345", 0.3450005]),
+            **_layer_values("roofs", "alb", [0.2] * 3),
+            f"{_ARCH}.reflectivity_roof_external.value": 0.2,
+            f"{_ARCH}.absorptivity_roof_external.value": 0.8,
+            **_layer_values("walls", "emis", [0.9] * 3),
+            **_layer_values("roofs", "emis", [0.8] * 3),
+            f"{_ARCH}.emissivity_roof_external.value": 0.8,
+        },
+        SURFACES,
+        None,
+    ),
+    "all_surfaces_disagree": (
+        {
+            **_ALL_SAME,
+            **_layer_values("walls", "alb", [0.345, 0.345, 0.345002]),
+            **_layer_values("roofs", "alb", [0.345] * 2),
+        },
+        SURFACES,
+        [
+            "same_albedo_wall",
+            "walls[2]=0.345002",
+            "same_albedo_roof",
+            "roofs[2]=0.2",
+            "same_emissivity_wall",
+            "walls[0]=0.95",
+            "emissivity_wall_external (0.9)",
+            "same_emissivity_roof",
+            "roofs[0]=0.95",
+            "emissivity_roof_external (0.9)",
+        ],
+    ),
+}
+
+_ISSUE_REFUSALS = {
+    "archetype_null",
+    "depth_null",
+    "step_null",
+    "walls_differ_from_archetype",
+}
+
+
+def _example(document, changes):
+    document["model"]["physics"]["stebbs"]["enabled"] = True
+    if any(path.startswith("sites.1.") for path in changes):
+        document["sites"].append(
+            dict(copy.deepcopy(document["sites"][0]), name="second", gridiv=2)
+        )
+    for path, value in changes.items():
+        *parents, leaf = path.split(".")
+        target = document
+        for key in parents:
+            target = target[int(key) if isinstance(target, list) else key]
+        if value is REMOVE:
+            del target[leaf]
+        else:
+            target[leaf] = value
+    return document
+
+
+@pytest.mark.parametrize(
+    "name,mode",
+    [
+        *((name, "dev") for name in _EXAMPLES),
+        # The severity is the rule's, so one refusal per rule shows public mode.
+        *((name, "public") for name in sorted(_ISSUE_REFUSALS)),
+    ],
+)
+def test_example_has_the_outcome_of_the_issue(document, name, mode):
+    changes, rule, facts = _EXAMPLES[name]
+    report = supy.validate_config(
+        _example(document, changes), mode=mode, forcing="off", science_fixes="suggest"
+    )
+    found = [i for i in report.issues if i.rule_id == rule]
+    (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule]
+    assert record["status"] == "completed"
+    if name == "sample":
+        rules = {BLOCKS, REQUIRED, PROFILES, SURFACES}
+        assert not {i.rule_id for i in report.issues} & rules
+    if facts is None:
+        assert not found
+        return
+    assert {i.severity for i in found} == {"ERROR"}
+    assert record["blocks"]
+    messages = "\n".join(i.message for i in found)
+    assert all(fact in messages for fact in facts), messages
+
+
+@pytest.mark.parametrize(
+    "changes,rule,mode",
+    [
+        ({f"{_ST}.depth_ground.value": None}, REQUIRED, "public"),
+        ({f"{_ST}.depth_ground.value": None}, REQUIRED, "dev"),
+        ({_ST: None, _ARCH: None}, BLOCKS, "public"),
+        (_ALL_SAME, SURFACES, "public"),
+    ],
+)
+def test_example_does_not_apply_with_stebbs_off(document, changes, rule, mode):
+    data = _example(document, {**changes, f"{_SWITCHES}.enabled": False})
+    report = supy.validate_config(
+        data, mode=mode, forcing="off", science_fixes="suggest"
+    )
+    (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule]
+    assert record["status"] == "not_applicable"
+    assert not [i for i in report.issues if i.rule_id == rule]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"{_ARCH}.fraction_heat_capacity_wall_external",
+        f"{_ST}.temperature_air_outdoor_initial",
+        f"{_ST}.temperature_air_indoor_initial",
+    ],
+)
+def test_dev_mode_does_not_fill_a_missing_input(document, path):
+    """The three inputs that a science suggestion could fill are errors first."""
+    data = _example(document, {f"{_SWITCHES}.enabled": True, f"{path}.value": None})
+    report = supy.validate_config(
+        data, mode="dev", forcing="off", science_fixes="apply"
+    )
+    (error,) = report.errors
+    assert error.rule_id == REQUIRED
+    assert path.rsplit(".", 1)[1] in error.message
+    assert not report.applied_fixes
+
+
+def test_export_of_a_model_from_a_state_table_is_judged(document, tmp_path):
+    """Such a model is not validated again on export, so only the rules refuse."""
+    loaded = SUEWSConfig.from_dict(
+        _example(document, {"model.physics.stebbs.enabled": True})
+    )
+    config = SUEWSConfig.from_df_state(loaded.to_df_state())
+    config.sites[0].properties.stebbs.depth_ground = None
+    target = tmp_path / "export.yml"
+    with pytest.raises(ValueError, match="depth_ground"):
+        config.to_yaml(target)
+    assert not target.exists()

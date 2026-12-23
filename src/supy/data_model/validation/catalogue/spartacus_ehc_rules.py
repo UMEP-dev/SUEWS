@@ -150,10 +150,27 @@ def validate_spartacus_inputs(context):
         "spartacus.ground_veg_missing",
         "spartacus.height_exceeds_domain",
         "spartacus.veg_above_canopy",
+        "value.out_of_range",
+        "value.wrong_order",
     ),
 )
 def validate_geometry(context):
-    """Check the radiation domain, combined occupancy and vegetation canopy."""
+    """Check the layer boundaries, the fractions in each layer and the canopy.
+
+    In ``vertical_layers``, ``height`` must start at 0, and each boundary must
+    lie above the one before it. No entry of ``veg_frac`` may be below 0
+    (#3081). Buildings and trees must fit below the top of the layers, the
+    building and vegetation fractions of a layer must not exceed 1 together,
+    and vegetation must reach the lowest layer and end at the layer that holds
+    the tallest tree.
+
+    Notes
+    -----
+    - EHC storage heat without SPARTACUS does not read these arrays.
+    - A null, a text that is no number or an array of the wrong length is left
+      to ``vertical_layer_dimensions``.
+    - An omitted array is judged at its schema default.
+    """
     view = context.view
     results = []
     if _spartacus(view):
@@ -163,7 +180,8 @@ def validate_geometry(context):
         )
         for site in view.sites:
             inputs = _inputs(site)
-            findings = checks.building_height(inputs, stebbs=enabled)
+            findings = checks.layer_boundaries(inputs)
+            findings.extend(checks.building_height(inputs, stebbs=enabled))
             findings.extend(checks.fractions(inputs))
             findings.extend(checks.canopy(inputs))
             results.extend(_result(site, f, "PHYSICS") for f in findings)
@@ -248,11 +266,10 @@ def validate_heights_agree(context):
       non-positive ``archetype_height``, ``bldgh`` or tree height leaves that
       comparison out.
     - The tree comparison is left out when no layer holds vegetation:
-      ``spartacus.lowest_layer_mismatch`` reports a ``veg_frac`` written as
-      zeros, but not one left to its schema default of zeros. It is also left
-      out when the tree is above the whole domain (``spartacus_geometry``
-      reports that). Trees below the vegetated layers are reported by
-      ``spartacus_geometry``.
+      ``spartacus.lowest_layer_mismatch`` reports a ``veg_frac`` of zeros,
+      written or left to its schema default. It is also left out when the
+      tree is above the whole domain (``spartacus_geometry`` reports that).
+      Trees below the vegetated layers are reported by ``spartacus_geometry``.
     - Where a field holds a value it never allows (a wrong type, a null or a
       number, such as a null in ``building_frac`` or a ``bldgh`` of -999), the
       whole rule waits for that site until the value is corrected. An error
@@ -347,8 +364,8 @@ def _thermal_findings(view, site):
 
 
 def _check_thermal(view):
-    # Some supplied material properties and tsfc are read even outside EHC.
-    return view.physics.code("storage_heat", 1) == 5 or any(
+    # Some supplied material properties and tsfc are read under other schemes too.
+    return _reads_thermal_layers(view) or any(
         finding for site in view.sites for finding in _thermal_findings(view, site)
     )
 
@@ -382,7 +399,10 @@ def _check_thermal(view):
     ),
     switch_paths=(_STORAGE, _NET),
     when=_check_thermal,
-    when_description="EHC active or invalid thermal inputs read by another scheme",
+    when_description=(
+        "``storage_heat`` is ``ehc``, ``dyohm``, ``dyohm_building`` or ``stebbs``, "
+        "or another scheme reads an invalid thermal input"
+    ),
     codes=(
         "field.missing",
         "field.needed_by_scheme",
@@ -393,7 +413,15 @@ def _check_thermal(view):
     ),
 )
 def validate_thermal_inputs(context):
-    """Check material layers, exposed facet soil stores and initial temperatures."""
+    """Check material layers, exposed facet soil stores and initial temperatures.
+
+    A surface whose thermal layers are read by the chosen storage heat scheme must
+    have all three lists: thickness (``dz``), conductivity (``k``) and heat capacity
+    (``rho_cp``). A missing list is an error. ``ehc`` and ``dyohm`` read them for
+    every surface, ``dyohm_building`` for ``bldgs`` only and ``stebbs`` for every
+    surface except ``bldgs``. Under ``dyohm`` and ``dyohm_building``,
+    ``dyohm_storage_inputs`` reports the lists of ``bldgs``.
+    """
     view = context.view
     return [
         _result(site, f, "PHYSICS")

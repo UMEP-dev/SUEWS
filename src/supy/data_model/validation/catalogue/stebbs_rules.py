@@ -806,7 +806,7 @@ def _findings(site, parameter, code, errors):
 @RulesRegistry.add_rule(
     "stebbs_blocks_present",
     category="MODEL_OPTIONS",
-    blocking_class="experimental_feature",
+    blocking_class="invariant",
     reads=field_paths(
         "sites.*.{name,gridiv}",
         "model.physics.stebbs.enabled",
@@ -835,7 +835,12 @@ def _findings(site, parameter, code, errors):
     ),
 )
 def check_blocks(context):
-    """Require both active STEBBS blocks, or the indoor temperature implicit EHC reads."""
+    """Require a ``stebbs`` and a ``building_archetype`` block at every site.
+
+    When STEBBS is off but the EHC storage heat scheme uses the indoor air
+    temperature as its boundary, every site needs a ``stebbs`` block whose
+    initial indoor air temperature is a finite number.
+    """
     view = context.view
     active = _active(view)
     shared = () if active else sorted(_shared(view))
@@ -860,6 +865,18 @@ def check_blocks(context):
             results.extend(_findings(site, "properties", code, [error]))
     return results
 
+
+#: The rules ``SUEWSConfig`` asks when it is loaded, exported or run.
+STEBBS_MODEL_RULES = (
+    "stebbs_blocks_present",
+    "stebbs_ten_minute_profiles_complete",
+    "stebbs_required_parameters",
+    "setpoint",
+    "internal_shading",  # ``StebbsProperties`` refuses the same values itself.
+    "rcmethod",
+    "daylight_control",
+    "same_surface_property_uniform",
+)
 
 _OMITTED = object()
 
@@ -943,7 +960,7 @@ def check_profile_keys(context):
 @RulesRegistry.add_rule(
     "stebbs_ten_minute_profiles_complete",
     category="MODEL_OPTIONS",
-    blocking_class="experimental_feature",
+    blocking_class="invariant",
     reads=field_paths(
         "sites.*.{name,gridiv}",
         "model.physics.stebbs.{enabled,setpoint}",
@@ -974,7 +991,7 @@ def check_profile_keys(context):
     ),
 )
 def check_profiles(context):
-    """Require 144 finite values on both days of each consumed profile.
+    """Require a finite number for all 144 steps of both days of each profile that is read.
 
     A supplied non-null profile that is not a mapping (such as ``[]``) is
     reported here once. An explicit ``null`` profile is left to
@@ -1054,7 +1071,7 @@ _LEFT_TO_OTHER_CHECKS = frozenset(
 @RulesRegistry.add_rule(
     "stebbs_required_parameters",
     category="MODEL_OPTIONS",
-    blocking_class="experimental_feature",
+    blocking_class="invariant",
     reads=(
         *field_paths(
             "sites.*.{name,gridiv}",
@@ -1081,7 +1098,10 @@ _LEFT_TO_OTHER_CHECKS = frozenset(
     ),
 )
 def check_required_parameters(context):
-    """Require consumed STEBBS inputs whose presence no other rule checks.
+    """Require every STEBBS and building archetype input that the selected options read.
+
+    A missing setpoint, shading input, outer layer, provided heat capacity
+    fraction or lighting threshold is reported by the rule of that option.
 
     Missing inputs such as ``depth_ground`` are reported even if the setpoint
     or capacitance option is invalid. Only checks that need the invalid
@@ -1106,21 +1126,17 @@ def check_required_parameters(context):
                 k: _parameter(site, "building_archetype", k)
                 for k in checks.ARCHETYPE_INPUTS
             }
-        for _, finding_path, error, code in checks.check_stebbs_required_findings(
-            stebbs,
-            arch,
-            setpoint=None,
-            capacitance=capacitance,
-            include_covered=False,
-        ):
-            results.extend(_findings(site, finding_path, code, [error]))
+        missing = checks.check_stebbs_required(stebbs, arch, capacitance=capacitance)
+        if missing is not None:
+            path, error, code = missing
+            results.extend(_findings(site, path, code, [error]))
     return results
 
 
 @RulesRegistry.add_rule(
     "same_surface_property_uniform",
     category="MODEL_OPTIONS",
-    blocking_class="experimental_feature",
+    blocking_class="invariant",
     reads=field_paths(
         "sites.*.{name,gridiv}",
         "model.physics.stebbs.{enabled,same_albedo_roof,same_albedo_wall,"
@@ -1161,7 +1177,12 @@ def check_required_parameters(context):
     ),
 )
 def check_uniform_surfaces(context):
-    """Require uniform wall or roof layer values equal to the archetype."""
+    """Require the same albedo or emissivity in all wall or roof layers and the archetype.
+
+    For each ``same_albedo_*`` or ``same_emissivity_*`` switch that is on, all
+    layers have one value, which equals the external reflectivity or emissivity
+    of the wall or roof in the building archetype.
+    """
     from ...core.surface import (  # ruff: ignore[import-outside-top-level]
         DEFAULT_FACET_LAYER_COUNT,
         BuildingLayer,

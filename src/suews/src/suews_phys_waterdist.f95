@@ -161,7 +161,7 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(in) :: drain_surf !Drainage of each surface type [mm]
       REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(in) :: WU_surf !external water use of each surface type [mm]
 
-      REAL(KIND(1D0)), INTENT(in) :: PipeCapacity !Capacity of pipes to transfer water
+      REAL(KIND(1D0)), INTENT(in) :: PipeCapacity !Capacity of pipes to transfer water [mm h-1]
       REAL(KIND(1D0)), INTENT(in) :: RunoffToWater !Fraction of surface runoff going to water body
       REAL(KIND(1D0)), INTENT(in) :: pin !Rain per time interval
       REAL(KIND(1D0)), INTENT(in) :: addImpervious !Water from impervious surfaces of other grids [mm] for whole surface area
@@ -402,7 +402,7 @@ CONTAINS
          !  CALL updateFlood
          CALL updateFlood( &
             is, runoff, & ! input:
-            sfr_surf, PipeCapacity, RunoffToWater, &
+            sfr_surf, PipeCapacity, RunoffToWater, nsh_real, &
             runoffAGimpervious, surplusWaterBody, runoffAGveg, runoffPipes) ! inout:
       END IF
 
@@ -440,7 +440,7 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(in) :: SnowFrac_in !needed whether storage was already calculated in snow equations
 
       ! REAL(KIND(1D0)), INTENT(in) :: NonWaterFraction !Capacity of pipes to transfer water
-      REAL(KIND(1D0)), INTENT(in) :: PipeCapacity !Capacity of pipes to transfer water
+      REAL(KIND(1D0)), INTENT(in) :: PipeCapacity !Capacity of pipes to transfer water [mm h-1]
       REAL(KIND(1D0)), INTENT(in) :: RunoffToWater !Fraction of surface runoff going to water body
       REAL(KIND(1D0)), INTENT(in) :: pin !Rain per time interval
       REAL(KIND(1D0)), INTENT(in) :: addImpervious !Water from impervious surfaces of other grids [mm] for whole surface area
@@ -451,7 +451,7 @@ CONTAINS
 
       REAL(KIND(1D0)), INTENT(out) :: runoffAGimpervious_grid !Above ground runoff from impervious surface [mm] for whole surface area
       REAL(KIND(1D0)), INTENT(out) :: runoffAGveg_grid !Above ground runoff from vegetated surfaces [mm] for whole surface area
-      REAL(KIND(1D0)), INTENT(out) :: runoffPipes_grid !Runoff in pipes [mm] for whole surface area
+      REAL(KIND(1D0)), INTENT(inout) :: runoffPipes_grid !Runoff in pipes [mm] for whole surface area; holds the inflow from other grids on entry
       REAL(KIND(1D0)), INTENT(out) :: runoffWaterBody_grid !Above ground runoff from water surface [mm] for whole surface area
       ! REAL(KIND(1D0)), INTENT(out) :: NWstate_grid !Above ground runoff from water surface [mm] for whole surface area
 
@@ -513,6 +513,11 @@ CONTAINS
       ev_shortfall_imperv = 0.0D0
       surplusWaterBody = 0
 
+      ! totals of this timestep, accumulated over the surfaces below
+      runoffAGimpervious_grid = 0.0D0
+      runoffAGveg_grid = 0.0D0
+      runoffWaterBody_grid = 0.0D0
+
       runoff_surf = 0
       state_surf_out = 0
 
@@ -525,7 +530,7 @@ CONTAINS
                runoff_surf(is) = runoff_bldg_facet
                CALL updateFlood( &
                   is, runoff_surf, & ! input:
-                  sfr_surf, PipeCapacity, RunoffToWater, &
+                  sfr_surf, PipeCapacity, RunoffToWater, nsh_real, &
                   runoffAGimpervious_grid, surplusWaterBody, runoffAGveg_grid, runoffPipes_grid) ! inout:
             END IF
          ELSEIF (SnowFrac_in(is) == 0 .AND. sfr_surf(is) > 0) THEN
@@ -822,46 +827,52 @@ CONTAINS
    !------------------------------------------------------------------------------
    SUBROUTINE updateFlood( &
       is, runoff, & ! input:
-      sfr_surf, PipeCapacity, RunoffToWater, &
+      sfr_surf, PipeCapacity, RunoffToWater, nsh_real, &
       runoffAGimpervious, surplusWaterBody, runoffAGveg, runoffPipes) ! inout:
 
       IMPLICIT NONE
 
       INTEGER, INTENT(in) :: is
-      REAL(KIND(1D0)), INTENT(in) :: sfr_surf(nsurf), runoff(nsurf), PipeCapacity, RunoffToWater
+      REAL(KIND(1D0)), INTENT(in) :: sfr_surf(nsurf), runoff(nsurf), RunoffToWater
+      REAL(KIND(1D0)), INTENT(in) :: PipeCapacity ! capacity of pipes to transfer water [mm h-1]
+      REAL(KIND(1D0)), INTENT(in) :: nsh_real ! number of timesteps per hour
       REAL(KIND(1D0)), INTENT(inout) :: runoffAGimpervious, surplusWaterBody, runoffAGveg, runoffPipes
+
+      REAL(KIND(1D0)) :: capacity ! water the pipes can take in one timestep [mm]
+
+      capacity = PipeCapacity/nsh_real
 
       ! Add runoff to pipes
       runoffPipes = runoffPipes + (runoff(is)*sfr_surf(is))
 
       ! If pipe capacity is full, surface runoff occurs
       ! N.B. this will happen each loop (replicates pipes filling up)
-      IF (runoffPipes > PipeCapacity) THEN
+      IF (runoffPipes > capacity) THEN
 
          !------Paved and building surface
          IF (is == PavSurf .OR. is == BldgSurf) THEN
             IF (sfr_surf(WaterSurf) > 0.0000001) THEN
                ! If there is some water present, the water surface will take some of the flood water (fraction RunoffToWater)
                ! RunoffToWater is specified in SUEWS_SiteSelect.txt
-               runoffAGimpervious = runoffAGimpervious + (runoffPipes - PipeCapacity)*(1 - RunoffToWater)
-               surplusWaterBody = surplusWaterBody + (runoffPipes - PipeCapacity)*RunoffToWater
+               runoffAGimpervious = runoffAGimpervious + (runoffPipes - capacity)*(1 - RunoffToWater)
+               surplusWaterBody = surplusWaterBody + (runoffPipes - capacity)*RunoffToWater
             ELSE
                ! Otherwise, all flood water must go to runoff
-               runoffAGimpervious = runoffAGimpervious + (runoffPipes - PipeCapacity)
+               runoffAGimpervious = runoffAGimpervious + (runoffPipes - capacity)
             END IF
             !------other surfaces
          ELSEIF (is >= ConifSurf .AND. is <= BSoilSurf) THEN
             IF (sfr_surf(WaterSurf) > 0.0000001) THEN
                ! If there is some water present, the water surface will take some of the flood water (fraction RunoffToWater)
-               runoffAGveg = runoffAGveg + (runoffPipes - PipeCapacity)*(1 - RunoffToWater)
-               surplusWaterBody = surplusWaterBody + (runoffPipes - PipeCapacity)*RunoffToWater
+               runoffAGveg = runoffAGveg + (runoffPipes - capacity)*(1 - RunoffToWater)
+               surplusWaterBody = surplusWaterBody + (runoffPipes - capacity)*RunoffToWater
             ELSE
                ! Otherwise, all flood water must go to runoff
-               runoffAGveg = runoffAGveg + (runoffPipes - PipeCapacity)
+               runoffAGveg = runoffAGveg + (runoffPipes - capacity)
             END IF
          END IF
 
-         runoffPipes = PipeCapacity !Pipes are at their max capacity
+         runoffPipes = capacity !Pipes are at their max capacity
 
       END IF !If runoff exceed pipe capacity
 

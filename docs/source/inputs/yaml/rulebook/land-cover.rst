@@ -217,6 +217,10 @@ exposed roof by that roof's ``roof_albedo_dir_mult_fact``.
   mean albedo of the site, with the trees at their highest albedo.
 - SPARTACUS does not use the albedo of snow.
 
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
+
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
@@ -314,9 +318,16 @@ EHC facet and layer inputs
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``ehc_facet_inputs_present``
 
-*Applies when:* EHC active or invalid thermal inputs read by another scheme.
+*Applies when:* ``storage_heat`` is ``ehc``, ``dyohm``, ``dyohm_building`` or ``stebbs``, or another scheme reads an invalid thermal input.
 
 Check material layers, exposed facet soil stores and initial temperatures.
+
+A surface whose thermal layers are read by the chosen storage heat scheme must
+have all three lists: thickness (``dz``), conductivity (``k``) and heat capacity
+(``rho_cp``). A missing list is an error. ``ehc`` and ``dyohm`` read them for
+every surface, ``dyohm_building`` for ``bldgs`` only and ``stebbs`` for every
+surface except ``bldgs``. Under ``dyohm`` and ``dyohm_building``,
+``dyohm_storage_inputs`` reports the lists of ``bldgs``.
 
 .. container:: rulebook-refs
 
@@ -362,7 +373,9 @@ enables biogenic CO2.
   positive capacity is kept and reported as a dry start (warning). When
   the capacity is below 10 mm, zero included, a null value or one above
   the capacity (including the 150 mm default of an omitted value) is an
-  error that needs user input.
+  error that needs user input. A store from a saved state is an error
+  only above the capacity and with snow on, as described below; with snow
+  off the model moves the excess to runoff.
 - The soil store capacity of a surface with cover must not be negative.
   This applies to the paved, building, evergreen, deciduous, grass and
   bare soil surfaces, not to water, whose soil store is not used.
@@ -372,6 +385,15 @@ enables biogenic CO2.
   starts fully covered by snow (``snowfrac`` 1 and ``snowpack`` above
   zero). ``--science-fixes apply`` lowers the store to a capacity of at
   least 10 mm.
+- With SPARTACUS on, the building and the tree cover are compared with the
+  lowest entry of ``building_frac`` and ``veg_frac`` in
+  ``vertical_layers``; a difference is a non-blocking warning. A
+  ``veg_frac`` that is left out is compared with the tree cover at its
+  default of zeros, as if it were written out (#3081).
+
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
 
 .. container:: rulebook-refs
 
@@ -404,6 +426,10 @@ already be under way, so it is refused whatever ``lai_min`` is. A positive
 ``lai_min`` is suggested in its place; it is never applied. For deciduous
 trees, applying the scientific fixes replaces ``lai_id`` by the value for
 the season, so the value is only announced then.
+
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
 
 .. container:: rulebook-refs
 

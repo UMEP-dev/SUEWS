@@ -725,7 +725,7 @@
     "updated_yaml": "<tmp>/updated_bad_enum_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "f1f2d21068",
+   "envelope_digest": "cb3954cfa0",
    "envelope_keys": [
     "data",
     "data.file",
@@ -751,8 +751,8 @@
     "warnings"
    ],
    "errors": [
-    "ERROR|1001|model.physics.net_radiation|adc14f8b17",
-    "ERROR|1001|sites[0].properties.land_cover.paved.sfr|dabc51f985"
+    "ERROR|1001|sites[0].properties.land_cover.paved.sfr|dabc51f985",
+    "ERROR|1003|model.physics.net_radiation|adc14f8b17"
    ],
    "exit_code": 1,
    "input_unchanged": true,
@@ -881,7 +881,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "d65c1434b4",
+   "report_digest": "a810305d68",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -952,7 +952,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "d65c1434b4",
+   "report_digest": "a810305d68",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -1196,6 +1196,7 @@
       "yaml_path": "sites[0].properties.land_cover.bldgs.faibldg"
      },
      {
+      "accept_as": "sites[0].initial_states.paved",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -1212,6 +1213,7 @@
       "yaml_path": "sites[0].initial_states.paved"
      },
      {
+      "accept_as": "sites[0].initial_states.bldgs",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -1228,6 +1230,7 @@
       "yaml_path": "sites[0].initial_states.bldgs"
      },
      {
+      "accept_as": "sites[0].initial_states.evetr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -1244,6 +1247,7 @@
       "yaml_path": "sites[0].initial_states.evetr"
      },
      {
+      "accept_as": "sites[0].initial_states.dectr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -1260,6 +1264,7 @@
       "yaml_path": "sites[0].initial_states.dectr"
      },
      {
+      "accept_as": "sites[0].initial_states.grass",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -1276,6 +1281,7 @@
       "yaml_path": "sites[0].initial_states.grass"
      },
      {
+      "accept_as": "sites[0].initial_states.bsoil",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -1292,6 +1298,7 @@
       "yaml_path": "sites[0].initial_states.bsoil"
      },
      {
+      "accept_as": "sites[0].initial_states.water",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -1308,6 +1315,7 @@
       "yaml_path": "sites[0].initial_states.water"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -1324,6 +1332,7 @@
       "yaml_path": "sites[0].initial_states.roofs[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -1340,6 +1349,7 @@
       "yaml_path": "sites[0].initial_states.roofs[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -1356,6 +1366,7 @@
       "yaml_path": "sites[0].initial_states.roofs[2]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -1372,6 +1383,7 @@
       "yaml_path": "sites[0].initial_states.walls[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -1388,6 +1400,7 @@
       "yaml_path": "sites[0].initial_states.walls[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -1404,6 +1417,7 @@
       "yaml_path": "sites[0].initial_states.walls[2]"
      },
      {
+      "accept_as": "sites[0].properties.stebbs",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -1420,6 +1434,7 @@
       "yaml_path": "sites[0].properties.stebbs"
      },
      {
+      "accept_as": "sites[0].properties.building_archetype",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -1436,6 +1451,7 @@
       "yaml_path": "sites[0].properties.building_archetype"
      },
      {
+      "accept_as": "sites[0].properties.anthropogenic_emissions.co2",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -1452,6 +1468,7 @@
       "yaml_path": "sites[0].properties.anthropogenic_emissions.co2"
      },
      {
+      "accept_as": "sites[0].properties.land_cover",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -1468,6 +1485,7 @@
       "yaml_path": "sites[0].properties.land_cover"
      },
      {
+      "accept_as": "sites[0].initial_states.grass.alb_id",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -1774,7 +1792,7 @@
     "updated_yaml": "<tmp>/updated_legacy_and_current.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "018999bfe9",
+   "envelope_digest": "45fbbbeee0",
    "envelope_keys": [
     "data",
     "data.file",
@@ -1862,8 +1880,8 @@
     "WARNING|1001|sites[0].properties.land_cover.evetr|993ee50a24"
    ],
    "written": {
-    "report_legacy_and_current.json": "3df74e87be",
-    "report_legacy_and_current.txt": "96a4feec8d",
+    "report_legacy_and_current.json": "b91a79b6fa",
+    "report_legacy_and_current.txt": "84145dcba2",
     "updated_legacy_and_current.yml": "3856db1cd3"
    }
   },
@@ -2366,7 +2384,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "52bc3d4f2c",
+   "report_digest": "9daba17de1",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -2456,7 +2474,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "52bc3d4f2c",
+   "report_digest": "9daba17de1",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -2572,6 +2590,7 @@
       "yaml_path": "sites[0].properties.land_cover.bldgs.faibldg"
      },
      {
+      "accept_as": "sites[0].initial_states.paved",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -2588,6 +2607,7 @@
       "yaml_path": "sites[0].initial_states.paved"
      },
      {
+      "accept_as": "sites[0].initial_states.bldgs",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -2604,6 +2624,7 @@
       "yaml_path": "sites[0].initial_states.bldgs"
      },
      {
+      "accept_as": "sites[0].initial_states.evetr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -2620,6 +2641,7 @@
       "yaml_path": "sites[0].initial_states.evetr"
      },
      {
+      "accept_as": "sites[0].initial_states.dectr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -2636,6 +2658,7 @@
       "yaml_path": "sites[0].initial_states.dectr"
      },
      {
+      "accept_as": "sites[0].initial_states.grass",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -2652,6 +2675,7 @@
       "yaml_path": "sites[0].initial_states.grass"
      },
      {
+      "accept_as": "sites[0].initial_states.bsoil",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -2668,6 +2692,7 @@
       "yaml_path": "sites[0].initial_states.bsoil"
      },
      {
+      "accept_as": "sites[0].initial_states.water",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -2684,6 +2709,7 @@
       "yaml_path": "sites[0].initial_states.water"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -2700,6 +2726,7 @@
       "yaml_path": "sites[0].initial_states.roofs[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -2716,6 +2743,7 @@
       "yaml_path": "sites[0].initial_states.roofs[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -2732,6 +2760,7 @@
       "yaml_path": "sites[0].initial_states.roofs[2]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -2748,6 +2777,7 @@
       "yaml_path": "sites[0].initial_states.walls[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -2764,6 +2794,7 @@
       "yaml_path": "sites[0].initial_states.walls[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -2780,6 +2811,7 @@
       "yaml_path": "sites[0].initial_states.walls[2]"
      },
      {
+      "accept_as": "sites[0].properties.stebbs",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -2796,6 +2828,7 @@
       "yaml_path": "sites[0].properties.stebbs"
      },
      {
+      "accept_as": "sites[0].properties.building_archetype",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -2812,6 +2845,7 @@
       "yaml_path": "sites[0].properties.building_archetype"
      },
      {
+      "accept_as": "sites[0].properties.anthropogenic_emissions.co2",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -2828,6 +2862,7 @@
       "yaml_path": "sites[0].properties.anthropogenic_emissions.co2"
      },
      {
+      "accept_as": "sites[0].properties.land_cover",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -2844,6 +2879,7 @@
       "yaml_path": "sites[0].properties.land_cover"
      },
      {
+      "accept_as": "sites[0].initial_states.grass.alb_id",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -2960,7 +2996,7 @@
     "updated_yaml": "<tmp>/updated_legacy_spellings.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "88229e256d",
+   "envelope_digest": "52dc766b50",
    "envelope_keys": [
     "data",
     "data.file",
@@ -3042,8 +3078,8 @@
     "WARNING|1001|sites[0].properties.land_cover.paved.soil_depth|a850c4d86e"
    ],
    "written": {
-    "report_legacy_spellings.json": "545d468692",
-    "report_legacy_spellings.txt": "a8d7d1df42",
+    "report_legacy_spellings.json": "8063290d6b",
+    "report_legacy_spellings.txt": "65b27b9eed",
     "updated_legacy_spellings.yml": "8543c13d3a"
    }
   },
@@ -3362,7 +3398,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "ca656926b6",
+   "report_digest": "f07f7898b7",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -3424,7 +3460,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "ca656926b6",
+   "report_digest": "f07f7898b7",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -3458,7 +3494,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "5321affa88",
+   "report_digest": "1d5fde9d61",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -3525,7 +3561,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "5321affa88",
+   "report_digest": "1d5fde9d61",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -3731,7 +3767,7 @@
     "WARNING|land_cover.surface_inactive|sites[1].properties.land_cover.bsoil|1|1|land_cover|notice|||1661cb24b9",
     "WARNING|land_cover.surface_inactive|sites[1].properties.land_cover.evetr|1|1|land_cover|notice|||0dfcb715f3"
    ],
-   "report_digest": "1e71d442f0",
+   "report_digest": "e75d3c39e0",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -3883,7 +3919,7 @@
     "WARNING|land_cover.surface_inactive|sites[1].properties.land_cover.bsoil|1|1|land_cover|notice|||1661cb24b9",
     "WARNING|land_cover.surface_inactive|sites[1].properties.land_cover.evetr|1|1|land_cover|notice|||0dfcb715f3"
    ],
-   "report_digest": "1e71d442f0",
+   "report_digest": "e75d3c39e0",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -4047,7 +4083,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "daff9c3635",
+   "report_digest": "34b13a021d",
    "verdict": "config_runnable",
    "written": {}
   },
@@ -4150,7 +4186,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "daff9c3635",
+   "report_digest": "34b13a021d",
    "verdict": "config_runnable",
    "written": {}
   }
@@ -4290,7 +4326,6 @@
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.growth_lai|0|1|biogenic_co2_inputs_present|needs_input|||0245dbe870",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_lai|0|1|biogenic_co2_inputs_present|needs_input|||1d7310058f",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_sdd|0|1|biogenic_co2_inputs_present|needs_input|||8fc05ee564",
-    "ERROR|field.needed_by_scheme|model.physics.ohm_inc_qf|||schema_completeness|needs_input|||2446a426d8",
     "ERROR|profile.incomplete|sites[0].properties.anthropogenic_emissions.heat.popprof_24hr|0|1|hourly_profile_complete|needs_input|||81581dac05",
     "ERROR|value.invalid||||pydantic_model|needs_input|||f26cda374e",
     "WARNING|field.missing|schema_version|||schema_completeness|notice|||4b6b37b385",
@@ -4696,7 +4731,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "6fc1339f70",
+   "report_digest": "8355f36646",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -4724,7 +4759,6 @@
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.growth_lai|0|1|biogenic_co2_inputs_present|needs_input|||0245dbe870",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_lai|0|1|biogenic_co2_inputs_present|needs_input|||1d7310058f",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_sdd|0|1|biogenic_co2_inputs_present|needs_input|||8fc05ee564",
-    "ERROR|field.needed_by_scheme|model.physics.ohm_inc_qf|||schema_completeness|needs_input|||2446a426d8",
     "ERROR|profile.incomplete|sites[0].properties.anthropogenic_emissions.heat.popprof_24hr|0|1|hourly_profile_complete|needs_input|||81581dac05",
     "ERROR|value.invalid||||pydantic_model|needs_input|||f26cda374e",
     "WARNING|field.missing|schema_version|||schema_completeness|notice|||4b6b37b385",
@@ -5130,7 +5164,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "6fc1339f70",
+   "report_digest": "8355f36646",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -5158,7 +5192,6 @@
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.growth_lai|0|1|biogenic_co2_inputs_present|needs_input|||0245dbe870",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_lai|0|1|biogenic_co2_inputs_present|needs_input|||1d7310058f",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_sdd|0|1|biogenic_co2_inputs_present|needs_input|||8fc05ee564",
-    "ERROR|field.needed_by_scheme|model.physics.ohm_inc_qf|||schema_completeness|needs_input|||2446a426d8",
     "ERROR|profile.incomplete|sites[0].properties.anthropogenic_emissions.heat.popprof_24hr|0|1|hourly_profile_complete|needs_input|||81581dac05",
     "ERROR|value.invalid||||pydantic_model|needs_input|||f26cda374e",
     "WARNING|field.missing|schema_version|||schema_completeness|notice|||4b6b37b385",
@@ -5564,7 +5597,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "6fc1339f70",
+   "report_digest": "8355f36646",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -5594,7 +5627,6 @@
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.growth_lai|0|1|biogenic_co2_inputs_present|needs_input|||0245dbe870",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_lai|0|1|biogenic_co2_inputs_present|needs_input|||1d7310058f",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_sdd|0|1|biogenic_co2_inputs_present|needs_input|||8fc05ee564",
-    "ERROR|field.needed_by_scheme|model.physics.ohm_inc_qf|||schema_completeness|needs_input|||2446a426d8",
     "ERROR|profile.incomplete|sites[0].properties.anthropogenic_emissions.heat.popprof_24hr|0|1|hourly_profile_complete|needs_input|||81581dac05",
     "ERROR|value.invalid||||pydantic_model|needs_input|||f26cda374e",
     "WARNING|field.missing|schema_version|||schema_completeness|notice|||4b6b37b385",
@@ -6001,7 +6033,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "a8cbe319a8",
+   "report_digest": "90dd0fd0ed",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -6029,7 +6061,6 @@
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.growth_lai|0|1|biogenic_co2_inputs_present|needs_input|||0245dbe870",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_lai|0|1|biogenic_co2_inputs_present|needs_input|||1d7310058f",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_sdd|0|1|biogenic_co2_inputs_present|needs_input|||8fc05ee564",
-    "ERROR|field.needed_by_scheme|model.physics.ohm_inc_qf|||schema_completeness|needs_input|||2446a426d8",
     "ERROR|profile.incomplete|sites[0].properties.anthropogenic_emissions.heat.popprof_24hr|0|1|hourly_profile_complete|needs_input|||81581dac05",
     "ERROR|value.invalid||||pydantic_model|needs_input|||f26cda374e",
     "WARNING|field.missing|schema_version|||schema_completeness|notice|||4b6b37b385",
@@ -6436,7 +6467,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "a8cbe319a8",
+   "report_digest": "90dd0fd0ed",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -6464,7 +6495,6 @@
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.growth_lai|0|1|biogenic_co2_inputs_present|needs_input|||0245dbe870",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_lai|0|1|biogenic_co2_inputs_present|needs_input|||1d7310058f",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_sdd|0|1|biogenic_co2_inputs_present|needs_input|||8fc05ee564",
-    "ERROR|field.needed_by_scheme|model.physics.ohm_inc_qf|||schema_completeness|needs_input|||2446a426d8",
     "ERROR|profile.incomplete|sites[0].properties.anthropogenic_emissions.heat.popprof_24hr|0|1|hourly_profile_complete|needs_input|||81581dac05",
     "ERROR|value.invalid||||pydantic_model|needs_input|||f26cda374e",
     "WARNING|field.missing|schema_version|||schema_completeness|notice|||4b6b37b385",
@@ -6871,7 +6901,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "a8cbe319a8",
+   "report_digest": "90dd0fd0ed",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -6901,7 +6931,6 @@
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.growth_lai|0|1|biogenic_co2_inputs_present|needs_input|||0245dbe870",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_lai|0|1|biogenic_co2_inputs_present|needs_input|||1d7310058f",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_sdd|0|1|biogenic_co2_inputs_present|needs_input|||8fc05ee564",
-    "ERROR|field.needed_by_scheme|model.physics.ohm_inc_qf|||schema_completeness|needs_input|||2446a426d8",
     "ERROR|profile.incomplete|sites[0].properties.anthropogenic_emissions.heat.popprof_24hr|0|1|hourly_profile_complete|needs_input|||81581dac05",
     "ERROR|value.invalid||||pydantic_model|needs_input|||f06185c48c",
     "WARNING|field.missing|schema_version|||schema_completeness|notice|||4b6b37b385",
@@ -7311,7 +7340,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "00069dd355",
+   "report_digest": "e081d3c071",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -7339,7 +7368,6 @@
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.growth_lai|0|1|biogenic_co2_inputs_present|needs_input|||0245dbe870",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_lai|0|1|biogenic_co2_inputs_present|needs_input|||1d7310058f",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_sdd|0|1|biogenic_co2_inputs_present|needs_input|||8fc05ee564",
-    "ERROR|field.needed_by_scheme|model.physics.ohm_inc_qf|||schema_completeness|needs_input|||2446a426d8",
     "ERROR|profile.incomplete|sites[0].properties.anthropogenic_emissions.heat.popprof_24hr|0|1|hourly_profile_complete|needs_input|||81581dac05",
     "ERROR|value.invalid||||pydantic_model|needs_input|||f06185c48c",
     "WARNING|field.missing|schema_version|||schema_completeness|notice|||4b6b37b385",
@@ -7749,7 +7777,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "00069dd355",
+   "report_digest": "e081d3c071",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -7777,7 +7805,6 @@
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.growth_lai|0|1|biogenic_co2_inputs_present|needs_input|||0245dbe870",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_lai|0|1|biogenic_co2_inputs_present|needs_input|||1d7310058f",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_sdd|0|1|biogenic_co2_inputs_present|needs_input|||8fc05ee564",
-    "ERROR|field.needed_by_scheme|model.physics.ohm_inc_qf|||schema_completeness|needs_input|||2446a426d8",
     "ERROR|profile.incomplete|sites[0].properties.anthropogenic_emissions.heat.popprof_24hr|0|1|hourly_profile_complete|needs_input|||81581dac05",
     "ERROR|value.invalid||||pydantic_model|needs_input|||f06185c48c",
     "WARNING|field.missing|schema_version|||schema_completeness|notice|||4b6b37b385",
@@ -8187,7 +8214,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "00069dd355",
+   "report_digest": "e081d3c071",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -8217,7 +8244,6 @@
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.growth_lai|0|1|biogenic_co2_inputs_present|needs_input|||0245dbe870",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_lai|0|1|biogenic_co2_inputs_present|needs_input|||1d7310058f",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_sdd|0|1|biogenic_co2_inputs_present|needs_input|||8fc05ee564",
-    "ERROR|field.needed_by_scheme|model.physics.ohm_inc_qf|||schema_completeness|needs_input|||2446a426d8",
     "ERROR|profile.incomplete|sites[0].properties.anthropogenic_emissions.heat.popprof_24hr|0|1|hourly_profile_complete|needs_input|||81581dac05",
     "ERROR|value.invalid||||pydantic_model|needs_input|||f06185c48c",
     "WARNING|field.missing|schema_version|||schema_completeness|notice|||4b6b37b385",
@@ -8632,7 +8658,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "dc5bc43f93",
+   "report_digest": "e6638ec5da",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -8660,7 +8686,6 @@
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.growth_lai|0|1|biogenic_co2_inputs_present|needs_input|||0245dbe870",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_lai|0|1|biogenic_co2_inputs_present|needs_input|||1d7310058f",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_sdd|0|1|biogenic_co2_inputs_present|needs_input|||8fc05ee564",
-    "ERROR|field.needed_by_scheme|model.physics.ohm_inc_qf|||schema_completeness|needs_input|||2446a426d8",
     "ERROR|profile.incomplete|sites[0].properties.anthropogenic_emissions.heat.popprof_24hr|0|1|hourly_profile_complete|needs_input|||81581dac05",
     "ERROR|value.invalid||||pydantic_model|needs_input|||f06185c48c",
     "WARNING|field.missing|schema_version|||schema_completeness|notice|||4b6b37b385",
@@ -9075,7 +9100,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "dc5bc43f93",
+   "report_digest": "e6638ec5da",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -9103,7 +9128,6 @@
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.growth_lai|0|1|biogenic_co2_inputs_present|needs_input|||0245dbe870",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_lai|0|1|biogenic_co2_inputs_present|needs_input|||1d7310058f",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_sdd|0|1|biogenic_co2_inputs_present|needs_input|||8fc05ee564",
-    "ERROR|field.needed_by_scheme|model.physics.ohm_inc_qf|||schema_completeness|needs_input|||2446a426d8",
     "ERROR|profile.incomplete|sites[0].properties.anthropogenic_emissions.heat.popprof_24hr|0|1|hourly_profile_complete|needs_input|||81581dac05",
     "ERROR|value.invalid||||pydantic_model|needs_input|||f06185c48c",
     "WARNING|field.missing|schema_version|||schema_completeness|notice|||4b6b37b385",
@@ -9518,7 +9542,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "dc5bc43f93",
+   "report_digest": "e6638ec5da",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -9595,6 +9619,7 @@
       "yaml_path": "sites[0].properties.land_cover.bldgs.faibldg"
      },
      {
+      "accept_as": "sites[0].initial_states.paved",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -9611,6 +9636,7 @@
       "yaml_path": "sites[0].initial_states.paved"
      },
      {
+      "accept_as": "sites[0].initial_states.bldgs",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -9627,6 +9653,7 @@
       "yaml_path": "sites[0].initial_states.bldgs"
      },
      {
+      "accept_as": "sites[0].initial_states.evetr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -9643,6 +9670,7 @@
       "yaml_path": "sites[0].initial_states.evetr"
      },
      {
+      "accept_as": "sites[0].initial_states.dectr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -9659,6 +9687,7 @@
       "yaml_path": "sites[0].initial_states.dectr"
      },
      {
+      "accept_as": "sites[0].initial_states.grass",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -9675,6 +9704,7 @@
       "yaml_path": "sites[0].initial_states.grass"
      },
      {
+      "accept_as": "sites[0].initial_states.bsoil",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -9691,6 +9721,7 @@
       "yaml_path": "sites[0].initial_states.bsoil"
      },
      {
+      "accept_as": "sites[0].initial_states.water",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -9707,6 +9738,7 @@
       "yaml_path": "sites[0].initial_states.water"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -9723,6 +9755,7 @@
       "yaml_path": "sites[0].initial_states.roofs[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -9739,6 +9772,7 @@
       "yaml_path": "sites[0].initial_states.roofs[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -9755,6 +9789,7 @@
       "yaml_path": "sites[0].initial_states.roofs[2]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -9771,6 +9806,7 @@
       "yaml_path": "sites[0].initial_states.walls[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -9787,6 +9823,7 @@
       "yaml_path": "sites[0].initial_states.walls[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -9803,6 +9840,7 @@
       "yaml_path": "sites[0].initial_states.walls[2]"
      },
      {
+      "accept_as": "sites[0].properties.stebbs",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -9819,6 +9857,7 @@
       "yaml_path": "sites[0].properties.stebbs"
      },
      {
+      "accept_as": "sites[0].properties.building_archetype",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -9835,6 +9874,7 @@
       "yaml_path": "sites[0].properties.building_archetype"
      },
      {
+      "accept_as": "sites[0].properties.anthropogenic_emissions.co2",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -9851,6 +9891,7 @@
       "yaml_path": "sites[0].properties.anthropogenic_emissions.co2"
      },
      {
+      "accept_as": "sites[0].properties.land_cover",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -9867,6 +9908,7 @@
       "yaml_path": "sites[0].properties.land_cover"
      },
      {
+      "accept_as": "sites[0].initial_states.grass.alb_id",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -10485,7 +10527,7 @@
     "updated_yaml": "<tmp>/updated_release_2026.6.5.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "d6b529965b",
+   "envelope_digest": "ef64dc920a",
    "envelope_keys": [
     "data",
     "data.file",
@@ -10597,8 +10639,8 @@
     "WARNING|1001|sites[0].properties.land_cover.evetr|993ee50a24"
    ],
    "written": {
-    "report_release_2026.6.5.json": "7417b7d3f9",
-    "report_release_2026.6.5.txt": "065a98cf17",
+    "report_release_2026.6.5.json": "a2551a04bd",
+    "report_release_2026.6.5.txt": "bf60059f8e",
     "updated_release_2026.6.5.yml": "31b24296dc"
    }
   },
@@ -11446,7 +11488,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "710121d311",
+   "report_digest": "a36ce48c10",
    "verdict": "config_runnable",
    "written": {}
   },
@@ -11601,7 +11643,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "710121d311",
+   "report_digest": "a36ce48c10",
    "verdict": "config_runnable",
    "written": {}
   }
@@ -11636,7 +11678,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "85513ff5bf",
+   "report_digest": "c938ee96e8",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -11725,7 +11767,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "85513ff5bf",
+   "report_digest": "c938ee96e8",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -11760,7 +11802,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "f8c330a00e",
+   "report_digest": "b77a5e7165",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -11829,7 +11871,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "f8c330a00e",
+   "report_digest": "b77a5e7165",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -11863,7 +11905,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "59bf713666",
+   "report_digest": "ee507f671d",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -11930,7 +11972,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "59bf713666",
+   "report_digest": "ee507f671d",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -12095,7 +12137,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "af0d9fd5ab",
+   "report_digest": "fa20a6be65",
    "verdict": "config_runnable",
    "written": {}
   },
@@ -12204,7 +12246,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "af0d9fd5ab",
+   "report_digest": "fa20a6be65",
    "verdict": "config_runnable",
    "written": {}
   }
@@ -12281,6 +12323,7 @@
       "yaml_path": "sites[0].properties.land_cover.bldgs.faibldg"
      },
      {
+      "accept_as": "sites[0].initial_states.paved",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -12297,6 +12340,7 @@
       "yaml_path": "sites[0].initial_states.paved"
      },
      {
+      "accept_as": "sites[0].initial_states.bldgs",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -12313,6 +12357,7 @@
       "yaml_path": "sites[0].initial_states.bldgs"
      },
      {
+      "accept_as": "sites[0].initial_states.evetr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -12329,6 +12374,7 @@
       "yaml_path": "sites[0].initial_states.evetr"
      },
      {
+      "accept_as": "sites[0].initial_states.dectr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -12345,6 +12391,7 @@
       "yaml_path": "sites[0].initial_states.dectr"
      },
      {
+      "accept_as": "sites[0].initial_states.grass",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -12361,6 +12408,7 @@
       "yaml_path": "sites[0].initial_states.grass"
      },
      {
+      "accept_as": "sites[0].initial_states.bsoil",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -12377,6 +12425,7 @@
       "yaml_path": "sites[0].initial_states.bsoil"
      },
      {
+      "accept_as": "sites[0].initial_states.water",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -12393,6 +12442,7 @@
       "yaml_path": "sites[0].initial_states.water"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -12409,6 +12459,7 @@
       "yaml_path": "sites[0].initial_states.roofs[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -12425,6 +12476,7 @@
       "yaml_path": "sites[0].initial_states.roofs[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -12441,6 +12493,7 @@
       "yaml_path": "sites[0].initial_states.roofs[2]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -12457,6 +12510,7 @@
       "yaml_path": "sites[0].initial_states.walls[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -12473,6 +12527,7 @@
       "yaml_path": "sites[0].initial_states.walls[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -12489,6 +12544,7 @@
       "yaml_path": "sites[0].initial_states.walls[2]"
      },
      {
+      "accept_as": "sites[0].properties.stebbs",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -12505,6 +12561,7 @@
       "yaml_path": "sites[0].properties.stebbs"
      },
      {
+      "accept_as": "sites[0].properties.building_archetype",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -12521,6 +12578,7 @@
       "yaml_path": "sites[0].properties.building_archetype"
      },
      {
+      "accept_as": "sites[0].properties.anthropogenic_emissions.co2",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -12537,6 +12595,7 @@
       "yaml_path": "sites[0].properties.anthropogenic_emissions.co2"
      },
      {
+      "accept_as": "sites[0].properties.land_cover",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -12553,6 +12612,7 @@
       "yaml_path": "sites[0].properties.land_cover"
      },
      {
+      "accept_as": "sites[0].initial_states.grass.alb_id",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -12859,7 +12919,7 @@
     "updated_yaml": "<tmp>/updated_sample.yml",
     "verdict": "run_ready"
    },
-   "envelope_digest": "af4a939581",
+   "envelope_digest": "bdb6b256ef",
    "envelope_keys": [
     "data",
     "data.file",
@@ -12944,8 +13004,8 @@
     "WARNING|1001|sites[0].properties.land_cover.evetr|993ee50a24"
    ],
    "written": {
-    "report_sample.json": "04c1c57a30",
-    "report_sample.txt": "3f9bb3e513",
+    "report_sample.json": "c123d2cb65",
+    "report_sample.txt": "87e8195455",
     "updated_sample.yml": "8fe83df7c4"
    }
   },
@@ -13786,6 +13846,7 @@
       "yaml_path": "sites[0].properties.land_cover.bldgs.faibldg"
      },
      {
+      "accept_as": "sites[0].initial_states.paved",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -13802,6 +13863,7 @@
       "yaml_path": "sites[0].initial_states.paved"
      },
      {
+      "accept_as": "sites[0].initial_states.bldgs",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -13818,6 +13880,7 @@
       "yaml_path": "sites[0].initial_states.bldgs"
      },
      {
+      "accept_as": "sites[0].initial_states.evetr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -13834,6 +13897,7 @@
       "yaml_path": "sites[0].initial_states.evetr"
      },
      {
+      "accept_as": "sites[0].initial_states.dectr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -13850,6 +13914,7 @@
       "yaml_path": "sites[0].initial_states.dectr"
      },
      {
+      "accept_as": "sites[0].initial_states.grass",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -13866,6 +13931,7 @@
       "yaml_path": "sites[0].initial_states.grass"
      },
      {
+      "accept_as": "sites[0].initial_states.bsoil",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -13882,6 +13948,7 @@
       "yaml_path": "sites[0].initial_states.bsoil"
      },
      {
+      "accept_as": "sites[0].initial_states.water",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -13898,6 +13965,7 @@
       "yaml_path": "sites[0].initial_states.water"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -13914,6 +13982,7 @@
       "yaml_path": "sites[0].initial_states.roofs[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -13930,6 +13999,7 @@
       "yaml_path": "sites[0].initial_states.roofs[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -13946,6 +14016,7 @@
       "yaml_path": "sites[0].initial_states.roofs[2]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -13962,6 +14033,7 @@
       "yaml_path": "sites[0].initial_states.walls[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -13978,6 +14050,7 @@
       "yaml_path": "sites[0].initial_states.walls[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -13994,6 +14067,7 @@
       "yaml_path": "sites[0].initial_states.walls[2]"
      },
      {
+      "accept_as": "sites[0].properties.stebbs",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -14010,6 +14084,7 @@
       "yaml_path": "sites[0].properties.stebbs"
      },
      {
+      "accept_as": "sites[0].properties.building_archetype",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -14026,6 +14101,7 @@
       "yaml_path": "sites[0].properties.building_archetype"
      },
      {
+      "accept_as": "sites[0].properties.anthropogenic_emissions.co2",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -14042,6 +14118,7 @@
       "yaml_path": "sites[0].properties.anthropogenic_emissions.co2"
      },
      {
+      "accept_as": "sites[0].properties.land_cover",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -14058,6 +14135,7 @@
       "yaml_path": "sites[0].properties.land_cover"
      },
      {
+      "accept_as": "sites[0].initial_states.grass.alb_id",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -14364,7 +14442,7 @@
     "updated_yaml": "<tmp>/updated_sample.yml",
     "verdict": "run_ready"
    },
-   "envelope_digest": "af4a939581",
+   "envelope_digest": "bdb6b256ef",
    "envelope_keys": [
     "data",
     "data.file",
@@ -14449,8 +14527,8 @@
     "WARNING|1001|sites[0].properties.land_cover.evetr|993ee50a24"
    ],
    "written": {
-    "report_sample.json": "04c1c57a30",
-    "report_sample.txt": "2feb773ee9",
+    "report_sample.json": "c123d2cb65",
+    "report_sample.txt": "16cf428fe0",
     "updated_sample.yml": "8fe83df7c4"
    }
   },
@@ -14525,6 +14603,7 @@
       "yaml_path": "sites[0].properties.land_cover.bldgs.faibldg"
      },
      {
+      "accept_as": "sites[0].initial_states.paved",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -14541,6 +14620,7 @@
       "yaml_path": "sites[0].initial_states.paved"
      },
      {
+      "accept_as": "sites[0].initial_states.bldgs",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -14557,6 +14637,7 @@
       "yaml_path": "sites[0].initial_states.bldgs"
      },
      {
+      "accept_as": "sites[0].initial_states.evetr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -14573,6 +14654,7 @@
       "yaml_path": "sites[0].initial_states.evetr"
      },
      {
+      "accept_as": "sites[0].initial_states.dectr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -14589,6 +14671,7 @@
       "yaml_path": "sites[0].initial_states.dectr"
      },
      {
+      "accept_as": "sites[0].initial_states.grass",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -14605,6 +14688,7 @@
       "yaml_path": "sites[0].initial_states.grass"
      },
      {
+      "accept_as": "sites[0].initial_states.bsoil",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -14621,6 +14705,7 @@
       "yaml_path": "sites[0].initial_states.bsoil"
      },
      {
+      "accept_as": "sites[0].initial_states.water",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -14637,6 +14722,7 @@
       "yaml_path": "sites[0].initial_states.water"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -14653,6 +14739,7 @@
       "yaml_path": "sites[0].initial_states.roofs[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -14669,6 +14756,7 @@
       "yaml_path": "sites[0].initial_states.roofs[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -14685,6 +14773,7 @@
       "yaml_path": "sites[0].initial_states.roofs[2]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -14701,6 +14790,7 @@
       "yaml_path": "sites[0].initial_states.walls[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -14717,6 +14807,7 @@
       "yaml_path": "sites[0].initial_states.walls[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -14733,6 +14824,7 @@
       "yaml_path": "sites[0].initial_states.walls[2]"
      },
      {
+      "accept_as": "sites[0].properties.stebbs",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -14749,6 +14841,7 @@
       "yaml_path": "sites[0].properties.stebbs"
      },
      {
+      "accept_as": "sites[0].properties.building_archetype",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -14765,6 +14858,7 @@
       "yaml_path": "sites[0].properties.building_archetype"
      },
      {
+      "accept_as": "sites[0].properties.anthropogenic_emissions.co2",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -14781,6 +14875,7 @@
       "yaml_path": "sites[0].properties.anthropogenic_emissions.co2"
      },
      {
+      "accept_as": "sites[0].properties.land_cover",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -14797,6 +14892,7 @@
       "yaml_path": "sites[0].properties.land_cover"
      },
      {
+      "accept_as": "sites[0].initial_states.grass.alb_id",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15103,7 +15199,7 @@
     "updated_yaml": "<tmp>/updated_sample.yml",
     "verdict": "config_runnable"
    },
-   "envelope_digest": "9894513e0b",
+   "envelope_digest": "a6f8a70318",
    "envelope_keys": [
     "data",
     "data.file",
@@ -15188,8 +15284,8 @@
     "WARNING|1001|sites[0].properties.land_cover.evetr|993ee50a24"
    ],
    "written": {
-    "report_sample.json": "af0d9fd5ab",
-    "report_sample.txt": "14dfc35c0a",
+    "report_sample.json": "fa20a6be65",
+    "report_sample.txt": "e5d85064cc",
     "updated_sample.yml": "8fe83df7c4"
    }
   },
@@ -15242,7 +15338,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "af0d9fd5ab",
+   "report_digest": "fa20a6be65",
    "verdict": "config_runnable",
    "written": {}
   },
@@ -15351,7 +15447,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "af0d9fd5ab",
+   "report_digest": "fa20a6be65",
    "verdict": "config_runnable",
    "written": {}
   }
@@ -15656,6 +15752,7 @@
       "yaml_path": "sites[0].properties.land_cover.bldgs.bldgh"
      },
      {
+      "accept_as": "sites[0].initial_states.paved",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15672,6 +15769,7 @@
       "yaml_path": "sites[0].initial_states.paved"
      },
      {
+      "accept_as": "sites[0].initial_states.bldgs",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15688,6 +15786,7 @@
       "yaml_path": "sites[0].initial_states.bldgs"
      },
      {
+      "accept_as": "sites[0].initial_states.evetr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15704,6 +15803,7 @@
       "yaml_path": "sites[0].initial_states.evetr"
      },
      {
+      "accept_as": "sites[0].initial_states.dectr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15720,6 +15820,7 @@
       "yaml_path": "sites[0].initial_states.dectr"
      },
      {
+      "accept_as": "sites[0].initial_states.grass",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15736,6 +15837,7 @@
       "yaml_path": "sites[0].initial_states.grass"
      },
      {
+      "accept_as": "sites[0].initial_states.bsoil",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15752,6 +15854,7 @@
       "yaml_path": "sites[0].initial_states.bsoil"
      },
      {
+      "accept_as": "sites[0].initial_states.water",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15768,6 +15871,7 @@
       "yaml_path": "sites[0].initial_states.water"
      },
      {
+      "accept_as": "sites[0].properties.stebbs.temperature_air_outdoor_initial",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15784,6 +15888,7 @@
       "yaml_path": "sites[0].properties.stebbs.temperature_air_outdoor_initial"
      },
      {
+      "accept_as": "sites[0].properties.stebbs.temperature_air_indoor_initial",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15800,6 +15905,7 @@
       "yaml_path": "sites[0].properties.stebbs.temperature_air_indoor_initial"
      },
      {
+      "accept_as": "sites[0].properties.temperature_air_month_mean_diffmax",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15816,6 +15922,7 @@
       "yaml_path": "sites[0].properties.temperature_air_month_mean_diffmax"
      },
      {
+      "accept_as": "sites[0].properties.temperature_air_annual_mean",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15832,6 +15939,7 @@
       "yaml_path": "sites[0].properties.temperature_air_annual_mean"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15848,6 +15956,7 @@
       "yaml_path": "sites[0].initial_states.roofs[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15864,6 +15973,7 @@
       "yaml_path": "sites[0].initial_states.roofs[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15880,6 +15990,7 @@
       "yaml_path": "sites[0].initial_states.roofs[2]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15896,6 +16007,7 @@
       "yaml_path": "sites[0].initial_states.walls[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15912,6 +16024,7 @@
       "yaml_path": "sites[0].initial_states.walls[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15928,6 +16041,7 @@
       "yaml_path": "sites[0].initial_states.walls[2]"
      },
      {
+      "accept_as": "sites[0].properties.anthropogenic_emissions.co2",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -15944,6 +16058,7 @@
       "yaml_path": "sites[0].properties.anthropogenic_emissions.co2"
      },
      {
+      "accept_as": "sites[0].properties.land_cover",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -15960,6 +16075,7 @@
       "yaml_path": "sites[0].properties.land_cover"
      },
      {
+      "accept_as": "sites[0].initial_states.grass.alb_id",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -15976,6 +16092,7 @@
       "yaml_path": "sites[0].initial_states.grass.alb_id"
      },
      {
+      "accept_as": "sites[0].properties.building_archetype.profile_setpoint_temperature_heating_air.working_day",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -15992,6 +16109,7 @@
       "yaml_path": "sites[0].properties.building_archetype.profile_setpoint_temperature_heating_air.working_day"
      },
      {
+      "accept_as": "sites[0].properties.building_archetype.profile_setpoint_temperature_heating_air.holiday",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -16008,6 +16126,7 @@
       "yaml_path": "sites[0].properties.building_archetype.profile_setpoint_temperature_heating_air.holiday"
      },
      {
+      "accept_as": "sites[0].properties.building_archetype.profile_setpoint_temperature_cooling_air.working_day",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -16024,6 +16143,7 @@
       "yaml_path": "sites[0].properties.building_archetype.profile_setpoint_temperature_cooling_air.working_day"
      },
      {
+      "accept_as": "sites[0].properties.building_archetype.profile_setpoint_temperature_cooling_air.holiday",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -16330,7 +16450,7 @@
     "updated_yaml": "<tmp>/updated_stebbs_on.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "fd820323fc",
+   "envelope_digest": "16c13d3197",
    "envelope_keys": [
     "data",
     "data.file",
@@ -16434,8 +16554,8 @@
     "WARNING|1001|sites[0].properties.land_cover.evetr|993ee50a24"
    ],
    "written": {
-    "report_stebbs_on.json": "6df6994549",
-    "report_stebbs_on.txt": "6edf0429d9",
+    "report_stebbs_on.json": "ef6c7c1cfc",
+    "report_stebbs_on.txt": "2c11dcb41f",
     "updated_stebbs_on.yml": "d504a3a1a4"
    }
   },
@@ -17024,7 +17144,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "f8684711e7",
+   "report_digest": "cbff986c47",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -17130,7 +17250,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24",
     "WARNING|scheme.experimental|model.physics|||experimental_features|notice|||e00342601f"
    ],
-   "report_digest": "5aab4e6bb9",
+   "report_digest": "d969080099",
    "verdict": "config_runnable",
    "written": {}
   }
@@ -17147,7 +17267,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "b3bb1617f6",
+   "report_digest": "7d4e3c02be",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -17162,7 +17282,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "b3bb1617f6",
+   "report_digest": "7d4e3c02be",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -17177,7 +17297,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "b3bb1617f6",
+   "report_digest": "7d4e3c02be",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -17871,6 +17991,7 @@
       "yaml_path": "sites[0].properties.land_cover.bldgs.faibldg"
      },
      {
+      "accept_as": "sites[0].initial_states.paved",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -17887,6 +18008,7 @@
       "yaml_path": "sites[0].initial_states.paved"
      },
      {
+      "accept_as": "sites[0].initial_states.bldgs",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -17903,6 +18025,7 @@
       "yaml_path": "sites[0].initial_states.bldgs"
      },
      {
+      "accept_as": "sites[0].initial_states.evetr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -17919,6 +18042,7 @@
       "yaml_path": "sites[0].initial_states.evetr"
      },
      {
+      "accept_as": "sites[0].initial_states.dectr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -17935,6 +18059,7 @@
       "yaml_path": "sites[0].initial_states.dectr"
      },
      {
+      "accept_as": "sites[0].initial_states.grass",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -17951,6 +18076,7 @@
       "yaml_path": "sites[0].initial_states.grass"
      },
      {
+      "accept_as": "sites[0].initial_states.bsoil",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -17967,6 +18093,7 @@
       "yaml_path": "sites[0].initial_states.bsoil"
      },
      {
+      "accept_as": "sites[0].initial_states.water",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -17983,6 +18110,7 @@
       "yaml_path": "sites[0].initial_states.water"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -17999,6 +18127,7 @@
       "yaml_path": "sites[0].initial_states.roofs[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18015,6 +18144,7 @@
       "yaml_path": "sites[0].initial_states.roofs[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18031,6 +18161,7 @@
       "yaml_path": "sites[0].initial_states.roofs[2]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18047,6 +18178,7 @@
       "yaml_path": "sites[0].initial_states.walls[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18063,6 +18195,7 @@
       "yaml_path": "sites[0].initial_states.walls[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18079,6 +18212,7 @@
       "yaml_path": "sites[0].initial_states.walls[2]"
      },
      {
+      "accept_as": "sites[0].properties.stebbs",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -18095,6 +18229,7 @@
       "yaml_path": "sites[0].properties.stebbs"
      },
      {
+      "accept_as": "sites[0].properties.building_archetype",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -18111,6 +18246,7 @@
       "yaml_path": "sites[0].properties.building_archetype"
      },
      {
+      "accept_as": "sites[0].properties.anthropogenic_emissions.co2",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -18127,6 +18263,7 @@
       "yaml_path": "sites[0].properties.anthropogenic_emissions.co2"
      },
      {
+      "accept_as": "sites[0].properties.land_cover",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -18143,6 +18280,7 @@
       "yaml_path": "sites[0].properties.land_cover"
      },
      {
+      "accept_as": "sites[0].initial_states.grass.alb_id",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18179,7 +18317,7 @@
     "updated_yaml": "<tmp>/updated_unknown_model_key.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "1f8fa2e51b",
+   "envelope_digest": "d7517fb600",
    "envelope_keys": [
     "data",
     "data.file",
@@ -18245,8 +18383,8 @@
     "WARNING|1001|sites[0].properties.land_cover.evetr|993ee50a24"
    ],
    "written": {
-    "report_unknown_model_key.json": "8da70bf530",
-    "report_unknown_model_key.txt": "886c837630",
+    "report_unknown_model_key.json": "edd309f9da",
+    "report_unknown_model_key.txt": "8ede30e50f",
     "updated_unknown_model_key.yml": "efccea3937"
    }
   },
@@ -18798,6 +18936,7 @@
       "yaml_path": "sites[0].properties.land_cover.bldgs.faibldg"
      },
      {
+      "accept_as": "sites[0].initial_states.paved",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18814,6 +18953,7 @@
       "yaml_path": "sites[0].initial_states.paved"
      },
      {
+      "accept_as": "sites[0].initial_states.bldgs",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18830,6 +18970,7 @@
       "yaml_path": "sites[0].initial_states.bldgs"
      },
      {
+      "accept_as": "sites[0].initial_states.evetr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18846,6 +18987,7 @@
       "yaml_path": "sites[0].initial_states.evetr"
      },
      {
+      "accept_as": "sites[0].initial_states.dectr",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18862,6 +19004,7 @@
       "yaml_path": "sites[0].initial_states.dectr"
      },
      {
+      "accept_as": "sites[0].initial_states.grass",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18878,6 +19021,7 @@
       "yaml_path": "sites[0].initial_states.grass"
      },
      {
+      "accept_as": "sites[0].initial_states.bsoil",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18894,6 +19038,7 @@
       "yaml_path": "sites[0].initial_states.bsoil"
      },
      {
+      "accept_as": "sites[0].initial_states.water",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18910,6 +19055,7 @@
       "yaml_path": "sites[0].initial_states.water"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18926,6 +19072,7 @@
       "yaml_path": "sites[0].initial_states.roofs[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18942,6 +19089,7 @@
       "yaml_path": "sites[0].initial_states.roofs[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.roofs[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18958,6 +19106,7 @@
       "yaml_path": "sites[0].initial_states.roofs[2]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[0]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18974,6 +19123,7 @@
       "yaml_path": "sites[0].initial_states.walls[0]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[1]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -18990,6 +19140,7 @@
       "yaml_path": "sites[0].initial_states.walls[1]"
      },
      {
+      "accept_as": "sites[0].initial_states.walls[2]",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -19006,6 +19157,7 @@
       "yaml_path": "sites[0].initial_states.walls[2]"
      },
      {
+      "accept_as": "sites[0].properties.stebbs",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -19022,6 +19174,7 @@
       "yaml_path": "sites[0].properties.stebbs"
      },
      {
+      "accept_as": "sites[0].properties.building_archetype",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -19038,6 +19191,7 @@
       "yaml_path": "sites[0].properties.building_archetype"
      },
      {
+      "accept_as": "sites[0].properties.anthropogenic_emissions.co2",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -19054,6 +19208,7 @@
       "yaml_path": "sites[0].properties.anthropogenic_emissions.co2"
      },
      {
+      "accept_as": "sites[0].properties.land_cover",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "MODEL_OPTIONS",
@@ -19070,6 +19225,7 @@
       "yaml_path": "sites[0].properties.land_cover"
      },
      {
+      "accept_as": "sites[0].initial_states.grass.alb_id",
       "action_kind": "tool_apply",
       "applied_fix": false,
       "category": "SEASONAL",
@@ -19106,7 +19262,7 @@
     "updated_yaml": "<tmp>/updated_unknown_model_key.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "1f8fa2e51b",
+   "envelope_digest": "d7517fb600",
    "envelope_keys": [
     "data",
     "data.file",
@@ -19172,8 +19328,8 @@
     "WARNING|1001|sites[0].properties.land_cover.evetr|993ee50a24"
    ],
    "written": {
-    "report_unknown_model_key.json": "8da70bf530",
-    "report_unknown_model_key.txt": "7830cf3d41",
+    "report_unknown_model_key.json": "edd309f9da",
+    "report_unknown_model_key.txt": "9e3534ee1f",
     "updated_unknown_model_key.yml": "efccea3937"
    }
   },
@@ -19205,7 +19361,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "d79f6da3d3",
+   "report_digest": "b881df09e9",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -19272,7 +19428,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "d79f6da3d3",
+   "report_digest": "b881df09e9",
    "verdict": "cannot_run",
    "written": {}
   }

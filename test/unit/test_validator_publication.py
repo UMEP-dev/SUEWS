@@ -1,5 +1,6 @@
 """Force overlapping publication and rollback without scheduler sleeps."""
 
+from contextlib import contextmanager
 import errno
 import multiprocessing
 import os
@@ -350,21 +351,28 @@ def test_output_error_message_carries_rollback_notes():
     assert str(ABCOutputError(OSError("plain"), Path("/evidence"))) == "plain"
 
 
-@pytest.mark.parametrize("previous_run", [False, True])
+@pytest.mark.parametrize("another_run", [False, True])
 @pytest.mark.parametrize("failing", ["publish_0", "publish_1", "publish_2"])
 def test_failed_publication_leaves_the_outputs_as_they_were(
-    tmp_path, failing, previous_run
+    tmp_path, failing, another_run
 ):
-    """Whichever file fails, no output of the failed run stays beside the input."""
+    """Whichever file fails, no output of the failed run stays beside the input.
+
+    What counts is what lies there once the lock is held: another run may have
+    published while this one waited.
+    """
     from supy.data_model.validation.pipeline import orchestrator
 
     workspace = tmp_path / "workspace"
     outputs = _staged_outputs(tmp_path, workspace, "sample", "candidate")
-    if previous_run:
-        for destination in outputs:
-            destination.write_bytes(f"previous: {destination.name}\n".encode())
-    before = {path: path.read_bytes() for path in outputs if path.exists()}
+    before = dict.fromkeys(outputs, b"another run\n") if another_run else {}
     original_replace = os.replace
+
+    @contextmanager
+    def lock(_report_path):
+        for destination, content in before.items():
+            destination.write_bytes(content)
+        yield
 
     def fail_one(source, destination):
         if Path(source).name == failing:
@@ -372,6 +380,7 @@ def test_failed_publication_leaves_the_outputs_as_they_were(
         original_replace(source, destination)
 
     with (
+        patch.object(orchestrator, "_abc_publication_lock", lock),
         patch.object(os, "replace", fail_one),
         pytest.raises(OSError, match="injected publication failure"),
     ):

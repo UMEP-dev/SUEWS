@@ -197,6 +197,7 @@ py.install_sources(
             'data_model/validation/readiness.py',
             'data_model/validation/engine_contract.py',
             'data_model/validation/model_judge.py',
+            'data_model/validation/saved_state.py',
             'data_model/validation/core/__init__.py',
             'data_model/validation/core/utils.py',
             'data_model/validation/core/yaml_helpers.py',

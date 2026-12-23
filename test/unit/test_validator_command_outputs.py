@@ -1,0 +1,333 @@
+"""What ``suews validate`` leaves on disk, and says, when a run does not go smoothly.
+
+A run writes three files beside the configuration: the updated YAML and the report as
+text and as JSON. They are replaced together, and a run that fails or is stopped with
+Ctrl-C puts the earlier ones back. ``test_validator_publication.py`` tests the function
+that does this. Here the whole command runs: twice at the same time, stopped at each
+stage, and on a terminal that cannot show every character.
+
+None of this is about a rule, so the rule table has no row for it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from inspect import signature
+import json
+import os
+from pathlib import Path
+import subprocess
+from types import SimpleNamespace
+from typing import Any
+
+from click.testing import CliRunner, Result
+from conftest import resolve_suews_cli_command
+from edited_sample import sample_with
+import pytest
+from rich.console import Console
+import yaml
+
+from supy.cmd import validate_config
+from supy.cmd.suews_cli import cli
+from supy.data_model.validation import engine
+from supy.data_model.validation.pipeline import orchestrator
+
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.os_compat,
+    pytest.mark.cfg,
+    pytest.mark.contract("C-VALID", "C-ERROR", "C-ISOLATION"),
+]
+
+#: Not all in ASCII or in the code page of a Windows terminal, and with what the library
+#: that prints takes for a colour.
+NAME = "caf\u00e9[red]\u7ad9"
+UPDATED, TEXT, JSON = (
+    f"updated_{NAME}.yml",
+    f"report_{NAME}.txt",
+    f"report_{NAME}.json",
+)
+
+UNCHANGED = "the earlier outputs were left as they were"
+REPLACED = "the new outputs were written, but temporary files may remain"
+UNKNOWN = "the outputs may be a mix of earlier and new files"
+
+#: The two commands publish only when both have written their files to a folder of their
+#: own. The test finds a copy of each in ``STAGED``.
+MEET_BEFORE_PUBLISHING = """
+import os, shutil, time
+from pathlib import Path
+from supy.data_model.validation.pipeline import orchestrator
+
+publish = orchestrator._publish_abc_outputs
+
+def publish_after_both_are_staged(outputs, workspace, report_path):
+    staged = Path(os.environ["STAGED"])
+    shutil.copytree(workspace, staged / f"unfinished{workspace.name}")
+    os.replace(staged / f"unfinished{workspace.name}", staged / workspace.name)
+    deadline = time.monotonic() + 120
+    while len(list(staged.glob(".suews-validate-*"))) < 2:
+        if time.monotonic() > deadline:
+            raise TimeoutError("the other command did not get this far")
+        time.sleep(0.01)
+    publish(outputs, workspace, report_path)
+
+orchestrator._publish_abc_outputs = publish_after_both_are_staged
+"""
+
+
+@pytest.fixture
+def source(tmp_path: Path) -> Path:
+    """Return a configuration that lies beside the outputs of an earlier run."""
+    folder = tmp_path / "project"
+    folder.mkdir()
+    path = folder / f"{NAME}.yml"
+    path.write_text(yaml.safe_dump(sample_with({}), sort_keys=False), encoding="utf-8")
+    for name in (UPDATED, TEXT, JSON):
+        (folder / name).write_text("earlier", encoding="utf-8")
+    return path
+
+
+def _validate(
+    *arguments: str | Path, charset: str = "utf-8", forcing: str = "off"
+) -> Result:
+    options: dict[str, Any] = {"charset": charset}
+    if "mix_stderr" in signature(CliRunner).parameters:  # Click before 8.2
+        options["mix_stderr"] = False
+    arguments = ("validate", *map(str, arguments), "--forcing", forcing)
+    return CliRunner(**options).invoke(cli, arguments)
+
+
+def _stop(*args: object, **kwargs: object) -> None:
+    raise KeyboardInterrupt("stopped by the test")
+
+
+def _put_back(source: Path) -> set[str]:
+    """Return the outputs that are those of the earlier run."""
+    names = {UPDATED, TEXT, JSON}
+    return {n for n in names if source.with_name(n).read_bytes() == b"earlier"}
+
+
+def _escaped(text: str | Path) -> str:
+    return str(text).encode("ascii", "backslashreplace").decode("ascii")
+
+
+@pytest.mark.e2e
+@pytest.mark.medium  # Two commands that run at the same time.
+def test_two_commands_at_once_leave_the_files_of_one(
+    source: Path, tmp_path: Path
+) -> None:
+    """They get different options, so that each writes other files.
+
+    Two processes seldom meet while they replace the files. That the second one waits is
+    tested with a pause in between, in ``test_validator_publication.py``.
+    """
+    staged, hooks = tmp_path / "staged", tmp_path / "hooks"
+    staged.mkdir()
+    hooks.mkdir()
+    (hooks / "sitecustomize.py").write_text(MEET_BEFORE_PUBLISHING, encoding="utf-8")
+    search = [str(hooks), *filter(None, [os.environ.get("PYTHONPATH")])]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(search), "STAGED": str(staged)}
+    configuration = source.read_bytes()
+    options = [str(source), "--forcing", "off", "--format", "json", "--science-fixes"]
+    commands = [
+        [*resolve_suews_cli_command("suews"), "validate", *options, "off"],
+        [*resolve_suews_cli_command("suews-validate"), *options, "suggest"],
+    ]
+    pipes = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True}
+    running = [subprocess.Popen(command, env=env, **pipes) for command in commands]
+    try:
+        answers = [process.communicate(timeout=180) for process in running]
+    finally:
+        for process in running:
+            process.kill()
+    assert [process.returncode for process in running] == [0, 0], answers
+
+    printed = [json.loads(out)["data"]["validation_report"] for out, _ in answers]
+    written = [
+        {path.name: path.read_bytes() for path in folder.iterdir()}
+        for folder in staged.iterdir()
+    ]
+    assert printed[0] != printed[1]
+    assert all(json.loads(files[JSON]) in printed for files in written)
+    found = {path.name: path.read_bytes() for path in source.parent.iterdir()}
+    assert found.pop(source.name) == configuration
+    assert found in written
+
+
+def _stop_at(stage: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Press Ctrl-C at one stage of writing the outputs."""
+    replace = os.replace
+
+    @contextmanager
+    def lock(report_path: Path) -> Iterator[None]:
+        if stage == "waiting for the lock":
+            _stop()
+        try:
+            yield
+        finally:
+            if stage == "releasing the lock":
+                _stop()
+
+    def replace_or_stop(file: Path, destination: Path) -> None:
+        if stage.startswith("replacing") and file.name == "publish_2":
+            _stop()
+        if stage.endswith("putting back") and file.name.startswith("previous_"):
+            _stop()
+        replace(file, destination)
+
+    monkeypatch.setattr(orchestrator, "_abc_publication_lock", lock)
+    monkeypatch.setattr(orchestrator.os, "replace", replace_or_stop)
+    if stage == "writing the report":
+        writer = SimpleNamespace(write=_stop)
+        monkeypatch.setattr(orchestrator, "JSON_REPORT_WRITER", writer)
+    if stage == "cleaning up":
+        monkeypatch.setattr(orchestrator.shutil, "rmtree", _stop)
+
+
+@pytest.mark.parametrize(
+    ("stage", "says", "put_back"),
+    [
+        ("writing the report", UNCHANGED, {UPDATED, TEXT, JSON}),
+        ("waiting for the lock", UNCHANGED, {UPDATED, TEXT, JSON}),
+        ("replacing the last file", UNCHANGED, {UPDATED, TEXT, JSON}),
+        ("replacing the last file and putting back", UNKNOWN, {JSON}),
+        ("releasing the lock", REPLACED, set()),
+        ("cleaning up", REPLACED, set()),
+    ],
+)
+def test_a_stopped_command_says_what_it_left(
+    source: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+    says: str,
+    put_back: set[str],
+) -> None:
+    _stop_at(stage, monkeypatch)
+    result = _validate(source, "--format", "json")
+    assert result.exit_code == 1
+    assert "Aborted!" in result.stderr
+    answer = json.loads(result.stdout)
+    [error] = answer["errors"]
+    assert (error["code"], error["rule_id"]) == (2003, "pipeline_exception")
+    assert "stopped by the test" in error["message"]
+    said = [text for text in (UNCHANGED, REPLACED, UNKNOWN) if text in error["message"]]
+    assert said == [says]
+    assert _put_back(source) == put_back
+    paths = [str(source.with_name(name)) for name in (TEXT, UPDATED)]
+    data = answer["data"]
+    named = [data["report_file"], data["updated_yaml"]]
+    assert named == (paths if says == REPLACED else [None, None])
+    assert data["unrestored_outputs"] == []
+    # The folder with its own copies stays, except when these are not complete.
+    kept = [str(folder) for folder in source.parent.glob(".suews-validate-*")]
+    assert len(kept) == (0 if stage == "writing the report" else 1)
+    assert data.get("evidence_dir") == (kept[0] if kept else None)
+    # The report says that the run did not finish, and why.
+    report = data["validation_report"]
+    assert (data["verdict"], report["verdict"]) == ("incomplete", "incomplete")
+    for findings in (data["findings"], report["findings"]):
+        assert [f["message"] for f in findings if f["rule_id"] == error["rule_id"]] == [
+            error["message"]
+        ]
+
+
+@pytest.mark.parametrize("out_format", ["json", "table"])
+def test_a_file_that_could_not_be_put_back_is_named(
+    source: Path, monkeypatch: pytest.MonkeyPatch, out_format: str
+) -> None:
+    """The message has the reason, and the place of a copy of its earlier content."""
+    replace = os.replace
+
+    def replace_or_fail(file: Path, destination: Path) -> None:
+        if file.name == "publish_2":
+            _stop()
+        if file.name == "previous_1":
+            raise OSError("held by another program")
+        replace(file, destination)
+
+    monkeypatch.setattr(orchestrator.os, "replace", replace_or_fail)
+    result = _validate(source, "--format", out_format)
+    assert "Aborted!" in result.stderr
+    [workspace] = source.parent.glob(".suews-validate-*")
+    lost, copy = source.with_name(TEXT), workspace / "previous_1"
+    assert _put_back(source) == {UPDATED, JSON}
+    assert copy.read_bytes() == b"earlier"
+    message = (
+        "Validation interrupted during output publication (stopped by the test); "
+        f"outputs not restored: {lost}\n"
+        f"  {lost}: held by another program (previous copy kept at {copy})"
+    )
+    if out_format == "json":
+        answer = json.loads(result.stdout)
+        assert answer["errors"][0]["message"] == message
+        assert answer["data"]["evidence_dir"] == str(workspace)
+        assert answer["data"]["unrestored_outputs"] == [
+            {"path": str(lost), "error": "held by another program", "backup": str(copy)}
+        ]
+    else:
+        assert _escaped(message) in result.stdout
+        assert f"Validation evidence: {_escaped(workspace)}\n" in result.stdout
+
+
+def test_a_command_stopped_before_it_writes_says_nothing(
+    source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(engine, "validate", _stop)
+    result = _validate(source, "--format", "json")
+    assert result.exit_code == 1
+    assert "Aborted!" in result.stderr
+    assert not result.stdout
+    assert _put_back(source) == {UPDATED, TEXT, JSON}
+    assert len([*source.parent.iterdir()]) == 4  # With the configuration.
+
+
+def test_a_name_that_the_terminal_cannot_show_is_escaped(
+    source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The names of the files, and in the table of a dry run that of a wrong key."""
+    result = _validate(source, charset="cp1252")
+    assert result.exit_code == 0, result.output
+    assert result.stdout.isascii()
+    assert "[OK] Validation completed\n" in result.stdout
+    for label, name in (("Report", TEXT), ("Updated YAML", UPDATED)):
+        assert f"{label}: {_escaped(source.with_name(name))}\n" in result.stdout
+
+    wrong = sample_with({})
+    wrong["sites"][0]["properties"][NAME] = 1
+    path = source.with_name("wrong.yml")
+    path.write_text(yaml.safe_dump(wrong), encoding="utf-8")
+    monkeypatch.setattr(validate_config, "console", Console(width=240))
+    result = _validate(source, path, "--dry-run", charset="cp1252")
+    assert result.exit_code == 1
+    assert result.stdout.isascii()
+    table = " ".join(result.stdout.split())
+    assert f"| {_escaped(source.name)} | [OK] Valid |" in table
+    issue = f"field.unknown sites[0].properties.{_escaped(NAME)}:"
+    assert f"| wrong.yml | [X] Invalid | {issue}" in table
+    assert "1/2 files valid" in result.stdout
+
+
+def test_a_command_looks_for_the_forcing_file_if_asked_to(source: Path) -> None:
+    """The file that the sample names does not lie beside this copy of it."""
+    result = _validate(source, "--format", "json", forcing="on")
+    assert result.exit_code == 1
+    [error] = json.loads(result.stdout)["errors"]
+    assert error["rule_id"] == "forcing_data"
+    assert "Kc_2012_data_60.txt" in error["message"]
+
+
+@pytest.mark.parametrize(
+    ("options", "says"),
+    [
+        (["--dry-run"], "[X] Provide one or more YAML files for --dry-run"),
+        ([], "[X] Provide exactly one YAML FILE for validation"),
+    ],
+)
+def test_a_command_without_a_file_says_what_it_needs(
+    options: list[str], says: str
+) -> None:
+    result = _validate(*options)
+    assert result.exit_code == 2
+    assert says in result.stdout

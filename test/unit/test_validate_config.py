@@ -1344,12 +1344,12 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
     }
     # gh#1456 + gh#2363: when STEBBS is off/omitted, only the non-STEBBS
     # critical physics options are required; enabling STEBBS also requires the
-    # six nested model.physics.stebbs.* leaves.
+    # six nested model.physics.stebbs.* leaves. ohm_inc_qf is not asked for
+    # while storage_heat is itself missing (gh#3159).
+    required = [name for name in REQUIRED_PHYSICS_OPTIONS if name != "ohm_inc_qf"]
     stebbs_leaf_names = set(folded_leaves("ModelPhysics", "stebbs").values())
     expected_stebbs_off = {
-        f"model.physics.{name}"
-        for name in REQUIRED_PHYSICS_OPTIONS
-        if name not in stebbs_leaf_names
+        f"model.physics.{name}" for name in required if name not in stebbs_leaf_names
     }
     assert flagged == expected_stebbs_off, (
         f"missing fields not flagged: {expected_stebbs_off - flagged}; "
@@ -1373,7 +1373,7 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
             if name in stebbs_leaf_names
             else f"model.physics.{name}"
         )
-        for name in REQUIRED_PHYSICS_OPTIONS + REQUIRED_STEBBS_SWITCHES
+        for name in (*required, *REQUIRED_STEBBS_SWITCHES)
     }
     assert flagged_on == expected_stebbs_on, (
         f"missing fields not flagged: {expected_stebbs_on - flagged_on}; "
@@ -2513,6 +2513,21 @@ def test_dry_run_envelope_code_maps_engine_findings(
 
     assert not is_valid
     assert code_name in {err.get("code_name") for err in errors}, errors
+
+
+def test_the_command_checks_against_the_current_schema_only(tmp_path: Path) -> None:
+    """``--schema-version`` let most unknown names pass, so it is gone (gh#3097)."""
+    from supy.cmd.validate_config import cli
+
+    path = tmp_path / "config.yml"
+    path.write_text("model: {}\n", encoding="utf-8")
+
+    result = CliRunner().invoke(
+        cli, ["--dry-run", "--schema-version", "2026.5", str(path)]
+    )
+
+    assert result.exit_code == 2
+    assert "No such option" in result.output
 
 
 def test_validate_single_file_reports_engine_findings(tmp_path: Path) -> None:

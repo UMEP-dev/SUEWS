@@ -1,774 +1,346 @@
-"""Public-path contracts for conditional configuration validation."""
+"""What loading a configuration refuses because of a scheme that is switched on.
 
-from importlib.resources import files
+Loading asks the same rules as ``validate_config``, but in its own way and with a text of
+its own. The rule table (``test_validator_rule_catalogue.py``) tries every rule through
+``validate_config``. Here the rules on schemes that work together are tried through
+``SUEWSConfig.from_dict``, each beside a configuration that loads. The last part is about
+the switches ``same_*`` of STEBBS, which nothing needs any more.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path
+import re
+from typing import Any
 import warnings
 
+from edited_sample import sample_with
 import pytest
-import yaml
 
 from supy import validate_config
+from supy.data_model.configuration.publisher import generate_json_schema
 from supy.data_model.core import SUEWSConfig
-from supy.data_model.core.model import (
-    StebbsPhysics,
-)
+from supy.data_model.core.model import StebbsPhysics
 from supy.data_model.core.read_when import never
-from supy.data_model.core.site import StebbsProperties
-from supy.data_model.core.type import RefValue
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID", "C-ROUNDTRIP")]
 
-
-def _sample_config():
-    """Load a fresh mutable copy of the packaged sample configuration."""
-    return yaml.safe_load(
-        files("supy")
-        .joinpath("sample_data/sample_config.yml")
-        .read_text(encoding="utf-8")
-    )
-
-
-def _site_properties(data):
-    return data["sites"][0]["properties"]
-
-
-def _enable_spartacus(data, storage_heat="ehc"):
-    """Enable SPARTACUS on the packaged sample.
-
-    SPARTACUS with buildings needs a facet-resolved storage heat method
-    (gh#1834), so the sample's OHM is replaced by ``storage_heat``: EHC by
-    default, which leaves the sample's STEBBS switch untouched.
-    """
-    data["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "observed"}}
-    data["model"]["physics"]["storage_heat"] = {"value": storage_heat}
-
-
-def _assert_public_rejection(data, *expected_fragments):
-    with pytest.raises(ValueError) as excinfo:
-        SUEWSConfig.from_dict(data)
-
-    message = str(excinfo.value)
-    assert "Critical validation failed" in message
-    for fragment in expected_fragments:
-        assert fragment in message
-
-
-def test_rsl_requires_building_frontal_area_index():
-    data = _sample_config()
-    data["model"]["physics"]["roughness_sublayer"] = {"value": "variable"}
-    _site_properties(data)["land_cover"]["bldgs"]["faibldg"] = {"value": None}
-
-    _assert_public_rejection(data, "bldgs.faibldg must be set")
-
-
-def test_stebbs_storage_heat_requires_spartacus_radiation():
-    data = _sample_config()
-    data["model"]["physics"]["storage_heat"] = {"value": "stebbs"}
-
-    _assert_public_rejection(
-        data,
-        "requires model.physics.net_radiation to be a SPARTACUS-Surface method",
-    )
-
-
-def test_stebbs_storage_heat_loads_with_spartacus_radiation():
-    data = _sample_config()
-    _enable_spartacus(data, storage_heat="stebbs")
-    data["model"]["physics"]["stebbs"] = {
-        "enabled": True,
-    }
-
-    SUEWSConfig.from_dict(data)
-
-
-@pytest.mark.parametrize(
-    "method", ["dyohm", "dyohm_building"]
+SITE = "sites[0].properties."
+NET_RADIATION, STORAGE_HEAT = (
+    "model.physics.net_radiation",
+    "model.physics.storage_heat",
 )
-def test_dyohm_variants_load_without_spartacus(method):
-    data = _sample_config()
-    data["model"]["physics"]["storage_heat"] = {"value": method}
 
-    SUEWSConfig.from_dict(data)
-
-
-def test_stebbs_missing_required_parameter_is_rejected():
-    data = _sample_config()
-    data["model"]["physics"]["stebbs"] = {
-        "enabled": True,
-    }
-    _site_properties(data)["stebbs"]["convection_coefficient_wall_internal"] = {
-        "value": None
-    }
-
-    _assert_public_rejection(data, "Missing required STEBBS parameters")
-
-
-def test_missing_internal_shading_defaults_to_disabled():
-    """Existing YAML without curtain settings keeps shading disabled."""
-    data = _sample_config()
-    stebbs = _site_properties(data)["stebbs"]
-    for field_name in (
-        "internal_shading",
-        "reduction_factor_shading",
-        "temperature_threshold_shading",
-        "radiation_threshold_shading",
-    ):
-        stebbs.pop(field_name)
-
-    config = SUEWSConfig.from_dict(data)
-
-    assert config.sites[0].properties.stebbs.internal_shading == 0
+# What switches a scheme on. A path that does not begin with ``model.`` is one of the
+# first site: ``_sample`` puts ``SITE`` in front of it.
+SUBLAYER = {"model.physics.roughness_sublayer": "variable"}
+STEBBS = {"model.physics.stebbs.enabled": True}
+SHADING = STEBBS | {
+    "stebbs.internal_shading": 2,
+    "stebbs.reduction_factor_shading": 0.4,
+    "stebbs.temperature_threshold_shading": 24.0,
+    "stebbs.radiation_threshold_shading": 200.0,
+}
+SPARTACUS = {
+    NET_RADIATION: {"spartacus": {"ldown": "observed"}},
+    STORAGE_HEAT: "ehc",
+}
+BOTH = SPARTACUS | STEBBS | {STORAGE_HEAT: "stebbs"}
+NO_BUILDINGS = {
+    "land_cover.paved.sfr": 0.81,
+    "land_cover.bldgs.sfr": 0.0,
+    "vertical_layers.building_frac": [0.0, 0.0, 0.0],
+    "vertical_layers.building_scale": [0.0, 0.0, 0.0],
+}
 
 
-def test_internal_shading_rejects_invalid_mode():
-    data = _sample_config()
-    data["model"]["physics"]["stebbs"] = {
-        "enabled": True,
-    }
-    _site_properties(data)["stebbs"]["internal_shading"] = {"value": 3}
-
-    with pytest.raises(ValueError) as excinfo:
-        SUEWSConfig.from_dict(data)
-
-    message = str(excinfo.value)
-    assert "internal_shading" in message
-    assert "Input should be 0, 1 or 2" in message
+def _sample(edits: dict[str, Any]) -> dict[str, Any]:
+    return sample_with({
+        path if path.startswith("model.") else SITE + path: value
+        for path, value in edits.items()
+    })
 
 
-@pytest.mark.parametrize("input_route", ["model", "dict", "yaml"])
-def test_constant_internal_shading_requires_reduction_factor(input_route, tmp_path):
-    data = _sample_config()
-    data["model"]["physics"]["stebbs"] = {
-        "enabled": True,
-    }
-    stebbs = _site_properties(data)["stebbs"]
-    stebbs["internal_shading"] = {"value": 1}
-    stebbs.pop("reduction_factor_shading")
+LOADED = {
+    "roughness sublayer": SUBLAYER,
+    "dynamic OHM": {STORAGE_HEAT: "dyohm"},
+    "dynamic OHM of buildings": {STORAGE_HEAT: "dyohm_building"},
+    "SPARTACUS": SPARTACUS,
+    "STEBBS": STEBBS,
+    "SPARTACUS and STEBBS": BOTH,
+    "SPARTACUS and a tall archetype that nothing reads": (
+        SPARTACUS | {"building_archetype.archetype_height": 999.0}
+    ),
+    "SPARTACUS without buildings": SPARTACUS | NO_BUILDINGS,
+    "SPARTACUS without buildings and OHM": (
+        SPARTACUS | NO_BUILDINGS | {STORAGE_HEAT: "ohm"}
+    ),
+    "shading": SHADING,
+    "shading that is always there": SHADING
+    | {
+        "stebbs.internal_shading": 1,
+        "stebbs.temperature_threshold_shading": ...,
+        "stebbs.radiation_threshold_shading": ...,
+    },
+}
 
-    with pytest.raises(ValueError) as excinfo:
-        if input_route == "model":
-            StebbsProperties.model_validate(stebbs)
-        elif input_route == "dict":
-            SUEWSConfig.from_dict(data)
-        else:
-            path = tmp_path / "shading.yml"
-            path.write_text(yaml.safe_dump(data), encoding="utf-8")
-            SUEWSConfig.from_yaml(path)
 
-    assert (
-        "reduction_factor_shading must be provided when internal_shading is 1 or 2"
-        in str(excinfo.value)
-    )
+@pytest.mark.parametrize("edits", LOADED.values(), ids=LOADED)
+def test_a_complete_configuration_loads(edits: dict[str, Any]) -> None:
+    """The schemes below are refused for the change named there, not for themselves."""
+    SUEWSConfig.from_dict(_sample(edits))
+
+
+# A scheme, a change, and the refusal: the place that it names and a part of its text.
+REFUSED = {
+    "no frontal area": (
+        SUBLAYER,
+        {"land_cover.bldgs.faibldg": None},
+        ("land_cover.bldgs.faibldg", "bldgs.faibldg must be set"),
+    ),
+    "a parameter without a value": (
+        STEBBS,
+        {"stebbs.convection_coefficient_wall_internal": None},
+        ("stebbs", "parameters: convection_coefficient_wall_internal (required"),
+    ),
+    "a fraction without a value": (
+        STEBBS,
+        {"stebbs.fraction_convective_heating": None},
+        ("stebbs", "parameters: fraction_convective_heating (required"),
+    ),
+    "a fraction that is no number": (
+        STEBBS,
+        {"stebbs.fraction_convective_heating": float("nan")},
+        ("stebbs.fraction_convective_heating", "Input should be"),
+    ),
+    "a destination that does not exist": (
+        STEBBS,
+        {"stebbs.destination_waste_heat": 2},
+        ("stebbs.destination_waste_heat", "Input should be 0 or 1"),
+    ),
+    "a kind of shading that does not exist": (
+        SHADING,
+        {"stebbs.internal_shading": 3},
+        ("stebbs.internal_shading", "Input should be 0, 1 or 2"),
+    ),
+    "no reduction by the shading": (
+        SHADING,
+        {"stebbs.internal_shading": 1, "stebbs.reduction_factor_shading": ...},
+        ("stebbs", "reduction_factor_shading must be provided"),
+    ),
+    "no temperature for the shading": (
+        SHADING,
+        {"stebbs.temperature_threshold_shading": ...},
+        ("stebbs", "temperature_threshold_shading must be provided"),
+    ),
+    "no radiation for the shading": (
+        SHADING,
+        {"stebbs.radiation_threshold_shading": ...},
+        ("stebbs", "radiation_threshold_shading must be provided"),
+    ),
+    "STEBBS heat without SPARTACUS": (
+        BOTH,
+        {NET_RADIATION: {"narp": {"ldown": "air"}}},
+        (NET_RADIATION, "requires model.physics.net_radiation to be a SPARTACUS"),
+    ),
+    "STEBBS heat without STEBBS": (
+        BOTH,
+        {"model.physics.stebbs.enabled": False},
+        ("model.physics.stebbs.enabled", "storage_heat 7 requires STEBBS"),
+    ),
+    "SPARTACUS with OHM": (
+        SPARTACUS,
+        {STORAGE_HEAT: {"ohm": {"include_qf": False}}},
+        (STORAGE_HEAT, "got storage_heat 1"),
+    ),
+    "SPARTACUS with dynamic OHM": (
+        SPARTACUS,
+        {STORAGE_HEAT: "dyohm"},
+        (STORAGE_HEAT, "got storage_heat 6"),
+    ),
+    "SPARTACUS with dynamic OHM of buildings": (
+        SPARTACUS,
+        {STORAGE_HEAT: "dyohm_building"},
+        (STORAGE_HEAT, "got storage_heat 8"),
+    ),
+    "SPARTACUS with observed heat": (
+        SPARTACUS | NO_BUILDINGS,
+        {STORAGE_HEAT: "observed"},
+        (STORAGE_HEAT, "observed storage heat fluxes (storage_heat 0) are not"),
+    ),
+    "buildings above the layers": (
+        SPARTACUS,
+        {"land_cover.bldgs.bldgh": 999.0},
+        ("land_cover.bldgs.bldgh", "bldgh=999.0 exceeding SPARTACUS domain top"),
+    ),
+    "an archetype above the layers": (
+        BOTH,
+        {"building_archetype.archetype_height": 999.0},
+        (
+            "building_archetype.archetype_height",
+            "archetype_height=999.0 exceeding SPARTACUS domain",
+        ),
+    ),
+    "trees above the layers": (
+        SPARTACUS,
+        {"land_cover.dectr.height_deciduous_tree": 500.0},
+        ("vertical_layers.height", "max_tree (500.0) exceeds all vertical_layers"),
+    ),
+    "a layer that is more than full": (
+        SPARTACUS,
+        {"vertical_layers.building_frac.value[0]": 0.99},
+        ("vertical_layers.veg_frac", "vertical_layers.veg_frac[0] (1.01) exceeds"),
+    ),
+    "leaves above the trees": (
+        SPARTACUS,
+        {"vertical_layers.veg_frac.value[2]": 0.01},
+        ("vertical_layers.veg_frac", "veg_frac[2] should be zero"),
+    ),
+    "a size of leaves above the trees": (
+        SPARTACUS,
+        {"vertical_layers.veg_scale.value[2]": 0.01},
+        ("vertical_layers.veg_scale", "veg_scale[2] should be zero"),
+    ),
+    # Snow is off here, so nothing reads the profile: loading refuses it all the same.
+    "a value of an hourly profile that is no number": (
+        {},
+        {"snow.snow_profile_24hr.working_day.1": float("nan")},
+        ("snow.snow_profile_24hr", "working_day.1 (nan) must be finite"),
+    ),
+}
+
+
+@pytest.mark.parametrize(("scheme", "change", "said"), REFUSED.values(), ids=REFUSED)
+def test_loading_refuses_what_a_scheme_cannot_use(
+    scheme: dict[str, Any], change: dict[str, Any], said: tuple[str, str]
+) -> None:
+    """The refusal names the place and says what is wrong there."""
+    with pytest.raises(ValueError, match="Validation Error") as refusal:
+        SUEWSConfig.from_dict(_sample(scheme | change))
+    place, text = said
+    refused = str(refusal.value)
+    assert text in refused
+    at_place = rf"^(sites\[gridiv=1\]\.properties\.)?{re.escape(place)}"
+    assert re.search(at_place, refused, re.MULTILINE), refused
 
 
 @pytest.mark.parametrize(
-    "missing_field",
-    ["temperature_threshold_shading", "radiation_threshold_shading"],
-)
-def test_controlled_internal_shading_requires_both_thresholds(missing_field):
-    data = _sample_config()
-    data["model"]["physics"]["stebbs"] = {
-        "enabled": True,
-    }
-    stebbs = _site_properties(data)["stebbs"]
-    stebbs.update({
-        "internal_shading": {"value": 2},
-        "reduction_factor_shading": {"value": 0.4},
-        "temperature_threshold_shading": {"value": 24.0},
-        "radiation_threshold_shading": {"value": 200.0},
-    })
-    del stebbs[missing_field]
-
-    with pytest.raises(ValueError) as excinfo:
-        SUEWSConfig.from_dict(data)
-
-    assert f"{missing_field} must be provided when internal_shading is 2" in str(
-        excinfo.value
-    )
-
-
-@pytest.mark.parametrize("shading_mode", [1, 2])
-def test_valid_internal_shading_configuration_loads(shading_mode):
-    data = _sample_config()
-    stebbs = _site_properties(data)["stebbs"]
-    stebbs.update({
-        "internal_shading": {"value": shading_mode},
-        "reduction_factor_shading": {"value": 0.4},
-    })
-    if shading_mode == 2:
-        stebbs.update({
-            "temperature_threshold_shading": {"value": 24.0},
-            "radiation_threshold_shading": {"value": 200.0},
-        })
-
-    config = SUEWSConfig.from_dict(data)
-
-    assert config.sites[0].properties.stebbs.internal_shading == shading_mode
-
-
-@pytest.mark.parametrize(
-    "field,value",
+    ("field", "accepted", "refused"),
     [
-        ("reduction_factor_shading", -0.1),
-        ("reduction_factor_shading", 1.1),
-        ("radiation_threshold_shading", -1.0),
-        ("temperature_threshold_shading", -273.15),
+        ("fraction_convective_heating", 0.0, -0.1),
+        ("fraction_convective_heating", 1.0, 1.1),
+        ("reduction_factor_shading", 0.0, -0.1),
+        ("reduction_factor_shading", 1.0, 1.1),
+        ("radiation_threshold_shading", 0.0, -1.0),
+        ("temperature_threshold_shading", -273.0, -273.15),
     ],
 )
-def test_internal_shading_rejects_out_of_range_parameters(field, value):
-    data = _sample_config()
-    data["model"]["physics"]["stebbs"] = {
-        "enabled": True,
-    }
-    stebbs = _site_properties(data)["stebbs"]
-    stebbs.update({
-        "internal_shading": {"value": 2},
-        "reduction_factor_shading": {"value": 0.4},
-        "temperature_threshold_shading": {"value": 24.0},
-        "radiation_threshold_shading": {"value": 200.0},
-    })
-    stebbs[field] = {"value": value}
-
-    with pytest.raises(ValueError) as excinfo:
-        SUEWSConfig.from_dict(data)
-
-    assert field in str(excinfo.value)
+def test_a_number_of_stebbs_has_limits(
+    field: str, accepted: float, refused: float
+) -> None:
+    """The limit itself is a value like any other."""
+    config = SUEWSConfig.from_dict(_sample(SHADING | {f"stebbs.{field}": accepted}))
+    assert getattr(config.sites[0].properties.stebbs, field) == accepted
+    with pytest.raises(ValueError, match=rf"stebbs\.{field}\n  Input should be"):
+        SUEWSConfig.from_dict(_sample(SHADING | {f"stebbs.{field}": refused}))
 
 
-def test_internal_shading_roundtrips_through_legacy_df_state():
-    data = _sample_config()
-    _site_properties(data)["stebbs"].update({
-        "internal_shading": {"value": 2},
-        "reduction_factor_shading": {"value": 0.4},
-        "temperature_threshold_shading": {"value": 24.0},
-        "radiation_threshold_shading": {"value": 200.0},
-    })
-    config = SUEWSConfig.from_dict(data)
-
-    df_state = config.to_df_state()
-    reconstructed = SUEWSConfig.from_df_state(df_state)
-    stebbs = reconstructed.sites[0].properties.stebbs
-
-    assert stebbs.internal_shading == 2
-    assert stebbs.reduction_factor_shading == pytest.approx(0.4)
-    assert stebbs.temperature_threshold_shading == pytest.approx(24.0)
-    assert stebbs.radiation_threshold_shading == pytest.approx(200.0)
+# Fields that a state table of an older version does not have: the column and a value.
+NEWER_FIELDS = {
+    "internal_shading": ("internalshading", 2),
+    "reduction_factor_shading": ("reductionfactorshading", 0.4),
+    "temperature_threshold_shading": ("temperaturethresholdshading", 24.0),
+    "radiation_threshold_shading": ("radiationthresholdshading", 200.0),
+    "destination_waste_heat": ("destinationwasteheat", 1),
+    "fraction_convective_heating": ("fractionconvectiveheating", 0.35),
+}
+# What an older table or file means: no shading, and all heat stays in the room's air.
+WITHOUT = {
+    "internal_shading": 0,
+    "destination_waste_heat": 0,
+    "fraction_convective_heating": 1.0,
+}
 
 
-def test_legacy_df_state_without_shading_columns_defaults_to_disabled():
-    config = SUEWSConfig.from_dict(_sample_config())
-    shading_columns = {
-        "internalshading",
-        "reductionfactorshading",
-        "temperaturethresholdshading",
-        "radiationthresholdshading",
-    }
-    full_state = config.to_df_state()
-    columns_to_drop = [col for col in full_state.columns if col[0] in shading_columns]
-    df_state = full_state.drop(columns=columns_to_drop)
-
-    reconstructed = SUEWSConfig.from_df_state(df_state)
-
-    assert reconstructed.sites[0].properties.stebbs.internal_shading == 0
+def _of_stebbs(config: SUEWSConfig, fields: Iterable[str]) -> dict[str, float]:
+    stebbs = config.sites[0].properties.stebbs
+    return {field: getattr(stebbs, field) for field in fields}
 
 
-def test_missing_destination_waste_heat_defaults_to_indoor():
-    """Existing YAML keeps space-heating waste heat indoors by default."""
-    data = _sample_config()
-    _site_properties(data)["stebbs"].pop("destination_waste_heat", None)
-
-    config = SUEWSConfig.from_dict(data)
-
-    assert config.sites[0].properties.stebbs.destination_waste_heat == 0
-
-
-@pytest.mark.parametrize("destination", [-1, 2])
-def test_destination_waste_heat_rejects_invalid_value(destination):
-    data = _sample_config()
-    data["model"]["physics"]["stebbs"] = {
-        "enabled": True,
-    }
-    _site_properties(data)["stebbs"]["destination_waste_heat"] = {"value": destination}
-
-    with pytest.raises(ValueError) as excinfo:
-        SUEWSConfig.from_dict(data)
-
-    message = str(excinfo.value)
-    assert "destination_waste_heat" in message
-    assert "Input should be 0 or 1" in message
+def test_a_state_table_keeps_the_newer_fields_of_stebbs() -> None:
+    """A table or a file without them means what it meant before they existed."""
+    values = {field: value for field, (_, value) in NEWER_FIELDS.items()}
+    edits = {f"stebbs.{field}": value for field, value in values.items()}
+    table = SUEWSConfig.from_dict(_sample(edits)).to_df_state()
+    assert _of_stebbs(SUEWSConfig.from_df_state(table), values) == values
+    older = table.drop(columns=[column for column, _ in NEWER_FIELDS.values()], level=0)
+    assert _of_stebbs(SUEWSConfig.from_df_state(older), WITHOUT) == WITHOUT
+    config = SUEWSConfig.from_dict(_sample(dict.fromkeys(edits, ...)))
+    assert _of_stebbs(config, WITHOUT) == WITHOUT
 
 
-def test_destination_waste_heat_roundtrips_through_legacy_df_state():
-    data = _sample_config()
-    _site_properties(data)["stebbs"]["destination_waste_heat"] = {"value": 1}
-    config = SUEWSConfig.from_dict(data)
-
-    df_state = config.to_df_state()
-    reconstructed = SUEWSConfig.from_df_state(df_state)
-
-    assert reconstructed.sites[0].properties.stebbs.destination_waste_heat == 1
-
-
-def test_legacy_df_state_without_destination_waste_heat_defaults_to_indoor():
-    config = SUEWSConfig.from_dict(_sample_config())
-    full_state = config.to_df_state()
-    columns_to_drop = [
-        col for col in full_state.columns if col[0] == "destinationwasteheat"
-    ]
-    df_state = full_state.drop(columns=columns_to_drop)
-
-    reconstructed = SUEWSConfig.from_df_state(df_state)
-
-    assert reconstructed.sites[0].properties.stebbs.destination_waste_heat == 0
-
-
-def test_missing_fraction_convective_heating_defaults_to_all_air():
-    """Existing YAML keeps all useful space heating in the indoor air."""
-    data = _sample_config()
-    _site_properties(data)["stebbs"].pop("fraction_convective_heating", None)
-
-    config = SUEWSConfig.from_dict(data)
-
-    assert config.sites[0].properties.stebbs.fraction_convective_heating == 1.0
-
-
-@pytest.mark.parametrize("fraction", [0.0, 0.35, 1.0])
-@pytest.mark.parametrize("wrapped", [False, True])
-def test_fraction_convective_heating_accepts_valid_fraction(fraction, wrapped):
-    data = _sample_config()
-    _site_properties(data)["stebbs"]["fraction_convective_heating"] = (
-        {"value": fraction} if wrapped else fraction
-    )
-
-    config = SUEWSConfig.from_dict(data)
-
-    assert config.sites[0].properties.stebbs.fraction_convective_heating == (
-        pytest.approx(fraction)
-    )
-
-
-@pytest.mark.parametrize(
-    "fraction", [-0.1, 1.1, float("nan"), float("inf"), -float("inf")]
-)
-def test_fraction_convective_heating_rejects_invalid_fraction(fraction):
-    data = _sample_config()
-    data["model"]["physics"]["stebbs"] = {
-        "enabled": True,
-    }
-    _site_properties(data)["stebbs"]["fraction_convective_heating"] = {
-        "value": fraction
-    }
-
-    with pytest.raises(ValueError, match="fraction_convective_heating") as excinfo:
-        SUEWSConfig.from_dict(data)
-
-    assert "extra_forbidden" not in str(excinfo.value)
-
-
-def test_fraction_convective_heating_rejects_null_when_stebbs_enabled():
-    data = _sample_config()
-    data["model"]["physics"]["stebbs"] = {
-        "enabled": True,
-    }
-    _site_properties(data)["stebbs"]["fraction_convective_heating"] = {"value": None}
-
-    _assert_public_rejection(data, "fraction_convective_heating")
-
-
-def test_fraction_convective_heating_roundtrips_through_legacy_df_state():
-    data = _sample_config()
-    _site_properties(data)["stebbs"]["fraction_convective_heating"] = {"value": 0.35}
-    config = SUEWSConfig.from_dict(data)
-
-    df_state = config.to_df_state()
-    assert df_state.loc[:, ("fractionconvectiveheating", "0")].iloc[0] == pytest.approx(
-        0.35
-    )
-    reconstructed = SUEWSConfig.from_df_state(df_state)
-
-    assert reconstructed.sites[0].properties.stebbs.fraction_convective_heating == (
-        pytest.approx(0.35)
-    )
-
-
-def test_legacy_df_state_without_fraction_convective_heating_defaults_to_all_air():
-    config = SUEWSConfig.from_dict(_sample_config())
-    full_state = config.to_df_state()
-    columns_to_drop = [
-        col for col in full_state.columns if col[0] == "fractionconvectiveheating"
-    ]
-    assert columns_to_drop
-    df_state = full_state.drop(columns=columns_to_drop)
-
-    reconstructed = SUEWSConfig.from_df_state(df_state)
-
-    assert reconstructed.sites[0].properties.stebbs.fraction_convective_heating == 1.0
-
-
-SAME_SURFACE_CASES = [
-    pytest.param(
-        "same_albedo_wall",
-        "walls",
-        "alb",
-        "reflectivity_wall_external",
-        "albedo",
-        id="albedo-wall",
-    ),
-    pytest.param(
-        "same_albedo_roof",
-        "roofs",
-        "alb",
-        "reflectivity_roof_external",
-        "albedo",
-        id="albedo-roof",
-    ),
-    pytest.param(
-        "same_emissivity_wall",
-        "walls",
-        "emis",
-        "emissivity_wall_external",
-        "emissivity",
-        id="emissivity-wall",
-    ),
-    pytest.param(
-        "same_emissivity_roof",
-        "roofs",
-        "emis",
-        "emissivity_roof_external",
-        "emissivity",
-        id="emissivity-roof",
-    ),
+SAME = [
+    f"same_{quantity}_{part}"
+    for quantity in ("albedo", "emissivity")
+    for part in ("wall", "roof")
 ]
 
 
-def _enable_same_surface(data, flag, value="enabled"):
-    data["model"]["physics"]["stebbs"] = {
-        "enabled": True,
-        "capacitance": "default",
-        "setpoint": "constant",
-        flag: value,
-    }
+@pytest.mark.parametrize("switch", SAME)
+def test_an_old_switch_that_is_on_compares_layers_and_archetype(switch: str) -> None:
+    """It still works, by name and as a boolean, with a warning that it will go."""
+    _, quantity, part = switch.split("_")
+    name, field = {"albedo": ("reflectivity", "alb")}.get(quantity, (quantity, "emis"))
+    archetype = f"building_archetype.{name}_{part}_external"
+    layers = [f"vertical_layers.{part}s[{layer}].{field}" for layer in range(3)]
+    same = STEBBS | dict.fromkeys([archetype, *layers], 0.5)
+    same[f"model.physics.stebbs.{switch}"] = {"wall": "enabled", "roof": True}[part]
+    goes = rf"{switch} is deprecated .* at the next formal release"
+    with pytest.warns(FutureWarning, match=goes):
+        SUEWSConfig.from_dict(_sample(same))
+    for path, text in {
+        layers[1]: f"all {part}s {quantity} values must be identical",
+        archetype: f"must equal properties.{archetype}",
+    }.items():
+        with (
+            pytest.warns(FutureWarning, match=goes),
+            pytest.raises(ValueError, match=re.escape(text)),
+        ):
+            SUEWSConfig.from_dict(_sample(same | {path: {"value": 0.6}}))
 
 
-@pytest.mark.parametrize(
-    "flag,surfaces_field,property_field,_archetype_field,property_name",
-    SAME_SURFACE_CASES,
-)
-@pytest.mark.parametrize(
-    "enabled_value", ["enabled", True, {"value": "enabled"}, {"value": True}]
-)
-def test_same_surface_requires_identical_values(
-    enabled_value,
-    flag,
-    surfaces_field,
-    property_field,
-    _archetype_field,
-    property_name,
-):
-    data = _sample_config()
-    _enable_same_surface(data, flag, enabled_value)
-    surfaces = _site_properties(data)["vertical_layers"][surfaces_field]
-    surfaces[0][property_field] = {"value": 0.5}
-    surfaces[1][property_field] = {"value": 0.6}
-
-    with pytest.warns(FutureWarning, match=rf"{flag} is deprecated"):
-        _assert_public_rejection(
-            data,
-            f"so all {surfaces_field} {property_name} values must be identical",
-        )
-    with pytest.warns(FutureWarning, match=rf"{flag} is deprecated"):
-        report = validate_config(data, forcing="off")
-    assert not report.is_valid
-    assert any(
-        f"so all {surfaces_field} {property_name} values must be identical" in issue.message
-        for issue in report.errors
-    ), report.to_text()
-
-
-@pytest.mark.parametrize(
-    "flag,surfaces_field,property_field,archetype_field,_property_name",
-    SAME_SURFACE_CASES,
-)
-def test_same_surface_requires_archetype_match(
-    flag,
-    surfaces_field,
-    property_field,
-    archetype_field,
-    _property_name,
-):
-    data = _sample_config()
-    _enable_same_surface(data, flag)
-    for surface in _site_properties(data)["vertical_layers"][surfaces_field]:
-        surface[property_field] = {"value": 0.5}
-    _site_properties(data)["building_archetype"][archetype_field] = {"value": 0.222}
-
-    with pytest.warns(FutureWarning, match=rf"{flag} is deprecated"):
-        _assert_public_rejection(
-            data,
-            f"must equal properties.building_archetype.{archetype_field}",
-        )
-
-
-def test_spartacus_rejects_archetype_above_domain():
-    data = _sample_config()
-    _enable_spartacus(data)
-    data["model"]["physics"]["stebbs"] = {
-        "enabled": True,
-    }
-    _site_properties(data)["building_archetype"]["archetype_height"] = {"value": 999.0}
-
-    _assert_public_rejection(data, "exceeding SPARTACUS domain top")
-
-
-def test_spartacus_rejects_building_above_domain():
-    data = _sample_config()
-    _enable_spartacus(data)
-    _site_properties(data)["land_cover"]["bldgs"]["bldgh"] = {"value": 999.0}
-
-    _assert_public_rejection(data, "bldgh=999.0", "exceeding SPARTACUS domain top")
-
-
-def test_spartacus_allows_archetype_above_domain_when_stebbs_is_disabled():
-    data = _sample_config()
-    _enable_spartacus(data)
-    _site_properties(data)["building_archetype"]["archetype_height"] = {
-        "value": 999.0
-    }
-
-    SUEWSConfig.from_dict(data)
-
-
-def test_spartacus_rejects_invalid_layer_geometry():
-    data = _sample_config()
-    _enable_spartacus(data)
-    vertical_layers = _site_properties(data)["vertical_layers"]
-    vertical_layers["building_frac"] = {"value": [0.43, 0.9, 0.9]}
-    vertical_layers["veg_frac"] = {"value": [0.3, 0.3, 0.0]}
-
-    _assert_public_rejection(
-        data,
-        "vertical_layers.building_frac[1] + vertical_layers.veg_frac[1]",
-    )
-
-
-def test_spartacus_rejects_tree_above_all_layers():
-    data = _sample_config()
-    _enable_spartacus(data)
-    _site_properties(data)["land_cover"]["dectr"]["height_deciduous_tree"] = {
-        "value": 500.0
-    }
-
-    _assert_public_rejection(data, "exceeds all vertical_layers heights")
-
-
-def test_consistent_spartacus_configuration_loads():
-    data = _sample_config()
-    _enable_spartacus(data)
-
-    SUEWSConfig.from_dict(data)
-
-
-@pytest.mark.parametrize("field", ["veg_frac", "veg_scale"])
-def test_spartacus_rejects_nonzero_vegetation_above_tree_canopy(field):
-    """Each top-layer field is independently required to be zero (gh#1699)."""
-    data = _sample_config()
-    _enable_spartacus(data)
-    # The shipped sample has no vegetation above the tree top (gh#2323), so
-    # put a non-zero value in the top layer, which lies above the trees.
-    _site_properties(data)["vertical_layers"][field]["value"][2] = 0.01
-
-    _assert_public_rejection(data, f"{field}[2] should be zero")
-
-
-# SPARTACUS storage heat compatibility (gh#1834)
-
-
-def _remove_buildings(data):
-    """Move the building fraction to paved and drop buildings from the layers."""
-    land_cover = _site_properties(data)["land_cover"]
-    bldgs_sfr = land_cover["bldgs"]["sfr"]["value"]
-    land_cover["paved"]["sfr"]["value"] += bldgs_sfr
-    land_cover["bldgs"]["sfr"]["value"] = 0.0
-    vertical_layers = _site_properties(data)["vertical_layers"]
-    vertical_layers["building_frac"]["value"] = [
-        0.0 for _ in vertical_layers["building_frac"]["value"]
-    ]
-    vertical_layers["building_scale"]["value"] = [
-        0.0 for _ in vertical_layers["building_scale"]["value"]
-    ]
-
-
-@pytest.mark.parametrize(
-    ("method", "code"),
-    [
-        ("ohm", 1),
-        ("dyohm", 6),
-        ("dyohm_building", 8),
-    ],
-)
-def test_spartacus_with_buildings_rejects_non_facet_storage_heat(method, code):
-    data = _sample_config()
-    _enable_spartacus(data, storage_heat=method)
-
-    _assert_public_rejection(
-        data,
-        "SPARTACUS with buildings",
-        f"got storage_heat {code}",
-    )
-
-
-def test_spartacus_with_buildings_rejects_sample_readable_ohm_form():
-    """The sample's own readable ``storage_heat: {ohm: ...}`` form is caught."""
-    data = _sample_config()
-    _enable_spartacus(data)
-    data["model"]["physics"]["storage_heat"] = {"ohm": {"include_qf": False}}
-
-    _assert_public_rejection(data, "SPARTACUS with buildings")
-
-
-def test_spartacus_rejects_observed_storage_heat():
-    data = _sample_config()
-    _enable_spartacus(data, storage_heat="observed")
-
-    _assert_public_rejection(data, "observed storage heat fluxes")
-
-
-def test_spartacus_stebbs_storage_heat_requires_stebbs_enabled():
-    data = _sample_config()
-    _enable_spartacus(data, storage_heat="stebbs")
-
-    _assert_public_rejection(data, "requires STEBBS to be enabled")
-
-
-def test_spartacus_without_buildings_allows_non_facet_storage_heat():
-    data = _sample_config()
-    _enable_spartacus(data, storage_heat="ohm")
-    _remove_buildings(data)
-
-    SUEWSConfig.from_dict(data)
-
-
-def test_spartacus_without_buildings_still_rejects_observed_storage_heat():
-    data = _sample_config()
-    _enable_spartacus(data, storage_heat="observed")
-    _remove_buildings(data)
-
-    _assert_public_rejection(data, "observed storage heat fluxes")
-
-
-@pytest.mark.parametrize("value", ["omitted", None, {"value": None}, "disabled", False])
-def test_optional_same_switches_load_and_validate_without_deprecation(value, tmp_path):
-    """Unread switches may be omitted, null or disabled even with STEBBS enabled."""
-    data = _sample_config()
-    stebbs = {"enabled": True, "capacitance": "default", "setpoint": "constant"}
-    if value != "omitted":
-        for case in SAME_SURFACE_CASES:
-            stebbs[case.values[0]] = value
-    data["model"]["physics"]["stebbs"] = stebbs
-    path = tmp_path / "optional_same.yml"
-    path.write_text(yaml.safe_dump(data), encoding="utf-8")
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always", FutureWarning)
-        config = SUEWSConfig.from_yaml(path)
+def test_an_old_switch_that_is_off_may_be_left_out_or_empty(tmp_path: Path) -> None:
+    """Nobody has to write it, and nobody is warned who does not switch it on."""
+    forms = dict(zip(SAME, [..., None, {"value": None}, False], strict=True))
+    edits = {f"model.physics.stebbs.{switch}": form for switch, form in forms.items()}
+    file = tmp_path / "config.yml"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        SUEWSConfig.from_dict(_sample(STEBBS | edits)).to_yaml(file)
+        config = SUEWSConfig.from_yaml(file)
+        stebbs = config.model.physics.stebbs
+        assert [getattr(stebbs, switch) for switch in SAME[1:3]] == [None, None]
+        assert validate_config(config, forcing="off", mode="dev").is_valid
+        # Emptying it by hand is the same as leaving it empty in the file.
+        stebbs.same_emissivity_roof.value = None
+        stebbs.same_albedo_wall = None
         config.validate_for_engine()
-        roundtrip_path = tmp_path / "optional_same_roundtrip.yml"
-        config.to_yaml(roundtrip_path)
-        reloaded = SUEWSConfig.from_yaml(roundtrip_path)
-        if value is None or value == {"value": None}:
-            for case in SAME_SURFACE_CASES:
-                raw = getattr(reloaded.model.physics.stebbs, case.values[0])
-                assert getattr(raw, "value", raw) is None
-        for source in (data, path, config, reloaded):
-            # Enabled STEBBS is an experimental feature requiring dev mode.
-            report = validate_config(source, forcing="off", mode="dev")
-            assert report.is_valid, report.to_text()
-    assert not [
-        warning
-        for warning in caught
-        if issubclass(warning.category, FutureWarning)
-        and "model.physics.stebbs.same_" in str(warning.message)
-    ]
 
 
-@pytest.mark.parametrize(
-    "flag,surfaces_field,property_field,archetype_field,_property_name",
-    SAME_SURFACE_CASES,
-)
-@pytest.mark.parametrize("enabled_value", ["enabled", True])
-def test_deprecated_same_switch_warns_and_accepts_consistent_layers(
-    flag, surfaces_field, property_field, archetype_field, _property_name, enabled_value
-):
-    """A deprecated enabled switch remains usable when its consistency check passes."""
-    data = _sample_config()
-    _enable_same_surface(data, flag, enabled_value)
-    properties = _site_properties(data)
-    target = properties["building_archetype"][archetype_field]
-    target_val = target["value"] if isinstance(target, dict) else target
-    for surface in properties["vertical_layers"][surfaces_field]:
-        surface[property_field] = {"value": target_val}
-    with pytest.warns(FutureWarning, match=rf"{flag}.*next formal release"):
-        config = SUEWSConfig.from_dict(data)
-    config.validate_for_engine()
-    with pytest.warns(FutureWarning, match=rf"{flag}.*next formal release"):
-        # Enabled STEBBS is an experimental feature requiring dev mode.
-        report = validate_config(data, forcing="off", mode="dev")
-    assert report.is_valid, report.to_text()
-
-
-def test_same_switch_schema_documents_optional_deprecation_and_unread_status():
-    """Published schema retains unread optional compatibility fields and removal guidance."""
-    schema = StebbsPhysics.model_json_schema()
-    for case in SAME_SURFACE_CASES:
-        name = case.values[0]
-        field = schema["properties"][name]
+def test_the_schema_says_that_the_old_switches_go() -> None:
+    """They may be empty since dev27, and no run reads them."""
+    fields = StebbsPhysics.model_json_schema()
+    before, since = (
+        generate_json_schema(f"2026.6.dev{number}")["$defs"]["StebbsPhysics"]
+        for number in (26, 27)
+    )
+    for switch in SAME:
+        field = fields["properties"][switch]
         assert field["read_when"] == never()
-        assert name not in schema.get("required", [])
-        assert {"type": "null"} in field["anyOf"]
-        assert "Deprecated optional" in field["description"]
+        assert switch not in fields.get("required", [])
         assert "yaml_upgrade at the next formal release" in field["description"]
-
-
-@pytest.mark.parametrize("enabled", [True, False])
-def test_optional_same_switches_accept_live_null_assignments(enabled):
-    """Optional wrappers remain nullable on initial load and after validate_for_engine()."""
-    data = _sample_config()
-    data["model"]["physics"]["stebbs"]["enabled"] = enabled
-    for case in SAME_SURFACE_CASES:
-        data["model"]["physics"]["stebbs"][case.values[0]] = {"value": "disabled"}
-    config = SUEWSConfig.from_dict(data)
-    for case in SAME_SURFACE_CASES:
-        name = case.values[0]
-        wrapper = getattr(config.model.physics.stebbs, name)
-        assert isinstance(wrapper, RefValue)
-        wrapper.value = None
-    config.validate_for_engine()
-    for case in SAME_SURFACE_CASES:
-        setattr(config.model.physics.stebbs, case.values[0], RefValue(0))
-    config.validate_for_engine()
-    for case in SAME_SURFACE_CASES:
-        name = case.values[0]
-        synced = getattr(config.model.physics.stebbs, name)
-        assert isinstance(synced, RefValue)
-        synced.value = None
-    config.validate_for_engine()
-    for case in SAME_SURFACE_CASES:
-        setattr(config.model.physics.stebbs, case.values[0], None)
-    config.validate_for_engine()
-
-
-def test_historical_schema_export_restores_non_nullable_same_switches():
-    """Pre-dev27 exported schemas retain non-nullable same_* definitions."""
-    from supy.data_model.configuration.publisher import generate_json_schema
-
-    dev26 = generate_json_schema("2026.6.dev26")["$defs"]["StebbsPhysics"][
-        "properties"
-    ]
-    dev27 = generate_json_schema("2026.6.dev27")["$defs"]["StebbsPhysics"][
-        "properties"
-    ]
-    for case in SAME_SURFACE_CASES:
-        name = case.values[0]
-        assert {"type": "null"} not in dev26[name]["anyOf"]
-        assert "Deprecated optional" not in dev26[name]["description"]
-        assert {"type": "null"} in dev27[name]["anyOf"]
-        assert "Deprecated optional" in dev27[name]["description"]
+        for schema, optional in ((fields, True), (before, False), (since, True)):
+            field = schema["properties"][switch]
+            assert ({"type": "null"} in field["anyOf"]) is optional
+            assert ("Deprecated optional" in field["description"]) is optional

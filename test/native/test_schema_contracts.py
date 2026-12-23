@@ -506,6 +506,8 @@ def _make_thermal_layer_spec(field: str) -> RequiredRuleSpec:
         build_active_missing=active_missing,
         build_inactive_missing=inactive_missing,
         build_active_valid=active_valid,
+        # DyOHM reads the layers of every surface; the compact sample has bldgs only.
+        use_full_sample=True,
     )
 
 

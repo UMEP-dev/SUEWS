@@ -42,10 +42,13 @@ Compares the configuration with the ``SUEWSConfig`` schema, skipping parameters
 of inactive schemes. Missing physics options are blocking errors; other missing
 fields without a default, and keys that are not in the schema, are warnings. A
 value that the model needs is an error when the file leaves it out, also when
-another field in the same file is refused, for example for an unknown name, an
-outdated name or a wrong value. It stays a warning where the refused field
-keeps the model from telling whether the value is needed. When an unknown key
-is a unique, high-confidence typo of a strictly absent sibling key (excluding
+another field in the same file is refused for an unknown name, an outdated name
+or a wrong value. It stays a warning where the refused field may decide whether
+the value is needed: a physics option, a surface fraction, a whole block, or an
+unknown name that holds a block. When ``storage_heat`` is left out, only
+``storage_heat`` is reported as missing: whether ``ohm_inc_qf`` has to be
+written is asked once the storage heat scheme is chosen. When an unknown key is
+a unique, high-confidence typo of a strictly absent sibling key (excluding
 explicit nulls, known legacy renames, moved paths, and unknown keys strictly
 closer to an already-present valid sibling), it is consolidated with that
 missing finding into a single ``field.unknown`` finding with a rename
@@ -390,6 +393,10 @@ buildings and trees, so it has no value where that index is zero.
   one minus their porosity.
 - A fraction that is null or not a number is left to the land-cover checks.
 
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
+
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`scheme.incompatible`
@@ -443,7 +450,9 @@ active, the STEBBS switches under ``model.physics.stebbs`` (``ohm_inc_qf`` is
 skipped unless storage heat is ``ohm`` or ``dyohm_building``, which read it).
 An option set explicitly to null is a blocking error. Options missing
 altogether are reported here only when ``schema_completeness`` did not run, as
-it reports them otherwise.
+it reports them otherwise. When ``storage_heat`` is left out, only
+``storage_heat`` is reported as missing: whether ``ohm_inc_qf`` has to be
+written is asked once the storage heat scheme is chosen.
 
 .. container:: rulebook-refs
 
@@ -496,6 +505,9 @@ and reports each one that is missing or null.
 - A missing or empty ``model.physics`` section is reported as a warning
   and the remaining checks are skipped.
 - Each required option that is missing or null is an error.
+- When ``storage_heat`` is left out, only ``storage_heat`` is reported as
+  missing. Whether ``ohm_inc_qf`` has to be written is asked once the
+  storage heat scheme is chosen.
 - A pass result is returned when every required option is set.
 
 .. container:: rulebook-refs
@@ -527,6 +539,10 @@ left, and the wind profile has no value.
   length is judged at the porosity they start with and at both limits they
   can reach.
 - A missing, null or non-numeric input is left to its own checks.
+
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
 
 .. container:: rulebook-refs
 

@@ -176,7 +176,7 @@ Schema version
      - What it reports
      - Level
    * - :ref:`Errors against an older schema <validation-rule-older-schema-validation>`
-     - Checked against an older saved schema named with ``--schema-version``, the file must match that schema; when the check cannot be done, the report says so.
+     - Checked against an older saved schema named by the caller, the file must match that schema; when the check cannot be done, the report says so.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Unsupported schema version <validation-rule-schema-version>`
      - Reports when the configuration declares a ``schema_version`` (or legacy version metadata) that the validator cannot read or convert.
@@ -194,10 +194,10 @@ Errors against an older schema
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``older_schema_validation``
 
-*Applies when:* ``suews validate --dry-run --schema-version`` or ``validate_single_file`` names an older schema version.
+*Applies when:* ``validate_single_file`` names an older schema version.
 
-Checked against an older saved schema named with ``--schema-version``, the file
-must match that schema; when the check cannot be done, the report says so.
+Checked against an older saved schema named by the caller, the file must match
+that schema; when the check cannot be done, the report says so.
 
 .. container:: rulebook-refs
 
@@ -490,7 +490,7 @@ Automatic fixes
 
 All diagnostics in this section are :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`.
 
-.. list-table:: Automatic fixes (6 diagnostics)
+.. list-table:: Automatic fixes (7 diagnostics)
    :header-rows: 1
    :widths: 30 70
    :class: rulebook-table
@@ -509,6 +509,8 @@ All diagnostics in this section are :bdg-danger:`Required; Errors from this rule
      - Reports an unexpected failure while applying a planned batch of scientific fix patches.
    * - :ref:`Failure tracking fix progress <validation-rule-fix-loop-fingerprint>`
      - Reports an unexpected failure while computing a canonical state fingerprint inside the fix-recheck loop.
+   * - :ref:`Suggestion to accept not found or not applied <validation-rule-accepted-suggestion>`
+     - Reports a name given to ``--accept`` that no suggestion for this file has.
 
 .. _validation-rule-fix-round-cap:
 
@@ -607,6 +609,25 @@ Failure tracking fix progress
 Reports an unexpected failure while computing a canonical state fingerprint
 inside the fix-recheck loop. Emits only the shared execution code
 ``validator.rule_failed``.
+
+.. _validation-rule-accepted-suggestion:
+
+Suggestion to accept not found or not applied
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``accepted_suggestion``
+
+*Applies when:* a suggestion chosen with --accept is not offered or not applied.
+
+Reports a name given to ``--accept`` that no suggestion for this file has. No
+suggestion is then applied and no file is written. It also warns when errors in
+the file kept the accepted suggestions from being applied.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`validator.suggestion_not_applied`, :term:`validator.suggestion_not_offered`
 
 Validator internals
 -------------------

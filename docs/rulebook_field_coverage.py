@@ -2,20 +2,23 @@
 
 The page is the configuration side of the validator: for each field the schema
 declares, its type and limits, when the model reads it, and the rules that
-judge it. Everything on it comes from what the code already declares: the
-data model, its ``read_when`` conditions, and the ``judges_alone``,
-``judges_together`` and ``judges_on_load`` declarations of the rule catalogue
-(gh#3062).
+judge it, and how its value is worked out where it can come from elsewhere.
+Everything on it comes from what the code already declares: the data model, its
+``read_when`` conditions, the ``judges_alone``, ``judges_together`` and
+``judges_on_load`` declarations of the rule catalogue (gh#3062), the register
+of defaults worked out when a field is omitted, and the parameter relations
+(gh#2787).
 
 ``generate_rulebook_rst.py`` writes the page with the rest of the rulebook.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from enum import Enum
 from functools import cache
+import re
 from types import UnionType
 from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
@@ -28,7 +31,12 @@ from supy.data_model.core.physics_written import (
     readable_forms,
 )
 from supy.data_model.core.read_when import IRRIGATION_WEEKDAYS
+from supy.data_model.core.resolution import get_default_registry
 from supy.data_model.validation.catalogue import RuleMetadata
+from supy.data_model.validation.derived_fields import (
+    DERIVED_BY_DEFAULT,
+    derived_default,
+)
 from supy.data_model.validation.read_conditions import (
     ALWAYS,
     NEVER,
@@ -54,6 +62,7 @@ class FieldCoverage:
 
     ``limits`` is empty where the field takes any value of its type. A field
     whose type is a fixed set of values has that set as its limit.
+    ``worked_out`` is empty where the value only ever comes from the field.
     """
 
     path: str
@@ -63,6 +72,7 @@ class FieldCoverage:
     internal: bool
     alone: tuple[str, ...]
     together: tuple[str, ...]
+    worked_out: str
 
     @property
     def read(self) -> bool:
@@ -230,6 +240,39 @@ def _is_internal(node: FieldNode) -> bool:
     return bool(isinstance(extra, dict) and extra.get("internal_only"))
 
 
+def _writes_to(path: str, field: str) -> bool:
+    """Whether *path* names *field* or an entry of it; ``*`` stands for any name."""
+    named, needed = (re.findall(r"[^.\[\]]+", text) for text in (path, field))
+    return len(named) >= len(needed) and all(
+        "*" in pair or pair[0] == pair[1] for pair in zip(named, needed, strict=False)
+    )
+
+
+def _related_values(fields: Collection[str]) -> dict[str, list[str]]:
+    """Return what the parameter relations say of each field they write.
+
+    Raises
+    ------
+    ValueError
+        If a path that a relation writes is not in or below one of *fields*,
+        such as a whole block, so that the page cannot omit it.
+    """
+    found: dict[str, list[str]] = {}
+    for relation in get_default_registry():
+        written: dict[str, None] = {}
+        for path in relation.writes:
+            matches = [field for field in fields if _writes_to(path, field)]
+            if not matches:
+                raise ValueError(
+                    f"parameter relation {relation.relation_id!r} writes {path!r}, "
+                    "which names no field"
+                )
+            written.update(dict.fromkeys(matches))
+        for field in written:
+            found.setdefault(field, []).append(f"{relation.description.rstrip('.')}.")
+    return found
+
+
 def field_coverage(catalogue: Mapping[str, RuleMetadata]) -> list[FieldCoverage]:
     """Return every configuration field with its limits and the rules judging it.
 
@@ -243,10 +286,15 @@ def field_coverage(catalogue: Mapping[str, RuleMetadata]) -> list[FieldCoverage]
             alone.setdefault(path, []).append(rule_id)
         for path in meta.judges_together:
             together.setdefault(path, []).append(rule_id)
+    related = _related_values(_field_nodes())
     rows: list[FieldCoverage] = []
     for path, node in _field_nodes().items():
         info = node.owner.model_fields[node.name]
         type_text, limits = _type_and_limits(node.name, info)
+        model = node.owner.__name__
+        source = derived_default(model, node.name) or DERIVED_BY_DEFAULT.get(
+            model, {}
+        ).get(node.name)
         rows.append(
             FieldCoverage(
                 path=path,
@@ -256,6 +304,10 @@ def field_coverage(catalogue: Mapping[str, RuleMetadata]) -> list[FieldCoverage]
                 internal=_is_internal(node),
                 alone=tuple(alone.get(path, ())),
                 together=tuple(together.get(path, ())),
+                worked_out=" ".join([
+                    *([f"From {source}."] if source else []),
+                    *related.get(path, ()),
+                ]),
             )
         )
     return rows
@@ -513,7 +565,15 @@ def _heading(title: str, marker: str) -> list[str]:
 
 def _type_cell(field: FieldCoverage) -> str:
     text = f"{field.type_text}: {field.limits}" if field.limits else field.type_text
-    return f"{text} (internal)" if field.internal else text
+    notes = [
+        note
+        for note, applies in (
+            ("internal", field.internal),
+            ("worked out", field.worked_out),
+        )
+        if applies
+    ]
+    return f"{text} ({', '.join(notes)})" if notes else text
 
 
 def render_field_coverage_page(
@@ -535,6 +595,7 @@ def render_field_coverage_page(
     fields = field_coverage(catalogue)
     judged_blocks = block_rules(catalogue)
     unguarded = [field for field in fields if field.unguarded]
+    worked_out = [field for field in fields if field.worked_out]
     judges_none = sorted(
         rule_id
         for rule_id, meta in catalogue.items()
@@ -574,6 +635,8 @@ def render_field_coverage_page(
         "- **Type and limits**: the limits written on the field itself. Where none",
         "  is given, a rule may still refuse a value. *Internal* marks a field the",
         "  model keeps for itself, which a configuration does not normally set.",
+        "  *Worked out* marks a field whose value can come from elsewhere: the",
+        "  table below says how.",
         "- **Read when**: the options and site data under which the model may read",
         "  the field. *Own* stands for the surface the field belongs to.",
         "- **Judged alone**: rules whose finding rests on the field's own value,",
@@ -590,6 +653,27 @@ def render_field_coverage_page(
         "These rules judge no single field: " + links(judges_none) + ".",
         f"Of these, {links(('schema_completeness', 'pydantic_model'))} cover every",
         "field: whether it is known, given where it must be, and of the right type.",
+        "",
+        *_heading("Fields whose value can be worked out", "-"),
+        f"SUEWS can find the value of these {len(worked_out)} fields itself: from other",
+        "fields, from the forcing data, or from what it falls back on when a run",
+        "starts or its output is saved. The table says when it does so. A field that",
+        "is not in this table may still have an ordinary default, which the",
+        ":doc:`YAML Configuration Reference <../config-reference/index>` gives.",
+        "",
+        *_table(
+            "Fields whose value can be worked out",
+            (("Field", 40), ("How it is worked out", 60)),
+            (
+                (f"``{_shown(row.pattern)}``", *row.cells)
+                for row in table_rows(worked_out, lambda field: (field.worked_out,))
+            ),
+        ),
+        "The table is not a list of everything the model computes. Under some options",
+        "it uses a value of its own in place of one the file gives, such as the",
+        "roughness length, or the initial roof and wall temperatures with the",
+        "implicit EHC scheme. Corrections that ``suews validate`` proposes are",
+        "described with the rule that proposes them.",
         "",
         *_heading("Fields with neither a limit nor a rule", "-"),
         f"The model may read these {len(unguarded)} fields, and no limit or rule of",

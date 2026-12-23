@@ -8,9 +8,10 @@ memory with zero disk writes, executing the same Phase A (structural), Phase B
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+from functools import partial
 import os
 from pathlib import Path
 import types
@@ -94,6 +95,7 @@ from .engine_contract import (
     not_evaluated_records as not_evaluated_engine_contract_records,
 )
 from .readiness import (
+    fitting_saved_states,
     _resolve_config_model_with_error,
     engine_contract_alongside_errors_with_records,
     evaluate_runtime_readiness_for_config,
@@ -249,6 +251,20 @@ def _normalise_science_fixes_arg(science_fixes: str) -> str:
             f"{sorted(VALID_SCIENCE_FIXES)}"
         )
     return normalised
+
+
+def _normalise_accept_arg(accept: Sequence[str], fixes_norm: str) -> tuple[str, ...]:
+    """Return the names in *accept* once each; one string is one name."""
+    names = (accept,) if isinstance(accept, str) else accept
+    names = tuple(names) if isinstance(names, Iterable) else (names,)
+    if not all(isinstance(name, str) for name in names):
+        raise TypeError("accept must be the names of suggestions, as strings.")
+    if names and fixes_norm != "suggest":
+        raise ValueError(
+            f"accept cannot be combined with science_fixes={fixes_norm!r}: it "
+            "applies the named suggestions and lists the others."
+        )
+    return tuple(dict.fromkeys(name.strip() for name in names))
 
 
 def _strip_unauthored_critical_physics(
@@ -905,13 +921,14 @@ def _source_path(source: str | Path) -> Path:
     """Return the absolute path the loader opens for *source*.
 
     ``resolve()`` folds ``..`` and follows links. Where it cannot (a link
-    loop raises ``RuntimeError`` on Python 3.12 and ``OSError`` later), the
-    absolute path as given is used, so reading it reports why.
+    loop raises ``RuntimeError`` on Python 3.12 and ``OSError`` later, a NUL
+    character in the path ``ValueError``), the absolute path as given is used,
+    so reading it reports why.
     """
     path = Path(source)
     try:
         return path.resolve()
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         return path.absolute()
 
 
@@ -1100,7 +1117,7 @@ def _load_source_in_memory(
                 f"File is not valid UTF-8 text: {path} ({exc})",
                 "INVALID_YAML",
             )
-        except OSError as exc:
+        except (OSError, ValueError) as exc:  # ValueError: a NUL character in the path
             return None, path, _unreadable_file(
                 first_phase, path, str(exc), "FILE_READ_ERROR"
             )
@@ -2128,6 +2145,7 @@ def _run_phase_b_in_memory(
     source_path: Path | None,
     science_fixes: str,
     upstream_has_errors: bool,
+    accepted: frozenset[str] | None = None,
     collect_all: bool = False,
     mode: str = "public",
     base_dir: Path | None = None,
@@ -2135,11 +2153,17 @@ def _run_phase_b_in_memory(
     user_set_paths: frozenset[str] | None = None,
     applied_fix_paths_out: set[str] | None = None,
     held_paths: Sequence[str] = (),
+    saved_states: Any = None,
 ) -> tuple[Any, PhaseReport]:
     """Run Phase B scientific checks and optional in-memory adjustments.
 
-    A rule that reads one of *held_paths* is held back.
+    A rule that reads one of *held_paths* is held back. The suggestions called
+    *accepted* are applied: the rules first judge the document as before
+    ``apply``, so that an error a suggestion corrects does not hold it back,
+    and then as in ``suggest``, so that one not accepted is still reported.
     """
+    if accepted is not None:
+        science_fixes = "apply"
     if not isinstance(working_data, Mapping):
         return (
             working_data,
@@ -2190,6 +2214,7 @@ def _run_phase_b_in_memory(
             profile=mode,
             written_switch_paths=written_switch_paths,
             user_set_paths=user_set_paths,
+            saved_states=saved_states,
         )
         registry = RulesRegistry(
             context=validation_context, levels=MAIN_PASS_LEVELS
@@ -2263,15 +2288,30 @@ def _run_phase_b_in_memory(
     planner_records: list[RuleEvaluationRecord] = []
     if not critical_errors:
         if effective_fixes == "apply":
-            data, adjustments = phase_b.run_scientific_adjustment_pipeline(
-                data,
-                start_date,
-                model_year,
-                errors=adjustment_errors,
-                records=planner_records,
-                written_paths=written_switch_paths,
-                already_reported_paths=already_reported_paths,
-            )
+            if accepted is not None:
+                data, adjustments, suggestions = phase_b.run_accepted_suggestions(
+                    data,
+                    accepted,
+                    start_date,
+                    model_year,
+                    adjustment_errors,
+                    planner_records,
+                    written_paths=written_switch_paths,
+                    already_reported_paths=already_reported_paths,
+                    continued=saved_states is not None,
+                )
+                effective_fixes = "suggest"
+            else:
+                data, adjustments = phase_b.run_scientific_adjustment_pipeline(
+                    data,
+                    start_date,
+                    model_year,
+                    errors=adjustment_errors,
+                    records=planner_records,
+                    written_paths=written_switch_paths,
+                    already_reported_paths=already_reported_paths,
+                    continued=saved_states is not None,
+                )
             if (
                 adjustments
                 and not any(r.status == "ERROR" for r in adjustment_errors)
@@ -2285,12 +2325,17 @@ def _run_phase_b_in_memory(
                     profile=mode,
                     written_switch_paths=written_switch_paths,
                     user_set_paths=user_set_paths,
+                    saved_states=saved_states,
                 )
                 post_results, eval_records = RulesRegistry(
                     context=post_ctx, levels=MAIN_PASS_LEVELS
                 ).run_validation_with_records(profile=mode)
+                # Before accepted suggestions, a note can announce a change
+                # that was not accepted; the second pass reports it.
                 pre_fix_infos = [
-                    r for r in rule_results if r.status == "INFO"
+                    r
+                    for r in rule_results
+                    if r.status == "INFO" and accepted is None
                 ]
                 post_info_keys = {
                     (r.parameter, r.site_index, r.message)
@@ -2312,6 +2357,7 @@ def _run_phase_b_in_memory(
                 records=planner_records,
                 written_paths=written_switch_paths,
                 already_reported_paths=already_reported_paths,
+                continued=saved_states is not None,
             )
         else:
             invalid_start_paths = tuple(
@@ -2676,6 +2722,7 @@ class ValidationEngine:
         mode: str = "public",
         forcing: str = "off",
         science_fixes: str = "suggest",
+        accept: Sequence[str] = (),
         continue_on_error: bool = True,
         write_outputs: bool = False,
         checkpoint: Any = None,
@@ -2684,6 +2731,7 @@ class ValidationEngine:
         _pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None,
         _relations: Any = None,
         _authored_provenance: UserProvenance | None = None,
+        _saved_states: Any = None,
     ) -> ValidationReport:
         """Validate *source* and return a structured :class:`ValidationReport`.
 
@@ -2700,6 +2748,7 @@ class ValidationEngine:
             pre_merge_findings=_pre_merge_findings,
             relations=_relations,
             authored_provenance=_authored_provenance,
+            saved_states=_saved_states,
         )
         report = validate(
             source,
@@ -2707,6 +2756,7 @@ class ValidationEngine:
                 mode=mode,
                 forcing=forcing,
                 science_fixes=science_fixes,
+                accept=accept,
                 continue_on_error=continue_on_error,
                 checkpoint=checkpoint,
                 render_document=write_outputs,
@@ -2732,6 +2782,7 @@ class ValidationEngine:
         forcing_norm: str,
         fixes_norm: str,
         continue_on_error: bool,
+        accepted: frozenset[str] | None = None,
         checkpoint: Any = None,
         preserve_resolved_defaults: bool = False,
         want_document: bool = False,
@@ -2741,6 +2792,7 @@ class ValidationEngine:
         _pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None,
         _relations: Any = None,
         _authored_provenance: UserProvenance | None = None,
+        _saved_states: Any = None,
     ) -> tuple[ValidationReport, PublishedDocument | None]:
         """Run every requested check in memory, writing nothing.
 
@@ -2816,6 +2868,7 @@ class ValidationEngine:
                         mode_norm=mode_norm,
                         forcing_norm=forcing_norm,
                         fixes_norm=fixes_norm,
+                        accepted=accepted,
                         continue_on_error=continue_on_error,
                         checkpoint=checkpoint,
                         preserve_resolved_defaults=preserve_resolved_defaults,
@@ -2826,6 +2879,7 @@ class ValidationEngine:
                         _pre_merge_findings=_pre_merge_findings,
                         _relations=_relations,
                         _authored_provenance=_authored_provenance,
+                        _saved_states=_saved_states,
                     )
             except Exception as exc:
                 # The refusal stands whatever becomes of the copy.
@@ -2989,6 +3043,9 @@ class ValidationEngine:
             invalid_fields_out=phase_a_invalid_fields,
         )
         phases.append(phase_a_report)
+        if not isinstance(checked_data, Mapping):
+            # The later checks have nothing to read and would each report it again.
+            continue_on_error = False
         if want_document:
             document = render(
                 _render_structure_document,
@@ -3017,11 +3074,16 @@ class ValidationEngine:
             )
         applied_fix_paths: set[str] = set()
         if not has_errors or continue_on_error:
+            if _saved_states is None and checkpoint is not None:
+                _saved_states = fitting_saved_states(
+                    checkpoint, working_data, source_path=source_path
+                )
             phase_b_out, phase_b_report = _run_phase_b_in_memory(
                 working_data,
                 source_path=source_path,
                 science_fixes=fixes_norm,
                 upstream_has_errors=has_errors or bool(clashes),
+                accepted=accepted,
                 collect_all=continue_on_error,
                 mode=mode_norm,
                 base_dir=bound_base_dir,
@@ -3029,6 +3091,7 @@ class ValidationEngine:
                 user_set_paths=authored_provenance.user_set_paths,
                 applied_fix_paths_out=applied_fix_paths,
                 held_paths=entry.held,
+                saved_states=_saved_states,
             )
             if _pre_merge_findings is not None:
                 _record_producer_batch(
@@ -3216,6 +3279,9 @@ class ValidationOptions:
     ----------
     mode, forcing, science_fixes, continue_on_error, checkpoint
         As the :func:`validate_config` parameters of the same names.
+    accept : sequence of str
+        As the :func:`validate_config` parameter; it cannot be combined with
+        *structural_schema*.
     structural_schema : Mapping or str, optional
         Check the file as written against an older saved JSON Schema instead
         of running the engine's checks: the schema itself, or the schema
@@ -3229,6 +3295,7 @@ class ValidationOptions:
     mode: str = "public"
     forcing: str = "off"
     science_fixes: str = "suggest"
+    accept: Sequence[str] = ()
     continue_on_error: bool = True
     checkpoint: Any = None
     structural_schema: Mapping[str, Any] | str | None = None
@@ -3248,6 +3315,7 @@ class _RunContext:
     pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None
     relations: Any = None
     authored_provenance: UserProvenance | None = None
+    saved_states: Any = None
 
     @property
     def is_empty(self) -> bool:
@@ -3258,6 +3326,7 @@ class _RunContext:
                 self.pre_merge_findings,
                 self.relations,
                 self.authored_provenance,
+                self.saved_states,
             )
         )
 
@@ -3291,6 +3360,7 @@ def validate(
     mode_norm = _normalise_mode_arg(options.mode)
     forcing_norm = _normalise_forcing_arg(options.forcing)
     fixes_norm = _normalise_science_fixes_arg(options.science_fixes)
+    accept = _normalise_accept_arg(options.accept, fixes_norm)
     is_path = isinstance(source, (str, Path))
     if not is_path and not isinstance(
         source, (Mapping, SUEWSConfig)
@@ -3311,6 +3381,8 @@ def validate(
             raise ValueError(
                 "structural_schema requires a YAML file path (str or Path)."
             )
+        if accept:
+            raise ValueError("structural_schema cannot be combined with accept.")
         if options.render_document:
             raise ValueError(
                 "structural_schema cannot be combined with render_document=True."
@@ -3324,7 +3396,8 @@ def validate(
             )
             report._source_path = source_path
             return report
-        report, document = ValidationEngine()._validate_in_memory(
+        run = partial(
+            ValidationEngine()._validate_in_memory,
             source,
             mode_norm=mode_norm,
             forcing_norm=forcing_norm,
@@ -3337,7 +3410,11 @@ def validate(
             _pre_merge_findings=context.pre_merge_findings,
             _relations=context.relations,
             _authored_provenance=context.authored_provenance,
+            _saved_states=context.saved_states,
         )
+        report, document = run()
+        if accept and report._stop != "unread":
+            report, document = _accept_suggestions(report, document, accept, run)
     except Exception as exc:
         if _context is not None:
             raise
@@ -3349,6 +3426,44 @@ def validate(
     report._render_requested = options.render_document
     report._document = document
     return report
+
+
+def _accept_suggestions(
+    report: ValidationReport,
+    document: PublishedDocument | None,
+    names: Sequence[str],
+    run: Callable[..., tuple[ValidationReport, PublishedDocument | None]],
+) -> tuple[ValidationReport, PublishedDocument | None]:
+    """Return the result of *run* with the suggestions *names* choose applied.
+
+    *report* and *document* are the result with nothing accepted, so the names
+    are judged by what a ``suggest`` run of the same source lists. The report
+    is returned, with the reason first, when a name chooses nothing (then
+    without a document) and when errors keep the suggestions from being
+    applied. Such an error can arise only while applying: two switches that
+    undo each other's change, say.
+    """
+    accepted, unknown = phase_b.match_accepted(report.issues, names)
+    if unknown:
+        added, document = unknown, None
+        report._stop = "selection"
+    else:
+        updated, document = run(accepted=accepted)
+        if updated.applied_fixes:
+            return updated, document
+        known = {(i.code, i.yaml_path, i.message) for i in report.errors}
+        added = [
+            phase_b.accepted_not_applied(accepted),
+            *(
+                i
+                for i in updated.errors
+                if (i.code, i.yaml_path, i.message) not in known
+            ),
+        ]
+        report.resolution_report = updated.resolution_report
+    first = report.phases[0]
+    first.issues[:0] = [replace(issue, phase=first.phase) for issue in added]
+    return report, document
 
 
 def _structural_report(
@@ -3481,6 +3596,7 @@ def validate_config(
     mode: str = "public",
     forcing: str = "off",
     science_fixes: str = "suggest",
+    accept: Sequence[str] = (),
     continue_on_error: bool = True,
     write_outputs: bool = False,
     checkpoint: Any = None,
@@ -3509,6 +3625,15 @@ def validate_config(
     science_fixes : str, default "suggest"
         Scientific transformation policy: ``"suggest"``, ``"apply"``,
         or ``"off"``.
+    accept : sequence of str, optional
+        Names of the suggestions to apply, as ``accept_as`` gives them in the
+        findings of an earlier run; the others are listed, not applied. A
+        name that ends in ``.*`` takes every suggestion below that position,
+        and ``PLACE.{a, b}`` stands for two names. If a name matches no
+        suggestion that this file gets without *accept*, that is an error in
+        the report and nothing is applied or written. If other errors in the
+        file keep the suggestions from being applied, a warning says so. Only
+        with ``science_fixes="suggest"``.
     continue_on_error : bool, default True
         Collect every issue: later checks still run after an earlier one
         reports a blocking error, so one run lists everything to correct.
@@ -3541,7 +3666,8 @@ def validate_config(
     Raises
     ------
     ValueError
-        If an option is not one of its accepted values, or *write_outputs*
+        If an option is not one of its accepted values, *accept* is given
+        with another *science_fixes* than ``"suggest"``, or *write_outputs*
         is set for a source that is not a file path.
     TypeError
         If *source* is of an unsupported type.
@@ -3554,6 +3680,7 @@ def validate_config(
         mode=mode,
         forcing=forcing,
         science_fixes=science_fixes,
+        accept=accept,
         continue_on_error=continue_on_error,
         write_outputs=write_outputs,
         checkpoint=checkpoint,

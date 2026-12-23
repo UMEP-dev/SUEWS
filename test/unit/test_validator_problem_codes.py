@@ -10,19 +10,22 @@ kinds of problem names each kind, and no finding can carry a code that
 from __future__ import annotations
 
 import ast
-import json
 from pathlib import Path
 import re
 from typing import Any
 
-from click.testing import CliRunner
 from edited_sample import sample_with
 import pytest
 import yaml
 
-from supy.cmd.validate_config import cli
+from supy.cmd.validate_render import render
 from supy.data_model.core import SUEWSConfig
-from supy.data_model.validation import problem_codes, validate_config
+from supy.data_model.validation import (
+    ValidationOptions,
+    problem_codes,
+    validate,
+    validate_config,
+)
 from supy.data_model.validation.applicability import inspect_switches
 from supy.data_model.validation.catalogue.rules_core import (
     RulesRegistry,
@@ -348,14 +351,11 @@ def test_a_check_against_an_older_schema_uses_the_same_codes(
     path = tmp_path / "older.yml"
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
 
-    options = ["--dry-run", "--schema-version", "2026.5", "--format", "json"]
-    result = CliRunner().invoke(cli, [*options, str(path)])
-
-    assert result.exit_code == 1, result.output
-    answer = json.loads(result.stdout)
+    report = validate(path, ValidationOptions(structural_schema="2026.5"))
+    answer = render(report, str(path))
     expected = {path: code for path, (_, code) in document.items()}
     findings = {
-        f["yaml_path"]: f["code"] for f in answer["data"]["files"][0]["findings"]
+        f["yaml_path"]: f["code"] for f in answer["record"]["findings"]
     }
     errors = {e.get("yaml_path"): e.get("issue_code") for e in answer["errors"]}
     assert {path: findings.get(path) for path in expected} == expected

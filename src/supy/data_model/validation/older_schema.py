@@ -1,10 +1,10 @@
 """Check a configuration file as written against an older saved JSON Schema.
 
-This is the structural check that ``suews validate --dry-run
---schema-version`` and ``validate_single_file`` run for a schema version
-other than the current one. It is not the engine's verdict: the engine reads
-only the current schema. :func:`~supy.data_model.validation.engine.validate`
-runs it when ``ValidationOptions.structural_schema`` is set.
+This is the structural check that ``validate_single_file`` runs for a schema
+version other than the current one. It is not the engine's verdict: the engine
+reads only the current schema.
+:func:`~supy.data_model.validation.engine.validate` runs it when
+``ValidationOptions.structural_schema`` is set.
 """
 
 from __future__ import annotations
@@ -254,7 +254,7 @@ def _check(path: Path, schema: Mapping[str, Any], issues: list[Issue]) -> str:
             )
         )
         return "parse_failed"
-    except OSError as exc:
+    except (OSError, ValueError) as exc:  # ValueError: a NUL character in the path
         issues.append(
             _issue(
                 "document.unreadable",

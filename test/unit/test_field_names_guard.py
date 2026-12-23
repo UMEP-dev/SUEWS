@@ -442,7 +442,7 @@ def _bridge_exceptions():
             "rcmethod",
         ): "Stable rule identifier for the capacitance rule.",
         (
-            "data_model/validation/rules/hard_invariants.py",
+            "data_model/validation/catalogue/stebbs_rules.py",
             "rcmethod",
         ): "Stable rule identifier for the capacitance rule.",
         (

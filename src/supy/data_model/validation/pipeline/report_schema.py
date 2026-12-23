@@ -47,7 +47,7 @@ if TYPE_CHECKING:  # pragma: no cover - import only for annotations (cycle at ru
 PathLike = Union[str, Path]
 
 #: Why a run ended before its checks (``ValidationReport._stop``).
-StopReason = Literal["unread", "refused", "policy", "internal"]
+StopReason = Literal["unread", "refused", "policy", "selection", "internal"]
 
 SEVERITY_ERROR = "ERROR"
 SEVERITY_WARNING = "WARNING"
@@ -215,7 +215,8 @@ class Issue:
     ``changes`` lists the writes that carry out a suggestion, one mapping per
     field, and ``source`` says where the values come from. A suggestion with
     changes is one a tool can apply; any other is guidance (``action_kind``).
-    On an applied fix, ``changes`` lists what was written.
+    On an applied fix, ``changes`` lists what was written. ``accept_as`` is
+    the name that accepts the suggestion on its own.
     """
 
     phase: str
@@ -234,6 +235,7 @@ class Issue:
     also_reported_by: tuple[str, ...] = field(default=(), kw_only=True)
     source: str | None = field(default=None, kw_only=True)
     changes: tuple[dict[str, Any], ...] = field(default=(), kw_only=True)
+    accept_as: str | None = field(default=None, kw_only=True)
     #: The ``ErrorCode`` name the CLI envelope reports when this finding is an
     #: error, for a model-check finding whose envelope code depends on how the
     #: model check refused the input rather than on the problem (``None``: the
@@ -348,6 +350,8 @@ class Issue:
         }
         if self.action_kind is not None:
             out["action_kind"] = self.action_kind
+        if self.accept_as is not None and self.action_kind == "tool_apply":
+            out["accept_as"] = self.accept_as
         if self.source is not None:
             out["source"] = self.source
         if self.changes:
@@ -549,7 +553,8 @@ class ValidationReport:
     #: Why the run ended before its checks, or ``None`` when they ran:
     #: ``"unread"`` (the file could not be read, or parsed as YAML),
     #: ``"refused"`` (the entry refused the document it read), ``"policy"``
-    #: (a policy stop) or ``"internal"`` (an error inside the validator).
+    #: (a policy stop), ``"selection"`` (a suggestion to accept is not one of
+    #: this file's) or ``"internal"`` (an error inside the validator).
     _stop: StopReason | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:

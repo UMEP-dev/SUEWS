@@ -48,6 +48,7 @@ from ..rules.typed_view import TypedConfigView, stebbs_switch as _switch
 from ..read_conditions import absent_field_code
 from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
+from ..saved_state import name_saved_values, with_saved_states
 from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
 
 
@@ -147,8 +148,8 @@ VALID_BLOCKING_CLASSES: frozenset[str] = frozenset({
 # (Decision 37 / #2348 Open Decision 5 / #2363):
 # - ``invariant``: engine-crashing or invalidating invariants block in all profiles.
 # - ``experimental_feature``: using an experimental scheme (STEBBS, snow) blocks
-#   in ``public`` and warns in ``dev``. A wrong value in active snow inputs is an
-#   ``invariant``: the model refuses it in every mode.
+#   in ``public`` and warns in ``dev``. A wrong value in the inputs of an active
+#   experimental scheme is an ``invariant``: the model refuses it in every mode.
 # - ``inactive_scheme``: parameters belonging to inactive physical schemes are
 #   skipped across all profiles (#2363).
 # - ``advisory``: Tier-2 scientific guidance never blocks.
@@ -1053,10 +1054,14 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "errors; other missing fields without a default, and keys that are not "
             "in the schema, are warnings. A value that the model needs is an "
             "error when the file leaves it out, also when another field in the "
-            "same file is refused, for example for an unknown name, an outdated "
-            "name or a wrong value. It stays a warning where the refused field "
-            "keeps the model from telling whether the value is needed. "
-            "When an unknown key is a unique, "
+            "same file is refused for an unknown name, an outdated name or a "
+            "wrong value. It stays a warning where the refused field may decide "
+            "whether the value is needed: a physics option, a surface fraction, "
+            "a whole block, or an unknown name that holds a block. "
+            "When ``storage_heat`` is left out, only "
+            "``storage_heat`` is reported as missing: whether ``ohm_inc_qf`` has to "
+            "be written is asked once the storage heat scheme is chosen. When an "
+            "unknown key is a unique, "
             "high-confidence typo of a strictly absent sibling key (excluding explicit "
             "nulls, known legacy renames, moved paths, and unknown keys strictly closer "
             "to an already-present valid sibling), it is consolidated with that missing "
@@ -1304,7 +1309,9 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "``dyohm_building``, which read it). An option set "
             "explicitly to null is a blocking error. Options missing altogether are "
             "reported here only when ``schema_completeness`` did not run, as it "
-            "reports them otherwise."
+            "reports them otherwise. When ``storage_heat`` is left out, only "
+            "``storage_heat`` is reported as missing: whether ``ohm_inc_qf`` has to "
+            "be written is asked once the storage heat scheme is chosen."
         ),
         category="CONFIG_CONSISTENCY",
         blocking_class="invariant",
@@ -1848,17 +1855,14 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     "older_schema_validation": RuleMetadata(
         rule_id="older_schema_validation",
         description=(
-            "Checked against an older saved schema named with "
-            "``--schema-version``, the file must match that schema; when the "
-            "check cannot be done, the report says so."
+            "Checked against an older saved schema named by the caller, the "
+            "file must match that schema; when the check cannot be done, the "
+            "report says so."
         ),
         category="PIPELINE",
         blocking_class="invariant",
         fix="none",
-        when_description=(
-            "``suews validate --dry-run --schema-version`` or "
-            "``validate_single_file`` names an older schema version"
-        ),
+        when_description="``validate_single_file`` names an older schema version",
         level="config_runnable",
         kind="diagnostic",
         codes=(
@@ -2098,6 +2102,22 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         level="config_runnable",
         kind="diagnostic",
         codes=(),
+    ),
+    "accepted_suggestion": RuleMetadata(
+        rule_id="accepted_suggestion",
+        description=(
+            "Reports a name given to ``--accept`` that no suggestion for this "
+            "file has. No suggestion is then applied and no file is written. "
+            "It also warns when errors in the file kept the accepted "
+            "suggestions from being applied."
+        ),
+        category="VALIDATOR",
+        blocking_class="invariant",
+        fix="none",
+        when_description="a suggestion chosen with --accept is not offered or not applied",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("validator.suggestion_not_applied", "validator.suggestion_not_offered"),
     ),
     "fix_loop_fingerprint": RuleMetadata(
         rule_id="fix_loop_fingerprint",
@@ -2357,9 +2377,16 @@ class ValidationContext:
     # built again, and its values are judged as they are: nothing will convert
     # the text "0.3" to a number, as the loader does for a document.
     model: Any = None
+    # The starting values of the state the run continues from, by grid. The
+    # rules read them in place of ``initial_states`` (``..saved_state``). Empty
+    # where the state cannot be used; None where the run starts afresh.
+    saved_states: Mapping[int, Mapping[str, Any]] | None = None
     _cached_view: TypedConfigView = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
+        object.__setattr__(
+            self, "yaml_data", with_saved_states(self.yaml_data, self.saved_states)
+        )
         for f in fields(self):
             if not f.init:
                 continue
@@ -2383,6 +2410,17 @@ class ValidationContext:
 
     def _deep_freeze(self, value):
         return deep_freeze(value)
+
+    @property
+    def fixes_starting_values(self) -> bool:
+        """Whether the scientific fixes change the values the run starts from."""
+        return (
+            str(self.effective_fixes).lower() == "apply" and self.saved_states is None
+        )
+
+    def judges_saved(self, site: Any) -> bool:
+        """Whether the starting values of *site* are those of a saved state."""
+        return site.model_gridiv in (self.saved_states or {})
 
     @property
     def view(self) -> TypedConfigView:
@@ -2744,7 +2782,9 @@ class RulesRegistry:
             rule_outputs: list[ValidationResult] = []
             rule_blocks_profile = meta.blocks(active_profile)
             try:
-                for raw_result in scope.run(rule_id, rule_fn, context):
+                for raw_result in name_saved_values(
+                    scope.run(rule_id, rule_fn, context), context
+                ):
                     result = ValidationResult(
                         status=raw_result.status,
                         category=raw_result.category,

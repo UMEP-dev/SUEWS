@@ -85,7 +85,8 @@ KERNEL_SRC := \
 	suews_phys_atmmoiststab \
 	suews_phys_lumps \
 	suews_phys_dyohm \
-	suews_phys_ohm
+	suews_phys_ohm \
+	suews_phys_rslprof
 
 KERNEL_OBJS := $(OBJ_DIR)/suews_ctrl_error_tls.o \
 	$(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(KERNEL_SRC)))
@@ -93,7 +94,7 @@ KERNEL_OBJS := $(OBJ_DIR)/suews_ctrl_error_tls.o \
 FRAMEWORK_OBJ := $(OBJ_DIR)/test_framework.o
 
 # Test programs that must pass.
-TESTS := test_state_init test_atmmoiststab test_lumps test_ohm test_dyohm
+TESTS := test_state_init test_atmmoiststab test_lumps test_ohm test_dyohm test_rslprof
 # Self-test of the harness: it asserts things that are false on purpose and
 # must therefore exit non-zero, with exactly SELFTEST_FAILURES failures.
 SELFTEST := test_selftest_failures

@@ -2994,7 +2994,8 @@ class SUEWSSimulation:
         mark physics fallbacks (for example SPARTACUS flat-tile substitution
         or EHC leaving QS at zero) that used to be silent (GH#1737), and
         timesteps whose surface temperature iteration did not converge
-        (GH#3106) or whose 2 m air temperature is implausible (GH#3125).
+        (GH#3106) or whose 2 m air temperature is further from the forcing
+        than the weather of the timestep can explain (GH#3125, GH#3164).
         """
         return self._kernel_warnings.to_frame()
 

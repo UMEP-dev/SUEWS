@@ -1100,18 +1100,32 @@ def test_example_has_the_outcome_of_the_issue(document, name, mode):
 
 
 @pytest.mark.parametrize(
-    "changes,rule",
+    "changes,rule,mode",
     [
-        ({f"{_ST}.depth_ground.value": None}, REQUIRED),
-        ({_ST: None, _ARCH: None}, BLOCKS),
-        (_ALL_SAME, SURFACES),
+        ({f"{_ST}.depth_ground.value": None}, REQUIRED, "public"),
+        ({f"{_ST}.depth_ground.value": None}, REQUIRED, "dev"),
+        ({_ST: None, _ARCH: None}, BLOCKS, "public"),
+        (_ALL_SAME, SURFACES, "public"),
     ],
 )
-def test_example_does_not_apply_with_stebbs_off(document, changes, rule):
+def test_example_does_not_apply_with_stebbs_off(document, changes, rule, mode):
     data = _example(document, {**changes, f"{_SWITCHES}.enabled": False})
     report = supy.validate_config(
-        data, mode="public", forcing="off", science_fixes="suggest"
+        data, mode=mode, forcing="off", science_fixes="suggest"
     )
     (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule]
     assert record["status"] == "not_applicable"
     assert not [i for i in report.issues if i.rule_id == rule]
+
+
+def test_export_of_a_model_from_a_state_table_is_judged(document, tmp_path):
+    """Such a model is not validated again on export, so only the rules refuse."""
+    loaded = SUEWSConfig.from_dict(
+        _example(document, {"model.physics.stebbs.enabled": True})
+    )
+    config = SUEWSConfig.from_df_state(loaded.to_df_state())
+    config.sites[0].properties.stebbs.depth_ground = None
+    target = tmp_path / "export.yml"
+    with pytest.raises(ValueError, match="depth_ground"):
+        config.to_yaml(target)
+    assert not target.exists()

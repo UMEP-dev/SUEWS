@@ -1626,8 +1626,6 @@ class SUEWSConfig(DataModelBase):
             raise ValueError(findings[0][1])
         return self
 
-    # Class-level constant for STEBBS validation parameters
-
     @model_validator(mode="after")
     def validate_parameter_completeness(self) -> "SUEWSConfig":
         """

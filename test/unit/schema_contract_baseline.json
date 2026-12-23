@@ -50,7 +50,7 @@
       "reason": "Irrigation WeeklyProfile scalar (monday..sunday) read when water use is modelled (daywat.<day> whenever water_use=0; daywatper.<day> when water_use=0 and daywat.<day>=1, matching apply_irrigation_overrides in the engine bridge). SUEWSConfig._iter_active_day_profile_null_issues rejects an explicit null where read, and null is accepted under observed water use or non-watering days (gh#2309, gh#2490; witness: test_profile_slot_null_gating.py and test_schema_contract_nullable_witnesses.py)."
     },
     "nullable_stebbs_archetype_name_gated": {
-      "reason": "STEBBS ArchetypeProperties.archetype_name (plain Optional[str] with default 'SampleBuilding'; unread by the kernel and engine bridge). SUEWSConfig._validate_stebbs rejects an explicit null when STEBBS is enabled (ARCHETYPE_REQUIRED_PARAMS) and accepts it while STEBBS is off (gh#2363, gh#2309; witness: test_schema_contract_nullable_witnesses.py)."
+      "reason": "STEBBS ArchetypeProperties.archetype_name (plain Optional[str] with default 'SampleBuilding'; unread by the kernel and engine bridge). The stebbs_required_parameters rule rejects an explicit null when STEBBS is enabled (ARCHETYPE_REQUIRED_PARAMS) and accepts it while STEBBS is off (gh#2363, gh#2309; witness: test_schema_contract_nullable_witnesses.py)."
     },
     "nullable_deprecated_stebbs_same_switches": {
       "reason": "Deprecated optional STEBBS same_* validation-only switches (read_when: never(), unread by the kernel and engine bridge, scheduled for removal via yaml_upgrade at the next formal release); explicit null is accepted whether STEBBS is enabled or disabled (gh#2695; witness: test_schema_contract_nullable_witnesses.py and test_conditional_validation_public.py)."

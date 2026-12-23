@@ -834,8 +834,9 @@ contains
   ! without pivoting, as "invert" and "solve_mat" in radtool_matrix do.
   !
   ! If a region exchanges no radiation with the others, its eigenvector
-  ! has a single non-zero element. The QR algorithm can return it in a
-  ! column other than the one matching that element, which leaves a zero
+  ! has a single non-zero element. The balancing step or the QR algorithm
+  ! can return it in a column other than the one matching that element,
+  ! which leaves a zero
   ! on the diagonal and NaNs after factorization. The order of the
   ! eigenpairs has no physical meaning, so columns can be exchanged. An
   ! order that already has usable pivots is returned untouched.

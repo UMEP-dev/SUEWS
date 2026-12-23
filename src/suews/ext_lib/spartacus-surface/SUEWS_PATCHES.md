@@ -8,7 +8,7 @@ Existing ECMWF licence notices (`LICENSE`, `NOTICE`) and Robin Hogan's attributi
 - **Vendored fork commit:** `Urban-Meteorology-Reading/spartacus-surface` commit `5c3a997b7abc8840434a709216409c91498125a1` (2021-08-03, "Merging origin/master@c21fcea5 into master@ebbe7471"), previously pinned as a Git submodule at `SUEWS-SourceCode/ext_lib/spartacus-surface` in SUEWS commit `bdbbfaef52`.
 - **SUEWS vendoring commit:** `71f853044d07477fe875bce5ffeee0dbedc2614a` (`71f853044d`, 2023-02-19, "update source code folders"), which copied all 81 vendored files verbatim from `5c3a997b7abc8840434a709216409c91498125a1` (omitting only `lib/.gitignore`).
 - **ECMWF upstream ancestor and pre-vendoring fork delta:** `ecmwf/spartacus-surface` commit `c5a6e78daaab632d4b3b7721e1d2069ec5a3402e` (2021-07-09, `ChangeLog` version `0.7.2`, merge-base with `ecmwf/spartacus-surface` `master`). Prior to vendoring into SUEWS, the Reading fork commit `5c3a997b7abc8840434a709216409c91498125a1` already diverged from `c5a6e78daaab632d4b3b7721e1d2069ec5a3402e` across 13 files (including fork-side edits under `doc/`, `radsurf/`, and `test/`, and the removal of `test/simple/test_overhang_in.nc`). Those pre-vendoring Reading-fork differences are part of the imported `71f853044d` snapshot rather than post-vendoring SUEWS commits.
-- **Reproducing the post-vendoring SUEWS delta:** run `git diff --stat 71f853044d..HEAD -- src/suews/ext_lib/spartacus-surface/`. Excluding this file (`SUEWS_PATCHES.md`), 24 vendored files carry post-vendoring SUEWS modifications across nine changes (`13e8c75ba4`, `31e4d8bb1b`, `a0bc551e61`, `f7c14cb19a`, `45750a0e06`, `76d4c4ac2e`, the changes for issues #3068 and #3110, and PR #3109).
+- **Reproducing the post-vendoring SUEWS delta:** run `git diff --stat 71f853044d..HEAD -- src/suews/ext_lib/spartacus-surface/`. Excluding this file (`SUEWS_PATCHES.md`), 25 vendored files carry post-vendoring SUEWS modifications across ten changes (`13e8c75ba4`, `31e4d8bb1b`, `a0bc551e61`, `f7c14cb19a`, `45750a0e06`, `76d4c4ac2e`, the changes for issues #3068, #3110 and #3127, and PR #3109).
 
 ## Modified files summary
 
@@ -35,6 +35,7 @@ Existing ECMWF licence notices (`LICENSE`, `NOTICE`) and Robin Hogan's attributi
 | `radtool/radiation_constants.F90` | #1970 | Import `StefanBoltzmann => SBConst` (CODATA 2018) from `module_ctrl_const_physconst` |
 | `radtool/radtool_calc_matrices_lw_eig.F90` | #1854 | Handle fully transparent LW spectral bands analytically |
 | `radtool/radtool_calc_matrices_sw_eig.F90` | #1854 | Handle fully transparent SW spectral bands without singular inverses |
+| `radtool/radtool_eigen_decomposition.F90` | issue #3127 | Exchange eigenpairs where a pivot of the eigenvector matrix would vanish |
 | `utilities/Makefile` | #2075 | Compile `../../../src/suews_ctrl_error_tls.c` into `libutilities.a` |
 | `utilities/easy_netcdf.F90` | #2075 | Propagate `radiation_error()`, return after `my_abort`, initialise `-1` sentinels |
 | `utilities/radiation_io.F90` | #2075 | Replace `call abort` with SUEWS TLS error code `111`; expose `radiation_error()` |
@@ -168,7 +169,7 @@ The change is independent of SUEWS and should be offered upstream: the same line
 ### Issue #3127 (2026-12): a region that exchanges no radiation with the others
 
 With two vegetation regions and `veg_contact_fraction = 1`, the walls can take up the whole crown perimeter, so the clear air exchanges nothing with the vegetation.
-Its eigenvector then has one non-zero element, which the QR algorithm in `eigen_decomposition_real` can return in the column of another region.
+Its eigenvector then has one non-zero element, which `eigen_decomposition_real` can return in the column of another region (its balancing step moves such rows).
 The zero left on the diagonal of the eigenvector matrix gave NaNs in `invert` and `solve_mat`, which factorise without pivoting.
 
 - `radtool/radtool_eigen_decomposition.F90`: new `order_for_elimination`, called before the results of matrices larger than 2x2 are stored, exchanges eigenpairs where a pivot would vanish. The order of the eigenpairs has no physical meaning.

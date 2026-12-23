@@ -386,6 +386,10 @@ buildings and trees, so it has no value where that index is zero.
   one minus their porosity.
 - A fraction that is null or not a number is left to the land-cover checks.
 
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
+
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`scheme.incompatible`
@@ -523,6 +527,10 @@ left, and the wind profile has no value.
   length is judged at the porosity they start with and at both limits they
   can reach.
 - A missing, null or non-numeric input is left to its own checks.
+
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
 
 .. container:: rulebook-refs
 

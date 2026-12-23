@@ -3617,6 +3617,33 @@ def test_schema_completeness_declares_writes_and_does_not_rename() -> None:
     assert report.verdict == "cannot_run"
 
 
+def test_continued_run_gets_no_starting_temperature_but_keeps_the_climate() -> None:
+    """Only the climate of the site counts once a saved state is given (gh#3113)."""
+    data = _load_sample_dict()
+    _enable_stebbs(data)
+
+    def planned(*, starting_values: bool) -> set[str]:
+        plan = plan_surface_temperature_patches(
+            data,
+            start_date="2012-07-01",
+            get_monthly_temp=lambda *_: 17.0,
+            get_diffmax_temp=lambda *_: 13.0,
+            get_annual_temp=lambda *_: 11.0,
+            starting_values=starting_values,
+        )
+        return {patch.path.removeprefix("sites[0].") for patch in plan.patches}
+
+    climate = {
+        "properties.temperature_air_month_mean_diffmax",
+        "properties.temperature_air_annual_mean",
+    }
+    assert planned(starting_values=False) == climate
+    assert planned(starting_values=True) > climate | {
+        "properties.stebbs.temperature_air_indoor_initial",
+        "properties.stebbs.temperature_air_outdoor_initial",
+    }
+
+
 def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
     """``initial_state_temperatures`` reads ``model.physics.stebbs`` and ``properties.stebbs``."""
     stebbs_keys = {

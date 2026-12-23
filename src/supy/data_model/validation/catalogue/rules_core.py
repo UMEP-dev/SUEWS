@@ -48,6 +48,7 @@ from ..rules.typed_view import TypedConfigView, stebbs_switch as _switch
 from ..read_conditions import absent_field_code
 from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
+from ..saved_state import name_saved_values, with_saved_states
 from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
 
 
@@ -2352,9 +2353,16 @@ class ValidationContext:
     # built again, and its values are judged as they are: nothing will convert
     # the text "0.3" to a number, as the loader does for a document.
     model: Any = None
+    # The starting values of the state the run continues from, by grid. The
+    # rules read them in place of ``initial_states`` (``..saved_state``). Empty
+    # where the state cannot be used; None where the run starts afresh.
+    saved_states: Mapping[int, Mapping[str, Any]] | None = None
     _cached_view: TypedConfigView = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
+        object.__setattr__(
+            self, "yaml_data", with_saved_states(self.yaml_data, self.saved_states)
+        )
         for f in fields(self):
             if not f.init:
                 continue
@@ -2378,6 +2386,17 @@ class ValidationContext:
 
     def _deep_freeze(self, value):
         return deep_freeze(value)
+
+    @property
+    def fixes_starting_values(self) -> bool:
+        """Whether the scientific fixes change the values the run starts from."""
+        return (
+            str(self.effective_fixes).lower() == "apply" and self.saved_states is None
+        )
+
+    def judges_saved(self, site: Any) -> bool:
+        """Whether the starting values of *site* are those of a saved state."""
+        return site.model_gridiv in (self.saved_states or {})
 
     @property
     def view(self) -> TypedConfigView:
@@ -2739,7 +2758,9 @@ class RulesRegistry:
             rule_outputs: list[ValidationResult] = []
             rule_blocks_profile = meta.blocks(active_profile)
             try:
-                for raw_result in scope.run(rule_id, rule_fn, context):
+                for raw_result in name_saved_values(
+                    scope.run(rule_id, rule_fn, context), context
+                ):
                     result = ValidationResult(
                         status=raw_result.status,
                         category=raw_result.category,

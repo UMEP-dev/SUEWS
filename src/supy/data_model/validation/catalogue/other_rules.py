@@ -535,7 +535,9 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
       positive capacity is kept and reported as a dry start (warning). When
       the capacity is below 10 mm, zero included, a null value or one above
       the capacity (including the 150 mm default of an omitted value) is an
-      error that needs user input.
+      error that needs user input. A store from a saved state is an error
+      only above the capacity and with snow on, as described below; with snow
+      off the model moves the excess to runoff.
     - The soil store capacity of a surface with cover must not be negative.
       This applies to the paved, building, evergreen, deciduous, grass and
       bare soil surfaces, not to water, whose soil store is not used.
@@ -762,9 +764,8 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                             site_gridid,
                             sfr_value,
                             snow_on=snow_on,
-                            fixes_applied=(
-                                str(context.effective_fixes).lower() == "apply"
-                            ),
+                            fixes_applied=context.fixes_starting_values,
+                            saved=context.judges_saved(site),
                         )
                     )
 
@@ -1658,6 +1659,7 @@ def _check_initial_soilstore(
     *,
     snow_on: bool,
     fixes_applied: bool,
+    saved: bool,
 ) -> list[ValidationResult]:
     """Check one active non-water surface's initial ``soilstore`` against capacity.
 
@@ -1674,6 +1676,9 @@ def _check_initial_soilstore(
     surfaces that start fully snow covered; there it is an error too, unless
     *fixes_applied* lets the planner lower it. The omitted default is evaluated
     so YAML and materialised model inputs agree.
+
+    A *saved* store is no value to initialise or repair, so it is an error only
+    with *snow_on*, as above; with snow off the model moves the excess to runoff.
     """
     cap_entry = next(
         (
@@ -1738,7 +1743,7 @@ def _check_initial_soilstore(
         if omitted
         else ""
     )
-    if condition in {"needs_input", "zero_capacity"}:
+    if condition in {"needs_input", "zero_capacity"} and not saved:
         current_label = "null" if current.state == "null" else f"{cur_val:g} mm"
         return [
             *results,

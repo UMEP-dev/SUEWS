@@ -280,7 +280,11 @@ def test_every_facet_keeps_its_own_longwave_at_night(ground_radiation):
     )
     np.testing.assert_allclose(values[:7] @ MIXED, values[7], rtol=0, atol=FLUX_ATOL)
     # The ground categories receive one flux and differ by their own emission.
-    received = values[GROUND] + SIGMA * emissivity[GROUND] * (temperature[GROUND] + 273.15) ** 4
+    # As for shortwave, each stands for its share of the ground beneath crowns too.
+    area_ratio = (1 - MIXED[1]) / MIXED[GROUND].sum()
+    emitted = SIGMA * emissivity[GROUND] * (temperature[GROUND] + 273.15) ** 4
+    received = (values[GROUND] - spare) / area_ratio + emitted
+    assert received[0] > 0
     np.testing.assert_allclose(received, received[0], rtol=0, atol=1e-6)
 
 

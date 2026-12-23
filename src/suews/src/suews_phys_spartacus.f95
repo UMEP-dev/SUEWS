@@ -137,22 +137,24 @@ CONTAINS
       ground_net, vegetation_net, surface_net)
       ! Map solver longwave budgets (W m-2 of grid) to SUEWS category areas,
       ! with the same area rule as allocate_surface_shortwave (GH#3133).
-      ! Trees take the canopy budget. Non-tree categories take the whole ground
-      ! budget, including the ground beneath crowns: they share one incoming
-      ! flux and differ only by their own emission.
+      ! Trees take the canopy budget. Each non-tree category takes the budget of
+      ! its own ground beneath crowns as well: (1-building_frac)/ground_frac times
+      ! its SUEWS area. The categories share one incoming flux per area of real
+      ! ground and differ by their own emission, which carries the same factor.
       REAL(KIND(1D0)), INTENT(IN) :: fractions(NSURF), emissivity(NSURF), temperature_K(NSURF)
       REAL(KIND(1D0)), INTENT(IN) :: ground_net, vegetation_net
       REAL(KIND(1D0)), INTENT(OUT) :: surface_net(NSURF)
       INTEGER, PARAMETER :: GROUND(4) = [PavSurf, GrassSurf, BSoilSurf, WaterSurf]
       INTEGER, PARAMETER :: TREES(2) = [ConifSurf, DecidSurf]
-      REAL(KIND(1D0)) :: ground_frac, tree_frac, emitted(4)
+      REAL(KIND(1D0)) :: ground_frac, tree_frac, area_ratio, emitted(4)
 
       surface_net = 0.0D0
       ground_frac = SUM(fractions(GROUND))
       tree_frac = SUM(fractions(TREES))
       IF (tree_frac > eps_fp) surface_net(TREES) = vegetation_net/tree_frac
       IF (ground_frac > eps_fp) THEN
-         emitted = SBConst*emissivity(GROUND)*temperature_K(GROUND)**4
+         area_ratio = (ground_frac + tree_frac)/ground_frac
+         emitted = area_ratio*SBConst*emissivity(GROUND)*temperature_K(GROUND)**4
          surface_net(GROUND) = ground_net/ground_frac + &
             DOT_PRODUCT(emitted, fractions(GROUND))/ground_frac - emitted
       ELSE IF (tree_frac > eps_fp) THEN
@@ -1326,6 +1328,7 @@ CONTAINS
       IF (lw_is_flat) THEN
          ! The fallback is one flux for the whole grid; its roof and wall longwave are zero.
          lw_surf = lw_flat_net_spc
+         IF (sfr_surf(BldgSurf) <= eps_fp) lw_surf(BldgSurf) = 0.0D0
       ELSE
          CALL allocate_surface_longwave(sfr_surf, emis_surf, tsfc_surf_K, &
             grnd_net_lw_spc, veg_net_lw, lw_surf)

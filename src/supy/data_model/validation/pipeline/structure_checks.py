@@ -422,6 +422,28 @@ def _phase_a_read_view(user_data: object) -> object:
     return source_view(user_data)
 
 
+def _undecided_switch_view(user_data: dict, read_view: dict) -> dict:
+    """Return *read_view* with the required switches that the user left out unknown.
+
+    The model reads its default for an omitted switch, but the user still has
+    to choose it, so whether another switch must be written beside it is not
+    known yet: ``ohm_inc_qf`` belongs only to some choices of ``storage_heat``
+    (gh#3159).
+    """
+    model = user_data.get("model")
+    authored = model.get("physics") if isinstance(model, dict) else None
+    if not isinstance(authored, dict):
+        return read_view
+    unknown = {
+        name: None
+        for name in REQUIRED_PHYSICS_OPTIONS
+        if _presence_value_missing(authored.get(name))
+    }
+    read_model = read_view["model"]
+    physics = {**read_model["physics"], **unknown}
+    return {**read_view, "model": {**read_model, "physics": physics}}
+
+
 def _read_positions(full_path: str, view: object, length: int) -> int:
     """Return how many leading positions of the list at *full_path* the model reads.
 
@@ -483,6 +505,7 @@ def find_missing_parameters_from_schema(
         ]
 
     read_view = _phase_a_read_view(user_data)
+    switch_view = _undecided_switch_view(user_data, read_view)
     try:
         values = SUEWSConfig.model_validate(deepcopy(user_data))
     except (ValidationError, TypeError, ValueError, ArithmeticError):
@@ -497,8 +520,11 @@ def find_missing_parameters_from_schema(
             if name.startswith("_") or name == "ref":
                 continue
             full_path = f"{path}.{name}" if path else name
-            authored_required = graph.is_authored_required(read_view, full_path) is True
-            if not authored_required and graph.is_required(read_view, full_path) is not True:
+            is_physics = is_physics_option(full_path)
+            left_out = not isinstance(authored, dict) or name not in authored
+            view = switch_view if is_physics and left_out else read_view
+            authored_required = graph.is_authored_required(view, full_path) is True
+            if not authored_required and graph.is_required(view, full_path) is not True:
                 continue
             if isinstance(node, BaseModel):
                 child = getattr(node, name, PydanticUndefined)
@@ -514,7 +540,6 @@ def find_missing_parameters_from_schema(
             ):
                 child = raw_child
             if _presence_value_missing(child):
-                is_physics = is_physics_option(full_path)
                 placeholder = _critical_physics_placeholder(info) if is_physics else None
                 missing.append((full_path, placeholder, is_physics))
                 if nested is not None and pattern_of(full_path) in graph.authored_containers:

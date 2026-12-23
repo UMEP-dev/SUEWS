@@ -128,6 +128,11 @@ def critical_physics_findings(
             None if isinstance(field.value, str) and not field.value else field.value
         )
 
+    if entries.keys().isdisjoint({"storage_heat", "ohm_inc_qf"}):
+        # Whether ohm_inc_qf has to be written depends on a storage heat
+        # scheme that the user has still to choose (gh#3159).
+        ohm_active = False
+
     findings = []
     for param, kind in find_critical_physics_nulls(
         entries,

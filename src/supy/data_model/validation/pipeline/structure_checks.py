@@ -432,15 +432,16 @@ def _undecided_switch_view(user_data: dict, read_view: dict) -> dict:
     """
     model = user_data.get("model", {})
     authored = model.get("physics", {}) if isinstance(model, dict) else None
-    if not isinstance(authored, dict):
+    read_model = read_view.get("model")
+    read_physics = read_model.get("physics") if isinstance(read_model, dict) else None
+    if not isinstance(authored, dict) or not isinstance(read_physics, dict):
         return read_view
     unknown = {
         name: None
         for name in REQUIRED_PHYSICS_OPTIONS
         if _presence_value_missing(authored.get(name))
     }
-    read_model = read_view["model"]
-    physics = {**read_model["physics"], **unknown}
+    physics = {**read_physics, **unknown}
     return {**read_view, "model": {**read_model, "physics": physics}}
 
 

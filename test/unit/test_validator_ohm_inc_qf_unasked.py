@@ -79,6 +79,13 @@ def _run(edits: dict[str, Any], tmp_path: Path) -> tuple[set[str], dict[str, Any
             NOT_WRITTEN,
             id="outdated name",
         ),
+        pytest.param(
+            {STORAGE: ..., "model.physics.storageheatmethod": 0, INC_QF: None},
+            {STORAGE, INC_QF},
+            None,
+            None,
+            id="outdated name, null ohm_inc_qf",
+        ),
         # Written from the issue alone, by an agent that had not seen the code.
         pytest.param(
             {STORAGE: ..., INC_QF: None},
@@ -158,6 +165,16 @@ def test_the_later_check_asks_the_same(ohm_inc_qf: Any) -> None:
     paths = {path for path, *_ in critical_physics_findings(config)}
     assert STORAGE in paths
     assert (INC_QF in paths) == (ohm_inc_qf is None)
+
+
+@pytest.mark.parametrize("model", [{"value": 3}, {"value": None}, None, [], "ohm"])
+def test_a_malformed_model_block_does_not_stop_the_check(model: Any) -> None:
+    report = validate_config(
+        sample_with({"model": model}), mode="public", forcing="off"
+    )
+
+    assert report.has_errors
+    assert "validator.internal_error" not in {i.code for i in report.issues}
 
 
 def test_leaving_out_the_stebbs_options_does_not_stop_the_check() -> None:

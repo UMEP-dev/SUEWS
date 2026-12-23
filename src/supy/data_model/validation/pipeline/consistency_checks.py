@@ -130,8 +130,8 @@ def critical_physics_findings(
 
     if "storage_heat" not in physics and "ohm_inc_qf" not in entries:
         # Whether ohm_inc_qf has to be written depends on a storage heat
-        # scheme that is itself reported as missing, also where it is written
-        # under an outdated name (gh#3159).
+        # scheme that schema_completeness reports as missing, also where it is
+        # written under an outdated name (gh#3159).
         ohm_active = False
 
     findings = []

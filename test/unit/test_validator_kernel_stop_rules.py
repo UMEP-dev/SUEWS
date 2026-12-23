@@ -1005,7 +1005,7 @@ _COMPUTED_HEIGHT_CASES = _params(
             **_EVERGREEN_HALF,
             f"{_Z}.value": 13.1,
             f"{_LAND}dectr.height_deciduous_tree.value": 500.0,
-            f"{_LAND}dectr.fai_deciduous_tree.value": 99.0,
+            f"{_LAND}dectr.fai_deciduous_tree.value": 10.0,
         },
     ),
     Case("evergreens-just-below", {**_EVERGREEN_HALF, f"{_Z}.value": 13.09}, (_Z,)),

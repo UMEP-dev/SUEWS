@@ -1099,7 +1099,7 @@ def _tree_frontal_area(df: pd.DataFrame, grid_id: int, column: str, surface: int
     if value != -999:
         return value
     cover = unwrap_df_state_cell(df.loc[grid_id, ("sfr_surf", f"({surface},)")])
-    method = ("faimethod", "0")
+    method = (bridge_columns("ModelPhysics")["frontal_area_index"], "0")
     modelled = (
         method in df.columns
         and unwrap_df_state_cell(df.loc[grid_id, method]) == FAIMethod.MODELLED.value

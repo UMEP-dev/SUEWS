@@ -1,0 +1,93 @@
+name: Random configurations nightly
+
+# Runs scripts/suews/random_configuration_check.py on 60 random but valid
+# configurations and fails when a run stops, a budget does not close or
+# near-surface output is implausible (gh#3134). The seeds follow the date, so
+# every night draws new sites; the log prints how to repeat a failing one.
+#
+# Kept apart from build-publish_to_pypi.yml: it never runs on pull requests and
+# never holds up a merge or a release. scheduled-run-tracker.yml reports a red
+# run.
+
+on:
+  schedule:
+    - cron: '23 4 * * *' # daily 04:23 UTC (off-minute, after the main nightly)
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: 'First seed (empty: today''s date)'
+        required: false
+        type: string
+        default: ''
+      count:
+        description: 'Number of consecutive seeds'
+        required: false
+        type: string
+        default: '60'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: random-configurations-nightly
+  cancel-in-progress: false
+
+jobs:
+  random-configurations:
+    name: Budgets and output of random configurations
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: '3.12'
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+
+      - name: Install gfortran
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y gfortran
+
+      - name: Build SuPy
+        run: |
+          set -eu
+          uv venv .venv
+          # shellcheck disable=SC1091
+          source .venv/bin/activate
+          uv pip install ninja
+          make dev
+
+      - name: Check random configurations
+        env:
+          SEED: ${{ inputs.seed }}
+          COUNT: ${{ inputs.count || '60' }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          source .venv/bin/activate
+          ARGS=(--count "$COUNT")
+          if [ -n "$SEED" ]; then
+            ARGS+=(--seed "$SEED")
+          fi
+          python scripts/suews/random_configuration_check.py "${ARGS[@]}" | tee random-configurations.log
+
+      - name: Summarise
+        if: always() && hashFiles('random-configurations.log') != ''
+        run: |
+          set -eu
+          {
+            echo '### Random configurations'
+            echo '```'
+            grep -v '^\[known\]' random-configurations.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

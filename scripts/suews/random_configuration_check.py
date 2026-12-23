@@ -1,0 +1,721 @@
+"""Run random valid configurations and check their budgets and near-surface output.
+
+Ordinary tests use the sample site and a few variations of it, so a fault that
+needs an unusual combination of options, land cover and weather can stay silent.
+This script draws such combinations and checks three things for each run:
+
+1. the radiation, heat and water budgets close;
+2. near-surface output is plausible, unless SUEWS itself warned about that step;
+3. the run does not stop.
+
+Run it from a checkout with SuPy installed::
+
+    python scripts/suews/random_configuration_check.py              # today's seeds
+    python scripts/suews/random_configuration_check.py --seed 20261223007 --count 1
+
+Every seed gives one configuration, so a failure is repeated with the seed that
+the script prints. ``KNOWN_FAULTS`` lists what is already reported, each entry
+with its issue: remove an entry when its issue is closed.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor
+import copy
+from dataclasses import dataclass
+from datetime import UTC, datetime
+import logging
+import multiprocessing
+from pathlib import Path
+import random
+import sys
+import warnings
+
+import numpy as np
+import pandas as pd
+import yaml
+
+SURFACES = ["paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"]
+OUTPUT_NAMES = ["Paved", "Bldgs", "EveTr", "DecTr", "Grass", "BSoil", "Water"]
+VEGETATION = ["evetr", "dectr", "grass"]
+STEPS_PER_DAY = 288
+RUN_DAYS = 4
+
+# Largest closure errors that count as closed.
+FLUX_TOLERANCE = 0.05  # W m-2
+WATER_TOLERANCE = 1e-3  # mm per timestep
+# Near-surface limits: wide enough for any weather this script draws.
+T2_DEPARTURE = 20.0  # K from the forcing air temperature
+WIND_RATIO = 3.0  # 10 m wind over forcing wind ...
+WIND_FLOOR = 1.5  # ... plus this much, because calm runs keep a convective wind [m s-1]
+TURBULENT_FLUX = 1500.0  # W m-2
+SPIN_UP_STEPS = 72  # six hours for the initial temperatures to settle
+
+
+@dataclass(frozen=True)
+class Configuration:
+    """One drawn configuration, its forcing, and the options that name it."""
+
+    seed: int
+    config: dict
+    forcing: pd.DataFrame
+    options: dict
+
+    @property
+    def fractions(self) -> np.ndarray:
+        """Land cover fractions in the order of ``SURFACES``."""
+        return np.array(self.options["fractions"])
+
+
+@dataclass(frozen=True)
+class KnownFault:
+    """A reported fault: the failing check, the configurations it affects, its issue."""
+
+    check: str
+    issue: int
+    applies: Callable[[dict], bool]
+
+
+KNOWN_FAULTS = (
+    # The snow module drops irrigation where there is snow or freezing water.
+    KnownFault(
+        "water budget", 3162, lambda options: options["snow"] and options["irrigated"]
+    ),
+    # With the snow module on, evaporation does not leave an open water body.
+    KnownFault(
+        "water budget",
+        1927,
+        lambda options: options["snow"] and options["fractions"][6] > 0,
+    ),
+    # DyOHM coefficients have no limit above the wind speeds they were fitted for.
+    *(
+        KnownFault(
+            check,
+            3194,
+            lambda options: (
+                options["storage"].startswith("dyohm")
+                and options["weather"] == "windy"
+                and options["fractions"][1] > 0
+            ),
+        )
+        for check in (
+            "T2 near air temperature",
+            "RH2 within 0-100 %",
+            "QH within range",
+            "QE within range",
+        )
+    ),
+    # The wind profile keeps a gust speed in calm unstable air.
+    KnownFault(
+        "U10 near forcing wind", 3195, lambda options: options["weather"] == "calm"
+    ),
+)
+
+
+def _value(value):
+    return {"value": value}
+
+
+def _strip_references(node):
+    if isinstance(node, dict):
+        return {
+            key: _strip_references(item) for key, item in node.items() if key != "ref"
+        }
+    if isinstance(node, list):
+        return [_strip_references(item) for item in node]
+    return node
+
+
+def _sample_inputs() -> tuple[dict, pd.DataFrame]:
+    import supy
+
+    sample = Path(supy.__file__).parent / "sample_data" / "sample_config.yml"
+    config = _strip_references(yaml.safe_load(sample.read_text(encoding="utf-8")))
+    return config, supy.SUEWSSimulation.from_sample_data().forcing.df
+
+
+def _draw_physics(rng: random.Random, physics: dict) -> dict:
+    """Choose a combination of physics options that the validator accepts."""
+    options = {
+        "radiation": rng.choice(["narp"] * 5 + ["spartacus"] * 3),
+        "ldown": rng.choice(["air", "air", "cloud", "observed"]),
+    }
+    if options["radiation"] == "narp":
+        options["storage"] = rng.choice([
+            "ohm",
+            "ohm",
+            "dyohm",
+            "dyohm_building",
+            "ehc",
+            "ehc",
+        ])
+    else:
+        options["storage"] = rng.choice(["ehc", "ehc", "stebbs"])
+    storage = options["storage"]
+    physics["net_radiation"] = {options["radiation"]: {"ldown": options["ldown"]}}
+    physics["storage_heat"] = (
+        {"ohm": {"include_qf": False}} if storage == "ohm" else storage
+    )
+    if storage in {"dyohm", "dyohm_building", "stebbs"}:
+        physics["ohm_inc_qf"] = "exclude"
+    physics["stebbs"]["enabled"] = storage == "stebbs"
+
+    options["coupling"] = rng.choice(["implicit", "implicit", "explicit"])
+    physics["ehc_surface_coupling"] = options["coupling"]
+    physics["control_ehc_stability"] = (
+        rng.choice(["off", "relax", "secant"])
+        if options["coupling"] == "implicit"
+        else "off"
+    )
+
+    options["emissions"] = rng.choice(["J11", "L11", "J11", "observed"])
+    if options["emissions"] == "observed":
+        physics["emissions"] = "observed"
+    else:
+        biogenic = rng.choice([
+            "none",
+            "none",
+            "rectangular",
+            "bellucco_local",
+            "bellucco_general",
+            "conductance",
+        ])
+        anthropogenic = (
+            "none" if biogenic == "none" else rng.choice(["qf_linked", "detailed"])
+        )
+        physics["emissions"] = {
+            "heat": options["emissions"],
+            "co2": {"anthropogenic": anthropogenic, "biogenic": biogenic},
+        }
+
+    physics["roughness_length_momentum"] = rng.choice([
+        "fixed",
+        "variable",
+        "macdonald",
+        "lambdap_dependent",
+    ])
+    physics["roughness_length_heat"] = _value(rng.choice([1, 2, 3, 4, 5]))
+    options["sublayer"] = rng.choice([0, 1, 2, 2])
+    physics["roughness_sublayer"] = _value(options["sublayer"])
+    physics["stability"] = _value(
+        rng.choice([3, 4] if options["sublayer"] else [2, 3, 4])
+    )
+    physics["roughness_sublayer_level"] = _value(rng.choice([0, 1, 2]))
+    physics["frontal_area_index"] = _value(rng.choice([0, 1]))
+    physics["surface_conductance"] = _value(rng.choice([1, 2]))
+    options["snow"] = (
+        options["radiation"] == "narp" and storage == "ohm" and rng.random() < 0.5
+    )
+    physics["snow"] = "enabled" if options["snow"] else "disabled"
+    split = rng.choice(["perez", "reindl", "constant"])
+    physics["kdown_split_method"] = (
+        {"constant": {"sw_dn_direct_frac": round(rng.random(), 4)}}
+        if split == "constant"
+        else split
+    )
+    return options
+
+
+def _draw_fractions(rng: random.Random, options: dict) -> list[float]:
+    """Land cover fractions: any number of surfaces, buildings up to 0.8."""
+    present = set(rng.sample(range(7), rng.choice([1, 2, 3, 4, 5, 6, 7, 7, 7])))
+    share = np.array([
+        rng.gammavariate(1, 1) if index in present else 0.0 for index in range(7)
+    ])
+    share /= share.sum()
+    buildings = share[1]
+    # STEBBS needs buildings; SPARTACUS mostly gets them.
+    if buildings == 0 and (
+        options["storage"] == "stebbs"
+        or (options["radiation"] == "spartacus" and rng.random() < 0.8)
+    ):
+        buildings = 0.2
+    buildings = min(buildings, 0.8)
+    others = share.copy()
+    others[1] = 0.0
+    if others.sum() == 0:
+        others[0] = 1.0
+    share = others * (1 - buildings) / others.sum()
+    share[1] = buildings
+    share = np.round(share, 3)
+    largest = int(np.argmax(np.where(np.arange(7) == 1, 0.0, share)))
+    share[largest] += 1 - share.sum()
+    return [round(float(value), 3) for value in share]
+
+
+def _draw_heights(
+    rng: random.Random, fractions: list[float], properties: dict, options: dict
+) -> dict:
+    """Roughness element heights, and the measurement height above them."""
+    heights = [
+        round(rng.uniform(low, high), 1) for low, high in ((3, 50), (2, 20), (2, 20))
+    ]
+    present = [
+        height
+        for height, share in zip(heights, fractions[1:4], strict=True)
+        if share > 0
+    ]
+    # A surface that is absent takes a height that does not decide the canopy height.
+    filler = min(present, default=1.0)
+    heights = [
+        height if share > 0 else min(height, filler)
+        for height, share in zip(heights, fractions[1:4], strict=True)
+    ]
+    if fractions[1] == 0:
+        heights[0] = min(heights[0], 2.5)
+    canopy = max(present, default=0.0)
+    if not present:
+        properties["n_buildings"] = _value(0)
+        if options["sublayer"] == 1:  # needs roughness elements
+            options["sublayer"] = 2
+    measurement = round(max(canopy * rng.uniform(1.3, 3), 5.0) + 2, 1)
+    properties["z"] = _value(measurement)
+    properties["zdm_in"] = _value(round(max(0.01, canopy * rng.uniform(0.4, 0.75)), 3))
+    properties["z0m_in"] = _value(
+        round(max(0.005, canopy * rng.uniform(0.05, 0.13)), 4)
+    )
+    if options["storage"] == "stebbs":
+        properties["building_archetype"]["archetype_height"] = _value(heights[0])
+    cover = properties["land_cover"]
+    for name, height_key, fai_key, index in (
+        ("bldgs", "bldgh", "faibldg", 0),
+        ("evetr", "height_evergreen_tree", "fai_evergreen_tree", 1),
+        ("dectr", "height_deciduous_tree", "fai_deciduous_tree", 2),
+    ):
+        cover[name][height_key] = _value(heights[index])
+        cover[name][fai_key] = _value(
+            round(fractions[index + 1] * rng.uniform(0.2, 1.5), 4)
+        )
+    properties["lambda_c"] = _value(round(rng.uniform(1.05, 2.5), 4))
+    properties["h_std"] = _value(round(rng.uniform(0, 10), 4))
+    area = rng.choice([1e4, 2.5e5, 1e6])
+    properties["surfacearea"] = _value(area)
+    if canopy > 0:
+        properties["n_buildings"] = _value(
+            max(1, int(area * fractions[1] / rng.choice([80.0, 200.0, 900.0])))
+        )
+    return {"heights": heights, "canopy": canopy}
+
+
+def _draw_surface(
+    rng: random.Random, name: str, fractions: list[float], surface: dict, state: dict
+) -> None:
+    """Radiative, thermal and water parameters of one surface."""
+    surface["sfr"] = _value(fractions[SURFACES.index(name)])
+    surface["emis"] = _value(round(rng.uniform(0.85, 0.99), 4))
+    if "alb" in surface:
+        surface["alb"] = _value(round(rng.uniform(0.06, 0.35), 4))
+    for season in surface.get("ohm_coef", {}).values():
+        season["a1"] = _value(round(rng.uniform(0.1, 0.8), 4))
+        season["a2"] = _value(round(rng.uniform(0, 0.5), 4))
+        season["a3"] = _value(round(rng.uniform(-40, 15), 4))
+    layers = surface.get("thermal_layers")
+    if layers:
+        layers["dz"] = _value([round(rng.uniform(0.01, 0.2), 3) for _ in range(5)])
+        layers["k"] = _value([round(rng.uniform(0.1, 2), 3) for _ in range(5)])
+        layers["rho_cp"] = _value([round(rng.uniform(0.5e6, 3e6)) for _ in range(5)])
+    if name == "water":
+        surface["state_limit"] = _value(rng.choice([30000.0, 2000.0]))
+        state["state"] = _value(rng.choice([500.0, 1000.0, 1999.0]))
+        return
+
+    capacity = round(rng.uniform(30, 250), 1)
+    surface["soil_store_capacity"] = _value(capacity)
+    state["soilstore"] = _value(round(capacity * rng.uniform(0.1, 1), 1))
+    store_max = round(rng.uniform(0.2, 3), 2)
+    store_min = (
+        round(store_max * rng.uniform(0.3, 1), 2) if name == "dectr" else store_max
+    )
+    drainage = surface["storage_drain_params"]
+    drainage["store_min"], drainage["store_max"] = _value(store_min), _value(store_max)
+    drainage["store_cap"] = _value(store_min)
+    equation = rng.choice([1, 2, 3])
+    drainage["drain_eq"] = _value(equation)
+    drainage["drain_coef_1"] = _value(0.013 if equation == 2 else 10.0)
+    drainage["drain_coef_2"] = _value(1.71 if equation == 2 else 3.0)
+    surface["state_limit"] = _value(round(store_max * rng.choice([1, 1, 2]), 2))
+    surface["wet_threshold"] = _value(round(store_max * rng.uniform(0.3, 1), 2))
+    state["state"] = _value(round(store_max * rng.random(), 3))
+    if name == "dectr":
+        surface["capacity_max_deciduous"], surface["capacity_min_deciduous"] = (
+            _value(store_max),
+            _value(store_min),
+        )
+        state["decidcap_id"] = _value(store_min)
+
+    # Pass part of the drainage on to other surfaces that are present.
+    transfer = surface["waterdist"]
+    targets = [key for key in transfer if key not in {"to_runoff", "to_soilstore"}]
+    for key in targets:
+        transfer[key] = _value(0.0)
+    present = [
+        key for key in targets if fractions[SURFACES.index(key.removeprefix("to_"))] > 0
+    ]
+    passed = 0.0
+    for key in rng.sample(present, min(len(present), rng.choice([0, 1, 2, 3]))):
+        share = round(rng.uniform(0, 0.3), 2)
+        transfer[key] = _value(share)
+        passed += share
+    transfer["to_runoff" if "to_runoff" in transfer else "to_soilstore"] = _value(
+        round(1 - passed, 4)
+    )
+
+    if name in VEGETATION:
+        low, high = sorted(round(rng.uniform(0.08, 0.3), 4) for _ in range(2))
+        surface["alb_min"], surface["alb_max"] = _value(low), _value(high)
+        state["alb_id"] = _value(low)
+        lai_min = round(rng.uniform(0.5, 3), 2)
+        lai_max = round(lai_min + rng.uniform(0.5, 4), 2)
+        surface["lai"]["lai_min"], surface["lai"]["lai_max"] = (
+            _value(lai_min),
+            _value(lai_max),
+        )
+        surface["lai"]["lai_type"] = _value(rng.choice([0, 1]))
+        state["lai_id"] = _value(round(rng.uniform(lai_min, lai_max), 2))
+        surface["max_conductance"] = _value(round(rng.uniform(3, 40), 1))
+
+
+def _draw_irrigation(rng: random.Random, properties: dict) -> None:
+    irrigation, cover = properties["irrigation"], properties["land_cover"]
+    irrigation["faut"] = _value(round(rng.random(), 2))
+    irrigation["internalwateruse_h"] = _value(round(rng.uniform(0, 0.1), 3))
+    irrigation["ie_start"], irrigation["ie_end"] = _value(1), _value(366)
+    for day in irrigation["daywat"]:
+        irrigation["daywat"][day] = 1.0
+        irrigation["daywatper"][day] = round(rng.random(), 2)
+    for name in VEGETATION:
+        cover[name]["irrigation_fraction"] = _value(round(rng.random(), 2))
+        cover[name]["ie_a"] = _value(round(rng.uniform(0, 10), 1))
+        cover[name]["ie_m"] = _value(round(rng.uniform(0, 10), 1))
+
+
+def _draw_vertical_layers(
+    rng: random.Random, fractions: list[float], geometry: dict, properties: dict
+) -> None:
+    """Three SPARTACUS layers that agree with the plan areas and heights."""
+    building_height, *tree_heights = geometry["heights"]
+    building, trees = fractions[1], round(fractions[2] + fractions[3], 4)
+    top = max(geometry["canopy"], 3.0)
+    levels = [0.0, round(top / 3, 3), round(2 * top / 3, 3), top]
+    building_layers = [building, round(building * rng.uniform(0.2, 1), 4), 0.0]
+    building_layers[2] = round(building_layers[1] * rng.uniform(0.1, 1), 4)
+    building_layers = [
+        share if building_height >= level else 0.0
+        for share, level in zip(building_layers, levels[:3], strict=True)
+    ]
+    tree_height = max(
+        (h for h, share in zip(tree_heights, fractions[2:4], strict=True) if share > 0),
+        default=0.0,
+    )
+    tree_layers = [trees] + [
+        round(min(trees, 1 - building_layers[index]) * rng.uniform(0.2, 1), 4)
+        if tree_height > levels[index]
+        else 0.0
+        for index in (1, 2)
+    ]
+    layers, spartacus = properties["vertical_layers"], properties["spartacus"]
+    layers["height"] = _value(levels)
+    layers["building_frac"], layers["veg_frac"] = (
+        _value(building_layers),
+        _value(tree_layers),
+    )
+    layers["building_scale"] = _value([rng.choice([10.0, 30.0, 50.0])] * 3)
+    layers["veg_scale"] = _value([
+        rng.choice([5.0, 10.0, 30.0]) if share > 0 else 0.0 for share in tree_layers
+    ])
+    layers["veg_ext"] = _value([
+        rng.choice([-999.0, 0.1, 0.6]) if share > 0 else -999.0 for share in tree_layers
+    ])
+    for facet in (*layers["roofs"], *layers["walls"]):
+        facet["alb"] = _value(round(rng.uniform(0.08, 0.6), 4))
+        facet["emis"] = _value(round(rng.uniform(0.85, 0.97), 4))
+    spartacus["n_vegetation_region_urban"] = _value(rng.choice([1, 1, 1, 2]))
+    spartacus["veg_contact_fraction_const"] = _value(rng.choice([0.0, 0.5]))
+    spartacus["n_stream_sw_urban"] = _value(rng.choice([1, 2, 4]))
+    spartacus["n_stream_lw_urban"] = _value(rng.choice([1, 2, 4]))
+
+
+def _draw_forcing(
+    rng: random.Random, seed: int, options: dict, sample: pd.DataFrame
+) -> pd.DataFrame:
+    """Take a window of the sample year with shifted temperature and altered weather."""
+    options["day"] = (
+        rng.choice([10, 30, 60, 340]) if options["snow"] else rng.randrange(5, 350)
+    )
+    shift = (
+        rng.choice([-15, -12, -6])
+        if options["snow"]
+        else rng.choice([0, 0, 0, -12, 10])
+    )
+    options["weather"] = rng.choice(["as is", "as is", "wet", "calm", "dry", "windy"])
+    start = STEPS_PER_DAY * options["day"]
+    forcing = sample.iloc[start : start + STEPS_PER_DAY * RUN_DAYS].copy()
+    forcing["Tair"] += shift
+    if options["weather"] == "wet":
+        generator = np.random.default_rng(seed)
+        showers = generator.choice(len(forcing), 40, replace=False)
+        forcing["rain"] *= 5
+        forcing.iloc[showers, forcing.columns.get_loc("rain")] += generator.gamma(
+            1, 1.5, 40
+        )
+    elif options["weather"] == "calm":
+        forcing["U"] = np.maximum(forcing["U"] * 0.12, 0.1)
+    elif options["weather"] == "windy":
+        forcing["U"] *= 2.5
+    elif options["weather"] == "dry":
+        forcing["rain"] = 0.0
+        forcing["RH"] = np.clip(forcing["RH"] * 0.5, 5, 100)
+    if options["ldown"] == "observed":
+        forcing["ldown"] = 0.85 * 5.670374e-8 * (forcing["Tair"] + 273.15) ** 4
+    elif options["ldown"] == "cloud":
+        forcing["fcld"] = np.resize([0.2, 0.5, 0.8, 0.4], len(forcing))
+    if options["emissions"] == "observed":
+        forcing["qf"] = 25.0
+    return forcing
+
+
+def draw_configuration(
+    seed: int, sample: tuple[dict, pd.DataFrame] | None = None
+) -> Configuration:
+    """Draw the configuration and forcing that belong to one seed."""
+    sample_config, sample_forcing = sample or _sample_inputs()
+    rng = random.Random(seed)
+    config = copy.deepcopy(sample_config)
+    control, physics = config["model"]["control"], config["model"]["physics"]
+    site = config["sites"][0]
+    properties, states = site["properties"], site["initial_states"]
+    options = _draw_physics(rng, physics)
+    fractions = _draw_fractions(rng, options)
+    options["fractions"] = fractions
+    geometry = _draw_heights(rng, fractions, properties, options)
+    physics["roughness_sublayer"] = _value(options["sublayer"])
+    for name in SURFACES:
+        _draw_surface(
+            rng, name, fractions, properties["land_cover"][name], states[name]
+        )
+    options["irrigated"] = rng.random() < 0.4
+    if options["irrigated"]:
+        _draw_irrigation(rng, properties)
+    properties["pipecapacity"] = _value(rng.choice([1000.0, 10.0, 0.5]))
+    properties["runofftowater"] = _value(0.0)
+    if options["radiation"] == "spartacus":
+        _draw_vertical_layers(rng, fractions, geometry, properties)
+
+    forcing = _draw_forcing(rng, seed, options, sample_forcing)
+    start_temperature = round(float(forcing["Tair"].iloc[0]), 1)
+    for group in (*SURFACES, "roofs", "walls"):
+        members = states[group] if isinstance(states[group], list) else [states[group]]
+        for member in members:
+            member["tsfc"] = _value(start_temperature)
+            member["tin"] = _value(start_temperature if group in SURFACES else 20.0)
+            member["temperature"] = _value([start_temperature] * 5)
+    first_day = pd.Timestamp("2012-01-01") + pd.Timedelta(days=options["day"])
+    control["start_time"] = str(first_day.date())
+    control["end_time"] = str((first_day + pd.Timedelta(days=RUN_DAYS - 1)).date())
+    return Configuration(seed, config, forcing, options)
+
+
+def run_configuration(drawn: Configuration) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Run one configuration; return its output for grid 1 and the kernel warnings."""
+    from supy import SUEWSSimulation
+    from supy.data_model import SUEWSConfig
+
+    simulation = SUEWSSimulation()
+    simulation.update_config(
+        SUEWSConfig.model_validate(copy.deepcopy(drawn.config)), auto_load_forcing=False
+    )
+    simulation.update_forcing(drawn.forcing)
+    result = simulation.run(n_jobs=1)
+    return result.df.loc[1].astype(float), result.kernel_warnings
+
+
+def check_output(
+    drawn: Configuration, output: pd.DataFrame, kernel_warnings: pd.DataFrame
+) -> dict[str, str]:
+    """Return the checks that fail, each with its worst value."""
+    fluxes, debug, snow = output["SUEWS"], output["debug"], drawn.options["snow"]
+    fractions = drawn.fractions
+    present = [
+        (name, share)
+        for name, share in zip(OUTPUT_NAMES, fractions, strict=True)
+        if share > 0
+    ]
+    failures: dict[str, str] = {}
+
+    def record(name: str, error: pd.Series, limit: float, unit: str) -> None:
+        # A missing value fails too: ~(x <= limit) is true for NaN.
+        bad = ~(error.abs() <= limit)
+        if bad.any():
+            worst = error.abs().where(error.notna(), np.inf).idxmax()
+            failures[name] = (
+                f"{error[worst]:.4g} {unit} at {worst} ({int(bad.sum())} steps, limit {limit:g})"
+            )
+
+    record(
+        "radiation budget",
+        fluxes["QN"]
+        - (fluxes["Kdown"] - fluxes["Kup"] + fluxes["Ldown"] - fluxes["Lup"]),
+        FLUX_TOLERANCE,
+        "W m-2",
+    )
+    # Rain on snow brings heat in; melting takes it and refreezing gives it back.
+    melt = fluxes["QM"] + fluxes["QMFreeze"] - fluxes["QMRain"] if snow else 0.0
+    record(
+        "heat budget",
+        fluxes["QN"] + fluxes["QF"] - fluxes["QS"] - fluxes["QE"] - fluxes["QH"] - melt,
+        FLUX_TOLERANCE,
+        "W m-2",
+    )
+    if not snow:  # with snow the surface values describe the snow-free part only
+        for flux in ("QN", "QS", "QE"):
+            total = sum(debug[f"{flux}_{name}"] * share for name, share in present)
+            record(
+                f"surfaces sum to {flux}", fluxes[flux] - total, FLUX_TOLERANCE, "W m-2"
+            )
+
+    water_use = sum(debug[f"wu_{name}"].fillna(0.0) * share for name, share in present)
+    record("reported irrigation", water_use - fluxes["Irr"], WATER_TOLERANCE, "mm")
+    stored = sum(
+        (fluxes[f"St{name}"] + debug[f"ss_{name}_next"].fillna(0.0)) * share
+        for name, share in present
+    )
+    if snow:
+        # Snow and meltwater are depths on the covered part of a surface. Land
+        # holds its surface water on the rest; a water body keeps its depth.
+        pack = output["snow"]
+        for name, share in present:
+            packed = pack[f"SWE_{name}"] + pack[f"MwStore_{name}"]
+            if name == "Water":
+                stored += share * packed
+            else:
+                stored += share * pack[f"fr_{name}"] * (packed - fluxes[f"St{name}"])
+    # ROSoil is per unit of land, the other terms are per unit of the grid.
+    supplied = (
+        fluxes["Rain"]
+        + water_use
+        - fluxes["Evap"]
+        - fluxes["RO"]
+        - fluxes["ROSoil"] * (1 - fractions[6])
+    )
+    record("water budget", (stored.diff() - supplied).iloc[1:], WATER_TOLERANCE, "mm")
+    record("runoff is not negative", fluxes["RO"].clip(upper=0.0), 1e-9, "mm")
+
+    # A step that SUEWS itself reports as unreliable is not a silent fault.
+    # The warning log is capped, so also use the iteration count.
+    settled = np.arange(len(fluxes)) >= SPIN_UP_STEPS
+    warned = (
+        fluxes.index.isin(pd.DatetimeIndex(kernel_warnings["datetime"]))
+        | (debug["iter"] >= 60).to_numpy()
+    )
+    judged = fluxes[settled & ~warned]
+    weather = drawn.forcing[settled & ~warned].set_index(judged.index)
+    if len(judged):
+        record(
+            "T2 near air temperature", judged["T2"] - weather["Tair"], T2_DEPARTURE, "K"
+        )
+        record(
+            "RH2 within 0-100 %",
+            judged["RH2"] - judged["RH2"].clip(0.0, 100.0),
+            1e-6,
+            "%",
+        )
+        ceiling = WIND_RATIO * weather["U"] + WIND_FLOOR
+        record(
+            "U10 near forcing wind",
+            judged["U10"] - judged["U10"].clip(0.0, ceiling),
+            1e-6,
+            "m s-1 beyond the limit",
+        )
+        for flux in ("QH", "QE"):
+            record(f"{flux} within range", judged[flux], TURBULENT_FLUX, "W m-2")
+    return failures
+
+
+def check_seed(seed: int) -> tuple[int, dict, dict[str, str]]:
+    """Draw, run and check one seed."""
+    warnings.filterwarnings("ignore")
+    logging.disable(logging.CRITICAL)
+    drawn = draw_configuration(seed, _SAMPLE or None)
+    try:
+        output, kernel_warnings = run_configuration(drawn)
+    except Exception as error:  # any stop is a finding
+        message = " ".join(f"{type(error).__name__}: {error}".split())
+        return seed, drawn.options, {"run stopped": message[:400]}
+    return seed, drawn.options, check_output(drawn, output, kernel_warnings)
+
+
+_SAMPLE: tuple = ()
+
+
+def _initialise_worker() -> None:
+    global _SAMPLE  # read the sample files once per worker
+    warnings.filterwarnings("ignore")
+    logging.disable(logging.CRITICAL)
+    _SAMPLE = _sample_inputs()
+
+
+def known_issues(options: dict, check: str) -> list[int]:
+    """Issues that already report this check for this kind of configuration."""
+    return [
+        fault.issue
+        for fault in KNOWN_FAULTS
+        if fault.check == check and fault.applies(options)
+    ]
+
+
+def main(arguments: list[str] | None = None) -> int:
+    """Check a range of seeds; return 1 when any shows a fault that is not known."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--seed",
+        type=int,
+        help="first seed (default: today's UTC date as YYYYMMDD, followed by three zeros)",
+    )
+    parser.add_argument(
+        "--count", type=int, default=60, help="number of consecutive seeds"
+    )
+    parser.add_argument("--jobs", type=int, default=4, help="processes")
+    options = parser.parse_args(arguments)
+    first = (
+        options.seed
+        if options.seed is not None
+        else int(f"{datetime.now(UTC):%Y%m%d}000")
+    )
+    seeds = range(first, first + options.count)
+    print(f"Seeds {first} to {seeds[-1]}")
+
+    new = known = 0
+    # Each worker imports SuPy itself, so that no kernel state is inherited.
+    context = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(
+        options.jobs, mp_context=context, initializer=_initialise_worker
+    ) as pool:
+        for seed, drawn, failures in pool.map(check_seed, seeds):
+            unknown = {}
+            for check, detail in failures.items():
+                issues = known_issues(drawn, check)
+                if issues:
+                    known += 1
+                    print(
+                        f"[known] seed {seed}: {check}: {detail} (#{', #'.join(map(str, issues))})"
+                    )
+                else:
+                    unknown[check] = detail
+            if unknown:
+                new += 1
+                print(f"[X] seed {seed}: {drawn}")
+                for check, detail in unknown.items():
+                    print(f"    {check}: {detail}")
+                print(
+                    f"    repeat: python scripts/suews/random_configuration_check.py --seed {seed} --count 1"
+                )
+    print(
+        f"{options.count} configurations: {new} with a new fault, {known} known faults"
+    )
+    return 1 if new else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

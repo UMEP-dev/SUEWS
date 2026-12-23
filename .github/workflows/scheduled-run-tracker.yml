@@ -18,6 +18,7 @@ on:
       - Benchmark regression
       - Dependency and startup audit
       - Fortran sNaN nightly pilot
+      - Random configurations nightly
       - Optional extras and standalone tests
       - Enforce Interaction Limits
       - Workflow security

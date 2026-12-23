@@ -405,3 +405,38 @@ def test_implausible_t2_is_reported_per_timestep(sample_yaml_path):
     warnings = sim.kernel_warnings
     hits = warnings[warnings["message"].str.contains("T2 is further from the forcing")]
     assert hits["datetime"].tolist() == departure.index[1::2].tolist()
+
+
+def test_warm_dense_canopy_is_not_reported(sample_yaml_path):
+    """Heat held in a deep, dense canopy is not taken for a fault (gh#3164).
+
+    Buildings of 30 m on 60 % of the site keep the air at 2 m far warmer than
+    the forcing above them on a winter night, in a run that converges.
+    """
+    # ARRANGE
+    sim = SUEWSSimulation(str(sample_yaml_path))
+    config = sim.config.model_copy(deep=True)
+    config.model.physics.emissions = "observed"
+    site = config.sites[0].properties
+    cover = {"paved": 0.35, "bldgs": 0.6, "dectr": 0.02, "grass": 0.03}
+    for name in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
+        getattr(site.land_cover, name).sfr.value = cover.get(name, 0.0)
+    site.land_cover.bldgs.bldgh.value = 30.0
+    site.land_cover.bldgs.faibldg.value = 0.8
+    site.z.value = 60.0
+    site.z0m_in.value = 3.0
+    site.zdm_in.value = 21.0
+    sim.update_config(config)
+    forcing = sim.forcing.df.iloc[:STEPS_PER_HOUR].copy()
+    forcing["U"] = 3.0
+    forcing["qf"] = 150.0
+    sim.update_forcing(forcing)
+
+    # ACT
+    output = sim.run(end_date=forcing.index[-1])
+
+    # ASSERT
+    excess = output.df.loc[1]["SUEWS", "T2"] - forcing["Tair"]
+    assert excess.between(6, 20).all()
+    assert (output.df["debug", "iter"] < 60).all()
+    assert sim.kernel_warnings.empty

@@ -273,7 +273,6 @@ CONTAINS
             avU1 => forcing%U, &
             avRH => forcing%RH, &
             Press_hPa => forcing%pres, &
-            avkdn => forcing%kdown, &
             ldown => heatState%l_down, &
             vpd_hPa => atmState%vpd_hPa, &
             s_hPa => atmState%s_hPa, &
@@ -536,7 +535,7 @@ CONTAINS
             ! A step whose T2 is further from the forcing than its weather can explain
             ! has gone wrong upstream, whatever scheme caused it (gh#3125, gh#3164)
             IF (is_T2_implausible( &
-                T2_C, Temp_C, avU1, avkdn, ldown, vpd_hPa, s_hPa, psyc_hPa, avdens, avcp)) THEN
+                T2_C, Temp_C, avU1, ldown, vpd_hPa, s_hPa, psyc_hPa, avdens, avcp)) THEN
                CALL modState%errorstate%report( &
                   message='T2 is further from the forcing air temperature than the wind, radiation and '// &
                   'humidity of this timestep can explain; its results are implausible', &
@@ -552,19 +551,21 @@ CONTAINS
    END SUBROUTINE RSLProfile
 
    ELEMENTAL FUNCTION is_T2_implausible( &
-      T2_C, Temp_C, avU1, kdown, ldown, vpd_hPa, s_hPa, psyc_hPa, avdens, avcp) RESULT(implausible)
+      T2_C, Temp_C, avU1, ldown, vpd_hPa, s_hPa, psyc_hPa, avdens, avcp) RESULT(implausible)
       ! Whether T2 is further from the forcing air temperature than the weather
       ! of this timestep can explain (gh#3164).
-      ! The limits use forcing quantities only: modelled fluxes are wrong in the
-      ! same steps as T2, so a limit built on them would rise with the fault.
-      ! Their constants are a choice, not a published result: they keep valid
-      ! configurations free of warnings and still catch most faulty steps.
+      ! The limit for a cold T2 uses forcing quantities only: modelled fluxes are
+      ! wrong in the same steps as T2, so a limit built on them would rise with
+      ! the fault. Its constants are a choice, not a published result: they keep
+      ! valid configurations free of warnings and still catch most faulty steps.
+      ! The limit for a warm T2 is fixed, because the weather does not bound it:
+      ! converged runs of deep, dense canopies keep their heat, also at night, and
+      ! reach more than 10 degC above the forcing.
       IMPLICIT NONE
 
       REAL(KIND(1D0)), INTENT(in) :: T2_C ! modelled 2 m air temperature [degC]
       REAL(KIND(1D0)), INTENT(in) :: Temp_C ! forcing air temperature [degC]
       REAL(KIND(1D0)), INTENT(in) :: avU1 ! forcing wind speed [m s-1]
-      REAL(KIND(1D0)), INTENT(in) :: kdown ! incoming shortwave radiation [W m-2]
       REAL(KIND(1D0)), INTENT(in) :: ldown ! incoming longwave radiation, NaN where net radiation is observed [W m-2]
       REAL(KIND(1D0)), INTENT(in) :: vpd_hPa ! vapour pressure deficit [hPa]
       REAL(KIND(1D0)), INTENT(in) :: s_hPa ! slope of the saturation vapour pressure curve [hPa K-1]
@@ -573,19 +574,15 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(in) :: avcp ! specific heat of air [J kg-1 K-1]
       LOGICAL :: implausible
 
-      REAL(KIND(1D0)), PARAMETER :: MARGIN_WARM = 5.0D0 ! allowed in any weather [degC]
       REAL(KIND(1D0)), PARAMETER :: MARGIN_COLD = 4.0D0 ! allowed in any weather [degC]
-      REAL(KIND(1D0)), PARAMETER :: SHARE_WARM = 0.1D0 ! share of the surface temperature rise that reaches 2 m [-]
-      REAL(KIND(1D0)), PARAMETER :: ABSORPTIVITY = 0.9D0 ! of a dark surface for shortwave radiation [-]
       REAL(KIND(1D0)), PARAMETER :: COEF_HEAT = 0.005D0 ! bulk transfer coefficient of heat [-]
       REAL(KIND(1D0)), PARAMETER :: U_CALM = 2.0D0 ! stands for free convection in still air [m s-1]
 
       REAL(KIND(1D0)) :: heat_loss ! heat lost per degree by turbulence and longwave radiation [W m-2 K-1]
-      REAL(KIND(1D0)) :: warming_solar, cooling_longwave, cooling_evap ! [degC]
-      REAL(KIND(1D0)) :: limit_warm, limit_cold ! plausible departure above and below the forcing [degC]
+      REAL(KIND(1D0)) :: cooling_longwave, cooling_evap ! [degC]
+      REAL(KIND(1D0)) :: limit_cold ! plausible departure below the forcing [degC]
 
       heat_loss = avdens*avcp*COEF_HEAT*MAX(avU1, U_CALM) + 4.0D0*SBConst*(Temp_C + C2K)**3
-      warming_solar = SHARE_WARM*ABSORPTIVITY*MAX(kdown, 0.0D0)/heat_loss
       IF (IEEE_IS_NAN(ldown)) THEN
          cooling_longwave = T2_DEPARTURE_MAX ! sky unknown: only the fixed limit holds
       ELSE
@@ -593,9 +590,8 @@ CONTAINS
       END IF
       cooling_evap = MAX(vpd_hPa, 0.0D0)/(s_hPa + psyc_hPa) ! wet-bulb depression, linearised
 
-      limit_warm = MIN(MARGIN_WARM + warming_solar, T2_DEPARTURE_MAX)
       limit_cold = MIN(MARGIN_COLD + cooling_longwave + cooling_evap, T2_DEPARTURE_MAX)
-      implausible = T2_C - Temp_C > limit_warm .OR. Temp_C - T2_C > limit_cold
+      implausible = T2_C - Temp_C > T2_DEPARTURE_MAX .OR. Temp_C - T2_C > limit_cold
 
    END FUNCTION is_T2_implausible
 

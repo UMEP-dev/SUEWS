@@ -124,25 +124,34 @@ restart and backend checks; note that it defaults to ``mode="dev"``, whereas
 Older files and outdated names
 ------------------------------
 
-``suews validate`` never renames a parameter. What happens to an older file
-depends on its ``schema_version`` label:
+What ``suews validate`` does with an older file depends on the
+``schema_version`` label in the file:
 
-- **Labelled with an older release**: the file is converted in memory, in the
+- **Labelled with an older version**: the file is converted in memory, in the
   same way as when SUEWS loads it, and the converted configuration is checked.
   The report carries a warning that lists the changes, and
   ``updated_config.yml`` holds the converted configuration. If the contents do
-  not match the label, for example because a name is misspelt, the file is
-  refused and the report names the places that do not fit.
+  not match the label, for example because a name is misspelt, or match more than
+  one release that used it, the file is refused and the report says why.
 - **Labelled with a version that SUEWS does not know, or a newer one**: an error.
-- **Current label or no label**: the file is read with current names only. An
-  outdated name, for example ``soildepth`` for ``soil_depth``, is an error,
-  with or without ``--dry-run`` and whatever ``--science-fixes`` says. Where
-  the validator knows the current name, the message gives it. Correct the name
-  in your file and validate again; ``updated_config.yml`` keeps the outdated
-  name.
+- **No label**: the file is read as a current one and is not converted. The sample
+  configurations of releases 2025.10.15 to 2026.4.3 had no label, so a file made
+  from one of them gives a long list of missing and unknown parameters. Do not correct the
+  names by hand: convert the file first, then validate the result.
 
-To save a converted copy of an older file, use ``suews convert`` (see
-:doc:`/inputs/transition_guide`).
+  .. code-block:: bash
+
+      suews convert -i config.yml -o config_converted.yml
+      suews validate config_converted.yml
+
+  If the command cannot tell which release wrote the file, it asks for the
+  release with ``--from`` (see :ref:`yaml_unsigned_release_configs`).
+
+In a file for the current version, an outdated name such as ``soildepth`` for
+``soil_depth`` is an error, with or without ``--dry-run`` and whatever
+``--science-fixes`` says. ``suews validate`` does not rename it: correct the name
+in your file, with the help of the current name in the message where the
+validator knows it, and validate again.
 
 Site Longitude and Resolved Engine Input
 ----------------------------------------
@@ -183,8 +192,9 @@ When you run ``suews validate config.yml`` (without ``--dry-run``), it writes
 beside the input file:
 
 - ``updated_config.yml`` - the configuration that was checked, with any changes
-  made by ``--science-fixes apply``. It is also written when blocking errors
-  remain, so the file alone does not show that the configuration is valid
+  made by ``--science-fixes apply``. A missing required physics option is added
+  with the value ``null`` for you to fill in. The file is also written when
+  blocking errors remain, so it does not show that the configuration is valid
 - ``report_config.txt`` - the consolidated validation report
 - ``report_config.json`` - the same findings in machine-readable form, with the
   keys ``overall_status``, ``verdict``, ``findings`` and ``rule_evaluations``.
@@ -226,7 +236,7 @@ The header records the validation mode and the readiness verdict
 not run`` names the rules that had to be left out because of another error, and
 ``# Validation stopped after a check reported an error; later checks did not
 run.`` marks a run that ended early, because of ``--stop-on-error`` or because
-the file was refused as a whole.
+the ``schema_version`` label was refused.
 
 Example excerpt for a configuration with buildings but no building height, with
 long messages shortened to ``...`` and the other sections left out:
@@ -253,7 +263,8 @@ long messages shortened to ``...`` and the other sections left out:
        sites[0].initial_states.grass at site [1]: alb_id 0.18 -> 0.21
 
 Suggested and applied updates are grouped by the source of the new values and
-then by reason, with one line per changed block. Paths count sites from 0, while
+then by reason. Blocks that change in the same way share a line, with their names
+in braces, as in ``initial_states.{paved, bldgs}``. Paths count sites from 0, while
 ``at site [1]`` gives the ``gridiv`` of the site. Numbers are shortened for
 reading; the JSON output holds them in full.
 
@@ -323,9 +334,10 @@ Every finding has these keys:
 - ``category``: the topic, for example ``LAND_COVER``.
 - ``suggested_value``: the proposed value, or ``null`` when there is none or when
   several changes have different values.
-- ``applied_fix``: ``true`` when the change was made.
+- ``applied_fix``: ``true`` when the change was made (in a dry run, in memory
+  only).
 - ``verdict``: what to do about the finding, for example ``needs_input`` (see
-  :ref:`validation-rulebook-verdicts`), or ``null``.
+  :ref:`the finding verdicts <validation-rulebook-verdicts>`), or ``null``.
 
 These keys appear only when they have something to say:
 
@@ -420,5 +432,5 @@ Troubleshooting
    items under **ACTION NEEDED** in ``report_config.txt``, then validate again.
 
 **"Unknown parameter"**
-   The name is misspelt or outdated. Where the validator knows the current name,
-   the message gives it. See `Older files and outdated names`_.
+   The name is misspelt or outdated. If an earlier release wrote the file, use
+   ``suews convert`` first. See `Older files and outdated names`_.

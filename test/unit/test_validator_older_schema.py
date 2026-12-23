@@ -241,9 +241,10 @@ def test_validate_single_file_without_a_schema_checks_the_generated_one(
 ):
     """An older *schema_version* with ``schema=None`` checks that version's schema.
 
-    The schema is generated once for the version. The sample passes the current-schema checks; against the older schema its
-    top-level ``name`` is unknown, so a run that silently fell back to the
-    current schema would call it valid.
+    The schema is generated once for the version. The sample passes the
+    current-schema checks; against the older schema its top-level ``name`` is
+    unknown, so a run that silently fell back to the current schema would call
+    it valid.
     """
     calls = []
 

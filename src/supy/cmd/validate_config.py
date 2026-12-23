@@ -113,8 +113,8 @@ def validate_single_file(
     older *schema_version* checks the file as written against *schema*
     only, or, when *schema* is ``None``, against the schema generated for
     that version (once per version). *show_details* is kept for callers and
-    has no effect. Like ``suews validate``, the file must have a ``.yml`` or ``.yaml``
-    extension; any other file is refused with ``FILE_READ_ERROR``.
+    has no effect. Like ``suews validate``, the file must have a ``.yml`` or
+    ``.yaml`` extension; any other file is refused with ``FILE_READ_ERROR``.
 
     Returns:
         Tuple of (is_valid, list_of_errors); each error is a

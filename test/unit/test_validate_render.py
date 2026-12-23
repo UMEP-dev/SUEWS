@@ -111,6 +111,7 @@ _SMALL_CASES = {
     "graph_refusal": ("old.yml", "a: &x [*x]\n"),
     "non_utf8": ("old.yml", b"# caf\xe9\nmodel: {}\n"),
     "directory": ("old.yml", None),
+    "suffix": ("old.txt", "model: {}\n"),
     "missing": ("nothere.yml", False),
 }
 
@@ -215,10 +216,10 @@ SINGLE_FILE_CURRENT = {
     "unknown_field": (False, [(*_INVALID_VALUE, "field.unknown")]),
     "internal_error": (False, [(*_FAILED, "validator.internal_error")]),
 }
-#: ``validate_single_file`` against the caller's older schema on master, with
-#: except that a file is admitted as on every other route (gh#2874, owner
-#: decision): a name other than ``.yml``/``.yaml`` is refused, and a file that
-#: cannot be read is ``read_error``.
+#: ``validate_single_file`` against the caller's older schema on master, except
+#: that a file is admitted as on every other route (gh#2874, owner decision): a
+#: name other than ``.yml``/``.yaml`` is refused, and a file that cannot be read
+#: is ``read_error``.
 SINGLE_FILE_OLDER = {
     "clean": (True, []),
     "missing_and_unknown": (

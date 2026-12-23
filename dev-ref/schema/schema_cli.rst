@@ -184,8 +184,9 @@ Ensure SuPy is installed:
 
 **Issue: Validation fails but config works**
 
-Check which schema version the file declares. The validator converts an
-older version in memory before it checks the file, so no option is needed:
+Check which schema version the file declares. The validator converts a file
+labelled with an older version in memory before it checks it. A file without a
+label is read as a current one: migrate it first, as described below.
 
 .. code-block:: bash
 

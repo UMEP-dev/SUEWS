@@ -725,7 +725,7 @@
     "updated_yaml": "<tmp>/updated_bad_enum_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "f1f2d21068",
+   "envelope_digest": "cb3954cfa0",
    "envelope_keys": [
     "data",
     "data.file",
@@ -751,8 +751,8 @@
     "warnings"
    ],
    "errors": [
-    "ERROR|1001|model.physics.net_radiation|adc14f8b17",
-    "ERROR|1001|sites[0].properties.land_cover.paved.sfr|dabc51f985"
+    "ERROR|1001|sites[0].properties.land_cover.paved.sfr|dabc51f985",
+    "ERROR|1003|model.physics.net_radiation|adc14f8b17"
    ],
    "exit_code": 1,
    "input_unchanged": true,

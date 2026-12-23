@@ -60,13 +60,13 @@ is not in this table may still have an ordinary default, which the
    * - ``sites[*].properties.land_cover.<surface>.storage_drain_params.store_cap``
      - From ``store_max`` when omitted.
    * - ``sites[*].properties.stebbs.temperature_air_indoor_initial``
-     - From a fixed 20 degC when left at ``0`` (the default), if the implicit EHC scheme runs and STEBBS is switched off.
+     - From a fixed 20 degC in the implicit EHC scheme when the value is ``0`` (the default), unless STEBBS gives the indoor temperature.
    * - ``model.control.start_time``
      - From the first row of the forcing data when omitted.
    * - ``model.control.end_time``
      - From the last row of the forcing data when omitted.
    * - ``model.control.output.freq``
-     - From the hourly interval (``3600`` s) when saving native output, or the held interval when saving fixed-frequency resampled output.
+     - From the hourly interval (``3600`` s) when omitted; output resampled to a fixed frequency is by default saved at its held interval, whatever this field says.
    * - ``model.control.output.groups``
      - From the list ``['SUEWS', 'DailyState']`` when omitted, for text output and streamed Parquet output; Parquet saved after an unstreamed run holds every group.
    * - ``model.control.output.dir``

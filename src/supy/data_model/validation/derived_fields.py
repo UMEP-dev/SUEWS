@@ -1,4 +1,4 @@
-"""Registries of no-default fields that need no value from the user.
+"""Registries of fields that need no value from the user.
 
 Fields declared with ``default=None`` should not be documented as unchecked
 no-default inputs (gh#2076) when either:
@@ -10,6 +10,9 @@ no-default inputs (gh#2076) when either:
 - the model never reads them when omitted (for example the unread
   ``soil_density`` and the soil store of the water surface, which the
   water-balance kernel skips): ``DOC_UNUSED_WHEN_OMITTED``.
+
+A third registry, ``DERIVED_BY_DEFAULT``, holds the fields that do have a
+default, where that default stands for a value the model finds itself.
 
 Keeping these descriptions in registries lets the documentation generator
 render accurate status lines and lets tests verify every recorded entry
@@ -58,8 +61,9 @@ DOC_DERIVED_DEFAULT: dict[str, dict[str, str]] = {
     },
     "OutputControl": {
         "freq": (
-            "the hourly interval (``3600`` s) when saving native output, or the "
-            "held interval when saving fixed-frequency resampled output"
+            "the hourly interval (``3600`` s) when omitted; output resampled to a "
+            "fixed frequency is by default saved at its held interval, whatever this "
+            "field says"
         ),
         "dir": "the current working directory when omitted",
         "groups": (
@@ -91,8 +95,8 @@ DERIVED_BY_DEFAULT: dict[str, dict[str, str]] = {
     },
     "StebbsProperties": {
         "temperature_air_indoor_initial": (
-            "a fixed 20 degC when left at ``0`` (the default), if the implicit "
-            "EHC scheme runs and STEBBS is switched off"
+            "a fixed 20 degC in the implicit EHC scheme when the value is ``0`` "
+            "(the default), unless STEBBS gives the indoor temperature"
         ),
     },
     "OutputControl": {

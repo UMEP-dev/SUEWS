@@ -269,7 +269,7 @@ def _related_values(fields: Collection[str]) -> dict[str, list[str]]:
                 )
             written.update(dict.fromkeys(matches))
         for field in written:
-            found.setdefault(field, []).append(relation.description)
+            found.setdefault(field, []).append(f"{relation.description.rstrip('.')}.")
     return found
 
 

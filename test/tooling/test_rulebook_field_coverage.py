@@ -232,7 +232,7 @@ def _relation(path: str) -> RelationRegistry:
         ParameterRelation(
             relation_id="tried",
             rule_id="tried",
-            description="Mean over the roofs.",
+            description="Mean over the roofs",
             reads=(),
             writes=(path,),
             depends_on=(),

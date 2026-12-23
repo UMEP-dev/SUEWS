@@ -127,7 +127,6 @@ def _run_and_verify_conservation(
         df_out,
         expected_grids=(1,),
         expected_timestamps=df_forcing.index,
-        forcing=sim.forcing.df,
         tstep=300,
         storage_heat=storage_heat,
         net_radiation=net_radiation,
@@ -1253,18 +1252,17 @@ def test_active_finiteness_rejects_truncation_duplicates_missing_columns_and_sen
     # ARRANGE: intact 2-day (576-row) single-grid and MultiIndex positive controls
     day1_grid = sensitivity_env["out_rain_base"].loc[1]
     two_day_grid = _make_two_day_grid_frame(day1_grid)
-    forcing = _make_two_day_grid_frame(sensitivity_env["df_rain_day"])
-    expected_576 = forcing.index
+    expected_576 = _make_two_day_grid_frame(sensitivity_env["df_rain_day"]).index
     assert len(expected_576) == 2 * TIMESTEPS_PER_DAY
 
     # Positive controls: intact 576-row output and valid large negative flux (-950.0) pass.
     assert_active_output_finiteness(
-        two_day_grid, expected_timestamps=expected_576, forcing=forcing, tstep=300
+        two_day_grid, expected_timestamps=expected_576, tstep=300
     )
     neg_flux_ok = two_day_grid.copy()
     neg_flux_ok.iloc[12, neg_flux_ok.columns.get_loc(("SUEWS", "QH"))] = -950.0
     assert_active_output_finiteness(
-        neg_flux_ok, expected_timestamps=expected_576, forcing=forcing, tstep=300
+        neg_flux_ok, expected_timestamps=expected_576, tstep=300
     )
 
     # Negative controls 1-3: truncated 12/576, missing day 1, and duplicate day fail.
@@ -1272,21 +1270,25 @@ def test_active_finiteness_rejects_truncation_duplicates_missing_columns_and_sen
         assert_active_output_finiteness(
             two_day_grid.iloc[:12],
             expected_timestamps=expected_576,
-            forcing=forcing,
             tstep=300,
         )
     with pytest.raises(AssertionError, match="row count mismatch"):
         assert_active_output_finiteness(
             two_day_grid.iloc[TIMESTEPS_PER_DAY:],
             expected_timestamps=expected_576,
-            forcing=forcing,
             tstep=300,
         )
     dup_day = pd.concat([day1_grid, day1_grid])
     assert len(dup_day) == len(expected_576)
     with pytest.raises(AssertionError, match="duplicate timestamps"):
         assert_active_output_finiteness(
-            dup_day, expected_timestamps=expected_576, forcing=forcing, tstep=300
+            dup_day, expected_timestamps=expected_576, tstep=300
+        )
+
+    late = two_day_grid.set_axis(two_day_grid.index + pd.Timedelta(5, "min"))
+    with pytest.raises(AssertionError, match="do not match forcing-derived"):
+        assert_active_output_finiteness(
+            late, expected_timestamps=expected_576, tstep=300
         )
 
     # Negative controls 4-5: wrong grid ID and duplicate (grid, datetime) fail.
@@ -1295,7 +1297,6 @@ def test_active_finiteness_rejects_truncation_duplicates_missing_columns_and_sen
         multi_ok,
         expected_grids=(1,),
         expected_timestamps=expected_576,
-        forcing=forcing,
         tstep=300,
     )
     multi_wrong_grid = pd.concat({99: two_day_grid}, names=["grid", "datetime"])
@@ -1304,7 +1305,6 @@ def test_active_finiteness_rejects_truncation_duplicates_missing_columns_and_sen
             multi_wrong_grid,
             expected_grids=(1,),
             expected_timestamps=expected_576,
-            forcing=forcing,
             tstep=300,
         )
     multi_dup = pd.concat([multi_ok, multi_ok.iloc[:1]])
@@ -1313,7 +1313,6 @@ def test_active_finiteness_rejects_truncation_duplicates_missing_columns_and_sen
             multi_dup,
             expected_grids=(1,),
             expected_timestamps=expected_576,
-            forcing=forcing,
             tstep=300,
         )
 
@@ -1322,7 +1321,6 @@ def test_active_finiteness_rejects_truncation_duplicates_missing_columns_and_sen
         assert_active_output_finiteness(
             two_day_grid.drop(columns=[("SUEWS", "QH")]),
             expected_timestamps=expected_576,
-            forcing=forcing,
             tstep=300,
         )
     with pytest.raises(AssertionError, match="Kup"):
@@ -1331,17 +1329,16 @@ def test_active_finiteness_rejects_truncation_duplicates_missing_columns_and_sen
                 columns=[("SUEWS", "QE"), ("SUEWS", "QN"), ("SUEWS", "Kup")]
             ),
             expected_timestamps=expected_576,
-            forcing=forcing,
             tstep=300,
         )
 
-    # Negative controls 8-12: exact -999 sentinel, active NaN, EOD NaN, non-EOD write, Fcld.
+    # Negative controls 8-11: exact -999 sentinel, active NaN, EOD NaN, non-EOD write.
     for bad_val in (SUEWS_MISSING_SENTINEL, np.nan):
         bad_qh = two_day_grid.copy()
         bad_qh.iloc[12, bad_qh.columns.get_loc(("SUEWS", "QH"))] = bad_val
         with pytest.raises(AssertionError, match="QH"):
             assert_active_output_finiteness(
-                bad_qh, expected_timestamps=expected_576, forcing=forcing, tstep=300
+                bad_qh, expected_timestamps=expected_576, tstep=300
             )
 
     bad_ds_eod = two_day_grid.copy()
@@ -1351,21 +1348,14 @@ def test_active_finiteness_rejects_truncation_duplicates_missing_columns_and_sen
     ] = np.nan
     with pytest.raises(AssertionError, match="LAI_Grass"):
         assert_active_output_finiteness(
-            bad_ds_eod, expected_timestamps=expected_576, forcing=forcing, tstep=300
+            bad_ds_eod, expected_timestamps=expected_576, tstep=300
         )
 
     bad_ds_mid = two_day_grid.copy()
     bad_ds_mid.iloc[0, bad_ds_mid.columns.get_loc(("DailyState", "LAI_Grass"))] = 1.0
     with pytest.raises(AssertionError, match="non-EOD"):
         assert_active_output_finiteness(
-            bad_ds_mid, expected_timestamps=expected_576, forcing=forcing, tstep=300
-        )
-
-    bad_absent = two_day_grid.copy()
-    bad_absent.iloc[0, bad_absent.columns.get_loc(("SUEWS", "Fcld"))] = 0.5
-    with pytest.raises(AssertionError, match="Fcld"):
-        assert_active_output_finiteness(
-            bad_absent, expected_timestamps=expected_576, forcing=forcing, tstep=300
+            bad_ds_mid, expected_timestamps=expected_576, tstep=300
         )
 
 
@@ -1428,6 +1418,12 @@ def test_strict_reductions_and_water_balance_reject_sentinels_and_misalignment(
         water_balance_residual_mm(
             df_rain_out, state_init, grid=1, expected_timestamps=shifted_ts
         )
+    grids, times = map(df_rain_out.index.get_level_values, ("grid", "datetime"))
+    no_time = df_rain_out.set_axis(
+        pd.MultiIndex.from_arrays([grids, times.where(times != times[20])])
+    )
+    with pytest.raises(AssertionError, match="contain NaT"):
+        water_balance_residual_mm(no_time, state_init, grid=1)
     bad_sfr_state = state_init.drop(columns=[("sfr_surf", "(4,)")])
     with pytest.raises(AssertionError, match="sfr_surf"):
         water_balance_residual_mm(

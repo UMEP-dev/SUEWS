@@ -77,14 +77,22 @@ DOC_DERIVED_DEFAULT: dict[str, dict[str, str]] = {
     },
 }
 
-# Fields whose declared default stands for a value worked out elsewhere, so that
-# leaving the field out has the same effect as in ``DOC_DERIVED_DEFAULT``. They
-# are kept apart because they do have a default, which the reference shows.
+# Fields whose declared default stands for another value, which the model puts in
+# its place during the run. They are kept apart from ``DOC_DERIVED_DEFAULT``
+# because they do have a default, which the reference shows. Each phrase quotes
+# that default.
 DERIVED_BY_DEFAULT: dict[str, dict[str, str]] = {
     "VerticalLayers": {
         "veg_ext": (
-            "the leaf area index of the trees during the run, in each layer left "
-            "at ``-999`` (the default)"
+            "the leaf area index of the trees during the run, in each layer given "
+            "as ``-999``. The default is ``-999`` for three layers; a site with "
+            "another number of layers has to give the list"
+        ),
+    },
+    "StebbsProperties": {
+        "temperature_air_indoor_initial": (
+            "a fixed 20 degC when left at ``0`` (the default), if the implicit "
+            "EHC scheme runs and STEBBS is switched off"
         ),
     },
     "OutputControl": {

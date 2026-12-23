@@ -36,10 +36,10 @@ field: whether it is known, given where it must be, and of the right type.
 Fields whose value can be worked out
 ------------------------------------
 
-A file may leave out these 18 fields. SUEWS then finds the value
-itself: from other fields, from the forcing data, or from what it
-falls back on when a run starts or its output is saved. A field that is not
-in this table may still have an ordinary default, which the
+SUEWS can find the value of these 19 fields itself: from other
+fields, from the forcing data, or from what it falls back on when a run
+starts or its output is saved. The table says when it does so. A field that
+is not in this table may still have an ordinary default, which the
 :doc:`YAML Configuration Reference <../config-reference/index>` gives.
 
 .. list-table:: Fields whose value can be worked out
@@ -56,9 +56,11 @@ in this table may still have an ordinary default, which the
    * - ``sites[*].initial_states.{evetr,dectr}.alb_id``
      - From initial LAI (``lai_id``), LAI limits (``lai_min``, ``lai_max``), and surface albedo limits (``alb_min``, ``alb_max``) when omitted (increasing with LAI from ``alb_min`` to ``alb_max``).
    * - ``sites[*].properties.vertical_layers.veg_ext``
-     - From the leaf area index of the trees during the run, in each layer left at ``-999`` (the default).
+     - From the leaf area index of the trees during the run, in each layer given as ``-999``. The default is ``-999`` for three layers; a site with another number of layers has to give the list.
    * - ``sites[*].properties.land_cover.<surface>.storage_drain_params.store_cap``
      - From ``store_max`` when omitted.
+   * - ``sites[*].properties.stebbs.temperature_air_indoor_initial``
+     - From a fixed 20 degC when left at ``0`` (the default), if the implicit EHC scheme runs and STEBBS is switched off.
    * - ``model.control.start_time``
      - From the first row of the forcing data when omitted.
    * - ``model.control.end_time``
@@ -72,10 +74,11 @@ in this table may still have an ordinary default, which the
    * - ``model.control.output.timestamp_reference``
      - From ``model.control.forcing.timestamp_reference`` when left at ``follow`` (the default).
 
-Two kinds of value are not in this table. Corrections that
-``suews validate`` proposes are described with the rule that proposes them.
-Quantities the model computes in place of a field it then does not read,
-such as the roughness length, show in the *Read when* column of that field.
+The table is not a list of everything the model computes. Under some options
+it uses a value of its own in place of one the file gives, such as the
+roughness length, or the initial roof and wall temperatures with the
+implicit EHC scheme. Corrections that ``suews validate`` proposes are
+described with the rule that proposes them.
 
 Fields with neither a limit nor a rule
 --------------------------------------
@@ -2235,7 +2238,7 @@ Rules on ``profile_flow_hot_water``: :ref:`Required STEBBS inputs <validation-ru
      - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
      - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`
    * - ``temperature_air_indoor_initial``
-     - number
+     - number (worked out)
      - stebbs.enabled is true; or ehc_surface_coupling is implicit, and storage_heat is ehc
      - :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
      - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`

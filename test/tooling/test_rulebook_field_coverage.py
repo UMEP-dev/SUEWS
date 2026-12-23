@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from contextlib import suppress
 from copy import deepcopy
 from dataclasses import replace
+from enum import Enum
 import importlib.util
 from itertools import product
 from pathlib import Path
@@ -160,7 +161,7 @@ def test_the_gap_list_on_the_page_is_complete() -> None:
 def _worked_out_rows(page: str) -> dict[str, str]:
     """Return how each field is worked out, from the table about those fields."""
     title = "Fields whose value can be worked out"
-    section = page.split(f"{title}\n---", 1)[1].split("\nTwo kinds of value", 1)[0]
+    section = page.split(f"{title}\n---", 1)[1].split("\nThe table is not", 1)[0]
     return {
         field: how
         for cell, how in re.findall(r"^   \* - ``(.+)``\n     - (.+)$", section, re.M)
@@ -191,6 +192,9 @@ def test_the_page_says_how_each_registered_value_is_worked_out() -> None:
             "OutputControl": field_paths(
                 "model.control.output.{dir,freq,groups,timestamp_reference}"
             ),
+            "StebbsProperties": (
+                "sites.*.properties.stebbs.temperature_air_indoor_initial",
+            ),
             "VerticalLayers": ("sites.*.properties.vertical_layers.veg_ext",),
             "ModelControl": field_paths("model.control.{start_time,end_time}"),
             "SUEWSConfig": ("schema_version",),
@@ -206,6 +210,21 @@ def test_the_page_says_how_each_registered_value_is_worked_out() -> None:
         for field in _fields_of(block, cell)
     }
     assert marked == set(expected)
+
+
+def test_a_default_that_stands_for_another_value_is_quoted() -> None:
+    """The text names the default that the data model declares today."""
+    declared = {
+        (node.owner.__name__, node.name): node.owner.model_fields[node.name].default
+        for node in coverage._field_nodes().values()
+    }
+    for model, names in DERIVED_BY_DEFAULT.items():
+        for name, source in names.items():
+            default = declared[model, name]
+            values = default if isinstance(default, list) else [default]
+            for value in values:
+                text = value.value if isinstance(value, Enum) else f"{value:g}"
+                assert f"``{text}``" in source, (model, name)
 
 
 def _relation(path: str) -> RelationRegistry:

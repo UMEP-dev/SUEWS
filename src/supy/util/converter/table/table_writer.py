@@ -30,7 +30,9 @@ Value-shape handling (mirrors the forward maps):
   repointed), so one family's values never overwrite another's.
 
 A small ``_TRANSFORMS`` table inverts the unit conversions the loader applies
-(currently ``surfacearea``: hectare <-> |m^2|).
+(currently ``surfacearea``: hectare <-> |m^2|). The one that depends on the
+timestep, ``pipecapacity`` (mm per timestep <-> mm h-1), is added per grid by
+:func:`_grid_transforms`.
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ from typing import Optional
 import pandas as pd
 
 from ...._env import logger_supy, trv_supy_module
+from ....constants import SEC_PER_HOUR
 from .reverse import _read_table, _write_table
 
 # Forward maps the loader uses; inverted here.
@@ -56,6 +59,17 @@ _CODE2FILE = json.loads(
 # Inverse of the unit conversions load_InitialCond_grid_df applies. The loader
 # stores surface area in m^2 from a hectare-scaled table column.
 _TRANSFORMS = {"surfacearea": lambda v: v / 10000.0}
+
+
+def _grid_transforms(df_state: pd.DataFrame, grid) -> dict:
+    """Inverse unit conversions for ``grid``, including those that use its timestep."""
+    tstep = float(df_state.loc[grid, ("tstep", "0")])
+
+    def pipe_capacity(value):
+        # codes such as -999 are not capacities, see ``convert_pipe_capacity_unit``
+        return value if value <= 0 else value * tstep / SEC_PER_HOUR
+
+    return {**_TRANSFORMS, "pipecapacity": pipe_capacity}
 
 
 def _fmt(value) -> str:
@@ -228,6 +242,7 @@ def _fill_from_df_state(store: _TableStore, df_state: pd.DataFrame, grid) -> int
     """
     ss_header, ss_row = store.site_row(grid)
     ss_index = {c: i for i, c in enumerate(ss_header)}
+    transforms = _grid_transforms(df_state, grid)
     written = 0
     # slot key: (sec_file, sec_code, parent_file, parent_code, parent_col)
     #           -> {col: value}  (accumulated across the vars sharing the row)
@@ -243,7 +258,7 @@ def _fill_from_df_state(store: _TableStore, df_state: pd.DataFrame, grid) -> int
         slots.setdefault(key, {}).update(payload)
 
     for var, spec in _VAR2SITESELECT.items():
-        transform = _TRANSFORMS.get(var, lambda v: v)
+        transform = transforms.get(var, lambda v: v)
 
         if isinstance(spec, str):  # direct SiteSelect column
             value = df(var, "0")

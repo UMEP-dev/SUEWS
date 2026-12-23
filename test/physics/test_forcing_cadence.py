@@ -184,6 +184,26 @@ def test_prepared_cadence_uses_index_units_and_frequency(unit, rows):
         assert len(selected) == 1
 
 
+def test_unit_of_the_stored_clock_does_not_change_a_run(
+    sample_config_loaded, sample_forcing_parsed
+):
+    """pandas may store the same times, here around midnight, in another unit."""
+    _, forcing = sample_forcing_parsed(306)
+    forcing = forcing.loc["2012-01-01 23:35":]
+    outputs = {}
+    for unit in ("ns", "us", "ms", "s"):
+        simulation = SUEWSSimulation()
+        simulation.update_config(
+            sample_config_loaded.model_copy(deep=True), auto_load_forcing=False
+        )
+        simulation.update_forcing(forcing.set_axis(forcing.index.as_unit(unit)))
+        assert simulation.forcing.df.index.unit == unit
+        outputs[unit] = simulation.run(
+            start_date=forcing.index[0], end_date=forcing.index[-1]
+        ).df
+        pd.testing.assert_frame_equal(outputs[unit], outputs["ns"])
+
+
 @pytest.mark.parametrize("minutes", [[5, 10], [5, 10, 15]])
 def test_prepared_cadence_without_frequency_metadata(minutes):
     index = pd.DatetimeIndex([

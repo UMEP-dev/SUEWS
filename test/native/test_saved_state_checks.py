@@ -1,0 +1,531 @@
+"""A run continued from a saved state is judged on the saved values (gh#3113).
+
+A row in the rule table (``test/unit/test_validator_rule_catalogue.py``) is not
+enough here: these cases need a saved state, which only the compiled model can
+write and read.
+"""
+
+import copy
+from importlib import import_module
+from importlib.resources import files
+import json
+import math
+
+import pandas as pd
+import pytest
+import yaml
+
+from supy import SUEWSSimulation, validate_config
+from supy.data_model.validation.readiness import (
+    clear_simulation_validation_cache,
+    validate_simulation_config_catalogue,
+)
+from supy.suews_checkpoint import SUEWSCheckpoint
+
+pytestmark = [
+    pytest.mark.native,
+    pytest.mark.cfg,
+    pytest.mark.contract("C-VALID", "C-RESTART"),
+]
+
+SAMPLE = yaml.safe_load(
+    files("supy").joinpath("sample_data/sample_config.yml").read_text(encoding="utf-8")
+)
+FORCING = str(files("supy") / "sample_data" / "Kc_2012_data_60.txt")
+SURFACES = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")
+COVER = "properties.land_cover."
+START = "initial_states."
+SNOW = {"model.physics.snow": "enabled"}
+
+#: Case 2 of the issue: a site whose roughness depends on its deciduous trees.
+TREES = {
+    COVER + "dectr.sfr": 0.45,
+    COVER + "bldgs.sfr": 0.05,
+    COVER + "paved.sfr": 0.33,
+    "model.physics.roughness_length_momentum": "macdonald",
+    "model.physics.roughness_sublayer": "most",
+    COVER + "bldgs.bldgh": 8.0,
+    COVER + "bldgs.faibldg": 0.05,
+    COVER + "dectr.height_deciduous_tree": 30.0,
+    COVER + "dectr.fai_deciduous_tree": 1.0,
+    COVER + "dectr.lai.lai_min": 1.0,
+    COVER + "dectr.lai.lai_max": 1.0,
+}
+#: Case 3 of the issue: SPARTACUS with a direct albedo of its own.
+DIRECT = {
+    "model.physics.net_radiation": {"spartacus": {"ldown": "air"}},
+    "model.physics.storage_heat": "ehc",
+    "properties.spartacus.use_sw_direct_albedo": True,
+    COVER + "grass.sfr": 0.16,
+    COVER + "paved.sfr": 0.30,
+}
+
+
+def _all(prefix, field, value, surfaces=SURFACES):
+    return {f"{prefix}{surface}.{field}": value for surface in surfaces}
+
+
+def _trees(porosity, z):
+    return {**TREES, START + "dectr.porosity_id": porosity, "properties.z": z}
+
+
+def _grass(factor, low, high, start):
+    return {
+        **DIRECT,
+        "properties.spartacus.ground_albedo_dir_mult_fact": factor,
+        COVER + "grass.alb_min": low,
+        COVER + "grass.alb_max": high,
+        START + "grass.alb_id": start,
+    }
+
+
+def _config(*changes):
+    """Return the sample with one site for each mapping of *changes*."""
+    data = copy.deepcopy(SAMPLE)
+    data["model"]["control"]["forcing"]["file"] = {"value": FORCING}
+    first = data["sites"][0]
+    data["sites"] = []
+    for number, change in enumerate(changes, start=1):
+        site = copy.deepcopy(first)
+        site["gridiv"] = number
+        if number > 1:
+            site["name"] = f"{first['name']}{number}"
+        data["sites"].append(site)
+        for path, value in change.items():
+            node = data if path.startswith("model.") else site
+            *parents, last = path.split(".")
+            for key in parents:
+                node = node.setdefault(key, {})
+            whole = isinstance(value, (dict, str)) or path.startswith("model.")
+            node[last] = value if whole else {"value": value}
+    return data
+
+
+def _first_run(tmp_path, change, start="2012-01-02"):
+    """Run the model for a few steps and return the state it saves."""
+    path = tmp_path / "first.yml"
+    path.write_text(yaml.safe_dump(_config(change)), encoding="utf-8")
+    simulation = SUEWSSimulation(str(path))
+    simulation.update_forcing(FORCING)
+    begin = pd.Timestamp(start)
+    return simulation.run(
+        start_date=str(begin + pd.Timedelta("5min")),
+        end_date=str(begin + pd.Timedelta("1h")),
+    ).checkpoint
+
+
+@pytest.fixture(scope="module")
+def sample_state(tmp_path_factory):
+    """Return the state the packaged sample saves."""
+    return _first_run(tmp_path_factory.mktemp("sample"), {})
+
+
+MEMBERS = {
+    "hydro_state": "HydroState",
+    "phenology_state": "PhenologyState",
+    "snow_state": "SnowState",
+}
+SAVED_NAMES = {
+    "porosity": ("phenology_state", "porosity_id"),
+    "grass_albedo": ("phenology_state", "alb_grass_id"),
+    **{
+        f"{surface}_store": (
+            "hydro_state",
+            f"soilstore_surf.{'bldg' if surface == 'bldgs' else surface}",
+        )
+        for surface in SURFACES
+    },
+}
+
+
+def _state(sample_state, *grids):
+    """Return a saved state with one grid for each mapping of *grids*."""
+    suews_bridge = import_module("supy.suews_bridge")
+    text = next(iter(sample_state.grid_states.values()))
+    states = {}
+    for number, values in enumerate(grids, start=1):
+        payload = json.loads(text)
+        members = payload.get("state", payload)["members"]
+        for name, value in values.items():
+            member, field = SAVED_NAMES[name]
+            bridge_class = getattr(suews_bridge, MEMBERS[member])
+            assert field in bridge_class.default().to_dict()
+            decoded = bridge_class.from_values_payload(*_arguments(members[member]))
+            decoded.set_field_value(field, value)
+            members[member]["values"] = [
+                None if math.isnan(v) else v for v in decoded.to_values()
+            ]
+        states[number] = json.dumps(payload)
+    record = sample_state.to_dict()
+    record["grid_states"] = states
+    return SUEWSCheckpoint.from_dict(record)
+
+
+def _arguments(member):
+    values = [math.nan if v is None else v for v in member["values"]]
+    return [
+        member["schema_version"],
+        values,
+        *([member["dims"]] if "dims" in member else []),
+    ]
+
+
+def _stores(value, **others):
+    return {f"{s}_store": others.get(s, value) for s in SURFACES}
+
+
+def _errors(data, checkpoint, mode="public"):
+    report = validate_config(
+        data,
+        mode=mode,
+        forcing="off",
+        science_fixes="suggest",
+        checkpoint=checkpoint,
+    )
+    return {
+        finding["yaml_path"]: finding["message"]
+        for finding in report.findings
+        if finding["severity"] == "ERROR"
+    }
+
+
+CAPACITY = "sites[0]." + COVER + "{}.soil_store_capacity"
+FACTOR = "sites[0].properties.spartacus.ground_albedo_dir_mult_fact"
+
+
+# --- the issue's examples ----------------------------------------------------
+
+
+def test_sample_continued_from_its_own_state_passes(sample_state):
+    assert _errors(_config({}), sample_state) == {}
+
+
+def test_configured_store_above_capacity_is_not_judged(tmp_path):
+    second = _config({**SNOW, START + "paved.soilstore": 200.0})
+    assert _errors(second, _first_run(tmp_path, SNOW), mode="dev") == {}
+    # Without the saved state the same value is refused.
+    assert list(_errors(second, None, mode="dev")) == [
+        "sites[0].initial_states.paved.soilstore"
+    ]
+
+
+def test_saved_soil_store_above_capacity(tmp_path):
+    state = _first_run(tmp_path, {**SNOW, **_all(START, "soilstore", 150.0)})
+    second = _config({
+        **SNOW,
+        **_all(COVER, "soil_store_capacity", 100.0),
+        **_all(START, "soilstore", 90.0),
+    })
+    found = _errors(second, state, mode="dev")
+    assert CAPACITY.format("paved") in found
+    assert CAPACITY.format("bldgs") in found
+    message = found[CAPACITY.format("paved")]
+    for fact in ("'paved'", "150", "100", "saved state"):
+        assert fact in message
+
+
+def test_saved_porosity_puts_z_too_low(tmp_path):
+    state = _first_run(tmp_path, _trees(0.2, 60.0))
+    second = _config(_trees(0.6, 17.2))
+    assert _errors(second, None) == {}
+    message = _errors(second, state)["sites[0].properties.z"]
+    for fact in ("17.2", "z must exceed 21.8", "in the saved state, 0.2;"):
+        assert fact in message
+
+
+def test_saved_albedo_times_multiplier_above_one(tmp_path):
+    state = _first_run(tmp_path, _grass(1.0, 0.6, 0.6, 0.6), start="2012-07-02")
+    second = _config(_grass(3.0, 0.18, 0.21, 0.2))
+    assert _errors(second, None) == {}
+    message = _errors(second, state)[FACTOR]
+    for fact in ("saved grass.alb_id: 0.6", "(3)", "1.8"):
+        assert fact in message
+
+
+# --- independent counter-examples, and the edge cases ------------------------
+
+CAPACITY_100 = {**SNOW, **_all(COVER, "soil_store_capacity", 100.0)}
+CAPACITY_100_START_90 = {**CAPACITY_100, **_all(START, "soilstore", 90.0)}
+
+
+@pytest.mark.parametrize(
+    ("change", "saved"),
+    [
+        pytest.param(
+            {
+                **SNOW,
+                COVER + "paved.soil_store_capacity": 200.0,
+                COVER + "bldgs.soil_store_capacity": 100.0,
+            },
+            {**_stores(50.0), "paved_store": 150.0, "bldgs_store": 100.0},
+            id="each-surface-on-its-own-capacity",
+        ),
+        pytest.param(CAPACITY_100, _stores(90.0), id="stores-within-capacity"),
+        pytest.param(
+            {
+                **CAPACITY_100_START_90,
+                "model.physics.snow": "disabled",
+            },
+            _stores(120.0),
+            id="snow-off",
+        ),
+        pytest.param(
+            _all(COVER, "soil_store_capacity", 5.0),
+            _stores(120.0),
+            id="snow-off-small-capacity",
+        ),
+        pytest.param(
+            _all(COVER, "soil_store_capacity", 0.0, ("paved", "bldgs", "grass")),
+            _stores(5.0),
+            id="snow-off-no-capacity",
+        ),
+        pytest.param(
+            _all(COVER, "soil_store_capacity", 5.0),
+            _stores(math.nan),
+            id="saved-value-not-given",
+        ),
+        pytest.param(_trees(0.2, 17.2), {"porosity": 0.6}, id="porosity-reversed"),
+        pytest.param(
+            {
+                **_grass(3.0, 0.18, 0.21, 0.2),
+                "properties.spartacus.use_sw_direct_albedo": False,
+                COVER + "grass.alb_max": 0.6,
+            },
+            {"grass_albedo": 0.6},
+            id="direct-albedo-off",
+        ),
+        pytest.param(
+            _grass(2.0, 0.18, 0.5, 0.2), {"grass_albedo": 0.5}, id="product-just-one"
+        ),
+        pytest.param(
+            {
+                **_trees(0.6, 17.2),
+                "model.physics.roughness_length_momentum": "fixed",
+                COVER + "dectr.height_deciduous_tree": 5.0,
+            },
+            {"porosity": 0.2},
+            id="roughness-not-computed",
+        ),
+    ],
+)
+def test_saved_values_that_pass(sample_state, change, saved):
+    assert _errors(_config(change), _state(sample_state, saved), mode="dev") == {}
+
+
+@pytest.mark.parametrize(
+    ("change", "saved", "expected"),
+    [
+        pytest.param(
+            {**CAPACITY_100, COVER + "paved.soil_store_capacity": 100.0},
+            _stores(50.0, paved=150.0),
+            {CAPACITY.format("paved"): ("'paved'", "150", "100")},
+            id="one-surface",
+        ),
+        pytest.param(
+            {**CAPACITY_100, **_all(START, "soilstore", 90.0, ("paved",))},
+            _stores(50.0, paved=150.0, bldgs=100.5),
+            {
+                CAPACITY.format("paved"): ("150", "100"),
+                CAPACITY.format("bldgs"): ("100.5", "100"),
+            },
+            id="both-surfaces-named",
+        ),
+        pytest.param(
+            {**CAPACITY_100, START + "paved.soilstore": 120.0},
+            _stores(50.0, paved=150.0),
+            {CAPACITY.format("paved"): ("150", "100")},
+            id="message-gives-the-saved-store",
+        ),
+        pytest.param(
+            _trees(0.1, 17.2),
+            {"porosity": 0.2},
+            {"sites[0].properties.z": ("saved state, 0.2;", "21.8")},
+            id="message-gives-the-saved-porosity",
+        ),
+        pytest.param(
+            _grass(3.0, 0.18, 0.6, 0.5),
+            {"grass_albedo": 0.6},
+            {FACTOR: ("0.6", "(3)", "1.8")},
+            id="message-gives-the-saved-albedo",
+        ),
+        pytest.param(
+            _grass(3.0, 0.18, 0.5, 0.2),
+            {"grass_albedo": 0.6},
+            {
+                FACTOR: ("0.6", "(3)", "1.8"),
+                "sites[0]." + COVER + "grass.alb_max": ("0.6", "0.5"),
+            },
+            id="outside-the-second-limits-too",
+        ),
+    ],
+)
+def test_saved_values_that_fail(sample_state, change, saved, expected):
+    found = _errors(_config(change), _state(sample_state, saved), mode="dev")
+    assert set(found) == set(expected)
+    for path, facts in expected.items():
+        assert "saved" in found[path]
+        for fact in facts:
+            assert fact in found[path]
+
+
+@pytest.mark.parametrize("above", [True, False])
+def test_z_beside_the_limit_at_the_saved_porosity(sample_state, above):
+    state = _state(sample_state, {"porosity": 0.2})
+    message = _errors(_config(_trees(0.6, 17.2)), state)["sites[0].properties.z"]
+    limit = float(message.split("z must exceed ")[1].split()[0].rstrip("."))
+    z = limit + (0.05 if above else -0.05)
+    found = _errors(_config(_trees(0.6, z)), state)
+    assert list(found) == ([] if above else ["sites[0].properties.z"])
+
+
+def test_each_grid_is_judged_on_its_own_state(sample_state):
+    small, large = (
+        CAPACITY_100,
+        {
+            **SNOW,
+            **_all(COVER, "soil_store_capacity", 200.0),
+        },
+    )
+    data = _config(small, large)
+    fits = _state(sample_state, _stores(90.0), _stores(150.0))
+    swapped = _state(sample_state, _stores(150.0), _stores(90.0))
+    assert _errors(data, fits, mode="dev") == {}
+    assert set(_errors(data, swapped, mode="dev")) == {
+        CAPACITY.format("paved"),
+        CAPACITY.format("bldgs"),
+    }
+
+
+def test_state_that_does_not_fit_is_left_to_the_restart_check(sample_state):
+    state = _state(sample_state, _stores(150.0), _stores(150.0))
+    report = validate_config(
+        _config(CAPACITY_100_START_90),
+        mode="dev",
+        forcing="off",
+        science_fixes="suggest",
+        checkpoint=state,
+    )
+    errors = [f["message"] for f in report.findings if f["severity"] == "ERROR"]
+    assert len(errors) == 1
+    assert "Checkpoint grids [1, 2] do not match" in errors[0]
+
+
+def test_run_refuses_what_validate_refuses(sample_state, tmp_path):
+    path = tmp_path / "second.yml"
+    path.write_text(yaml.safe_dump(_config(CAPACITY_100_START_90)), encoding="utf-8")
+    clear_simulation_validation_cache()
+    config = SUEWSSimulation(str(path)).config
+    # The answer for one state, or for none, must not be given for another.
+    for checkpoint, refused in (
+        (None, False),
+        (_state(sample_state, _stores(150.0)), True),
+        (_state(sample_state, _stores(90.0)), False),
+        (None, False),
+    ):
+        if refused:
+            with pytest.raises(ValueError, match="initial soilstore 150 mm"):
+                validate_simulation_config_catalogue(config, checkpoint=checkpoint)
+        else:
+            validate_simulation_config_catalogue(config, checkpoint=checkpoint)
+
+    simulation = SUEWSSimulation.from_checkpoint(
+        str(path), _state(sample_state, _stores(150.0))
+    )
+    simulation.update_forcing(FORCING)
+    with pytest.raises(ValueError, match="initial soilstore 150 mm"):
+        simulation.run(end_date="2012-01-02 03:00:00")
+
+
+@pytest.mark.parametrize("fixes", ["suggest", "apply"])
+def test_no_advice_on_starting_values_that_are_not_used(sample_state, fixes):
+    """Neither a warning, nor a note, nor a fix is about ``initial_states``."""
+    data = _config({**SNOW, START + "paved.soilstore": 200.0})
+
+    def about(checkpoint):
+        report = validate_config(
+            data,
+            mode="dev",
+            forcing="off",
+            science_fixes=fixes,
+            checkpoint=checkpoint,
+        )
+        return [
+            finding
+            for finding in report.findings
+            if "initial_states" in str(finding["yaml_path"])
+            and finding["rule_id"] != "default_applied"
+        ]
+
+    assert about(None)
+    assert about(_state(sample_state, _stores(5.0))) == []
+
+
+def test_configured_value_in_a_message_is_not_called_saved(sample_state):
+    """A run does not take ``tin`` from the state for the check of the material."""
+    data = _config({"model.physics.storage_heat": "ehc"})
+    data["sites"][0]["initial_states"]["paved"]["tin"] = None
+    assert not any("saved paved.tin" in m for m in _errors(data, sample_state).values())
+
+
+def test_saved_albedo_below_the_range_names_the_lower_limit(sample_state):
+    state = _state(sample_state, {"grass_albedo": 0.1})
+    assert list(_errors(_config({}), state)) == ["sites[0]." + COVER + "grass.alb_min"]
+
+
+def test_porosity_is_named_only_where_it_matters(sample_state):
+    message = _errors(_config({"properties.z": 5.0}), sample_state)
+    assert not any("porosity" in text for text in message.values())
+
+
+def test_damaged_state_does_not_hide_the_errors_of_the_configuration(sample_state):
+    record = _state(sample_state, {}).to_dict()
+    payload = json.loads(json.dumps(record["grid_states"]))
+    state = json.loads(payload["1"]) if isinstance(payload["1"], str) else payload["1"]
+    del state.get("state", state)["members"]["snow_state"]
+    record["grid_states"] = {"1": state}
+    damaged = SUEWSCheckpoint.from_dict(record)
+    data = _config({START + "grass.alb_id": 0.9, "properties.z": -1.0})
+    assert "sites[0].properties.z" in _errors(data, damaged)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({**SNOW, START + "paved.soilstore": 200.0}, id="soil-store"),
+        pytest.param(_trees(0.2, 17.2), id="porosity"),
+        pytest.param(_grass(3.0, 0.18, 0.6, 0.6), id="albedo"),
+    ],
+)
+def test_configured_starting_values_are_not_judged_beside_an_unfit_state(
+    sample_state, change
+):
+    state = _state(sample_state, {}, {})
+    assert list(_errors(_config(change), state, mode="dev")) == [None]
+
+
+def test_run_names_the_reason_an_unfit_state_is_refused(sample_state, tmp_path):
+    path = tmp_path / "second.yml"
+    path.write_text(yaml.safe_dump(_config(_trees(0.2, 17.2))), encoding="utf-8")
+    simulation = SUEWSSimulation.from_checkpoint(
+        str(path), _state(sample_state, {}, {})
+    )
+    simulation.update_forcing(FORCING)
+    with pytest.raises(ValueError, match="Checkpoint grid IDs do not match"):
+        simulation.run(start_date="2012-01-02 01:05:00", end_date="2012-01-02 03:00:00")
+
+
+def test_nothing_is_judged_where_the_state_cannot_be_read(sample_state, monkeypatch):
+    """Without the compiled model the saved values are unknown, not the configured."""
+
+    def unavailable():
+        raise RuntimeError("no compiled model")
+
+    monkeypatch.setattr("supy._run_rust._check_rust_available", unavailable)
+    state = _state(sample_state, {"porosity": 0.6})
+    assert _errors(_config(_trees(0.2, 17.2)), state) == {}
+
+
+def test_sites_written_as_a_mapping_keep_their_findings(sample_state):
+    data = _config({"properties.z": -1.0})
+    data["sites"] = {"KCL": data["sites"][0]}
+    assert "sites[0].properties.z" in _errors(data, _state(sample_state, {}))

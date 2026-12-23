@@ -42,11 +42,9 @@ def _envelope(result):
     return data
 
 
-def _validate(journey, workspace, path, *, schema=None):
+def _validate(journey, workspace, path):
     before = journey.snapshot(workspace)
     args = ["validate", "--dry-run", path.name, "--format", "json"]
-    if schema is not None:
-        args += ["--schema-version", schema]
     envelope = _envelope(journey.run_cli(args, cwd=workspace))
     result = envelope["data"]
     assert result["is_valid"] is True, envelope
@@ -54,13 +52,9 @@ def _validate(journey, workspace, path, *, schema=None):
     assert Path(result["files"][0]["file"]).name == path.name, envelope
     assert result["files"][0]["valid"] is True, envelope
     assert result["files"][0]["error_count"] == 0, envelope
-    # An archived schema checks only the saved structure. The default
-    # validator can migrate the same file in memory and declare it runnable.
-    assert result["schema_version"] == schema, envelope
-    historical = schema is not None and schema != journey.schema_version
-    expected = "partial" if historical else "config_runnable"
-    assert result["verdict"] == expected, envelope
-    assert result["files"][0]["verdict"] == expected, envelope
+    # A file on an archived schema is migrated in memory before the checks.
+    assert result["verdict"] == "config_runnable", envelope
+    assert result["files"][0]["verdict"] == "config_runnable", envelope
     assert journey.snapshot(workspace) == before, "Dry-run validation wrote a file"
 
 
@@ -235,11 +229,8 @@ class TestYamlMigrationJourneys:
         assert actual["schema_version"] == expected_target
         assert migrated["data"]["target_version"] == expected_target
         _assert_routing_preserved(dev11_document, actual)
-        _validate(journey, migration_workspace, output, schema=target)
+        _validate(journey, migration_workspace, output)
         if target is not None:
-            # A historical structural verdict is only "partial". Also follow
-            # the current public loader/validator through in-memory migration.
-            _validate(journey, migration_workspace, output)
             # dev11 -> dev12 owns only the documented routing delta and label.
             expected = deepcopy(dev11_document)
             expected["schema_version"] = DEV12
@@ -372,7 +363,7 @@ else:
         archived = migration_workspace / "site.migrated.yml"
         assert _read(archived)["schema_version"] == DEV12
         before = journey.snapshot(migration_workspace)
-        _validate(journey, migration_workspace, archived, schema=DEV12)
+        _validate(journey, migration_workspace, archived)
         same = _envelope(
             journey.run_cli(
                 [

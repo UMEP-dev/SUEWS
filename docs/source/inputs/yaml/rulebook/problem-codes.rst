@@ -6,7 +6,7 @@
 Problem codes
 =============
 
-Every finding in a validation report carries one of the 92
+Every finding in a validation report carries one of the 94
 lowercase ``domain.problem`` codes below (for example ``field.missing``).
 Prefixes are grouped by topic below for easier browsing. The shared code
 :term:`validator.rule_failed` can be emitted if any rule fails to run,
@@ -802,6 +802,16 @@ Validator operation codes
       A validation rule raised an unexpected exception and did not finish.
 
       *Reported by:* any rule (shared failure code)
+
+   validator.suggestion_not_applied
+      The suggestions the user asked to accept were not applied, because the file has errors to correct first.
+
+      *Reported by:* :ref:`Suggestion to accept not found or not applied <validation-rule-accepted-suggestion>`
+
+   validator.suggestion_not_offered
+      A suggestion the user asked to accept is not one the validator makes for this file.
+
+      *Reported by:* :ref:`Suggestion to accept not found or not applied <validation-rule-accepted-suggestion>`
 
    validator.summary
       Summary record emitted at the end of a validation pass.

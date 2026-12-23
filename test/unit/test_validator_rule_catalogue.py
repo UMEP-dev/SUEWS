@@ -1961,6 +1961,14 @@ def _diag_clean_file(
     return _observe_report(supy.validate_config(cfg_path, mode="dev", science_fixes="off"))
 
 
+def _diag_accepted_suggestion(name: str) -> DiagnosticRunner:
+    def _run(_tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        report = supy.validate_config(_load_sample_dict(), mode="dev", accept=[name])
+        return _observe_report(report)
+
+    return _run
+
+
 def _diag_mutated_dict(
     mutate: Mutation, *, kwargs: Mapping[str, Any] | None = None
 ) -> DiagnosticRunner:
@@ -2513,6 +2521,15 @@ DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
         code="run.season_unknown",
         verdict="config_runnable",
         yaml_path="model.control.start_time",
+    ),
+    "accepted_suggestion": DiagnosticCaseSpec(
+        reports=_diag_accepted_suggestion("not a suggestion"),
+        clean=_diag_accepted_suggestion("sites[0].initial_states.paved"),
+        severity="ERROR",
+        code="validator.suggestion_not_offered",
+        verdict="incomplete",
+        allow_pathless=True,
+        finding_verdict="incomplete",
     ),
     "patch_conflict": DiagnosticCaseSpec(
         reports=_diag_fix_loop("conflict"),
@@ -3617,6 +3634,33 @@ def test_schema_completeness_declares_writes_and_does_not_rename() -> None:
         if i.applied_fix
     ], report.issues
     assert report.verdict == "cannot_run"
+
+
+def test_continued_run_gets_no_starting_temperature_but_keeps_the_climate() -> None:
+    """Only the climate of the site counts once a saved state is given (gh#3113)."""
+    data = _load_sample_dict()
+    _enable_stebbs(data)
+
+    def planned(*, starting_values: bool) -> set[str]:
+        plan = plan_surface_temperature_patches(
+            data,
+            start_date="2012-07-01",
+            get_monthly_temp=lambda *_: 17.0,
+            get_diffmax_temp=lambda *_: 13.0,
+            get_annual_temp=lambda *_: 11.0,
+            starting_values=starting_values,
+        )
+        return {patch.path.removeprefix("sites[0].") for patch in plan.patches}
+
+    climate = {
+        "properties.temperature_air_month_mean_diffmax",
+        "properties.temperature_air_annual_mean",
+    }
+    assert planned(starting_values=False) == climate
+    assert planned(starting_values=True) > climate | {
+        "properties.stebbs.temperature_air_indoor_initial",
+        "properties.stebbs.temperature_air_outdoor_initial",
+    }
 
 
 def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:

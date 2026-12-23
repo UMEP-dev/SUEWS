@@ -1,4 +1,4 @@
-"""Registries of no-default fields that need no value from the user.
+"""Registries of fields that need no value from the user.
 
 Fields declared with ``default=None`` should not be documented as unchecked
 no-default inputs (gh#2076) when either:
@@ -10,6 +10,9 @@ no-default inputs (gh#2076) when either:
 - the model never reads them when omitted (for example the unread
   ``soil_density`` and the soil store of the water surface, which the
   water-balance kernel skips): ``DOC_UNUSED_WHEN_OMITTED``.
+
+A third registry, ``DERIVED_BY_DEFAULT``, holds the fields that do have a
+default, where that default stands for a value the model finds itself.
 
 Keeping these descriptions in registries lets the documentation generator
 render accurate status lines and lets tests verify every recorded entry
@@ -58,12 +61,13 @@ DOC_DERIVED_DEFAULT: dict[str, dict[str, str]] = {
     },
     "OutputControl": {
         "freq": (
-            "hourly fallback (``3600`` s) when saving native output, or the "
-            "held interval when saving fixed-frequency resampled output"
+            "the hourly interval (``3600`` s) when omitted; output resampled to a "
+            "fixed frequency is by default saved at its held interval, whatever this "
+            "field says"
         ),
         "dir": "the current working directory when omitted",
         "groups": (
-            "``['SUEWS', 'DailyState']`` when omitted, for text output and "
+            "the list ``['SUEWS', 'DailyState']`` when omitted, for text output and "
             "streamed Parquet output; Parquet saved after an unstreamed run "
             "holds every group"
         ),
@@ -74,6 +78,32 @@ DOC_DERIVED_DEFAULT: dict[str, dict[str, str]] = {
     },
     "SUEWSConfig": {
         "schema_version": "the current schema version when omitted",
+    },
+}
+
+# Fields whose declared default stands for another value, which the model puts in
+# its place during the run. They are kept apart from ``DOC_DERIVED_DEFAULT``
+# because they do have a default, which the reference shows. Each phrase quotes
+# that default.
+DERIVED_BY_DEFAULT: dict[str, dict[str, str]] = {
+    "VerticalLayers": {
+        "veg_ext": (
+            "the leaf area index of the trees during the run, in each layer given "
+            "as ``-999``. The default is ``-999`` for three layers; a site with "
+            "another number of layers has to give the list"
+        ),
+    },
+    "StebbsProperties": {
+        "temperature_air_indoor_initial": (
+            "a fixed 20 degC in the implicit EHC scheme when the value is ``0`` "
+            "(the default), unless STEBBS gives the indoor temperature"
+        ),
+    },
+    "OutputControl": {
+        "timestamp_reference": (
+            "``model.control.forcing.timestamp_reference`` when left at "
+            "``follow`` (the default)"
+        ),
     },
 }
 

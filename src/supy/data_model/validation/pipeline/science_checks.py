@@ -90,7 +90,7 @@ from ..catalogue.rules_core import (
     rule_crash_result,
     start_failure_message,
 )
-from .report_schema import public_yaml_path
+from .report_schema import Issue, public_yaml_path
 from ..read_conditions import schema_unit
 from ..rules.typed_view import TypedConfigView
 
@@ -103,6 +103,14 @@ _START_DATE_PLANNER_RULES: frozenset[str] = frozenset({
     "seasonal_lai_albedo",
     "dls_timezone_fix",
 })
+
+
+#: The rules that only set initial states, which a continued run does not use.
+_STARTING_VALUE_RULES: frozenset[str] = frozenset(
+    rid
+    for rid, meta in STATIC_RULE_CATALOGUE.items()
+    if set(meta.writes) == {"sites.*.initial_states"}
+)
 
 
 def _skipped_planner_records() -> List[RuleEvaluationRecord]:
@@ -375,6 +383,10 @@ def patch_proposal(
     The paths are those of the document checked;
     ``rewrite_written_paths`` restores the names that the user wrote.
 
+    ``accept_as`` is the name of the adjustment the patches belong to
+    (:func:`_accept_name`), so a rule that reports a planner's change gives
+    the same name as the planner.
+
     ``suggested_value`` is the value that every change sets (a list that
     repeats one value counts as that value), or ``None`` when they differ.
     An adjustment with no patches keeps *fallback*.
@@ -403,7 +415,26 @@ def patch_proposal(
     return {
         "suggested_value": proposed[0] if same else None,
         "changes": tuple(changes),
+        "accept_as": _accept_name(patches),
     }
+
+
+def _accept_name(patches: tuple[ConfigPatch, ...]) -> str | None:
+    """Return the name that accepts the suggestion made of *patches*.
+
+    It is the position in the file that the suggestion is about: the field,
+    or the block that holds all the fields it changes.
+    """
+    if not patches:
+        return None
+    replay = patches[0].replay
+    if replay is None:
+        # A rule that states a planner's change itself writes one field.
+        return public_yaml_path(patches[0].path) if len(patches) == 1 else None
+    _rule_id, site_index, parameter = replay.key
+    return public_yaml_path(
+        _adjustment_path(parameter, site_index, patches), site_index=site_index
+    )
 
 
 def _adjustment_path(
@@ -1235,8 +1266,10 @@ def _plan_all_scientific_patches(
     apply_changes: bool = False,
     written_paths: Mapping[str, str] | None = None,
     selected_rules: set[str] | None = None,
+    accepted: frozenset[str] | None = None,
     identities: SiteIdentityIndex | None = None,
     already_reported_paths: frozenset[str] = frozenset(),
+    continued: bool = False,
 ) -> Tuple[Optional[dict], List[ScientificAdjustment]]:
     """Run all Phase B planners cleanly with optional bounded conflict-checked application.
 
@@ -1244,7 +1277,10 @@ def _plan_all_scientific_patches(
     in apply mode) unless a test has monkeypatched one of the ``adjust_*``
     symbols on this module, in which case that override runs on an isolated copy.
     When ``start_date`` is ``None`` (no ``start_time`` and no readable forcing),
-    the season-dependent steps are skipped.
+    the season-dependent steps are skipped. A run *continued* from a saved
+    state does not use the initial states, so the rules that set them are left out.
+    With *accepted*, only the adjustments with those names (:func:`_accept_name`)
+    are planned.
     """
     has_start = start_date is not None
     effective_year = (
@@ -1262,6 +1298,7 @@ def _plan_all_scientific_patches(
                 get_monthly_temp=get_mean_monthly_air_temperature,
                 get_diffmax_temp=get_monthly_air_temperature_diffmax,
                 get_annual_temp=get_mean_annual_air_temperature,
+                starting_values=not continued,
                 **kw,
             ),
             (start_date,),
@@ -1289,6 +1326,7 @@ def _plan_all_scientific_patches(
                 start_date,  # type: ignore[arg-type]
                 effective_year,  # type: ignore[arg-type]
                 dls_cls=DLSCheck,
+                starting_values=not continued,
                 **kw,
             ),
             (start_date, effective_year),
@@ -1326,6 +1364,12 @@ def _plan_all_scientific_patches(
         ),
     ]
 
+    if continued:
+        steps = [
+            (name, kept, *rest)
+            for name, rule_ids, *rest in steps
+            if (kept := tuple(r for r in rule_ids if r not in _STARTING_VALUE_RULES))
+        ]
     if selected_rules is not None:
         steps = [step for step in steps if selected_rules.intersection(step[1])]
 
@@ -1505,6 +1549,12 @@ def _plan_all_scientific_patches(
                 combined.extend(step_plan)
                 _record_completed_step(step_rule_ids, step_plan.adjustments)
             _emit_invalid_fields(invalid_fields)
+            if accepted is not None:
+                chosen = PatchPlan()
+                for adj in combined.adjustments:
+                    if _accept_name(adj.patches) in accepted:
+                        chosen.extend(PatchPlan(list(adj.patches), [adj]))
+                return chosen
             return combined
 
         if not apply_changes:
@@ -1629,6 +1679,7 @@ def run_scientific_adjustment_pipeline(
     *,
     written_paths: Mapping[str, str] | None = None,
     already_reported_paths: frozenset[str] = frozenset(),
+    continued: bool = False,
 ) -> Tuple[dict, List[ScientificAdjustment]]:
     """Apply automatic scientific corrections in a single patch pass."""
     _assert_no_aliased_containers(yaml_data)
@@ -1641,6 +1692,7 @@ def run_scientific_adjustment_pipeline(
         apply_changes=True,
         written_paths=written_paths,
         already_reported_paths=already_reported_paths,
+        continued=continued,
     )
     assert updated_data is not None
     return updated_data, adjustments
@@ -1655,6 +1707,7 @@ def collect_science_suggestions(
     *,
     written_paths: Mapping[str, str] | None = None,
     already_reported_paths: frozenset[str] = frozenset(),
+    continued: bool = False,
 ) -> List[ScienceSuggestion]:
     """Collect scientific initialisation suggestions without copying or mutating *yaml_data*."""
     _assert_no_aliased_containers(yaml_data)
@@ -1667,8 +1720,142 @@ def collect_science_suggestions(
         apply_changes=False,
         written_paths=written_paths,
         already_reported_paths=already_reported_paths,
+        continued=continued,
     )
     return [_adjustment_to_suggestion(adjustment) for adjustment in adjustments]
+
+
+def match_accepted(
+    issues: Sequence[Issue], names: Sequence[str]
+) -> tuple[frozenset[str], list[Issue]]:
+    """Return the suggestions among *issues* that *names* choose, by name.
+
+    A name chooses the one suggestion called that (``accept_as``), and a name
+    that ends in ``.*`` every suggestion below that position. ``PLACE.{a, b}``,
+    as the text report writes several names, stands for each of them. A name
+    that chooses nothing gives an error.
+    """
+    offered = {
+        issue.accept_as: [str(change["yaml_path"]) for change in issue.changes]
+        for issue in issues
+        if issue.accept_as is not None and issue.action_kind == "tool_apply"
+    }
+    accepted: set[str] = set()
+    unknown = []
+    for name in dict.fromkeys(n for given in names for n in _expand_braces(given)):
+        place = name.removesuffix(".*")
+        below = {n for n in offered if _is_below(n, place)}
+        chosen = below if name != place else {name} & offered.keys()
+        accepted |= chosen
+        if chosen:
+            continue
+        holder = next(
+            (
+                n
+                for n, changed in offered.items()
+                if any(
+                    p == place or _is_below(p, place) or _is_below(place, p)
+                    for p in changed
+                )
+            ),
+            None,
+        )
+        if place in offered:
+            hint = f" '{place}' is one suggestion: use that name."
+        elif below:
+            hint = f" To accept the {len(below)} below it, use '{name}.*'."
+        elif holder is not None:
+            hint = f" It is part of the suggestion '{holder}'."
+        elif any(issue.severity == "ERROR" for issue in issues):
+            hint = " The errors in the file can hold suggestions back."
+        else:
+            hint = ""
+        unknown.append(
+            ValidationResult(
+                status="ERROR",
+                category="VALIDATOR",
+                code="validator.suggestion_not_offered",
+                parameter=name,
+                message=(
+                    f"No suggestion for this file is called '{name}', so none was "
+                    f"applied and nothing was written.{hint}"
+                ),
+                verdict="incomplete",
+                rule_id="accepted_suggestion",
+            ).to_issue()
+        )
+    return frozenset(accepted), unknown
+
+
+def _is_below(path: str, place: str) -> bool:
+    """Return whether *path* is a position inside *place*."""
+    return path.startswith((f"{place}.", f"{place}["))
+
+
+def _expand_braces(name: str) -> list[str]:
+    """Return the names that ``PLACE.{a, b}`` stands for, or *name* itself."""
+    prefix, brace, rest = name.partition("{")
+    if not brace or not rest.endswith("}"):
+        return [name]
+    return [f"{prefix}{part.strip()}" for part in rest[:-1].split(",")]
+
+
+def accepted_not_applied(names: frozenset[str]) -> Issue:
+    """Return the warning that errors kept the suggestions *names* from the file."""
+    listed = ", ".join(f"'{name}'" for name in sorted(names))
+    return ValidationResult(
+        status="WARNING",
+        category="VALIDATOR",
+        code="validator.suggestion_not_applied",
+        parameter="accept",
+        message=(
+            f"The accepted suggestions were not applied: {listed}. Correct the "
+            "errors in this report first."
+        ),
+        rule_id="accepted_suggestion",
+    ).to_issue()
+
+
+def run_accepted_suggestions(
+    yaml_data: dict,
+    accepted: frozenset[str],
+    start_date: Optional[str],
+    model_year: Optional[int],
+    errors: List[ValidationResult],
+    records: List[RuleEvaluationRecord],
+    *,
+    written_paths: Mapping[str, str] | None = None,
+    already_reported_paths: frozenset[str] = frozenset(),
+    continued: bool = False,
+) -> Tuple[dict, List[ScientificAdjustment], List[ScienceSuggestion]]:
+    """Apply the suggestions called *accepted*, and list the others.
+
+    They go through the rounds of ``--science-fixes apply``, with the same
+    limit. The suggestions returned are those left afterwards, including any
+    that only the accepted ones brought about. If an error stops the rounds,
+    nothing is applied and no suggestion is returned.
+    """
+    options = {
+        "written_paths": written_paths,
+        "already_reported_paths": already_reported_paths,
+        "continued": continued,
+    }
+    updated, adjustments = _plan_all_scientific_patches(
+        yaml_data,
+        start_date,
+        model_year,
+        errors=errors,
+        apply_changes=True,
+        accepted=accepted,
+        **options,
+    )
+    assert updated is not None
+    if any(r.status == "ERROR" for r in errors):
+        return yaml_data, [], []
+    left = collect_science_suggestions(
+        updated, start_date, model_year, errors, records, **options
+    )
+    return updated, adjustments, left
 
 
 def _current_plans(data, rules, start_date, model_year, identities):

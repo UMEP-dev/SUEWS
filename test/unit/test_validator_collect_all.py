@@ -2,7 +2,7 @@
 
 A row of the rule table holds one problem of one rule. This file holds what no row can:
 a problem for each stage of a run, all in one configuration; and values written at two
-places, which are found while the file is read and belong to no rule.
+places, where the row of ``spelling_clash`` holds one pair and this file seven others.
 """
 
 from __future__ import annotations

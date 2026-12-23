@@ -14,6 +14,7 @@ from __future__ import annotations
 import copy
 from importlib.resources import files
 import json
+import re
 
 from click.testing import CliRunner
 import pytest
@@ -77,6 +78,11 @@ def _parent(cfg: dict, path: tuple):
     return node
 
 
+def _sample_path(shown: str) -> str:
+    """Turn a path in a message of the loader into that of the validator's report."""
+    return re.sub(r"\.(\d+)(?=\.|$)", r"[\1]", shown.replace("[gridiv=1]", "[0]"))
+
+
 def _in_rounds(spellings: list[tuple[tuple, str, str]]) -> list[dict[tuple, str]]:
     """Share the older spellings out, so that one configuration holds hundreds.
 
@@ -113,8 +119,10 @@ def test_every_older_spelling_is_left_as_written_and_refused() -> None:
             assert older in _parent(data, path), (path, older)
             assert current not in _parent(data, path), (path, older)
 
-        with pytest.raises(ValueError, match="renamed to"):
+        with pytest.raises(ValueError) as refusal:
             SUEWSConfig.from_dict(copy.deepcopy(cfg))
+        named = re.findall(r"^(\S+)\n.*(renamed to '\w+')", str(refusal.value), re.M)
+        assert {_sample_path(path): text for path, text in named} == expected
         report = validate_config(cfg)
         unknown = {
             i.yaml_path: i.message for i in report.errors if i.code == "field.unknown"

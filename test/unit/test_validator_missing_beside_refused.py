@@ -135,7 +135,9 @@ INDEPENDENT_EXAMPLES = {
     INDEPENDENT_EXAMPLES.values(),
     ids=INDEPENDENT_EXAMPLES.keys(),
 )
-def test_examples_written_from_the_issue(edits: Edits, expected: dict[str, str]) -> None:
+def test_examples_written_from_the_issue(
+    edits: Edits, expected: dict[str, str]
+) -> None:
     for path, severity in expected.items():
         assert [found[0] for found in _reported(edits, path)] == [severity], path
 
@@ -196,3 +198,142 @@ def test_other_surfaces_are_judged_without_the_refused_one(refused: Edits) -> No
 
     assert [found[0] for found in _reported(edits, TREE_HEIGHT)] == ["ERROR"]
     assert "ERROR" not in [found[0] for found in _reported(edits, HEIGHT)]
+
+
+def _renamed(block: str, name: str, new_name: str) -> Edits:
+    """Return the edits that write the block *name* below *block* as *new_name*."""
+    node: Any = sample_with({})["sites"][0]
+    for part in f"{block}.{name}".split(".")[1:]:
+        node = node[part]
+    return {f"{block}.{new_name}": node, f"{block}.{name}": ...}
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        pytest.param({"zzz_note": 1}, id="unknown name at the top of the file"),
+        pytest.param({f"{SITE}.timezone": 99}, id="time zone that does not exist"),
+        pytest.param({f"{COVER}.ref": 5}, id="reference of a block"),
+        pytest.param({"model.control": 5}, id="whole block"),
+        pytest.param(
+            {
+                f"{COVER}.paved.soildepth": "deep",
+                f"{COVER}.paved.soil_depth": ...,
+            },
+            id="outdated name with a wrong value",
+        ),
+        pytest.param({"model.control.soildepth": 1}, id="outdated name out of place"),
+        pytest.param({f"{SITE}.vertical_layers.roofs": [5]}, id="entry of a list"),
+        pytest.param(
+            {
+                f"{SITE}.timezone": 99,
+                "zzz_note": 1,
+                "model.physics.snow": "maybe",
+                f"{COVER}.paved.alb": "x",
+            },
+            id="several at once",
+        ),
+    ],
+)
+def test_the_kind_of_refused_field_does_not_matter(refused: Edits) -> None:
+    assert [found[0] for found in _reported({HEIGHT: ..., **refused}, HEIGHT)] == [
+        "ERROR"
+    ]
+
+
+@pytest.mark.parametrize("name", ["albedo.old", "note [m]", "", "value", True, 7])
+def test_an_odd_unknown_name_does_not_matter(name: Any) -> None:
+    config = sample_with({HEIGHT: ...})
+    config["model"]["control"][name] = 1
+    report = validate_config(
+        config, mode="public", forcing="off", science_fixes="suggest"
+    )
+
+    assert "ERROR" in [i.severity for i in report.issues if i.yaml_path == HEIGHT]
+
+
+@pytest.mark.parametrize("entry", [5, None])
+@pytest.mark.parametrize("position", [0, 1])
+def test_a_stray_entry_among_the_sites_does_not_hide_the_others(
+    entry: object, position: int
+) -> None:
+    config = sample_with({HEIGHT: ...})
+    config["sites"].insert(position, entry)
+    report = validate_config(
+        config, mode="public", forcing="off", science_fixes="suggest"
+    )
+
+    height = HEIGHT.replace("[0]", f"[{1 - position}]")
+    severity = {issue.yaml_path: issue.severity for issue in report.issues}
+    assert severity.get(height) == "ERROR"
+
+
+GROWTH = f"{COVER}.dectr.lai.gdd_full"
+CROWN = f"{COVER}.dectr.fai_deciduous_tree"
+
+
+@pytest.mark.parametrize(
+    ("option", "missing"),
+    [("leaf_area_index", GROWTH), ("frontal_area_index", CROWN)],
+)
+@pytest.mark.parametrize("misspelt", ["option", "choice"])
+def test_a_value_that_only_one_choice_needs_stays_a_warning(
+    option: str, missing: str, misspelt: str
+) -> None:
+    path = f"model.physics.{option}"
+    wrong = (
+        {path: "observd"}
+        if misspelt == "choice"
+        else {path: ..., f"{path}x": "observed"}
+    )
+
+    assert [found[0] for found in _reported({missing: ...}, missing)] == ["ERROR"]
+    assert [found[0] for found in _reported({missing: ..., **wrong}, missing)] == [
+        "WARNING"
+    ]
+    assert [found[0] for found in _reported({HEIGHT: ..., **wrong}, HEIGHT)] == [
+        "ERROR"
+    ]
+
+
+def test_a_misspelt_scheme_does_not_ask_for_the_values_of_the_default() -> None:
+    slopes = f"{COVER}.paved.ohm_coef"
+    edits = {
+        "model.physics.storage_heat": ...,
+        "model.physics.strage_heat": "ohm",
+        slopes: ...,
+    }
+
+    assert "ERROR" not in [found[0] for found in _reported(edits, slopes)]
+
+
+@pytest.mark.parametrize(
+    ("block", "name", "new_name", "asked"),
+    [
+        (COVER, "bldgs", "bldg", "bldgh"),
+        (COVER, "evetr", "evergreen", "height_evergreen_tree"),
+        (COVER, "bsoil", "bare_soil", "soil_depth"),
+        (SITE, "conductance", "conductnce", "g_max"),
+    ],
+)
+def test_the_values_under_a_misspelt_block_name_are_not_called_missing(
+    block: str, name: str, new_name: str, asked: str
+) -> None:
+    """The unknown name is the error; its values are in the file."""
+    found = _reported(_renamed(block, name, new_name), f"{block}.{name}.{asked}")
+
+    assert [entry[0] for entry in found] == ["WARNING"]
+
+
+def test_two_values_asked_for_in_different_steps() -> None:
+    """The second one waits for the first, as in a file with no refused field (gh#3177)."""
+    both = {HEIGHT: ..., OHM_SLOPE: ...}
+    for edits in (both, {**both, **UNKNOWN_NAME}):
+        assert [found[0] for found in _reported(edits, HEIGHT)] == ["ERROR"]
+        assert [found[0] for found in _reported(edits, OHM_SLOPE)] == ["WARNING"]
+
+
+def test_a_refused_fraction_does_not_hide_the_coefficients_of_another_surface() -> None:
+    edits = {f"{COVER}.dectr.sfr": 1.7, OHM_SLOPE: ...}
+
+    assert [found[0] for found in _reported(edits, OHM_SLOPE)] == ["ERROR"]

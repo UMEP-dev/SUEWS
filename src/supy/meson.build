@@ -232,6 +232,7 @@ py.install_sources(
             'data_model/validation/pipeline/structure_checks.py',
             'data_model/validation/pipeline/science_checks.py',
             'data_model/validation/pipeline/consistency_checks.py',
+            'data_model/validation/pipeline/refused_fields.py',
             'data_model/validation/pipeline/renderers.py',
             'data_model/validation/pipeline/report_schema.py',
             'data_model/validation/pipeline/report_writer.py',

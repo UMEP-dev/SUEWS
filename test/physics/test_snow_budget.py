@@ -54,6 +54,7 @@ T_COLD_C = -5.0
 T_WARM_C = 5.0
 SNOWFALL_RATE_MM_H = 1.0
 SNOWFALL_TOTAL_MM = SNOWFALL_RATE_MM_H * 24.0
+HEAVY_SNOWFALL_MM_H = 20.0
 WARM_RAIN_MM_H = 2.0
 TSTEP_H = 24.0 / TIMESTEPS_PER_DAY  # 5 min in hours
 
@@ -84,6 +85,7 @@ class SnowRun:
         self,
         configure: Callable[[SUEWSConfig], None] | None = None,
         *,
+        snowfall_mm_h: float = SNOWFALL_RATE_MM_H,
         warm_rain_mm_h: float = 0.0,
         warm_rain_day: int = DAY_WARM_RAIN,
     ) -> None:
@@ -128,9 +130,7 @@ class SnowRun:
             .to_numpy()
         )
         forcing["Tair"] = np.where(day <= DAY_HOLD, T_COLD_C, T_WARM_C)
-        forcing["rain"] = np.where(
-            day == DAY_SNOWFALL, SNOWFALL_RATE_MM_H * TSTEP_H, 0.0
-        )
+        forcing["rain"] = np.where(day == DAY_SNOWFALL, snowfall_mm_h * TSTEP_H, 0.0)
         # Optional liquid rain; by default once the pack has gone, falling on
         # snow-free surfaces while the snow path is still running.
         forcing.loc[day == warm_rain_day, "rain"] = warm_rain_mm_h * TSTEP_H
@@ -242,6 +242,12 @@ def deep_puddle_run() -> SnowRun:
 
 
 @pytest.fixture(scope="module")
+def heavy_snowfall_run() -> SnowRun:
+    """Snow on dry ground, above the 10 mm h-1 at which rain runs off at once."""
+    return SnowRun(snowfall_mm_h=HEAVY_SNOWFALL_MM_H)
+
+
+@pytest.fixture(scope="module")
 def rain_on_patchy_snow_run() -> SnowRun:
     """The event with warm rain on the first melt day, while the pack retreats.
 
@@ -331,9 +337,8 @@ def test_water_budget_closes_over_the_snow_event(run: SnowRun):
 
     Per timestep during accumulation and hold the budget closes to better
     than 1e-3 mm. Over the whole event (snowfall through to the last melt) the
-    cumulative residual is bounded by 1 % of the snowfall: the only open terms
-    are the snow-fraction weighting at the step where a pack disappears and
-    evaporation drawn from the soil store, which this budget leaves out.
+    cumulative residual is bounded by 1 % of the snowfall: the only open term
+    is evaporation drawn from the soil store, which this budget leaves out.
     """
     s = run.suews
     store = (
@@ -397,6 +402,12 @@ def test_water_that_drains_does_not_also_freeze(deep_puddle_run: SnowRun):
     drained = deep_puddle_run.suews["RO"][cold]
     assert drained.iloc[0] > 0.0  # the case does drain and freeze at once
     assert deep_puddle_run.suews["QE"][cold].min() > -20.0
+
+
+def test_heavy_snowfall_stays_in_the_pack(heavy_snowfall_run: SnowRun):
+    """Snow does not run off as intense rain does, also in the step it settles."""
+    snowing = heavy_snowfall_run.on_days(DAY_SNOWFALL)
+    assert heavy_snowfall_run.suews["RO"][snowing].max() < 1e-3
 
 
 def test_warm_rain_does_not_spread_a_patchy_pack(rain_on_patchy_snow_run: SnowRun):

@@ -968,8 +968,8 @@ CONTAINS
                IF ((is == PavSurf .OR. is == BldgSurf) .AND. SnowFrac(is) < 1) THEN !Impervious surfaces (paved, buildings)
 
                   !Surface store update. If precipitation is greater than the threshold, the exceeding water
-                  !goes directly to runoff
-                  IF (precip > IPThreshold_mmhr/nsh_real) THEN
+                  !goes directly to runoff, unless the pack takes all water of this step (frac_freeze = 1)
+                  IF (precip > IPThreshold_mmhr/nsh_real .AND. frac_freeze < 1) THEN
                      !runoff = runoff + (precipitation+water from the snow surface+water from other surfaces-the thereshold limit)
                     runoff_snowfree(is) = runoff_snowfree(is) + (Precip + SnowToSurf(is) + AddWater(is) - IPThreshold_mmhr/nsh_real)
                      chang(is) = IPThreshold_mmhr/nsh_real - (drain(is) + ev_snowfree + freezState(is))
@@ -998,7 +998,8 @@ CONTAINS
 
                   !Change in water stores
                   IF (VegFraction > 0) THEN
-                     IF (Precip + addVeg*(sfr_surf(is)/VegFraction) > (IPThreshold_mmhr/nsh_real)) THEN !if 5min precipitation is larger than 10 mm
+                     IF (Precip + addVeg*(sfr_surf(is)/VegFraction) > (IPThreshold_mmhr/nsh_real) &
+                         .AND. frac_freeze < 1) THEN !if 5min precipitation is larger than 10 mm
                         runoff_snowfree(is) = runoff_snowfree(is) + (Precip + addVeg*(sfr_surf(is)/VegFraction) + &
                                                                      SnowToSurf(is) + AddWater(is) - (IPThreshold_mmhr/nsh_real))
                         chang(is) = (IPThreshold_mmhr/nsh_real) - (drain(is) + ev_snowfree + freezState(is))

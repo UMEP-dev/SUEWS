@@ -17279,7 +17279,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "b3bb1617f6",
+   "report_digest": "7d4e3c02be",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -17294,7 +17294,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "b3bb1617f6",
+   "report_digest": "7d4e3c02be",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -17309,7 +17309,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "b3bb1617f6",
+   "report_digest": "7d4e3c02be",
    "verdict": "cannot_run",
    "written": {}
   }

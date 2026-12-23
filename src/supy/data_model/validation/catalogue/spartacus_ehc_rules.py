@@ -347,8 +347,8 @@ def _thermal_findings(view, site):
 
 
 def _check_thermal(view):
-    # Some supplied material properties and tsfc are read even outside EHC.
-    return view.physics.code("storage_heat", 1) == 5 or any(
+    # Some supplied material properties and tsfc are read under other schemes too.
+    return _reads_thermal_layers(view) or any(
         finding for site in view.sites for finding in _thermal_findings(view, site)
     )
 

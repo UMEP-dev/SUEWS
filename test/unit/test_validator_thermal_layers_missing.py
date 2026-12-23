@@ -23,6 +23,7 @@ pytestmark = [
 
 COVER = "sites[0].properties.land_cover"
 LISTS = ("dz", "k", "rho_cp")
+RULES = {"ehc_facet_inputs_present", "dyohm_storage_inputs"}
 
 
 def _scheme(name: str) -> dict[str, Any]:
@@ -47,15 +48,17 @@ def _all(*surfaces: str) -> set[str]:
     return {_layers(surface, name) for surface in surfaces for name in LISTS}
 
 
-def _missing_layers(config: dict[str, Any], mode: str) -> list[str]:
+def _reported(config: dict[str, Any], mode: str) -> tuple[list[str], set[str]]:
+    """Return the missing lists that the two rules report, and every error's path."""
     report = validate_config(config, mode=mode, forcing="off", science_fixes="suggest")
-    return sorted(
+    errors = [issue for issue in report.issues if issue.severity == "ERROR"]
+    missing = sorted(
         issue.yaml_path
-        for issue in report.issues
-        if issue.severity == "ERROR"
-        and issue.yaml_path
-        and ".thermal_layers" in issue.yaml_path
+        for issue in errors
+        if RULES & {issue.rule_id, *issue.also_reported_by}
+        and ".thermal_layers." in issue.yaml_path
     )
+    return missing, {issue.yaml_path for issue in errors}
 
 
 CASES = [
@@ -94,18 +97,20 @@ CASES = [
         "public",
         id="dyohm, an absent surface",
     ),
-    # A block set to null is itself refused too, whatever the scheme.
     pytest.param(
         {**DYOHM, _layers("water"): None},
-        {_layers("water")} | _all("water"),
+        _all("water"),
         "public",
         id="dyohm, null block",
     ),
     pytest.param(
         {**DYOHM, _layers("bldgs"): None, _layers("grass", "k"): ...},
-        {_layers("bldgs"), _layers("grass", "k")} | _all("bldgs"),
+        _all("bldgs") | {_layers("grass", "k")},
         "public",
         id="dyohm, null block of the buildings",
+    ),
+    pytest.param(
+        {**EHC, _layers("paved"): None}, _all("paved"), "public", id="ehc, null block"
     ),
     # Independent examples.
     pytest.param(
@@ -127,7 +132,7 @@ CASES = [
             _layers("grass"): None,
             _layers("water", "k"): ...,
         },
-        _all("bldgs") | {_layers("grass")},
+        _all("bldgs"),
         "public",
         id="dyohm_building, only the buildings count",
     ),
@@ -152,7 +157,7 @@ CASES = [
             _layers("bldgs", "k"): None,
             _layers("evetr", "rho_cp"): ...,
         },
-        {_layers("water"), _layers("evetr", "rho_cp")} | _all("water"),
+        _all("water") | {_layers("evetr", "rho_cp")},
         "dev",
         id="stebbs, bldgs against the others",
     ),
@@ -174,7 +179,12 @@ CASES = [
 def test_a_missing_list_is_an_error_where_the_scheme_reads_it(
     edits: dict[str, Any], missing: set[str], mode: str
 ) -> None:
-    assert _missing_layers(sample_with(edits), mode) == sorted(missing)
+    lists, errors = _reported(sample_with(edits), mode)
+
+    assert lists == sorted(missing)
+    # A block set to null is itself refused too, whatever the scheme.
+    nulls = {path for path, value in edits.items() if value is None}
+    assert {path for path in nulls if path.endswith(".thermal_layers")} <= errors
 
 
 def test_each_site_is_checked() -> None:
@@ -185,7 +195,31 @@ def test_each_site_is_checked() -> None:
     dectr = _layers("dectr", "k").replace("sites[0]", "sites[1]")
     edit(config, {_layers("bsoil", "dz"): ..., dectr: ...})
 
-    assert _missing_layers(config, "public") == [_layers("bsoil", "dz"), dectr]
+    assert _reported(config, "public")[0] == [_layers("bsoil", "dz"), dectr]
+
+
+@pytest.mark.parametrize(
+    ("scheme", "status"),
+    [
+        (DYOHM, "completed"),
+        (DYOHM_BUILDING, "completed"),
+        (STEBBS, "completed"),
+        (EHC, "completed"),
+        ({}, "not_applicable"),
+    ],
+    ids=["dyohm", "dyohm_building", "stebbs", "ehc", "ohm"],
+)
+def test_the_rule_is_recorded_as_checked_where_the_scheme_reads_layers(
+    scheme: dict[str, Any], status: str
+) -> None:
+    report = validate_config(sample_with(scheme), mode="dev", forcing="off")
+
+    (record,) = [
+        row
+        for row in report.rule_evaluations
+        if row["rule_id"] == "ehc_facet_inputs_present"
+    ]
+    assert record["status"] == status
 
 
 @pytest.mark.parametrize("scheme", [DYOHM, STEBBS], ids=["dyohm", "stebbs"])

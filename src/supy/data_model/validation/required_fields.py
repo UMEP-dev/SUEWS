@@ -902,9 +902,11 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
     "BsoilProperties": _soil_conditions(_BSOIL_PRESENT),
     "ThermalLayers": dict.fromkeys(
         DYOHM_BUILDING_LAYERS_REQUIRED,
-        "``model.physics.storage_heat`` reads the layers of the surface: ``ehc`` "
-        "and ``dyohm`` read those of every surface, ``dyohm_building`` those of "
-        "``bldgs`` only and ``stebbs`` those of every surface except ``bldgs``",
+        "``model.physics.storage_heat`` reads the layers of the land-cover "
+        "surface: ``ehc`` and ``dyohm`` read those of every surface, "
+        "``dyohm_building`` those of ``bldgs`` only and ``stebbs`` those of every "
+        "surface except ``bldgs``; for a roof or wall layer, when "
+        f"{_FACETS_RESOLVED}",
     ),
     # Roof and wall layers share the base model's field, so the condition is
     # recorded on all three reference pages (gh#2575).

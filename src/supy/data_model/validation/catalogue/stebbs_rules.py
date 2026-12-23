@@ -453,14 +453,15 @@ def check_internal_shading(context):
     read_when_paths=("sites.*.properties.stebbs.profile_flow_hot_water",),
     when_description="STEBBS active",
     level="config_runnable",
-    codes=("value.not_allowed",),
+    codes=("value.not_finite", "value.out_of_range", "value.wrong_type"),
 )
 def check_stebbs_properties(context):
     """Validate the STEBBS hot-water flow profile.
 
-    Applies when STEBBS is active. Every entry of
-    ``profile_flow_hot_water`` in the ``working_day`` and ``holiday`` profiles
-    must be 0 or 1.
+    Applies when STEBBS is active. Every step of ``profile_flow_hot_water`` in
+    the ``working_day`` and ``holiday`` profiles must be a number from 0 to 1:
+    the share of ``rate_flow_hot_water`` that flows during that step. Null and
+    missing steps are left to ``stebbs_ten_minute_profiles_complete``.
 
     Parameters
     ----------
@@ -480,40 +481,49 @@ def check_stebbs_properties(context):
 
     if view.physics.stebbs_method in (1, 2):
         for site in view.sites:
-            stebbs = _section(site, "stebbs")
-            if stebbs is None:
-                continue
-            site_gridid = site.gridid
-            # Only supplied slots are binary flags. The model fills the omitted
-            # profile with uniform weights (1/144).
-            raw = read_renamed_key(stebbs, "profile_flow_hot_water")
-            if not raw:
-                continue
-            hwfp_entry = ten_minute_profile(site, "stebbs", "profile_flow_hot_water")
-            if model_mapping(hwfp_entry) is None:
+            profile = ten_minute_profile(site, "stebbs", "profile_flow_hot_water")
+            if model_mapping(profile) is None:
                 continue
             for daytype in ("working_day", "holiday"):
-                day_profile = hwfp_entry.get(daytype, {})
-                if model_mapping(day_profile) is not None:
-                    for hour_str in day_profile:
-                        v = read_field(
-                            day_profile, hour_str, Kind.FLOAT, renames=False
-                        ).for_kernel()
-                        if v not in (0, 1):
-                            results.append(
-                                ValidationResult(
-                                    status="ERROR",
-                                    category="MODEL_OPTIONS",
-                                    code="value.not_allowed",
-                                    parameter=f"stebbs.profile_flow_hot_water.{daytype}.{hour_str}",
-                                    site_index=site.index,
-                                    site_gridid=site_gridid,
-                                    message=(
-                                        f"profile_flow_hot_water for '{daytype}' hour '{hour_str}' must be 0 or 1, got '{v}'."
-                                    ),
-                                    suggested_value="Set profile_flow_hot_water to 0 or 1",
-                                )
-                            )
+                steps = model_mapping(profile.get(daytype)) or {}
+                refused = {}
+                for step in steps:
+                    value = read_field(
+                        steps, step, Kind.FLOAT, renames=False
+                    ).for_kernel()
+                    if value is None:
+                        continue
+                    number = checks.finite_float(value)
+                    if number is None or not 0 <= number <= 1:
+                        refused[step] = value
+                if not refused:
+                    continue
+                first = next(iter(refused))
+                path = f"stebbs.profile_flow_hot_water.{daytype}.{first}"
+                listed = ", ".join(
+                    f"{daytype}.{step}={value}"
+                    for step, value in list(refused.items())[:3]
+                )
+                if (more := len(refused) - 3) > 0:
+                    listed += f" and {more} more"
+                results.append(
+                    ValidationResult(
+                        status="ERROR",
+                        category="MODEL_OPTIONS",
+                        code=scalar_value_code(refused[first], path),
+                        parameter=path,
+                        site_index=site.index,
+                        site_gridid=site.gridid,
+                        message=(
+                            "profile_flow_hot_water must be from 0 to 1 at every "
+                            f"step, got {listed}."
+                        ),
+                        suggested_value=(
+                            "Give the share of rate_flow_hot_water that flows "
+                            "during each step, from 0 to 1"
+                        ),
+                    )
+                )
 
     return results
 
@@ -887,6 +897,7 @@ STEBBS_MODEL_RULES = (
     "same_surface_property_uniform",
     "archetype_properties",
     "occupants_metabolism",
+    "stebbs_props",
 )
 
 _OMITTED = object()

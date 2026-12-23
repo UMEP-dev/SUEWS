@@ -3513,9 +3513,9 @@ class StebbsProperties(DataModelBase):
 
     profile_flow_hot_water: Optional[TenMinuteProfile] = Field(
         default_factory=TenMinuteProfile,
-        description="Profile of hot water flow rate from tank to vessel [m3 s-1]",
+        description="Share of the hot water flow rate (rate_flow_hot_water) that flows during each 10-minute step, from 0 to 1 [-]",
         json_schema_extra={
-            "unit": "m3 s-1",
+            "unit": "1",
             "display_name": "Hot Water Flow Profile",
         },
     )

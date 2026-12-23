@@ -1477,7 +1477,7 @@ def test_validate_model_option_setpointmethod_2_invalid_slice_keys(registry):
     ]
     
 def test_validate_model_option_stebbsmethod_hotwaterflowprofile_valid(registry):
-    """Test profile_flow_hot_water accepts only 0 or 1 values."""
+    """Test profile_flow_hot_water accepts any share from 0 to 1."""
 
     yaml_data = {
         "model": {"physics": {"stebbs": {"value": 1}}},
@@ -1487,7 +1487,7 @@ def test_validate_model_option_stebbsmethod_hotwaterflowprofile_valid(registry):
                 "stebbs": {
                     "profile_flow_hot_water": {
                         "working_day": {"0": 0, "1": 1, "2": 0.0, "3": 1.0},
-                        "holiday": {"0": 1, "1": 0, "2": 1.0, "3": 0.0},
+                        "holiday": {"0": 0.5, "1": 1 / 144, "2": None, "3": "0.25"},
                     }
                 }
             }
@@ -1497,7 +1497,7 @@ def test_validate_model_option_stebbsmethod_hotwaterflowprofile_valid(registry):
     assert not results, "Should not return errors for valid profile_flow_hot_water values"
 
 def test_validate_model_option_stebbsmethod_hotwaterflowprofile_invalid(registry):
-    """Test profile_flow_hot_water returns ERROR for invalid values."""
+    """Test profile_flow_hot_water reports each day with values outside 0 to 1."""
 
     yaml_data = {
         "model": {"physics": {"stebbs": {"value": 1}}},
@@ -1506,7 +1506,7 @@ def test_validate_model_option_stebbsmethod_hotwaterflowprofile_invalid(registry
             "properties": {
                 "stebbs": {
                     "profile_flow_hot_water": {
-                        "working_day": {"0": 2, "1": -1, "2": 0.5},
+                        "working_day": {"0": 2, "1": -1, "2": 0.5, "3": 1.01, "4": 60},
                         "holiday": {"0": "yes", "1": None},
                     }
                 }
@@ -1514,14 +1514,16 @@ def test_validate_model_option_stebbsmethod_hotwaterflowprofile_invalid(registry
         }],
     }
     results = registry["stebbs_props"](ValidationContext(yaml_data=yaml_data))
-    error_params = [r.parameter for r in results]
-    assert "stebbs.profile_flow_hot_water.working_day.0" in error_params
-    assert "stebbs.profile_flow_hot_water.working_day.1" in error_params
-    assert "stebbs.profile_flow_hot_water.working_day.2" in error_params
-    assert "stebbs.profile_flow_hot_water.holiday.0" in error_params
-    assert "stebbs.profile_flow_hot_water.holiday.1" in error_params
-    assert all(r.status == "ERROR" for r in results)
-    assert all("must be 0 or 1" in r.message for r in results)
+    assert [(r.status, r.code, r.parameter) for r in results] == [
+        ("ERROR", "value.out_of_range", "stebbs.profile_flow_hot_water.working_day.0"),
+        ("ERROR", "value.wrong_type", "stebbs.profile_flow_hot_water.holiday.0"),
+    ]
+    assert all("must be from 0 to 1" in r.message for r in results)
+    assert (
+        "working_day.0=2.0, working_day.1=-1.0, working_day.3=1.01 and 1 more"
+        in results[0].message
+    )
+    assert results[1].message.endswith("got holiday.0=yes.")
 
 def test_validate_model_option_stebbsmethod_hotwaterflowprofile_missing(registry):
     """Test profile_flow_hot_water missing returns no errors."""

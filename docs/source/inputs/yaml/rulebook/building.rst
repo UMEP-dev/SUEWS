@@ -190,13 +190,14 @@ Hot water flow profile
 
 Validate the STEBBS hot-water flow profile.
 
-Applies when STEBBS is active. Every entry of
-``profile_flow_hot_water`` in the ``working_day`` and ``holiday`` profiles
-must be 0 or 1.
+Applies when STEBBS is active. Every step of ``profile_flow_hot_water`` in
+the ``working_day`` and ``holiday`` profiles must be a number from 0 to 1:
+the share of ``rate_flow_hot_water`` that flows during that step. Null and
+missing steps are left to ``stebbs_ten_minute_profiles_complete``.
 
 .. container:: rulebook-refs
 
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.not_allowed`
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.stebbs.profile_flow_hot_water.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.stebbs.profile_flow_hot_water.holiday <tenminuteprofile.holiday>`
 

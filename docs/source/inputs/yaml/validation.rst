@@ -82,7 +82,7 @@ Basic Usage
     suews validate --science-fixes off config.yml
 
     # Apply one suggestion, by the name that the report gives it
-    suews validate --accept 'sites[0].initial_states.grass.alb_id' config.yml
+    suews validate --accept "sites[0].initial_states.grass.alb_id" config.yml
 
     # Read-only in-memory validation of one file; no files are written
     suews validate --dry-run config.yml
@@ -210,20 +210,20 @@ To apply some of the suggestions and leave the others, name them with
    ``report_config.txt``. The name of a suggestion follows ``Accept as:``, for
    example ``sites[0].initial_states.grass.alb_id``. It is the position of the
    suggestion in the file, with sites counted from 0. An error or warning that
-   the validator can correct has such a name too. In the JSON output the same name
-   is under ``accept_as``. A dry run gives the names only with ``--format json``.
-2. Run the command again with the names you choose. Put each name in quotes,
-   because it contains brackets:
+   the validator can correct has such a name too, under **ACTION NEEDED** or
+   **REVIEW ADVISED**. In the JSON output the same name is under ``accept_as``. A
+   dry run gives the names only with ``--format json``.
+2. Run the command again with the names you choose. Put each name in double
+   quotes, because it contains brackets:
 
    .. code-block:: bash
 
-       suews validate --accept 'sites[0].initial_states.grass.alb_id' \
-           --accept 'sites[0].initial_states.{paved, bldgs}' config.yml
+       suews validate --accept "sites[0].initial_states.grass.alb_id" --accept "sites[0].initial_states.{paved, bldgs}" config.yml
 
 ``updated_config.yml`` then holds the accepted changes. The report lists them
 under **APPLIED UPDATES** and the remaining ones under **SUGGESTED UPDATES**.
 Your own file is not changed, and each run starts from it again, so give all the
-names in one command.
+names that you choose from one report in one command.
 
 A name takes the one suggestion that has it. Two forms take several:
 
@@ -231,16 +231,24 @@ A name takes the one suggestion that has it. Two forms take several:
   this way, and you can copy such a line whole or delete the entries that you do
   not want.
 - ``PLACE.*`` takes every suggestion below ``PLACE``, for example
-  ``'sites[0].initial_states.*'``.
+  ``"sites[0].initial_states.*"``.
 
 A name must match a suggestion that the same command lists without
 ``--accept``. If one name does not, no suggestion is applied and no file is
 written, the exit code is ``1``, and the message gives the right name where the
-validator can tell. An error elsewhere in the file, such as land-cover fractions
-that do not add up to 1, can hold suggestions back: correct it first, or accept its
-own suggested change if it has a name. If the names are right but an error keeps the
-changes from being made, the report says so in a warning and none of them is
-applied.
+validator can tell.
+
+Errors in the file affect ``--accept`` in different ways:
+
+- Some errors, such as land-cover fractions that do not add up to 1, hold
+  suggestions back, so that the report does not list them. Correct the error in
+  your file and validate again. If the error has a name itself, you can accept
+  that first, and then choose from the new report by running the command on
+  ``updated_config.yml``.
+- Other errors do not stop the accepted changes. The exit code is still ``1``, so
+  check **APPLIED UPDATES** for what was written.
+- If the names are right but an error keeps the changes from being made, the
+  report says so in a warning and none of them is applied.
 
 ``--accept`` works with ``--dry-run``, where every file must have the suggestions
 that you name. It cannot be combined with ``--science-fixes apply`` or ``off``.
@@ -413,7 +421,7 @@ These keys appear only when they have something to say:
 - ``action_kind``: ``tool_apply`` when ``--science-fixes apply`` can make the
   change, ``guidance`` when it is advice to follow by hand.
 - ``accept_as``: the name of a change that a tool can make, to give to
-  ``--accept``. It stays there once the change has been applied.
+  ``--accept``. It is left out once the change has been applied.
 - ``source``: where the proposed values come from.
 - ``changes``: the proposed or applied changes, one entry per path, with
   ``yaml_path``, ``action`` and ``suggested_value``, and with ``current_value``

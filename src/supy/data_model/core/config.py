@@ -19,7 +19,6 @@ from typing import (
     Type,
     Generic,
     TypeVar,
-    ClassVar,
     Any,
 )
 from pydantic import (
@@ -343,7 +342,6 @@ enhanced_to_df_state_validation = None
 
 import os
 
-SAME_SURFACE_TOL = stebbs_checks.STEBBS_SURFACE_TOL
 
 _LAND_COVER_SURFACE_TYPES: tuple[tuple[str, SurfaceType], ...] = (
     ("paved", SurfaceType.PAVED),
@@ -1629,8 +1627,6 @@ class SUEWSConfig(DataModelBase):
         return self
 
     # Class-level constant for STEBBS validation parameters
-    STEBBS_REQUIRED_PARAMS: ClassVar[List[str]] = stebbs_checks.STEBBS_REQUIRED_PARAMS
-    ARCHETYPE_REQUIRED_PARAMS: ClassVar[List[str]] = stebbs_checks.ARCHETYPE_REQUIRED_PARAMS
 
     @model_validator(mode="after")
     def validate_parameter_completeness(self) -> "SUEWSConfig":
@@ -2286,14 +2282,6 @@ class SUEWSConfig(DataModelBase):
                     key: _unwrap_value(getattr(stebbs_props, key, None))
                     for key in sorted(shared_active)
                 }
-                non_finite_errors.extend(
-                    message
-                    for _, message in stebbs_checks.check_stebbs_blocks(
-                        site_name, enabled=False, shared=shared,
-                        stebbs_present=stebbs_props is not None,
-                        archetype_present=False,
-                    )
-                )
                 if stebbs_props is not None:
                     if shared_active:
                         shared_payload: dict[str, Any] = {}
@@ -2525,13 +2513,6 @@ class SUEWSConfig(DataModelBase):
                     else:
                         object.__setattr__(target, field_name, coerced_val)
 
-            def _check_active_ten_minute_profile(prof, label):
-                if not isinstance(prof, TenMinuteProfile):
-                    return []
-                return stebbs_checks.check_active_profile_findings(
-                    _profile_payload(prof), label
-                )
-
             for i, site in enumerate(self.sites):
                 site_name = getattr(site, "name", f"Site {i}")
                 props = getattr(site, "properties", None)
@@ -2540,9 +2521,6 @@ class SUEWSConfig(DataModelBase):
 
                 stebbs_props = getattr(props, "stebbs", None)
                 arch_props = getattr(props, "building_archetype", None)
-                if stebbs_props is None or arch_props is None:
-                    # This validator raises before the later required-field pass.
-                    findings.extend(self._stebbs_findings(site, i))
                 if stebbs_props is not None:
                     stebbs_fields_set = getattr(stebbs_props, "model_fields_set", set())
                     stebbs_payload: dict[str, Any] = {}
@@ -2583,24 +2561,6 @@ class SUEWSConfig(DataModelBase):
                             StebbsProperties._STEBBS_NON_SCALAR_FIELDS,
                             guard=None,
                         )
-                        for p_name in StebbsProperties._STEBBS_PROFILE_FIELDS:
-                            for subpath, msg in _check_active_ten_minute_profile(
-                                getattr(stebbs_props, p_name, None),
-                                f"{site_name}: properties.stebbs.{p_name}",
-                            ):
-                                findings.append(
-                                    RuleFinding(
-                                        rule_id="stebbs_ten_minute_profiles_complete",
-                                        code="profile.incomplete",
-                                        message=msg,
-                                        path=(
-                                            f"stebbs.{p_name}.{subpath}"
-                                            if subpath
-                                            else f"stebbs.{p_name}"
-                                        ),
-                                        site_index=i,
-                                    )
-                                )
 
                 if arch_props is not None:
                     arch_fields_set = getattr(arch_props, "model_fields_set", set())
@@ -2672,24 +2632,6 @@ class SUEWSConfig(DataModelBase):
                                                             site_index=i,
                                                         )
                                                     )
-                                continue
-                            for subpath, msg in _check_active_ten_minute_profile(
-                                prof,
-                                f"{site_name}: properties.building_archetype.{p_name}",
-                            ):
-                                findings.append(
-                                    RuleFinding(
-                                        rule_id="stebbs_ten_minute_profiles_complete",
-                                        code="profile.incomplete",
-                                        message=msg,
-                                        path=(
-                                            f"building_archetype.{p_name}.{subpath}"
-                                            if subpath
-                                            else f"building_archetype.{p_name}"
-                                        ),
-                                        site_index=i,
-                                    )
-                                )
         finally:
             _STEBBS_ACTIVE_CONTEXT.reset(tok)
 
@@ -3872,68 +3814,18 @@ class SUEWSConfig(DataModelBase):
             return None
         return resolve_stebbs_method_code(physics)
 
-    def _needs_stebbs_validation(self) -> bool:
-        """
-        Return True if STEBBS should be validated.
+    def _stebbs_findings(self) -> list[RuleFinding]:
+        """Return what the catalogue refuses in the STEBBS inputs a scheme reads."""
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        if self._composed_stebbsmethod() == 0 and not resolve_stebbs_shared_temp_fields(
+            physics
+        ):
+            return []
+        # Lazy: the catalogue imports the data model.
+        from ..validation.catalogue.stebbs_rules import STEBBS_MODEL_RULES
+        from ..validation.model_judge import judge_model
 
-        i.e. STEBBS is enabled (composed ``stebbsmethod`` in ``(1, 2)``).
-        """
-        return self._composed_stebbsmethod() in (1, 2)
-
-    def _stebbs_findings(self, site: Site, site_index: int) -> list[RuleFinding]:
-        props = getattr(site, "properties", None)
-        switches = self.model.physics.stebbs
-        stebbs = getattr(props, "stebbs", None)
-        archetype = getattr(props, "building_archetype", None)
-        block_errors = stebbs_checks.check_stebbs_blocks(
-            getattr(site, "name", f"Site {site_index}"),
-            enabled=True, shared={}, stebbs_present=stebbs is not None,
-            archetype_present=archetype is not None,
-        )
-
-        def values(block, fields):
-            if block is None:
-                return None
-            result = {}
-            for key in fields:
-                value = _unwrap_value(getattr(block, key, None))
-                if key.startswith("profile_") and value is not None:
-                    value = True  # Only presence matters for this check.
-                result[key] = value
-            return result
-
-        req_entries = stebbs_checks.check_stebbs_required_findings(
-            values(stebbs, self.STEBBS_REQUIRED_PARAMS),
-            values(archetype, stebbs_checks.ARCHETYPE_INPUTS),
-            setpoint=_unwrap_value(switches.setpoint),
-            capacitance=_unwrap_value(switches.capacitance),
-        )
-        return [
-            *(
-                RuleFinding(
-                    rule_id="stebbs_blocks_present",
-                    code=absent_field_code(block),
-                    message=msg,
-                    path="properties",
-                    site_index=site_index,
-                )
-                for block, msg in block_errors
-            ),
-            *(
-                RuleFinding(
-                    rule_id=rule_id,
-                    code=code,
-                    message=msg,
-                    path=path,
-                    site_index=site_index,
-                )
-                for rule_id, path, msg, code in req_entries
-            ),
-        ]
-
-    def _validate_stebbs(self, site: Site, site_index: int) -> List[str]:
-        """Validate required STEBBS and building archetype parameters when STEBBS is enabled."""
-        return [f.message for f in self._stebbs_findings(site, site_index)]
+        return judge_model(self, STEBBS_MODEL_RULES)
 
     def _needs_rsl_validation(self) -> bool:
         """
@@ -4036,143 +3928,6 @@ class SUEWSConfig(DataModelBase):
             return self._is_physics_explicitly_configured("storage_heat")
         return False
     
-    def _needs_same_albedo_wall_validation(self) -> bool:
-        """
-        Check if the same_albedo_wall option is enabled.
-
-        Returns
-        -------
-        bool
-            True if the 'same_albedo_wall' option is set to 1, False otherwise.
-
-        Notes
-        -----
-        This method determines whether the validation for identical wall albedo
-        across all wall layers should be performed, based on the configuration
-        of the 'same_albedo_wall' parameter in the model physics settings.
-        """
-        return self._needs_same_albedo_validation("same_albedo_wall")
-
-    def _needs_same_albedo_roof_validation(self) -> bool:
-        """
-        Check if the same_albedo_roof option is enabled.
-
-        Returns
-        -------
-        bool
-            True if the 'same_albedo_roof' option is set to 1, False otherwise.
-
-        Notes
-        -----
-        This method determines whether the validation for identical roof albedo
-        across all roof layers should be performed, based on the configuration
-        of the 'same_albedo_roof' parameter in the model physics settings.
-        """
-        return self._needs_same_albedo_validation("same_albedo_roof")
-
-    def _needs_same_albedo_validation(self, attr: str) -> bool:
-        """
-        Helper for same_albedo_wall/roof validation.
-
-        Parameters
-        ----------
-        attr : str
-            Name of the physics attribute to check (e.g., "same_albedo_wall", "same_albedo_roof").
-
-        Returns
-        -------
-        bool
-            True if the specified attribute is set to 1 (enabled), False otherwise.
-
-        Notes
-        -----
-        This method checks whether the given attribute in the model physics
-        configuration is explicitly enabled (set to 1), which triggers
-        validation for identical surface properties (e.g., albedo or emissivity)
-        across all relevant layers.
-        """
-        # gh#1456 / #2363: same_albedo_* live under model.physics.stebbs and
-        # apply only when STEBBS is active.
-        if self._composed_stebbsmethod() == 0:
-            return False
-        physics = getattr(self.model, "physics", None)
-        stebbs = getattr(physics, "stebbs", None) if physics else None
-        if not stebbs or not hasattr(stebbs, attr):
-            return False
-        val = getattr(getattr(stebbs, attr), "value", getattr(stebbs, attr))
-        try:
-            return int(val) == 1
-        except (TypeError, ValueError):
-            return False
-
-    def _needs_same_emissivity_wall_validation(self) -> bool:
-        """
-        Check if the same_emissivity_wall option is enabled.
-
-        Returns
-        -------
-        bool
-            True if the 'same_emissivity_wall' option is set to 1, False otherwise.
-
-        Notes
-        -----
-        This method determines whether the validation for identical wall emissivity
-        across all wall layers should be performed, based on the configuration
-        of the 'same_emissivity_wall' parameter in the model physics settings.
-        """
-        return self._needs_same_emissivity_validation("same_emissivity_wall")
-
-    def _needs_same_emissivity_roof_validation(self) -> bool:
-        """
-        Check if the same_emissivity_roof option is enabled.
-
-        Returns
-        -------
-        bool
-            True if the 'same_emissivity_roof' option is set to 1, False otherwise.
-
-        Notes
-        -----
-        This method determines whether the validation for identical roof emissivity
-        across all roof layers should be performed, based on the configuration
-        of the 'same_emissivity_roof' parameter in the model physics settings.
-        """
-        return self._needs_same_emissivity_validation("same_emissivity_roof")
-
-    def _needs_same_emissivity_validation(self, attr: str) -> bool:
-        """
-        Helper for same_emissivity_wall/roof validation.
-
-        Parameters
-        ----------
-        attr : str
-            Name of the physics attribute to check (e.g., "same_emissivity_wall", "same_emissivity_roof").
-
-        Returns
-        -------
-        bool
-            True if the specified attribute is set to 1 (enabled), False otherwise.
-
-        Notes
-        -----
-        This method checks whether the given attribute in the model physics
-        configuration is explicitly enabled (set to 1), which triggers
-        validation for identical surface emissivity across all relevant layers.
-        """
-        # gh#1456 / #2363: same_emissivity_* live under model.physics.stebbs
-        # and apply only when STEBBS is active.
-        if self._composed_stebbsmethod() == 0:
-            return False
-        physics = getattr(self.model, "physics", None)
-        stebbs = getattr(physics, "stebbs", None) if physics else None
-        if not stebbs or not hasattr(stebbs, attr):
-            return False
-        val = getattr(getattr(stebbs, attr), "value", getattr(stebbs, attr))
-        try:
-            return int(val) == 1
-        except (TypeError, ValueError):
-            return False
-
     def _is_physics_explicitly_configured(self, option_name: str) -> bool:
         """Check whether a physics option was explicitly set by the user.
 
@@ -4259,168 +4014,6 @@ class SUEWSConfig(DataModelBase):
             return int(code)
         except (TypeError, ValueError):
             return None
-
-    def _same_surface_property_findings(
-        self,
-        site: Site,
-        site_index: int,
-        surface_type: str,
-        layers_attr: str,
-        layer_field: str,
-        archetype_attr: str,
-        param_name: str,
-        property_name: str,
-    ) -> list[RuleFinding]:
-        from ..validation.rules.hard_invariants import check_same_surface_property
-
-        site_name = getattr(site, "name", f"Site {site_index}")
-        props = getattr(site, "properties", None)
-        vl = getattr(props, "vertical_layers", None) if props is not None else None
-        layers = getattr(vl, layers_attr, None) if vl is not None else None
-
-        layer_values = None
-        if layers:
-            layer_values = []
-            for layer in layers:
-                field = getattr(layer, layer_field, None)
-                layer_values.append(
-                    getattr(field, "value", field) if field is not None else None
-                )
-
-        ba = getattr(props, "building_archetype", None) if props is not None else None
-        arch_field = getattr(ba, archetype_attr, None) if ba is not None else None
-        arch_raw = (
-            getattr(arch_field, "value", arch_field) if arch_field is not None else None
-        )
-
-        violations = check_same_surface_property(
-            layer_values,
-            arch_raw,
-            site_name=site_name,
-            layers_attr=layers_attr,
-            layer_field=layer_field,
-            archetype_attr=archetype_attr,
-            param_name=param_name,
-            property_name=property_name,
-            archetype_present=ba is not None,
-            tol=SAME_SURFACE_TOL,
-        )
-        return [
-            RuleFinding(
-                rule_id="same_surface_property_uniform",
-                code=v.code,
-                message=v.message,
-                path=v.parameter,
-                site_index=site_index,
-            )
-            for v in violations
-        ]
-
-    def _validate_same_surface_property(
-        self,
-        site: Site,
-        site_index: int,
-        surface_type: str,
-        layers_attr: str,
-        layer_field: str,
-        archetype_attr: str,
-        param_name: str,
-        property_name: str,
-    ) -> List[str]:
-        """Validate that a surface property is uniform across layers and matches the archetype."""
-        return [
-            f.message
-            for f in self._same_surface_property_findings(
-                site,
-                site_index,
-                surface_type,
-                layers_attr,
-                layer_field,
-                archetype_attr,
-                param_name,
-                property_name,
-            )
-        ]
-
-    def _validate_same_albedo_wall(self, site: Site, site_index: int) -> List[str]:
-        """
-        Validate that wall albedo is uniform across all wall layers and matches the building archetype.
-
-        Returns
-        -------
-        list of str
-            List of issue messages if validation fails; empty if valid.
-
-        Notes
-        -----
-        - Checks that all wall albedo values in vertical_layers.walls are identical (within tolerance).
-        - Checks that the common wall albedo matches properties.building_archetype.reflectivity_wall_external.
-        - Used when same_albedo_wall option is enabled.
-        """
-        return self._validate_same_surface_property(
-            site, site_index, "wall", "walls", "alb", "reflectivity_wall_external",
-            "same_albedo_wall", "albedo",
-        )
-
-    def _validate_same_albedo_roof(self, site: Site, site_index: int) -> List[str]:
-        """
-        Validate that roof albedo is uniform across all roof layers and matches the building archetype.
-
-        Returns
-        -------
-        list of str
-            List of issue messages if validation fails; empty if valid.
-
-        Notes
-        -----
-        - Checks that all roof albedo values in vertical_layers.roofs are identical (within tolerance).
-        - Checks that the common roof albedo matches properties.building_archetype.reflectivity_roof_external.
-        - Used when same_albedo_roof option is enabled.
-        """
-        return self._validate_same_surface_property(
-            site, site_index, "roof", "roofs", "alb", "reflectivity_roof_external",
-            "same_albedo_roof", "albedo",
-        )
-
-    def _validate_same_emissivity_wall(self, site: Site, site_index: int) -> List[str]:
-        """
-        Validate that wall emissivity is uniform across all wall layers and matches the building archetype.
-
-        Returns
-        -------
-        list of str
-            List of issue messages if validation fails; empty if valid.
-
-        Notes
-        -----
-        - Checks that all wall emissivity values in vertical_layers.walls are identical (within tolerance).
-        - Checks that the common wall emissivity matches properties.building_archetype.emissivity_wall_external.
-        - Used when same_emissivity_wall option is enabled.
-        """
-        return self._validate_same_surface_property(
-            site, site_index, "wall", "walls", "emis", "emissivity_wall_external",
-            "same_emissivity_wall", "emissivity",
-        )
-
-    def _validate_same_emissivity_roof(self, site: Site, site_index: int) -> List[str]:
-        """
-        Validate that roof emissivity is uniform across all roof layers and matches the building archetype.
-
-        Returns
-        -------
-        list of str
-            List of issue messages if validation fails; empty if valid.
-
-        Notes
-        -----
-        - Checks that all roof emissivity values in vertical_layers.roofs are identical (within tolerance).
-        - Checks that the common roof emissivity matches properties.building_archetype.emissivity_roof_external.
-        - Used when same_emissivity_roof option is enabled.
-        """
-        return self._validate_same_surface_property(
-            site, site_index, "roof", "roofs", "emis", "emissivity_roof_external",
-            "same_emissivity_roof", "emissivity",
-        )
 
     def _needs_spartacus_validation(self) -> bool:
         """
@@ -4565,32 +4158,27 @@ class SUEWSConfig(DataModelBase):
         if all_findings:
             self._validation_summary["issue_types"].add("STEBBS anthropogenic heat")
 
+        stebbs_findings = self._stebbs_findings()
+        if stebbs_findings:
+            self._validation_summary["issue_types"].add("STEBBS parameters")
+            for finding in stebbs_findings:
+                idx = finding.site_index or 0
+                site_name = getattr(self.sites[idx], "name", f"Site {idx}")
+                if site_name not in self._validation_summary["sites_with_issues"]:
+                    self._validation_summary["sites_with_issues"].append(site_name)
+            all_findings.extend(stebbs_findings)
+
         # Determine which checks to run once up front
-        needs_stebbs = self._needs_stebbs_validation()
         needs_rsl = self._needs_rsl_validation()
         needs_storage = self._needs_storage_validation()
-        needs_same_albedo_wall = self._needs_same_albedo_wall_validation()
-        needs_same_albedo_roof = self._needs_same_albedo_roof_validation()
-        needs_same_emissivity_wall = self._needs_same_emissivity_wall_validation()
-        needs_same_emissivity_roof = self._needs_same_emissivity_roof_validation()
         needs_spartacus = self._needs_spartacus_validation()
 
         # Nothing to do?
-        if not (needs_stebbs or needs_rsl or needs_storage or needs_same_albedo_wall
-                or needs_same_albedo_roof or needs_same_emissivity_wall or needs_same_emissivity_roof or needs_spartacus):
+        if not (needs_rsl or needs_storage or needs_spartacus):
             return all_findings
 
         for idx, site in enumerate(self.sites):
             site_name = getattr(site, "name", f"Site {idx}")
-
-            # STEBBS
-            if needs_stebbs:
-                stebbs_findings = self._stebbs_findings(site, idx)
-                if stebbs_findings:
-                    self._validation_summary["issue_types"].add("STEBBS parameters")
-                    if site_name not in self._validation_summary["sites_with_issues"]:
-                        self._validation_summary["sites_with_issues"].append(site_name)
-                    all_findings.extend(stebbs_findings)
 
             # RSL
             if needs_rsl:
@@ -4611,62 +4199,6 @@ class SUEWSConfig(DataModelBase):
                     if site_name not in self._validation_summary["sites_with_issues"]:
                         self._validation_summary["sites_with_issues"].append(site_name)
                     all_findings.extend(storage_findings)
-
-            # same_albedo_wall
-            if needs_same_albedo_wall:
-                same_albedo_wall_findings = self._same_surface_property_findings(
-                    site, idx, "wall", "walls", "alb", "reflectivity_wall_external",
-                    "same_albedo_wall", "albedo",
-                )
-                if same_albedo_wall_findings:
-                    self._validation_summary["issue_types"].add(
-                        "same_albedo_wall parameters"
-                    )
-                    if site_name not in self._validation_summary["sites_with_issues"]:
-                        self._validation_summary["sites_with_issues"].append(site_name)
-                    all_findings.extend(same_albedo_wall_findings)
-
-            # same_albedo_roof
-            if needs_same_albedo_roof:
-                same_albedo_roof_findings = self._same_surface_property_findings(
-                    site, idx, "roof", "roofs", "alb", "reflectivity_roof_external",
-                    "same_albedo_roof", "albedo",
-                )
-                if same_albedo_roof_findings:
-                    self._validation_summary["issue_types"].add(
-                        "same_albedo_roof parameters"
-                    )
-                    if site_name not in self._validation_summary["sites_with_issues"]:
-                        self._validation_summary["sites_with_issues"].append(site_name)
-                    all_findings.extend(same_albedo_roof_findings)
-
-            # same_emissivity_wall
-            if needs_same_emissivity_wall:
-                same_emissivity_wall_findings = self._same_surface_property_findings(
-                    site, idx, "wall", "walls", "emis", "emissivity_wall_external",
-                    "same_emissivity_wall", "emissivity",
-                )
-                if same_emissivity_wall_findings:
-                    self._validation_summary["issue_types"].add(
-                        "same_emissivity_wall parameters"
-                    )
-                    if site_name not in self._validation_summary["sites_with_issues"]:
-                        self._validation_summary["sites_with_issues"].append(site_name)
-                    all_findings.extend(same_emissivity_wall_findings)
-
-            # same_emissivity_roof
-            if needs_same_emissivity_roof:
-                same_emissivity_roof_findings = self._same_surface_property_findings(
-                    site, idx, "roof", "roofs", "emis", "emissivity_roof_external",
-                    "same_emissivity_roof", "emissivity",
-                )
-                if same_emissivity_roof_findings:
-                    self._validation_summary["issue_types"].add(
-                        "same_emissivity_roof parameters"
-                    )
-                    if site_name not in self._validation_summary["sites_with_issues"]:
-                        self._validation_summary["sites_with_issues"].append(site_name)
-                    all_findings.extend(same_emissivity_roof_findings)
 
             # SPARTACUS building height, sfr, and vegetation consistency checks
             if needs_spartacus:
@@ -8889,33 +8421,9 @@ class SUEWSConfig(DataModelBase):
                 self.validate_stebbs_parameters()
                 self.validate_scheme_gated_parameters()
                 self.validate_building_layers()
-                if self._needs_stebbs_validation():
-                    stebbs_export_issues: list[str] = []
-                    same_surface_checks = (
-                        (
-                            self._needs_same_albedo_wall_validation(),
-                            self._validate_same_albedo_wall,
-                        ),
-                        (
-                            self._needs_same_albedo_roof_validation(),
-                            self._validate_same_albedo_roof,
-                        ),
-                        (
-                            self._needs_same_emissivity_wall_validation(),
-                            self._validate_same_emissivity_wall,
-                        ),
-                        (
-                            self._needs_same_emissivity_roof_validation(),
-                            self._validate_same_emissivity_roof,
-                        ),
-                    )
-                    for idx, site in enumerate(self.sites):
-                        stebbs_export_issues.extend(self._validate_stebbs(site, idx))
-                        for needed, validator_fn in same_surface_checks:
-                            if needed:
-                                stebbs_export_issues.extend(validator_fn(site, idx))
-                    if stebbs_export_issues:
-                        raise ValueError("; ".join(stebbs_export_issues))
+                stebbs_findings = self._stebbs_findings()
+                if stebbs_findings:
+                    raise StructuredRuleError(stebbs_findings, separator="; ")
 
         self._validate_senescence_states()
         # Every site and sub-model is checked, whatever it holds now: a plain

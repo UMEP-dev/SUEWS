@@ -210,12 +210,12 @@ def test_scheduled_setpoint_profile_reports_missing_and_invalid_slot_together() 
         "working_day": day,
         "holiday": {str(step): 20.0 for step in range(1, 145)},
     }
-    # Dev mode retains independent day-level missing warning alongside promoted slot-level error
+    # Dev mode refuses both faults too: STEBBS itself warns there, a wrong input does not
     dev_report = validate_config(doc, mode="dev", forcing="off")
     assert dev_report.verdict == "cannot_run"
-    dev_missing = [i for i in dev_report.warnings if "144 is missing" in i.message]
+    dev_missing = [i for i in dev_report.errors if "144 is missing" in i.message]
     assert len(dev_missing) == 1, dev_report.issues
-    assert dev_missing[0].severity == "WARNING"
+    assert dev_missing[0].severity == "ERROR"
     assert (dev_missing[0].yaml_path or "").endswith("working_day")
     dev_hot_errors = [i for i in dev_report.errors if "'hot'" in i.message]
     assert len(dev_hot_errors) == 1, dev_hot_errors
@@ -253,12 +253,12 @@ def test_scheduled_setpoint_profile_retains_null_and_invalid_slot_together() -> 
         "working_day": day,
         "holiday": {str(step): 20.0 for step in range(1, 145)},
     }
-    # Dev mode retains independent slot-level null warning alongside promoted invalid-slot error
+    # Dev mode refuses both faults too: STEBBS itself warns there, a wrong input does not
     dev_report = validate_config(doc, mode="dev", forcing="off")
     assert dev_report.verdict == "cannot_run"
-    dev_null = [i for i in dev_report.warnings if "(None)" in i.message]
+    dev_null = [i for i in dev_report.errors if "(None)" in i.message]
     assert len(dev_null) == 1, dev_report.issues
-    assert dev_null[0].severity == "WARNING"
+    assert dev_null[0].severity == "ERROR"
     assert (dev_null[0].yaml_path or "").endswith("working_day.1")
     dev_hot_errors = [i for i in dev_report.errors if "'hot'" in i.message]
     assert len(dev_hot_errors) == 1, dev_hot_errors

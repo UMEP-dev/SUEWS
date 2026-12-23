@@ -100,7 +100,7 @@
     },
     "config.py:SUEWSConfig.validate_stebbs_parameters": {
       "status": "pending",
-      "reason": "Active STEBBS blocks, shared fields and profiles; mixed normalisation; D3 experimental_feature.",
+      "reason": "Types, bounds and normalisation of live STEBBS values; the catalogue rules it asks (model_judge) judge blocks, profiles and required inputs.",
       "pr_slice": "P5"
     },
     "config.py:SUEWSConfig.validate_surface_states": {
@@ -255,7 +255,7 @@
     },
     "engine:self.validate_stebbs_parameters": {
       "status": "pending",
-      "reason": "Active STEBBS blocks, shared fields and profiles; mixed normalisation; D3 experimental_feature.",
+      "reason": "Types, bounds and normalisation of live STEBBS values; the catalogue rules it asks (model_judge) judge blocks, profiles and required inputs.",
       "pr_slice": "P5"
     },
     "engine:self.validate_surface_states": {

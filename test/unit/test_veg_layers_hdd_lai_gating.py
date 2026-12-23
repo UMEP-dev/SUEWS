@@ -1,6 +1,6 @@
 """Vegetation layer lists, the ``hdd_id`` state and wrapped-null LAI thresholds.
 
-gh#2309 Wave E3, three gaps recorded in ``known_mutation_gaps.json``:
+gh#2309 Wave E3, three gaps:
 
 - under SPARTACUS (``net_radiation > 1000``), the one reader of
   ``vertical_layers.veg_frac``, ``veg_scale`` and ``veg_ext``, an omitted entry

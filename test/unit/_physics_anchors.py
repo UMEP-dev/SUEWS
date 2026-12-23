@@ -31,25 +31,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import copy
-from dataclasses import dataclass
 from functools import lru_cache
 from importlib.resources import files
-from pathlib import Path
 from typing import Any
 
 import yaml
-
-from supy.data_model.core import SUEWSConfig
-
-ALL_SURFACES: tuple[str, ...] = (
-    "paved",
-    "bldgs",
-    "evetr",
-    "dectr",
-    "grass",
-    "bsoil",
-    "water",
-)
 
 NON_WATER_SURFACES: tuple[str, ...] = (
     "paved",
@@ -69,26 +55,6 @@ ALL_SURFACES_SFR: dict[str, float] = {
     "bsoil": 0.02,
     "water": 0.12,
 }
-
-ANCHOR_NAMES: tuple[str, ...] = (
-    "all_surfaces_baseline",
-    "co2_methods",
-    "snow_cold",
-    "spartacus_ehc_stebbs",
-    "observed_and_dyohm",
-    "irrigation_and_dls",
-)
-
-
-@dataclass(frozen=True)
-class AnchorSpec:
-    """Metadata and builder for one coupled physics anchor configuration."""
-
-    name: str
-    description: str
-    builder: Callable[[], dict[str, Any]]
-    expected_physics: dict[str, int | bool]
-    active_subtrees: tuple[str, ...]
 
 
 @lru_cache(maxsize=1)
@@ -121,7 +87,10 @@ def _build_co2_methods() -> dict[str, Any]:
     """Build the active anthropogenic + biogenic CO2 anchor (``emissions = 12``)."""
     data = _build_all_surfaces_baseline()
     data["name"] = "anchor_co2_methods"
-    data["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
+    data["model"]["physics"]["emissions"] = {
+        "heat": "J11",
+        "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"},
+    }
     co2 = data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"]
     # Non-zero active point source verifies active wiring rather than a zero default.
     co2["emission_co2_point_source"] = {"value": 2.75}
@@ -244,162 +213,18 @@ def _build_irrigation_and_dls() -> dict[str, Any]:
     return data
 
 
-ANCHOR_SPECS: dict[str, AnchorSpec] = {
-    "all_surfaces_baseline": AnchorSpec(
-        name="all_surfaces_baseline",
-        description="All seven land-cover surfaces active (sfr > 0, sum = 1.0) with baseline NARP/OHM physics.",
-        builder=_build_all_surfaces_baseline,
-        expected_physics={
-            "net_radiation": 3,
-            "storage_heat": 1,
-            "emissions": 2,
-            "snow_use": 0,
-            "soil_moisture": 0,
-            "water_use": 0,
-            "laimethod": 1,
-            "stebbs.enabled": False,
-        },
-        active_subtrees=(
-            "model.control",
-            "properties.site_scalars",
-            "properties.lumps",
-            "properties.conductance",
-            "properties.land_cover",
-            "initial_states",
-        ),
-    ),
-    "co2_methods": AnchorSpec(
-        name="co2_methods",
-        description="Active anthropogenic and biogenic CO2 (emissions=12) with non-zero point source.",
-        builder=_build_co2_methods,
-        expected_physics={
-            "net_radiation": 3,
-            "storage_heat": 1,
-            "emissions": 12,
-            "snow_use": 0,
-            "soil_moisture": 0,
-            "water_use": 0,
-            "laimethod": 1,
-            "stebbs.enabled": False,
-        },
-        active_subtrees=(
-            "properties.anthropogenic_emissions.co2",
-            "properties.land_cover.bioco2",
-        ),
-    ),
-    "snow_cold": AnchorSpec(
-        name="snow_cold",
-        description="Active snow module (snow_use=1) with finite cold-site snow parameters and initial snow states.",
-        builder=_build_snow_cold,
-        expected_physics={
-            "net_radiation": 3,
-            "storage_heat": 1,
-            "emissions": 2,
-            "snow_use": 1,
-            "soil_moisture": 0,
-            "water_use": 0,
-            "laimethod": 1,
-            "stebbs.enabled": False,
-        },
-        active_subtrees=(
-            "properties.snow",
-            "properties.land_cover.snowpack_limit",
-            "initial_states.snow",
-        ),
-    ),
-    "spartacus_ehc_stebbs": AnchorSpec(
-        name="spartacus_ehc_stebbs",
-        description="Coupled SPARTACUS (1003), EHC (5), and STEBBS (enabled).",
-        builder=_build_spartacus_ehc_stebbs,
-        expected_physics={
-            "net_radiation": 1003,
-            "storage_heat": 5,
-            "emissions": 2,
-            "snow_use": 0,
-            "soil_moisture": 0,
-            "water_use": 0,
-            "laimethod": 1,
-            "stebbs.enabled": True,
-        },
-        active_subtrees=(
-            "properties.spartacus",
-            "properties.vertical_layers",
-            "properties.stebbs",
-            "properties.building_archetype",
-            "properties.land_cover.thermal_layers",
-        ),
-    ),
-    "observed_and_dyohm": AnchorSpec(
-        name="observed_and_dyohm",
-        description="DyOHM storage heat (6) with observed soil moisture, LAI, water use, and Ldown.",
-        builder=_build_observed_and_dyohm,
-        expected_physics={
-            "net_radiation": 1,
-            "storage_heat": 6,
-            "emissions": 2,
-            "snow_use": 0,
-            "soil_moisture": 1,
-            "water_use": 1,
-            "laimethod": 0,
-            "stebbs.enabled": False,
-        },
-        active_subtrees=(
-            "properties.soil_observation",
-            "properties.land_cover.soil_field_capacity",
-            "properties.land_cover.thermal_layers",
-            "properties.land_cover.ohm_coef",
-        ),
-    ),
-    "irrigation_and_dls": AnchorSpec(
-        name="irrigation_and_dls",
-        description="Active modelled irrigation with daylight-saving output clock and DLS window.",
-        builder=_build_irrigation_and_dls,
-        expected_physics={
-            "net_radiation": 3,
-            "storage_heat": 1,
-            "emissions": 2,
-            "snow_use": 0,
-            "soil_moisture": 0,
-            "water_use": 0,
-            "laimethod": 1,
-            "stebbs.enabled": False,
-        },
-        active_subtrees=(
-            "properties.irrigation",
-            "properties.anthropogenic_emissions.dls",
-            "properties.land_cover.irrigation",
-        ),
-    ),
+_BUILDERS: dict[str, Callable[[], dict[str, Any]]] = {
+    "all_surfaces_baseline": _build_all_surfaces_baseline,
+    "co2_methods": _build_co2_methods,
+    "snow_cold": _build_snow_cold,
+    "spartacus_ehc_stebbs": _build_spartacus_ehc_stebbs,
+    "observed_and_dyohm": _build_observed_and_dyohm,
+    "irrigation_and_dls": _build_irrigation_and_dls,
 }
+
+ANCHOR_NAMES: tuple[str, ...] = tuple(_BUILDERS)
 
 
 def build_anchor_dict(name: str) -> dict[str, Any]:
     """Return a fresh mutable raw-YAML mapping for the named physics anchor."""
-    if name not in ANCHOR_SPECS:
-        valid = ", ".join(ANCHOR_NAMES)
-        raise KeyError(f"Unknown physics anchor {name!r}; expected one of: {valid}")
-    return ANCHOR_SPECS[name].builder()
-
-
-def build_all_anchor_dicts() -> dict[str, dict[str, Any]]:
-    """Return fresh mutable raw-YAML mappings for all six coupled physics anchors."""
-    return {name: build_anchor_dict(name) for name in ANCHOR_NAMES}
-
-
-def write_anchor_yaml(name: str, path: Path) -> Path:
-    """Serialise the named anchor configuration to *path* as UTF-8 YAML."""
-    data = build_anchor_dict(name)
-    dumper = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
-    path.write_text(
-        yaml.dump(data, sort_keys=False, Dumper=dumper),
-        encoding="utf-8",
-    )
-    return path
-
-
-def load_anchor_config(name: str, tmp_path: Path | None = None) -> SUEWSConfig:
-    """Load the named anchor via ``SUEWSConfig.from_yaml`` (when *tmp_path* given) or ``from_dict``."""
-    if tmp_path is not None:
-        yaml_path = write_anchor_yaml(name, tmp_path / f"{name}.yml")
-        return SUEWSConfig.from_yaml(str(yaml_path))
-    return SUEWSConfig.from_dict(build_anchor_dict(name))
+    return _BUILDERS[name]()

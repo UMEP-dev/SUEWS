@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 import logging
 import numbers
@@ -46,6 +46,7 @@ from .document import (
     site_gridid_map,
     unwrap_entry,
 )
+from .refused_fields import missing_values_behind
 from .report_schema import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING, Issue
 
 # Use unified report title for all validation phases
@@ -610,6 +611,7 @@ def validate_phase_c(
     source_label: str | None = None,
     _entry_prepared: bool = False,
     _written_switch_paths: Mapping[str, str] | None = None,
+    _missing_paths: Collection[str] = (),
 ) -> PhaseCResult:
     """Run a single-pass Phase C Pydantic validation and collect structured issues.
 
@@ -886,6 +888,18 @@ def validate_phase_c(
                     rule_id=inferred_rule_id,
                 )
             )
+        reported = {(issue.yaml_path, issue.rule_id) for issue in issues}
+        for issue in missing_values_behind(
+            model_input,
+            exc,
+            _missing_paths,
+            yaml_path=input_yaml_file,
+            entry_prepared=_entry_prepared,
+        ):
+            if (issue.yaml_path, issue.rule_id) not in reported:
+                issue.site_gridid = gridid_map.get(issue.site_index)
+                issues.append(issue)
+                pydantic_err_count += 1
         if has_extra_forbidden and prepared is not None:
             drift_hint = SUEWSConfig._drift_hint(
                 prepared, had_signature=had_signature, unknown_fields=True

@@ -184,12 +184,13 @@ Ensure SuPy is installed:
 
 **Issue: Validation fails but config works**
 
-Check if you're validating against the correct schema version:
+Check which schema version the file declares. The validator converts an
+older version in memory before it checks the file, so no option is needed:
 
 .. code-block:: bash
 
    suews schema version config.yml
-   suews validate --dry-run --schema-version <correct_version> config.yml
+   suews validate --dry-run config.yml
 
 **Issue: Migration fails**
 

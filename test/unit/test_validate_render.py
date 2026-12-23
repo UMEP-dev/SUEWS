@@ -38,9 +38,6 @@ pytestmark = [
 _SAMPLE = (files("supy") / "sample_data" / "sample_config.yml").read_text(
     encoding="utf-8"
 )
-_OLDER = (
-    Path(__file__).parents[1] / "fixtures" / "release_configs" / "2026.6.5.yml"
-).read_text(encoding="utf-8")
 _OLDER_VERSION = "2026.5"
 #: A saved schema small enough to say which keyword each case fails.
 _SMALL_SCHEMA = {
@@ -103,18 +100,6 @@ _CURRENT = {
     "graph_refusal": ("cfg.yml", "a: &x [*x]\n"),
     "unknown_field": ("cfg.yml", _edited(_SAMPLE, _set("model", "control", "not_a_field", value=1))),
     "internal_error": ("cfg.yml", _SAMPLE),
-}
-_OLDER_CASES = {
-    "clean": ("old.yml", _OLDER),
-    "no_model": ("old.yml", _edited(_OLDER, _drop("model"))),
-    "type_error": ("old.yml", _edited(_OLDER, _set("sites", value="notalist"))),
-    "unknown_field": ("old.yml", _edited(_OLDER, _set("not_a_field", value=1))),
-    "yaml_syntax": ("old.yml", "a: [1, 2\n"),
-    "duplicate_key": ("old.yml", "a: 1\na: 2\n"),
-    "graph_refusal": ("old.yml", "a: &x [*x]\n"),
-    "non_utf8": ("old.yml", b"# caf\xe9\n" + _OLDER.encode("utf-8")),
-    "directory": ("old.yml", None),
-    "suffix": ("old.txt", _OLDER),
 }
 _SMALL_CASES = {
     "clean": ("old.yml", "model: {}\n"),
@@ -204,23 +189,6 @@ DRY_RUN_CURRENT = {
     "unknown_field": (1, [(*_INVALID_VALUE, "field.unknown")]),
     "internal_error": (1, [(*_FAILED, "validator.internal_error")]),
 }
-#: The dry run against an older saved schema (``--schema-version``) on master,
-#: except that a file is admitted as on every other route (gh#2874, owner
-#: decision): a name other than ``.yml``/``.yaml`` is refused, and a file that
-#: cannot be read is ``read_error`` (on master: read anyway, 1001, and
-#: ``document.yaml_syntax`` for text that is not UTF-8).
-DRY_RUN_OLDER = {
-    "clean": (0, []),
-    "no_model": (0, []),
-    "type_error": (1, [(*_TYPE_ERROR, "value.wrong_type")]),
-    "unknown_field": (0, []),
-    "yaml_syntax": (1, [(*_INVALID_YAML, "document.yaml_syntax")]),
-    "duplicate_key": (1, [(*_INVALID_YAML, "document.yaml_syntax")]),
-    "graph_refusal": (1, [(*_FAILED, "document.invalid")]),
-    "non_utf8": (1, [(*_INVALID_YAML, "document.unreadable")]),
-    "directory": (1, [(*_READ_ERROR, "document.unreadable")]),
-    "suffix": (1, [(*_READ_ERROR, "document.unreadable")]),
-}
 #: ``validate_single_file`` for the current schema on master (codes as a set).
 SINGLE_FILE_CURRENT = {
     "clean": (True, []),
@@ -248,7 +216,9 @@ SINGLE_FILE_CURRENT = {
     "internal_error": (False, [(*_FAILED, "validator.internal_error")]),
 }
 #: ``validate_single_file`` against the caller's older schema on master, with
-#: the same admission change as ``DRY_RUN_OLDER``.
+#: except that a file is admitted as on every other route (gh#2874, owner
+#: decision): a name other than ``.yml``/``.yaml`` is refused, and a file that
+#: cannot be read is ``read_error``.
 SINGLE_FILE_OLDER = {
     "clean": (True, []),
     "missing_and_unknown": (
@@ -274,14 +244,6 @@ def test_the_dry_run_keeps_its_codes(tmp_path, break_on, case):
     break_on(case)
 
     assert _dry_run(path) == DRY_RUN_CURRENT[case]
-
-
-@pytest.mark.parametrize("case", sorted(_OLDER_CASES))
-def test_the_older_schema_dry_run_keeps_its_codes(tmp_path, case):
-    name, content = _OLDER_CASES[case]
-    path = _make(tmp_path / case, name, content)
-
-    assert _dry_run(path, "--schema-version", _OLDER_VERSION) == DRY_RUN_OLDER[case]
 
 
 @pytest.mark.parametrize("case", sorted({*_CURRENT, "missing"}))

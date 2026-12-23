@@ -267,13 +267,12 @@ def test_a_very_long_numeric_site_key_is_reported(tmp_path: Path, key: str) -> N
 _ROUTES = {
     "full": [],
     "dry-run": ["--dry-run"],
-    "older-schema": ["--dry-run", "--schema-version", "2000.1"],
 }
 
 
 @pytest.fixture
 def _older_schema(monkeypatch):
-    """Let ``--schema-version 2000.1`` generate a schema any mapping satisfies."""
+    """Let version ``2000.1`` generate a schema any mapping satisfies."""
     from supy.data_model.configuration import publisher  # ruff: ignore[import-outside-top-level]
     from supy.data_model.validation.older_schema import schema_for_version  # ruff: ignore[import-outside-top-level]
 
@@ -310,7 +309,6 @@ _ADMISSION_CASES = {
 }
 
 
-@pytest.mark.usefixtures("_older_schema")
 @pytest.mark.parametrize("case", list(_ADMISSION_CASES))
 @pytest.mark.parametrize("route", list(_ROUTES))
 def test_every_route_reports_a_file_it_cannot_read(
@@ -330,9 +328,8 @@ def test_every_route_reports_a_file_it_cannot_read(
     assert sorted(tmp_path.iterdir()) == before
 
 
-@pytest.mark.usefixtures("_older_schema")
 def test_every_route_words_a_missing_file_alike(tmp_path: Path) -> None:
-    """The not-found message is the same on every route, older schema included."""
+    """The not-found message is the same on every route."""
     path = tmp_path / "missing.yml"
     messages = {}
     for route, args in _ROUTES.items():
@@ -355,16 +352,12 @@ def test_a_missing_file_in_table_output_exits_1(tmp_path: Path, route: str) -> N
     assert "Usage:" not in result.output
 
 
-@pytest.mark.usefixtures("_older_schema")
-@pytest.mark.parametrize("route", ["dry-run", "older-schema"])
-def test_a_batch_checks_the_files_after_one_it_cannot_read(
-    tmp_path: Path, route: str
-) -> None:
+def test_a_batch_checks_the_files_after_one_it_cannot_read(tmp_path: Path) -> None:
     missing = tmp_path / "missing.yml"
     present = _write(tmp_path / "config.yml")
 
     result = CliRunner().invoke(
-        cli, [*_ROUTES[route], "--format", "json", str(missing), str(present)]
+        cli, ["--dry-run", "--format", "json", str(missing), str(present)]
     )
 
     assert result.exit_code == 1, result.output
@@ -441,7 +434,7 @@ def test_counter_example_cx2_dry_run_batch_after_a_missing_file(
 
 
 def test_counter_example_cx3_links_that_cannot_be_followed_in_a_batch(
-    tmp_path: Path, _older_schema
+    tmp_path: Path,
 ) -> None:
     """CX3: a dangling link and a two-link cycle are each ``read_error``.
 
@@ -456,21 +449,19 @@ def test_counter_example_cx3_links_that_cannot_be_followed_in_a_batch(
     _link(first, second)
     present = _write(tmp_path / "config.yml")
 
-    for route in ("dry-run", "older-schema"):
-        exit_code, payload = _json_run([
-            *_ROUTES[route], "--format", "json",
-            ghost, ghost_txt, first, second, present,
-        ])
+    exit_code, payload = _json_run([
+        "--dry-run", "--format", "json", ghost, ghost_txt, first, second, present,
+    ])
 
-        assert exit_code == 1, route
-        assert _admission_errors(payload) == [
-            ("ghost.yml", "FILE_READ_ERROR", "read_error"),
-            ("ghost.txt", "FILE_READ_ERROR", "read_error"),
-            ("a.yml", "FILE_READ_ERROR", "read_error"),
-            ("b.yml", "FILE_READ_ERROR", "read_error"),
-        ], route
-        files = {Path(f["file"]).name: f["valid"] for f in payload["data"]["files"]}
-        assert files["config.yml"] is True, route
+    assert exit_code == 1
+    assert _admission_errors(payload) == [
+        ("ghost.yml", "FILE_READ_ERROR", "read_error"),
+        ("ghost.txt", "FILE_READ_ERROR", "read_error"),
+        ("a.yml", "FILE_READ_ERROR", "read_error"),
+        ("b.yml", "FILE_READ_ERROR", "read_error"),
+    ]
+    files = {Path(f["file"]).name: f["valid"] for f in payload["data"]["files"]}
+    assert files["config.yml"] is True
 
     for name, link in (("ghost.yml", ghost), ("ghost.txt", ghost_txt)):
         (finding,) = _findings(link)
@@ -501,7 +492,7 @@ def _unreadable_file(path: Path) -> Path:
 @pytest.mark.skipif(os.name == "nt", reason="read permission cannot be removed")
 @pytest.mark.usefixtures("_older_schema")
 @pytest.mark.parametrize(
-    "route", ["python", "dry-run", "full", "older-schema", "single-file"]
+    "route", ["python", "dry-run", "full", "single-file"]
 )
 def test_counter_example_cx4_a_file_without_read_permission_on_every_route(
     tmp_path: Path, route: str
@@ -532,7 +523,6 @@ def test_counter_example_cx4_a_file_without_read_permission_on_every_route(
         path.chmod(0o644)
 
 
-@pytest.mark.usefixtures("_older_schema")
 @pytest.mark.parametrize("suffix", [".yml", ".txt"])
 @pytest.mark.parametrize("case", ["long-name", "locked-folder"])
 def test_a_path_that_cannot_be_examined_is_read_error(
@@ -595,11 +585,7 @@ def test_counter_example_cx6_mixed_case_suffixes_are_accepted_on_the_dry_run(
     assert code == 0
 
 
-@pytest.mark.usefixtures("_older_schema")
-@pytest.mark.parametrize("route", ["dry-run", "older-schema"])
-def test_counter_example_cx7_text_that_is_not_utf8_in_a_batch(
-    tmp_path: Path, route: str
-) -> None:
+def test_counter_example_cx7_text_that_is_not_utf8_in_a_batch(tmp_path: Path) -> None:
     """CX7: a Latin-1 byte and a UTF-16LE file with BOM are each read_error.
 
     The byte is refused wherever it is: ``bad3.yml`` ends with it, past the
@@ -614,7 +600,7 @@ def test_counter_example_cx7_text_that_is_not_utf8_in_a_batch(
     present = _write(tmp_path / "config.yml")
 
     code, payload = _json_run([
-        *_ROUTES[route], "--format", "json", bad1, bad2, bad3, present,
+        "--dry-run", "--format", "json", bad1, bad2, bad3, present,
     ])
 
     assert code == 1
@@ -652,7 +638,7 @@ def test_counter_example_cx8_a_directory_is_read_error_not_not_found(
 
 
 @pytest.mark.os_compat
-@pytest.mark.parametrize("route", ["full", "older-schema", "single-file"])
+@pytest.mark.parametrize("route", ["full", "single-file"])
 def test_counter_example_cx9_a_link_to_a_shared_sample_is_admitted(
     tmp_path: Path, route: str
 ) -> None:
@@ -667,10 +653,7 @@ def test_counter_example_cx9_a_link_to_a_shared_sample_is_admitted(
             e for e in errors if e.details.get("rule_id") in {"file_not_found", "read_error"}
         ]
         return
-    args = ["--format", "json", link]
-    if route == "older-schema":
-        args = ["--dry-run", "--schema-version", "2026.5", *args]
-    _code, payload = _json_run(args)
+    _code, payload = _json_run(["--format", "json", link])
     assert _admission_errors(payload) == []
 
 

@@ -1843,17 +1843,14 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     "older_schema_validation": RuleMetadata(
         rule_id="older_schema_validation",
         description=(
-            "Checked against an older saved schema named with "
-            "``--schema-version``, the file must match that schema; when the "
-            "check cannot be done, the report says so."
+            "Checked against an older saved schema named by the caller, the "
+            "file must match that schema; when the check cannot be done, the "
+            "report says so."
         ),
         category="PIPELINE",
         blocking_class="invariant",
         fix="none",
-        when_description=(
-            "``suews validate --dry-run --schema-version`` or "
-            "``validate_single_file`` names an older schema version"
-        ),
+        when_description="``validate_single_file`` names an older schema version",
         level="config_runnable",
         kind="diagnostic",
         codes=(

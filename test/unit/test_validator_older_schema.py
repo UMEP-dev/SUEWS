@@ -1,22 +1,19 @@
 """The older-schema check on the one producer (``structural_schema``, gh#2874).
 
 ``validate(path, ValidationOptions(structural_schema=...))`` checks the file
-as written against an older saved JSON Schema, as ``suews validate --dry-run
---schema-version`` and ``validate_single_file`` do for a version that is not
-the current one.
+as written against an older saved JSON Schema, as ``validate_single_file``
+does for a version that is not the current one.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
-from click.testing import CliRunner
 import jsonschema
 import pytest
 import yaml
 
-from supy.cmd.validate_config import cli, validate_single_file
+from supy.cmd.validate_config import validate_single_file
 from supy.data_model.configuration import publisher
 from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
 from supy.data_model.validation import ValidationOptions, validate
@@ -244,8 +241,7 @@ def test_validate_single_file_without_a_schema_checks_the_generated_one(
 ):
     """An older *schema_version* with ``schema=None`` checks that version's schema.
 
-    The schema is generated once for the version, as on the dry run. The
-    sample passes the current-schema checks; against the older schema its
+    The schema is generated once for the version. The sample passes the current-schema checks; against the older schema its
     top-level ``name`` is unknown, so a run that silently fell back to the
     current schema would call it valid.
     """
@@ -275,30 +271,6 @@ def test_validate_single_file_without_a_schema_checks_the_generated_one(
     assert (clean_ok, clean_errors) == (True, [])
 
 
-def test_the_dry_run_reports_a_failed_generation_on_each_file(tmp_path, monkeypatch):
-    def fail(version=None, include_internal=False):
-        raise KeyError("no such version")
-
-    monkeypatch.setattr(publisher, "generate_json_schema", fail)
-    paths = [_write(tmp_path / name, "model: {}\n") for name in ("a.yml", "b.yml")]
-
-    result = CliRunner().invoke(
-        cli,
-        ["--dry-run", "--schema-version", "2000.1", "--format", "json", *map(str, paths)],
-    )
-
-    assert result.exit_code == 1, result.output
-    payload = json.loads(result.stdout)
-    assert [(e["file"], e["code_name"], e["issue_code"]) for e in payload["errors"]] == [
-        (str(path), "VALIDATION_FAILED", "validator.internal_error") for path in paths
-    ]
-    assert all(
-        e["message"].startswith("Validation could not finish: the JSON Schema")
-        for e in payload["errors"]
-    )
-    assert [f["verdict"] for f in payload["data"]["files"]] == ["incomplete"] * 2
-
-
 # --- independent counter-examples (CX<n>, reviewer of the #3047 sections) ----
 
 
@@ -319,15 +291,6 @@ def _fail_once_after_the_first_error(monkeypatch):
     monkeypatch.setattr(jsonschema.Draft7Validator, "iter_errors", one_then_fail)
 
 
-@pytest.fixture
-def _schema_2000_1(monkeypatch):
-    monkeypatch.setattr(
-        publisher,
-        "generate_json_schema",
-        lambda version=None, include_internal=False: _SCHEMA,
-    )
-
-
 def test_counter_example_cx13_a_missing_field_is_reported(tmp_path):
     """CX13: a field the generated schema requires, removed, is reported missing.
 
@@ -341,59 +304,14 @@ def test_counter_example_cx13_a_missing_field_is_reported(tmp_path):
     del config["sites"][0]["properties"]["snow"]["snow_profile_24hr"]["holiday"]
     path = _write(tmp_path / "config.yml", yaml.safe_dump(config))
 
-    result = CliRunner().invoke(
-        cli, ["--dry-run", "--schema-version", "2026.5", "--format", "json", str(path)]
-    )
+    report = _check(path, schema="2026.5")
 
-    assert result.exit_code == 1, result.output
-    (record,) = json.loads(result.stdout)["data"]["files"]
-    (finding,) = [
-        f for f in record["findings"] if f["rule_id"] == "older_schema_validation"
-    ]
-    assert "'holiday' is a required property" in finding["message"]
-    assert finding["yaml_path"] == "sites[0].properties.snow.snow_profile_24hr"
-    (evaluation,) = [
-        r for r in record["rule_evaluations"] if r["rule_id"] == "older_schema_validation"
-    ]
+    (issue,) = report.issues
+    assert issue.rule_id == "older_schema_validation"
+    assert "'holiday' is a required property" in issue.message
+    assert issue.yaml_path == "sites[0].properties.snow.snow_profile_24hr"
+    evaluation = _record(report)
     assert (evaluation["status"], evaluation["verdict"]) == ("completed", "needs_input")
-
-
-@pytest.mark.usefixtures("_schema_2000_1")
-def test_counter_example_cx15_dry_run_keeps_findings_before_a_failure(
-    tmp_path, monkeypatch
-):
-    """CX15 on the dry run: the finding before the failure is kept, the record is
-    incomplete, and the next file is still checked.
-
-    Adapted: the example's first finding is the missing ``lat``, which no saved
-    schema requires (see CX13), so the first finding here is a missing ``model``.
-    """
-    _fail_once_after_the_first_error(monkeypatch)
-    first = _write(tmp_path / "a.yml", "other: 1\n")
-    second = _write(tmp_path / "b.yml", "other: 1\n")
-
-    result = CliRunner().invoke(
-        cli,
-        ["--dry-run", "--schema-version", "2000.1", "--format", "json", str(first), str(second)],
-    )
-
-    assert result.exit_code == 1, result.output
-    records = json.loads(result.stdout)["data"]["files"]
-    codes = [
-        [f["code"] for f in record["findings"] if f["rule_id"] == "older_schema_validation"]
-        for record in records
-    ]
-    assert codes[0] == ["field.missing", "validator.internal_error"]
-    assert sorted(codes[1]) == ["field.missing", "field.unknown"]
-    states = [
-        next(
-            (r["status"], r["verdict"])
-            for r in record["rule_evaluations"]
-            if r["rule_id"] == "older_schema_validation"
-        )
-        for record in records
-    ]
-    assert states == [("incomplete", "incomplete"), ("completed", "needs_input")]
 
 
 def test_counter_example_cx15_validate_single_file_keeps_findings_before_a_failure(
@@ -413,25 +331,14 @@ def test_counter_example_cx15_validate_single_file_keeps_findings_before_a_failu
 
 
 def test_counter_example_cx16_the_current_version_is_not_an_older_schema(tmp_path):
-    """CX16: ``--schema-version`` naming the current version takes the current path."""
+    """CX16: *schema_version* naming the current version takes the current path."""
     sample = (
         Path(__file__).parents[2] / "src" / "supy" / "sample_data" / "sample_config.yml"
     ).read_text(encoding="utf-8")
     path = _write(tmp_path / "config.yml", sample)
 
-    def files_of(*options):
-        result = CliRunner().invoke(cli, ["--dry-run", *options, "--format", "json", str(path)])
-        return result.exit_code, json.loads(result.stdout)["data"]["files"]
-
-    code, (record,) = files_of("--schema-version", CURRENT_SCHEMA_VERSION)
-    plain_code, (plain,) = files_of()
-
-    rules = {r["rule_id"] for r in record["rule_evaluations"]}
-    assert "older_schema_validation" not in rules
-    assert "pydantic_model" in rules
-    assert (code, record["findings"]) == (plain_code, plain["findings"])
+    # The sample does not satisfy _SCHEMA, so a check against it would fail.
     ok, errors = validate_single_file(
         path, _SCHEMA, schema_version=CURRENT_SCHEMA_VERSION
     )
-    assert ok
-    assert not [e for e in errors if e.details.get("rule_id") == "older_schema_validation"]
+    assert (ok, errors) == (True, [])

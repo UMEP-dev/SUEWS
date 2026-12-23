@@ -8,7 +8,7 @@ memory with zero disk writes, executing the same Phase A (structural), Phase B
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 import os
@@ -129,7 +129,12 @@ from .pipeline.report_schema import (
     public_yaml_path,
     rewrite_written_paths,
 )
-from .problem_codes import FIELD_MISSING, INTERNAL_ERROR, RULE_FAILED
+from .problem_codes import (
+    ABSENT_FIELD_CODES,
+    FIELD_MISSING,
+    INTERNAL_ERROR,
+    RULE_FAILED,
+)
 
 if TYPE_CHECKING:
     from ...util.converter.yaml_upgrade import NoReleaseFitsError
@@ -2435,6 +2440,7 @@ def _run_phase_c_in_memory(
     check_missing_critical_physics: bool = False,
     source_label: str | None = None,
     written_switch_paths: Mapping[str, str] | None = None,
+    missing_paths: Collection[str] = (),
 ) -> PhaseReport:
     """Run single-pass Phase C Pydantic validation in memory."""
     result = phase_c.validate_phase_c(
@@ -2446,6 +2452,7 @@ def _run_phase_c_in_memory(
         source_label=source_label,
         _entry_prepared=True,
         _written_switch_paths=written_switch_paths,
+        _missing_paths=missing_paths,
     )
     return PhaseReport(
         phase="C",
@@ -3049,6 +3056,11 @@ class ValidationEngine:
                 check_missing_critical_physics=False,
                 source_label=source_label,
                 written_switch_paths=written_switch_paths,
+                missing_paths={
+                    issue.yaml_path
+                    for issue in phase_a_report.issues
+                    if issue.code in ABSENT_FIELD_CODES and issue.yaml_path
+                },
             )
             phases.append(phase_c_report)
             if _pre_merge_findings is not None:

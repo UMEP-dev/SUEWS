@@ -40,15 +40,19 @@ Configuration completeness
 
 Compares the configuration with the ``SUEWSConfig`` schema, skipping parameters
 of inactive schemes. Missing physics options are blocking errors; other missing
-fields without a default, and keys that are not in the schema, are warnings.
-When an unknown key is a unique, high-confidence typo of a strictly absent
-sibling key (excluding explicit nulls, known legacy renames, moved paths, and
-unknown keys strictly closer to an already-present valid sibling), it is
-consolidated with that missing finding into a single ``field.unknown`` finding
-with a rename suggestion, promoting severity to a blocking error when the
-absorbed missing finding is an error. Outdated parameter names are not renamed:
-they are keys not in the schema, and the model check refuses them as the loader
-does. Observed soil moisture set the legacy way is a blocking error until the
+fields without a default, and keys that are not in the schema, are warnings. A
+value that the model needs is an error when the file leaves it out, also when
+another field in the same file is refused, for example for an unknown name, an
+outdated name or a wrong value. It stays a warning where the refused field
+keeps the model from telling whether the value is needed. When an unknown key
+is a unique, high-confidence typo of a strictly absent sibling key (excluding
+explicit nulls, known legacy renames, moved paths, and unknown keys strictly
+closer to an already-present valid sibling), it is consolidated with that
+missing finding into a single ``field.unknown`` finding with a rename
+suggestion, promoting severity to a blocking error when the absorbed missing
+finding is an error. Outdated parameter names are not renamed: they are keys
+not in the schema, and the model check refuses them as the loader does.
+Observed soil moisture set the legacy way is a blocking error until the
 configuration is converted.
 
 .. container:: rulebook-refs

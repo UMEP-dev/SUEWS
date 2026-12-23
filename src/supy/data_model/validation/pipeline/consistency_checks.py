@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 import logging
 import numbers
+import re
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -31,7 +32,7 @@ from ..catalogue.rules_core import (
     compute_rule_verdict,
 )
 from ..core.yaml_helpers import read_section, stebbs_requires_switches
-from ..problem_codes import FIELD_MISSING, INTERNAL_ERROR
+from ..problem_codes import ABSENT_FIELD_CODES, FIELD_MISSING, INTERNAL_ERROR
 from ..read_conditions import absent_field_code
 from ..rules.hard_invariants import (
     CRITICAL_PHYSICS_MISSING,
@@ -46,7 +47,16 @@ from .document import (
     site_gridid_map,
     unwrap_entry,
 )
-from .report_schema import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING, Issue
+from .report_schema import (
+    SEVERITY_ERROR,
+    SEVERITY_INFO,
+    SEVERITY_WARNING,
+    Issue,
+    _resolve_parent_mapping,
+    _split_typo_path,
+)
+
+logger_supy = logging.getLogger("SuPy.data_model.validation")
 
 # Use unified report title for all validation phases
 REPORT_TITLE = "SUEWS Validation Report"
@@ -596,6 +606,132 @@ def _phase_c_input(raw_data, input_yaml_file, prepared):
     return result
 
 
+def _without_refused_fields(
+    document: dict[str, Any], errors: Sequence[Mapping[str, Any]]
+) -> tuple[dict[str, Any], tuple[str, ...]] | None:
+    """Return a copy of *document* without the fields that pydantic refused.
+
+    A field written under an outdated name moves to its current name unless
+    both are present, so that its value is not taken for missing. A surface
+    that loses its fraction gets the fraction 0, so that the default fraction
+    does not stand in for the refused one. The second item names the blocks
+    whose values the copy cannot speak for: such a surface, or a site that
+    loses its whole land cover. Returns ``None`` when a refused field cannot
+    be found.
+    """
+    from ...core.config import (  # ruff: ignore[import-outside-top-level]
+        _legacy_yaml_key_suggestion,
+    )
+
+    copy = detached_copy(document)
+    undecided: list[str] = []
+    for err in errors:
+        kind = err.get("type")
+        path = format_pydantic_loc(err.get("loc", ()), document, error_type=kind)
+        # A refused entry takes its whole list along.
+        path = re.sub(r"(\[\d+\])+$", "", _selector_key(path))
+        located = _split_typo_path(path)
+        if located is None:
+            return None
+        parent_path, name, _ = located
+        parent = _resolve_parent_mapping(copy, parent_path)
+        if parent is None:
+            # The block that held it was refused too and is already gone.
+            continue
+        value = parent.pop(name, None)
+        if kind == "extra_forbidden":
+            current_name = _legacy_yaml_key_suggestion(name)
+            if current_name is not None:
+                parent.setdefault(current_name, value)
+        elif name in {"properties", "land_cover"}:
+            undecided.append(path.partition(".")[0])
+        elif parent_path[-1:] == ("land_cover",):
+            parent[name] = {"sfr": 0.0}
+            undecided.append(path)
+        if parent_path[-2:-1] == ("land_cover",) and "sfr" not in parent:
+            parent["sfr"] = 0.0
+            undecided.append(path.rpartition(".")[0])
+    return copy, tuple(undecided)
+
+
+def _missing_values_behind(
+    document: dict[str, Any],
+    refusal: ValidationError,
+    missing_paths: Collection[str],
+    *,
+    yaml_path: str | None,
+    entry_prepared: bool,
+) -> list[Issue]:
+    """Return the missing-value errors that a refused field kept back.
+
+    The model asks which values a site needs only once every field reads. One
+    refused field, such as an unknown name in an unrelated block, therefore
+    hides the errors for missing values, and only the structure check's
+    warnings were left (gh#3158). The model is built once more from a copy
+    without the refused fields. Leaving a field out can itself make another
+    value look missing, so only the *missing_paths* that the structure check
+    named in the document as written are kept.
+    """
+    from ...core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+    from ...core.field_errors import (  # ruff: ignore[import-outside-top-level]
+        StructuredRuleError,
+    )
+    from ..readiness import (  # ruff: ignore[import-outside-top-level]
+        _check_config_engine_contract,
+    )
+
+    def rule_findings(err: Mapping[str, Any]) -> Sequence[Any]:
+        cause = err.get("ctx", {}).get("error")
+        return cause.findings if isinstance(cause, StructuredRuleError) else ()
+
+    refused = [err for err in refusal.errors() if not rule_findings(err)]
+    if not missing_paths or not refused:
+        return []
+    readable = _without_refused_fields(document, refused)
+    if readable is None:
+        return []
+    copy, undecided = readable
+    try:
+        prepared, _ = SUEWSConfig._prepare_raw_input(
+            copy, yaml_path=yaml_path, _entry_prepared=entry_prepared
+        )
+        # Loading asks for some of the values, the handoff to the engine for
+        # the others.
+        found = _check_config_engine_contract(
+            SUEWSConfig._validate_raw_mapping(prepared), None
+        )
+    except ValidationError as exc:
+        found = [
+            Issue(
+                phase="C",
+                severity=SEVERITY_ERROR,
+                code=finding.code,
+                _envelope_error=pydantic_envelope_error(err["type"]),
+                message=finding.message,
+                yaml_path=finding.path,
+                site_index=finding.site_index,
+                category="CONFIG_CONSISTENCY",
+                verdict="needs_input",
+                rule_id=finding.rule_id,
+            )
+            for err in exc.errors()
+            for finding in rule_findings(err)
+        ]
+    except (ValueError, TypeError, AttributeError):
+        # The document is refused already; the copy only adds to that report.
+        logger_supy.debug(
+            "The copy without refused fields did not build", exc_info=True
+        )
+        found = []
+    return [
+        issue
+        for issue in found
+        if issue.code in ABSENT_FIELD_CODES
+        and issue.yaml_path in missing_paths
+        and not issue.yaml_path.startswith(tuple(f"{block}." for block in undecided))
+    ]
+
+
 def validate_phase_c(
     input_yaml_file: str | None = None,
     *,
@@ -604,6 +740,7 @@ def validate_phase_c(
     source_label: str | None = None,
     _entry_prepared: bool = False,
     _written_switch_paths: Mapping[str, str] | None = None,
+    _missing_paths: Collection[str] = (),
 ) -> PhaseCResult:
     """Run a single-pass Phase C Pydantic validation and collect structured issues.
 
@@ -876,6 +1013,18 @@ def validate_phase_c(
                     rule_id=inferred_rule_id,
                 )
             )
+        reported = {(issue.yaml_path, issue.rule_id) for issue in issues}
+        for issue in _missing_values_behind(
+            model_input,
+            exc,
+            _missing_paths,
+            yaml_path=input_yaml_file,
+            entry_prepared=_entry_prepared,
+        ):
+            if (issue.yaml_path, issue.rule_id) not in reported:
+                issue.site_gridid = gridid_map.get(issue.site_index)
+                issues.append(issue)
+                pydantic_err_count += 1
         if has_extra_forbidden and prepared is not None:
             drift_hint = SUEWSConfig._drift_hint(
                 prepared, had_signature=had_signature, unknown_fields=True

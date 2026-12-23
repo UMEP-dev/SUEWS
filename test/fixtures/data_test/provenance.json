@@ -8,16 +8,16 @@
       }
     },
     "fortran_build_profile": "release",
-    "git_commit": "ffc32aa",
-    "source_ref": "https://github.com/UMEP-dev/SUEWS/pull/3143",
-    "source_tree": "894d65c6201a1a4fe332a3fb256aa5435c8ebfe1",
+    "git_commit": "3d47827",
+    "source_ref": "3d47827af084c9abe8106491c9ad9845b0234cd1",
+    "source_tree": "7f2d8d9dc334faa3efb6b9a14a5344f36b9c36db",
     "supy_version": "2026.12.23.dev0"
   },
   "column_names_sha256": "a4a82b32ef88425dd506a94aa94ebee7a7127207d2aa893dcd52d1d34b1a43d5",
   "columns": 111,
   "float_format": "%.7g",
   "format_version": 1,
-  "generated_utc": "2026-12-23T09:27:51Z",
+  "generated_utc": "2026-12-23T14:56:22Z",
   "platform": {
     "libc": "glibc 2.17",
     "machine": "x86_64",

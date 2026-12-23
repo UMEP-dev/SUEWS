@@ -116,9 +116,6 @@ kernel:
       the whole site and heat roughness 3. The MacDonald method can also give a
       length of zero between the porosities the rule judges, on a site that
       buildings and trees cover almost completely.
-      With SPARTACUS and EHC on, at a site with buildings, a layer without them
-      also stops here when its `building_scale` is 0, because its wall area is
-      then zero divided by zero.
   111:  # SPARTACUS geometry, stream or region counts, or a failure in its solver
     stops: 19
     refused_by: [spartacus_geometry, vertical_layer_dimensions, spartacus_inputs_present]

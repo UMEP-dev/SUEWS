@@ -48,6 +48,7 @@ from ..rules.typed_view import TypedConfigView, stebbs_switch as _switch
 from ..read_conditions import absent_field_code
 from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
+from ..saved_state import name_saved_values, with_saved_states
 from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
 
 
@@ -2352,9 +2353,15 @@ class ValidationContext:
     # built again, and its values are judged as they are: nothing will convert
     # the text "0.3" to a number, as the loader does for a document.
     model: Any = None
+    # The starting values of the state the run continues from, by grid. The
+    # rules read them in place of ``initial_states`` (``..saved_state``).
+    saved_states: Mapping[int, Mapping[str, Any]] | None = None
     _cached_view: TypedConfigView = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
+        object.__setattr__(
+            self, "yaml_data", with_saved_states(self.yaml_data, self.saved_states)
+        )
         for f in fields(self):
             if not f.init:
                 continue
@@ -2380,10 +2387,27 @@ class ValidationContext:
         return deep_freeze(value)
 
     @property
+    def fixes_starting_values(self) -> bool:
+        """Whether the scientific fixes change the values the run starts from."""
+        return (
+            str(self.effective_fixes).lower() == "apply" and self.saved_states is None
+        )
+
+    def saved_porosity(self, site_index: int | None) -> float | None:
+        """Return the saved porosity of deciduous trees where a site has them."""
+        for site in self.view.sites if self.saved_states else ():
+            if site.index == site_index and (site.surface_sfr("dectr") or 0.0) > 0.0:
+                states = self.saved_states.get(site.model_gridiv, {})
+                return states.get("dectr", {}).get("porosity_id")
+        return None
+
+    @property
     def view(self) -> TypedConfigView:
         """Return the pre-built deeply immutable :class:`TypedConfigView`."""
         return object.__getattribute__(self, "_cached_view")
 
+
+_POROSITY_PATH = "sites.*.initial_states.dectr.porosity_id"
 
 # Rule levels the science checks (the main pass) run. ``run_ready`` rules are
 # engine-contract checks, run beside other model errors (gh#2670).
@@ -2740,6 +2764,15 @@ class RulesRegistry:
             rule_blocks_profile = meta.blocks(active_profile)
             try:
                 for raw_result in scope.run(rule_id, rule_fn, context):
+                    if context.saved_states is not None:
+                        raw_result = name_saved_values(
+                            raw_result,
+                            context.saved_porosity(raw_result.site_index)
+                            if _POROSITY_PATH in meta.judges_together
+                            else None,
+                        )
+                        if raw_result is None:
+                            continue
                     result = ValidationResult(
                         status=raw_result.status,
                         category=raw_result.category,

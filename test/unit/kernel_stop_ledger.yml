@@ -28,9 +28,6 @@ kernel:
   14:  # negative roughness length, displacement height or z - zd
     stops: 3
     refused_by: [data_model, forcing_height_above_roughness, forcing_height_above_computed_roughness, forcing_height]
-    known_gap: >-
-      A run continued from a saved state starts from the porosity of that
-      state, which no check compares with z.
   17:  # z - zd not above the roughness length
     stops: 1
     refused_by: [forcing_height_above_roughness, forcing_height_above_computed_roughness, forcing_height]
@@ -61,10 +58,6 @@ kernel:
       With snow on, a vegetated or bare soil surface that starts with snowfrac 1
       but no snowpack also keeps an initial soil store above the capacity when
       its surface water freezes in the first step.
-      A run continued from a saved state starts from the soil stores of that
-      state, which no check compares with the capacities, so with snow on it
-      can stop where the configuration has a smaller capacity than the run
-      that saved the state.
   71:  # unknown conductance model
     stops: 1
     refused_by: [data_model]
@@ -109,8 +102,7 @@ kernel:
     refused_by: [spartacus_direct_albedo]
     known_gap: >-
       Where every product is exactly 1, the mean over the ground surfaces can
-      round to just above 1. A continued run starts with the grass albedo of
-      its saved state, which no check compares with the multiplier.
+      round to just above 1.
   110:  # non-finite input to the stability solve
     stops: 1
     refused_by: [macdonald_roughness_length]
@@ -161,9 +153,7 @@ kernel:
     stops: 7
     refused_by: [data_model, vegetation_lai_min_positive, macdonald_roughness_length]
     known_gap: >-
-      Growth or senescence exponents so large that the result overflows. A run
-      continued from a saved state starts from the leaf area of that state,
-      which no check compares with the exponents.
+      Growth or senescence exponents so large that the result overflows.
   118:  # timestep changed inside a day
     stops: 1
     not_reachable: >-

@@ -762,9 +762,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                             site_gridid,
                             sfr_value,
                             snow_on=snow_on,
-                            fixes_applied=(
-                                str(context.effective_fixes).lower() == "apply"
-                            ),
+                            fixes_applied=context.fixes_starting_values,
                         )
                     )
 

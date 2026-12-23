@@ -217,6 +217,10 @@ exposed roof by that roof's ``roof_albedo_dir_mult_fact``.
   mean albedo of the site, with the trees at their highest albedo.
 - SPARTACUS does not use the albedo of snow.
 
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
+
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
@@ -373,6 +377,10 @@ enables biogenic CO2.
   zero). ``--science-fixes apply`` lowers the store to a capacity of at
   least 10 mm.
 
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
+
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`initial_state.soil_dry_start`, :term:`land_cover.all_fractions_zero`, :term:`land_cover.fraction_drift`, :term:`land_cover.fraction_sum`, :term:`land_cover.surface_inactive`, :term:`spartacus.lowest_layer_mismatch`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
@@ -404,6 +412,10 @@ already be under way, so it is refused whatever ``lai_min`` is. A positive
 ``lai_min`` is suggested in its place; it is never applied. For deciduous
 trees, applying the scientific fixes replaces ``lai_id`` by the value for
 the season, so the value is only announced then.
+
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
 
 .. container:: rulebook-refs
 

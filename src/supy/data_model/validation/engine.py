@@ -94,6 +94,7 @@ from .engine_contract import (
     not_evaluated_records as not_evaluated_engine_contract_records,
 )
 from .readiness import (
+    fitting_saved_states,
     _resolve_config_model_with_error,
     engine_contract_alongside_errors_with_records,
     evaluate_runtime_readiness_for_config,
@@ -2130,6 +2131,7 @@ def _run_phase_b_in_memory(
     user_set_paths: frozenset[str] | None = None,
     applied_fix_paths_out: set[str] | None = None,
     held_paths: Sequence[str] = (),
+    saved_states: Any = None,
 ) -> tuple[Any, PhaseReport]:
     """Run Phase B scientific checks and optional in-memory adjustments.
 
@@ -2185,6 +2187,7 @@ def _run_phase_b_in_memory(
             profile=mode,
             written_switch_paths=written_switch_paths,
             user_set_paths=user_set_paths,
+            saved_states=saved_states,
         )
         registry = RulesRegistry(
             context=validation_context, levels=MAIN_PASS_LEVELS
@@ -2280,6 +2283,7 @@ def _run_phase_b_in_memory(
                     profile=mode,
                     written_switch_paths=written_switch_paths,
                     user_set_paths=user_set_paths,
+                    saved_states=saved_states,
                 )
                 post_results, eval_records = RulesRegistry(
                     context=post_ctx, levels=MAIN_PASS_LEVELS
@@ -2677,6 +2681,7 @@ class ValidationEngine:
         _pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None,
         _relations: Any = None,
         _authored_provenance: UserProvenance | None = None,
+        _saved_states: Any = None,
     ) -> ValidationReport:
         """Validate *source* and return a structured :class:`ValidationReport`.
 
@@ -2693,6 +2698,7 @@ class ValidationEngine:
             pre_merge_findings=_pre_merge_findings,
             relations=_relations,
             authored_provenance=_authored_provenance,
+            saved_states=_saved_states,
         )
         report = validate(
             source,
@@ -2734,6 +2740,7 @@ class ValidationEngine:
         _pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None,
         _relations: Any = None,
         _authored_provenance: UserProvenance | None = None,
+        _saved_states: Any = None,
     ) -> tuple[ValidationReport, PublishedDocument | None]:
         """Run every requested check in memory, writing nothing.
 
@@ -2819,6 +2826,7 @@ class ValidationEngine:
                         _pre_merge_findings=_pre_merge_findings,
                         _relations=_relations,
                         _authored_provenance=_authored_provenance,
+                        _saved_states=_saved_states,
                     )
             except Exception as exc:
                 # The refusal stands whatever becomes of the copy.
@@ -3010,6 +3018,10 @@ class ValidationEngine:
             )
         applied_fix_paths: set[str] = set()
         if not has_errors or continue_on_error:
+            if _saved_states is None and checkpoint is not None:
+                _saved_states = fitting_saved_states(
+                    checkpoint, working_data, source_path=source_path
+                )
             phase_b_out, phase_b_report = _run_phase_b_in_memory(
                 working_data,
                 source_path=source_path,
@@ -3022,6 +3034,7 @@ class ValidationEngine:
                 user_set_paths=authored_provenance.user_set_paths,
                 applied_fix_paths_out=applied_fix_paths,
                 held_paths=entry.held,
+                saved_states=_saved_states,
             )
             if _pre_merge_findings is not None:
                 _record_producer_batch(
@@ -3236,6 +3249,7 @@ class _RunContext:
     pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None
     relations: Any = None
     authored_provenance: UserProvenance | None = None
+    saved_states: Any = None
 
     @property
     def is_empty(self) -> bool:
@@ -3246,6 +3260,7 @@ class _RunContext:
                 self.pre_merge_findings,
                 self.relations,
                 self.authored_provenance,
+                self.saved_states,
             )
         )
 
@@ -3325,6 +3340,7 @@ def validate(
             _pre_merge_findings=context.pre_merge_findings,
             _relations=context.relations,
             _authored_provenance=context.authored_provenance,
+            _saved_states=context.saved_states,
         )
     except Exception as exc:
         if _context is not None:

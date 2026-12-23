@@ -40,6 +40,7 @@ from supy.data_model.validation.problem_codes import (
     PROBLEM_CODES,
     SHARED_EXECUTION_CODES,
 )
+from supy.data_model.validation.saved_state import saved_field
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT / "docs") not in sys.path:
@@ -457,6 +458,14 @@ def _render_rule(
     if when_clean.lower() != "always":
         lines.extend([f"*Applies when:* {when_clean}.", ""])
     lines.extend(_description(rule_id, meta, functions).splitlines())
+    judged = (*meta.reads, *meta.judges_alone, *meta.judges_together)
+    if any(map(saved_field, judged)):
+        lines.extend([
+            "",
+            "*Continued runs:* when a run continues from a saved state, the starting",
+            "values judged are :ref:`those of the saved state",
+            "<validation-rulebook-saved-states>`.",
+        ])
 
     # Show only concise, user-facing cross-references with clickable tooltip
     # pills explaining each row (omit internal catalogue metadata).
@@ -874,6 +883,7 @@ _PAGE_LABELS: tuple[str, ...] = (
     "validation-rulebook-levels",
     "validation-rulebook-badges",
     "validation-rulebook-verdicts",
+    "validation-rulebook-saved-states",
     "validation-rulebook-fields",
     *(str(spec["label"]) for spec in _CHECK_PAGES),
     rulebook_field_coverage.PAGE_LABEL,
@@ -1361,6 +1371,18 @@ def _render_reading_page(
     ]
     lines.extend(_render_policy_tables(class_counts, used_badge_keys))
     lines.extend([
+        ".. _validation-rulebook-saved-states:",
+        "",
+        *_heading("Runs that continue from a saved state", "-"),
+        "When a run continues from a saved state, the checks on starting values judge",
+        "the values in the saved state, because those are the ones the run starts",
+        "from. The starting values in the configuration are not judged for that run.",
+        "",
+        "This holds whenever a saved state is given and fits the configuration, for",
+        "every rule marked *Continued runs*. Each grid is judged on its own",
+        "saved state. A saved state that does not fit the grids, time step or number",
+        "of layers is refused by the restart check instead.",
+        "",
         ".. _validation-rulebook-fields:",
         "",
         *_heading("Lines shown under each rule", "-"),

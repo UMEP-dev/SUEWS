@@ -100,6 +100,20 @@ describing the next step:
 - ``notice``: a non-blocking finding with no automatic fix.
 - ``incomplete``: the rule could not finish; always blocks.
 
+.. _validation-rulebook-saved-states:
+
+Runs that continue from a saved state
+-------------------------------------
+
+When a run continues from a saved state, the checks on starting values judge
+the values in the saved state, because those are the ones the run starts
+from. The starting values in the configuration are not judged for that run.
+
+This holds whenever a saved state is given and fits the configuration, for
+every rule marked *Continued runs*. Each grid is judged on its own
+saved state. A saved state that does not fit the grids, time step or number
+of layers is refused by the restart check instead.
+
 .. _validation-rulebook-fields:
 
 Lines shown under each rule

@@ -1258,6 +1258,7 @@ class SUEWSSimulation:
             self._config,
             effective_start_time=eff_start,
             effective_end_time=eff_end,
+            checkpoint=self._checkpoint,
         )
 
         # A streamed run saves as it goes: resolve where and what it writes,

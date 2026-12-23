@@ -56,8 +56,8 @@ The other three mean that the configuration has not passed:
 - ``cannot_run``: at least one blocking error remains, including when
   ``--stop-on-error`` ended the run at that error.
 - ``incomplete``: a rule could not finish, the output files could not be written,
-  or a name given with ``--accept`` matched no suggestion, whatever other errors
-  the file has.
+  or a name given with ``--accept`` matched no suggestion in a file that could be
+  read.
 - ``partial``: only part of the configuration checks ran, and those found no
   blocking error. ``suews validate`` is not expected to end this way. If it
   does, the configuration has not passed, although the exit code is ``0``, so
@@ -126,7 +126,8 @@ files by default and leaves the forcing data out (``forcing="off"``), so its
 verdict is at most ``config_runnable``; pass ``forcing="on"`` with a YAML file
 path to evaluate ``run_ready``. ``accept=["sites[0].initial_states.grass.alb_id"]``
 applies the suggestions named in the list (see `Accepting chosen suggestions`_).
-For a loaded simulation,
+The changes are only in the report, unless you add ``write_outputs=True`` with a
+YAML file path to write them to ``updated_config.yml``. For a loaded simulation,
 :meth:`~supy.SUEWSSimulation.check_readiness` adds the forcing, run-period,
 restart and backend checks; note that it defaults to ``mode="dev"``, whereas
 ``suews validate`` (see :ref:`api_command_line`) and
@@ -251,14 +252,18 @@ are three cases:
   building height.
 
 **APPLIED UPDATES** shows what was written. Correct the errors in your file and
-run the command again. If the only error has a name itself, you can also accept
-that one first and then choose from the new report by running the command on
-``updated_config.yml``. That run writes ``updated_updated_config.yml`` and
-``report_updated_config.txt``.
+run the command again.
+
+If every error has a name itself, you can also accept those names first, in one
+command, and then choose from the new report by running the command on
+``updated_config.yml``. The second run writes ``updated_updated_config.yml`` and
+``report_updated_config.txt``. One mistake can be listed twice, once without a
+name, as for a missing ``enddls``: its one name is enough.
 
 ``--accept`` works with ``--dry-run``, where every file must have the suggestions
-that you name. Add ``--format json`` to see the accepted changes, because the text
-output of a dry run does not list them. ``--accept`` cannot be combined with
+that you name. Add ``--format json`` to see the accepted changes, or the warning
+that they were not made, because the text output of a dry run may list neither.
+``--accept`` cannot be combined with
 ``--science-fixes apply`` or ``off``.
 
 Output Files
@@ -351,10 +356,10 @@ while ``at site [1]`` gives the ``gridiv`` of the site. Numbers are shortened fo
 reading; the JSON output holds them in full.
 
 An error or warning may carry a suggested fix. ``Suggested fix (--science-fixes
-apply can make it)`` marks a change that the validator can make for you, and
-``Suggested fix (guidance)`` marks advice to follow by hand. If another blocking
-error remains in the file, an ``apply`` run may leave some changes unmade: check
-**APPLIED UPDATES** for what was written.
+apply can make it)`` marks a change that the validator can make for you, with that
+option or with ``--accept``, and ``Suggested fix (guidance)`` marks advice to
+follow by hand. If another blocking error remains in the file, an ``apply`` run may
+leave some changes unmade: check **APPLIED UPDATES** for what was written.
 
 Exit Codes
 ----------
@@ -427,8 +432,8 @@ Every finding has these keys:
 
 These keys appear only when they have something to say:
 
-- ``action_kind``: ``tool_apply`` when ``--science-fixes apply`` can make the
-  change, ``guidance`` when it is advice to follow by hand.
+- ``action_kind``: ``tool_apply`` when ``--science-fixes apply`` or ``--accept``
+  can make the change, ``guidance`` when it is advice to follow by hand.
 - ``accept_as``: the name of a change that a tool can make, to give to
   ``--accept``. It is left out once the change has been applied.
 - ``source``: where the proposed values come from.

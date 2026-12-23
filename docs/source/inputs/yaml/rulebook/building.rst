@@ -58,10 +58,10 @@ Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites
    * - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`
      - Warn when the heights given for the same buildings, or trees, do not match.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
-   * - :ref:`Clear unused setpoint inputs <validation-rule-setpoint-cleanup>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
+   * - :ref:`Clear unused setpoint inputs <validation-rule-setpoint-cleanup>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`
      - When STEBBS is active, removes the setpoint inputs the selected ``model.physics.stebbs.setpoint`` option does not use: with ``scheduled`` it proposes nulling the scalar ``setpoint_temperature_heating_air`` and ``setpoint_temperature_cooling_air``; with ``constant`` or ``dependent`` it proposes nulling the corresponding ``profile_setpoint_temperature_*`` profiles.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
-   * - :ref:`External heat capacity fix <validation-rule-rcmethod-capacity-fix>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
+   * - :ref:`External heat capacity fix <validation-rule-rcmethod-capacity-fix>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`
      - When STEBBS is active and ``model.physics.stebbs.capacitance`` is ``default``, proposes setting the archetype's external heat-capacity fractions of roof and wall, ``fraction_heat_capacity_roof_external`` and ``fraction_heat_capacity_wall_external``, to 0.5.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Facet albedos not checked <validation-rule-same-albedo>`
@@ -70,7 +70,7 @@ Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites
    * - :ref:`Facet emissivities not checked <validation-rule-same-emissivity>`
      - Advise when facet emissivities are not checked against the archetype.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
-   * - :ref:`Unused window or external-wall inputs <validation-rule-wwr-wall-window-cleanup>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
+   * - :ref:`Unused window or external-wall inputs <validation-rule-wwr-wall-window-cleanup>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`
      - When STEBBS is active, reads each site's ``building_archetype.ratio_window_to_wall``.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
 
@@ -454,7 +454,7 @@ Clear unused setpoint inputs
 
 .. container:: rulebook-meta
 
-   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`  Rule ID: ``setpoint_cleanup``
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`  Rule ID: ``setpoint_cleanup``
 
 *Applies when:* STEBBS active with unused setpoint scalars or profiles.
 
@@ -479,7 +479,7 @@ External heat capacity fix
 
 .. container:: rulebook-meta
 
-   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`  Rule ID: ``rcmethod_capacity_fix``
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`  Rule ID: ``rcmethod_capacity_fix``
 
 *Applies when:* STEBBS active and capacitance is default.
 
@@ -551,7 +551,7 @@ Unused window or external-wall inputs
 
 .. container:: rulebook-meta
 
-   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`  Rule ID: ``wwr_wall_window_cleanup``
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`  Rule ID: ``wwr_wall_window_cleanup``
 
 *Applies when:* STEBBS active with WWR == 0 or WWR == 1.
 

@@ -69,7 +69,7 @@ explanation in place without leaving the page.
    * - :bdg-success-line:`auto-fix`
      - Can apply a unique, non-physics fix automatically. Check ``applied_fix`` in your report to confirm whether a change was written.
    * - :bdg-primary-line:`suggest`
-     - Can propose a fix that changes physics or removes values. Applied only with ``suews validate --science-fixes apply``; check ``applied_fix`` in your report.
+     - Can propose a fix that changes physics or removes values. Applied only when you ask for it: ``suews validate --accept`` applies the suggestions that you name, and ``--science-fixes apply`` applies them all. Check ``applied_fix`` in your report.
    * - :bdg-secondary-line:`run-ready`
      - Also checks run-time inputs (forcing data, run period, restart files, or simulation backend), not just the YAML file.
 

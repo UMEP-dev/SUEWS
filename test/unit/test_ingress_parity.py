@@ -846,34 +846,6 @@ def test_malformed_sites(route, label, sites, tmp_path):
     assert data == yaml.safe_load(text)
 
 
-def test_older_schema_graph(tmp_path):
-    path = tmp_path / "in.yml"
-    path.write_text("a: &a [*a]", encoding="utf-8")
-    result = CliRunner().invoke(
-        cli,
-        [
-            "--dry-run",
-            "--schema-version",
-            "2026.5",
-            "--format",
-            "json",
-            str(path),
-        ],
-    )
-    assert result.exit_code == 1
-    errors = json.loads(result.stdout)["errors"]
-    # A refused document names no field (gh#2874); the file is the entry's own.
-    assert [(i["issue_code"], i["yaml_path"], i["code_name"]) for i in errors] == [
-        (
-            "document.invalid",
-            None,
-            "VALIDATION_FAILED",
-        )
-    ]
-    assert errors[0]["file"] == str(path)
-    assert "recursive alias" in errors[0]["message"]
-
-
 @pytest.mark.parametrize("merge", ["*model", "[*model]", "[*other, *model]"])
 def test_self_merge(merge):
     text = f"other: &other {{k: 1}}\nmodel: &model\n  <<: {merge}\n  name: example"
@@ -1080,17 +1052,6 @@ def test_sequence_key():
 
 def test_identity_member():
     _one_error(validate_config({"extra": {_Box(1)}}).issues, "A", "key")
-
-
-def test_older_table(tmp_path):
-    path = tmp_path / "in.yml"
-    path.write_text("a: &a [*a]", encoding="utf-8")
-    result = CliRunner().invoke(
-        cli, ["--dry-run", "--schema-version", "2026.5",
-              "--format", "table", str(path)], terminal_width=140,
-    )
-    assert result.exit_code == 1
-    assert result.stdout.count("document.invalid") == 1
 
 
 def test_experimental_table(tmp_path):

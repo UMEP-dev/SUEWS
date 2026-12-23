@@ -84,7 +84,6 @@ readiness verdict (``findings`` and ``rule_evaluations`` left out here):
 .. code-block:: text
 
     {
-      "schema_version": null,
       "files": [
         {
           "file": "path/to/config.yml",
@@ -99,11 +98,11 @@ readiness verdict (``findings`` and ``rule_evaluations`` left out here):
       "verdict": "cannot_run"
     }
 
-- ``schema_version`` echoes ``--schema-version`` and is ``null`` when that option is not given.
 - ``verdict`` is the worst verdict among the files, in the order ``incomplete``, ``cannot_run``, ``partial``,
   ``config_runnable``, ``run_ready``.
-- ``valid`` and ``is_valid`` only say that no blocking error was found. They are ``true`` for ``partial``, which a dry
-  run reports when ``--schema-version`` names an older schema and only the structure of the file was checked.
+- ``valid`` and ``is_valid`` only say that no blocking error was found. They would also be ``true`` for
+  ``partial``, where only part of the checks ran, so read ``verdict``. The check of a file against an older schema
+  (``validate_single_file`` with ``schema_version``) is the one that ends ``partial``.
 - Forcing checks are left out unless ``--forcing on`` is given, so the best verdict is otherwise ``config_runnable``.
 - A file that is missing or cannot be read has its own entry and error; the other files are still checked.
 

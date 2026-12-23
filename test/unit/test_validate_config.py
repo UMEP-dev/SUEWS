@@ -2515,6 +2515,21 @@ def test_dry_run_envelope_code_maps_engine_findings(
     assert code_name in {err.get("code_name") for err in errors}, errors
 
 
+def test_the_command_checks_against_the_current_schema_only(tmp_path: Path) -> None:
+    """``--schema-version`` let most unknown names pass, so it is gone (gh#3097)."""
+    from supy.cmd.validate_config import cli
+
+    path = tmp_path / "config.yml"
+    path.write_text("model: {}\n", encoding="utf-8")
+
+    result = CliRunner().invoke(
+        cli, ["--dry-run", "--schema-version", "2026.5", str(path)]
+    )
+
+    assert result.exit_code == 2
+    assert "No such option" in result.output
+
+
 def test_validate_single_file_reports_engine_findings(tmp_path: Path) -> None:
     """Errors are ``ValidationError`` with the engine's code in ``details``."""
     from supy.cmd.validate_config import validate_single_file

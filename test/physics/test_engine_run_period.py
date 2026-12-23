@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 
 from click.testing import CliRunner
+from conftest import model_step_forcing
 import numpy as np
 import pandas as pd
 import pyarrow as pa
@@ -58,57 +59,18 @@ def _sample_forcing_lines() -> list[str]:
     return [line for line in raw.splitlines() if line.strip()]
 
 
-def _write_hourly_and_5min_forcing(
-    work_dir: Path, start_row: int = 1, hours: int = 48
-) -> dict[str, Path]:
-    """Write paired hourly (60-min) and 5-minute forcing files spanning ``hours``."""
+def _hourly_forcing_text(start_row: int = 1, hours: int = 48) -> str:
+    """Return ``hours`` rows of the hourly sample forcing with its header."""
     lines = _sample_forcing_lines()
-    hourly_path = work_dir / "weather_60.txt"
-    hourly_path.write_text(
-        "\n".join([lines[0], *lines[start_row : start_row + hours]]) + "\n",
-        encoding="utf-8",
-    )
-
-    # Produce the exact 5-minute forcing series through SuPy's loader so both
-    # routes read the identical 5-minute file on the forcing clock.
-    cfg = _load_sample_config_dict()
-    control = cfg["model"]["control"]
-    control["forcing"]["file"] = hourly_path.name
-    control["start_time"] = None
-    control["end_time"] = None
-    bootstrap_path = work_dir / "_bootstrap.yml"
-    bootstrap_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
-    df5 = SUEWSSimulation(bootstrap_path).forcing.df.copy()
-    bootstrap_path.unlink()
-
-    header = lines[0].split()
-    col_map = {c.lower(): c for c in df5.columns}
-    out_lines = [" ".join(header)]
-    for _, row in df5.iterrows():
-        vals: list[str] = []
-        for col in header:
-            low = col.lower()
-            if low in {"iy", "id", "it", "imin"}:
-                vals.append(str(round(float(row[col_map[low]]))))
-            elif low in col_map:
-                v = float(row[col_map[low]])
-                if low == "pres" and np.isfinite(v) and v > -900.0:
-                    # Forcing files store pressure in kPa; in-memory df5 holds hPa.
-                    v /= 10.0
-                vals.append("-999" if not np.isfinite(v) or v <= -900.0 else f"{v:.6f}")
-            else:
-                vals.append("-999")
-        out_lines.append(" ".join(vals))
-
-    fivemin_path = work_dir / "weather_5.txt"
-    fivemin_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
-    return {"60": hourly_path, "5": fivemin_path}
+    return "\n".join([lines[0], *lines[start_row : start_row + hours]]) + "\n"
 
 
 @pytest.fixture(scope="module")
-def paired_48h_forcing(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
-    """Generate the shared 48-hour hourly and 5-minute forcing files once."""
-    return _write_hourly_and_5min_forcing(tmp_path_factory.mktemp("forcing48h"))
+def forcing_48h(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Write the shared 48-hour forcing file at the model timestep once."""
+    path = tmp_path_factory.mktemp("forcing48h") / "weather_5.txt"
+    path.write_text(model_step_forcing(_hourly_forcing_text()), encoding="utf-8")
+    return path
 
 
 def _copy_forcing(src: Path, dest_dir: Path) -> str:
@@ -187,7 +149,6 @@ def _run_engine_cli(binary: Path, resolved_path: Path) -> subprocess.CompletedPr
 
 
 @pytest.mark.e2e
-@pytest.mark.parametrize("resolution", ["60", "5"])
 @pytest.mark.parametrize(
     (
         "case_name",
@@ -267,8 +228,7 @@ def _run_engine_cli(binary: Path, resolved_path: Path) -> subprocess.CompletedPr
 )
 def test_engine_and_public_routes_match_across_period_cases(
     tmp_path: Path,
-    paired_48h_forcing: dict[str, Path],
-    resolution: str,
+    forcing_48h: Path,
     case_name: str,
     start_time: str | None,
     end_time: str | None,
@@ -278,21 +238,21 @@ def test_engine_and_public_routes_match_across_period_cases(
 ):
     """Engine and Python routes select identical timestamps and fluxes across a 48h span."""
     binary = _locate_suews_engine()
-    forcing_name = _copy_forcing(paired_48h_forcing[resolution], tmp_path)
+    forcing_name = _copy_forcing(forcing_48h, tmp_path)
 
     source_path, resolved_path, out_dir = _write_case_configs(
         tmp_path,
         forcing_name,
         start_time=start_time,
         end_time=end_time,
-        output_dir=tmp_path / f"engine_out_{resolution}_{case_name}",
+        output_dir=tmp_path / f"engine_out_{case_name}",
     )
 
     sim = SUEWSSimulation(source_path)
     py_df = sim.run().df.droplevel("grid")["SUEWS"][list(CHECK_VARS)]
 
     res = _run_engine_cli(binary, resolved_path)
-    assert res.returncode == 0, f"{resolution}/{case_name}: {res.stderr}"
+    assert res.returncode == 0, f"{case_name}: {res.stderr}"
     eng_df = _read_engine_arrow(out_dir / "suews_output.arrow")
 
     assert len(eng_df) == expected_rows == len(py_df)
@@ -306,7 +266,58 @@ def test_engine_and_public_routes_match_across_period_cases(
             py_df[var].to_numpy(),
             rtol=1e-9,
             atol=1e-9,
-            err_msg=f"{resolution}/{case_name}: {var} diverged between routes",
+            err_msg=f"{case_name}: {var} diverged between routes",
+        )
+
+
+@pytest.mark.e2e
+def test_engine_refuses_hourly_forcing_and_matches_supy_once_prepared(tmp_path: Path):
+    """SuPy prepares hourly forcing; the engine runs the prepared file alike.
+
+    The two copies of forcing preparation had drifted apart, so the engine no
+    longer resamples: it names both steps and points to SuPy instead. The late
+    start checks that both routes also cut the prepared rows alike.
+    """
+    start_time, end_time = "2012-01-01 12:05", "2012-01-02 12:00"
+    binary = _locate_suews_engine()
+    hourly_text = _hourly_forcing_text()
+    (tmp_path / "hourly.txt").write_text(hourly_text, encoding="utf-8")
+    (tmp_path / "prepared.txt").write_text(
+        model_step_forcing(hourly_text), encoding="utf-8"
+    )
+
+    source_path, resolved_path, out_dir = _write_case_configs(
+        tmp_path, "hourly.txt", start_time=start_time, end_time=end_time
+    )
+    py_df = (
+        SUEWSSimulation(source_path)
+        .run()
+        .df.droplevel("grid")["SUEWS"][list(CHECK_VARS)]
+    )
+    refused = _run_engine_cli(binary, resolved_path)
+    assert refused.returncode != 0
+    for needle in (
+        "2012-01-01 01:00:00 and 2012-01-01 02:00:00 are 3600 s apart",
+        "`model.control.tstep` is 300 s",
+        "suews run <config>",
+        "tstep_mod=300",
+    ):
+        assert needle in refused.stderr
+    assert not out_dir.exists()
+
+    _, eng_df = _run_engine_frame(
+        binary,
+        tmp_path,
+        "prepared.txt",
+        start_time=start_time,
+        end_time=end_time,
+        out_dir=out_dir,
+    )
+    assert len(eng_df) == 288
+    assert eng_df.index.equals(py_df.index)
+    for var in CHECK_VARS:
+        np.testing.assert_allclose(
+            eng_df[var].to_numpy(), py_df[var].to_numpy(), rtol=1e-9, atol=1e-9
         )
 
 
@@ -334,11 +345,11 @@ def _run_engine_frame(
 @pytest.mark.e2e
 def test_late_start_negative_controls_against_ignoring_period_and_post_run_cropping(
     tmp_path: Path,
-    paired_48h_forcing: dict[str, Path],
+    forcing_48h: Path,
 ):
     """Prove pre-kernel slicing: late start differs from post-run cropping of full run."""
     binary = _locate_suews_engine()
-    forcing_name = _copy_forcing(paired_48h_forcing["60"], tmp_path)
+    forcing_name = _copy_forcing(forcing_48h, tmp_path)
 
     _, full_df = _run_engine_frame(
         binary,
@@ -352,7 +363,7 @@ def test_late_start_negative_controls_against_ignoring_period_and_post_run_cropp
 
     late_dir = tmp_path / "late"
     late_dir.mkdir()
-    _copy_forcing(paired_48h_forcing["60"], late_dir)
+    _copy_forcing(forcing_48h, late_dir)
     late_source, eng_late = _run_engine_frame(
         binary,
         late_dir,
@@ -403,13 +414,15 @@ def test_leap_day_cross_route_parity_on_longer_forcing_span(tmp_path: Path):
         for idx, line in enumerate(lines[1:], start=1)
         if line.split()[:4] == ["2012", "59", "1", "0"]
     )
-    forcing_files = _write_hourly_and_5min_forcing(
-        tmp_path, start_row=leap_start, hours=72
+    forcing_name = "leap_5.txt"
+    (tmp_path / forcing_name).write_text(
+        model_step_forcing(_hourly_forcing_text(leap_start, hours=72)),
+        encoding="utf-8",
     )
 
     source_path, resolved_path, out_dir = _write_case_configs(
         tmp_path,
-        forcing_files["60"].name,
+        forcing_name,
         start_time="2012-02-29",
         end_time="2012-02-29",
         output_dir=tmp_path / "out_leap",
@@ -448,13 +461,13 @@ def test_leap_day_cross_route_parity_on_longer_forcing_span(tmp_path: Path):
 )
 def test_full_valid_source_regression_on_representative_clocks(
     tmp_path: Path,
-    paired_48h_forcing: dict[str, Path],
+    forcing_48h: Path,
     clock: str,
     timezone: float,
 ):
     """Both ``suews run`` and ``suews-engine run`` honour bounds on the forcing clock."""
     binary = _locate_suews_engine()
-    forcing_name = _copy_forcing(paired_48h_forcing["60"], tmp_path)
+    forcing_name = _copy_forcing(forcing_48h, tmp_path)
 
     pub_out = tmp_path / "public_out"
     eng_out = tmp_path / "engine_out"
@@ -513,11 +526,11 @@ def test_full_valid_source_regression_on_representative_clocks(
 @pytest.mark.e2e
 def test_utc_nonzero_timezone_shifts_physics_without_shifting_forcing_clock_bounds(
     tmp_path: Path,
-    paired_48h_forcing: dict[str, Path],
+    forcing_48h: Path,
 ):
     """Under UTC forcing, changing timezone shifts solar/diurnal physics, not bounds."""
     binary = _locate_suews_engine()
-    forcing_name = _copy_forcing(paired_48h_forcing["60"], tmp_path)
+    forcing_name = _copy_forcing(forcing_48h, tmp_path)
 
     frames = []
     for tag, tz in (("plus575", 5.75), ("minus350", -3.5)):
@@ -597,7 +610,7 @@ def test_utc_nonzero_timezone_shifts_physics_without_shifting_forcing_clock_boun
 )
 def test_engine_rejects_invalid_and_uncovered_periods_without_writing_outputs(
     tmp_path: Path,
-    paired_48h_forcing: dict[str, Path],
+    forcing_48h: Path,
     label: str,
     start_time,
     end_time,
@@ -605,7 +618,7 @@ def test_engine_rejects_invalid_and_uncovered_periods_without_writing_outputs(
 ):
     """Invalid or uncovered bounds fail with field-specific errors and zero files created."""
     binary = _locate_suews_engine()
-    forcing_name = _copy_forcing(paired_48h_forcing["60"], tmp_path)
+    forcing_name = _copy_forcing(forcing_48h, tmp_path)
 
     # Start from a valid resolved YAML, then patch start_time / end_time directly
     # so malformed YAML shapes reach the native binary unchanged.
@@ -657,10 +670,10 @@ def _assert_outside_buffer_chunk_runs(
 
 def test_direct_buffer_and_high_level_override_semantics_preserved(
     tmp_path: Path,
-    paired_48h_forcing: dict[str, Path],
+    forcing_48h: Path,
 ):
     """Direct-buffer chunks and SUEWSSimulation.run() overrides remain unaffected."""
-    forcing_name = _copy_forcing(paired_48h_forcing["60"], tmp_path)
+    forcing_name = _copy_forcing(forcing_48h, tmp_path)
     source_path, _, _ = _write_case_configs(
         tmp_path,
         forcing_name,

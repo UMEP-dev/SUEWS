@@ -25,7 +25,7 @@ from __future__ import annotations
 import difflib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -47,7 +47,7 @@ if TYPE_CHECKING:  # pragma: no cover - import only for annotations (cycle at ru
 PathLike = Union[str, Path]
 
 #: Why a run ended before its checks (``ValidationReport._stop``).
-StopReason = Literal["unread", "refused", "policy", "internal"]
+StopReason = Literal["unread", "refused", "policy", "selection", "internal"]
 
 SEVERITY_ERROR = "ERROR"
 SEVERITY_WARNING = "WARNING"
@@ -215,7 +215,8 @@ class Issue:
     ``changes`` lists the writes that carry out a suggestion, one mapping per
     field, and ``source`` says where the values come from. A suggestion with
     changes is one a tool can apply; any other is guidance (``action_kind``).
-    On an applied fix, ``changes`` lists what was written.
+    On an applied fix, ``changes`` lists what was written. ``accept_as`` is
+    the name that accepts the suggestion on its own.
     """
 
     phase: str
@@ -234,6 +235,7 @@ class Issue:
     also_reported_by: tuple[str, ...] = field(default=(), kw_only=True)
     source: str | None = field(default=None, kw_only=True)
     changes: tuple[dict[str, Any], ...] = field(default=(), kw_only=True)
+    accept_as: str | None = field(default=None, kw_only=True)
     #: The ``ErrorCode`` name the CLI envelope reports when this finding is an
     #: error, for a model-check finding whose envelope code depends on how the
     #: model check refused the input rather than on the problem (``None``: the
@@ -348,6 +350,8 @@ class Issue:
         }
         if self.action_kind is not None:
             out["action_kind"] = self.action_kind
+        if self.accept_as is not None and self.action_kind == "tool_apply":
+            out["accept_as"] = self.accept_as
         if self.source is not None:
             out["source"] = self.source
         if self.changes:
@@ -549,7 +553,8 @@ class ValidationReport:
     #: Why the run ended before its checks, or ``None`` when they ran:
     #: ``"unread"`` (the file could not be read, or parsed as YAML),
     #: ``"refused"`` (the entry refused the document it read), ``"policy"``
-    #: (a policy stop) or ``"internal"`` (an error inside the validator).
+    #: (a policy stop), ``"selection"`` (a suggestion to accept is not one of
+    #: this file's) or ``"internal"`` (an error inside the validator).
     _stop: StopReason | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -853,7 +858,7 @@ def _match_written_prefix(
     return None
 
 
-def _rewrite_one_path(
+def rewrite_path(
     yaml_path: str,
     written_paths: Mapping[str, str],
     *,
@@ -908,18 +913,70 @@ def _rewrite_one_path(
     return hit[0] + hit[1]
 
 
+#: Rules whose findings already carry the path as the user wrote it.
+_WRITTEN_PATH_RULES = frozenset({"spelling_clash", "schema_version"})
+
+
+def drop_findings_within(phases: Sequence[PhaseReport], places: Iterable[str]) -> None:
+    """Drop the findings at or below *places*, which are reported already.
+
+    The paths compared are those of the document checked, so this runs before
+    :func:`rewrite_written_paths`.
+    """
+    from ..applicability import (  # ruff: ignore[import-outside-top-level]
+        canonical_switch_path,
+    )
+
+    def steps(path: str) -> list[str]:
+        # The switch of a block, as in ``stebbs.enabled``, has a name of its own.
+        path = path.encode("ascii", "backslashreplace").decode("ascii")
+        return _BRACKET_INDEX_RE.sub(r".\1", canonical_switch_path(path)).split(".")
+
+    reported = [steps(place) for place in places]
+    if not reported:
+        return
+
+    def is_reported(issue: Issue) -> bool:
+        path = public_yaml_path(issue.yaml_path, site_index=issue.site_index, rooted=issue._rooted)
+        if not path or issue.rule_id in _WRITTEN_PATH_RULES:
+            return False
+        return any(steps(path)[: len(place)] == place for place in reported)
+
+    for phase_rep in phases:
+        kept: list[Issue] = []
+        dropped: dict[str, int] = {}
+        for issue in phase_rep.issues:
+            if is_reported(issue):
+                rule_id = (issue.rule_id or "").strip()
+                dropped[rule_id] = dropped.get(rule_id, 0) + 1
+            else:
+                kept.append(issue)
+        if dropped:
+            phase_rep.issues = kept
+            _decrement_phase_evaluations(phase_rep, dropped)
+
+
 def rewrite_written_paths(
     phases: Sequence[PhaseReport],
     written_paths: Mapping[str, str],
 ) -> None:
-    """Rewrite finding paths in *phases* to the user's authored public aliases."""
+    """Rewrite the paths of findings, and of their changes, to those the user wrote."""
     if not written_paths:
         return
     for phase_rep in phases:
         for issue in phase_rep.issues:
-            if not issue.yaml_path or issue.rule_id == "spelling_clash":
+            issue.changes = tuple(
+                {
+                    **change,
+                    "yaml_path": rewrite_path(
+                        change["yaml_path"], written_paths, site_index=issue.site_index
+                    ),
+                }
+                for change in issue.changes
+            )
+            if not issue.yaml_path or issue.rule_id in _WRITTEN_PATH_RULES:
                 continue
-            rewritten = _rewrite_one_path(
+            rewritten = rewrite_path(
                 issue.yaml_path,
                 written_paths,
                 site_index=issue.site_index,
@@ -936,12 +993,14 @@ def rewrite_written_paths(
                 blocked_by = rec.get("blocked_by")
                 if not blocked_by:
                     continue
-                rewritten_paths = [
-                    _rewrite_one_path(path, written_paths, site_index=None)
-                    if isinstance(path, str) and path
-                    else path
-                    for path in blocked_by
-                ]
+                rewritten_paths = list(
+                    dict.fromkeys(
+                        rewrite_path(path, written_paths, site_index=None)
+                        if isinstance(path, str) and path
+                        else path
+                        for path in blocked_by
+                    )
+                )
                 if rewritten_paths != list(blocked_by):
                     rec["blocked_by"] = rewritten_paths
 

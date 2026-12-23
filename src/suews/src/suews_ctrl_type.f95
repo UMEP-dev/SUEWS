@@ -98,7 +98,7 @@ MODULE module_ctrl_type
       REAL(KIND(1D0)) :: z = 0.0D0 ! measurement height [m]
       REAL(KIND(1D0)) :: z0m_in = 0.0D0 ! roughness length for momentum [m]
       REAL(KIND(1D0)) :: zdm_in = 0.0D0 ! zero-plane displacement [m]
-      REAL(KIND(1D0)) :: pipecapacity = 0.0D0 ! capacity of pipes to transfer water [mm]
+      REAL(KIND(1D0)) :: pipecapacity = 0.0D0 ! capacity of pipes to transfer water [mm h-1]
       REAL(KIND(1D0)) :: runofftowater = 0.0D0 ! fraction of above-ground runoff flowing to water surface during flooding [-]
       REAL(KIND(1D0)) :: CO2PointSource = 0.0D0 ! whole-grid CO2 point-source emission [kg C day-1]
       REAL(KIND(1D0)) :: flow_change = 0.0D0 ! Difference in input and output flows for water surface

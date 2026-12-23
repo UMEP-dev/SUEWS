@@ -26,6 +26,7 @@ Rules for numerical comparisons, test validation, and diagnostic investigations.
 3. **Trace every public execution path before declaring a fix complete.** When a behavioural contract changes, verify the recommended API, deprecated APIs, and any unchecked/bypass mode separately. Shared validators are not enough unless every public path actually reaches them.
    - For configuration behaviour, cover equivalent input forms explicitly: YAML path, in-memory mapping/dict, direct config object, and any documented update/patch API.
    - If a public path accepts raw mappings, include at least one regression that exercises schema coercion/normalisation (for example renamed keys, readable physics names, `RefValue` fields, or defaults) and one ordinary collection field. This catches bypasses of Pydantic validators and list-specific special cases.
+   - The configuration validator is an exception to the two points above: tests of a rule or a spelling are not repeated for each path or input form, and `patterns.md`, "One rule, one row", says where each is tested. The paths that reach a changed rule are still traced, because loading a configuration and handing it to the engine call checks of their own. [procedure: Principle 1]
    - When a path intentionally bypasses validation, assert the bypass semantics directly and name the bypass in the test.
 
 ## When results look unexpected

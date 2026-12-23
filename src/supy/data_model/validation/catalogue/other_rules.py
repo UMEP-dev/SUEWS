@@ -68,6 +68,7 @@ from ..rules.site_kernels import (
     scalar_value_code,
 )
 from ..rules.typed_view import (
+    Kind,
     TypedConfigView,
     as_float as _as_float,
     classify_entry,
@@ -419,6 +420,7 @@ def _specialist_errors(context, view):
             "sites.*.gridiv",
             "model.physics.{emissions,laimethod,net_radiation,roughness_sublayer,"
             "snow_use,soil_moisture,storage_heat}",
+            "sites.*.initial_states.{evetr,dectr,grass,bsoil}.{snowfrac,snowpack}",
         ),
         *property_paths(
             "land_cover.<land>.storage_drain_params.drain_eq",
@@ -533,13 +535,18 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
       positive capacity is kept and reported as a dry start (warning). When
       the capacity is below 10 mm, zero included, a null value or one above
       the capacity (including the 150 mm default of an omitted value) is an
-      error that needs user input.
+      error that needs user input. A store from a saved state is an error
+      only above the capacity and with snow on, as described below; with snow
+      off the model moves the excess to runoff.
     - The soil store capacity of a surface with cover must not be negative.
       This applies to the paved, building, evergreen, deciduous, grass and
       bare soil surfaces, not to water, whose soil store is not used.
     - With snow on, the soil store that a paved or building surface starts
-      with must not exceed the capacity of that surface. ``--science-fixes
-      apply`` lowers it to a capacity of at least 10 mm.
+      with must not exceed the capacity of that surface. The same holds for
+      an evergreen-tree, deciduous-tree, grass or bare soil surface that
+      starts fully covered by snow (``snowfrac`` 1 and ``snowpack`` above
+      zero). ``--science-fixes apply`` lowers the store to a capacity of at
+      least 10 mm.
     """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
@@ -757,9 +764,8 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                             site_gridid,
                             sfr_value,
                             snow_on=snow_on,
-                            fixes_applied=(
-                                str(context.effective_fixes).lower() == "apply"
-                            ),
+                            fixes_applied=context.fixes_starting_values,
+                            saved=context.judges_saved(site),
                         )
                     )
 
@@ -1613,10 +1619,34 @@ SOILSTORE_OMITTED_DEFAULT_MM = float(
 )
 
 
-#: Surfaces that keep an initial ``soilstore`` above the capacity with snow on.
-#: Without snow the excess goes to runoff, and so it does with snow on the
-#: vegetated and bare soil surfaces, unless they start fully snow covered.
+#: Surfaces that keep an initial ``soilstore`` above the capacity with snow on,
+#: whatever their snow cover. The vegetated and bare soil surfaces keep it only
+#: where they start fully snow covered; otherwise the excess goes to runoff, as
+#: it does on every surface without snow.
 _SNOW_KEEPS_EXCESS_SOILSTORE = frozenset({"paved", "bldgs"})
+
+
+def _starts_fully_snow_covered(surf_state: Mapping) -> bool:
+    """Return whether a surface starts with a snowpack that covers all of it.
+
+    An omitted field takes the model default. A null or unreadable one is left
+    to its own checks and does not count as full cover.
+    """
+    snowfrac, snowpack = (
+        read_field(
+            surf_state,
+            name,
+            Kind.FLOAT,
+            default=SurfaceInitialState.model_fields[name].default,
+        ).or_none()
+        for name in ("snowfrac", "snowpack")
+    )
+    return (
+        snowfrac is not None
+        and snowfrac >= 1.0
+        and snowpack is not None
+        and snowpack > 0.0
+    )
 
 
 def _check_initial_soilstore(
@@ -1629,6 +1659,7 @@ def _check_initial_soilstore(
     *,
     snow_on: bool,
     fixes_applied: bool,
+    saved: bool,
 ) -> list[ValidationResult]:
     """Check one active non-water surface's initial ``soilstore`` against capacity.
 
@@ -1640,11 +1671,14 @@ def _check_initial_soilstore(
     10 mm (zero included), a null value or one above the capacity, including
     the 150 mm default of an omitted value, cannot be repaired automatically
     and is reported as ``needs_input``; capacities of at least 10 mm are left
-    to the ``soilstore_initialisation`` planner, except on paved and building
-    surfaces with *snow_on*, where a store above the capacity stops the run
-    and is an error too, unless *fixes_applied* lets the planner lower it. The
-    omitted default is evaluated so YAML and
-    materialised model inputs agree.
+    to the ``soilstore_initialisation`` planner. With *snow_on*, a store above
+    the capacity stops the run on paved and building surfaces, and on the other
+    surfaces that start fully snow covered; there it is an error too, unless
+    *fixes_applied* lets the planner lower it. The omitted default is evaluated
+    so YAML and materialised model inputs agree.
+
+    A *saved* store is no value to initialise or repair, so it is an error only
+    with *snow_on*, as above; with snow off the model moves the excess to runoff.
     """
     cap_entry = next(
         (
@@ -1709,7 +1743,7 @@ def _check_initial_soilstore(
         if omitted
         else ""
     )
-    if condition in {"needs_input", "zero_capacity"}:
+    if condition in {"needs_input", "zero_capacity"} and not saved:
         current_label = "null" if current.state == "null" else f"{cur_val:g} mm"
         return [
             *results,
@@ -1740,11 +1774,12 @@ def _check_initial_soilstore(
             )
         ]
 
+    always_kept = surface_type in _SNOW_KEEPS_EXCESS_SOILSTORE
     if (
         snow_on
-        and surface_type in _SNOW_KEEPS_EXCESS_SOILSTORE
         and cur_val is not None
         and cur_val > cap_val
+        and (always_kept or _starts_fully_snow_covered(surf_state))
     ):
         # ``soilstore_initialisation`` lowers the store on request. An error
         # here would keep it from running, so it is only announced then.
@@ -1754,6 +1789,11 @@ def _check_initial_soilstore(
             f"Surface '{surface_type}' has initial {state_key} "
             f"{cur_val:g} mm{provenance_note} above soil_store_capacity="
             f"{cap_val:g} mm."
+        )
+        where_kept = (
+            "With snow on"
+            if always_kept
+            else "Where the surface starts fully covered by snow (snowfrac 1)"
         )
         return [
             *results,
@@ -1767,7 +1807,7 @@ def _check_initial_soilstore(
                 message=(
                     f"{excess} It will be lowered to the capacity."
                     if will_be_lowered
-                    else f"{excess} With snow on, the model does not move the "
+                    else f"{excess} {where_kept}, the model does not move the "
                     "excess on this surface to runoff, and the run stops."
                 ),
                 suggested_value=(

@@ -506,14 +506,17 @@ contract, add a test at the lowest level that can express it" is.
 
 Levels, and what each one owns:
 
-- **Config/validator contracts** -> test through `SUEWSConfig.from_yaml` /
-  `from_dict` (or the CLI). A validation rule's contract is "this YAML is
-  rejected with a message the user can act on" -- not the return value of a
-  private `_validate_*` method on a stub.
-- **Pipeline behaviour** (Phase A/B/C processing) -> real user-shaped YAML
-  through the pipeline entry points, asserting the surfaced report/error.
-  Invoking one internal rule at a time is unit scaffolding, acceptable only
-  in addition to at least one surface-level witness for the same rule.
+- **Config/validator contracts** -> test through `supy.validate_config`,
+  `SUEWSConfig.from_yaml` / `from_dict` or the CLI. A validation rule's
+  contract is "this YAML is rejected with a message the user can act on" -- not
+  the return value of a private `_validate_*` method on a stub. Calling one
+  internal rule at a time is acceptable only in addition to at least one
+  surface-level witness for the same rule; its row in the rule table is such a
+  witness when it runs `supy.validate_config`. "One rule, one row" below says where
+  a rule, an entry point and a spelling are tested. [procedure: Principle 1]
+- **What a validation run reports and writes** -> real user-shaped YAML through
+  `suews validate` or `supy.validate_config`, asserting the report and the
+  files it leaves. [procedure: Principle 1]
 - **Model physics** -> a model run with tolerance-based assertions
   (`test/physics/`, `test_sample_output.py`).
 - **Adaptor layers** (CLI wrapping supy; MCP wrapping the CLI) -> assert
@@ -521,6 +524,49 @@ Levels, and what each one owns:
   Do not re-test the wrapped layer's outcomes; those belong to that layer's
   own tests. (MCP delegation tests under `test/unit/test_tool_*.py` are the reference implementation of this style.)
 - **Pure helpers** (public, no I/O) -> plain unit tests are correct.
+
+### One rule, one row
+
+The validator is made of rules, of functions that read a field in any of its spellings,
+and of entry points that run the rules. Each of the three is tested on its own, and no
+test multiplies one by another. [decision: software maintainer, 2026-12-22] The one
+exception is the rule table, where a case can hold each site a second time with its
+numbers as text.
+[fact: git grep -n "with its numbers as text" test/unit/test_validator_rule_catalogue.py]
+
+- **A rule** has one row in the rule table
+  (`test/unit/test_validator_rule_catalogue.py`: `RULE_CASES`, or `DIAGNOSTIC_CASES`
+  for a rule of kind `diagnostic`). [decision: software maintainer, 2026-12-22]
+  [fact: git grep -n "^RULE_CASES: dict\|^DIAGNOSTIC_CASES: dict" test/unit/test_validator_rule_catalogue.py]
+- **A spelling** (an old name, a value under `value:`, a number as text, an option's old
+  number) is tested on the function that resolves or refuses it, and not again for each
+  rule that reads the field. [decision: software maintainer, 2026-12-22] A reviewer
+  checks that a rule reads its fields through such a function. [procedure: Principle 1]
+- **An entry point** that runs the whole catalogue, such as `suews validate`, has one test
+  that shows that it does, and a rule is not tested again at each entry point.
+  [decision: software maintainer, 2026-12-22]
+- **A new test file** that runs the validator says why a row of the rule table is not
+  enough. [decision: software maintainer, 2026-12-22]
+
+What else the issue or the review of a rule asks to show
+(`.claude/rules/python/validation-rules.md`) is a test beside the row.
+Loading a configuration (`SUEWSConfig`) and handing it to the engine
+(`validate_for_engine`) do not run the whole catalogue, but checks of their own and some
+of its rules [fact: git grep -n "judge_model(self" src/supy/data_model/core/config.py].
+What they refuse is tested there, also when a rule of the catalogue refuses the same.
+[procedure: Principle 1]
+
+To find a test that is missing, or one that only repeats others, break the lines in
+question on purpose, one at a time, and see which tests fail. A pull request that
+removes a test says what still protects the behaviour; whether it may change code as
+well is in `.claude/rules/autonomous-workflow.md`, "Gates". [procedure: Principle 1, 3]
+
+The price: a fault that shows only in one combination, although every part passes its own
+test, goes unnoticed. When one is found, its correction brings one test that fails without
+it, beside the tests of the part that was wrong; if it reached a user, the maintainer looks
+at the decision again. [procedure: Principle 1, 2]
+
+### Constructions to avoid
 
 Banned test constructions (each has produced real dead weight here):
 
@@ -817,6 +863,7 @@ When a change tightens an input contract, add explicit regressions for all relev
 - `NaN` / missing values
 
 If the feature is available through more than one public API, include at least one regression per API path. Covering only the modern interface is not enough if deprecated or legacy entry points still exist.
+For the configuration validator, "One rule, one row" above says where a rule, a spelling and an entry point are tested; invalid values such as those listed here are tests beside the row. [procedure: Principle 1]
 
 ---
 

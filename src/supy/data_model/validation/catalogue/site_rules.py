@@ -76,7 +76,7 @@ from ..rules.site_kernels import (
     site_scheme_scalar_code,
 )
 from ..rules.typed_view import SiteView, TypedConfigView, as_float, surface_fraction
-from .physics_rules import initial_dectr_porosity, seasonal_dectr_porosities
+from .physics_rules import initial_dectr_porosity, porosity_note, seasonal_dectr_porosities
 from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationContext, ValidationResult
 
@@ -552,7 +552,11 @@ def _computed_roughness(
 
 
 def _check_computed_roughness(
-    site: SiteView, z: float, method: int, fai_modelled: bool
+    context: ValidationContext,
+    site: SiteView,
+    z: float,
+    method: int,
+    fai_modelled: bool,
 ) -> ValidationResult | None:
     """Compare ``z`` with the highest limit over the porosity the trees can reach.
 
@@ -586,18 +590,14 @@ def _check_computed_roughness(
     limit, porosity, zdm, z0m = max(candidates, key=lambda item: item[0])
     if z > limit:
         return None
-    season = (
-        ""
-        if porosity == initial
-        else f" once the porosity of the deciduous trees reaches {porosity:.2g}"
-    )
     return _error(
         site,
         "z",
         "forcing.height_below_canopy",
         f"{site.model_name}: forcing height z ({z:g}) must lie above the displacement "
         f"height ({zdm:.4g} m) by more than the roughness length ({z0m:.4g} m), which "
-        f"the model computes from the buildings and trees of the site{season}; z must "
+        f"the model computes from the buildings and trees of the site"
+        f"{porosity_note(context, site, porosity)}; z must "
         f"exceed {math.ceil(limit * 100.0) / 100.0:g}",
     )
 
@@ -677,7 +677,7 @@ def validate_forcing_height_above_computed_roughness(
         z = as_float(_field_value(props, "site", "z")) if props else None
         if z is None:
             continue
-        finding = _check_computed_roughness(site, z, method, fai_modelled)
+        finding = _check_computed_roughness(context, site, z, method, fai_modelled)
         if finding is not None:
             results.append(finding)
     return results

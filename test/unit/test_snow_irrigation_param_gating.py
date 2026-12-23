@@ -7,8 +7,7 @@ the engine YAML. ``snowpack_limit`` and ``irrigation_fraction`` carry
 defaults but accepted an explicit null with the same effect. Each
 configuration loaded and was refused only by the engine bridge at run time
 (``yaml_config.rs``). Each is now rejected where the selected scheme reads it,
-and still accepted where it does not (gh#2363), as recorded in
-``known_mutation_gaps.json``.
+and still accepted where it does not (gh#2363).
 
 Each case perturbs one of the physics anchors used by the adversarial
 mutation harness through ``SUEWSConfig.from_dict``; one case per family also

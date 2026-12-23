@@ -10,19 +10,22 @@ kinds of problem names each kind, and no finding can carry a code that
 from __future__ import annotations
 
 import ast
-import json
 from pathlib import Path
 import re
 from typing import Any
 
-from click.testing import CliRunner
 from edited_sample import sample_with
 import pytest
 import yaml
 
-from supy.cmd.validate_config import cli
+from supy.cmd.validate_render import render
 from supy.data_model.core import SUEWSConfig
-from supy.data_model.validation import problem_codes, validate_config
+from supy.data_model.validation import (
+    ValidationOptions,
+    problem_codes,
+    validate,
+    validate_config,
+)
 from supy.data_model.validation.applicability import inspect_switches
 from supy.data_model.validation.catalogue.rules_core import (
     RulesRegistry,
@@ -42,116 +45,149 @@ NAN = float("nan")
 SPARTACUS = {"spartacus": {"ldown": "air"}}
 _PHYSICS = "model.physics"
 _SITE = "sites[0].properties"
+_COVER = f"{_SITE}.land_cover"
 _STATES = "sites[0].initial_states"
 _HEAT = f"{_SITE}.anthropogenic_emissions.heat"
 
 
-#: What the values below need switched on, and for each path the values to try there
-#: with the one code that every check must give them.
-_REFUSED: list[tuple[dict[str, Any], dict[str, list[tuple[Any, str]]]]] = [
+#: What the values below need switched on, and for each path the rule that speaks for
+#: all checks there, with the values to try and the one code each must get.
+_REFUSED: list[tuple[dict[str, Any], dict[tuple[str, str], list[tuple[Any, str]]]]] = [
     (
-        {f"{_PHYSICS}.snow": "enabled", f"{_PHYSICS}.net_radiation": SPARTACUS},
+        {f"{_PHYSICS}.snow": "enabled"},
         {
-            f"{_SITE}.lat": [
+            (f"{_SITE}.lat", "geographic"): [
                 (None, "field.missing"),
                 (NAN, "value.not_finite"),
                 ("north", "value.wrong_type"),
                 (10**400, "value.not_finite"),
             ],
-            f"{_SITE}.lng": [(NAN, "value.not_finite")],
-            f"{_SITE}.z": [("x", "value.wrong_type")],
-            f"{_SITE}.z0m_in": [
+            (f"{_SITE}.lng", "geographic"): [(NAN, "value.not_finite")],
+            (f"{_SITE}.z", "forcing_height"): [("x", "value.wrong_type")],
+            (f"{_SITE}.z0m_in", "site_required_scheme_fields"): [
                 (None, "field.needed_by_scheme"),
                 (..., "field.needed_by_scheme"),
             ],
-            f"{_SITE}.no_such_field": [(NAN, "field.unknown")],
-            f"{_SITE}.conductance.g_max": [(None, "field.missing")],
-            f"{_HEAT}.ahprof_24hr.holiday": [(..., "field.needed_by_scheme")],
-            f"{_SITE}.land_cover.paved.sfr": [
+            (f"{_SITE}.no_such_field", "pydantic_model"): [(NAN, "field.unknown")],
+            (f"{_SITE}.conductance.g_max", "conductance_parameters_present"): [
+                (None, "field.missing")
+            ],
+            (f"{_HEAT}.ahprof_24hr.holiday", "pydantic_model"): [
+                (..., "field.needed_by_scheme")
+            ],
+            (f"{_COVER}.paved.sfr", "land_cover"): [
                 (NAN, "value.not_finite"),
                 ("abc", "value.wrong_type"),
                 (True, "value.wrong_type"),
-                (None, "field.missing"),
             ],
-            f"{_SITE}.land_cover.paved.ohm_threshold_summer_winter": [
+            (f"{_COVER}.paved.sfr", "schema_completeness"): [(None, "field.missing")],
+            (f"{_COVER}.paved.ohm_threshold_summer_winter", "land_cover"): [
                 (None, "field.needed_by_scheme")
             ],
-            f"{_SITE}.land_cover.bldgs.faibldg": [
+            (f"{_COVER}.bldgs.faibldg", "land_cover"): [
                 (NAN, "value.not_finite"),
                 ("wide", "value.wrong_type"),
             ],
-            f"{_SITE}.snow.tau_cold_snow": [
-                (None, "field.needed_by_scheme"),
+            (f"{_SITE}.snow.tau_cold_snow", "schema_completeness"): [
+                (None, "field.needed_by_scheme")
+            ],
+            (f"{_SITE}.snow.tau_cold_snow", "pydantic_model"): [
                 ("abc", "value.wrong_type"),
                 ({"value": None}, "field.needed_by_scheme"),
             ],
-            f"{_SITE}.snow.narp_emissivity_snow": [(1.5, "value.out_of_range")],
-            f"{_SITE}.snow.precipitation_threshold_albedo_reset": [
+            (f"{_SITE}.snow.narp_emissivity_snow", "pydantic_model"): [
+                (1.5, "value.out_of_range")
+            ],
+            (f"{_SITE}.snow.precipitation_threshold_albedo_reset", "pydantic_model"): [
                 (-1.0, "value.out_of_range")
             ],
-            f"{_SITE}.vertical_layers.nlayer": [
+            (f"{_STATES}.paved.snowpack", "pydantic_model"): [
+                (NAN, "value.not_finite"),
+                (-1.0, "value.out_of_range"),
+            ],
+            (f"{_STATES}.paved.snowpack", "schema_completeness"): [
+                (None, "field.missing")
+            ],
+            (f"{_STATES}.paved.snowfrac", "pydantic_model"): [
+                ("abc", "value.wrong_type")
+            ],
+            (f"{_STATES}.bldgs", "pydantic_model"): [(None, "field.missing")],
+        },
+    ),
+    (
+        {f"{_PHYSICS}.net_radiation": SPARTACUS, f"{_PHYSICS}.storage_heat": "ehc"},
+        {
+            (f"{_SITE}.vertical_layers.nlayer", "vertical_layer_dimensions"): [
                 (0, "value.out_of_range"),
                 ("abc", "value.wrong_type"),
                 (2.5, "value.wrong_type"),
                 (16, "vertical_layers.too_many"),
             ],
-            f"{_STATES}.paved.snowpack": [
-                (NAN, "value.not_finite"),
-                (None, "field.missing"),
-                (-1.0, "value.out_of_range"),
-            ],
-            f"{_STATES}.paved.snowfrac": [("abc", "value.wrong_type")],
-            f"{_STATES}.bldgs": [(None, "field.missing")],
         },
     ),
     (
         {f"{_PHYSICS}.stebbs.enabled": 1},
         {
-            f"{_PHYSICS}.net_radiation": [
+            (f"{_PHYSICS}.net_radiation", "invalid_field_value"): [
                 (999, "scheme.unknown_name"),
                 ({"value": 999}, "scheme.unknown_name"),
                 ([1], "value.wrong_type"),
                 ({"value": [1]}, "value.wrong_type"),
             ],
-            f"{_PHYSICS}.stability": [
+            (f"{_PHYSICS}.stability", "invalid_field_value"): [
                 (1.5, "value.wrong_type"),
                 ({"value": 1.5}, "value.wrong_type"),
             ],
-            f"{_PHYSICS}.water_use": [(None, "field.missing")],
-            f"{_PHYSICS}.stebbs.capacitance": [(None, "field.needed_by_scheme")],
+            (f"{_PHYSICS}.water_use", "physics_params"): [(None, "field.missing")],
+            (f"{_PHYSICS}.stebbs.capacitance", "physics_params"): [
+                (None, "field.needed_by_scheme")
+            ],
         },
     ),
-    # The model does not read the snow block here, but NaN is refused all the same.
     (
         {},
         {
-            f"{_SITE}.snow": [
+            # The model does not read this block here, but NaN is refused all the same.
+            (f"{_SITE}.snow", "pydantic_model"): [
                 ({"snow_albedo_max": NAN}, "value.not_finite"),
                 ({"snow_albedo_max": {"value": NAN}}, "value.not_finite"),
-            ]
+            ],
+            ("sites", "site_structure"): [
+                ("x", "value.wrong_type"),
+                (None, "field.missing"),
+            ],
+            ("sites[0]", "site_structure"): [
+                (3, "value.wrong_type"),
+                (None, "field.missing"),
+            ],
         },
     ),
-    ({}, {"sites": [("x", "value.wrong_type"), (None, "field.missing")]}),
-    ({}, {"sites[0]": [(3, "value.wrong_type"), (None, "field.missing")]}),
 ]
 
 
 def _each_value() -> list:
     return [
-        pytest.param(needs, path, value, code, id=f"{path}={str(value)[:20]}")
+        pytest.param(needs, path, rule_id, value, code, id=f"{path}={str(value)[:20]}")
         for needs, table in _REFUSED
-        for path, entries in table.items()
+        for (path, rule_id), entries in table.items()
         for value, code in entries
     ]
 
 
-@pytest.mark.parametrize(("needs", "path", "value", "code"), _each_value())
+@pytest.mark.parametrize("needs", [needs for needs, _ in _REFUSED])
+def test_without_the_refused_values_the_configurations_are_loaded(needs) -> None:
+    SUEWSConfig.from_dict(sample_with(needs))
+
+
+@pytest.mark.parametrize(("needs", "path", "rule_id", "value", "code"), _each_value())
 def test_all_checks_give_a_refused_value_the_same_code(
-    needs, path, value, code
+    needs, path, rule_id, value, code
 ) -> None:
     """The value is the only one refused, or it could hold back a check of another."""
     config = sample_with(needs | {path: value})
 
+    with pytest.raises(ValueError):
+        SUEWSConfig.from_dict(config)
     report = validate_config(config, mode="dev", forcing="off")
 
     here = re.compile(re.escape(path) + r"($|\.|\[)")
@@ -159,7 +195,7 @@ def test_all_checks_give_a_refused_value_the_same_code(
     assert {issue.code for issue in found} == {code}
     # One rule speaks for all that refuse the value there, and the general check for
     # missing fields only where no other rule knows the field.
-    assert len({issue.rule_id for issue in found if issue.yaml_path == path}) == 1
+    assert {issue.rule_id for issue in found if issue.yaml_path == path} == {rule_id}
     for issue in report.issues:
         if issue.rule_id == "schema_completeness":
             assert set(issue.also_reported_by) <= {"pydantic_model"}, issue.yaml_path
@@ -200,6 +236,11 @@ def test_a_known_scheme_with_a_bad_body_is_not_an_unknown_scheme(
                 f"{_HEAT}.popprof_24hr": None,
             },
             {"profile.bad_keys", "field.needed_by_scheme"},
+        ),
+        (
+            "hourly_profile_complete",
+            {f"{_HEAT}.ahprof_24hr": "TBD"},
+            {"profile.incomplete"},
         ),
         (
             "spartacus_geometry",
@@ -310,14 +351,11 @@ def test_a_check_against_an_older_schema_uses_the_same_codes(
     path = tmp_path / "older.yml"
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
 
-    options = ["--dry-run", "--schema-version", "2026.5", "--format", "json"]
-    result = CliRunner().invoke(cli, [*options, str(path)])
-
-    assert result.exit_code == 1, result.output
-    answer = json.loads(result.stdout)
+    report = validate(path, ValidationOptions(structural_schema="2026.5"))
+    answer = render(report, str(path))
     expected = {path: code for path, (_, code) in document.items()}
     findings = {
-        f["yaml_path"]: f["code"] for f in answer["data"]["files"][0]["findings"]
+        f["yaml_path"]: f["code"] for f in answer["record"]["findings"]
     }
     errors = {e.get("yaml_path"): e.get("issue_code") for e in answer["errors"]}
     assert {path: findings.get(path) for path in expected} == expected

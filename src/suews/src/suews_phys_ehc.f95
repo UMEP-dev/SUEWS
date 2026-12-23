@@ -166,6 +166,73 @@ CONTAINS
       IF (PRESENT(q_bottom)) q_bottom = q_bottom_acc/dt
    END SUBROUTINE heatcond1d_gstep
 
+   PURE FUNCTION cal_response_top(g_top, g_below, heat_cap, dt) RESULT(response)
+      ! Heat the top layer draws from the surface per degree of surface warming,
+      ! over one timestep [W m-2 K-1]: one Crank-Nicolson step, in which the
+      ! layer below keeps its temperature. An upper limit for heatcond1d_CN;
+      ! the sub-steps of heatcond1d_vstep and heatcond1d_gstep can draw up to
+      ! about a quarter more.
+      REAL(KIND(1D0)), INTENT(in) :: g_top, g_below ! conductance to the surface and to the next layer [W m-2 K-1]
+      REAL(KIND(1D0)), INTENT(in) :: heat_cap ! heat capacity of the top layer [J m-2 K-1]
+      REAL(KIND(1D0)), INTENT(in) :: dt ! timestep [s]
+      REAL(KIND(1D0)) :: response
+      REAL(KIND(1D0)) :: storage ! heat the layer takes per degree in half a timestep [W m-2 K-1]
+
+      storage = 2.0D0*heat_cap/dt
+      response = g_top*(storage + g_below)/(storage + g_top + g_below)
+   END FUNCTION cal_response_top
+
+   PURE FUNCTION cal_response_column(k, dz, rho_cp, dt) RESULT(response)
+      ! Heat a column of its own stores per degree of surface warming, over one
+      ! timestep [W m-2 K-1] (GH#3070): what its top layer draws, at most what
+      ! warms the whole column by one degree. The limit holds because QS of such
+      ! a column is the change of its heat content.
+      REAL(KIND(1D0)), INTENT(in) :: k(:) ! thermal conductivity of each layer [W m-1 K-1]
+      REAL(KIND(1D0)), INTENT(in) :: dz(:) ! thickness of each layer [m]
+      REAL(KIND(1D0)), INTENT(in) :: rho_cp(:) ! volumetric heat capacity of each layer [J m-3 K-1]
+      REAL(KIND(1D0)), INTENT(in) :: dt ! timestep [s]
+      REAL(KIND(1D0)) :: response
+
+      response = 0.0D0
+      ! an absent column (no thickness or no heat capacity) stores nothing
+      IF (ANY(dz <= 0.0D0) .OR. ANY(k <= 0.0D0) .OR. ANY(rho_cp <= 0.0D0)) RETURN
+      response = MIN(cal_response_top( &
+                     2.0D0*k(1)/dz(1), 2.0D0*k(1)*k(2)/(k(1)*dz(2) + k(2)*dz(1)), rho_cp(1)*dz(1), dt), &
+                     SUM(rho_cp*dz)/dt)
+   END FUNCTION cal_response_column
+
+   PURE FUNCTION cal_response_slab(weight, k, dz, rho_cp, dt) RESULT(response)
+      ! Heat the slab shared by several surfaces (the rows of k, dz and rho_cp)
+      ! draws per degree of surface warming, over one timestep [W m-2 K-1]
+      ! (GH#3107). As in EHC, its conductances and heat capacities are sums
+      ! weighted by area fraction, so it can respond more strongly than any of
+      ! its surfaces would alone. QS of the slab is the flux at its top, part of
+      ! which leaves at the bottom: its heat capacity does not limit it.
+      REAL(KIND(1D0)), INTENT(in) :: weight(:) ! area fraction of each surface [-]
+      REAL(KIND(1D0)), INTENT(in) :: k(:, :) ! thermal conductivity of each layer [W m-1 K-1]
+      REAL(KIND(1D0)), INTENT(in) :: dz(:, :) ! thickness of each layer [m]
+      REAL(KIND(1D0)), INTENT(in) :: rho_cp(:, :) ! volumetric heat capacity of each layer [J m-3 K-1]
+      REAL(KIND(1D0)), INTENT(in) :: dt ! timestep [s]
+      REAL(KIND(1D0)) :: response
+      REAL(KIND(1D0)) :: g_top, g_below, heat_cap, weight_total
+      INTEGER :: i
+
+      response = 0.0D0
+      g_top = 0.0D0
+      g_below = 0.0D0
+      heat_cap = 0.0D0
+      weight_total = 0.0D0
+      DO i = 1, SIZE(weight)
+         IF (weight(i) <= 0.0D0 .OR. ANY(dz(i, :) <= 0.0D0) &
+             .OR. ANY(k(i, :) <= 0.0D0) .OR. ANY(rho_cp(i, :) <= 0.0D0)) CYCLE
+         weight_total = weight_total + weight(i)
+         g_top = g_top + weight(i)*2.0D0*k(i, 1)/dz(i, 1)
+         g_below = g_below + weight(i)*2.0D0*k(i, 1)*k(i, 2)/(k(i, 1)*dz(i, 2) + k(i, 2)*dz(i, 1))
+         heat_cap = heat_cap + weight(i)*rho_cp(i, 1)*dz(i, 1)
+      END DO
+      IF (weight_total > 0.0D0) response = cal_response_top(g_top, g_below, heat_cap, dt)/weight_total
+   END FUNCTION cal_response_slab
+
    SUBROUTINE heatcond1d_seb_implicit( &
       T, heat_cap, g_face, dt, t_bottom, &
       g_top, a_top, b_top, &

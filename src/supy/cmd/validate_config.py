@@ -63,14 +63,13 @@ def _dry_run_file(
     forcing: str,
     science_fixes: str,
     continue_on_error: bool,
-    structural_schema=None,
+    accept: tuple[str, ...] = (),
 ) -> dict:
     """Validate *file* without publishing, as the dry run lists it.
 
     The report is the producer's, for the same file and options as the full
-    run (gh#2680, gh#2874); *structural_schema* checks the file as written
-    against an older saved schema instead. Returns :func:`render`'s
-    ``record``, ``errors`` and ``warnings`` for the file.
+    run (gh#2680, gh#2874). Returns :func:`render`'s ``record``, ``errors``
+    and ``warnings`` for the file.
     """
     from ..data_model.validation.engine import (  # ruff: ignore[import-outside-top-level]
         ValidationOptions,
@@ -83,8 +82,8 @@ def _dry_run_file(
             mode=mode,
             forcing=forcing,
             science_fixes=science_fixes,
+            accept=accept,
             continue_on_error=continue_on_error,
-            structural_schema=structural_schema,
         ),
     )
     return render(report, str(file))
@@ -115,9 +114,9 @@ def validate_single_file(
     this function has never applied the public-mode policy. An explicitly
     older *schema_version* checks the file as written against *schema*
     only, or, when *schema* is ``None``, against the schema generated for
-    that version (once per version, as the dry run does). *show_details* is kept for callers and has no effect. Like
-    ``suews validate``, the file must have a ``.yml`` or ``.yaml``
-    extension; any other file is refused with ``FILE_READ_ERROR``.
+    that version (once per version). *show_details* is kept for callers and
+    has no effect. Like ``suews validate``, the file must have a ``.yml`` or
+    ``.yaml`` extension; any other file is refused with ``FILE_READ_ERROR``.
 
     Returns:
         Tuple of (is_valid, list_of_errors); each error is a
@@ -207,7 +206,6 @@ def _validation_issues_text(errors: list[dict | str]) -> Text:
 
 def _emit_validation_envelope(
     results: List[dict],
-    schema_version: Optional[str],
     started_at: str,
 ) -> bool:
     """Emit the canonical Envelope for the dry run's per-file results.
@@ -229,7 +227,6 @@ def _emit_validation_envelope(
     errors = [err for result in results for err in result["errors"]]
     warnings = [warn for result in results for warn in result["warnings"]]
     data = {
-        "schema_version": schema_version,
         "files": records,
         "is_valid": all_valid,
         "verdict": combine_verdicts([record["verdict"] for record in records]),
@@ -281,13 +278,6 @@ def _emit_validation_envelope(
     help="Output format for validation results",
 )
 @click.option(
-    "--schema-version",
-    help=(
-        "Schema version to validate against in ``--dry-run``; an older "
-        "version checks only the file's structure against that saved schema"
-    ),
-)
-@click.option(
     "--forcing",
     "-f",
     type=click.Choice(["on", "off"]),
@@ -301,6 +291,17 @@ def _emit_validation_envelope(
     default="suggest",
     show_default=True,
     help="Handle scientific transformations",
+)
+@click.option(
+    "--accept",
+    multiple=True,
+    metavar="NAME",
+    help=(
+        "Apply only the suggestion called NAME, and list the others; the names "
+        "are in the report files, and in --format json for a dry run; "
+        "repeat it for more. 'PLACE.*' takes every suggestion below PLACE. "
+        "Quote the name: it contains brackets"
+    ),
 )
 @click.option(
     "--continue-on-error/--stop-on-error",
@@ -319,9 +320,9 @@ def cli(
     mode,
     dry_run,
     out_format,
-    schema_version,
     forcing,
     science_fixes,
+    accept,
     continue_on_error,
 ):
     """SUEWS Configuration Validator.
@@ -330,9 +331,12 @@ def cli(
     ``--dry-run FILES...`` for the same checks without writing files;
     use ``suews schema`` for schema lifecycle operations.
     """
+    if accept and science_fixes != "suggest":
+        raise click.UsageError(
+            f"--accept cannot be combined with --science-fixes {science_fixes}."
+        )
     # Dry-run handler: the full run's entry and checks, without publishing
-    # (gh#2680). An explicitly older --schema-version is a structural check
-    # of the saved JSON Schema only.
+    # (gh#2680).
     if dry_run:
         if not files:
             console.print(
@@ -340,19 +344,12 @@ def cli(
             )
             ctx.exit(2)
 
-        target_version = schema_version
-        target_is_current = (
-            target_version is None or target_version == CURRENT_SCHEMA_VERSION
-        )
         forcing_source = ctx.get_parameter_source("forcing")
         dry_run_forcing = (
             forcing
             if forcing_source == click.core.ParameterSource.COMMANDLINE
             else "off"
         )
-        # An older version is generated once, at the first file; a failure
-        # to generate it is reported on each file.
-        older_schema = None if target_is_current else target_version
         results = []
         for file_path in files:
             with (
@@ -367,16 +364,14 @@ def cli(
                         mode=mode,
                         forcing=dry_run_forcing,
                         science_fixes=science_fixes,
+                        accept=accept,
                         continue_on_error=continue_on_error,
-                        structural_schema=older_schema,
                     )
                 )
 
         all_valid = all(r["record"]["valid"] for r in results)
         if out_format == "json":
-            all_valid = _emit_validation_envelope(
-                results, target_version, _now_iso()
-            )
+            all_valid = _emit_validation_envelope(results, _now_iso())
         else:
             from ..data_model.validation.readiness import combine_verdicts
 
@@ -410,6 +405,7 @@ def cli(
         mode=mode,
         forcing=forcing,
         science_fixes=science_fixes,
+        accept=accept,
         out_format=out_format,
         continue_on_error=continue_on_error,
     )
@@ -510,6 +506,7 @@ def _execute_pipeline(
     science_fixes="suggest",
     out_format: str = "table",
     continue_on_error: bool = True,
+    accept: tuple[str, ...] = (),
 ):
     """Validate *file*, publish its outputs beside it and present the result.
 
@@ -562,6 +559,7 @@ def _execute_pipeline(
                     mode=mode,
                     forcing=forcing,
                     science_fixes=science_fixes,
+                    accept=accept,
                     continue_on_error=continue_on_error,
                     render_document=True,
                 ),

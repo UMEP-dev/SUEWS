@@ -105,6 +105,10 @@ porosity can change, that is, where ``lai_max`` is greater than ``lai_min``.
   initial porosity within its two limits, so an initial porosity outside
   them is judged both as given and as kept.
 
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
+
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`forcing.height_below_canopy`
@@ -175,6 +179,10 @@ schemes are active), give warnings.
   2 m even with no buildings or trees.
 - Sites with no ``z`` are skipped; a missing ``bldgh`` or building
   ``sfr`` is reported as a warning.
+
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
 
 .. container:: rulebook-refs
 
@@ -637,6 +645,10 @@ Check the initial snow albedo and the snow state of every surface.
 The snow albedo, snow fractions and ice fractions are in [0, 1]; snowpack,
 snow water and snow density are not negative; no surface state is missing.
 
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
+
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
@@ -658,6 +670,10 @@ Check the albedo range of evergreen trees, deciduous trees and grass.
 alb_max``, and a supplied initial albedo ``alb_id`` must lie between
 them. With ``strict_initial_state_bounds: false`` (legacy table sets),
 an ``alb_id`` outside the range is a warning instead of an error.
+
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
 
 .. container:: rulebook-refs
 
@@ -683,6 +699,9 @@ capacity. An omitted value is reduced to the capacity only when the 150 mm
 default would exceed it. A supplied value from zero to the capacity is kept,
 including one below 10 mm, which the ``land_cover`` rule reports as a dry
 start.
+
+*Continued runs:* no starting value is set when a run
+:ref:`continues from a saved state <validation-rulebook-saved-states>`.
 
 .. container:: rulebook-refs
 
@@ -710,6 +729,9 @@ and ``walls``. With STEBBS enabled, also proposes the initial indoor and
 outdoor air temperatures and the monthly and annual air-temperature metrics.
 Only fields that are present and differ from the target are changed.
 
+*Continued runs:* no starting value is set when a run
+:ref:`continues from a saved state <validation-rulebook-saved-states>`.
+
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`initial_state.seasonal_value`, :term:`validator.fix_oscillation`
@@ -735,6 +757,10 @@ For each active evergreen-tree, deciduous-tree or grass surface
 (``sfr > 0``) whose initial-state ``alb_id`` is null, an informational
 notice states that the albedo will be derived from the leaf area index
 state when the configuration is loaded.
+
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
 
 .. container:: rulebook-refs
 
@@ -762,6 +788,9 @@ trees) in summer and in the tropics, the opposite in winter, and their midpoint
 in spring and autumn, where only an ``alb_id`` that is already set is changed.
 In summer and in the tropics, proposes removing the initial snow albedo
 ``snowalb``.
+
+*Continued runs:* no starting value is set when a run
+:ref:`continues from a saved state <validation-rulebook-saved-states>`.
 
 .. container:: rulebook-refs
 

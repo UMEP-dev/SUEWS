@@ -17,7 +17,7 @@ from packaging import version
 
 from ._env import logger_supy, trv_supy_module, ISSUES_URL
 from ._misc import infer_freq_offset, path_insensitive
-from .constants import C2K, SEC_PER_DAY
+from .constants import C2K, SEC_PER_DAY, SEC_PER_HOUR
 from .data_model.core.field_names import EVENTS, bridge_columns
 from .data_model.forcing import FORCING_REGISTRY
 
@@ -2506,6 +2506,21 @@ def fix_invalid_defaults(df_init):
     return df_init
 
 
+def convert_pipe_capacity_unit(df_init):
+    """Convert pipe capacity from mm per timestep (tables) to mm h-1 (model).
+
+    The tables give ``PipeCapacity`` as a depth that the model applied to every
+    timestep. Values that are not positive, such as the ``-999`` missing-value
+    code, are left for validation to report. The inverse is in
+    ``util/converter/table/table_writer.py``.
+    """
+    col = ("pipecapacity", "0")
+    capacity = df_init[col].astype(float)
+    steps_per_hour = SEC_PER_HOUR / df_init["tstep", "0"].astype(float)
+    df_init[col] = capacity.where(capacity <= 0, capacity * steps_per_hour)
+    return df_init
+
+
 # add additional parameters to `df` produced by `load_SUEWS_InitialCond_df`
 def load_InitialCond_grid_df(path_runcontrol, force_reload=True):
     # clean all cached states
@@ -2548,6 +2563,9 @@ def load_InitialCond_grid_df(path_runcontrol, force_reload=True):
     # Fix invalid default values (-999) with sensible defaults
     logger_supy.debug("fixing invalid default values...")
     df_init = fix_invalid_defaults(df_init)
+
+    # Convert pipe capacity to the hourly rate that the model reads
+    df_init = convert_pipe_capacity_unit(df_init)
     # if 'localclimatemethod' in df_init.columns:
     #     print()
     #     print('3')

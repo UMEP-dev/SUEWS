@@ -25,6 +25,7 @@ from functools import lru_cache
 from importlib import import_module
 from importlib.resources import files
 import io
+from itertools import permutations
 import json
 from pathlib import Path
 import pkgutil
@@ -1958,6 +1959,14 @@ def _diag_clean_file(
     return _observe_report(supy.validate_config(cfg_path, mode="dev", science_fixes="off"))
 
 
+def _diag_accepted_suggestion(name: str) -> DiagnosticRunner:
+    def _run(_tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
+        report = supy.validate_config(_load_sample_dict(), mode="dev", accept=[name])
+        return _observe_report(report)
+
+    return _run
+
+
 def _diag_mutated_dict(
     mutate: Mutation, *, kwargs: Mapping[str, Any] | None = None
 ) -> DiagnosticRunner:
@@ -2511,6 +2520,15 @@ DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
         verdict="config_runnable",
         yaml_path="model.control.start_time",
     ),
+    "accepted_suggestion": DiagnosticCaseSpec(
+        reports=_diag_accepted_suggestion("not a suggestion"),
+        clean=_diag_accepted_suggestion("sites[0].initial_states.paved"),
+        severity="ERROR",
+        code="validator.suggestion_not_offered",
+        verdict="incomplete",
+        allow_pathless=True,
+        finding_verdict="incomplete",
+    ),
     "patch_conflict": DiagnosticCaseSpec(
         reports=_diag_fix_loop("conflict"),
         clean=_diag_fix_loop("clean"),
@@ -2965,6 +2983,16 @@ _PATHLESS_RULES = frozenset({
     "restart_readiness",
     "pydantic_model",
 })
+# Cases in which two checks list an error at one place, or at a block and inside it.
+_TWO_ERRORS_AT_A_PLACE = frozenset({
+    # Two mistakes: the height is too low for the roughness and for the canopy.
+    "forcing_height",
+    # One mistake that two checks list with different codes or places.
+    "ehc_facet_inputs_present",
+    "option_dependencies",
+    "output_stream_chunk",
+    "snow_initial_states_range",
+})
 
 
 def _on_several_sites(
@@ -3033,10 +3061,23 @@ def _assert_rule_reporting_contract(
         and i.rule_id not in _PATHLESS_RULES
     ]
     assert pathless == [], (rule_id, pathless)
+    # Two checks that notice the same mistake list it once (gh#2876).
+    placed = [i for i in report.errors if i.yaml_path is not None]
+    repeated = [
+        (first.rule_id, first.yaml_path, second.rule_id, second.yaml_path)
+        for first, second in permutations(placed, 2)
+        if first.rule_id != second.rule_id
+        and f"{second.yaml_path}.".startswith((
+            f"{first.yaml_path}.",
+            f"{first.yaml_path}[",
+        ))
+    ]
+    assert bool(repeated) is (rule_id in _TWO_ERRORS_AT_A_PLACE), (rule_id, repeated)
     catalogue = RulesRegistry.catalogue()
     for issue in report.issues:
         assert issue.severity != "PASS", (rule_id, issue.rule_id, issue.code)
         assert issue.rule_id in catalogue, (rule_id, issue.rule_id, issue.code)
+        assert catalogue.keys() >= {*issue.also_reported_by}, (rule_id, issue)
         assert issue.category == catalogue[issue.rule_id].category, (
             rule_id,
             issue.rule_id,
@@ -3591,6 +3632,33 @@ def test_schema_completeness_declares_writes_and_does_not_rename() -> None:
         if i.applied_fix
     ], report.issues
     assert report.verdict == "cannot_run"
+
+
+def test_continued_run_gets_no_starting_temperature_but_keeps_the_climate() -> None:
+    """Only the climate of the site counts once a saved state is given (gh#3113)."""
+    data = _load_sample_dict()
+    _enable_stebbs(data)
+
+    def planned(*, starting_values: bool) -> set[str]:
+        plan = plan_surface_temperature_patches(
+            data,
+            start_date="2012-07-01",
+            get_monthly_temp=lambda *_: 17.0,
+            get_diffmax_temp=lambda *_: 13.0,
+            get_annual_temp=lambda *_: 11.0,
+            starting_values=starting_values,
+        )
+        return {patch.path.removeprefix("sites[0].") for patch in plan.patches}
+
+    climate = {
+        "properties.temperature_air_month_mean_diffmax",
+        "properties.temperature_air_annual_mean",
+    }
+    assert planned(starting_values=False) == climate
+    assert planned(starting_values=True) > climate | {
+        "properties.stebbs.temperature_air_indoor_initial",
+        "properties.stebbs.temperature_air_outdoor_initial",
+    }
 
 
 def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:

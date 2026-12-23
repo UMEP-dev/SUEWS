@@ -555,7 +555,7 @@ def _cleanup_issue(result: ABCPipelineResult) -> Issue | None:
 #: Runs that publish nothing when they produced no document: the file was not
 #: read as YAML, a policy stopped the run, or the validator failed. A
 #: document the entry read and refused still gets its reports.
-_PUBLISHES_NOTHING = frozenset({"unread", "policy", "internal"})
+_PUBLISHES_NOTHING = frozenset({"unread", "policy", "selection", "internal"})
 
 
 def publish(report: ValidationReport) -> PublicationResult:
@@ -568,7 +568,8 @@ def publish(report: ValidationReport) -> PublicationResult:
     result's ``report`` is the run's report with any failure added.
 
     A run that read no YAML (a missing or unreadable file, a refused name, a
-    syntax error), that a policy stopped or that failed inside the validator
+    syntax error), that a policy stopped, that was asked to accept a
+    suggestion the file does not have or that failed inside the validator
     publishes nothing, which is not a failure. A document the entry read
     and refused (an unsupported schema version, an alias that refers to
     itself) gets its two reports, and an earlier ``updated_<name>.yml`` is

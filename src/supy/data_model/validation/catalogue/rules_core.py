@@ -48,6 +48,7 @@ from ..rules.typed_view import TypedConfigView, stebbs_switch as _switch
 from ..read_conditions import absent_field_code
 from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
+from ..saved_state import name_saved_values, with_saved_states
 from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
 
 
@@ -1799,7 +1800,10 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "A configuration saved by an earlier release must fit exactly one "
             "release that wrote its label. When it fits none, the report names "
             "each place where it departs from the closest of those releases, and "
-            "what is wrong there."
+            "what is wrong there. When one release is clearly the closest, the "
+            "other checks then read a copy of the file converted as that release; "
+            "a check that needs one of the places named is held back. The file "
+            "itself stays refused."
         ),
         category="PIPELINE",
         blocking_class="invariant",
@@ -1840,17 +1844,14 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     "older_schema_validation": RuleMetadata(
         rule_id="older_schema_validation",
         description=(
-            "Checked against an older saved schema named with "
-            "``--schema-version``, the file must match that schema; when the "
-            "check cannot be done, the report says so."
+            "Checked against an older saved schema named by the caller, the "
+            "file must match that schema; when the check cannot be done, the "
+            "report says so."
         ),
         category="PIPELINE",
         blocking_class="invariant",
         fix="none",
-        when_description=(
-            "``suews validate --dry-run --schema-version`` or "
-            "``validate_single_file`` names an older schema version"
-        ),
+        when_description="``validate_single_file`` names an older schema version",
         level="config_runnable",
         kind="diagnostic",
         codes=(
@@ -2090,6 +2091,22 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         level="config_runnable",
         kind="diagnostic",
         codes=(),
+    ),
+    "accepted_suggestion": RuleMetadata(
+        rule_id="accepted_suggestion",
+        description=(
+            "Reports a name given to ``--accept`` that no suggestion for this "
+            "file has. No suggestion is then applied and no file is written. "
+            "It also warns when errors in the file kept the accepted "
+            "suggestions from being applied."
+        ),
+        category="VALIDATOR",
+        blocking_class="invariant",
+        fix="none",
+        when_description="a suggestion chosen with --accept is not offered or not applied",
+        level="config_runnable",
+        kind="diagnostic",
+        codes=("validator.suggestion_not_applied", "validator.suggestion_not_offered"),
     ),
     "fix_loop_fingerprint": RuleMetadata(
         rule_id="fix_loop_fingerprint",
@@ -2349,9 +2366,16 @@ class ValidationContext:
     # built again, and its values are judged as they are: nothing will convert
     # the text "0.3" to a number, as the loader does for a document.
     model: Any = None
+    # The starting values of the state the run continues from, by grid. The
+    # rules read them in place of ``initial_states`` (``..saved_state``). Empty
+    # where the state cannot be used; None where the run starts afresh.
+    saved_states: Mapping[int, Mapping[str, Any]] | None = None
     _cached_view: TypedConfigView = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
+        object.__setattr__(
+            self, "yaml_data", with_saved_states(self.yaml_data, self.saved_states)
+        )
         for f in fields(self):
             if not f.init:
                 continue
@@ -2375,6 +2399,17 @@ class ValidationContext:
 
     def _deep_freeze(self, value):
         return deep_freeze(value)
+
+    @property
+    def fixes_starting_values(self) -> bool:
+        """Whether the scientific fixes change the values the run starts from."""
+        return (
+            str(self.effective_fixes).lower() == "apply" and self.saved_states is None
+        )
+
+    def judges_saved(self, site: Any) -> bool:
+        """Whether the starting values of *site* are those of a saved state."""
+        return site.model_gridiv in (self.saved_states or {})
 
     @property
     def view(self) -> TypedConfigView:
@@ -2736,7 +2771,9 @@ class RulesRegistry:
             rule_outputs: list[ValidationResult] = []
             rule_blocks_profile = meta.blocks(active_profile)
             try:
-                for raw_result in scope.run(rule_id, rule_fn, context):
+                for raw_result in name_saved_values(
+                    scope.run(rule_id, rule_fn, context), context
+                ):
                     result = ValidationResult(
                         status=raw_result.status,
                         category=raw_result.category,

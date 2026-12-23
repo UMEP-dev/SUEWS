@@ -250,8 +250,9 @@ def test_departures_agree_with_the_match(release):
 def test_the_closest_release_is_the_one_with_fewest_departures():
     document = _with(_site("latt"), 1, release="2025.11.20")
 
-    release, found = closest_departures(document, candidate_releases(None))
+    release, found, ties = closest_departures(document, candidate_releases(None))
 
+    assert ties == []
     assert release == "2025.11.20"
     assert [item.path for item in found] == [f"{PROPERTIES}.latt"]
 

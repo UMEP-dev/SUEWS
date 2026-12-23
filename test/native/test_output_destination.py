@@ -10,6 +10,7 @@ import shutil
 import subprocess
 
 from click.testing import CliRunner
+from conftest import model_step_forcing
 import pytest
 import yaml
 
@@ -40,7 +41,9 @@ def _source(tmp_path, destination):
     forcing = control["forcing"]["file"]
     forcing = forcing["value"] if isinstance(forcing, dict) else forcing
     lines = sample.joinpath(forcing).read_text(encoding="utf-8").splitlines()
-    (config_dir / forcing).write_text("\n".join(lines[:13]) + "\n", encoding="utf-8")
+    (config_dir / forcing).write_text(
+        model_step_forcing("\n".join(lines[:13]) + "\n"), encoding="utf-8"
+    )
     source = config_dir / "source.yml"
     source.write_text(yaml.safe_dump(data), encoding="utf-8")
     return source, SUEWSConfig.from_dict(data)

@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from contextlib import suppress
 from copy import deepcopy
 from dataclasses import replace
+from enum import Enum
 import importlib.util
 from itertools import product
 from pathlib import Path
@@ -20,9 +21,18 @@ from validator_field_reads import configurations, schema_fields
 
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.field_errors import RuleFinding, StructuredRuleError
+from supy.data_model.core.resolution import (
+    ParameterRelation,
+    RelationOutcome,
+    RelationRegistry,
+)
 from supy.data_model.core.type import FlexibleRefValue
 from supy.data_model.validation.catalogue import RuleMetadata, RulesRegistry
 from supy.data_model.validation.catalogue.field_paths import field_paths
+from supy.data_model.validation.derived_fields import (
+    DERIVED_BY_DEFAULT,
+    DOC_DERIVED_DEFAULT,
+)
 from supy.data_model.validation.read_conditions import NEVER, Atom, Condition
 
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-VALID", "C-TOOLING")]
@@ -146,6 +156,117 @@ def test_the_gap_list_on_the_page_is_complete() -> None:
     listed = [field for cell in named for field in _fields_of("", cell)]
     expected = {f.path for f in coverage.field_coverage(catalogue) if f.unguarded}
     assert sorted(listed) == sorted(expected)
+
+
+def _worked_out_rows(page: str) -> dict[str, str]:
+    """Return how each field is worked out, from the table about those fields."""
+    title = "Fields whose value can be worked out"
+    section = page.split(f"{title}\n---", 1)[1].split("\nThe table is not", 1)[0]
+    return {
+        field: how
+        for cell, how in re.findall(r"^   \* - ``(.+)``\n     - (.+)$", section, re.M)
+        for field in _fields_of("", cell)
+    }
+
+
+def test_the_page_says_how_each_registered_value_is_worked_out() -> None:
+    """Every entry of the two registers reaches the table, and nothing else does."""
+    page = _page(RulesRegistry.catalogue())
+    rows = _worked_out_rows(page)
+    states = "sites.*.initial_states"
+    sources = {
+        (model, name): source
+        for register in (DOC_DERIVED_DEFAULT, DERIVED_BY_DEFAULT)
+        for model, names in register.items()
+        for name, source in names.items()
+    }
+    expected = {
+        path: f"From {sources[model, path.rpartition('.')[2]]}."
+        for model, paths in {
+            "StorageDrainParams": field_paths(
+                "sites.*.properties.land_cover.<surface>.storage_drain_params.store_cap"
+            ),
+            "InitialStateEvetr": (f"{states}.evetr.alb_id",),
+            "InitialStateDectr": (f"{states}.dectr.alb_id",),
+            "InitialStateGrass": (f"{states}.grass.alb_id",),
+            "OutputControl": field_paths(
+                "model.control.output.{dir,freq,groups,timestamp_reference}"
+            ),
+            "StebbsProperties": (
+                "sites.*.properties.stebbs.temperature_air_indoor_initial",
+            ),
+            "VerticalLayers": ("sites.*.properties.vertical_layers.veg_ext",),
+            "ModelControl": field_paths("model.control.{start_time,end_time}"),
+            "SUEWSConfig": ("schema_version",),
+        }.items()
+        for path in paths
+    }
+    assert rows == expected
+    marked = {
+        field
+        for block, table in _tables(page).items()
+        for cell, type_cell, *_ in table
+        if type_cell.endswith("worked out)")
+        for field in _fields_of(block, cell)
+    }
+    assert marked == set(expected)
+
+
+def test_a_default_that_stands_for_another_value_is_quoted() -> None:
+    """The text names the default that the data model declares today."""
+    declared = {
+        (node.owner.__name__, node.name): node.owner.model_fields[node.name].default
+        for node in coverage._field_nodes().values()
+    }
+    for model, names in DERIVED_BY_DEFAULT.items():
+        for name, source in names.items():
+            default = declared[model, name]
+            values = default if isinstance(default, list) else [default]
+            for value in values:
+                text = value.value if isinstance(value, Enum) else f"{value:g}"
+                assert f"``{text}``" in source, (model, name)
+
+
+def _relation(path: str) -> RelationRegistry:
+    return RelationRegistry([
+        ParameterRelation(
+            relation_id="tried",
+            rule_id="tried",
+            description="Mean over the roofs",
+            reads=(),
+            writes=(path,),
+            depends_on=(),
+            apply=lambda _: RelationOutcome(),
+        )
+    ])
+
+
+@pytest.mark.parametrize(
+    ("written", "fields"),
+    [
+        ("sites[0].properties.land_cover.bldgs.alb", "land_cover.bldgs.alb"),
+        ("sites.*.properties.land_cover.*.sfr", "land_cover.<surface>.sfr"),
+        ("sites[*].properties.vertical_layers.height[1]", "vertical_layers.height"),
+    ],
+)
+def test_a_parameter_relation_reaches_the_page(
+    written: str, fields: str, monkeypatch
+) -> None:
+    """A relation is listed for the fields it writes, however it names them."""
+    monkeypatch.setattr(coverage, "get_default_registry", lambda: _relation(written))
+    rows = _worked_out_rows(_page({}))
+    named = {field for field, how in rows.items() if how == "Mean over the roofs."}
+    assert named == set(field_paths(f"sites.*.properties.{fields}"))
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["sites.*.properties.land_cover.bldgs", "sites.*.properties.albedo"],
+)
+def test_a_relation_that_names_no_field_stops_the_page(written, monkeypatch) -> None:
+    monkeypatch.setattr(coverage, "get_default_registry", lambda: _relation(written))
+    with pytest.raises(ValueError, match="names no field"):
+        coverage.field_coverage({})
 
 
 def _with_value(config: dict, field: str, value: object) -> dict:

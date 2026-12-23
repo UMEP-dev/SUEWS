@@ -6,6 +6,7 @@ from importlib.resources import files
 from pathlib import Path
 import subprocess
 
+from conftest import model_step_forcing
 import pandas as pd
 from pyarrow import ipc
 import pytest
@@ -135,7 +136,9 @@ def _prepare_resolved_run(
         if forcing_qf is not None:
             parts[qf_idx] = f"{forcing_qf:.3f}"
         out_lines.append(" ".join(parts))
-    (run_dir / forcing_name).write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+    (run_dir / forcing_name).write_text(
+        model_step_forcing("\n".join(out_lines) + "\n"), encoding="utf-8"
+    )
 
     config_path = run_dir / "resolved_config.yml"
     config_path.write_text(_dump_yaml(resolved_doc), encoding="utf-8")
@@ -226,7 +229,8 @@ def test_data_model_emits_required_snow_and_anthro_heat_defaults(
 
     forcing_name = _anthro_snow_base["forcing_name"]
     (tmp_path / forcing_name).write_text(
-        "\n".join(_anthro_snow_base["forcing_lines"][:3]) + "\n", encoding="utf-8"
+        model_step_forcing("\n".join(_anthro_snow_base["forcing_lines"][:3]) + "\n"),
+        encoding="utf-8",
     )
     cfg_path = tmp_path / "default_emitted.yml"
     cfg_path.write_text(resolved_text, encoding="utf-8")

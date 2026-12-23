@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from conftest import model_step_forcing
 import numpy as np
 import pandas as pd
 from pyarrow import ipc
@@ -69,15 +70,21 @@ def _prepare_engine_inputs(
     override_emissions_raw: int | None = None,
     config_mutator=None,
 ) -> tuple[Path, dict]:
-    """Write resolved YAML config and short forcing prefix into ``run_dir``."""
+    """Write resolved YAML config and short model-step forcing into ``run_dir``.
+
+    ``forcing_rows`` counts hourly sample rows; ``forcing_mutator`` edits the
+    prepared model-step rows, which are what the engine reads.
+    """
     resolved_doc = deepcopy(base_cache["resolved_base"])
     control = resolved_doc["model"]["control"]
     control["output"]["dir"] = str(run_dir)
     forcing_name = base_cache["forcing_name"]
     forcing_lines = base_cache["forcing_lines"]
 
-    header = forcing_lines[0].split()
-    rows = [line.split() for line in forcing_lines[1 : forcing_rows + 1]]
+    hourly_text = "\n".join(forcing_lines[: forcing_rows + 1]) + "\n"
+    header, *rows = [
+        line.split() for line in model_step_forcing(hourly_text).splitlines()
+    ]
     if forcing_mutator is not None:
         header, rows = forcing_mutator(header, rows)
 
@@ -384,7 +391,7 @@ def test_engine_rejects_invalid_observed_qf_for_emissions_zero(
                 row[qf_idx] = "-999"
             return header, rows
         if missing_mode == "interior_sentinel":
-            # interior_sentinel: valid neighbours surrounding an hourly -999 gap.
+            # interior_sentinel: valid neighbours surrounding one -999 row.
             for idx, row in enumerate(rows):
                 row[qf_idx] = "-999" if idx == 1 else "25.0"
             return header, rows
@@ -507,51 +514,6 @@ def test_engine_accepts_valid_observed_qf_for_emissions_zero(
     np.testing.assert_allclose(cols["QF"], 25.0, rtol=0.0, atol=1e-12)
     assert np.isfinite(cols["QH"]).all()
     assert np.all(cols["QH"] > -200.0)
-
-
-@pytest.mark.e2e
-def test_engine_does_not_interpolate_sentinel_into_corrupted_floats(
-    tmp_path: Path, suews_engine_bin: Path, _engine_guards_base: dict
-):
-    """An interior -999 in hourly forcing must stay -999, never blend into valid data."""
-
-    def inject_fcld_sentinel(header: list[str], rows: list[list[str]]):
-        fcld_idx = next(i for i, col in enumerate(header) if col.lower() == "fcld")
-        values = ["0.2", "-999", "0.8", "0.5"]
-        for row, value in zip(rows, values, strict=True):
-            row[fcld_idx] = value
-        return header, rows
-
-    config_path, _ = _prepare_engine_inputs(
-        _engine_guards_base,
-        tmp_path,
-        emissions=2,
-        forcing_rows=4,
-        forcing_mutator=inject_fcld_sentinel,
-    )
-
-    result = subprocess.run(
-        [str(suews_engine_bin), "run", str(config_path)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-
-    assert result.returncode == 0, (
-        f"suews-engine failed ({result.returncode}): {result.stderr}"
-    )
-    cols = _read_arrow_columns(tmp_path / "suews_output.arrow", ["Fcld"])
-    fcld = cols["Fcld"]
-    # Every 5-minute output step must be either exact -999.0 or inside [0.2, 0.8];
-    # raw linear interpolation of -999 would produce corrupted values such as -499.4.
-    is_sentinel = np.equal(fcld, -999.0)
-    is_valid = (fcld >= 0.2 - 1e-12) & (fcld <= 0.8 + 1e-12)
-    assert np.any(is_sentinel), "expected missing interval to remain -999.0"
-    assert np.any(is_valid), "expected valid knots to retain observed fcld"
-    assert np.all(is_sentinel | is_valid), (
-        f"found sentinel-corrupted interpolated Fcld values: {fcld[~(is_sentinel | is_valid)]}"
-    )
 
 
 @pytest.mark.e2e

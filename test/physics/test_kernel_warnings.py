@@ -328,19 +328,19 @@ def test_kernel_log_cap_is_reported_not_silent(sample_yaml_path):
 
 
 def _calm_ehc_run(sample_yaml_path, coupling):
-    """Four July hours from midnight under EHC with the wind held at 0.1 m s-1.
+    """Five and a half July hours from midnight under EHC with the wind held still.
 
-    The still air makes the aerodynamic resistance so large that the relaxed
-    surface temperature update of explicit coupling overshoots in some steps,
-    while implicit coupling converges in all of them.
+    The still air makes the aerodynamic resistance very large. At 0.02 m s-1
+    explicit coupling uses up its passes in some steps, while implicit coupling
+    converges in all of them.
     """
     sim = SUEWSSimulation(str(sample_yaml_path))
     config = sim.config.model_copy(deep=True)
     config.model.physics.storage_heat = "ehc"
     config.model.physics.ehc_surface_coupling = coupling
     sim.update_config(config)
-    forcing = sim.forcing.df.loc["2012-07-01 00:05":"2012-07-01 04:00"].copy()
-    forcing["U"] = 0.1
+    forcing = sim.forcing.df.loc["2012-07-01 00:05":"2012-07-01 05:30"].copy()
+    forcing["U"] = 0.02
     sim.update_forcing(forcing)
     return sim, sim.run(start_date=forcing.index[0], end_date=forcing.index[-1])
 
@@ -348,8 +348,8 @@ def _calm_ehc_run(sample_yaml_path, coupling):
 def test_unconverged_surface_temperature_is_reported_per_timestep(sample_yaml_path):
     """A timestep that uses up its passes is named; the run still completes.
 
-    If explicit coupling is made to converge here (gh#3107), this test needs
-    another run that ends at the pass limit.
+    If explicit coupling is made to converge here too, this test needs another
+    run that ends at the pass limit.
     """
     # ARRANGE / ACT
     sim, output = _calm_ehc_run(sample_yaml_path, "explicit")
@@ -372,3 +372,33 @@ def test_converged_surface_temperature_is_not_reported(sample_yaml_path):
     # ASSERT
     assert (output.df["debug", "iter"] < 60).all()
     assert sim.kernel_warnings.empty
+
+
+def test_implausible_t2_is_reported_per_timestep(sample_yaml_path):
+    """Steps whose T2 is over 20 degC away from the forcing are named (gh#3125).
+
+    An observed anthropogenic heat of -300 W m-2 is accepted as forcing but
+    draws so much heat from the air at night that T2 falls more than 30 degC
+    below it. Alternating it with an ordinary value checks that only the
+    affected steps are listed.
+    """
+    # ARRANGE
+    sim = SUEWSSimulation(str(sample_yaml_path))
+    config = sim.config.model_copy(deep=True)
+    config.model.physics.emissions = "observed"
+    sim.update_config(config)
+    forcing = sim.forcing.df.iloc[:STEPS_PER_HOUR].copy()
+    forcing["U"] = 2.0
+    forcing["qf"] = [25.0, -300.0] * (STEPS_PER_HOUR // 2)
+    sim.update_forcing(forcing)
+
+    # ACT
+    output = sim.run(end_date=forcing.index[-1])
+
+    # ASSERT
+    departure = (output.df.loc[1]["SUEWS", "T2"] - forcing["Tair"]).abs()
+    steps_implausible = departure.index[departure > 20]
+    assert 0 < len(steps_implausible) < STEPS_PER_HOUR
+    warnings = sim.kernel_warnings
+    hits = warnings[warnings["message"].str.contains("T2 is more than 20 degC")]
+    assert hits["datetime"].tolist() == steps_implausible.tolist()

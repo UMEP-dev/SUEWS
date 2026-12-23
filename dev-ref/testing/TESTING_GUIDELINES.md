@@ -4,7 +4,7 @@
 >
 > Active, path-scoped testing rules in `.claude/` and CI lints supersede this overview whenever an example drifts. Always read the governing rule files first:
 > - [`.claude/rules/tests/patterns.md`](../../.claude/rules/tests/patterns.md) -- test placement taxonomy, nature/cost markers, tolerances, `importlib.resources` packaged-data access, and banned test constructions
-> - [`.claude/rules/tests/verification-methodology.md`](../../.claude/rules/tests/verification-methodology.md) -- reading existing loaders (`sample_output_io.load_sample_output`), covering all public API paths, and diagnostic discipline
+> - [`.claude/rules/tests/verification-methodology.md`](../../.claude/rules/tests/verification-methodology.md) -- reading existing loaders (`sample_output_io.load_sample_output`), covering all public API paths (without repeating the tests of a validator rule or spelling for each), and diagnostic discipline
 > - [`.claude/rules/physics-change-evidence.md`](../../.claude/rules/physics-change-evidence.md) -- required evidence, fixtures, and `0-physics:change` / `0-numerics:change` CI gates when model outputs move
 >
 > Note: Companion files [`FORTRAN_TEST_PATTERNS.md`](FORTRAN_TEST_PATTERNS.md) and [`ERROR_HANDLING_PATTERNS.md`](ERROR_HANDLING_PATTERNS.md) contain historical design explorations -- check their top banners before copying snippets.
@@ -13,7 +13,7 @@
 
 ### Level Taxonomy (Test Contracts, Not Implementation Details)
 Before writing a test, ask whether it could fail while user-visible or physically meaningful behaviour is unchanged. Place each test at the level that owns the contract (see `.claude/rules/tests/patterns.md` "Test Placement: the Level Taxonomy"):
-- **Config / validator contracts**: Test via `SUEWSConfig.from_yaml` / `from_dict` or CLI entry points, not private `_validate_*` helpers on `SimpleNamespace` stubs.
+- **Config / validator contracts**: Test via `supy.validate_config`, `SUEWSConfig.from_yaml` / `from_dict` or CLI entry points, not private `_validate_*` helpers on `SimpleNamespace` stubs. A rule has one row in the rule table (`patterns.md`, "One rule, one row").
 - **Model physics & native guards**: Test physical output values and balances via `SUEWSSimulation` runs in `test/physics/` (`pytest.mark.physics`) with physically justified tolerances, and compiled-extension / bridge guards in `test/native/` (`pytest.mark.native`), plus Rust bridge codec/CLI checks in `src/suews_bridge/`.
 - **Adaptor layers** (CLI wrapping `supy`, MCP wrapping CLI): Assert delegation, argument wiring, and error mapping rather than re-testing core physics.
 - **Public pure helpers**: Unit-test directly.

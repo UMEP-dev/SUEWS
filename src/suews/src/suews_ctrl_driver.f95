@@ -3821,6 +3821,14 @@ CONTAINS
                ! net available energy for evaporation
                qn_e_surf = qn_surf + qf - qs_surf ! qn1 changed to qn1_snowfree, lj in May 2013
 
+               ! In the implicit EHC coupling no QF enters the water (see
+               ! ehc_implicit_qf_surface). Open water has no fitted surface
+               ! conductance, so it evaporates with the energy its own balance
+               ! holds (gh#3204).
+               IF (storageheatmethod == SHM_EHC .AND. config%EHCSurfaceCoupling == EHC_COUPLING_IMPLICIT) THEN
+                  qn_e_surf(WaterSurf) = qn_surf(WaterSurf) - qs_surf(WaterSurf)
+               END IF
+
                ! soil store capacity
                capStore_surf = StoreDrainPrm(6, :)
                CALL cal_evap_multi( &

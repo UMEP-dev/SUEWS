@@ -420,7 +420,7 @@ def _specialist_errors(context, view):
             "sites.*.gridiv",
             "model.physics.{emissions,laimethod,net_radiation,roughness_sublayer,"
             "snow_use,soil_moisture,storage_heat}",
-            "sites.*.initial_states.<land>.{snowfrac,snowpack}",
+            "sites.*.initial_states.{evetr,dectr,grass,bsoil}.{snowfrac,snowpack}",
         ),
         *property_paths(
             "land_cover.<land>.storage_drain_params.drain_eq",

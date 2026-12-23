@@ -2047,10 +2047,68 @@ def test_starting_value_messages_name_the_values() -> None:
     both = found[_LAI_ID.format("dectr")]
     assert "growth_lai=-0.5, senescence_lai=-1.5" in both.message
 
+    assert found[_LAI_ID.format("dectr")].suggested_value == 1.0
+
     applied = supy.validate_config(
         config, mode="dev", forcing="off", science_fixes="apply"
     )
-    assert leaf_areas <= {i.yaml_path for i in applied.errors}
+    assert {i.yaml_path for i in applied.errors} == {_LAI_ID.format("grass")}
+
+
+def test_no_leaf_area_is_suggested_without_a_positive_minimum() -> None:
+    """Neither field gets a suggested value where lai_min is zero too (#3114)."""
+    report = supy.validate_config(
+        _edited({
+            f"{_LAI_MIN.format('grass')}.value": 0,
+            f"{_LAI_ID.format('grass')}.value": 0,
+        }),
+        forcing="off",
+    )
+    found = {i.yaml_path: i.suggested_value for i in report.errors}
+    assert found == {_LAI_MIN.format("grass"): None, _LAI_ID.format("grass"): None}
+    (record,) = [
+        r
+        for r in report.rule_evaluations
+        if r["rule_id"] == "vegetation_lai_min_positive"
+    ]
+    assert record["verdict"] == "needs_input"
+
+
+@pytest.mark.parametrize(
+    ("start", "expected"), [("2012-01-01", 1.0), ("2012-07-01", 5.5)]
+)
+def test_seasonal_fix_still_replaces_a_zero_leaf_area(
+    start: str, expected: float
+) -> None:
+    """Applying the fixes sets the deciduous lai_id, so the run may go ahead."""
+    path = _LAI_ID.format("dectr")
+    result = supy.validate_config(
+        _edited({f"{path}.value": 0, "model.control.start_time": start}),
+        forcing="off",
+        science_fixes="apply",
+    )
+    assert result.is_valid, result.errors
+    fixes = {i.yaml_path: i for i in result.issues if i.severity == "APPLIED_FIX"}
+    assert float(fixes[path].suggested_value) == expected
+
+
+@pytest.mark.parametrize(
+    "remove",
+    [
+        _LAI_MIN.format("dectr"),
+        _LAI_MIN.format("dectr").replace("lai_min", "lai_max"),
+        _SITE + "lat",
+        "model.control.start_time",
+    ],
+)
+def test_zero_leaf_area_is_refused_where_the_season_cannot_set_it(remove: str) -> None:
+    """Without what the seasonal value needs, applying the fixes is no way out."""
+    report = supy.validate_config(
+        _edited({f"{_LAI_ID.format('dectr')}.value": 0}, (remove,)),
+        forcing="off",
+        science_fixes="apply",
+    )
+    assert not report.is_valid
 
 
 def test_soil_store_nulls_are_left_to_their_checks() -> None:
@@ -2126,6 +2184,21 @@ def test_starting_value_rules_follow_their_own_switch(
     )
     rules = {"land_cover", "vegetation_lai_min_positive"}
     assert {i.yaml_path for i in report.errors if i.rule_id in rules} == {path}
+
+
+def test_almost_full_snow_cover_is_not_full_cover() -> None:
+    """The model stops at snowfrac 1 only; an unknown fraction is not judged (#3114)."""
+    for fraction in (0.9999999, None):
+        report = supy.validate_config(
+            _edited({
+                **_SNOW_ON,
+                **_covered("grass", 250),
+                f"{_SNOW_STATE.format('grass')}snowfrac.value": fraction,
+            }),
+            mode="dev",
+            forcing="off",
+        )
+        assert not [i for i in report.errors if i.yaml_path == _STORE.format("grass")]
 
 
 def test_snow_soil_store_can_be_lowered_on_request() -> None:

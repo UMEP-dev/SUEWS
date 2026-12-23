@@ -585,11 +585,17 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
     missing-parameter checks. Whether an initial ``lai_id`` of zero stops the
     run depends on the weather of the first day, when growth or senescence may
     already be under way, so it is refused whatever ``lai_min`` is. A positive
-    ``lai_min`` is suggested in its place; it is never applied.
+    ``lai_min`` is suggested in its place; it is never applied. For deciduous
+    trees, applying the scientific fixes replaces ``lai_id`` by the value for
+    the season, so the value is only announced then.
     """
     from ...core.site import LAIParams  # ruff: ignore[import-outside-top-level]
     from ...core.state import InitialStateVeg  # ruff: ignore[import-outside-top-level]
 
+    seasonal_values_set = (
+        str(context.effective_fixes).lower() == "apply"
+        and context.start_date is not None
+    )
     results: list[ValidationResult] = []
     for site, surface, props, sfr in _iter_active_surfaces(context, _VEGETATED_NAMES):
         if sfr is None or sfr <= 0.0:
@@ -597,6 +603,16 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
         lai = read_section(props, "lai").mapping
         if not isinstance(lai, Mapping):
             continue
+        # ``seasonal_lai_albedo`` sets lai_id between lai_min and lai_max. An
+        # error here would keep it from running. It needs a start date and a
+        # supplied lai_min; a missing lai_max or latitude is an error of its own.
+        supplied_min = read_field(lai, "lai_min").or_none()
+        will_be_replaced = (
+            seasonal_values_set
+            and surface == "dectr"
+            and supplied_min is not None
+            and supplied_min > 0.0
+        )
         power = read_section(lai, "lai_power").mapping or {}
         state = read_section(site.initial_states, surface).mapping or {}
         lai_min = read_field(
@@ -619,6 +635,21 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
                 if field_name == "lai_min"
                 else f"initial_states.{surface}.lai_id"
             )
+            if field_name == "lai_id" and will_be_replaced:
+                results.append(
+                    ValidationResult(
+                        status="INFO",
+                        category="LAND_COVER",
+                        parameter=parameter,
+                        path=f"sites[{site.index}].{parameter}",
+                        site_index=site.index,
+                        site_gridid=site.model_gridiv,
+                        message=f"{message}. It will be replaced by the value "
+                        "for the season at the start date.",
+                        code="value.out_of_range",
+                    )
+                )
+                continue
             results.append(
                 ValidationResult(
                     status="ERROR",

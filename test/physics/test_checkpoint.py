@@ -7,6 +7,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from supy.data_model.core.physics_written import respell_options
 from supy.suews_checkpoint import SUEWSCheckpoint
 from supy.suews_sim import SUEWSSimulation
 
@@ -291,6 +292,35 @@ def test_external_checkpoint_matches_continuous_run_across_day_boundary(
         output_second.df,
         expected_second,
         check_exact=True,
+    )
+
+
+def test_site_without_buildings_continues_with_spartacus_and_ehc(short_sample_sim):
+    """The saved building temperature stays usable without roofs and walls."""
+    config = short_sample_sim().config.model_dump(exclude_none=True, mode="json")
+    respell_options(config)
+    config["model"]["physics"].update(
+        net_radiation={"spartacus": {"ldown": "air"}}, storage_heat="ehc"
+    )
+    site = config["sites"][0]["properties"]
+    cover = site["land_cover"]
+    cover["paved"]["sfr"]["value"] += cover["bldgs"]["sfr"]["value"]
+    cover["bldgs"]["sfr"]["value"] = 0.0
+    site["vertical_layers"]["building_frac"]["value"] = [0.0, 0.0, 0.0]
+
+    def run(source, forcing):
+        source.update_forcing(forcing)
+        return _run_loaded(source).df
+
+    sim_full, sim_first = SUEWSSimulation(config), SUEWSSimulation(config)
+    forcing = short_sample_sim().forcing.df.iloc[:48]
+    df_full = run(sim_full, forcing)
+    run(sim_first, forcing.iloc[:24])
+    sim_second = SUEWSSimulation.from_checkpoint(sim_first.config, sim_first.checkpoint)
+    df_second = run(sim_second, forcing.iloc[24:])
+
+    pd.testing.assert_frame_equal(
+        df_second, df_full.loc[df_second.index], check_exact=True
     )
 
 

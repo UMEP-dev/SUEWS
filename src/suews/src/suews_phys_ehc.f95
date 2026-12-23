@@ -1281,12 +1281,15 @@ CONTAINS
          IF (use_implicit) QS_surf(BldgSurf) = QS_surf(BldgSurf) + q_indoor_grid/sfr_surf(BldgSurf)
       END IF
 
-      DO i_depth = 1, ndepth
-         temp_out_surf(BldgSurf, i_depth) = &
-            (DOT_PRODUCT(temp_out_roof(:, i_depth), sfr_roof) &
-             + DOT_PRODUCT(temp_out_wall(:, i_depth), sfr_wall)) &
-            /(SUM(sfr_roof) + SUM(sfr_wall))
-      END DO
+      ! without roofs and walls the building temperature stays as it came in
+      IF (SUM(sfr_roof) + SUM(sfr_wall) > 0.0D0) THEN
+         DO i_depth = 1, ndepth
+            temp_out_surf(BldgSurf, i_depth) = &
+               (DOT_PRODUCT(temp_out_roof(:, i_depth), sfr_roof) &
+                + DOT_PRODUCT(temp_out_wall(:, i_depth), sfr_wall)) &
+               /(SUM(sfr_roof) + SUM(sfr_wall))
+         END DO
+      END IF
 
       ! all standard suews surfaces
       qs = DOT_PRODUCT(QS_surf, sfr_surf)

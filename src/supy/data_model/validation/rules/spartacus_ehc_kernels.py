@@ -120,6 +120,11 @@ class LayerSite:
         """Apply a geometry default only when the key is absent."""
         if not isinstance(self.props.get("vertical_layers", {}), Mapping):
             return None
+        if field == "veg_ext" and field not in self.vertical:
+            # The model gives an omitted ``veg_ext`` one entry per layer. An
+            # unusable count is reported by its own check.
+            count = self.count
+            return _ARRAYS[field][:1] * (count if valid_count(count) else 3)
         return _value(self.vertical.get(field, _ARRAYS[field]))
 
     def first(self, field: str) -> float | None:

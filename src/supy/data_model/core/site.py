@@ -114,6 +114,7 @@ from ...constants import C2K
 from ..validation.core.utils import check_missing_params
 from ..validation.required_fields import stebbs_shading_requirements
 from .surface import (
+    FRONTAL_AREA_INDEX_MAX,
     _water_distribution_fields,
     SurfaceType,
     SurfaceProperties,
@@ -134,6 +135,7 @@ from .human_activity import (
 from .hydro import (
     WaterDistribution,
 )
+from .model import FAIMethod
 from .state import InitialStates
 
 import pandas as pd
@@ -416,7 +418,13 @@ class LAIPowerCoefficients(DataModelBase):
 
     model_config = ConfigDict(title="LAI Power Coefficients")
 
+    # The sample's exponents lie between -1 and 0.04. Far outside that range the
+    # leaf area overflows and the run stops with code 117 (gh#3115).
+    LAI_EXPONENT_LIMIT: ClassVar[float] = 10.0
+
     growth_lai: Optional[FlexibleRefValue(float)] = Field(
+        ge=-LAI_EXPONENT_LIMIT,
+        le=LAI_EXPONENT_LIMIT,
         default=None,
         description="Power coefficient for LAI in growth equation (LAIPower[1])",
         json_schema_extra={
@@ -425,6 +433,8 @@ class LAIPowerCoefficients(DataModelBase):
         },
     )
     growth_gdd: Optional[FlexibleRefValue(float)] = Field(
+        ge=-LAI_EXPONENT_LIMIT,
+        le=LAI_EXPONENT_LIMIT,
         default=None,
         description="Power coefficient for GDD in growth equation (LAIPower[2])",
         json_schema_extra={
@@ -433,6 +443,8 @@ class LAIPowerCoefficients(DataModelBase):
         },
     )
     senescence_lai: Optional[FlexibleRefValue(float)] = Field(
+        ge=-LAI_EXPONENT_LIMIT,
+        le=LAI_EXPONENT_LIMIT,
         default=None,
         description="Power coefficient for LAI in senescence equation (LAIPower[3])",
         json_schema_extra={
@@ -441,6 +453,8 @@ class LAIPowerCoefficients(DataModelBase):
         },
     )
     senescence_sdd: Optional[FlexibleRefValue(float)] = Field(
+        ge=-LAI_EXPONENT_LIMIT,
+        le=LAI_EXPONENT_LIMIT,
         default=None,
         description="Power coefficient for SDD in senescence equation (LAIPower[4])",
         json_schema_extra={
@@ -1073,6 +1087,26 @@ class VegetatedSurfaceProperties(SurfaceProperties):
         return instance
 
 
+def _tree_frontal_area(df: pd.DataFrame, grid_id: int, column: str, surface: int):
+    """Return the frontal area index of a tree surface in *df*.
+
+    Tables, and states saved from them, hold -999 for a value nobody gave. Where
+    the model does not read it, without such trees or with a modelled frontal
+    area, the default of the table loader takes its place. Elsewhere it stays,
+    and the configuration check refuses it.
+    """
+    value = unwrap_df_state_cell(df.loc[grid_id, (column, "0")])
+    if value != -999:
+        return value
+    cover = unwrap_df_state_cell(df.loc[grid_id, ("sfr_surf", f"({surface},)")])
+    method = (bridge_columns("ModelPhysics")["frontal_area_index"], "0")
+    modelled = (
+        method in df.columns
+        and unwrap_df_state_cell(df.loc[grid_id, method]) == FAIMethod.MODELLED.value
+    )
+    return 1.0 if cover == 0 or modelled else value
+
+
 class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD here?
     """Properties for evergreen trees and shrubs.
 
@@ -1083,6 +1117,8 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
 
     model_config = ConfigDict(title="Evergreen Trees")
     fai_evergreen_tree: Optional[FlexibleRefValue(float)] = Field(
+        ge=0,
+        le=FRONTAL_AREA_INDEX_MAX,
         default=None,
         description="Frontal area index of evergreen trees",
         json_schema_extra={
@@ -1156,7 +1192,7 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
 
         fai_col = col_by_field.get("fai_evergreen_tree", "fai_evergreen_tree")
         h_col = col_by_field.get("height_evergreen_tree", "height_evergreen_tree")
-        fai_val = unwrap_df_state_cell(df.loc[grid_id, (fai_col, "0")])
+        fai_val = _tree_frontal_area(df, grid_id, fai_col, surf_idx)
         h_val = unwrap_df_state_cell(df.loc[grid_id, (h_col, "0")])
         instance.fai_evergreen_tree = None if pd.isna(fai_val) else RefValue(fai_val)
         instance.height_evergreen_tree = None if pd.isna(h_val) else RefValue(h_val)
@@ -1177,6 +1213,8 @@ class DectrProperties(VegetatedSurfaceProperties):
 
     model_config = ConfigDict(title="Deciduous Trees")
     fai_deciduous_tree: Optional[FlexibleRefValue(float)] = Field(
+        ge=0,
+        le=FRONTAL_AREA_INDEX_MAX,
         default=None,
         description="Frontal area index of deciduous trees",
         json_schema_extra={
@@ -1289,7 +1327,7 @@ class DectrProperties(VegetatedSurfaceProperties):
 
         fai_col = col_by_field.get("fai_deciduous_tree", "fai_deciduous_tree")
         h_col = col_by_field.get("height_deciduous_tree", "height_deciduous_tree")
-        fai_val = unwrap_df_state_cell(df.loc[grid_id, (fai_col, "0")])
+        fai_val = _tree_frontal_area(df, grid_id, fai_col, surf_idx)
         h_val = unwrap_df_state_cell(df.loc[grid_id, (h_col, "0")])
         instance.fai_deciduous_tree = None if pd.isna(fai_val) else RefValue(fai_val)
         instance.height_deciduous_tree = None if pd.isna(h_val) else RefValue(h_val)
@@ -4602,6 +4640,8 @@ class LUMPSParams(DataModelBase):
         json_schema_extra={"unit": "1", "display_name": "Drainrt"},
     )
     veg_type: FlexibleRefValue(int) = Field(
+        ge=1,
+        le=2,
         default=1,
         description="Vegetation type selection",
         json_schema_extra={"unit": None, "display_name": "Veg Type"},
@@ -4740,7 +4780,7 @@ class SiteProperties(DataModelBase):
         default=None,
     )
     z0m_in: Optional[FlexibleRefValue(float)] = Field(
-        gt=0,
+        ge=1e-6,
         description="Momentum roughness length",
         json_schema_extra={
             "unit": "m",

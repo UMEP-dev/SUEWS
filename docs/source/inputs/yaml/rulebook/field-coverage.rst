@@ -83,7 +83,7 @@ described with the rule that proposes them.
 Fields with neither a limit nor a rule
 --------------------------------------
 
-The model may read these 46 fields, and no limit or rule of
+The model may read these 45 fields, and no limit or rule of
 their own applies: only their type is checked and, for some, that the
 number is finite.
 
@@ -128,10 +128,6 @@ number is finite.
      - number
      - snow_use is enabled
      - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`, :ref:`Snow settings present <validation-rule-snow-block-present>`
-   * - ``sites[*].properties.lumps.veg_type``
-     - whole number
-     - always
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
 
 Another 4 hold free text, which has no range to check: ``name``, ``description``, ``sites[*].name``, ``model.control.output.dir``.
 
@@ -520,7 +516,7 @@ Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-
      - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
      - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Forcing height above roughness <validation-rule-forcing-height-above-roughness>`
    * - ``z0m_in``
-     - number: ``> 0``
+     - number: ``>= 1e-06``
      - roughness_length_momentum is fixed; or roughness_sublayer is not HF08
      - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`Usable scheme site values <validation-rule-site-scheme-scalars-present>`
      - :ref:`Forcing height above roughness <validation-rule-forcing-height-above-roughness>`, :ref:`Roughness length below displacement height <validation-rule-roughness-length-order>`
@@ -1095,22 +1091,22 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``{evetr,dectr,grass}.lai.lai_power.growth_lai``
-     - number
+     - number: ``>= -10`` and ``<= 10``
      - always
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - :ref:`Leaf area above zero <validation-rule-vegetation-lai-min-positive>`
    * - ``{evetr,dectr,grass}.lai.lai_power.growth_gdd``
-     - number
+     - number: ``>= -10`` and ``<= 10``
      - always
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``{evetr,dectr,grass}.lai.lai_power.senescence_lai``
-     - number
+     - number: ``>= -10`` and ``<= 10``
      - always
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - :ref:`Leaf area above zero <validation-rule-vegetation-lai-min-positive>`
    * - ``{evetr,dectr,grass}.lai.lai_power.senescence_sdd``
-     - number
+     - number: ``>= -10`` and ``<= 10``
      - always
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
@@ -1170,7 +1166,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``dectr.fai_deciduous_tree``
-     - number
+     - number: ``>= 0`` and ``<= 10``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`
      - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Tree frontal area for the MacDonald method <validation-rule-macdonald-tree-frontal-area>`
@@ -1255,7 +1251,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``evetr.fai_evergreen_tree``
-     - number
+     - number: ``>= 0`` and ``<= 10``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`
      - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Tree frontal area for the MacDonald method <validation-rule-macdonald-tree-frontal-area>`
@@ -1280,7 +1276,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``bldgs.faibldg``
-     - number: ``>= 0``
+     - number: ``>= 0`` and ``<= 10``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Building frontal area for RSL <validation-rule-rsl-building-frontal-area>`
      - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Building and tree morphology <validation-rule-morphology>`
@@ -2500,7 +2496,7 @@ Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-
      - -
      - -
    * - ``veg_type``
-     - whole number
+     - whole number: ``>= 1`` and ``<= 2``
      - always
      - -
      - -

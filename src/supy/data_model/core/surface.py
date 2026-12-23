@@ -91,6 +91,10 @@ from .type import SurfaceType
 
 from .hydro import WaterDistribution, StorageDrainParams
 
+#: Largest frontal area index [-] of buildings or trees, far above any real site.
+#: At 1e6 the roughness sublayer schemes stop the run with code 112 (gh#3115).
+FRONTAL_AREA_INDEX_MAX = 10.0
+
 
 # -- BuildingLayer facet split (gh#2085) -------------------------------------
 #
@@ -1651,6 +1655,7 @@ class BldgsProperties(
     _surface_type: Literal[SurfaceType.BLDGS] = SurfaceType.BLDGS
     faibldg: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
+        le=FRONTAL_AREA_INDEX_MAX,
         default=None,
         description="Frontal area index of buildings",
         json_schema_extra={

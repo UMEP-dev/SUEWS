@@ -183,7 +183,7 @@ from ..validation.required_fields import (
     SPARTACUS_OBSERVED_STORAGE_METHOD,
     WATER_USE_MODELLED,
 )
-from .field_errors import RuleFinding, StructuredRuleError
+from .field_errors import RuleFinding, StructuredRuleError, pydantic_message
 from .physics_written import refuse_numeric_option_codes, respell_options
 from ..validation.applicability import inspect_switches
 from ..validation.read_conditions import absent_field_code
@@ -7712,7 +7712,7 @@ class SUEWSConfig(DataModelBase):
             else:
                 loc_str = cls._format_validation_loc(err["loc"], site_gridid_map)
             error_lines.append(loc_str)
-            message = err["msg"]
+            message = pydantic_message(err)
             if err.get("type") == "extra_forbidden" and err.get("loc"):
                 moved = _moved_input_location(err["loc"])
                 suggestion = _legacy_yaml_key_suggestion(err["loc"][-1])

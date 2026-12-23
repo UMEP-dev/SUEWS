@@ -1153,48 +1153,130 @@ def test_export_of_a_model_from_a_state_table_is_judged(document, tmp_path):
 
 _SHARES = "archetype_properties"
 _PEOPLE = "occupants_metabolism"
-_NO_HEAT = dict.fromkeys(["working_day", "holiday"], {str(i): 0.0 for i in range(1, 145)})
+_METABOLISM = f"{_ARCH}.profile_metabolism"
 _EMPTY = {f"{_ARCH}.occupants.value": 0}
 
 
-@pytest.mark.parametrize(
-    "changes,rule,facts",
-    [
-        (
-            {
-                f"{_ARCH}.reflectivity_wall_external.value": 0.5,
-                f"{_ARCH}.absorptivity_wall_external.value": 0.3,
-                f"{_ARCH}.transmissivity_wall_external.value": 0.2,
-            },
-            _SHARES,
-            None,
-        ),
-        ({**_EMPTY, f"{_ARCH}.profile_metabolism": _NO_HEAT}, _PEOPLE, None),
-        (
-            {f"{_ARCH}.reflectivity_wall_external.value": 0.9},
-            _SHARES,
-            ["wall", "1.555"],
-        ),
-        (
-            {"sites.1.properties.building_archetype.absorptivity_roof_external.value": 0},
-            _SHARES,
-            ["roof"],
-        ),
-        (_EMPTY, _PEOPLE, ["occupants is 0", "profile_metabolism"]),
-        # What is left out takes the default of the model.
-        ({f"{_ARCH}.reflectivity_wall_external": REMOVE}, _SHARES, ["wall", "0.855"]),
-        ({**_EMPTY, f"{_ARCH}.profile_metabolism": REMOVE}, _PEOPLE, ["profile_met"]),
-        ({**_EMPTY, f"{_ARCH}.profile_metabolism": {}}, _PEOPLE, ["profile_metabolism"]),
-        # An empty value belongs to the check for required inputs.
-        ({f"{_ARCH}.reflectivity_wall_external.value": None}, _SHARES, None),
-        ({f"{_ARCH}.occupants.value": None}, _PEOPLE, None),
-        ({**_EMPTY, f"{_ARCH}.profile_metabolism": None}, _PEOPLE, None),
-    ],
-)
-def test_loading_and_the_report_agree_on_the_heat_of_a_building(
-    document, changes, rule, facts
-):
+def _shares(facet, *values, block=_ARCH):
+    names = ("reflectivity", "absorptivity", "transmissivity")
+    return {
+        f"{block}.{name}_{facet}_external.value": value
+        for name, value in zip(names, values, strict=True)
+    }
+
+
+def _heat(working_day=None, holiday=None):
+    """No heat at any step, but for the given ones; REMOVE leaves a step out."""
+    days = {"working_day": working_day, "holiday": holiday}
+    return {
+        day: {
+            step: value
+            for step, value in (
+                dict.fromkeys(map(str, range(1, 145)), 0.0) | (steps or {})
+            ).items()
+            if value is not REMOVE
+        }
+        for day, steps in days.items()
+    }
+
+
+_SECOND = "sites.1.properties.building_archetype"
+_HEAT_OF_A_BUILDING = {
+    # The examples of #3187.
+    "shares_add_up": (_shares("wall", 0.5, 0.3, 0.2), _SHARES, None),
+    "empty_without_heat": ({**_EMPTY, _METABOLISM: _heat()}, _PEOPLE, None),
+    "wall_above_one": (
+        {f"{_ARCH}.reflectivity_wall_external.value": 0.9},
+        _SHARES,
+        ["Facet wall", "1.555"],
+    ),
+    "empty_with_heat": (
+        _EMPTY,
+        _PEOPLE,
+        ["occupants is 0", " and 285 more (should"],
+    ),
+    # Its edge cases: what is left out takes the default of the model, and an
+    # empty value belongs to the check for required inputs.
+    "share_left_out": (
+        {f"{_ARCH}.reflectivity_wall_external": REMOVE},
+        _SHARES,
+        ["Facet wall", "0.855"],
+    ),
+    "profile_left_out": ({**_EMPTY, _METABOLISM: REMOVE}, _PEOPLE, ["working_day.1="]),
+    "profile_empty": ({**_EMPTY, _METABOLISM: {}}, _PEOPLE, ["working_day.1="]),
+    "occupants_null": ({f"{_ARCH}.occupants.value": None}, _PEOPLE, None),
+    "profile_null": ({**_EMPTY, _METABOLISM: None}, _PEOPLE, None),
+    # Written by a reviewer from the text of the issue alone.
+    "wall_inside_tolerance": (_shares("wall", 0.3450009, 0.655, 0.0), _SHARES, None),
+    "roof_outside_tolerance": (
+        _shares("roof", 0.3449988, 0.655, 0.0),
+        _SHARES,
+        ["Facet roof", "0.9999988"],
+    ),
+    "roof_above_one": (_shares("roof", 0.345, 0.655, 0.1), _SHARES, ["Facet roof"]),
+    "whole_numbers": (
+        {**_shares("wall", 1, 0, 0), **_shares("roof", 0, 1, 0)},
+        _SHARES,
+        None,
+    ),
+    "negative_share_cancels": (_shares("wall", 1.2, -0.2, 0.0), _SHARES, None),
+    "default_completes_the_sum": (
+        {
+            f"{_ARCH}.reflectivity_wall_external": REMOVE,
+            f"{_ARCH}.absorptivity_wall_external.value": 0.8,
+        },
+        _SHARES,
+        None,
+    ),
+    "roof_share_left_out": (
+        {f"{_ARCH}.reflectivity_roof_external": REMOVE},
+        _SHARES,
+        ["Facet roof"],
+    ),
+    "null_share_beside_too_much": (_shares("wall", None, 1.2, 0.0), _SHARES, None),
+    "second_site_roof": (
+        _shares("roof", 0.1, 0.655, 0.0, block=_SECOND),
+        _SHARES,
+        ["Facet roof", "0.755"],
+    ),
+    "one_tiny_step": (
+        {**_EMPTY, _METABOLISM: _heat(holiday={"144": 1e-9})},
+        _PEOPLE,
+        ["holiday.144=1e-09 (should"],
+    ),
+    "steps_cancel": (
+        {**_EMPTY, _METABOLISM: _heat({"1": 5.0, "2": -5.0})},
+        _PEOPLE,
+        ["working_day.1=5.0, working_day.2=-5.0 (should"],
+    ),
+    "part_of_a_person": ({f"{_ARCH}.occupants.value": 0.4}, _PEOPLE, None),
+    "second_site_empty_without_heat": (
+        {f"{_SECOND}.occupants.value": 0, f"{_SECOND}.profile_metabolism": _heat()},
+        _PEOPLE,
+        None,
+    ),
+    "step_left_out": (
+        {**_EMPTY, _METABOLISM: _heat({"144": REMOVE})},
+        _PEOPLE,
+        None,
+    ),
+    "day_left_out": (
+        {**_EMPTY, _METABOLISM: {"working_day": _heat()["working_day"]}},
+        _PEOPLE,
+        None,
+    ),
+    "null_step_beside_heat": (
+        {**_EMPTY, _METABOLISM: _heat({"1": None, "2": 1.0})},
+        _PEOPLE,
+        ["working_day.2=1.0 (should"],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", _HEAT_OF_A_BUILDING)
+def test_loading_and_the_report_agree_on_the_heat_of_a_building(document, name):
     """The rule table runs a rule in the report only; these also load the file."""
+    changes, rule, facts = _HEAT_OF_A_BUILDING[name]
     data = _example(document, changes)
     report = supy.validate_config(data, mode="dev", forcing="off")
     found = "\n".join(i.message for i in report.issues if i.rule_id == rule)
@@ -1210,3 +1292,12 @@ def test_loading_and_the_report_agree_on_the_heat_of_a_building(
             assert "occupants is" not in text
         else:
             assert all(fact in text for fact in facts), text
+
+
+def test_default_metabolism_is_judged_when_the_model_does_not_build(document):
+    """Then only the report can say it."""
+    changes = {**_EMPTY, _METABOLISM: REMOVE, "sites.0.properties.lat.value": "north"}
+    report = supy.validate_config(
+        _example(document, changes), mode="dev", forcing="off"
+    )
+    assert _PEOPLE in {i.rule_id for i in report.errors}

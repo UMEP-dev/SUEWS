@@ -34,7 +34,7 @@ def check_archetype_radiation_properties(archetype_data, facet):
     Validate that the sum of reflectivity, absorptivity, and transmissivity for a given facet equals 1.
 
     This function checks the radiation properties (reflectivity, absorptivity, and transmissivity) of a specified facet
-    in the provided archetype data. If any property is missing, validation is skipped. If properties are provided as
+    in the provided archetype data. A property that is left out takes the model's default; if one is null, validation is skipped. If properties are provided as
     dictionaries (e.g., with a "value" key), their values are extracted. The function returns a ValidationResult indicating
     whether the sum of the three properties equals 1.
 
@@ -49,7 +49,7 @@ def check_archetype_radiation_properties(archetype_data, facet):
     -------
     ValidationResult or None
         Returns a ValidationResult with status "PASS" if the sum is 1, "ERROR" otherwise.
-        Returns None if any property is missing.
+        Returns None if any property is null.
     """
     # Canonical archetype names; older ``{facet}_reflectivity`` spellings
     # are converted by ``to_current_schema`` before validation (gh#2671).
@@ -153,7 +153,9 @@ def check_archetype_properties(context):
 
     Applies when STEBBS is active. For the wall and the
     roof of each site's ``building_archetype``, the external reflectivity,
-    absorptivity and transmissivity must sum to 1.
+    absorptivity and transmissivity must sum to 1. A value that is left out
+    takes the model's default. A wall or roof with a null value is left to
+    ``stebbs_required_parameters``.
 
     Parameters
     ----------
@@ -208,9 +210,11 @@ def check_occupants_metabolism(context):
     """Check that occupancy and the metabolism profile agree.
 
     Applies when STEBBS is active. When a site's
-    ``building_archetype.occupants`` is 0, every entry of
+    ``building_archetype.occupants`` is 0, every step of
     ``profile_metabolism`` in the ``working_day`` and ``holiday`` profiles
-    must be 0 or null; nonzero entries are errors.
+    must be 0. A profile that is left out takes the model's default, which is
+    not 0. Null and missing steps are left to
+    ``stebbs_ten_minute_profiles_complete``.
 
     Parameters
     ----------
@@ -251,6 +255,9 @@ def check_occupants_metabolism(context):
                                     f"{daytype}.{hour_str}={metab_val}"
                                 )
                 if problematic_entries:
+                    listed = ", ".join(problematic_entries[:3])
+                    if more := len(problematic_entries[3:]):
+                        listed += f" and {more} more"
                     results.append(
                         ValidationResult(
                             status="ERROR",
@@ -260,7 +267,7 @@ def check_occupants_metabolism(context):
                             site_index=site.index,
                             site_gridid=site.gridid,
                             message=(
-                                f"occupants is 0.0 but profile_metabolism has nonzero entries: {', '.join(problematic_entries)} (should all be 0)."
+                                f"occupants is 0.0 but profile_metabolism has nonzero entries: {listed} (should all be 0)."
                             ),
                             suggested_value="Set all profile_metabolism entries to 0 if occupants is 0.0",
                         )

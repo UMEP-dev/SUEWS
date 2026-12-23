@@ -532,13 +532,13 @@ CONTAINS
             END IF
             ! get relative humidity:
             RH2 = qa2RH(q2_gkg, press_hPa, T2_C)
-            ! A step whose T2 is further from the forcing than its weather can explain
-            ! has gone wrong upstream, whatever scheme caused it (gh#3125, gh#3164)
+            ! T2 further from the forcing than the weather can explain points to a
+            ! fault upstream, whatever scheme caused it (gh#3125, gh#3164)
             IF (is_T2_implausible( &
                 T2_C, Temp_C, avU1, ldown, vpd_hPa, s_hPa, psyc_hPa, avdens, avcp)) THEN
                CALL modState%errorstate%report( &
                   message='T2 is further from the forcing air temperature than the wind, radiation and '// &
-                  'humidity of this timestep can explain; its results are implausible', &
+                  'humidity of this timestep normally explain; check its results', &
                   location='RSLProfile', is_fatal=.FALSE.)
             END IF
             ! get wind speed and air temp at half building height
@@ -575,14 +575,16 @@ CONTAINS
       LOGICAL :: implausible
 
       REAL(KIND(1D0)), PARAMETER :: MARGIN_COLD = 4.0D0 ! allowed in any weather [degC]
+      REAL(KIND(1D0)), PARAMETER :: UPTAKE_GROUND = 100.0D0 ! heat that cold ground and buildings may draw [W m-2]
       REAL(KIND(1D0)), PARAMETER :: COEF_HEAT = 0.005D0 ! bulk transfer coefficient of heat [-]
       REAL(KIND(1D0)), PARAMETER :: U_CALM = 2.0D0 ! stands for free convection in still air [m s-1]
 
       REAL(KIND(1D0)) :: heat_loss ! heat lost per degree by turbulence and longwave radiation [W m-2 K-1]
-      REAL(KIND(1D0)) :: cooling_longwave, cooling_evap ! [degC]
+      REAL(KIND(1D0)) :: cooling_ground, cooling_longwave, cooling_evap ! [degC]
       REAL(KIND(1D0)) :: limit_cold ! plausible departure below the forcing [degC]
 
       heat_loss = avdens*avcp*COEF_HEAT*MAX(avU1, U_CALM) + 4.0D0*SBConst*(Temp_C + C2K)**3
+      cooling_ground = UPTAKE_GROUND/heat_loss ! as in warm air that arrives over cold ground
       IF (IEEE_IS_NAN(ldown) .OR. ldown <= 0.0D0) THEN
          cooling_longwave = T2_DEPARTURE_MAX ! sky unknown: only the fixed limit holds
       ELSE
@@ -590,7 +592,7 @@ CONTAINS
       END IF
       cooling_evap = MAX(vpd_hPa, 0.0D0)/(s_hPa + psyc_hPa) ! wet-bulb depression, linearised
 
-      limit_cold = MIN(MARGIN_COLD + cooling_longwave + cooling_evap, T2_DEPARTURE_MAX)
+      limit_cold = MIN(MARGIN_COLD + cooling_ground + cooling_longwave + cooling_evap, T2_DEPARTURE_MAX)
       implausible = T2_C - Temp_C > T2_DEPARTURE_MAX .OR. Temp_C - T2_C > limit_cold
 
    END FUNCTION is_T2_implausible

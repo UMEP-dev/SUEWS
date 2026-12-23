@@ -916,13 +916,14 @@ def _source_path(source: str | Path) -> Path:
     """Return the absolute path the loader opens for *source*.
 
     ``resolve()`` folds ``..`` and follows links. Where it cannot (a link
-    loop raises ``RuntimeError`` on Python 3.12 and ``OSError`` later), the
-    absolute path as given is used, so reading it reports why.
+    loop raises ``RuntimeError`` on Python 3.12 and ``OSError`` later, a NUL
+    character in the path ``ValueError``), the absolute path as given is used,
+    so reading it reports why.
     """
     path = Path(source)
     try:
         return path.resolve()
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         return path.absolute()
 
 
@@ -1111,7 +1112,7 @@ def _load_source_in_memory(
                 f"File is not valid UTF-8 text: {path} ({exc})",
                 "INVALID_YAML",
             )
-        except OSError as exc:
+        except (OSError, ValueError) as exc:  # ValueError: a NUL character in the path
             return None, path, _unreadable_file(
                 first_phase, path, str(exc), "FILE_READ_ERROR"
             )
@@ -3035,6 +3036,9 @@ class ValidationEngine:
             invalid_fields_out=phase_a_invalid_fields,
         )
         phases.append(phase_a_report)
+        if not isinstance(checked_data, Mapping):
+            # The later checks have nothing to read and would each report it again.
+            continue_on_error = False
         if want_document:
             document = render(
                 _render_structure_document,

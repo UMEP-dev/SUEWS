@@ -254,7 +254,7 @@ def _check(path: Path, schema: Mapping[str, Any], issues: list[Issue]) -> str:
             )
         )
         return "parse_failed"
-    except OSError as exc:
+    except (OSError, ValueError) as exc:  # ValueError: a NUL character in the path
         issues.append(
             _issue(
                 "document.unreadable",

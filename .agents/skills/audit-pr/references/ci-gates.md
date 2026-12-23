@@ -282,7 +282,8 @@ workflow's `on:` / `paths:` rather than assuming.
     replace a new constant literal with a named `PARAMETER` in
     `suews_ctrl_const.f95` (Fortran; `.claude/rules/fortran/conventions.md`) or
     the constant from `supy.constants` (Python), or read a new YAML field with a
-    `require_*` reader (Rust; `.claude/rules/rust/bridge-contract.md`). When a
+    `require_*` reader (Rust; "6. YAML reader" in
+    `dev-ref/RUST_BRIDGE_ADD_PARAMETER.md`). When a
     count drops, lower its baseline with `--write-baseline` (the Fortran-literal,
     Python-literal and Rust-reader lints). The list of parametrised simulations is
     edited by hand: take out a test that no longer starts one, and add a test only

@@ -55,3 +55,21 @@ def test_load_forcing_grid_rejects_namelist_input():
     with pytest.warns(FutureWarning):
         with pytest.raises(ValueError, match="YAML configuration"):
             supy_module.load_forcing_grid("RunControl.nml", grid=0)
+
+
+def test_load_forcing_grid_says_why_forcing_failed_to_load(monkeypatch):
+    """The shim passes on the reason the simulation recorded."""
+
+    class FakeSimulation:
+        forcing = None
+
+        def __init__(self, path_init, *, units=None):
+            pass
+
+        def _forcing_load_error(self):
+            return "Could not load forcing from config: the file has gaps"
+
+    monkeypatch.setattr("supy.suews_sim.SUEWSSimulation", FakeSimulation)
+    with pytest.warns(FutureWarning):
+        with pytest.raises(RuntimeError, match="the file has gaps"):
+            supy_module.load_forcing_grid("sample.yml", grid=0)

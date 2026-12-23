@@ -167,9 +167,11 @@ def test_absolute_path():
             assert sim._df_forcing is not None
 
 
-def test_missing_forcing_warns():
-    """Missing forcing should warn but not crash."""
-    config = get_base_config("nonexistent.txt")
+# "forcing.txt" is also the default, which is skipped when it is not written.
+@pytest.mark.parametrize("name", ["nonexistent.txt", "forcing.txt"])
+def test_missing_forcing_warns(name):
+    """A missing file warns on loading, and the run then says why it cannot start."""
+    config = get_base_config(name)
     with temp_config_setup(config, "missing") as (config_path, _):
         with pytest.warns(UserWarning, match="Could not load forcing"):
             sim = SUEWSSimulation(str(config_path))
@@ -177,7 +179,10 @@ def test_missing_forcing_warns():
         with pytest.raises(RuntimeError, match="Forcing path not found"):
             sim.run()
 
-        # A later configuration change makes the recorded reason out of date.
+        # An unrelated change keeps the reason; another file makes it out of date.
+        sim.update_config({"name": "renamed"})
+        with pytest.raises(RuntimeError, match="Forcing path not found"):
+            sim.run()
         sim.update_config({"model": {"control": {"forcing": {"file": "other.txt"}}}})
         with pytest.raises(RuntimeError, match="No forcing data loaded") as excinfo:
             sim.run()

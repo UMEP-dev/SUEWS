@@ -63,6 +63,9 @@ BASE_REF="${BASE_REF:-origin/master}"
 "$PY" scripts/lint/check_saved_fortran_locals.py
 "$PY" scripts/lint/check_test_markers.py
 "$PY" scripts/lint/check_packaged_data_paths.py
+"$PY" scripts/lint/check_fortran_literals.py
+"$PY" scripts/lint/check_python_literals.py
+"$PY" scripts/lint/check_rust_optional_reads.py
 
 # 2. Explicit-path and diff-aware contract checks (exclude gitignored .context/ scratch files)
 "$PY" scripts/lint/check_pathlib_encoding.py src test scripts mcp docs .claude plugins

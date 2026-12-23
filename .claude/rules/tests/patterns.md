@@ -166,7 +166,7 @@ plugin-facing API contracts rather than model physics.
   module level, reject conflicting nested axis decorators, and reject any
   re-introduced marker in `RETIRED_AXIS_MARKERS` (`api`). It also rejects a
   parametrised test that starts a simulation itself, unless
-  `scripts/lint/parametrised_simulation_baseline.json` lists it. [fact: git grep -n 'BASELINE = "scripts/lint/parametrised_simulation_baseline.json"' scripts/lint/check_test_markers.py] [fact: git grep -n 'AXIS_MARKERS.*frozenset({"tooling", "unit", "native", "physics"})' scripts/lint/check_test_markers.py && git grep -n 'RETIRED_AXIS_MARKERS.*frozenset({"api"})' scripts/lint/check_test_markers.py]
+  `scripts/lint/parametrised_simulation_baseline.json` lists it. [fact: git grep -n 'BASELINE = "scripts/lint/parametrised_simulation_baseline.json"' scripts/lint/check_test_markers.py && git grep -n "starts a simulation itself, so every case may run one" scripts/lint/check_test_markers.py] [fact: git grep -n 'AXIS_MARKERS.*frozenset({"tooling", "unit", "native", "physics"})' scripts/lint/check_test_markers.py && git grep -n 'RETIRED_AXIS_MARKERS.*frozenset({"api"})' scripts/lint/check_test_markers.py]
 - **Runtime collection hook (`test/conftest.py::pytest_collection_finish`):**
   on full-tree pytest runs, enforces primary-axis cardinality per collected
   item (every collected test carries exactly one marker in `AXIS_MARKERS` and
@@ -300,11 +300,9 @@ flapping. Thirty seconds separates nothing cleanly on the merged tree: the
 suite maximum was 26.2 CPU-s on the reference run and 30.1 on the dispatch
 after it (the two full-year sample-output comparisons read 24.8 and 26.2, then
 24.7 and 30.1; 17 to 36 and 21 to 34 across the seven dispatches of PR #1779),
-so the CPU limb of `slow` currently distinguishes at most one test from
-`medium`, and that one only on some readings; every `slow` mark in the suite
-stands on its stated `reason=`, not on its cost. The threshold stays as the
-class boundary, at 3x the medium threshold, for a test that grows past it.
-Nothing in the suite reaches 60 CPU-s.
+so on that tree the CPU limb of `slow` distinguished at most one test from
+`medium`, and that one only on some readings. The threshold stays as the class
+boundary, at 3x the medium threshold, for a test that grows past it.
 
 Why the `call` phase. Under xdist the physics lane runs four workers and each
 worker instantiates a session fixture once, so `setup` charges a shared fixture

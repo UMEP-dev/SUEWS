@@ -45,7 +45,7 @@ When working on a single dependency axis or subprocess E2E slice, run that direc
 
 ## 3. Test File Organisation
 
-**SuPy runtime and physics tests MUST live under `test/`.** Standard `make test*` targets and `scripts/lint/check_test_markers.py` collect from `test/` (`pyproject.toml` sets `testpaths = ["test"]`); placing a SuPy test alongside `src/` leaves it uncollected. Under the Wave 3 axis-bijection layout (`#2368`), each test module's top-level directory matches its module-level primary dependency axis (or `test/e2e/` when declaring `pytest.mark.e2e`, and `test/native/umep/` for UMEP/QGIS tests). Two dedicated standalone suites live outside `test/` and run in their own workflows: `benchmark/tests/test_*.py` (regression-harness unit tests) and `.claude/scripts/test_validate_agents_md.py` (`unittest` suite for shared agent-governance rules).
+**SuPy runtime and physics tests MUST live under `test/`.** Standard `make test*` targets and `scripts/lint/check_test_markers.py` collect from `test/`; placing a SuPy test alongside `src/` leaves it uncollected. Under the Wave 3 axis-bijection layout (`#2368`), each test module's top-level directory matches its module-level primary dependency axis (or `test/e2e/` when declaring `pytest.mark.e2e`, and `test/native/umep/` for UMEP/QGIS tests). Two dedicated standalone suites live outside `test/` and run in their own workflows: `benchmark/tests/test_*.py` (regression-harness unit tests) and `.claude/scripts/test_validate_agents_md.py` (`unittest` suite for shared agent-governance rules).
 
 ```text
 test/

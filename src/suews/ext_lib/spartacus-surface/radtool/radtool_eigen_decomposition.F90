@@ -716,6 +716,8 @@ contains
           end do
         end if
 
+        call order_for_elimination(norder, eigenval, eigenvec)
+
         ! Put results into output arrays
 #ifdef EIGEN_OUTER_STACKING
         eigenvalue(:,jmat) = eigenval(:)
@@ -826,6 +828,63 @@ contains
     end if
 
   end subroutine eigen_decomposition_real
+
+  !---------------------------------------------------------------------
+  ! Reorder eigenpairs so that the eigenvector matrix can be factorized
+  ! without pivoting, as "invert" and "solve_mat" in radtool_matrix do.
+  !
+  ! If a region exchanges no radiation with the others, its eigenvector
+  ! has a single non-zero element. The QR algorithm can return it in a
+  ! column other than the one matching that element, which leaves a zero
+  ! on the diagonal and NaNs after factorization. The order of the
+  ! eigenpairs has no physical meaning, so columns can be exchanged. An
+  ! order that already has usable pivots is returned untouched.
+  subroutine order_for_elimination(norder, eigenval, eigenvec)
+
+    use parkind1, only : jprd
+
+    implicit none
+
+    integer,         intent(in)    :: norder
+    real(kind=jprd), intent(inout) :: eigenval(norder)
+    real(kind=jprd), intent(inout) :: eigenvec(norder,norder)
+
+    ! A pivot this much smaller than the largest one available in its
+    ! row is treated as zero
+    real(kind=jprd), parameter :: PivotTol = 1.0e-12_jprd
+
+    ! Copy of the eigenvectors, reduced column by column
+    real(kind=jprd) :: work(norder,norder)
+    real(kind=jprd) :: column(norder), tmp
+
+    ! Loop index over rows/pivots and columns, and best column
+    integer :: jp, jc, icol
+
+    work = eigenvec
+
+    do jp = 1,norder-1
+      icol = jp - 1 + maxloc(abs(work(jp,jp:norder)), dim=1)
+      if (abs(work(jp,jp)) <= PivotTol * abs(work(jp,icol))) then
+        column = work(:,jp)
+        work(:,jp) = work(:,icol)
+        work(:,icol) = column
+        column = eigenvec(:,jp)
+        eigenvec(:,jp) = eigenvec(:,icol)
+        eigenvec(:,icol) = column
+        tmp = eigenval(jp)
+        eigenval(jp) = eigenval(icol)
+        eigenval(icol) = tmp
+      end if
+      ! A row without any usable element means that the eigenvectors are
+      ! not independent, which no order can cure
+      if (work(jp,jp) == 0.0_jprd) return
+      do jc = jp+1,norder
+        work(jp+1:norder,jc) = work(jp+1:norder,jc) &
+             &  - work(jp+1:norder,jp) * (work(jp,jc) / work(jp,jp))
+      end do
+    end do
+
+  end subroutine order_for_elimination
 
 end module radtool_eigen_decomposition
 

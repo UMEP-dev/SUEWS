@@ -164,3 +164,15 @@ The share of the second region was copied from `overlap_matrix(1,2)`, which is z
 Results change only for canopies that reach this branch and have clear air in the lower layer.
 Regression coverage in `test/physics/test_spartacus_above_canopy_perimeter.py`.
 The change is independent of SUEWS and should be offered upstream: the same line is in `ecmwf/spartacus-surface` master (checked 2026-12-22).
+
+### Issue #3127 (2026-12): a region that exchanges no radiation with the others
+
+With two vegetation regions and `veg_contact_fraction = 1`, the walls can take up the whole crown perimeter, so the clear air exchanges nothing with the vegetation.
+Its eigenvector then has one non-zero element, which the QR algorithm in `eigen_decomposition_real` can return in the column of another region.
+The zero left on the diagonal of the eigenvector matrix gave NaNs in `invert` and `solve_mat`, which factorise without pivoting.
+
+- `radtool/radtool_eigen_decomposition.F90`: new `order_for_elimination`, called before the results of matrices larger than 2x2 are stored, exchanges eigenpairs where a pivot would vanish. The order of the eigenpairs has no physical meaning.
+
+Results do not change where every pivot was usable: the eigenpairs are then returned untouched.
+Regression coverage in `test/physics/test_spartacus_transparent.py` (matrices) and `test/physics/test_spartacus_isolated_clear_air.py` (sample site).
+The change is independent of SUEWS and should be offered upstream.

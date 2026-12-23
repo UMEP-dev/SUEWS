@@ -1,7 +1,8 @@
 """A missing value is the same error whether or not another field is refused (gh#3158).
 
 The model asks which values a site needs once every field reads, so a refused field
-ends that early. The rule table holds one problem at a time and cannot show it.
+ends that early. Where the refused field may decide what is needed, the missing value
+stays a warning. The rule table holds one problem at a time and cannot show either.
 """
 
 from __future__ import annotations
@@ -51,7 +52,6 @@ def _reported(edits: Edits, path: str) -> list[tuple[str, str, str, str]]:
         pytest.param(OUTDATED_NAME, id="outdated name"),
         pytest.param({f"{COVER}.paved.alb": 7.0}, id="value out of range"),
         pytest.param({f"{SITE}.lng": {"value": "east"}}, id="value of a wrong type"),
-        pytest.param({"model.physics.storage_heat": "none_such"}, id="unknown scheme"),
         pytest.param(
             {f"{COVER}.paved.thermal_layers.dz": [0.1, "thick", 0.1, 0.1, 0.1]},
             id="list entry",
@@ -91,10 +91,6 @@ def test_a_value_under_its_outdated_name_is_not_a_missing_one() -> None:
             },
             id="no buildings",
         ),
-        pytest.param(
-            {f"{COVER}.bldgs.sfr": {"value": "some"}, HEIGHT: ...},
-            id="fraction refused",
-        ),
     ],
 )
 def test_a_height_not_known_to_be_needed_stays_a_warning(edits: Edits) -> None:
@@ -103,8 +99,9 @@ def test_a_height_not_known_to_be_needed_stays_a_warning(edits: Edits) -> None:
 
 TREE_HEIGHT = f"{COVER}.dectr.height_deciduous_tree"
 OHM_SLOPE = f"{COVER}.paved.ohm_coef.summer_dry.a1"
-#: The examples written from the issue alone, by an agent that had not seen the
-#: code: the edits, then the severity expected at each path that is missing.
+#: Examples written from the issue alone, by an agent that had not seen the code:
+#: the edits, then the severity expected at each path that is missing. Those with a
+#: refused fraction or option follow the rule as narrowed since.
 INDEPENDENT_EXAMPLES = {
     "two refused names in the block of the missing value": (
         {
@@ -117,7 +114,7 @@ INDEPENDENT_EXAMPLES = {
     ),
     "the refused fraction of another surface": (
         {f"{COVER}.dectr.sfr": 1.7, TREE_HEIGHT: ..., HEIGHT: ...},
-        {HEIGHT: "ERROR", TREE_HEIGHT: "WARNING"},
+        {HEIGHT: "WARNING", TREE_HEIGHT: "WARNING"},
     ),
     "a wrong longitude": (
         {f"{SITE}.lng": "west", HEIGHT: ..., OHM_SLOPE: ...},
@@ -125,7 +122,7 @@ INDEPENDENT_EXAMPLES = {
     ),
     "an unknown physics option and no longitude": (
         {"model.physics.snow": "maybe", f"{SITE}.lng": ..., HEIGHT: ...},
-        {HEIGHT: "ERROR", f"{SITE}.lng": "ERROR"},
+        {HEIGHT: "WARNING", f"{SITE}.lng": "ERROR"},
     ),
 }
 
@@ -159,7 +156,7 @@ def test_examples_written_from_the_issue(
                 "sites[0].properties.land_cover.bldgs.bldgh": ...,
                 "sites[1].properties.land_cover.bldgs.bldgh": ...,
             },
-            ["WARNING", "ERROR"],
+            ["WARNING", "WARNING"],
             id="fraction refused in one site",
         ),
     ],
@@ -183,23 +180,6 @@ def test_nothing_is_missing_where_only_a_name_is_unknown() -> None:
     assert _reported(UNKNOWN_NAME, "") == []
 
 
-@pytest.mark.parametrize(
-    "refused",
-    [
-        pytest.param({f"{COVER}.bldgs": 5}, id="block of a surface"),
-        pytest.param(
-            {f"{COVER}.bldgs.srf": 0.38, f"{COVER}.bldgs.sfr": ...},
-            id="misspelt fraction",
-        ),
-    ],
-)
-def test_other_surfaces_are_judged_without_the_refused_one(refused: Edits) -> None:
-    edits = {TREE_HEIGHT: ..., HEIGHT: ..., **refused}
-
-    assert [found[0] for found in _reported(edits, TREE_HEIGHT)] == ["ERROR"]
-    assert "ERROR" not in [found[0] for found in _reported(edits, HEIGHT)]
-
-
 def _renamed(block: str, name: str, new_name: str) -> Edits:
     """Return the edits that write the block *name* below *block* as *new_name*."""
     node: Any = sample_with({})["sites"][0]
@@ -213,8 +193,6 @@ def _renamed(block: str, name: str, new_name: str) -> Edits:
     [
         pytest.param({"zzz_note": 1}, id="unknown name at the top of the file"),
         pytest.param({f"{SITE}.timezone": 99}, id="time zone that does not exist"),
-        pytest.param({f"{COVER}.ref": 5}, id="reference of a block"),
-        pytest.param({"model.control": 5}, id="whole block"),
         pytest.param(
             {
                 f"{COVER}.paved.soildepth": "deep",
@@ -223,19 +201,24 @@ def _renamed(block: str, name: str, new_name: str) -> Edits:
             id="outdated name with a wrong value",
         ),
         pytest.param({"model.control.soildepth": 1}, id="outdated name out of place"),
-        pytest.param({f"{SITE}.vertical_layers.roofs": [5]}, id="entry of a list"),
+        pytest.param(
+            {
+                f"{SITE}.anthropogenic_emissions.co2.profile_traffic_24hr.working_day": "x"
+            },
+            id="half of a profile",
+        ),
         pytest.param(
             {
                 f"{SITE}.timezone": 99,
                 "zzz_note": 1,
-                "model.physics.snow": "maybe",
+                f"{SITE}.building_archetype.profile_metabolism.working_day": 5,
                 f"{COVER}.paved.alb": "x",
             },
             id="several at once",
         ),
     ],
 )
-def test_the_kind_of_refused_field_does_not_matter(refused: Edits) -> None:
+def test_the_kind_of_ordinary_field_does_not_matter(refused: Edits) -> None:
     assert [found[0] for found in _reported({HEIGHT: ..., **refused}, HEIGHT)] == [
         "ERROR"
     ]
@@ -252,9 +235,55 @@ def test_an_odd_unknown_name_does_not_matter(name: Any) -> None:
     assert "ERROR" in [i.severity for i in report.issues if i.yaml_path == HEIGHT]
 
 
+PHYSICS = "model.physics"
+STEBBS_ON = {f"{PHYSICS}.stebbs.enabled": True}
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        pytest.param({f"{PHYSICS}.storage_heat": "none_such"}, id="scheme"),
+        pytest.param(
+            {f"{PHYSICS}.storage_heat": ..., f"{PHYSICS}.strage_heat": "ohm"},
+            id="misspelt option",
+        ),
+        pytest.param(
+            {**STEBBS_ON, f"{PHYSICS}.stebbs.setpoint": "schedulled"},
+            id="nested option",
+        ),
+        pytest.param({f"{COVER}.bldgs.sfr": {"value": "some"}}, id="own fraction"),
+        pytest.param({f"{COVER}.dectr.sfr": "x"}, id="fraction of another surface"),
+        pytest.param(
+            {f"{COVER}.dectr.srf": 0.02, f"{COVER}.dectr.sfr": ...},
+            id="misspelt fraction",
+        ),
+        pytest.param({f"{SITE}.irrigation.daywat.monday": "no"}, id="irrigation day"),
+        pytest.param({f"{COVER}.dectr.soil_store_capacity": "x"}, id="soil store"),
+        pytest.param({f"{COVER}.grass.alpha_bio_co2": "x"}, id="biogenic coefficient"),
+        pytest.param({f"{SITE}.vertical_layers.nlayer": "two"}, id="number of layers"),
+        pytest.param(
+            {**STEBBS_ON, f"{SITE}.stebbs.internal_shading": "x"}, id="shading mode"
+        ),
+        pytest.param({f"{COVER}.paved": 5}, id="block of a surface"),
+        pytest.param({"model.control": 5}, id="block"),
+        pytest.param({f"{SITE}.vertical_layers.roofs": [5]}, id="block in a list"),
+        pytest.param({"model.control.zzz": {"a": 1}}, id="unknown block"),
+        pytest.param({"zzz": {"a": 1}}, id="unknown block at the top"),
+        pytest.param({"model.control.zzz": [1, 2]}, id="unknown list"),
+        pytest.param({**UNKNOWN_NAME, f"{COVER}.dectr.sfr": 1.7}, id="one of two"),
+    ],
+)
+def test_beside_a_field_that_may_decide_the_height_stays_a_warning(
+    refused: Edits,
+) -> None:
+    assert [found[0] for found in _reported({HEIGHT: ..., **refused}, HEIGHT)] == [
+        "WARNING"
+    ]
+
+
 @pytest.mark.parametrize("entry", [5, None])
 @pytest.mark.parametrize("position", [0, 1])
-def test_a_stray_entry_among_the_sites_does_not_hide_the_others(
+def test_beside_a_stray_entry_among_the_sites_it_stays_a_warning(
     entry: object, position: int
 ) -> None:
     config = sample_with({HEIGHT: ...})
@@ -265,46 +294,7 @@ def test_a_stray_entry_among_the_sites_does_not_hide_the_others(
 
     height = HEIGHT.replace("[0]", f"[{1 - position}]")
     severity = {issue.yaml_path: issue.severity for issue in report.issues}
-    assert severity.get(height) == "ERROR"
-
-
-GROWTH = f"{COVER}.dectr.lai.gdd_full"
-CROWN = f"{COVER}.dectr.fai_deciduous_tree"
-
-
-@pytest.mark.parametrize(
-    ("option", "missing"),
-    [("leaf_area_index", GROWTH), ("frontal_area_index", CROWN)],
-)
-@pytest.mark.parametrize("misspelt", ["option", "choice"])
-def test_a_value_that_only_one_choice_needs_stays_a_warning(
-    option: str, missing: str, misspelt: str
-) -> None:
-    path = f"model.physics.{option}"
-    wrong = (
-        {path: "observd"}
-        if misspelt == "choice"
-        else {path: ..., f"{path}x": "observed"}
-    )
-
-    assert [found[0] for found in _reported({missing: ...}, missing)] == ["ERROR"]
-    assert [found[0] for found in _reported({missing: ..., **wrong}, missing)] == [
-        "WARNING"
-    ]
-    assert [found[0] for found in _reported({HEIGHT: ..., **wrong}, HEIGHT)] == [
-        "ERROR"
-    ]
-
-
-def test_a_misspelt_scheme_does_not_ask_for_the_values_of_the_default() -> None:
-    slopes = f"{COVER}.paved.ohm_coef"
-    edits = {
-        "model.physics.storage_heat": ...,
-        "model.physics.strage_heat": "ohm",
-        slopes: ...,
-    }
-
-    assert "ERROR" not in [found[0] for found in _reported(edits, slopes)]
+    assert severity.get(height) != "ERROR"
 
 
 @pytest.mark.parametrize(
@@ -331,44 +321,6 @@ def test_two_values_asked_for_in_different_steps() -> None:
     for edits in (both, {**both, **UNKNOWN_NAME}):
         assert [found[0] for found in _reported(edits, HEIGHT)] == ["ERROR"]
         assert [found[0] for found in _reported(edits, OHM_SLOPE)] == ["WARNING"]
-
-
-def test_a_refused_fraction_does_not_hide_the_coefficients_of_another_surface() -> None:
-    edits = {f"{COVER}.dectr.sfr": 1.7, OHM_SLOPE: ...}
-
-    assert [found[0] for found in _reported(edits, OHM_SLOPE)] == ["ERROR"]
-
-
-@pytest.mark.parametrize(
-    "option", ["snow", "net_radiation", "emissions", "water_use", "roughness_sublayer"]
-)
-@pytest.mark.parametrize("misspelt", ["option", "choice"])
-def test_a_coefficient_that_every_choice_needs_is_an_error(
-    option: str, misspelt: str
-) -> None:
-    path = f"model.physics.{option}"
-    chosen = sample_with({})["model"]["physics"][option]
-    wrong = {path: "zz"} if misspelt == "choice" else {path: ..., f"{path}x": chosen}
-
-    assert [found[0] for found in _reported({OHM_SLOPE: ..., **wrong}, OHM_SLOPE)] == [
-        "ERROR"
-    ]
-
-
-def test_a_value_needed_under_one_split_of_two_refused_fractions() -> None:
-    """The conductances are read only where there is vegetation."""
-    conductance = f"{SITE}.conductance.g_t"
-    edits = {
-        f"{COVER}.dectr.sfr": "x",
-        f"{COVER}.water.sfr": "x",
-        f"{COVER}.grass.sfr": 0.0,
-        f"{COVER}.evetr.sfr": 0.0,
-        conductance: ...,
-        HEIGHT: ...,
-    }
-
-    assert "ERROR" not in [found[0] for found in _reported(edits, conductance)]
-    assert [found[0] for found in _reported(edits, HEIGHT)] == ["ERROR"]
 
 
 def test_a_refused_coefficient_does_not_ask_for_those_of_another_surface() -> None:

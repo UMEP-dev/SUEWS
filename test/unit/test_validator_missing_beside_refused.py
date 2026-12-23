@@ -73,10 +73,12 @@ def test_a_value_asked_for_only_before_a_run_is_an_error_too() -> None:
     assert _reported({season: ..., **UNKNOWN_NAME}, season) == alone
 
 
-def test_a_value_under_its_outdated_name_is_not_a_missing_one() -> None:
+@pytest.mark.parametrize("value", [350.0, "deep"])
+def test_a_value_under_its_outdated_name_is_not_a_missing_one(value: object) -> None:
     current = f"{COVER}.paved.soil_depth"
+    edits = {**OUTDATED_NAME, f"{COVER}.paved.soildepth": value}
 
-    assert [found[0] for found in _reported(OUTDATED_NAME, current)] == ["WARNING"]
+    assert [found[0] for found in _reported(edits, current)] == ["WARNING"]
 
 
 @pytest.mark.parametrize(

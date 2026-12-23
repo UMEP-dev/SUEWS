@@ -57,25 +57,14 @@ pub static PER_LANDCOVER_FORCING_VARS: &[&PerLandcoverVar] = &[
     &WUH,
 ];
 
-/// Instantaneous: Forcing columns interpolated as instantaneous point values (linear).
-/// Average: Forcing columns interpolated as period averages (shift by -tstep_in/2, then linear).
-/// Sum: Forcing columns interpolated as period sums (proportional redistribution).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InterpKind {
-    Instantaneous,
-    Average,
-    Sum,
-}
-
 pub struct FieldDescriptor {
     pub field: SuewsField,
-    pub interp: InterpKind,
     pub csv_names: &'static [&'static str],
     pub required: bool,
 }
 
 macro_rules! suews_fields {
-    ($(($field:ident, $index:expr, [$($csv:expr),+], $interp:expr, $required:expr)),* $(,)?) => {
+    ($(($field:ident, $index:expr, [$($csv:expr),+], $required:expr)),* $(,)?) => {
         #[repr(usize)]
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum SuewsField {
@@ -99,7 +88,6 @@ macro_rules! suews_fields {
                 FieldDescriptor {
                     field: SuewsField::$field,
                     csv_names: &[$($csv),+],
-                    interp: $interp,
                     required: $required,
                 },
             )*
@@ -114,49 +102,49 @@ macro_rules! suews_fields {
 }
 
 suews_fields! {
-    (qn1_obs, 4, ["qn1_obs", "qn"], InterpKind::Average, false),
-    (qh, 5, ["qh"], InterpKind::Average, false),
-    (qe, 6, ["qe"], InterpKind::Average, false),
-    (qs_obs, 7, ["qs_obs", "qs"], InterpKind::Average, false),
-    (qf_obs, 8, ["qf_obs", "qf"], InterpKind::Average, false),
+    (qn1_obs, 4, ["qn1_obs", "qn"], false),
+    (qh, 5, ["qh"], false),
+    (qe, 6, ["qe"], false),
+    (qs_obs, 7, ["qs_obs", "qs"], false),
+    (qf_obs, 8, ["qf_obs", "qf"], false),
 
-    (u, 9, ["u"], InterpKind::Instantaneous, true),
-    (rh, 10, ["rh"], InterpKind::Instantaneous, true),
+    (u, 9, ["u"], true),
+    (rh, 10, ["rh"], true),
 
-    (temp_c, 11, ["temp_c", "tair"], InterpKind::Instantaneous, true),
+    (temp_c, 11, ["temp_c", "tair"], true),
 
-    (pres, 12, ["pres"], InterpKind::Instantaneous, true),
+    (pres, 12, ["pres"], true),
 
-    (rain, 13, ["rain"], InterpKind::Sum, true),
+    (rain, 13, ["rain"], true),
 
-    (kdown, 14, ["kdown"], InterpKind::Average, true),
+    (kdown, 14, ["kdown"], true),
 
-    (snowfrac, 15, ["snowfrac", "snow"], InterpKind::Instantaneous, false),
+    (snowfrac, 15, ["snowfrac", "snow"], false),
 
-    (ldown, 16, ["ldown"], InterpKind::Average, false),
+    (ldown, 16, ["ldown"], false),
 
-    (fcld, 17, ["fcld"], InterpKind::Instantaneous, false),
+    (fcld, 17, ["fcld"], false),
 
-    (wu_mm, 18, ["wu_mm", "wuh"], InterpKind::Sum, false),
+    (wu_mm, 18, ["wu_mm", "wuh"], false),
 
-    (xsmd, 19, ["sm"], InterpKind::Instantaneous, false),
+    (xsmd, 19, ["sm"], false),
 
-    (lai_evetr, 20, ["lai_evetr"], InterpKind::Instantaneous, false),
-    (lai_dectr, 21, ["lai_dectr"], InterpKind::Instantaneous, false),
-    (lai_grass, 22, ["lai_grass"], InterpKind::Instantaneous, false),
+    (lai_evetr, 20, ["lai_evetr"], false),
+    (lai_dectr, 21, ["lai_dectr"], false),
+    (lai_grass, 22, ["lai_grass"], false),
 
-    (wu_mm_paved, 23, ["wu_mm_paved", "wuh_paved"], InterpKind::Sum, false),
-    (wu_mm_bldgs, 24, ["wu_mm_bldgs", "wuh_bldgs"], InterpKind::Sum, false),
-    (wu_mm_evetr, 25, ["wu_mm_evetr", "wuh_evetr"], InterpKind::Sum, false),
-    (wu_mm_dectr, 26, ["wu_mm_dectr", "wuh_dectr"], InterpKind::Sum, false),
-    (wu_mm_grass, 27, ["wu_mm_grass", "wuh_grass"], InterpKind::Sum, false),
-    (wu_mm_bsoil, 28, ["wu_mm_bsoil", "wuh_bsoil"], InterpKind::Sum, false),
-    (wu_mm_water, 29, ["wu_mm_water", "wuh_water"], InterpKind::Sum, false),
+    (wu_mm_paved, 23, ["wu_mm_paved", "wuh_paved"], false),
+    (wu_mm_bldgs, 24, ["wu_mm_bldgs", "wuh_bldgs"], false),
+    (wu_mm_evetr, 25, ["wu_mm_evetr", "wuh_evetr"], false),
+    (wu_mm_dectr, 26, ["wu_mm_dectr", "wuh_dectr"], false),
+    (wu_mm_grass, 27, ["wu_mm_grass", "wuh_grass"], false),
+    (wu_mm_bsoil, 28, ["wu_mm_bsoil", "wuh_bsoil"], false),
+    (wu_mm_water, 29, ["wu_mm_water", "wuh_water"], false),
 
-    (kdiff, 30, ["kdiff"], InterpKind::Average, false),
-    (kdir, 31, ["kdir"], InterpKind::Average, false),
+    (kdiff, 30, ["kdiff"], false),
+    (kdir, 31, ["kdir"], false),
 
-    // (tair_av_5d, 1, ["tair_av_5d"], InterpKind::Instantaneous),
+    // (tair_av_5d, 1, ["tair_av_5d"]),
 }
 
 pub fn descriptor_by_index(index: usize) -> Option<&'static FieldDescriptor> {

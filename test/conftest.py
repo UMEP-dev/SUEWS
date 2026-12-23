@@ -574,6 +574,25 @@ def cli_runner():
     return CliRunner()
 
 
+@lru_cache(maxsize=32)
+def model_step_forcing(text: str, tstep: int = 300) -> str:
+    """Return forcing file ``text`` prepared by SuPy at the model timestep.
+
+    ``suews-engine run`` reads forcing that is already at ``model.control.tstep``
+    and refuses any other step, so a test that starts from the hourly sample
+    data passes it through here before writing the engine's forcing file.
+    """
+    from supy.suews_forcing import SUEWSForcing  # noqa: PLC0415
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        source = Path(tmpdir) / "source.txt"
+        source.write_text(text, encoding="utf-8")
+        prepared = SUEWSForcing.from_file(source, tstep_mod=tstep).save(
+            Path(tmpdir) / "prepared.txt"
+        )
+        return prepared.read_text(encoding="utf-8")
+
+
 def run_cli_command(runner, command, args, *, check=False):
     """Run a Click CLI command in-process and return a subprocess-compatible result.
 

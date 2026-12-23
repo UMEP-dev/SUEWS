@@ -125,6 +125,7 @@ CONTAINS
          NumCapita(2), &
          DP_x_RhoPop, DP_x_RhoPop_traff, &
          QF_build, QF_metab, QF_traff, &
+         QF_build_base, & ! building energy-use part of the temperature-independent heat
          QF_SAHP_base, & !Anthropogenic heat flux calculated by SAHP (temp independent part)
          QF_SAHP_heating, & !Anthropogenic heat flux calculated by SAHP (heating part only)
          QF_SAHP_cooling, & !AC contribution
@@ -270,12 +271,16 @@ CONTAINS
          ! Calculate QF from buildings.
          ! First remove (if possibe) human metabolism from the total value given by SAHP.
          IF ((QF_SAHP_base - QF_metab) > 0) THEN
-            QF_build = QF_SAHP_base*QF0_BEU(iu) + QF_SAHP_heating + QF_SAHP_cooling !QF0_BEU = QF0_BuildingEnergyUse = Fraction of base value coming from buildings
-            !relative to traffic as metabolism is separately calculated
+            !QF0_BEU = QF0_BuildingEnergyUse = Fraction of base value coming from buildings
+            !relative to traffic as metabolism is separately calculated.
+            !Buildings can use no more than metabolism leaves of the base value.
+            QF_build_base = MIN(QF_SAHP_base*QF0_BEU(iu), QF_SAHP_base - QF_metab)
+            QF_build = QF_build_base + QF_SAHP_heating + QF_SAHP_cooling
          ELSE
             ! Error 69 is a non-fatal warning (v1=.TRUE.), no RETURN needed
             CALL ErrorHint(69, 'QF metab exceeds base QF.', QF_metab, QF_SAHP_base, 0, modState)
 
+            QF_build_base = 0.0D0
             QF_build = QF_SAHP_heating + QF_SAHP_cooling + (QF_SAHP_base - QF_metab) !If human metabolism greater than Base QF, remove this from the heating/cooling contribution also
          END IF
 
@@ -286,13 +291,12 @@ CONTAINS
             Fc_build = QF_SAHP_heating*FrFossilFuel_Heat*EF_umolCO2perJ
 
             ! ... and there is also a temperature-independent contribution from building energy use.
-            IF ((QF_SAHP_base - QF_metab) > 0) THEN
-               Fc_build = Fc_build + QF_SAHP_base*QF0_BEU(iu)*FrFossilFuel_NonHeat*EF_umolCO2perJ
-            END IF
+            Fc_build = Fc_build + QF_build_base*FrFossilFuel_NonHeat*EF_umolCO2perJ
 
-            ! Remainder of temperature-independent part must be traffic
+            ! Remainder of temperature-independent part must be traffic. Nothing remains
+            ! where metabolism and buildings use up the base value.
             !QF_traff = (QF_SAHP_base-QF_metab)*(1.0-QF0_BEU(iu))
-            QF_traff = QF_SAHP_base*(1.0 - QF0_BEU(iu)) - QF_metab
+            QF_traff = MAX(0.0D0, QF_SAHP_base*(1.0 - QF0_BEU(iu)) - QF_metab)
 
             ! Divide QF by energy emission factor and multiply by CO2 factor
             Fc_traff = QF_traff/EnEF_v_Jkm*FcEF_v_kgkm(iu)*1E3*1E6/44

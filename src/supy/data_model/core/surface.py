@@ -2007,7 +2007,7 @@ class VerticalLayers(DataModelBase):
                     spartacus_active=(True if sp_ctx is None else bool(sp_ctx)),
                     ehc_active=(True if ehc_ctx is None else bool(ehc_ctx)),
                 )
-            return inst._match_omitted_veg_ext_to_nlayer()
+            return inst
 
         vl_active = True if vl_ctx is None else bool(vl_ctx)
         sp_active = True if sp_ctx is None else bool(sp_ctx)
@@ -2049,20 +2049,27 @@ class VerticalLayers(DataModelBase):
             spartacus_active=sp_active,
             ehc_active=ehc_active,
         )
-        return inst._match_omitted_veg_ext_to_nlayer()
+        return inst
 
-    def _match_omitted_veg_ext_to_nlayer(self) -> "VerticalLayers":
-        """Give an omitted ``veg_ext`` one "derive from LAI" entry per layer (gh#3190)."""
+    def veg_ext_by_layer(self) -> Any:
+        """Return ``veg_ext`` as the model reads it: one entry per layer when omitted.
+
+        The declared default cannot follow ``nlayer``, and a filled-in list on
+        the site would pass for one the user gave (gh#3190). So the entries are
+        made where the list is read: the layer checks, ``df_state`` and the
+        YAML handed on. A list that was given or edited is returned as it is.
+        """
         nlayer = self.nlayer.value if isinstance(self.nlayer, RefValue) else self.nlayer
         if (
-            "veg_ext" not in self.model_fields_set
-            and isinstance(nlayer, int)
-            and not isinstance(nlayer, bool)
-            and 1 <= nlayer <= 15
+            "veg_ext" in self.model_fields_set
+            or not isinstance(self.veg_ext, list)
+            or any(value != VEG_EXT_FROM_LAI for value in self.veg_ext)
+            or not isinstance(nlayer, int)
+            or isinstance(nlayer, bool)
+            or not 1 <= nlayer <= 15
         ):
-            # Written past the setter, so the field still counts as omitted.
-            object.__setattr__(self, "veg_ext", [VEG_EXT_FROM_LAI] * nlayer)
-        return self
+            return self.veg_ext
+        return [VEG_EXT_FROM_LAI] * nlayer
 
     @field_serializer("nlayer", "ndepth", mode="wrap")
     def _serialise_vl_int(
@@ -2097,8 +2104,10 @@ class VerticalLayers(DataModelBase):
     ) -> Any:
         if value is None:
             return None
-        inner = value.value if isinstance(value, RefValue) else value
         field_name = getattr(info, "field_name", "")
+        if field_name == "veg_ext":
+            value = self.veg_ext_by_layer()
+        inner = value.value if isinstance(value, RefValue) else value
         inactive = (
             not self._is_vertical_layers_active()
             if field_name in type(self)._VL_GEOMETRY_LIST_FIELDS
@@ -2478,7 +2487,9 @@ class VerticalLayers(DataModelBase):
             "building_frac",
             "building_scale",
         ):
-            field_val = getattr(self, var)
+            field_val = (
+                self.veg_ext_by_layer() if var == "veg_ext" else getattr(self, var)
+            )
             var_values = _pad_unread(
                 field_val.value if isinstance(field_val, RefValue) else field_val,
                 nlayer_val,

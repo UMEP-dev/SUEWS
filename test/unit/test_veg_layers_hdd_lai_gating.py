@@ -32,8 +32,9 @@ import sys
 import pytest
 import yaml
 
-from supy import validate_config
+from supy import SUEWSSimulation, validate_config
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.provenance import capture_provenance_from_model
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -175,24 +176,47 @@ def test_omitted_veg_ext_has_one_entry_per_layer(anchors, anchor, count):
     data = _without_veg_ext(anchors, anchor, count)
     assert _length_errors(data, "veg_ext") == []
     config = SUEWSConfig.from_dict(copy.deepcopy(data))
-    layers = config.sites[0].properties.vertical_layers
-    assert layers.veg_ext == [-999.0] * count
-    assert "veg_ext" not in layers.model_fields_set
     config.validate_for_engine()
+    dumped = config.model_dump()["sites"][0]["properties"]["vertical_layers"]
+    assert dumped["veg_ext"] == [-999.0] * count
+    provenance = capture_provenance_from_model(config)
+    assert not [p for p in provenance.user_set_paths if "veg_ext" in p]
     exported = config.to_df_state()["veg_ext"]
     assert exported.shape[1] == count
     assert (exported == -999.0).all(axis=None)
 
 
-def test_veg_ext_edited_in_place_survives_reassigning_the_block(anchors):
-    """Assigning the block validates it again, which must not restore the default."""
+def test_veg_ext_edited_in_place_is_kept(anchors):
+    """A default list edited by element is the user's own, like any other list."""
     config = SUEWSConfig.from_dict(_without_veg_ext(anchors, SPARTACUS, 3))
     properties = config.sites[0].properties
     layers = properties.vertical_layers
     layers.veg_ext[0] = 0.5
     properties.vertical_layers = layers
-    assert properties.vertical_layers.veg_ext == [0.5, -999.0, -999.0]
-    assert config.to_df_state()["veg_ext"].iloc[0].tolist() == [0.5, -999.0, -999.0]
+    expected = [0.5, -999.0, -999.0]
+    assert config.to_df_state()["veg_ext"].iloc[0].tolist() == expected
+    assert properties.model_dump()["vertical_layers"]["veg_ext"] == expected
+
+
+@pytest.mark.parametrize("anchor", [SPARTACUS, BASELINE])
+@pytest.mark.parametrize(("before", "after"), [(4, 3), (2, 3), (3, 2), (5, 4)])
+def test_omitted_veg_ext_follows_a_change_of_nlayer(anchors, anchor, before, after):
+    """An update that changes the layers does not have to mention ``veg_ext``."""
+    simulation = SUEWSSimulation(_without_veg_ext(anchors, anchor, before))
+    site = _without_veg_ext(anchors, anchor, after)["sites"][0]
+    simulation.update_config({
+        "sites": {
+            "properties": {"vertical_layers": site["properties"]["vertical_layers"]},
+            "initial_states": {
+                kind: site["initial_states"][kind]
+                for kind in ("roofs", "walls")
+                if kind in site["initial_states"]
+            },
+        }
+    })
+    simulation.config.validate_for_engine()
+    exported = simulation.config.to_df_state()["veg_ext"]
+    assert exported.iloc[0].tolist() == [-999.0] * after
 
 
 @pytest.mark.parametrize("count", [2, 4])

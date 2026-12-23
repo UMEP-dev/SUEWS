@@ -396,6 +396,8 @@ def _layer_site(site: Site, index: int) -> layer_checks.LayerSite:
             *VerticalLayers._VL_VEG_LIST_FIELDS,
         ),
     )
+    if isinstance(vl, VerticalLayers):
+        vertical["veg_ext"] = _unwrap_value(vl.veg_ext_by_layer())
     if vertical is not None:
         for kind in layer_checks.FACETS:
             facets = getattr(vl, kind, None)

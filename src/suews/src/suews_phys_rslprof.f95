@@ -566,7 +566,7 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(in) :: T2_C ! modelled 2 m air temperature [degC]
       REAL(KIND(1D0)), INTENT(in) :: Temp_C ! forcing air temperature [degC]
       REAL(KIND(1D0)), INTENT(in) :: avU1 ! forcing wind speed [m s-1]
-      REAL(KIND(1D0)), INTENT(in) :: ldown ! incoming longwave radiation, NaN where net radiation is observed [W m-2]
+      REAL(KIND(1D0)), INTENT(in) :: ldown ! incoming longwave radiation, a missing-value code (-999) where net radiation is observed [W m-2]
       REAL(KIND(1D0)), INTENT(in) :: vpd_hPa ! vapour pressure deficit [hPa]
       REAL(KIND(1D0)), INTENT(in) :: s_hPa ! slope of the saturation vapour pressure curve [hPa K-1]
       REAL(KIND(1D0)), INTENT(in) :: psyc_hPa ! psychrometric constant [hPa K-1]
@@ -583,7 +583,7 @@ CONTAINS
       REAL(KIND(1D0)) :: limit_cold ! plausible departure below the forcing [degC]
 
       heat_loss = avdens*avcp*COEF_HEAT*MAX(avU1, U_CALM) + 4.0D0*SBConst*(Temp_C + C2K)**3
-      IF (IEEE_IS_NAN(ldown)) THEN
+      IF (IEEE_IS_NAN(ldown) .OR. ldown <= 0.0D0) THEN
          cooling_longwave = T2_DEPARTURE_MAX ! sky unknown: only the fixed limit holds
       ELSE
          cooling_longwave = MAX(SBConst*(Temp_C + C2K)**4 - ldown, 0.0D0)/heat_loss

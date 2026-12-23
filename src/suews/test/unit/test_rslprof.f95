@@ -78,12 +78,15 @@ CONTAINS
    END SUBROUTINE test_never_below_minus_twenty_degrees
 
    SUBROUTINE test_unknown_sky_leaves_the_fixed_limit()
-      ! With observed net radiation the kernel carries NaN for the longwave flux
+      ! With observed net radiation the driver sets the longwave flux to -999.
+      ! Read as a flux, that would bring the limit below 20 degC in strong wind.
+      REAL(KIND(1D0)), PARAMETER :: MISSING = -999.0D0, U_STRONG = 18.0D0
       REAL(KIND(1D0)) :: unknown
       unknown = ieee_value(unknown, ieee_quiet_nan)
       CALL start_case('incoming longwave unknown: 20 degC on either side')
-      CALL check_limit(-20.0D0, 3.0D0, unknown, 0.0D0, 'cold, sky unknown')
-      CALL check_limit(20.0D0, 3.0D0, unknown, 0.0D0, 'warm, sky unknown')
+      CALL check_limit(-20.0D0, U_STRONG, MISSING, 0.0D0, 'cold, sky missing')
+      CALL check_limit(20.0D0, U_STRONG, MISSING, 0.0D0, 'warm, sky missing')
+      CALL check_limit(-20.0D0, U_STRONG, unknown, 0.0D0, 'cold, sky NaN')
    END SUBROUTINE test_unknown_sky_leaves_the_fixed_limit
 
 END PROGRAM test_rslprof

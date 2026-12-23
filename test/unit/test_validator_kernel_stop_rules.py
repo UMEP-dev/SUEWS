@@ -2035,6 +2035,7 @@ def test_starting_value_messages_name_the_values() -> None:
     leaf_areas = {_LAI_ID.format("grass"), _LAI_ID.format("dectr")}
     assert set(found) == {_STORE.format("grass"), *leaf_areas}
     assert "250 mm" in found[_STORE.format("grass")].message
+    assert "fully covered by snow (snowfrac 1)" in found[_STORE.format("grass")].message
     assert "soil_store_capacity=150 mm" in found[_STORE.format("grass")].message
 
     grass = found[_LAI_ID.format("grass")]

@@ -1769,14 +1769,12 @@ def _check_initial_soilstore(
             )
         ]
 
+    always_kept = surface_type in _SNOW_KEEPS_EXCESS_SOILSTORE
     if (
         snow_on
         and cur_val is not None
         and cur_val > cap_val
-        and (
-            surface_type in _SNOW_KEEPS_EXCESS_SOILSTORE
-            or _starts_fully_snow_covered(surf_state)
-        )
+        and (always_kept or _starts_fully_snow_covered(surf_state))
     ):
         # ``soilstore_initialisation`` lowers the store on request. An error
         # here would keep it from running, so it is only announced then.
@@ -1786,6 +1784,11 @@ def _check_initial_soilstore(
             f"Surface '{surface_type}' has initial {state_key} "
             f"{cur_val:g} mm{provenance_note} above soil_store_capacity="
             f"{cap_val:g} mm."
+        )
+        where_kept = (
+            "With snow on"
+            if always_kept
+            else "Where the surface starts fully covered by snow (snowfrac 1)"
         )
         return [
             *results,
@@ -1799,7 +1802,7 @@ def _check_initial_soilstore(
                 message=(
                     f"{excess} It will be lowered to the capacity."
                     if will_be_lowered
-                    else f"{excess} With snow on, the model does not move the "
+                    else f"{excess} {where_kept}, the model does not move the "
                     "excess on this surface to runoff, and the run stops."
                 ),
                 suggested_value=(

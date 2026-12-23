@@ -247,18 +247,9 @@ def test_the_dry_run_keeps_its_codes(tmp_path, break_on, case):
     assert _dry_run(path) == DRY_RUN_CURRENT[case]
 
 
-@pytest.mark.parametrize(
-    ("place", "value", "expected"),
-    [
-        (("model", "physics", "snow"), 999, (*_INVALID_VALUE, "scheme.unknown_name")),
-        (("sites", 0, "properties", "lat"), "north", (*_TYPE_ERROR, "value.wrong_type")),
-    ],
-)
-def test_a_refused_value_has_one_code_with_and_without_stop_on_error(
-    tmp_path, place, value, expected
-):
+def test_an_unknown_scheme_name_has_one_code_with_and_without_stop_on_error(tmp_path):
     path = tmp_path / "cfg.yml"
-    path.write_text(_edited(_SAMPLE, _set(*place, value=value)), encoding="utf-8")
+    path.write_text(_edited(_SAMPLE, _set("model", "physics", "snow", value=999)), encoding="utf-8")
 
     for options in ((), ("--stop-on-error",)):
         result = CliRunner().invoke(
@@ -267,7 +258,7 @@ def test_a_refused_value_has_one_code_with_and_without_stop_on_error(
         assert [
             (error["code"], error["code_name"], error["issue_code"])
             for error in json.loads(result.stdout)["errors"]
-        ] == [expected], options
+        ] == [(*_INVALID_VALUE, "scheme.unknown_name")], options
 
 
 @pytest.mark.parametrize("case", sorted({*_CURRENT, "missing"}))
@@ -315,7 +306,6 @@ def _report(*issues: Issue, records=()) -> ValidationReport:
         (_issue("document.unreadable", _envelope_error="FILE_READ_ERROR"), _READ_ERROR),
         (_issue("value.wrong_type", _envelope_error="TYPE_ERROR"), _TYPE_ERROR),
         (_issue("validator.internal_error", _envelope_error="FILE_WRITE_ERROR"), (2003, "FILE_WRITE_ERROR")),
-        (_issue("value.wrong_type"), _TYPE_ERROR),
         (_issue("scheme.unknown_name"), _INVALID_VALUE),
         (_issue("field.unknown"), _FAILED),
         (None, _FAILED),

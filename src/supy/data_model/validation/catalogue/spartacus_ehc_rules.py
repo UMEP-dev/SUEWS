@@ -347,8 +347,8 @@ def _thermal_findings(view, site):
 
 
 def _check_thermal(view):
-    # Some supplied material properties and tsfc are read even outside EHC.
-    return view.physics.code("storage_heat", 1) == 5 or any(
+    # Some supplied material properties and tsfc are read under other schemes too.
+    return _reads_thermal_layers(view) or any(
         finding for site in view.sites for finding in _thermal_findings(view, site)
     )
 
@@ -382,7 +382,10 @@ def _check_thermal(view):
     ),
     switch_paths=(_STORAGE, _NET),
     when=_check_thermal,
-    when_description="EHC active or invalid thermal inputs read by another scheme",
+    when_description=(
+        "``storage_heat`` is ``ehc``, ``dyohm``, ``dyohm_building`` or ``stebbs``, "
+        "or another scheme reads an invalid thermal input"
+    ),
     codes=(
         "field.missing",
         "field.needed_by_scheme",
@@ -393,7 +396,15 @@ def _check_thermal(view):
     ),
 )
 def validate_thermal_inputs(context):
-    """Check material layers, exposed facet soil stores and initial temperatures."""
+    """Check material layers, exposed facet soil stores and initial temperatures.
+
+    A surface whose thermal layers are read by the chosen storage heat scheme must
+    have all three lists: thickness (``dz``), conductivity (``k``) and heat capacity
+    (``rho_cp``). A missing list is an error. ``ehc`` and ``dyohm`` read them for
+    every surface, ``dyohm_building`` for ``bldgs`` only and ``stebbs`` for every
+    surface except ``bldgs``. Under ``dyohm`` and ``dyohm_building``,
+    ``dyohm_storage_inputs`` reports the lists of ``bldgs``.
+    """
     view = context.view
     return [
         _result(site, f, "PHYSICS")

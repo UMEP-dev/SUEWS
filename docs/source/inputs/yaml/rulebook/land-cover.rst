@@ -318,9 +318,16 @@ EHC facet and layer inputs
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``ehc_facet_inputs_present``
 
-*Applies when:* EHC active or invalid thermal inputs read by another scheme.
+*Applies when:* ``storage_heat`` is ``ehc``, ``dyohm``, ``dyohm_building`` or ``stebbs``, or another scheme reads an invalid thermal input.
 
 Check material layers, exposed facet soil stores and initial temperatures.
+
+A surface whose thermal layers are read by the chosen storage heat scheme must
+have all three lists: thickness (``dz``), conductivity (``k``) and heat capacity
+(``rho_cp``). A missing list is an error. ``ehc`` and ``dyohm`` read them for
+every surface, ``dyohm_building`` for ``bldgs`` only and ``stebbs`` for every
+surface except ``bldgs``. Under ``dyohm`` and ``dyohm_building``,
+``dyohm_storage_inputs`` reports the lists of ``bldgs``.
 
 .. container:: rulebook-refs
 

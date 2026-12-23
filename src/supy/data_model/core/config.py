@@ -5479,9 +5479,9 @@ class SUEWSConfig(DataModelBase):
           ``THERMAL_LAYER_COUNT`` entries, an omitted entry shifting the deeper
           layers up. Under EHC every entry must be a finite number; under the
           DyOHM family, and for the ``k`` and ``rho_cp`` other methods read
-          when given, the first. Under EHC a missing array is refused as
-          well (the building DyOHM check already requires the building
-          arrays);
+          when given, the first. EHC and the DyOHM family refuse a missing
+          array as well (gh#3093); under methods 6 and 8 the building DyOHM
+          check does that for the building arrays;
         - when EHC resolves the facets (EHC with SPARTACUS), each roof and
           wall ``thermal_layers`` array must hold that many finite numbers;
         - an explicit null on ``initial_states.<surface>.tsfc`` under every

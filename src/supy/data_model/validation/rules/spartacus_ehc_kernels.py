@@ -1117,7 +1117,8 @@ def thermal_issues(
                 THERMAL_LAYER_FIELDS
                 if require_all
                 else THERMAL_LAYER_DIAGNOSTIC_FIELDS,
-                required=require_all and ehc_on,
+                # The building arrays of DyOHM have a rule of their own.
+                required=require_all and (ehc_on or surf_name != "bldgs"),
                 all_finite=ehc_on,
                 dyohm=(
                     not site.strict

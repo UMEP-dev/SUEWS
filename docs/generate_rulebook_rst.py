@@ -946,7 +946,7 @@ _RULE_TITLES: dict[str, str] = {
     "water_distribution_routing": "Water routing between surfaces",
     "soil_depth_capacity": "Non-zero soil depth",
     "vegetation_lai_max_positive": "Positive maximum LAI",
-    "vegetation_lai_min_positive": "Positive minimum LAI",
+    "vegetation_lai_min_positive": "Leaf area above zero",
     "drainage_coefficients": "Drainage coefficients",
     "drainage_blocks_present": "Drainage settings present",
     "land_cover_parameters_present": "Consistent LAI parameters",

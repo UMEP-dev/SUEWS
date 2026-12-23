@@ -32,6 +32,7 @@ import sys
 import pytest
 import yaml
 
+from supy import validate_config
 from supy.data_model.core import SUEWSConfig
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
@@ -134,6 +135,67 @@ def test_vegetation_list_live_edit_rejected_at_handoff_and_export(anchors):
         config.validate_for_engine()
     with pytest.raises(ValueError, match=_veg_error("veg_ext", 1)):
         config.to_df_state()
+
+
+# --- omitted veg_ext follows nlayer (gh#3190) --------------------------------
+
+
+def _without_veg_ext(anchors, anchor, count):
+    """The anchor cut or extended to *count* layers, with ``veg_ext`` left out."""
+    data = copy.deepcopy(anchors[anchor])
+    layers = _vertical_layers(data)
+    del layers["veg_ext"]
+    layers["nlayer"] = {"value": count}
+    for name in ("building_frac", "building_scale", "veg_frac", "veg_scale"):
+        values = layers[name]["value"]
+        layers[name] = {"value": (values + values[-1:] * count)[:count]}
+    # The first layer holds all the buildings and trees of the anchor.
+    layers["height"] = {"value": [0.0, *(30.0 + 10.0 * i for i in range(count))]}
+    for name in ("veg_frac", "veg_scale"):
+        layers[name]["value"][1:] = [0.0] * (count - 1)
+    for block in (layers, data["sites"][0]["initial_states"]):
+        for kind in ("roofs", "walls"):
+            if block.get(kind):
+                block[kind] = [copy.deepcopy(block[kind][0]) for _ in range(count)]
+    return data
+
+
+def _length_errors(data, field_name):
+    report = validate_config(data, mode="dev")
+    return [
+        issue.message
+        for issue in report.errors
+        if issue.rule_id == "vertical_layer_dimensions" and field_name in issue.message
+    ]
+
+
+@pytest.mark.parametrize("anchor", [SPARTACUS, BASELINE])
+@pytest.mark.parametrize("count", [1, 2, 3, 4, 15])
+def test_omitted_veg_ext_has_one_entry_per_layer(anchors, anchor, count):
+    data = _without_veg_ext(anchors, anchor, count)
+    assert _length_errors(data, "veg_ext") == []
+    config = SUEWSConfig.from_dict(copy.deepcopy(data))
+    layers = config.sites[0].properties.vertical_layers
+    assert layers.veg_ext == [-999.0] * count
+    assert "veg_ext" not in layers.model_fields_set
+    config.validate_for_engine()
+    exported = config.to_df_state()["veg_ext"]
+    assert exported.shape[1] == count
+    assert (exported == -999.0).all(axis=None)
+
+
+@pytest.mark.parametrize("count", [2, 4])
+def test_given_veg_ext_of_another_length_is_still_refused(anchors, count):
+    data = _without_veg_ext(anchors, SPARTACUS, count)
+    _vertical_layers(data)["veg_ext"] = {"value": [-999.0] * 3}
+    assert _length_errors(data, "veg_ext")
+
+
+@pytest.mark.parametrize("field_name", ["veg_frac", "veg_scale"])
+def test_other_omitted_vegetation_lists_keep_the_length_check(anchors, field_name):
+    data = _without_veg_ext(anchors, SPARTACUS, 4)
+    del _vertical_layers(data)[field_name]
+    assert _length_errors(data, field_name)
 
 
 # --- initial_states.hdd_id ---------------------------------------------------

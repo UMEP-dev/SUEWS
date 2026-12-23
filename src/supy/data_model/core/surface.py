@@ -1880,6 +1880,8 @@ class WallLayer(BuildingLayer):
 
 # Number of roof and wall facets in the default ``VerticalLayers`` lists.
 DEFAULT_FACET_LAYER_COUNT = 3
+#: ``veg_ext`` value that takes the extinction coefficient from the leaf area index.
+VEG_EXT_FROM_LAI = -999.0
 
 
 class VerticalLayers(DataModelBase):
@@ -2048,6 +2050,22 @@ class VerticalLayers(DataModelBase):
             ehc_active=ehc_active,
         )
         return inst
+
+    # Defined after the wrap validator, so it also sees an ``nlayer`` that
+    # validator sets aside while no scheme reads the block.
+    @model_validator(mode="after")
+    def _match_omitted_veg_ext_to_nlayer(self) -> "VerticalLayers":
+        """Give an omitted ``veg_ext`` one "derive from LAI" entry per layer (gh#3190)."""
+        nlayer = self.nlayer.value if isinstance(self.nlayer, RefValue) else self.nlayer
+        if (
+            "veg_ext" not in self.model_fields_set
+            and isinstance(nlayer, int)
+            and not isinstance(nlayer, bool)
+            and 1 <= nlayer <= 15
+        ):
+            # Written past the setter, so the field still counts as omitted.
+            object.__setattr__(self, "veg_ext", [VEG_EXT_FROM_LAI] * nlayer)
+        return self
 
     @field_serializer("nlayer", "ndepth", mode="wrap")
     def _serialise_vl_int(
@@ -2304,7 +2322,7 @@ class VerticalLayers(DataModelBase):
         json_schema_extra={"unit": "1", "display_name": "Vegetation Scale"},
     )
     veg_ext: FlexibleRefValue(List[float]) = Field(
-        default=[-999.0, -999.0, -999.0],
+        default=[VEG_EXT_FROM_LAI] * 3,
         description=(
             "Optional vegetation extinction coefficient override in each "
             "SPARTACUS vertical layer; -999 derives from LAI"
@@ -2561,7 +2579,7 @@ class VerticalLayers(DataModelBase):
             [
                 df.loc[grid_id, ("veg_ext", get_layer_index(i, nlayer))]
                 if ("veg_ext", get_layer_index(i, nlayer)) in df.columns
-                else -999.0
+                else VEG_EXT_FROM_LAI
                 for i in range(nlayer)
             ],
             sp_inactive,

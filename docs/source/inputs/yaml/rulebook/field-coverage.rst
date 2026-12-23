@@ -56,7 +56,7 @@ is not in this table may still have an ordinary default, which the
    * - ``sites[*].initial_states.{evetr,dectr}.alb_id``
      - From initial LAI (``lai_id``), LAI limits (``lai_min``, ``lai_max``), and surface albedo limits (``alb_min``, ``alb_max``) when omitted (increasing with LAI from ``alb_min`` to ``alb_max``).
    * - ``sites[*].properties.vertical_layers.veg_ext``
-     - From the leaf area index of the trees during the run, in each layer given as ``-999``. The default is ``-999`` for three layers; a site with another number of layers has to give the list.
+     - From the leaf area index of the trees during the run, in each layer given as ``-999``. A site that leaves the list out gets ``-999`` in every layer.
    * - ``sites[*].properties.land_cover.<surface>.storage_drain_params.store_cap``
      - From ``store_max`` when omitted.
    * - ``sites[*].properties.stebbs.temperature_air_indoor_initial``

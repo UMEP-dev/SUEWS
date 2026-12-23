@@ -209,10 +209,6 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(IN) :: kdown
       REAL(KIND(1D0)), INTENT(IN) :: kdown_direct
       REAL(KIND(1D0)), INTENT(IN) :: kdown_diffuse
-      ! Stands in for the solar elevation while the sun is down. The solver skips shortwave
-      ! unless cos_sza is positive; the value itself only affects the direct beam.
-      REAL(KIND(1D0)), PARAMETER :: COS_SZA_TWILIGHT = 0.01D0
-      LOGICAL :: is_twilight ! shortwave arrives although the sun is not above the horizon
       REAL(KIND(1D0)), INTENT(IN) :: ldown
       REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(IN) :: tsfc_surf
 
@@ -314,6 +310,10 @@ CONTAINS
       REAL(KIND(1D0)), ALLOCATABLE :: top_flux_dn_sw(:, :) ! Total shortwave (direct+diffuse)
       REAL(KIND(1D0)), ALLOCATABLE :: top_flux_dn_direct_sw(:, :) ! direct shortwave
       REAL(KIND(1D0)), ALLOCATABLE :: top_flux_dn_lw(:, :) ! longwave
+      ! Stands in for the solar elevation while the sun is down. The solver skips shortwave
+      ! unless cos_sza is positive; the value itself only affects the direct beam.
+      REAL(KIND(1D0)), PARAMETER :: COS_SZA_TWILIGHT = 0.01D0
+      LOGICAL :: is_twilight ! shortwave arrives although the sun is not above the horizon
 
       ! surface temperature and air temperature in Kelvin
       REAL(KIND(1D0)), DIMENSION(nlayer) :: tsfc_roof_K, tsfc_wall_K

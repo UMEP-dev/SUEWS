@@ -50,7 +50,8 @@ def _run(surface: str, split: int, direct_fraction: float = 0.0) -> pd.DataFrame
         state.loc[:, name] = 0.0
     forcing = forcing.loc["2012-06-13 02:00":"2012-06-13 05:00"].copy()
     output, _ = run_simulation(forcing, state, serial_mode=True)
-    return output["SUEWS"].loc[lambda out: out["Kdown"] > 0.1].astype(float)
+    out = output["SUEWS"].assign(KTopNet=output["SPARTACUS"]["KTopNet"])
+    return out.loc[out["Kdown"] > 0.1].astype(float)
 
 
 @pytest.mark.parametrize("surface", SURFACES)
@@ -58,7 +59,7 @@ def _run(surface: str, split: int, direct_fraction: float = 0.0) -> pd.DataFrame
     ("split", "direct_fraction"), [(SPLIT_PEREZ, 0.0), (SPLIT_CONSTANT, 1.0)]
 )
 def test_shortwave_below_horizon_is_diffuse(surface, split, direct_fraction):
-    """Light from below the horizon meets the albedo of light that is all diffuse."""
+    """Light from below the horizon is reflected like diffuse light, the rest absorbed."""
     # ARRANGE
     diffuse = _run(surface, SPLIT_PEREZ)
     grazing = diffuse[diffuse["Zenith"].between(ZENITH_ALL_DIFFUSE, 90.0)]
@@ -73,3 +74,7 @@ def test_shortwave_below_horizon_is_diffuse(surface, split, direct_fraction):
     albedo = (grazing["Kup"] / grazing["Kdown"]).to_numpy()
     assert albedo.min() > 0.0
     np.testing.assert_allclose(below["Kup"] / below["Kdown"], albedo.mean(), rtol=1e-6)
+    # KTopNet comes from the fluxes, Kup from the albedo: the two have to agree.
+    np.testing.assert_allclose(
+        below["KTopNet"], below["Kdown"] - below["Kup"], rtol=1e-6
+    )

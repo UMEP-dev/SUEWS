@@ -54,7 +54,7 @@ WATER_TOLERANCE = 1e-3  # mm per timestep
 T2_DEPARTURE = 20.0  # K from the forcing air temperature
 WIND_RATIO = 3.0  # 10 m wind over forcing wind ...
 WIND_FLOOR = 1.5  # ... plus this much, because calm runs keep a convective wind [m s-1]
-TURBULENT_FLUX = 1500.0  # W m-2
+TURBULENT_FLUX = 3000.0  # W m-2; wet walls and trees reach 1700 in a dry gale
 SPIN_UP_STEPS = 72  # six hours for the initial temperatures to settle
 MAX_ITERATIONS = 60  # passes for the surface temperature
 # The kernel's own statements that a step is doubtful. Other entries of its
@@ -87,16 +87,23 @@ class KnownFault:
     check: str
     issue: int
     applies: Callable[[dict], bool]
+    detail: str = ""  # text that the failure must contain
+
+    def explains(self, options: dict, check: str, detail: str) -> bool:
+        """Tell whether this fault accounts for a failure."""
+        return check == self.check and self.detail in detail and self.applies(options)
 
 
 KNOWN_FAULTS = (
     # The snow module drops irrigation where there is snow or freezing water.
     KnownFault(
-        "water budget", 3162, lambda options: options["snow"] and options["irrigated"]
+        "water budget with snow",
+        3162,
+        lambda options: options["snow"] and options["irrigated"],
     ),
     # With the snow module on, evaporation does not leave an open water body.
     KnownFault(
-        "water budget",
+        "water budget with snow",
         1927,
         lambda options: options["snow"] and options["fractions"][6] > 0,
     ),
@@ -139,6 +146,7 @@ KNOWN_FAULTS = (
             and options["frontal_area"] == "modelled"
             and options["fractions"][1] >= 0.6
         ),
+        "cal_Stab",
     ),
     # The wind profile keeps a gust speed in calm unstable air.
     KnownFault(
@@ -568,9 +576,10 @@ def run_configuration(drawn: Configuration) -> tuple[pd.DataFrame, pd.DataFrame]
 
 @dataclass(frozen=True)
 class DoubtfulSteps:
-    """The steps after spin-up that SUEWS itself calls doubtful."""
+    """The steps in which each kind of output counts, by what SUEWS says of them."""
 
-    judged: np.ndarray  # the surface temperature converged: all output counts
+    converged: np.ndarray  # the surface temperature did, spin-up included
+    judged: np.ndarray  # ... after spin-up: all output counts
     t2_judged: np.ndarray  # ... and SUEWS stands by T2 too
 
     @classmethod
@@ -587,15 +596,12 @@ class DoubtfulSteps:
         def warned(message: str) -> np.ndarray:
             return times.isin(logged[messages.startswith(message).to_numpy(dtype=bool)])
 
-        judged = (
-            (np.arange(len(times)) >= SPIN_UP_STEPS)
-            & (iterations < MAX_ITERATIONS).to_numpy()
-            & ~warned(NOT_CONVERGED)
-        )
+        converged = (iterations < MAX_ITERATIONS).to_numpy() & ~warned(NOT_CONVERGED)
+        judged = converged & (np.arange(len(times)) >= SPIN_UP_STEPS)
         t2_judged = judged & ~warned(T2_WARNING)
         if len(logged) >= WARNING_LOG_SIZE:  # later warnings about T2 are missing
             t2_judged &= np.asarray(times < logged.max())
-        return cls(judged, t2_judged)
+        return cls(converged, judged, t2_judged)
 
 
 def _check_near_surface(
@@ -654,52 +660,15 @@ def describe_doubtful(
     return "; ".join(parts)
 
 
-def check_output(
-    drawn: Configuration, output: pd.DataFrame, kernel_warnings: pd.DataFrame
-) -> dict[str, str]:
-    """Return the checks that fail, each with its worst value."""
-    if len(output) != len(drawn.forcing):
-        return {"run stopped": f"{len(output)} of {len(drawn.forcing)} steps in output"}
+def _check_water(
+    drawn: Configuration,
+    output: pd.DataFrame,
+    present: list[tuple[str, float]],
+    record: Callable[[str, pd.Series, float, str], None],
+) -> None:
+    """Compare the change of the stored water with what comes in and goes out."""
     fluxes, debug, snow = output["SUEWS"], output["debug"], drawn.options["snow"]
     fractions = drawn.fractions
-    present = [
-        (name, share)
-        for name, share in zip(OUTPUT_NAMES, fractions, strict=True)
-        if share > 0
-    ]
-    failures: dict[str, str] = {}
-
-    def record(name: str, error: pd.Series, limit: float, unit: str) -> None:
-        # A missing value fails too: ~(x <= limit) is true for NaN.
-        bad = ~(error.abs() <= limit)
-        if bad.any():
-            worst = error.abs().where(error.notna(), np.inf).idxmax()
-            failures[name] = (
-                f"{error[worst]:.4g} {unit} at {worst} ({int(bad.sum())} steps, limit {limit:g})"
-            )
-
-    record(
-        "radiation budget",
-        fluxes["QN"]
-        - (fluxes["Kdown"] - fluxes["Kup"] + fluxes["Ldown"] - fluxes["Lup"]),
-        FLUX_TOLERANCE,
-        "W m-2",
-    )
-    # Rain on snow brings heat in; melting takes it and refreezing gives it back.
-    melt = fluxes["QM"] + fluxes["QMFreeze"] - fluxes["QMRain"] if snow else 0.0
-    record(
-        "heat budget",
-        fluxes["QN"] + fluxes["QF"] - fluxes["QS"] - fluxes["QE"] - fluxes["QH"] - melt,
-        FLUX_TOLERANCE,
-        "W m-2",
-    )
-    if not snow:  # with snow the surface values describe the snow-free part only
-        for flux in ("QN", "QS", "QE"):
-            total = sum(debug[f"{flux}_{name}"] * share for name, share in present)
-            record(
-                f"surfaces sum to {flux}", fluxes[flux] - total, FLUX_TOLERANCE, "W m-2"
-            )
-
     water_use = sum(debug[f"wu_{name}"].fillna(0.0) * share for name, share in present)
     record("reported irrigation", water_use - fluxes["Irr"], WATER_TOLERANCE, "mm")
     stored = sum(
@@ -724,10 +693,71 @@ def check_output(
         - fluxes["RO"]
         - fluxes["ROSoil"] * (1 - fractions[6])
     )
-    record("water budget", (stored.diff() - supplied).iloc[1:], WATER_TOLERANCE, "mm")
+    error = (stored.diff() - supplied).iloc[1:]
+    if snow:
+        # Two known faults (#3162, #1927) lose irrigation and keep evaporated water.
+        # What they can account for is reported apart from every other error.
+        evaporated = fluxes["Evap"].iloc[1:] * (fractions[6] > 0)
+        known = error.clip(
+            evaporated.clip(upper=0.0) - water_use.iloc[1:], evaporated.clip(lower=0.0)
+        )
+        record("water budget with snow", known, WATER_TOLERANCE, "mm")
+        error -= known
+    record("water budget", error, WATER_TOLERANCE, "mm")
     record("runoff is not negative", fluxes["RO"].clip(upper=0.0), 1e-9, "mm")
 
+
+def check_output(
+    drawn: Configuration, output: pd.DataFrame, kernel_warnings: pd.DataFrame
+) -> dict[str, str]:
+    """Return the checks that fail, each with its worst value."""
+    if len(output) != len(drawn.forcing):
+        return {"run stopped": f"{len(output)} of {len(drawn.forcing)} steps in output"}
+    fluxes, debug, snow = output["SUEWS"], output["debug"], drawn.options["snow"]
+    fractions = drawn.fractions
+    present = [
+        (name, share)
+        for name, share in zip(OUTPUT_NAMES, fractions, strict=True)
+        if share > 0
+    ]
+    failures: dict[str, str] = {}
     steps = DoubtfulSteps.find(fluxes.index, debug["iter"], kernel_warnings)
+
+    def record(name: str, error: pd.Series, limit: float, unit: str) -> None:
+        # A missing value fails too: ~(x <= limit) is true for NaN.
+        bad = ~(error.abs() <= limit)
+        if bad.any():
+            worst = error.abs().where(error.notna(), np.inf).idxmax()
+            failures[name] = (
+                f"{error[worst]:.4g} {unit} at {worst} ({int(bad.sum())} steps, limit {limit:g})"
+            )
+
+    # SUEWS keeps QN above -600 W m-2, which opens the radiation budget where the
+    # surface temperature has run away. It says so: the step did not converge.
+    radiation = fluxes["Kdown"] - fluxes["Kup"] + fluxes["Ldown"] - fluxes["Lup"]
+    record(
+        "radiation budget",
+        (fluxes["QN"] - radiation)[steps.converged],
+        FLUX_TOLERANCE,
+        "W m-2",
+    )
+    # Rain on snow brings heat in; melting takes it and refreezing gives it back.
+    melt = fluxes["QM"] + fluxes["QMFreeze"] - fluxes["QMRain"] if snow else 0.0
+    record(
+        "heat budget",
+        fluxes["QN"] + fluxes["QF"] - fluxes["QS"] - fluxes["QE"] - fluxes["QH"] - melt,
+        FLUX_TOLERANCE,
+        "W m-2",
+    )
+    if not snow:  # with snow the surface values describe the snow-free part only
+        for flux in ("QN", "QS", "QE"):
+            total = sum(debug[f"{flux}_{name}"] * share for name, share in present)
+            error = fluxes[flux] - total
+            if flux == "QN":
+                error = error[steps.converged]
+            record(f"surfaces sum to {flux}", error, FLUX_TOLERANCE, "W m-2")
+
+    _check_water(drawn, output, present, record)
     _check_near_surface(drawn, fluxes, steps, record)
     return failures
 
@@ -807,12 +837,10 @@ def check_seeds(seeds: Iterable[int], jobs: int) -> Iterator[SeedResult]:
                 yield SeedResult(seed, options, died)
 
 
-def known_issues(options: dict, check: str) -> list[int]:
-    """Issues that already report this check for this kind of configuration."""
+def known_issues(options: dict, check: str, detail: str = "") -> list[int]:
+    """Issues that already report this failure for this kind of configuration."""
     return [
-        fault.issue
-        for fault in KNOWN_FAULTS
-        if fault.check == check and fault.applies(options)
+        fault.issue for fault in KNOWN_FAULTS if fault.explains(options, check, detail)
     ]
 
 
@@ -843,7 +871,7 @@ def main(arguments: list[str] | None = None) -> int:
         if result.doubtful:
             print(f"[doubtful] seed {seed}: {result.doubtful}", flush=True)
         for check, detail in result.failures.items():
-            issues = known_issues(result.options, check)
+            issues = known_issues(result.options, check, detail)
             if issues:
                 known += 1
                 numbers = ", ".join(f"#{issue}" for issue in issues)

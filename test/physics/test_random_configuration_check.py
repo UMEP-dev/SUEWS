@@ -92,7 +92,7 @@ def test_clean_output_passes(clean_run, snow_run):
         (
             "SUEWS",
             "QE",
-            2000.0,
+            4000.0,
             {"heat budget", "surfaces sum to QE", "QE within range"},
         ),
     ],
@@ -120,6 +120,45 @@ def test_planted_error_in_the_snow_water_budget_is_reported(
     drawn, output, kernel_warnings = snow_run
     broken = _plant(output, group, column, offset)
     assert set(sweep.check_output(drawn, broken, kernel_warnings)) == {"water budget"}
+
+
+def test_error_early_in_the_run_is_reported(clean_run):
+    """Budgets count from the start, near-surface output only after spin-up."""
+    drawn, output, kernel_warnings = clean_run
+    broken = _plant(output, "SUEWS", "Evap", 0.01, position=5)
+    assert set(sweep.check_output(drawn, broken, kernel_warnings)) == {"water budget"}
+    broken = _plant(output, "SUEWS", "U10", 100.0, position=5)
+    assert sweep.check_output(drawn, broken, kernel_warnings) == {}
+
+
+@pytest.mark.parametrize(("excess", "count"), [(-0.01, 0), (0.01, 1)])
+def test_u10_limit(clean_run, excess, count):
+    drawn, output, kernel_warnings = clean_run
+    limit = 3.0 * drawn.forcing["U"].iloc[-1] + 1.5
+    offset = limit + excess - output["SUEWS", "U10"].iloc[-1]
+    broken = _plant(output, "SUEWS", "U10", offset)
+    assert len(sweep.check_output(drawn, broken, kernel_warnings)) == count
+
+
+def test_lost_irrigation_with_snow_is_told_from_other_water_errors(snow_run):
+    """Only an error that lost irrigation can account for is the known fault."""
+    drawn, output, kernel_warnings = snow_run
+    irrigated = _plant(output, "debug", "wu_Bldgs", 1.0)
+    irrigated = _plant(irrigated, "SUEWS", "Irr", drawn.fractions[1])
+    failures = sweep.check_output(drawn, irrigated, kernel_warnings)
+    assert set(failures) == {"water budget with snow"}
+    broken = _plant(irrigated, "SUEWS", "Rain", 0.01)
+    failures = sweep.check_output(drawn, broken, kernel_warnings)
+    assert set(failures) == {"water budget with snow", "water budget"}
+
+
+def test_radiation_is_not_judged_where_the_temperature_ran_away(clean_run):
+    drawn, output, kernel_warnings = clean_run
+    broken = _plant(output, "SUEWS", "Lup", 1.0)
+    broken = _plant(broken, "debug", "iter", sweep.MAX_ITERATIONS)
+    assert sweep.check_output(drawn, broken, kernel_warnings) == {}
+    broken = _plant(broken, "SUEWS", "QH", 1.0)
+    assert set(sweep.check_output(drawn, broken, kernel_warnings)) == {"heat budget"}
 
 
 def test_t2_warning_excuses_only_temperature_and_humidity(clean_run):
@@ -233,17 +272,18 @@ def test_run_that_kills_its_process_is_named(monkeypatch):
 # single changes that take the configuration out of it.
 FOREST = [0.1, 0.0, 0.5, 0.0, 0.4, 0.0, 0.0]
 TOWN = [0.2, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0]
+SUBURB = [0.42, 0.58, 0.0, 0.0, 0.0, 0.0, 0.0]
 LAKE = [0.1, 0.0, 0.0, 0.0, 0.4, 0.0, 0.5]
 KNOWN = [
     (
         3162,
-        "water budget",
+        "water budget with snow",
         {"snow": True, "irrigated": True, "fractions": TOWN},
         [{"snow": False}, {"irrigated": False}],
     ),
     (
         1927,
-        "water budget",
+        "water budget with snow",
         {"snow": True, "irrigated": False, "fractions": LAKE},
         [{"snow": False}, {"fractions": TOWN}],
     ),
@@ -263,7 +303,7 @@ KNOWN = [
         3165,
         "run stopped",
         {"roughness": "macdonald", "frontal_area": "modelled", "fractions": TOWN},
-        [{"roughness": "fixed"}, {"frontal_area": "observed"}, {"fractions": LAKE}],
+        [{"roughness": "fixed"}, {"frontal_area": "observed"}, {"fractions": SUBURB}],
     ),
     (3195, "U10 near forcing wind", {"weather": "calm"}, [{"weather": "as is"}]),
 ]
@@ -277,7 +317,13 @@ def test_every_known_fault_has_a_case():
 def test_known_fault_covers_only_what_its_issue_describes(
     issue, check, options, changes
 ):
-    assert sweep.known_issues(options, check) == [issue]
-    assert sweep.known_issues(options, "heat budget") == []
+    detail = "code 110: cal_Stab: non-finite sensible heat flux"
+    assert sweep.known_issues(options, check, detail) == [issue]
+    assert sweep.known_issues(options, "heat budget", detail) == []
     for change in changes:
-        assert sweep.known_issues({**options, **change}, check) == []
+        assert sweep.known_issues({**options, **change}, check, detail) == []
+
+
+def test_known_stop_does_not_cover_another_stop():
+    _, check, options, _ = next(case for case in KNOWN if case[0] == 3165)
+    assert sweep.known_issues(options, check, "ValueError: refused") == []

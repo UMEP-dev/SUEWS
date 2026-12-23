@@ -275,6 +275,7 @@ CONTAINS
       REAL(KIND(1D0)) :: lw_surf(NSURF), veg_net_lw
       REAL(KIND(1D0)) :: facet_net ! roof and wall net radiation [W m-2 of grid]
       REAL(KIND(1D0)) :: unassigned_net ! solver net radiation held by no surface [W m-2 of grid]
+      LOGICAL :: lw_facets_lost ! the longwave of roofs and walls was NaN and set to zero
       LOGICAL :: lw_is_flat ! the longwave solution was replaced by the flat-tile fallback
       REAL(KIND(1D0)) :: lw_dn_grnd
       REAL(KIND(1D0)) :: lw_up_grnd
@@ -944,6 +945,7 @@ CONTAINS
       ! flat-tile LW radiation approximation to prevent downstream
       ! crashes (e.g. OHM error code 21 from NaN qn).
       lw_is_flat = .FALSE.
+      lw_facets_lost = .FALSE.
       IF (config%do_lw) THEN
          IF (invalid_real(lw_flux%top_net(nspec, ncol))) THEN
             lw_is_flat = .TRUE.
@@ -977,6 +979,10 @@ CONTAINS
                lw_flux%wall_in(nspec, :nlayer) = 0.0D0
                lw_flux%roof_net(nspec, :nlayer) = 0.0D0
                lw_flux%roof_in(nspec, :nlayer) = 0.0D0
+               IF (ALLOCATED(lw_flux%veg_abs)) THEN
+                  WHERE (invalid_real(lw_flux%veg_abs)) lw_flux%veg_abs = 0.0D0
+               END IF
+               lw_facets_lost = .TRUE.
             END IF
          END IF
       END IF
@@ -1325,10 +1331,14 @@ CONTAINS
             grnd_net_lw_spc, veg_net_lw, lw_surf)
          ! Land covers that the site does not have carry no weight in the budget, but
          ! schemes such as DyOHM still read them: give them the longwave of the ground.
+         ! Where buildings cover the whole site there is no ground, so take the site's
+         ! net radiation. An absent building tile stays at zero.
          IF (SUM(sfr_grnd_ind) > eps_fp) THEN
             WHERE (sfr_surf <= eps_fp) lw_surf = lw_dn_grnd - SBConst*emis_surf*tsfc_surf_K**4
-            lw_surf(BldgSurf) = 0.0D0
+         ELSE
+            WHERE (sfr_surf <= eps_fp) lw_surf = qn_spc
          END IF
+         lw_surf(BldgSurf) = 0.0D0
       END IF
       qn_surf = sw_surf + lw_surf
 
@@ -1339,11 +1349,16 @@ CONTAINS
          qn_surf(BldgSurf) = qn_surf(BldgSurf) + facet_net/sfr_surf(BldgSurf)
       END IF
 
-      ! What no surface holds is absorption by the air (zero by default), solver
-      ! round-off, or facets zeroed by the NaN guards above. Spread it evenly so
-      ! that the surfaces always sum to the net radiation of the grid.
+      ! What no surface holds is absorption by the air (zero by default) or solver
+      ! round-off. Spread it evenly, so that the surfaces always sum to the net
+      ! radiation of the grid. Where the NaN guard above zeroed the longwave of
+      ! roofs and walls, the difference is theirs.
       unassigned_net = qn_spc - DOT_PRODUCT(qn_surf, sfr_surf)
-      WHERE (sfr_surf > eps_fp) qn_surf = qn_surf + unassigned_net/SUM(sfr_surf, MASK=sfr_surf > eps_fp)
+      IF (lw_facets_lost .AND. sfr_surf(BldgSurf) > eps_fp) THEN
+         qn_surf(BldgSurf) = qn_surf(BldgSurf) + unassigned_net/sfr_surf(BldgSurf)
+      ELSE
+         WHERE (sfr_surf > eps_fp) qn_surf = qn_surf + unassigned_net/SUM(sfr_surf, MASK=sfr_surf > eps_fp)
+      END IF
 
       IF (ANY(invalid_real(qn_surf))) THEN
          CALL errorState%report( &

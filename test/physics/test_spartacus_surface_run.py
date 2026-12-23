@@ -137,7 +137,10 @@ def test_spartacus_with_buildings_refuses_non_facet_storage_heat(storage_heat):
         SUEWSConfig.from_dict(cfg_dict)
 
 
-def test_site_without_trees_passes_the_daily_dyohm_update():
+@pytest.mark.parametrize(
+    ("paved", "buildings"), [(0.6, 0.4), (0.0, 1.0)], ids=["paved", "all_buildings"]
+)
+def test_absent_land_cover_passes_the_daily_dyohm_update(paved, buildings):
     """A land cover that the site lacks keeps a longwave flux.
 
     DyOHM divides by the daily mean QN of every surface, so a flux of exactly
@@ -149,9 +152,9 @@ def test_site_without_trees_passes_the_daily_dyohm_update():
     state.loc[:, ("storageheatmethod", "0")] = 7  # stebbs, with DyOHM for the other surfaces
     state.loc[:, ("stebbsmethod", "0")] = 1
     state.loc[:, ("ohmincqf", "0")] = 0
-    for index, fraction in enumerate([0.6, 0.4, 0.0, 0.0, 0.0, 0.0, 0.0]):
+    for index, fraction in enumerate([paved, buildings, 0.0, 0.0, 0.0, 0.0, 0.0]):
         state.loc[:, ("sfr_surf", f"({index},)")] = fraction
-    state.loc[:, ("building_frac", "(0,)")] = 0.4
+    state.loc[:, ("building_frac", "(0,)")] = buildings
     for layer in range(3):
         state.loc[:, ("veg_frac", f"({layer},)")] = 0.0
         state.loc[:, ("veg_scale", f"({layer},)")] = 0.0

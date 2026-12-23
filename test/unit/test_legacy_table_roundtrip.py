@@ -20,11 +20,16 @@ narrowest delta on the chain (one captured delete) and ``2016a`` the widest
 from pathlib import Path
 import shutil
 
+import f90nml
+import pandas as pd
 import pytest
 import yaml
 
 pytest.importorskip("supy")
-from supy._load import load_InitialCond_grid_df  # noqa: PLC2701
+from supy._load import (  # noqa: PLC2701
+    convert_pipe_capacity_unit,
+    load_InitialCond_grid_df,
+)
 from supy.data_model.core.config import SUEWSConfig
 from supy.util.converter.table.legacy import (
     LegacyTableParseError,
@@ -488,6 +493,41 @@ def test_writer_reload_equivalence(tmp_path, forward_converted):
         and not _values_equal(str(df0.loc[grid, c]), str(df1.loc[grid, c]))
     ]
     assert not diffs, f"reload not equivalent: {len(diffs)} cols, e.g. {diffs[:6]}"
+
+
+@pytest.mark.parametrize("tstep", [300, 600])
+def test_pipe_capacity_keeps_its_depth_per_timestep(tmp_path, forward_converted, tstep):
+    """Tables give the pipe capacity in mm per timestep, the model reads mm h-1.
+
+    Regression for gh#3178: the loader copied the number, so with 5-minute
+    steps a converted site had a twelfth of the capacity of its tables.
+    """
+    path_tables = tmp_path / "tables"
+    shutil.copytree(forward_converted("2016a"), path_tables)
+    path_runcontrol = next(path_tables.rglob("RunControl.nml"))
+    nml = f90nml.read(str(path_runcontrol))
+    nml["runcontrol"]["tstep"] = tstep
+    nml.write(str(path_runcontrol), force=True)
+
+    def capacity_in_tables(path):
+        header, rows = R._read_table(next(path.rglob("SUEWS_SiteSelect.txt")))
+        return float(rows[0][header.index("PipeCapacity")])
+
+    df = load_InitialCond_grid_df(path_runcontrol)
+    rate = df.iloc[0][("pipecapacity", "0")]
+    assert rate * tstep / 3600 == pytest.approx(capacity_in_tables(path_tables))
+
+    df[("pipecapacity", "0")] = 30.0
+    written = df_state_to_tables(df, path_tables, tmp_path / "written")
+    assert capacity_in_tables(written.parent) == pytest.approx(30.0 * tstep / 3600)
+
+
+def test_missing_pipe_capacity_code_is_not_converted():
+    """A code such as -999 reaches validation as it is, not as -11988."""
+    df = pd.DataFrame([[-999.0, 300], [100.0, 300]])
+    df.columns = pd.MultiIndex.from_tuples([("pipecapacity", "0"), ("tstep", "0")])
+    converted = convert_pipe_capacity_unit(df)
+    assert converted[("pipecapacity", "0")].tolist() == [-999.0, 1200.0]
 
 
 def test_edit_propagates_through_full_roundtrip(

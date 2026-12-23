@@ -21,9 +21,9 @@ from ..data_model.validation.problem_codes import INTERNAL_ERROR
 from .json_output import ErrorCode
 
 # These findings map by their problem code; any other finding by the class its
-# check stamped on it (``Issue._envelope_error``), else VALIDATION_FAILED. Only
-# the model check stamps an unknown scheme name, and it does not run where an
-# earlier check has stopped the validation (gh#3098).
+# check stamped on it (``Issue._envelope_error``), else VALIDATION_FAILED. An
+# unknown scheme name is here because the structure check stamps none on it, and
+# the model check, which does, may not run after an earlier error (gh#3098).
 _PROBLEM_CODES = {
     "document.yaml_syntax": "INVALID_YAML",
     "document.not_mapping": "INVALID_YAML",

@@ -165,7 +165,7 @@ _INVALID_VALUE = (1003, "INVALID_VALUE")
 _TYPE_ERROR = (1004, "TYPE_ERROR")
 _MISSING = (1002, "MISSING_REQUIRED_FIELD")
 
-#: The dry run on master: exit status and errors in envelope order.
+#: The dry run: exit status and errors in envelope order.
 DRY_RUN_CURRENT = {
     "clean": (0, []),
     "yaml_syntax": (1, [(*_INVALID_YAML, "document.yaml_syntax")]),

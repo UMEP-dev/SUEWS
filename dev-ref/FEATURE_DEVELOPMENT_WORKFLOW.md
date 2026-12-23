@@ -142,7 +142,7 @@ Label each child with the repository's four-tier labels (`1-*`, `2-*`, `3-*`, `4
 
 - [ ] Scoped to one logical concern (`git diff origin/master --stat` is focused and free of unrelated edits)
 - [ ] New files added to `meson.build`; `python scripts/suews/gen_fortran_deps.py` run if Fortran `USE` edges changed
-- [ ] Every new `test/**/*.py` file names one axis at module level (`pytest.mark.tooling`, `unit`, `native` or `physics`) and lies in that axis's directory
+- [ ] Every new `test/**/*.py` file names one axis at module level (`pytest.mark.tooling`, `unit`, `native` or `physics`) and lies in that axis's directory, or in `test/e2e/` when the whole file is marked `e2e`
 - [ ] `make format` and `make test-smoke` (plus `make test` where applicable) pass locally
 - [ ] PR description follows `.claude/rules/pr-description.md` (`## Why`, `## What changed` + known limits, `## How to review`, PR-specific `## Verification`; plus `## Stack` for stacked slices)
 - [ ] Classification label (`0-physics:change` or `0-numerics:change`), matching PR-body section (`## Scientific evidence` or numerical change table), and same-PR fixture refresh included if model physics or reference outputs moved (`.claude/rules/physics-change-evidence.md`)

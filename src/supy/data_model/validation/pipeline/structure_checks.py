@@ -24,7 +24,12 @@ from ...core.type import NULL_REJECTED_FIELDS, RefValue
 from ..rules.spartacus_ehc_kernels import layer_count_code, valid_count
 from ..rules.typed_view import model_integer
 from ..problem_codes import FIELD_MISSING, LAYER_INPUT, LAYER_LENGTH, LAYER_LIMIT
-from ..read_conditions import absent_field_code, compile_activation_graph, pattern_of
+from ..read_conditions import (
+    absent_field_code,
+    compile_activation_graph,
+    holds_model_list,
+    pattern_of,
+)
 from ...core.surface import (
     normalise_vertical_layer_optical_keys_in_raw_config,
 )
@@ -515,13 +520,17 @@ def find_missing_parameters_from_schema(
                 if nested is not None and pattern_of(full_path) in graph.authored_containers:
                     _walk({}, {}, nested, full_path)
                 continue
-            if isinstance(child, list) and nested is not None:
+            # A list where one block belongs, or the reverse, has no schema path to
+            # ask about below it; the type check reports it (gh#3151).
+            if nested is None or isinstance(child, list) != holds_model_list(info.annotation):
+                continue
+            if isinstance(child, list):
                 read = _read_positions(full_path, read_view, len(child))
                 for index, item in enumerate(child[:read]):
                     if isinstance(item, (dict, BaseModel)):
                         raw_item = raw_child[index] if isinstance(raw_child, list) and index < len(raw_child) else {}
                         _walk(item, raw_item, nested, f"{full_path}[{index}]")
-            elif full_path != "sites" and isinstance(child, (dict, BaseModel)) and nested is not None:
+            elif isinstance(child, (dict, BaseModel)):
                 _walk(child, raw_child, nested, full_path)
 
     _walk(values, user_data, SUEWSConfig, "")

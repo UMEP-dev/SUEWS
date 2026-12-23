@@ -42,6 +42,10 @@ from supy.data_model.validation.problem_codes import (
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT / "docs") not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT / "docs"))
+import rulebook_field_coverage  # ruff: ignore[module-import-not-at-top-of-file]
+
 REFERENCE_PATH = PROJECT_ROOT / "docs/source/inputs/yaml/rulebook.rst"
 RULEBOOK_DIR = PROJECT_ROOT / "docs/source/inputs/yaml/rulebook"
 GENERATOR = "docs/generate_rulebook_rst.py"
@@ -570,9 +574,10 @@ def _section_from_reads(meta: RuleMetadata) -> str:
             _SECTION_INITIAL_STATES,
         ),
         (
-            bool(reads)
-            and _matches_path(reads[0], "model.physics")
-            and meta.category == "MODEL_OPTIONS",
+            meta.category == "MODEL_OPTIONS"
+            and _match_any(
+                (*meta.judges_alone, *meta.judges_together), ("model.physics",)
+            ),
             _SECTION_PHYSICS,
         ),
         *(
@@ -871,6 +876,7 @@ _PAGE_LABELS: tuple[str, ...] = (
     "validation-rulebook-verdicts",
     "validation-rulebook-fields",
     *(str(spec["label"]) for spec in _CHECK_PAGES),
+    rulebook_field_coverage.PAGE_LABEL,
     "validation-rulebook-diagnostics",
     "validation-problem-codes",
 )
@@ -1009,6 +1015,10 @@ def _rule_title(rule_id: str) -> str:
     return _RULE_TITLES[rule_id]
 
 
+def _rule_link(rule_id: str) -> str:
+    return f":ref:`{_rule_title(rule_id)} <{_label(rule_id)}>`"
+
+
 def _validate_rule_titles(catalogue: Mapping[str, RuleMetadata]) -> None:
     expected = set(catalogue)
     actual = set(_RULE_TITLES)
@@ -1088,7 +1098,7 @@ def _render_summary(
         meta = catalogue[rule_id]
         summary = _first_sentence(_description(rule_id, meta, functions))
         traits = _trait_badges(meta)
-        rule_cell = f":ref:`{_rule_title(rule_id)} <{_label(rule_id)}>`"
+        rule_cell = _rule_link(rule_id)
         if traits:
             rule_cell = f"{rule_cell} {' '.join(traits)}"
         lines.extend([
@@ -1309,9 +1319,7 @@ def _render_problem_codes_page(
                 else:
                     rids = sorted(owners[code], key=lambda r: _rule_title(r).lower())
                     if rids:
-                        refs = [
-                            f":ref:`{_rule_title(rid)} <{_label(rid)}>`" for rid in rids
-                        ]
+                        refs = [_rule_link(rid) for rid in rids]
                         if len(refs) <= _MAX_INLINE_REPORTERS:
                             lines.append(f"      *Reported by:* {', '.join(refs)}")
                         else:
@@ -1509,6 +1517,9 @@ def _render_landing_page() -> list[str]:
         ":ref:`Reading the rulebook <validation-rulebook-reading>` for blocking",
         "levels, badges, and what each verdict means.",
         "",
+        "To see every check on one setting, and the settings that have none, use",
+        f":ref:`{rulebook_field_coverage.PAGE_TITLE} <{rulebook_field_coverage.PAGE_LABEL}>`.",
+        "",
         ".. toctree::",
         "   :maxdepth: 1",
         "   :caption: Guide",
@@ -1523,6 +1534,7 @@ def _render_landing_page() -> list[str]:
         "   rulebook/site",
         "   rulebook/land-cover",
         "   rulebook/building",
+        "   rulebook/field-coverage",
         "",
         ".. toctree::",
         "   :maxdepth: 1",
@@ -1588,6 +1600,10 @@ def render_rulebook() -> dict[Path, str]:
         pages[RULEBOOK_DIR / f"{spec['slug']}.rst"] = _format_page(
             _render_check_page(spec, groups_by_section, catalogue, functions)
         )
+    pages[RULEBOOK_DIR / "field-coverage.rst"] = _format_page([
+        *_generated_header(),
+        *rulebook_field_coverage.render_field_coverage_page(catalogue, _rule_link),
+    ])
     pages[RULEBOOK_DIR / "diagnostics.rst"] = _format_page(
         _render_diagnostics_page(diagnostic_ids, catalogue, functions)
     )

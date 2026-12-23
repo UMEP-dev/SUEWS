@@ -247,6 +247,20 @@ def test_a_value_deleted_in_memory_is_missing():
         cfg.validate_for_engine()
 
 
+@pytest.mark.parametrize("path", ["snow", "snow.snow_profile_24hr"])
+def test_what_is_emptied_in_memory_is_reported_by_one_rule(path):
+    # The rule for all hourly profiles leaves the one of snow to the snow rule.
+    cfg = SUEWSConfig.from_dict(_sample_with_snow())
+    site = cfg.sites[0]
+    if path == "snow":
+        site.properties = site.properties.model_copy(update={"snow": None})
+    else:
+        site.properties.snow.snow_profile_24hr = None
+    with pytest.raises(ValueError) as exc:
+        cfg.validate_for_engine()
+    assert [(f.rule_id, f.path) for f in exc.value.findings] == [(BLOCK, path)]
+
+
 def test_a_missing_input_is_reported_at_its_own_site():
     data = _sample_with_snow()
     data["sites"].append(copy.deepcopy(data["sites"][0]))

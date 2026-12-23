@@ -115,6 +115,10 @@ Detailed checklist for comprehensive PR review.
   - **T**imely - written with code
 - [ ] AAA pattern used (Arrange-Act-Assert)
 - [ ] Descriptive test names
+- [ ] Validator tests: none multiplies rules, spellings and entry points by one
+      another, a mistake made on purpose in the changed lines makes a test fail, and
+      a new validator test file says why a row is not enough ("One rule, one row",
+      `.claude/rules/tests/patterns.md`)
 - [ ] Physics references documented in docstrings
 
 ### Scientific Testing
@@ -231,7 +235,10 @@ When a PR is a refactoring (no intended behavioural change), apply these additio
 
 ### Behavioural Preservation
 
-- [ ] Test suite results match pre-refactoring baseline (same pass count, no new failures)
+- [ ] Test suite has no new failures against the pre-refactoring baseline, and
+      the pull request accounts for every test that is gone
+      (`.claude/rules/autonomous-workflow.md`, "Gates", says when a test may go
+      together with code)
 - [ ] No change in public API signatures (function names, parameters, return types)
 - [ ] No change in output values for identical inputs (compare numerical results)
 - [ ] No new dependencies introduced
@@ -247,7 +254,8 @@ When a PR is a refactoring (no intended behavioural change), apply these additio
 ### Red Flags
 
 Flag for closer review if ANY of:
-- Test count changed (tests added is OK, tests removed is a red flag)
+- Tests removed without the pull request saying what still protects the
+  behaviour, or validator tests added that repeat a case another test already has
 - Numerical output differs even slightly (may indicate unintended logic change)
 - New `# TODO` or `# FIXME` comments introduced
 - Functions moved between modules (may break external imports)

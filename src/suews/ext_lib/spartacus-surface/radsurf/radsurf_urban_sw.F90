@@ -389,12 +389,28 @@ contains
         ! Compute the normalized length of the interface between each
         ! region and a building wall
         norm_perim_wall = 0.0_jprb
-        if (building_fraction(jlay) > config%min_building_fraction) then
+        ! If buildings fill the layer, no wall is exposed and the
+        ! perimeters stay zero
+        if (building_fraction(jlay) > config%min_building_fraction &
+             &  .and. any(frac(1:nreg,jlay) > config%min_vegetation_fraction)) then
           norm_perim_wall(1) = 4.0_jprb * building_fraction(jlay) / building_scale(jlay)
 
           if (nreg > 1) then
             associate (veg_contact_fraction => canopy_props%veg_contact_fraction(ilay1:ilay2))
-            if (veg_contact_fraction(jlay) > 0.0_jprb) then
+            if (frac(1,jlay) <= config%min_vegetation_fraction) then
+              ! There is no clear region (region 1), so all walls must
+              ! be in contact with vegetation (region 2 and possibly
+              ! 3), whatever the value of veg_contact_fraction
+              if (nreg == 2) then
+                norm_perim_wall(2) = norm_perim_wall(1)
+              else
+                norm_perim_wall(2) = norm_perim_wall(1) &
+                     &  * (1.0_jprb - config%vegetation_isolation_factor_urban)
+                norm_perim_wall(3) = norm_perim_wall(1) &
+                     &  * config%vegetation_isolation_factor_urban
+              end if
+              norm_perim_wall(1) = 0.0_jprb
+            else if (veg_contact_fraction(jlay) > 0.0_jprb) then
               ! Compute normalized length of interface between wall
               ! and any vegetation
               !
@@ -413,19 +429,6 @@ contains
               end if
               ! Reduce length of interface between wall and clear-air
               norm_perim_wall(1) = norm_perim_wall(1) - norm_perim_wall_veg
-            else if (frac(1,jlay) <= config%min_vegetation_fraction) then
-              ! There is no clear region (region 1), so all walls must
-              ! be in contact with vegetation (region 2 and possibly
-              ! 3)
-              if (nreg == 2) then
-                norm_perim_wall(2) = norm_perim_wall(1)
-              else
-                norm_perim_wall(2) = norm_perim_wall(1) &
-                     &  * (1.0_jprb - config%vegetation_isolation_factor_urban)
-                norm_perim_wall(3) = norm_perim_wall(1) &
-                     &  * config%vegetation_isolation_factor_urban
-              end if
-              norm_perim_wall(1) = 0.0_jprb
             end if
             end associate
           end if

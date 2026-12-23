@@ -40,7 +40,6 @@ from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationResult
 
 _SWITCH = "model.physics.emissions"
-_SITES = ("sites.*.name", "sites.*.gridiv")
 
 
 def _section(parent, path):
@@ -170,17 +169,20 @@ def _when_hourly(view):
             "sites.*.{name,gridiv}",
             "model.physics.{emissions,snow_use,water_use}",
         ),
-        *property_paths(
-            "anthropogenic_emissions.co2.profile_human_activity_24hr.<day>",
-            "anthropogenic_emissions.co2.profile_traffic_24hr.<day>",
-            "anthropogenic_emissions.heat.ahprof_24hr.<day>",
-            "anthropogenic_emissions.heat.popprof_24hr.<day>",
-            "irrigation.daywat.<weekday>",
-            "irrigation.wuprofa_24hr.<day>",
-            "irrigation.wuprofm_24hr.<day>",
-            "land_cover.<land>.sfr",
-            "snow.snow_profile_24hr.<day>",
-        ),
+        *property_paths("irrigation.daywat.<weekday>", "land_cover.<land>.sfr"),
+    ),
+    judges_alone=property_paths(
+        "anthropogenic_emissions.co2.{profile_human_activity_24hr,"
+        "profile_traffic_24hr}",
+        "anthropogenic_emissions.heat.{ahprof_24hr,popprof_24hr}",
+        "irrigation.{wuprofa_24hr,wuprofm_24hr}",
+        "anthropogenic_emissions.co2.profile_human_activity_24hr.<day>",
+        "anthropogenic_emissions.co2.profile_traffic_24hr.<day>",
+        "anthropogenic_emissions.heat.ahprof_24hr.<day>",
+        "anthropogenic_emissions.heat.popprof_24hr.<day>",
+        "irrigation.wuprofa_24hr.<day>",
+        "irrigation.wuprofm_24hr.<day>",
+        "snow.snow_profile_24hr.<day>",
     ),
     switch_paths=(_SWITCH, "model.physics.snow_use", "model.physics.water_use"),
     when=_when_hourly,
@@ -259,17 +261,15 @@ def _when_emissions(view):
     "anthropogenic_emission_inputs_present",
     category="EMISSIONS",
     blocking_class="invariant",
-    reads=(
-        *field_paths("sites.*.{name,gridiv}", "model.physics.emissions"),
-        *property_paths(
-            "anthropogenic_emissions.co2.profile_human_activity_24hr.<day>",
-            "anthropogenic_emissions.co2.profile_traffic_24hr.<day>",
-            "anthropogenic_emissions.co2.{fraction_fossil_fuel_heating,"
-            "fraction_fossil_fuel_non_heating}",
-            "anthropogenic_emissions.heat.ahprof_24hr.<day>",
-            "anthropogenic_emissions.heat.popdensnighttime",
-            "anthropogenic_emissions.heat.popprof_24hr.<day>",
-        ),
+    reads=field_paths("sites.*.{name,gridiv}", "model.physics.emissions"),
+    judges_alone=property_paths(
+        "anthropogenic_emissions.co2",
+        "anthropogenic_emissions.co2.{profile_human_activity_24hr,"
+        "profile_traffic_24hr}.<day>",
+        "anthropogenic_emissions.co2.{fraction_fossil_fuel_heating,"
+        "fraction_fossil_fuel_non_heating}",
+        "anthropogenic_emissions.heat.{ahprof_24hr,popprof_24hr}.<day>",
+        "anthropogenic_emissions.heat.popdensnighttime",
     ),
     switch_paths=(_SWITCH,),
     when=_when_emissions,
@@ -302,7 +302,8 @@ def _detailed_emissions(view):
     "traffic_rate_basis",
     category="EMISSIONS",
     blocking_class="invariant",
-    reads=(*_SITES, _SWITCH, f"sites.*.properties.{_TRAFFIC_BASIS}"),
+    reads=field_paths("sites.*.{name,gridiv}", "model.physics.emissions"),
+    judges_alone=property_paths("anthropogenic_emissions.co2.type_traffic_rate"),
     switch_paths=(_SWITCH,),
     when=_detailed_emissions,
     when_description="emissions has co2.anthropogenic set to detailed",
@@ -340,12 +341,10 @@ def validate_traffic_rate_basis(context):
     "co2_parameters_present",
     category="EMISSIONS",
     blocking_class="advisory",
-    reads=(
-        *field_paths("sites.*.{name,gridiv}", "model.physics.emissions"),
-        *property_paths(
-            "anthropogenic_emissions.co2.{emission_factor_co2_fuel,"
-            "fraction_fossil_fuel_heating,fraction_fossil_fuel_non_heating}",
-        ),
+    reads=field_paths("sites.*.{name,gridiv}", "model.physics.emissions"),
+    judges_alone=property_paths(
+        "anthropogenic_emissions.co2.{emission_factor_co2_fuel,"
+        "fraction_fossil_fuel_heating,fraction_fossil_fuel_non_heating}",
     ),
     switch_paths=(_SWITCH,),
     when=_emissions_active,
@@ -408,12 +407,13 @@ def _when_vegetated(view):
     blocking_class="invariant",
     reads=(
         *field_paths("sites.*.{name,gridiv}", "model.physics.{emissions,laimethod}"),
-        *property_paths(
-            "land_cover.<vegetated>.lai.lai_power.{growth_gdd,growth_lai,"
-            "senescence_lai,senescence_sdd}",
-            "land_cover.<vegetated>.{alpha_bio_co2,beta_bio_co2,resp_a,resp_b,sfr,"
-            "theta_bio_co2}",
-        ),
+        *property_paths("land_cover.<vegetated>.sfr"),
+    ),
+    judges_alone=property_paths(
+        "land_cover.<vegetated>.lai.lai_power.{growth_gdd,growth_lai,senescence_lai,"
+        "senescence_sdd}",
+        "land_cover.<vegetated>.{alpha_bio_co2,beta_bio_co2,resp_a,resp_b,"
+        "theta_bio_co2}",
     ),
     switch_paths=(_SWITCH, "model.physics.laimethod"),
     when=_when_vegetated,

@@ -11,7 +11,7 @@ See gh#1301, gh#1304.
 from __future__ import annotations
 
 import calendar
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -4929,7 +4929,17 @@ class NoReleaseFitsError(YamlUpgradeError):
     # A file this far from every candidate was written by another release.
     LISTED = 50
 
-    def __init__(self, reason: str, release: str, departures: list[Departure]):
+    def __init__(
+        self,
+        reason: str,
+        release: str,
+        departures: list[Departure],
+        ties: Sequence[str] = (),
+    ):
+        self.release = release
+        #: Whether the file can be read as that release: no other is as close,
+        #: and the file is not far from it.
+        self.release_is_clear = not ties and len(departures) <= self.LISTED
         self.departures = departures[: self.LISTED]
         count = len(departures)
         places = "1 place" if count == 1 else f"{count} places"

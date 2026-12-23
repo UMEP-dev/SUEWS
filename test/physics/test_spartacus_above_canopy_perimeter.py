@@ -5,6 +5,9 @@ When urban buildings extend above the vegetation canopy
 unreset norm_perim_air_veg carried the previous vegetated layer's perimeter into
 radsurf_urban_lw.F90 and radsurf_urban_sw.F90, breaking LW radiative budget closure
 and under-intercepting SW on above-canopy walls.
+
+Also covers crowns that overhang roofs with two vegetation regions, where half of
+the clear air below them was left out of the overlap matrix (gh#3110).
 """
 
 from __future__ import annotations
@@ -374,3 +377,38 @@ def test_negative_control_budgets_close(tmp_path, case_name):
     np.testing.assert_allclose(
         sw_resid.to_numpy(), 0.0, rtol=0.0, atol=SW_BUDGET_ATOL, equal_nan=False
     )
+
+
+def test_budgets_close_where_crowns_overhang_roofs(tmp_path):
+    """Two vegetation regions close both budgets when crowns must overhang roofs."""
+    # ARRANGE: layer 2 crowns cover more than the open area of layer 1, and
+    # layer 1 has clear air, so that air lies below both vegetation regions
+    building_frac = [0.6, 0.2, 0.05]
+    veg_frac = [0.2, 0.5, 0.1]
+    assert veg_frac[1] > 1.0 - building_frac[0] > veg_frac[0]
+    yaml_path = _make_sample_spartacus_config(
+        tmp_path, veg_contact_fraction_const=0.5, full_height_canopy=True
+    )
+    cfg = _load_yaml(yaml_path)
+    props = cfg["sites"][0]["properties"]
+    props["spartacus"]["n_vegetation_region_urban"] = {"value": 2}
+    props["spartacus"]["use_sw_direct_albedo"] = {"value": 0.0}
+    props["vertical_layers"]["building_frac"] = {"value": building_frac}
+    props["vertical_layers"]["veg_frac"] = {"value": veg_frac}
+    cover = dict.fromkeys(
+        ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"), 0.0
+    )
+    cover.update(bldgs=building_frac[0], dectr=veg_frac[0], paved=0.2)
+    for surface, fraction in cover.items():
+        props["land_cover"][surface]["sfr"] = {"value": fraction}
+    _dump_yaml(cfg, yaml_path)
+
+    # ACT
+    result = SUEWSSimulation(str(yaml_path)).run(n_jobs=1)
+    _assert_no_spartacus_warnings(result.kernel_warnings)
+    lw_resid, sw_resid = _compute_budget_residuals(result.df)
+
+    # ASSERT: the lost half was worth up to 75 W m-2 (LW) and 83 W m-2 (SW)
+    assert float(result.df["SPARTACUS"]["KTopNet"].max()) > 100.0
+    np.testing.assert_allclose(lw_resid.to_numpy(), 0.0, rtol=0.0, atol=LW_BUDGET_ATOL)
+    np.testing.assert_allclose(sw_resid.to_numpy(), 0.0, rtol=0.0, atol=SW_BUDGET_ATOL)

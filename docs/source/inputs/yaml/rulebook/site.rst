@@ -135,7 +135,7 @@ Keep ``z`` above ``zdm_in`` by more than the roughness length ``z0m_in``.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.wrong_order`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`sites[*].properties.z <siteproperties.z>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.z <siteproperties.z>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`
 
 .. _validation-rule-forcing-height:
 
@@ -180,7 +180,7 @@ schemes are active), give warnings.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`forcing.height_below_canopy`, :term:`forcing.height_unchecked`, :term:`forcing.height_unusual`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].initial_states.dectr.porosity_id <initialstatedectr.porosity_id>`, :input:option:`sites[*].properties.building_archetype.archetype_height <archetypeproperties.archetype_height>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (10 settings), :input:option:`sites[*].properties.vertical_layers.height <verticallayers.height>`, :input:option:`sites[*].properties.z <siteproperties.z>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.z <siteproperties.z>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (10 settings), :input:option:`sites[*].initial_states.dectr.porosity_id <initialstatedectr.porosity_id>`, :input:option:`sites[*].properties.building_archetype.archetype_height <archetypeproperties.archetype_height>`, :input:option:`sites[*].properties.vertical_layers.height <verticallayers.height>`
 
 .. _validation-rule-roughness-length-order:
 
@@ -203,7 +203,7 @@ left to their fields.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.wrong_order`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`
 
 .. _validation-rule-site-required-scheme-fields:
 
@@ -237,7 +237,7 @@ is present and ``runofftowater`` when such surfaces drain to open water.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`, :input:option:`sites[*].properties.conductance <siteproperties.conductance>`, :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>`, :input:option:`sites[*].properties.lumps <siteproperties.lumps>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (7 settings), :input:option:`sites[*].properties.alt <siteproperties.alt>`, :input:option:`sites[*].properties.pipecapacity <siteproperties.pipecapacity>`, :input:option:`sites[*].properties.runofftowater <siteproperties.runofftowater>`, :input:option:`sites[*].properties.surfacearea <siteproperties.surfacearea>`, :input:option:`sites[*].properties.z <siteproperties.z>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (7 settings), :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`, :input:option:`sites[*].properties.conductance <siteproperties.conductance>`, :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>`, :input:option:`sites[*].properties.lumps <siteproperties.lumps>`, :input:option:`sites[*].properties.alt <siteproperties.alt>`, :input:option:`sites[*].properties.pipecapacity <siteproperties.pipecapacity>`, :input:option:`sites[*].properties.runofftowater <siteproperties.runofftowater>`, :input:option:`sites[*].properties.surfacearea <siteproperties.surfacearea>`, :input:option:`sites[*].properties.z <siteproperties.z>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`
 
 .. _validation-rule-geographic:
 
@@ -268,7 +268,7 @@ is reported.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`geography.dls_incomplete`, :term:`geography.dls_lookup_unavailable`, :term:`geography.dls_unsupported_schedule`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`sites[*].properties.anthropogenic_emissions.enddls <anthropogenicemissions.enddls>`, :input:option:`sites[*].properties.anthropogenic_emissions.startdls <anthropogenicemissions.startdls>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.lng <siteproperties.lng>`, :input:option:`sites[*].properties.timezone <siteproperties.timezone>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.lng <siteproperties.lng>`, :input:option:`sites[*].properties.timezone <siteproperties.timezone>`, :input:option:`sites[*].properties.anthropogenic_emissions.enddls <anthropogenicemissions.enddls>`, :input:option:`sites[*].properties.anthropogenic_emissions.startdls <anthropogenicemissions.startdls>`, :input:option:`model.control.start_time <modelcontrol.start_time>`
 
 .. _validation-rule-snow-parameter-order:
 
@@ -359,7 +359,7 @@ reported by ``geographic`` and not compared here.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`geography.dls_schedule_mismatch`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.lng <siteproperties.lng>`, :input:option:`sites[*].properties.anthropogenic_emissions.startdls <anthropogenicemissions.startdls>`, :input:option:`sites[*].properties.anthropogenic_emissions.enddls <anthropogenicemissions.enddls>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.lng <siteproperties.lng>`, :input:option:`sites[*].properties.anthropogenic_emissions.startdls <anthropogenicemissions.startdls>`, :input:option:`sites[*].properties.anthropogenic_emissions.enddls <anthropogenicemissions.enddls>`
 
 .. _validation-rule-dls-timezone-fix:
 
@@ -459,7 +459,7 @@ mapping profiles.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.needed_by_scheme`, :term:`profile.bad_keys`, :term:`profile.incomplete`, :term:`value.not_finite`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>` (8 settings), :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>` (11 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings), :input:option:`sites[*].properties.snow.snow_profile_24hr.working_day <hourlyprofile.working_day>`, :input:option:`sites[*].properties.snow.snow_profile_24hr.holiday <hourlyprofile.holiday>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>` (11 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings), :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>` (8 settings), :input:option:`sites[*].properties.snow.snow_profile_24hr.working_day <hourlyprofile.working_day>`, :input:option:`sites[*].properties.snow.snow_profile_24hr.holiday <hourlyprofile.holiday>`
 
 .. _validation-rule-active-scheme-nulls:
 
@@ -481,7 +481,7 @@ gh#2309). The kernels are shared with ``SUEWSConfig.validate_for_engine``.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>` (24 settings), :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>` (14 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (40 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (40 settings), :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>` (24 settings), :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>` (14 settings)
 
 .. _validation-rule-irrigation:
 
@@ -509,7 +509,7 @@ the local warm season.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`irrigation.season_unusual`, :term:`irrigation.window_incomplete`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>` (9 settings), :input:option:`sites[*].properties.lat <siteproperties.lat>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>` (9 settings), :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`
 
 .. _validation-rule-irrigation-engine-inputs-present:
 
@@ -589,7 +589,7 @@ short are padded with nulls for the user to fill in.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_allowed`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_order`, :term:`value.wrong_type`, :term:`vertical_layers.dimension_mismatch`, :term:`vertical_layers.too_many`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].initial_states.roofs <initialstates.roofs>`, :input:option:`sites[*].initial_states.walls <initialstates.walls>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (18 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (18 settings), :input:option:`sites[*].initial_states.roofs <initialstates.roofs>`, :input:option:`sites[*].initial_states.walls <initialstates.walls>`
 
 ``initial_states``
 ------------------
@@ -663,7 +663,7 @@ an ``alb_id`` outside the range is a warning instead of an error.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`initial_state.albedo_relaxed_bound`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_order`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].initial_states.evetr.alb_id <initialstateevetr.alb_id>`, :input:option:`sites[*].initial_states.dectr.alb_id <initialstatedectr.alb_id>`, :input:option:`sites[*].initial_states.grass.alb_id <initialstategrass.alb_id>`, :input:option:`strict_initial_state_bounds <suewsconfig.strict_initial_state_bounds>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`strict_initial_state_bounds <suewsconfig.strict_initial_state_bounds>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings), :input:option:`sites[*].initial_states.evetr.alb_id <initialstateevetr.alb_id>`, :input:option:`sites[*].initial_states.dectr.alb_id <initialstatedectr.alb_id>`, :input:option:`sites[*].initial_states.grass.alb_id <initialstategrass.alb_id>`
 
 .. _validation-rule-soilstore-initialisation:
 
@@ -688,7 +688,7 @@ start.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.omitted`, :term:`validator.fix_oscillation`, :term:`value.out_of_range`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].initial_states <site.initial_states>` (6 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (12 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (12 settings), :input:option:`sites[*].initial_states <site.initial_states>` (6 settings)
 
    :bdg-secondary-line:`May update; YAML paths this rule can change when a fix is applied.` :input:option:`sites[*].initial_states <site.initial_states>`
 
@@ -714,7 +714,7 @@ Only fields that are present and differ from the target are changed.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`initial_state.seasonal_value`, :term:`validator.fix_oscillation`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].initial_states <site.initial_states>` (27 settings), :input:option:`sites[*].properties.stebbs.temperature_air_indoor_initial <stebbsproperties.temperature_air_indoor_initial>`, :input:option:`sites[*].properties.stebbs.temperature_air_outdoor_initial <stebbsproperties.temperature_air_outdoor_initial>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.lng <siteproperties.lng>`, :input:option:`sites[*].properties.temperature_air_annual_mean <siteproperties.temperature_air_annual_mean>`, :input:option:`sites[*].properties.temperature_air_month_mean_diffmax <siteproperties.temperature_air_month_mean_diffmax>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`sites[*].initial_states <site.initial_states>` (27 settings), :input:option:`sites[*].properties.stebbs.temperature_air_indoor_initial <stebbsproperties.temperature_air_indoor_initial>`, :input:option:`sites[*].properties.stebbs.temperature_air_outdoor_initial <stebbsproperties.temperature_air_outdoor_initial>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.lng <siteproperties.lng>`, :input:option:`sites[*].properties.temperature_air_annual_mean <siteproperties.temperature_air_annual_mean>`, :input:option:`sites[*].properties.temperature_air_month_mean_diffmax <siteproperties.temperature_air_month_mean_diffmax>`
 
    :bdg-secondary-line:`May update; YAML paths this rule can change when a fix is applied.` :input:option:`sites[*].initial_states <site.initial_states>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>`, :input:option:`sites[*].properties.temperature_air_annual_mean <siteproperties.temperature_air_annual_mean>`, :input:option:`sites[*].properties.temperature_air_month_mean_diffmax <siteproperties.temperature_air_month_mean_diffmax>`
 
@@ -740,7 +740,7 @@ state when the configuration is loaded.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`initial_state.computed_at_run`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].initial_states.evetr.alb_id <initialstateevetr.alb_id>`, :input:option:`sites[*].initial_states.dectr.alb_id <initialstatedectr.alb_id>`, :input:option:`sites[*].initial_states.grass.alb_id <initialstategrass.alb_id>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.grass.sfr <grassproperties.sfr>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.grass.sfr <grassproperties.sfr>`, :input:option:`sites[*].initial_states.evetr.alb_id <initialstateevetr.alb_id>`, :input:option:`sites[*].initial_states.dectr.alb_id <initialstatedectr.alb_id>`, :input:option:`sites[*].initial_states.grass.alb_id <initialstategrass.alb_id>`
 
 .. _validation-rule-seasonal-lai-albedo:
 
@@ -767,6 +767,6 @@ In summer and in the tropics, proposes removing the initial snow albedo
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`initial_state.seasonal_value`, :term:`validator.fix_oscillation`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`sites[*].initial_states <site.initial_states>` (5 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (11 settings), :input:option:`sites[*].properties.lat <siteproperties.lat>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (11 settings), :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`sites[*].initial_states <site.initial_states>` (5 settings), :input:option:`sites[*].properties.lat <siteproperties.lat>`
 
    :bdg-secondary-line:`May update; YAML paths this rule can change when a fix is applied.` :input:option:`sites[*].initial_states <site.initial_states>`

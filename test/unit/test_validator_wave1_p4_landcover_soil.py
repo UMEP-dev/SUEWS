@@ -299,6 +299,7 @@ def test_active_surface_kernels_gate_on_fraction() -> None:
     assert check_zero_soil_depth(**kwargs, sfr=0.0, capacity=150.0, depth=0.0) is None
     issue = check_zero_soil_depth(**kwargs, sfr=0.4, capacity=150.0, depth=0.0)
     assert issue is not None and issue["param"] == "soil_depth"
+    assert "paved" in issue["message"] and "(150)" in issue["message"]
     assert check_zero_soil_depth(**kwargs, sfr=0.4, capacity=0.0, depth=0.0) is None
 
     veg = {"site_label": "s", "site_index": 0, "surface": "dectr"}

@@ -372,3 +372,33 @@ def test_converged_surface_temperature_is_not_reported(sample_yaml_path):
     # ASSERT
     assert (output.df["debug", "iter"] < 60).all()
     assert sim.kernel_warnings.empty
+
+
+def test_implausible_t2_is_reported_per_timestep(sample_yaml_path):
+    """Steps whose T2 is over 20 degC away from the forcing are named (gh#3125).
+
+    An observed anthropogenic heat of -300 W m-2 is accepted as forcing but
+    draws so much heat from the air at night that T2 falls more than 30 degC
+    below it. Alternating it with an ordinary value checks that only the
+    affected steps are listed.
+    """
+    # ARRANGE
+    sim = SUEWSSimulation(str(sample_yaml_path))
+    config = sim.config.model_copy(deep=True)
+    config.model.physics.emissions = "observed"
+    sim.update_config(config)
+    forcing = sim.forcing.df.iloc[:STEPS_PER_HOUR].copy()
+    forcing["U"] = 2.0
+    forcing["qf"] = [25.0, -300.0] * (STEPS_PER_HOUR // 2)
+    sim.update_forcing(forcing)
+
+    # ACT
+    output = sim.run(end_date=forcing.index[-1])
+
+    # ASSERT
+    departure = (output.df.loc[1]["SUEWS", "T2"] - forcing["Tair"]).abs()
+    steps_implausible = departure.index[departure > 20]
+    assert 0 < len(steps_implausible) < STEPS_PER_HOUR
+    warnings = sim.kernel_warnings
+    hits = warnings[warnings["message"].str.contains("T2 is more than 20 degC")]
+    assert hits["datetime"].tolist() == steps_implausible.tolist()

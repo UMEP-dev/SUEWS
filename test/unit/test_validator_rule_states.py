@@ -115,6 +115,8 @@ def test_rule_evaluation_record_invariants_and_serialisation() -> None:
             reason="disabled",
             blocked_by=("a.b",),
         )
+    with pytest.raises(ValueError, match="blocked_by is only recorded on a blocked rule"):
+        RuleEvaluationRecord(rule_id="r", status="completed", blocked_by=("a.b",))
     with pytest.raises(ValueError, match="reason must be None"):
         RuleEvaluationRecord(
             rule_id="r", status="completed", reason="disabled"  # type: ignore[arg-type]

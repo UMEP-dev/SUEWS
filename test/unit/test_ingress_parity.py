@@ -3003,6 +3003,12 @@ def test_r26_comment_fallback(source):
     assert rendered == "# heading\nx: 1\n"
 
 
+def test_r26_comment_in_a_document_that_contains_itself():
+    source = "m: &m\n  <<: *m\n  x: 1 # note\n"
+    rendered = engine.phase_a._retain_migration_comments(source, "m:\n  x: 1\n")
+    assert rendered == "m:\n  x: 1 # note\n"
+
+
 def test_r26_existing_comment():
     rendered = engine.phase_a._retain_migration_comments("x: 1 # old", "x: 1 # kept\n")
     assert rendered == "x: 1 # kept\n"

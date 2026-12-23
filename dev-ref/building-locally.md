@@ -36,7 +36,7 @@ make dev                        # Builds Fortran + suews_bridge and installs sup
 
 # Verify installation
 make test-smoke                 # Fast smoke check (~30-60 s)
-make test                       # Everyday dev suite (core, data_model, physics, io_tests)
+make test                       # Everyday dev suite (all of test/; no slow or qgis tests)
 ```
 
 ### Building the Standalone Rust Engine CLI

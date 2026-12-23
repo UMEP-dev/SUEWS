@@ -268,7 +268,7 @@ contains
         overlap_matrix(2,2)   = frac_lower(2)
         overlap_matrix(3,3)   = frac_lower(3)
         overlap_matrix(2,1)   = frac_lower(1) * 0.5_jprb
-        overlap_matrix(3,1)   = overlap_matrix(1,2)
+        overlap_matrix(3,1)   = overlap_matrix(2,1)
         ! Roof in lower layer, vegetation in upper layer
         overlap_matrix(2,4)   = (frac_lower(4) - frac_upper(1)) * 0.5_jprb
         overlap_matrix(3,4)   = overlap_matrix(2,4)

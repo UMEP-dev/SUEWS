@@ -238,6 +238,47 @@ class TestIrrigationConfigPropagation:
         )
         assert ser_total["WUGrass"] == 0.0
 
+    @pytest.mark.core
+    def test_surfaces_receive_only_external_water_use(self):
+        """Irrigation taken up by internal use must not reach the surfaces.
+
+        Regression for gh#3128: when internal use covered the whole water use
+        of a step, the reported irrigation was zero but the surfaces still
+        received the full amount.
+        """
+        # ARRANGE: weak irrigation in one hour, strong in another.
+        sim = SUEWSSimulation.from_sample_data()
+        _enable_modelled_irrigation(sim)
+        site = sim._config.sites[0].properties
+        uneven = {str(h): {20: 0.05, 22: 0.95}.get(h, 0.0) for h in range(1, 25)}
+        site.irrigation.wuprofa_24hr.working_day = uneven
+        site.irrigation.wuprofa_24hr.holiday = uneven
+        site.irrigation.wuprofm_24hr.working_day = uneven
+        site.irrigation.wuprofm_24hr.holiday = uneven
+        site.irrigation.internalwateruse_h.value = 0.1  # [mm h-1]
+        sim._df_state_init = sim._config.to_df_state()
+        df_forcing = sim.forcing.df.copy().iloc[: TIMESTEPS_PER_DAY * 3]
+        sim.update_forcing(df_forcing)
+
+        # ACT
+        results = sim.run(end_date=df_forcing.index[-1])
+
+        # ASSERT
+        df_water_use = self._suews_water_use(results)
+        internal_only = (df_water_use["WUInt"] > 0.0) & (df_water_use["Irr"] <= 0.0)
+        assert internal_only.any()
+        assert (df_water_use["Irr"] > 0.0).any()
+        cover = site.land_cover
+        received = sum(
+            getattr(cover, name).sfr.value * df_water_use[column]
+            for name, column in (
+                ("evetr", "WUEveTr"),
+                ("dectr", "WUDecTr"),
+                ("grass", "WUGrass"),
+            )
+        )
+        np.testing.assert_allclose(received, df_water_use["Irr"], rtol=0, atol=1e-9)
+
 
 class TestDailyStateWaterUseTotal:
     """The DailyState total water use is the sum of its two parts (gh#1864).

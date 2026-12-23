@@ -42,11 +42,17 @@ _SHOWN_VALUE_LENGTH = 60
 
 @dataclass(frozen=True)
 class Departure:
-    """One place where a document differs from a release, with its problem code."""
+    """One place where a document differs from a release, with its problem code.
+
+    *steps* are the keys and list indexes that *path* writes out. *meant* is
+    the known name nearest to an unknown field, or ``None``.
+    """
 
     path: str
     code: str
     detail: str
+    steps: tuple = ()
+    meant: str | None = None
 
     def __str__(self) -> str:
         """Return the line that names the place in a report."""
@@ -352,7 +358,8 @@ def _written_path(path: tuple, document: Any, matcher: _ReleaseMatcher) -> tuple
     return path
 
 
-def _path_text(path: tuple) -> str:
+def path_text(path: tuple) -> str:
+    """Write keys and list indexes as a path from the root of the document."""
     text = ""
     for step in path:
         text += f"[{step}]" if isinstance(step, int) else f".{step}" if text else str(step)
@@ -377,20 +384,24 @@ def release_departures(document: Mapping, release: str) -> list[Departure]:
         path = _written_path(fault.path, content, matcher)
         if code == "scheme.unknown_name" and path[-1:] == ("value",):
             path = path[:-1]
-        departures[Departure(_path_text(path), code, detail)] = None
+        meant = _nearest_name(path[-1], tuple(fault.known)) if code == "field.unknown" else None
+        departures[Departure(path_text(path), code, detail, path, meant)] = None
     return list(departures)
 
 
 def closest_departures(
     document: Mapping, releases: Iterable[str]
-) -> tuple[str, list[Departure]]:
+) -> tuple[str, list[Departure], list[str]]:
     """Return the release *document* departs from least, and the departures.
 
-    The newest release is taken when several are equally close.
+    The newest release is taken when several are equally close; the others
+    are returned last.
     """
     compared = {
         release: release_departures(document, release)
         for release in sorted(releases, key=_release_key, reverse=True)
     }
     release = min(compared, key=lambda tag: len(compared[tag]))
-    return release, compared[release]
+    least = len(compared[release])
+    ties = [tag for tag in compared if tag != release and len(compared[tag]) == least]
+    return release, compared[release], ties

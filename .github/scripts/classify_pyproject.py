@@ -2,8 +2,8 @@
 """Classify pyproject.toml changes for CI build detection.
 
 Compares build-relevant, package-relevant, and test-relevant tables between
-base and HEAD to decide whether a multiplatform build, a single-platform build,
-a standard test-tier run, or no build is needed.
+base and HEAD. The workflow counts each kind of change like a changed file of the
+path-filter category named below; a change to any other table needs no build.
 
 Environment variables
 ---------------------
@@ -16,13 +16,12 @@ Outputs (written to GITHUB_OUTPUT)
 -----------------------------------
 build_relevant : "true" | "false"
     Whether [build-system], [tool.cibuildwheel], or [tool.meson-python] changed
-    (multiplatform build).
+    (category build).
 package_relevant : "true" | "false"
     Whether [project] dependencies, requires-python, scripts, or
-    optional-dependencies changed (single-platform build).
+    optional-dependencies changed (category python).
 test_relevant : "true" | "false"
-    Whether [tool.pytest.ini_options] changed (single-platform build and
-    standard test tier).
+    Whether [tool.pytest.ini_options] changed (category tests).
 
 Falls back conservatively (all true) when tomllib is unavailable or the
 base or HEAD file cannot be read.
@@ -64,7 +63,7 @@ def classify_pyproject(
     # [build-system] -- affects wheel compilation toolchain
     if base.get("build-system") != head.get("build-system"):
         build_relevant = True
-        reasons.append("[build-system] changed -> multiplatform build")
+        reasons.append("[build-system] changed -> build change")
 
     base_tool = base.get("tool", {})
     head_tool = head.get("tool", {})
@@ -76,12 +75,12 @@ def classify_pyproject(
     # [tool.cibuildwheel] -- affects wheel build configuration
     if base_tool.get("cibuildwheel") != head_tool.get("cibuildwheel"):
         build_relevant = True
-        reasons.append("[tool.cibuildwheel] changed -> multiplatform build")
+        reasons.append("[tool.cibuildwheel] changed -> build change")
 
     # [tool.meson-python] (including subtables such as [tool.meson-python.args])
     if base_tool.get("meson-python") != head_tool.get("meson-python"):
         build_relevant = True
-        reasons.append("[tool.meson-python] changed -> multiplatform build")
+        reasons.append("[tool.meson-python] changed -> build change")
 
     # [project] runtime metadata, entry points, and optional dependencies
     base_proj = base.get("project", {})
@@ -93,18 +92,16 @@ def classify_pyproject(
 
     if base_proj.get("dependencies") != head_proj.get("dependencies"):
         package_relevant = True
-        reasons.append("[project] dependencies changed -> single-platform build")
+        reasons.append("[project] dependencies changed -> package change")
     if base_proj.get("requires-python") != head_proj.get("requires-python"):
         package_relevant = True
-        reasons.append("[project] requires-python changed -> single-platform build")
+        reasons.append("[project] requires-python changed -> package change")
     if base_proj.get("scripts") != head_proj.get("scripts"):
         package_relevant = True
-        reasons.append("[project.scripts] changed -> single-platform build")
+        reasons.append("[project.scripts] changed -> package change")
     if base_proj.get("optional-dependencies") != head_proj.get("optional-dependencies"):
         package_relevant = True
-        reasons.append(
-            "[project.optional-dependencies] changed -> single-platform build"
-        )
+        reasons.append("[project.optional-dependencies] changed -> package change")
 
     # [tool.pytest.ini_options] -- affects test collection, markers, and warnings
     base_pytest = base_tool.get("pytest", {})
@@ -115,7 +112,7 @@ def classify_pyproject(
         head_pytest = {}
     if base_pytest.get("ini_options") != head_pytest.get("ini_options"):
         test_relevant = True
-        reasons.append("[tool.pytest.ini_options] changed -> test-suite validation")
+        reasons.append("[tool.pytest.ini_options] changed -> test change")
 
     return PyprojectClassification(
         build_relevant=build_relevant,

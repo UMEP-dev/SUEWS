@@ -1610,8 +1610,9 @@ CONTAINS
 
                wu_int = wu - wu_ext
 
-               ! Decrease the water use for each surface by the same proportion
-               IF (wu_ext /= 0 .AND. wu /= 0) THEN
+               ! Decrease the water use for each surface by the same proportion, down to
+               ! zero where internal use takes all of it
+               IF (wu /= 0) THEN
                   wu_surf = wu_surf*wu_ext/wu
                END IF
             END ASSOCIATE

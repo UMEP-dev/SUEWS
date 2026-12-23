@@ -218,7 +218,10 @@ Reports when the configuration declares a ``schema_version`` (or legacy version
 metadata) that the validator cannot read or convert. A configuration saved by
 an earlier release must fit exactly one release that wrote its label. When it
 fits none, the report names each place where it departs from the closest of
-those releases, and what is wrong there.
+those releases, and what is wrong there. When one release is clearly the
+closest, the other checks then read a copy of the file converted as that
+release; a check that needs one of the places named is held back. The file
+itself stays refused.
 
 .. container:: rulebook-refs
 

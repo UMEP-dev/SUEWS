@@ -69,6 +69,7 @@ from .applicability import (
     decide_rule_applicability,
     thaw_for_source_view,
 )
+from .closest_release import read_as_closest_release
 from .core.yaml_helpers import (
     _is_stebbs_nested_block,
     _legacy_stebbs_master_value,
@@ -120,6 +121,7 @@ from .pipeline.report_schema import (
     Issue,
     PhaseReport,
     ValidationReport,
+    drop_findings_within,
     is_invalid_field_finding,
     merge_phase_findings,
     merge_typo_findings,
@@ -130,6 +132,7 @@ from .pipeline.report_schema import (
 from .problem_codes import FIELD_MISSING, INTERNAL_ERROR, RULE_FAILED
 
 if TYPE_CHECKING:
+    from ...util.converter.yaml_upgrade import NoReleaseFitsError
     from ..configuration.departures import Departure
     from ..core.config import SUEWSConfig
 
@@ -1162,14 +1165,19 @@ def _schema_refusal_issues(
     return PhaseReport(phase=first_phase, issues=issues, yaml_in=yaml_in)
 
 
-def _schema_refusal(first_phase: str, exc: ValueError, yaml_in: str | None) -> PhaseReport:
+def _unfit_cause(exc: ValueError) -> NoReleaseFitsError | None:
+    """Return the refusal of a file that fits no release, if that is what *exc* wraps."""
     from ...util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
         NoReleaseFitsError,
     )
 
+    return exc.__cause__ if isinstance(exc.__cause__, NoReleaseFitsError) else None
+
+
+def _schema_refusal(first_phase: str, exc: ValueError, yaml_in: str | None) -> PhaseReport:
     message = str(exc)
     departures = ()
-    if isinstance(cause := exc.__cause__, NoReleaseFitsError):
+    if (cause := _unfit_cause(exc)) is not None:
         # Each place is a finding of its own, so the first need not list them.
         message = message.replace(str(cause), cause.summary)
         departures = cause.departures
@@ -1181,6 +1189,51 @@ def _schema_refusal(first_phase: str, exc: ValueError, yaml_in: str | None) -> P
     )
 
 
+def _unresolved_after_refusal(refusal: PhaseReport) -> ResolutionReport:
+    message = (
+        refusal.issues[0].message
+        if refusal.issues
+        else "configuration could not be loaded for parameter resolution"
+    )
+    return ResolutionReport(status="unavailable", error=message)
+
+
+def _with_closest_release_copy(entry: PreparedEntry) -> PreparedEntry | None:
+    """Give a refused *entry* a copy that the other checks can read (gh#3116).
+
+    The copy is the file read as the release it is closest to. Returns
+    ``None`` when the file cannot be read as that release.
+    """
+    copy = read_as_closest_release(entry.ranked, entry.unfit)
+    if copy is None:
+        return None
+    entry = _with_first_finding_adding(
+        entry,
+        f"The other checks read a copy of the file converted as release {entry.unfit.release}; "
+        "those that need a place named here were held back.",
+    )
+    return replace(entry, document=copy.document, written_paths=copy.written, held=copy.held)
+
+
+def _not_run_sentence(stopped_by: Exception | None) -> str:
+    """Say that the other checks did not run, and what else stops the conversion."""
+    from ...util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
+        YamlUpgradeError,
+    )
+
+    told = "The other checks were not run on this file."
+    if isinstance(stopped_by, YamlUpgradeError):
+        told += f" The rest of it cannot be converted either: {stopped_by}"
+    return told
+
+
+def _with_first_finding_adding(entry: PreparedEntry, sentence: str) -> PreparedEntry:
+    """Return the refused *entry* with *sentence* at the end of its first finding."""
+    head, *places = entry.refusal.issues
+    issues = [replace(head, message=f"{head.message} {sentence}"), *places]
+    return replace(entry, refusal=replace(entry.refusal, issues=issues))
+
+
 def _convert_source_to_current(
     raw_data: Any,
     source: Any,
@@ -1188,15 +1241,16 @@ def _convert_source_to_current(
     *,
     first_phase: str,
     live_error: PhaseReport | None = None,
-) -> tuple[Any, str | None, list[Issue], PhaseReport | None]:
+) -> tuple[Any, str | None, list[Issue], PhaseReport | None, NoReleaseFitsError | None]:
     """Bring a loaded file or mapping to the current schema, as the loader does.
 
     Every check then reads the current-schema document, so an older label is
     converted once, by the converter, and nothing later renames a field or
     moves an older form (gh#2671). Returns ``(document, source_label,
-    notices, error)``: a conversion names the label it converted from and
-    adds one warning naming it; a label the converter cannot read is an
-    error report. Typed snapshots must declare the current schema or omit it.
+    notices, error, unfit)``: a conversion names the label it converted from
+    and adds one warning naming it; a label the converter cannot read is an
+    error report, with the cause when the file fits no release. Typed
+    snapshots must declare the current schema or omit it.
     """
     from ..core.config import (  # noqa: PLC0415
         SUEWSConfig,
@@ -1206,17 +1260,17 @@ def _convert_source_to_current(
     if isinstance(source, SUEWSConfig) or not isinstance(
         raw_data, dict
     ):
-        return raw_data, None, live_error.issues if live_error else [], None
+        return raw_data, None, live_error.issues if live_error else [], None, None
     where = str(source_path) if source_path is not None else "configuration"
     yaml_in = str(source_path) if source_path is not None else None
     try:
         if isinstance(source, SUEWSConfig):
-            return raw_data, None, [], None
+            return raw_data, None, [], None, None
         document, source_label, notice = _convert_ranked_to_current(raw_data, where)
     except ValueError as exc:
-        return None, None, [], _schema_refusal(first_phase, exc, yaml_in)
+        return None, None, [], _schema_refusal(first_phase, exc, yaml_in), _unfit_cause(exc)
     if source_label is None:
-        return document, None, [], None
+        return document, None, [], None, None
     return (
         document,
         source_label,
@@ -1232,6 +1286,7 @@ def _convert_source_to_current(
                 rule_id="schema_converted",
             )
         ],
+        None,
         None,
     )
 
@@ -1251,6 +1306,11 @@ class PreparedEntry:
     written_paths: Mapping[str, str] = field(default_factory=dict)
     invalid: tuple[InvalidFieldValue, ...] = ()
     provenance: UserProvenance | None = None
+    #: The refusal of a file that fits no release, which names the closest.
+    unfit: NoReleaseFitsError | None = None
+    #: The fields that the refusal has named, where *document* is a copy
+    #: made for the other checks after it.
+    held: tuple[str, ...] = ()
 
     def entry_issues(self, first_phase: str) -> list[Issue]:
         """Report clashes and rejected winners at their original paths."""
@@ -1344,7 +1404,7 @@ def _prepare_validation_entry(
     except GraphError as exc:
         entry = PreparedEntry(captured=raw_data, clashes=clashes)
         return replace(entry, refusal=_graph_refusal(first_phase, exc, entry))
-    document, label, notices, error = _convert_source_to_current(
+    document, label, notices, error, unfit = _convert_source_to_current(
         ranked.document,
         source,
         source_path,
@@ -1375,6 +1435,7 @@ def _prepare_validation_entry(
         written_switch_paths=written_switch,
         written_paths=written_all,
         provenance=doc_provenance,
+        unfit=unfit,
     )
     if error is not None:
         error.issues.extend(entry.entry_issues(first_phase))
@@ -2068,8 +2129,12 @@ def _run_phase_b_in_memory(
     written_switch_paths: Mapping[str, str] | None = None,
     user_set_paths: frozenset[str] | None = None,
     applied_fix_paths_out: set[str] | None = None,
+    held_paths: Sequence[str] = (),
 ) -> tuple[Any, PhaseReport]:
-    """Run Phase B scientific checks and optional in-memory adjustments."""
+    """Run Phase B scientific checks and optional in-memory adjustments.
+
+    A rule that reads one of *held_paths* is held back.
+    """
     if not isinstance(working_data, Mapping):
         return (
             working_data,
@@ -2131,7 +2196,8 @@ def _run_phase_b_in_memory(
             rule_results, eval_records = registry.run_validation_with_records(
                 profile=mode,
                 invalid_paths=[
-                    r.path for r in bound_notes if r.status == "ERROR" and r.path
+                    *held_paths,
+                    *(r.path for r in bound_notes if r.status == "ERROR" and r.path),
                 ],
             )
         validation_results = bound_notes + rule_results
@@ -2733,16 +2799,48 @@ class ValidationEngine:
                     live_error=error,
                 )
             )
+        if entry.unfit is not None and entry.document is None and continue_on_error:
+            stopped_by = None
+            try:
+                readable = _with_closest_release_copy(entry)
+                if readable is not None:
+                    return self._validate_in_memory(
+                        source,
+                        mode_norm=mode_norm,
+                        forcing_norm=forcing_norm,
+                        fixes_norm=fixes_norm,
+                        continue_on_error=continue_on_error,
+                        checkpoint=checkpoint,
+                        preserve_resolved_defaults=preserve_resolved_defaults,
+                        want_document=want_document,
+                        source_text=entry_text[0] if entry_text else None,
+                        _prepared_entry=readable,
+                        _admitted_models=_admitted_models,
+                        _pre_merge_findings=_pre_merge_findings,
+                        _relations=_relations,
+                        _authored_provenance=_authored_provenance,
+                    )
+            except Exception as exc:
+                # The refusal stands whatever becomes of the copy.
+                logger_supy.debug("The checks of the copy did not finish", exc_info=True)
+                stopped_by = exc
+            entry = _with_first_finding_adding(entry, _not_run_sentence(stopped_by))
+        refusal = entry.refusal
         raw_data = entry.publication_input
         checked_data = entry.document
         source_label = entry.source_label
         conversion_issues = list(entry.notice)
-        load_error = entry.refusal
+        load_error = refusal if entry.document is None else None
         clashes = entry.clashes
         if want_document and source_label is not None and entry_text:
             entry_text[0] = render(
                 phase_a._dump_yaml_text, raw_data, source_text=entry_text[0]
             )
+        refused_document = (
+            PublishedDocument(entry_text[0], (first_phase,))
+            if want_document and clashes and entry_text and document_error is None
+            else None
+        )
         if load_error is not None:
             missing_rt = missing_run_ready_records(
                 [load_error],
@@ -2765,21 +2863,13 @@ class ValidationEngine:
                         ],
                     },
                 )
-            err_msg = (
-                load_error.issues[0].message
-                if load_error.issues
-                else "configuration could not be loaded for parameter resolution"
-            )
             return (
                 ValidationReport(
                     phases=[load_error],
                     _render_mode=mode_norm,
                     _render_science_fixes=fixes_norm,
                     _run_ready_checked=False,
-                    resolution_report=ResolutionReport(
-                        status="unavailable",
-                        error=err_msg,
-                    ),
+                    resolution_report=_unresolved_after_refusal(load_error),
                     _document_error=document_error,
                     _stop=(
                         "unread"
@@ -2787,10 +2877,11 @@ class ValidationEngine:
                         else "refused"
                     ),
                 ),
-                PublishedDocument(entry_text[0], (first_phase,))
-                if want_document and clashes and entry_text and document_error is None
-                else None,
+                refused_document,
             )
+        if refusal is not None:
+            # The checks read a converted copy; no updated YAML is made from it.
+            want_document = False
         # Share the admitted snapshot only after every entry check succeeds.
         # Ordinary phase errors still allow runtime checks on this snapshot.
         if _admitted_models is not None:
@@ -2811,7 +2902,11 @@ class ValidationEngine:
         # check reads the document without the duplicate, so each still
         # judges the rest of it (gh#2671, gh#2690). A clash is an error, not a
         # policy stop.
-        clash_issues = entry.entry_issues(first_phase)
+        clash_issues = (
+            entry.entry_issues(first_phase)
+            if refusal is None
+            else [replace(issue) for issue in refusal.issues]
+        )
         written_switch_paths = entry.written_switch_paths
         written_paths = entry.written_paths or written_switch_paths
         feature_issues, policy_record, policy_invalid_fields = (
@@ -2926,6 +3021,7 @@ class ValidationEngine:
                 written_switch_paths=written_switch_paths,
                 user_set_paths=authored_provenance.user_set_paths,
                 applied_fix_paths_out=applied_fix_paths,
+                held_paths=entry.held,
             )
             if _pre_merge_findings is not None:
                 _record_producer_batch(
@@ -3042,19 +3138,24 @@ class ValidationEngine:
                 run_alongside=bool(checks_failed and continue_on_error),
                 profile=mode_norm,
                 pre_merge_findings=_pre_merge_findings,
+                held_paths=entry.held,
             )
 
-        resolution_report = _evaluate_parameter_resolution(
-            effective_doc=checked_data if clashes else working_data,
-            pre_fix_doc=checked_data,
-            authored_provenance=authored_provenance,
-            applied_fix_paths=applied_fix_paths,
-            phases=phases,
-            checks_failed=checks_failed,
-            continue_on_error=continue_on_error,
-            relations=_relations,
-        )
+        if refusal is not None:
+            resolution_report = _unresolved_after_refusal(refusal)
+        else:
+            resolution_report = _evaluate_parameter_resolution(
+                effective_doc=checked_data if clashes else working_data,
+                pre_fix_doc=checked_data,
+                authored_provenance=authored_provenance,
+                applied_fix_paths=applied_fix_paths,
+                phases=phases,
+                checks_failed=checks_failed,
+                continue_on_error=continue_on_error,
+                relations=_relations,
+            )
 
+        drop_findings_within(phases, entry.held)
         rewrite_written_paths(phases, written_paths)
         merge_phase_findings(phases)
         merge_typo_findings(
@@ -3070,10 +3171,11 @@ class ValidationEngine:
                 _render_science_fixes=fixes_norm,
                 resolution_report=resolution_report,
                 _document_error=document_error,
+                _stop="refused" if refusal is not None else None,
             ),
             PublishedDocument(document, tuple(document_phases))
             if document is not None and document_error is None
-            else None,
+            else refused_document,
         )
 
 
@@ -3454,6 +3556,7 @@ def _append_engine_contract(
     run_alongside: bool,
     profile: str,
     pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None,
+    held_paths: Sequence[str] = (),
 ) -> None:
     """Add the engine-contract findings and records to the last phase.
 
@@ -3473,12 +3576,15 @@ def _append_engine_contract(
             source_path=source_path,
             reported_keys=(),
             invalid_paths=[
-                issue.yaml_path
-                for issue in reported
-                if issue.yaml_path and (
-                    is_invalid_field_finding(issue)
-                    or issue.code == "config.invalid_state"
-                )
+                *held_paths,
+                *(
+                    issue.yaml_path
+                    for issue in reported
+                    if issue.yaml_path and (
+                        is_invalid_field_finding(issue)
+                        or issue.code == "config.invalid_state"
+                    )
+                ),
             ],
             profile=profile,
             raw_issues_out=raw_ec_issues,

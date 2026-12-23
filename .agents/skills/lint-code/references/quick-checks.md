@@ -24,7 +24,7 @@
 
 ## Tests, CI, and CHANGELOG Critical
 
-- Every `test/**/test_*.py` (outside auto-marked `test/native/umep/`) declares one primary axis (`tooling`, `unit`, `native`, or `physics`) matching its Wave 3 directory (`check_test_markers.py`), and never inspects imported modules via `.__file__` (`check_packaged_data_paths.py`)
+- Every `test/**/test_*.py` (outside auto-marked `test/native/umep/`) declares one primary axis (`tooling`, `unit`, `native`, or `physics`) and lies in that axis's directory, or in `test/e2e/` when the whole file is marked `e2e` (`check_test_markers.py`), and never inspects imported modules via `.__file__` (`check_packaged_data_paths.py`)
 - `physics and slow and not core` tests match the marker block in `.claude/rules/physics-change-evidence.md` (`check_physics_tier_delta.py`)
 - `changes/*.md` fragments: `python scripts/suews/fold_changelog.py --check` (file name `<number>.<category>.md`, tag matches the name, no headings)
 - `CHANGELOG.md`: date format `### DD Mon YYYY`, category tags `[feature]`, `[bugfix]`, `[change]`, `[maintenance]`, `[doc]` (optional `[experimental]`, `[stable]`, `[internal]` governance tags, no trailing colon)
@@ -53,6 +53,8 @@ python scripts/lint/check_saved_fortran_locals.py
 python scripts/lint/check_test_markers.py
 python scripts/lint/check_packaged_data_paths.py
 python scripts/lint/check_fortran_literals.py
+python scripts/lint/check_python_literals.py
+python scripts/lint/check_rust_optional_reads.py
 
 # Built-venv check (invokes pytest --collect-only, importing supy via test/conftest.py):
 python scripts/lint/check_physics_tier_delta.py

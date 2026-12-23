@@ -1,0 +1,324 @@
+"""The rulebook page that lists every configuration field and its checks."""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Mapping
+from contextlib import suppress
+from copy import deepcopy
+from dataclasses import replace
+import importlib.util
+from itertools import product
+from pathlib import Path
+import re
+import sys
+from typing import Annotated
+
+from pydantic import BaseModel, Field
+import pytest
+from validator_field_reads import configurations, schema_fields
+
+from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.field_errors import RuleFinding, StructuredRuleError
+from supy.data_model.core.type import FlexibleRefValue
+from supy.data_model.validation.catalogue import RuleMetadata, RulesRegistry
+from supy.data_model.validation.catalogue.field_paths import field_paths
+from supy.data_model.validation.read_conditions import NEVER, Atom, Condition
+
+pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-VALID", "C-TOOLING")]
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+MODULE = PROJECT_ROOT / "docs/rulebook_field_coverage.py"
+
+
+def _load_module():
+    spec = importlib.util.spec_from_file_location(MODULE.stem, MODULE)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+coverage = _load_module()
+
+CO2_POINT_SOURCE = (
+    "sites.*.properties.anthropogenic_emissions.co2.emission_co2_point_source"
+)
+#: A field on the page's list of those with neither a limit nor a rule.
+VEG_TYPE = "sites.*.properties.lumps.veg_type"
+
+
+def _page(catalogue: Mapping[str, RuleMetadata]) -> str:
+    return "\n".join(coverage.render_field_coverage_page(catalogue, str))
+
+
+def _tables(page: str) -> dict[str, list[list[str]]]:
+    """Return the rows of each field table by the block it is about."""
+    tables: dict[str, list[list[str]]] = {}
+    for title, body in re.findall(
+        r"^(Top-level fields|Fields of ``[^`]+``)\n-+\n(.*?)(?=^[^\n]+\n-{3,}$|\Z)",
+        page,
+        re.DOTALL | re.MULTILINE,
+    ):
+        block = "".join(re.findall(r"``(.+)``", title)).replace("[*]", ".*")
+        rows = [
+            [cell.removeprefix("     - ") for cell in row.split("\n") if cell]
+            for row in body.split("   * - ")[2:]
+        ]
+        tables[block] = rows
+    return tables
+
+
+def _fields_of(block: str, cell: str) -> tuple[str, ...]:
+    pattern = cell.strip("`").replace("[*]", ".*")
+    return field_paths(f"{block}.{pattern}" if block else pattern)
+
+
+def test_every_field_has_exactly_one_row() -> None:
+    """No field is missing from the tables, and none is listed twice."""
+    tables = _tables(_page(RulesRegistry.catalogue()))
+    listed = Counter(
+        field
+        for block, rows in tables.items()
+        for row in rows
+        for field in _fields_of(block, row[0])
+    )
+    assert set(listed) == schema_fields()
+    assert set(listed.values()) == {1}
+
+
+def test_a_row_shows_what_is_declared_for_each_of_its_fields() -> None:
+    """Joining fields into one row must not lend a field another one's checks."""
+    catalogue = RulesRegistry.catalogue()
+    for block, rows in _tables(_page(catalogue)).items():
+        for field_cell, _, _, alone, together in rows:
+            for field in _fields_of(block, field_cell):
+                for cell, kinds in (
+                    (alone, ("judges_alone", "judges_on_load")),
+                    (together, ("judges_together",)),
+                ):
+                    shown = set() if cell == "-" else set(cell.split(", "))
+                    assert shown == {
+                        rule_id
+                        for rule_id, meta in catalogue.items()
+                        if any(field in getattr(meta, kind) for kind in kinds)
+                    }, (field, kinds)
+
+
+def test_the_gap_list_follows_the_declarations() -> None:
+    """A field leaves the list as soon as one rule judges it, and only then."""
+    catalogue = dict(RulesRegistry.catalogue())
+
+    def unguarded() -> set[str]:
+        return {f.path for f in coverage.field_coverage(catalogue) if f.unguarded}
+
+    before = unguarded()
+    assert VEG_TYPE in before
+    # A limit, a rule, or no scheme that reads the field each take it off.
+    assert "sites.*.initial_states.dectr.decidcap_id" not in before
+    assert "sites.*.properties.land_cover.paved.sfr" not in before
+    assert "sites.*.properties.land_cover.paved.soil_density" not in before
+
+    catalogue["uses_it"] = RuleMetadata(rule_id="uses_it", reads=(VEG_TYPE,))
+    assert unguarded() == before
+    holder = VEG_TYPE.rpartition(".")[0]
+    catalogue["asks_for_block"] = RuleMetadata(
+        rule_id="asks_for_block", judges_alone=(holder,)
+    )
+    assert unguarded() == before
+    catalogue["judges_it"] = RuleMetadata(
+        rule_id="judges_it", judges_together=(VEG_TYPE,)
+    )
+    assert unguarded() == before - {VEG_TYPE}
+
+
+def test_the_gap_list_on_the_page_is_complete() -> None:
+    """The table and the two sentences below it name every unguarded field."""
+    catalogue = RulesRegistry.catalogue()
+    page = _page(catalogue)
+    section = page.split("Fields with neither a limit nor a rule\n---", 1)[1]
+    section = section.split("\nTop-level fields\n---", 1)[0]
+    named = re.findall(r"^   \* - ``(.+)``$", section, re.MULTILINE)
+    for sentence in re.findall(r"^Another \d+ .*$", section, re.MULTILINE):
+        named += re.findall(r"``(.+?)``", sentence)
+    listed = [field for cell in named for field in _fields_of("", cell)]
+    expected = {f.path for f in coverage.field_coverage(catalogue) if f.unguarded}
+    assert sorted(listed) == sorted(expected)
+
+
+def _with_value(config: dict, field: str, value: object) -> dict:
+    """Return *config* with *field* of the first site set to *value*."""
+    config = deepcopy(config)
+    *blocks, name = field.split(".")
+    held = config
+    for block in blocks:
+        held = held[0] if block == "*" else held[block]
+    held[name] = value
+    return config
+
+
+@pytest.mark.parametrize(
+    ("scheme", "snow"), [("ehc", "disabled"), ("dyohm", "enabled")]
+)
+def test_no_rule_refuses_a_listed_field(scheme: str, snow: str, monkeypatch) -> None:
+    """No rule reports a listed field that is null or far out of any range.
+
+    Each field is tried alone in a file that loads: the data model reports a
+    field against its rule only when nothing earlier has refused the file.
+    """
+    found: list[RuleFinding] = []
+    build = StructuredRuleError.__init__
+
+    def recording(self, findings, *args, **kwargs):
+        found.extend(findings)
+        build(self, findings, *args, **kwargs)
+
+    monkeypatch.setattr(StructuredRuleError, "__init__", recording)
+    config = _with_value(configurations()[scheme], "model.physics.snow", snow)
+    SUEWSConfig.from_dict(deepcopy(config))
+
+    def rules_refusing(field: str, value: float | None) -> set[str]:
+        found.clear()
+        with suppress(ValueError):
+            SUEWSConfig.from_dict(_with_value(config, field, value))
+        return {
+            finding.rule_id
+            for finding in found
+            if (finding.path or "").replace("[0]", ".*") == field
+        }
+
+    # Judged by the data model alone, so the probe is seen to work.
+    assert rules_refusing("sites.*.properties.conductance.g_t", None) == {
+        "conductance_parameters_present"
+    }
+    for field in coverage.field_coverage(RulesRegistry.catalogue()):
+        if field.unguarded and not field.internal:
+            for value in (None, -1e7):
+                assert not rules_refusing(field.path, value), (field.path, value)
+
+
+@pytest.mark.parametrize("kind", ["judges_alone", "judges_together", "judges_on_load"])
+def test_a_changed_declaration_changes_the_page(kind: str) -> None:
+    """The committed page is compared with this text, so it must not hide a change."""
+    catalogue = dict(RulesRegistry.catalogue())
+    page = _page(catalogue)
+    rule_id = "site_gridiv_unique"
+    catalogue[rule_id] = replace(catalogue[rule_id], **{kind: (VEG_TYPE,)})
+    assert _page(catalogue) != page
+
+
+def test_limits_come_from_the_schema() -> None:
+    fields = {f.path: f for f in coverage.field_coverage({})}
+    shown = {
+        path: (fields[path].type_text, fields[path].limits)
+        for path in (
+            "sites.*.properties.lat",
+            "sites.*.properties.stebbs.internal_shading",
+            "sites.*.properties.anthropogenic_emissions.co2."
+            "profile_human_activity_24hr.holiday",
+            "sites.*.properties.timezone",
+            CO2_POINT_SOURCE,
+        )
+    }
+    assert list(shown.values()) == [
+        ("number", "``>= -90`` and ``<= 90``"),
+        ("option", "one of ``0``, ``1``, ``2``"),
+        ("one entry per time of day (number)", "each ``>= 1`` and ``<= 2``"),
+        # A free number is accepted beside the listed offsets.
+        ("option or number", ""),
+        ("number", ""),
+    ]
+
+
+def test_limits_written_inside_a_type_are_shown() -> None:
+    """A limit on the value inside a wrapper or an optional type is the field's."""
+
+    class Block(BaseModel):
+        optional: Annotated[float, Field(ge=0, le=1)] | None = None
+        wrapped: FlexibleRefValue(Annotated[float, Field(gt=2)]) = 3.0
+        entries: list[Annotated[float, Field(lt=5)]] = []
+        stepped: float = Field(default=0.0, multiple_of=0.5)
+
+    fields = Block.model_fields
+
+    def limits(name: str) -> str:
+        return coverage._type_and_limits(name, fields[name])[1]
+
+    assert limits("optional") == "``>= 0`` and ``<= 1``"
+    assert limits("wrapped") == "``> 2``"
+    assert limits("entries") == "each ``< 5``"
+    with pytest.raises(ValueError, match="no wording for the field constraint"):
+        limits("stepped")
+
+
+def test_only_options_a_file_can_name_are_counted() -> None:
+    fields = {f.path: f for f in coverage.field_coverage({})}
+    assert fields["model.physics.storage_heat"].limits == (
+        "one of ``observed``, ``ohm``, ``ehc``, ``dyohm``, ``stebbs``, "
+        "``dyohm_building``"
+    )
+    assert fields["model.physics.net_radiation"].limits == "one of 13 options"
+
+
+def _holds(atom: Atom, values: Mapping[str, object]) -> bool:
+    if atom.op in {"gt", "lt"}:
+        total = sum(values[path] for path in atom.paths)
+        return total > atom.operand if atom.op == "gt" else total < atom.operand
+    return (values[atom.paths[0]] in atom.operand) == (atom.op == "in")
+
+
+def test_shortened_read_conditions_mean_the_same() -> None:
+    """The page joins and drops tests; no configuration may answer differently."""
+    conditions = {f.condition for f in coverage.field_coverage({})} - {NEVER}
+    for condition in conditions:
+        shortened: Condition = tuple(map(tuple, coverage._simplified(condition)))
+        atoms = {atom for tests in condition for atom in tests}
+        settings: dict[str, set] = {}
+        for atom in atoms:
+            for path in atom.paths:
+                values = settings.setdefault(path, {0.0, 1.0})
+                if atom.domain is not None:
+                    settings[path] = set(atom.domain)
+                elif atom.op in {"gt", "lt"}:
+                    values.add(atom.operand)
+        for chosen in product(*settings.values()):
+            values = dict(zip(settings, chosen, strict=True))
+            assert any(
+                all(_holds(a, values) for a in tests) for tests in condition
+            ) == (any(all(_holds(a, values) for a in tests) for tests in shortened)), (
+                condition,
+                values,
+            )
+
+
+@pytest.mark.parametrize(
+    ("field", "text"),
+    [
+        ("sites.*.properties.timezone", "always"),
+        ("sites.*.properties.land_cover.paved.soil_density", "never"),
+        (
+            "sites.*.properties.land_cover.bsoil.ohm_threshold_wet_dry",
+            "storage_heat is not observed or ehc, and own soil_store_capacity > 0",
+        ),
+        (
+            "sites.*.properties.vertical_layers.nlayer",
+            "storage_heat is ehc; or net_radiation is spartacus",
+        ),
+        (
+            "sites.*.properties.irrigation.faut",
+            "water_use is modelled, and any of irrigation.daywat.monday, "
+            "irrigation.daywat.tuesday, irrigation.daywat.wednesday, "
+            "irrigation.daywat.thursday, irrigation.daywat.friday, "
+            "irrigation.daywat.saturday, irrigation.daywat.sunday is 1",
+        ),
+    ],
+)
+def test_read_conditions_are_worded_as_a_file_writes_them(
+    field: str, text: str
+) -> None:
+    condition = next(
+        f.condition for f in coverage.field_coverage({}) if f.path == field
+    )
+    assert coverage.read_when_text(condition, field) == text

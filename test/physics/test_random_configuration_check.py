@@ -4,6 +4,7 @@ The sweep itself runs in the nightly workflow only. Here one configuration is
 run, and errors are planted in its output.
 """
 
+import dataclasses
 import os
 from pathlib import Path
 import sys
@@ -140,6 +141,32 @@ def test_u10_limit(clean_run, excess, count):
     assert len(sweep.check_output(drawn, broken, kernel_warnings)) == count
 
 
+@pytest.mark.parametrize(
+    ("stability", "wind", "check"),
+    [
+        (-1.0, 4.9, "U10 in unstable air"),
+        (-1.0, 5.1, "U10 near forcing wind"),
+        (-1.0, -0.1, "U10 near forcing wind"),
+        (-1.0, float("nan"), "U10 near forcing wind"),
+        (0.5, 4.9, "U10 near forcing wind"),
+    ],
+)
+def test_gust_speed_is_told_from_other_wind_errors(clean_run, stability, wind, check):
+    """Only a moderate wind in unstable air can come from the known fault."""
+    drawn, output, kernel_warnings = clean_run
+    calm = drawn.forcing.assign(U=0.1)
+    broken = output.copy()
+    broken["SUEWS", "U10"] = 0.1
+    broken.loc[broken.index[-1], [("SUEWS", "zL"), ("SUEWS", "U10")]] = stability, wind
+    failures = sweep.check_output(
+        dataclasses.replace(drawn, forcing=calm), broken, kernel_warnings
+    )
+    assert check in failures
+    assert not ({"U10 in unstable air", "U10 near forcing wind"} - {check}) & set(
+        failures
+    )
+
+
 def test_lost_irrigation_with_snow_is_told_from_other_water_errors(snow_run):
     """Only an error that lost irrigation can account for is the known fault."""
     drawn, output, kernel_warnings = snow_run
@@ -242,8 +269,8 @@ def test_error_of_the_check_itself_names_its_seed(monkeypatch):
     ("failures", "status"),
     [
         ({}, 0),
-        ({"U10 near forcing wind": "known"}, 0),
-        ({"U10 near forcing wind": "known", "heat budget": "new"}, 1),
+        ({"U10 in unstable air": "known"}, 0),
+        ({"U10 in unstable air": "known", "heat budget": "new"}, 1),
     ],
 )
 def test_exit_status_tells_new_from_known_faults(monkeypatch, capsys, failures, status):
@@ -274,6 +301,7 @@ FOREST = [0.1, 0.0, 0.5, 0.0, 0.4, 0.0, 0.0]
 TOWN = [0.2, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0]
 SUBURB = [0.42, 0.58, 0.0, 0.0, 0.0, 0.0, 0.0]
 LAKE = [0.1, 0.0, 0.0, 0.0, 0.4, 0.0, 0.5]
+PARK = [0.1, 0.3, 0.5, 0.0, 0.1, 0.0, 0.0]
 KNOWN = [
     (
         3162,
@@ -291,7 +319,7 @@ KNOWN = [
         3133,
         "surfaces sum to QN",
         {"radiation": "spartacus", "fractions": FOREST},
-        [{"radiation": "narp"}, {"fractions": TOWN}, {"fractions": LAKE}],
+        [{"radiation": "narp"}, {"fractions": PARK}, {"fractions": LAKE}],
     ),
     (
         3194,
@@ -305,7 +333,7 @@ KNOWN = [
         {"roughness": "macdonald", "frontal_area": "modelled", "fractions": TOWN},
         [{"roughness": "fixed"}, {"frontal_area": "observed"}, {"fractions": SUBURB}],
     ),
-    (3195, "U10 near forcing wind", {"weather": "calm"}, [{"weather": "as is"}]),
+    (3195, "U10 in unstable air", {"weather": "calm"}, [{"weather": "as is"}]),
 ]
 
 

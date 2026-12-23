@@ -54,6 +54,7 @@ WATER_TOLERANCE = 1e-3  # mm per timestep
 T2_DEPARTURE = 20.0  # K from the forcing air temperature
 WIND_RATIO = 3.0  # 10 m wind over forcing wind ...
 WIND_FLOOR = 1.5  # ... plus this much, because calm runs keep a convective wind [m s-1]
+GUST_U10 = 5.0  # m s-1, more than the gust speed adds in calm unstable air
 TURBULENT_FLUX = 3000.0  # W m-2; wet walls and trees reach 1700 in a dry gale
 SPIN_UP_STEPS = 72  # six hours for the initial temperatures to settle
 MAX_ITERATIONS = 60  # passes for the surface temperature
@@ -150,7 +151,7 @@ KNOWN_FAULTS = (
     ),
     # The wind profile keeps a gust speed in calm unstable air.
     KnownFault(
-        "U10 near forcing wind", 3195, lambda options: options["weather"] == "calm"
+        "U10 in unstable air", 3195, lambda options: options["weather"] == "calm"
     ),
 )
 
@@ -614,12 +615,13 @@ def _check_near_surface(
     weather = drawn.forcing.set_index(fluxes.index)
     values = fluxes[steps.judged]
     ceiling = WIND_RATIO * weather["U"][steps.judged] + WIND_FLOOR
-    record(
-        "U10 near forcing wind",
-        values["U10"] - values["U10"].clip(0.0, ceiling),
-        1e-6,
-        "m s-1 beyond the limit",
-    )
+    excess = values["U10"] - values["U10"].clip(0.0, ceiling)
+    # A gust speed (#3195) can account for this part and for no other: not for a
+    # value in stable air, below zero, missing, or stronger than a gust.
+    gust = (excess > 0) & (values["zL"] < 0) & (values["U10"] <= GUST_U10)
+    unit = "m s-1 beyond the limit"
+    record("U10 in unstable air", excess.where(gust, 0.0), 1e-6, unit)
+    record("U10 near forcing wind", excess.where(~gust, 0.0), 1e-6, unit)
     for flux in ("QH", "QE"):
         record(f"{flux} within range", values[flux], TURBULENT_FLUX, "W m-2")
     # RH2 follows from T2, so a warning about T2 covers both. SUEWS warns beyond

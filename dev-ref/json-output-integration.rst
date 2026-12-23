@@ -139,9 +139,10 @@ For the full command (``suews validate --format json config.yml``), ``data`` hol
 - ``findings`` and ``verdict`` repeat the values in ``validation_report``.
 - ``report_file`` and ``updated_yaml`` are absolute paths in the directory of the input file, or ``null`` when the file
   was not written. Both are ``null`` when the input cannot be read as YAML; only ``updated_yaml`` is ``null`` when the
-  file is read but refused as a whole, for example for an unsupported ``schema_version`` label.
+  file is read but refused as a whole, for example for an unknown ``schema_version`` label.
 - ``evidence_dir`` is added when an output file could not be written and the command kept what it had produced.
-- ``unrestored_outputs`` is added when a run was interrupted and earlier output files could not be put back.
+- ``unrestored_outputs`` is added when writing the output files was interrupted. It lists the earlier files that could not
+  be put back, and is empty when all of them were.
 
 The keys are the same when validation fails, including when the file does not exist.
 
@@ -325,8 +326,8 @@ Exit Codes
 ``suews validate`` uses these exit codes:
 
 - ``0``: no blocking error; the verdict is ``run_ready``, ``config_runnable`` or ``partial``
-- ``1``: a blocking error, a rule that could not finish, or a file that is missing or cannot be read; the JSON is still
-  written
+- ``1``: a blocking error, a rule that could not finish, an output file that could not be written, or an input file that
+  is missing or cannot be read; the JSON is still written
 - ``2``: usage error, for example no file, an unknown option, or several files without ``--dry-run``; stdout holds no
   JSON, only a plain-text message at most
 
@@ -338,4 +339,4 @@ Best Practices
 3. **Match on** ``issue_code`` **or** ``rule_id``, **not on** ``message``: the wording of messages can change
 4. **Allow for missing keys**: some finding keys, such as ``changes`` and ``source``, are present only when they apply
 5. **Check metadata**: use ``meta.schema_version`` and ``meta.supy_version`` for compatibility checks
-6. **Use timestamps**: ``meta.started_at`` and ``meta.ended_at`` record when validation ran
+6. **Use** ``meta.ended_at`` **to date a result**: in a dry run ``meta.started_at`` is also taken at the end

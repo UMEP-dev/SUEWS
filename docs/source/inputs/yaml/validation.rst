@@ -130,8 +130,10 @@ depends on its ``schema_version`` label:
 - **Labelled with an older release**: the file is converted in memory, in the
   same way as when SUEWS loads it, and the converted configuration is checked.
   The report carries a warning that lists the changes, and
-  ``updated_config.yml`` holds the converted configuration.
-- **Labelled with a version that no release used, or a newer one**: an error.
+  ``updated_config.yml`` holds the converted configuration. If the contents do
+  not match the label, for example because a name is misspelt, the file is
+  refused and the report names the places that do not fit.
+- **Labelled with a version that SUEWS does not know, or a newer one**: an error.
 - **Current label or no label**: the file is read with current names only. An
   outdated name, for example ``soildepth`` for ``soil_depth``, is an error,
   with or without ``--dry-run`` and whatever ``--science-fixes`` says. Where
@@ -196,10 +198,12 @@ Some failures leave files out:
 
 - When the input cannot be read as YAML, or ``--stop-on-error`` stops at an
   experimental feature in public mode, nothing is written and the errors appear
-  in the terminal output only.
-- When the file is read but refused as a whole (an unsupported
-  ``schema_version`` label, or a top level that is not a mapping), only the two
-  reports are written, and an earlier ``updated_config.yml`` is removed.
+  in the terminal output only. Files from an earlier run stay as they were, so do
+  not read them as the result of this one.
+- When the file is read but refused as a whole (a ``schema_version`` label that is
+  unknown or does not match the contents, or a top level that is not a mapping),
+  only the two reports are written, and an earlier ``updated_config.yml`` is
+  removed.
 - When an output file cannot be written, earlier output files are kept and the
   verdict is ``incomplete``.
 
@@ -221,7 +225,8 @@ The header records the validation mode and the readiness verdict
 (``# Readiness:``). Two more lines appear when they apply: ``# Checks that could
 not run`` names the rules that had to be left out because of another error, and
 ``# Validation stopped after a check reported an error; later checks did not
-run.`` marks a run that ``--stop-on-error`` ended early.
+run.`` marks a run that ended early, because of ``--stop-on-error`` or because
+the file was refused as a whole.
 
 Example excerpt for a configuration with buildings but no building height, with
 long messages shortened to ``...`` and the other sections left out:
@@ -263,9 +268,9 @@ Exit Codes
 
 - ``0`` - no blocking error was found. The verdict can be ``run_ready``,
   ``config_runnable`` or ``partial``, and there may be warnings or suggestions
-- ``1`` - a blocking error was found, a rule could not finish, or the file could
-  not be read (for example it does not exist, is not valid YAML, or does not end
-  in ``.yml`` or ``.yaml``)
+- ``1`` - a blocking error was found, a rule could not finish, an output file
+  could not be written, or the input file could not be read (for example it does
+  not exist, is not valid YAML, or does not end in ``.yml`` or ``.yaml``)
 - ``2`` - the command was not used correctly: no file, an unknown option, or
   more than one file without ``--dry-run``
 
@@ -330,7 +335,9 @@ These keys appear only when they have something to say:
 - ``changes``: the proposed or applied changes, one entry per path, with
   ``yaml_path``, ``action`` and ``suggested_value``, and with ``current_value``
   and ``unit`` where known. The ``action`` is ``set``, ``delete`` or
-  ``nullify_tree``, which sets every value in a block to ``null``.
+  ``nullify_tree``. The last one applies to a block: it sets the values listed in
+  ``current_value``, by their paths inside the block, to ``null`` and keeps any
+  others, because the model may still read them.
 - ``also_reported_by``: other rules that found the same problem.
 - ``blocked_rules``: rules that could not run because of this finding.
 
@@ -342,11 +349,13 @@ run cannot be mistaken for one that passed. Each entry has ``rule_id``,
 ``status``, ``verdict``, ``blocks``, ``issue_count`` and ``error``. The
 ``status`` is one of:
 
-- ``completed``: the rule ran. ``issue_count`` says how many findings it made.
+- ``completed``: the rule ran. ``issue_count`` says how many findings it
+  made. The number in ``findings`` can differ, because findings about the same
+  problem are merged.
 - ``not_applicable``: the rule was not needed. ``reason`` is
   ``inapplicable_physics`` when the physics options in use do not call for it,
   or ``disabled`` when the check was switched off, for example the forcing check
-  in a dry run.
+  in a dry run, or was left to another check.
 - ``blocked``: the rule could not run. ``reason`` is ``invalid_input`` (a value
   it needs is wrong; ``blocked_by`` lists the paths), ``upstream_failed`` (an
   earlier check reported an error), ``parse_failed`` (the file could not be

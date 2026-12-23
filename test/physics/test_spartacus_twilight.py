@@ -54,18 +54,24 @@ def _run(surface: str, split: int, direct_fraction: float = 0.0) -> pd.DataFrame
     return out.loc[out["Kdown"] > 0.1].astype(float)
 
 
-@pytest.mark.parametrize("surface", SURFACES)
-@pytest.mark.parametrize(
-    ("split", "direct_fraction"), [(SPLIT_PEREZ, 0.0), (SPLIT_CONSTANT, 1.0)]
-)
-def test_shortwave_below_horizon_is_diffuse(surface, split, direct_fraction):
+@pytest.fixture(scope="module", params=SURFACES)
+def surface_runs(request):
+    """Run one surface with the Perez split and with a fully direct constant split."""
+    return {
+        "perez": _run(request.param, SPLIT_PEREZ),
+        "constant": _run(request.param, SPLIT_CONSTANT, direct_fraction=1.0),
+    }
+
+
+@pytest.mark.parametrize("split", ["perez", "constant"])
+def test_shortwave_below_horizon_is_diffuse(surface_runs, split):
     """Light from below the horizon is reflected like diffuse light, the rest absorbed."""
     # ARRANGE
-    diffuse = _run(surface, SPLIT_PEREZ)
+    diffuse = surface_runs["perez"]
     grazing = diffuse[diffuse["Zenith"].between(ZENITH_ALL_DIFFUSE, 90.0)]
 
     # ACT
-    out = _run(surface, split, direct_fraction)
+    out = surface_runs[split]
     below = out[out["Zenith"] > 90.0]
 
     # ASSERT

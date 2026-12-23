@@ -85,6 +85,7 @@ class SnowRun:
         configure: Callable[[SUEWSConfig], None] | None = None,
         *,
         warm_rain_mm_h: float = 0.0,
+        warm_rain_day: int = DAY_WARM_RAIN,
     ) -> None:
         sim = SUEWSSimulation.from_sample_data()
         cfg = sim._config
@@ -130,9 +131,9 @@ class SnowRun:
         forcing["rain"] = np.where(
             day == DAY_SNOWFALL, SNOWFALL_RATE_MM_H * TSTEP_H, 0.0
         )
-        # Optional liquid rain once the pack has gone, falling on snow-free
-        # surfaces while the snow path is still running.
-        forcing.loc[day == DAY_WARM_RAIN, "rain"] = warm_rain_mm_h * TSTEP_H
+        # Optional liquid rain; by default once the pack has gone, falling on
+        # snow-free surfaces while the snow path is still running.
+        forcing.loc[day == warm_rain_day, "rain"] = warm_rain_mm_h * TSTEP_H
         forcing["RH"] = 80.0
         forcing["U"] = 3.0
         forcing["pres"] = 1013.0
@@ -226,6 +227,39 @@ def frozen_puddle_run() -> SnowRun:
             getattr(cfg.sites[0].initial_states, surface).state.value = state
 
     return SnowRun(configure=wet_surfaces, warm_rain_mm_h=WARM_RAIN_MM_H)
+
+
+@pytest.fixture(scope="module")
+def deep_puddle_run() -> SnowRun:
+    """The event starting with 1.5 mm on every land surface, enough to drain."""
+
+    def deep_puddles(cfg: SUEWSConfig) -> None:
+        for surface in LAND_COVER_KEYS.values():
+            if surface != "water":
+                getattr(cfg.sites[0].initial_states, surface).state.value = 1.5
+
+    return SnowRun(configure=deep_puddles)
+
+
+@pytest.fixture(scope="module")
+def rain_on_patchy_snow_run() -> SnowRun:
+    """The event with warm rain on the first melt day, while the pack retreats.
+
+    ``snowpack_limit`` switches on the snow depletion curve, which is off in the
+    sample, so the melting pack uncovers part of each surface.
+    """
+
+    def patchy_melt(cfg: SUEWSConfig) -> None:
+        land_cover = cfg.sites[0].properties.land_cover
+        for surface in LAND_COVER_KEYS.values():
+            if surface != "water":
+                getattr(land_cover, surface).snowpack_limit.value = 40.0
+
+    return SnowRun(
+        configure=patchy_melt,
+        warm_rain_mm_h=WARM_RAIN_MM_H,
+        warm_rain_day=DAYS_MELT[0],
+    )
 
 
 # Regression tests for the kernel defects ------------------------------------
@@ -349,6 +383,37 @@ def test_water_budget_closes_when_surface_water_freezes(frozen_puddle_run: SnowR
         fraction = run.snow_fraction(surf)
         assert 0.0 < fraction[first_day].iloc[0] < 1.0
         assert fraction[run.on_days(DAY_HOLD)].min() == pytest.approx(1.0)
+
+
+def test_water_that_drains_does_not_also_freeze(deep_puddle_run: SnowRun):
+    """Water leaves a surface once: by drainage or by freezing.
+
+    Both used to take from the water at the start of the step. What was taken
+    twice came back as evaporation below zero, a condensation of several
+    hundred W m-2 in the first step (gh#3132). At 80 % RH and -5 degC real
+    condensation stays within a few W m-2.
+    """
+    cold = deep_puddle_run.on_days(DAY_SPIN)
+    drained = deep_puddle_run.suews["RO"][cold]
+    assert drained.iloc[0] > 0.0  # the case does drain and freeze at once
+    assert deep_puddle_run.suews["QE"][cold].min() > -20.0
+
+
+def test_warm_rain_does_not_spread_a_patchy_pack(rain_on_patchy_snow_run: SnowRun):
+    """Rain above freezing joins the meltwater and leaves cover and pack alone.
+
+    Jarvi et al. (2014, p. 1694): a pack forms from solid precipitation, while
+    rain stays liquid. Rain on dry ground between the snow must not cover it.
+    """
+    run = rain_on_patchy_snow_run
+    raining = run.on_days(DAYS_MELT[0])
+    for surf in ("Paved", "Bldgs", "Grass"):
+        fraction = run.snow_fraction(surf)[raining]
+        depth = run.snow[f"SWE_{surf}"][raining]
+        assert 0.0 < fraction.iloc[-1] < 0.9
+        assert fraction.diff().max() <= 0.0
+        # Degree-day and radiation melt take well below 0.2 mm in 5 minutes.
+        assert depth.diff().min() > -0.2
 
 
 @pytest.mark.core

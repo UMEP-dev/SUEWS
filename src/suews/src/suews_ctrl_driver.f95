@@ -3410,18 +3410,18 @@ CONTAINS
                           tstep, SnowFrac, SnowDens, &
                           tau_r, SnowDensMax, SnowDensMin)
 
-               ! Calculate snow-related energy budgets
+               ! Calculate snow-related energy budgets. Drainage has already left the
+               ! surface in this timestep, so only the rest of the water can freeze.
                CALL MeltHeat( &
                   lvS_J_kg, lv_J_kg, tstep*1D0, RadMeltFact, TempMeltFact, & !input
                   SnowAlbMax, SnowDensMin, Temp_C, Precip, PrecipLimit, PrecipLimitAlb, &
-                  nsh_real, sfr_surf, Tsurf_ind, state_id_in, qn_ind_snow, &
+                  nsh_real, sfr_surf, Tsurf_ind, state_id_in - drain, qn_ind_snow, &
                   SnowWater, deltaQi, &
                   SnowPack, SnowFrac, SnowAlb, SnowDens, SnowfallCum, & !inout
                   mwh, fwh, Qm, QmFreez, QmRain, snowCalcSwitch, & !output
                   Qm_melt, Qm_freezState, Qm_rain, FreezMelt, FreezState, FreezStateVol, &
                   rainOnSnow, SnowDepth, mw_ind)
 
-               state_id_surf = state_id_in
                DO is = 1, nsurf !For each surface in turn
                   qe_tot = 0
                   ev_tot = 0

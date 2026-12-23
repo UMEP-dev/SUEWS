@@ -632,6 +632,7 @@ CONTAINS
       REAL(KIND(1D0)) :: ev_from_imperv
       REAL(KIND(1D0)) :: runoffTest
       REAL(KIND(1D0)) :: frac_freeze !Share of the snow-free area that becomes covered in this step
+      REAL(KIND(1D0)) :: state_undrained !Surface water left after drainage at the start of this step [mm]
       REAL(KIND(1D0)) :: mass_snow !Water in the pack per unit area of the surface type [mm]
       REAL(KIND(1D0)) :: mass_melt !Meltwater in the pack per unit area of the surface type [mm]
       REAL(KIND(1D0)) :: snowFracTemp !Snow fraction before the depletion curve is applied
@@ -681,6 +682,7 @@ CONTAINS
       ev_snowfree = 0.
       snowFracOld = SnowFrac(is)
       frac_freeze = 0.
+      state_undrained = stateOld(is) - drain(is) !the water that MeltHeat could freeze
 
       !Initial SnowPack + meltwater in it
       snowTotInit = SnowPack(is) + SnowWater(is)
@@ -881,10 +883,11 @@ CONTAINS
                   END IF
                   SnowPack(is) = SnowPack(is) + changSnow(is)
 
-                  IF (Precip > 0 .AND. FreezState(is) == state_id(is)) THEN
+                  !Rain above freezing goes to the meltwater store and does not spread the pack
+                  IF (Precip > 0 .AND. rainOnSnow(is) == 0 .AND. FreezState(is) == state_undrained) THEN
                      frac_freeze = 1
                   ELSEIF (FreezState(is) > 0) THEN
-                     frac_freeze = FreezState(is)/state_id(is)
+                     frac_freeze = FreezState(is)/state_undrained
                   END IF
 
                   !SnowPack can also form at the current timestep (2). If it forms purely from snowfall and/or all water at
@@ -893,12 +896,12 @@ CONTAINS
                   !snow-free surface has been calculated.
                ELSEIF (SnowPack(is) == 0 .AND. Tsurf_ind(is) < 0) THEN
 
-                  IF (Precip > 0 .AND. FreezState(is) == state_id(is)) THEN
+                  IF (Precip > 0 .AND. FreezState(is) == state_undrained) THEN
                      frac_freeze = 1
                      iceFrac(is) = FreezState(is)/(FreezState(is) + Precip)
                      SnowDens(is) = SnowDensMin
                   ELSEIF (FreezState(is) > 0) THEN
-                     frac_freeze = FreezState(is)/state_id(is)
+                     frac_freeze = FreezState(is)/state_undrained
                      iceFrac(is) = 1
                      SnowDens(is) = SnowDensMin
                   END IF
@@ -1082,7 +1085,7 @@ CONTAINS
                IF (SnowPack(is) > 0 .AND. mw_ind(is) > 0) THEN
                   !The curve describes how melting uncovers ground, so it never spreads the pack
                   SnowFrac(is) = MIN(SnowFrac(is), SnowDepletionCurve(is, SnowPack(is), SnowPackLimit(is)))
-                  IF (SnowFrac(is) < 0.001) SnowFrac(is) = 0.001 !The snow fraction minimum is 1% of the surface
+                  SnowFrac(is) = MAX(SnowFrac(is), MIN(snowFracTemp, 0.001D0)) !The curve leaves at least 0.1 % covered
                ELSEIF (SnowPack(is) == 0) THEN
                   SnowFrac(is) = 0
                END IF

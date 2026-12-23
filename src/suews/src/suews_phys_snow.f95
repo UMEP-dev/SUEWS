@@ -631,6 +631,8 @@ CONTAINS
       REAL(KIND(1D0)) :: packOld !SnowPack at the start of the step [mm]
       REAL(KIND(1D0)) :: ev_from_imperv
       REAL(KIND(1D0)) :: runoffTest
+      LOGICAL :: snow_settles !Snow falls on ground below freezing and covers all of it
+      REAL(KIND(1D0)) :: solid_new !Snow and ice that the newly covered area brings to the pack [mm on the snow-free area]
       REAL(KIND(1D0)) :: frac_freeze !Share of the snow-free area that becomes covered in this step
       REAL(KIND(1D0)) :: state_undrained !Surface water left after drainage at the start of this step [mm]
       REAL(KIND(1D0)) :: mass_snow !Water in the pack per unit area of the surface type [mm]
@@ -682,6 +684,7 @@ CONTAINS
       ev_snowfree = 0.
       snowFracOld = SnowFrac(is)
       frac_freeze = 0.
+      snow_settles = .FALSE.
       state_undrained = stateOld(is) - drain(is) !the water that MeltHeat could freeze
 
       !Initial SnowPack + meltwater in it
@@ -884,19 +887,20 @@ CONTAINS
                   SnowPack(is) = SnowPack(is) + changSnow(is)
 
                   !Rain above freezing goes to the meltwater store and does not spread the pack
-                  IF (Precip > 0 .AND. rainOnSnow(is) == 0 .AND. FreezState(is) == state_undrained) THEN
+                  snow_settles = Precip > 0 .AND. rainOnSnow(is) == 0 .AND. Tsurf_ind(is) < 0
+                  IF (snow_settles) THEN
                      frac_freeze = 1
                   ELSEIF (FreezState(is) > 0) THEN
                      frac_freeze = FreezState(is)/state_undrained
                   END IF
 
-                  !SnowPack can also form at the current timestep (2). If it forms purely from snowfall and/or all water at
-                  !the surface freezes, the whole surface becomes covered. If only part of the water freezes, snowfall can
-                  !melt on the rest, and only the frozen share becomes covered. frac_freeze keeps that share until the
-                  !snow-free surface has been calculated.
+                  !SnowPack can also form at the current timestep (2). Snowfall settles evenly on ground below freezing
+                  !and covers all of it, wet or dry. Without snowfall only the share whose water froze becomes covered.
+                  !frac_freeze keeps that share until the snow-free surface has been calculated.
                ELSEIF (SnowPack(is) == 0 .AND. Tsurf_ind(is) < 0) THEN
 
-                  IF (Precip > 0 .AND. FreezState(is) == state_undrained) THEN
+                  snow_settles = Precip > 0
+                  IF (snow_settles) THEN
                      frac_freeze = 1
                      iceFrac(is) = FreezState(is)/(FreezState(is) + Precip)
                      SnowDens(is) = SnowDensMin
@@ -1049,8 +1053,9 @@ CONTAINS
             !-------------------------------------------------------------------------------------------------------------------
 
             !Cover the share of the snow-free area on which the surface water has frozen
-            !or on which snow settles. All water on that share goes to the pack; the
-            !rest of the snow-free area keeps its own water. SnowPack and SnowWater are
+            !or on which snow settles. All water on that share goes to the pack, what is
+            !still liquid under new snow to its meltwater store; the rest of the
+            !snow-free area keeps its own water. SnowPack and SnowWater are
             !depths on the covered area and state_id on the snow-free area, so the water
             !is moved as an amount per area of the surface type (#1920, #3132).
             IF (frac_freeze > 0) THEN
@@ -1060,10 +1065,12 @@ CONTAINS
                   mass_snow = SnowPack(is)*(1 - snowFracOld)
                END IF
                state_avail = state_id(is) + FreezState(is)
-               mass_snow = mass_snow + (1 - snowFracOld)*(frac_freeze*state_avail - FreezState(is))
+               solid_new = frac_freeze*state_avail
+               IF (snow_settles) solid_new = MIN(Precip + FreezState(is), state_avail)
+               mass_snow = mass_snow + (1 - snowFracOld)*(solid_new - FreezState(is))
                IF (mass_snow > 0) THEN
                   SnowFrac(is) = snowFracOld + (1 - snowFracOld)*frac_freeze
-                  mass_melt = SnowWater(is)*snowFracOld
+                  mass_melt = SnowWater(is)*snowFracOld + (1 - snowFracOld)*(frac_freeze*state_avail - solid_new)
                   IF (SnowFrac(is) > 0.999) THEN ! a sliver left without snow counts as covered
                      mass_melt = mass_melt + (1 - SnowFrac(is))*state_avail
                      state_avail = 0

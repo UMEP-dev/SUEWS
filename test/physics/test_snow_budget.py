@@ -55,6 +55,7 @@ T_WARM_C = 5.0
 SNOWFALL_RATE_MM_H = 1.0
 SNOWFALL_TOTAL_MM = SNOWFALL_RATE_MM_H * 24.0
 HEAVY_SNOWFALL_MM_H = 20.0
+WET_MM = 0.4  # water on the ground in the heavy snowfall run
 WARM_RAIN_MM_H = 2.0
 TSTEP_H = 24.0 / TIMESTEPS_PER_DAY  # 5 min in hours
 
@@ -86,6 +87,7 @@ class SnowRun:
         configure: Callable[[SUEWSConfig], None] | None = None,
         *,
         snowfall_mm_h: float = SNOWFALL_RATE_MM_H,
+        snowfall_day: int = DAY_SNOWFALL,
         warm_rain_mm_h: float = 0.0,
         warm_rain_day: int = DAY_WARM_RAIN,
     ) -> None:
@@ -130,7 +132,7 @@ class SnowRun:
             .to_numpy()
         )
         forcing["Tair"] = np.where(day <= DAY_HOLD, T_COLD_C, T_WARM_C)
-        forcing["rain"] = np.where(day == DAY_SNOWFALL, snowfall_mm_h * TSTEP_H, 0.0)
+        forcing["rain"] = np.where(day == snowfall_day, snowfall_mm_h * TSTEP_H, 0.0)
         # Optional liquid rain; by default once the pack has gone, falling on
         # snow-free surfaces while the snow path is still running.
         forcing.loc[day == warm_rain_day, "rain"] = warm_rain_mm_h * TSTEP_H
@@ -243,8 +245,19 @@ def deep_puddle_run() -> SnowRun:
 
 @pytest.fixture(scope="module")
 def heavy_snowfall_run() -> SnowRun:
-    """Snow on dry ground, above the 10 mm h-1 at which rain runs off at once."""
-    return SnowRun(snowfall_mm_h=HEAVY_SNOWFALL_MM_H)
+    """Snow on wet ground from the first step, above the 10 mm h-1 of intense rain.
+
+    The 0.4 mm of water on the ground is more than can freeze in one step.
+    """
+
+    def wet_ground(cfg: SUEWSConfig) -> None:
+        for surface in LAND_COVER_KEYS.values():
+            if surface != "water":
+                getattr(cfg.sites[0].initial_states, surface).state.value = WET_MM
+
+    return SnowRun(
+        configure=wet_ground, snowfall_mm_h=HEAVY_SNOWFALL_MM_H, snowfall_day=DAY_SPIN
+    )
 
 
 @pytest.fixture(scope="module")
@@ -405,9 +418,16 @@ def test_water_that_drains_does_not_also_freeze(deep_puddle_run: SnowRun):
 
 
 def test_heavy_snowfall_stays_in_the_pack(heavy_snowfall_run: SnowRun):
-    """Snow does not run off as intense rain does, also in the step it settles."""
-    snowing = heavy_snowfall_run.on_days(DAY_SNOWFALL)
-    assert heavy_snowfall_run.suews["RO"][snowing].max() < 1e-3
+    """Snow settles on wet ground and does not run off as intense rain does.
+
+    Only the water that lay on the ground before can leave.
+    """
+    run = heavy_snowfall_run
+    snowing = run.on_days(DAY_SPIN)
+    for surface in run.sfr:
+        if surface != "Water" and run.sfr[surface] > 0:
+            assert (run.snow_fraction(surface)[snowing] == 1).all(), surface
+    assert run.suews["RO"][snowing].sum() < WET_MM
 
 
 def test_warm_rain_does_not_spread_a_patchy_pack(rain_on_patchy_snow_run: SnowRun):

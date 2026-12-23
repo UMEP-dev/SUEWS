@@ -509,7 +509,7 @@ All diagnostics in this section are :bdg-danger:`Required; Errors from this rule
      - Reports an unexpected failure while applying a planned batch of scientific fix patches.
    * - :ref:`Failure tracking fix progress <validation-rule-fix-loop-fingerprint>`
      - Reports an unexpected failure while computing a canonical state fingerprint inside the fix-recheck loop.
-   * - :ref:`Suggestion to accept not found <validation-rule-accepted-suggestion>`
+   * - :ref:`Suggestion to accept not found or not applied <validation-rule-accepted-suggestion>`
      - Reports a name given to ``--accept`` that no suggestion for this file has.
 
 .. _validation-rule-fix-round-cap:
@@ -612,21 +612,22 @@ inside the fix-recheck loop. Emits only the shared execution code
 
 .. _validation-rule-accepted-suggestion:
 
-Suggestion to accept not found
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Suggestion to accept not found or not applied
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. container:: rulebook-meta
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``accepted_suggestion``
 
-*Applies when:* a suggestion chosen with --accept is not offered.
+*Applies when:* a suggestion chosen with --accept is not offered or not applied.
 
 Reports a name given to ``--accept`` that no suggestion for this file has. No
-suggestion is then applied and no file is written.
+suggestion is then applied and no file is written. It also warns when errors in
+the file kept the accepted suggestions from being applied.
 
 .. container:: rulebook-refs
 
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`validator.suggestion_not_offered`
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`validator.suggestion_not_applied`, :term:`validator.suggestion_not_offered`
 
 Validator internals
 -------------------

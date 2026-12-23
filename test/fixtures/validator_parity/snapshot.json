@@ -1881,7 +1881,7 @@
    ],
    "written": {
     "report_legacy_and_current.json": "b91a79b6fa",
-    "report_legacy_and_current.txt": "30f7b8ae98",
+    "report_legacy_and_current.txt": "84145dcba2",
     "updated_legacy_and_current.yml": "3856db1cd3"
    }
   },
@@ -3079,7 +3079,7 @@
    ],
    "written": {
     "report_legacy_spellings.json": "8063290d6b",
-    "report_legacy_spellings.txt": "79c7a9ad51",
+    "report_legacy_spellings.txt": "65b27b9eed",
     "updated_legacy_spellings.yml": "8543c13d3a"
    }
   },
@@ -10652,7 +10652,7 @@
    ],
    "written": {
     "report_release_2026.6.5.json": "a2551a04bd",
-    "report_release_2026.6.5.txt": "d805e7fe23",
+    "report_release_2026.6.5.txt": "bf60059f8e",
     "updated_release_2026.6.5.yml": "31b24296dc"
    }
   },
@@ -13017,7 +13017,7 @@
    ],
    "written": {
     "report_sample.json": "c123d2cb65",
-    "report_sample.txt": "bfed220f6c",
+    "report_sample.txt": "87e8195455",
     "updated_sample.yml": "8fe83df7c4"
    }
   },
@@ -14540,7 +14540,7 @@
    ],
    "written": {
     "report_sample.json": "c123d2cb65",
-    "report_sample.txt": "799e381155",
+    "report_sample.txt": "16cf428fe0",
     "updated_sample.yml": "8fe83df7c4"
    }
   },
@@ -15297,7 +15297,7 @@
    ],
    "written": {
     "report_sample.json": "fa20a6be65",
-    "report_sample.txt": "c42432449a",
+    "report_sample.txt": "e5d85064cc",
     "updated_sample.yml": "8fe83df7c4"
    }
   },
@@ -16567,7 +16567,7 @@
    ],
    "written": {
     "report_stebbs_on.json": "ef6c7c1cfc",
-    "report_stebbs_on.txt": "5aa6a19b63",
+    "report_stebbs_on.txt": "2c11dcb41f",
     "updated_stebbs_on.yml": "d504a3a1a4"
    }
   },
@@ -18393,7 +18393,7 @@
    ],
    "written": {
     "report_unknown_model_key.json": "edd309f9da",
-    "report_unknown_model_key.txt": "074a1af640",
+    "report_unknown_model_key.txt": "8ede30e50f",
     "updated_unknown_model_key.yml": "efccea3937"
    }
   },
@@ -19338,7 +19338,7 @@
    ],
    "written": {
     "report_unknown_model_key.json": "edd309f9da",
-    "report_unknown_model_key.txt": "565e436aa1",
+    "report_unknown_model_key.txt": "9e3534ee1f",
     "updated_unknown_model_key.yml": "efccea3937"
    }
   },

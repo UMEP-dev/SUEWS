@@ -90,7 +90,7 @@ from ..catalogue.rules_core import (
     rule_crash_result,
     start_failure_message,
 )
-from .report_schema import public_yaml_path, rewrite_path
+from .report_schema import Issue, public_yaml_path
 from ..read_conditions import schema_unit
 from ..rules.typed_view import TypedConfigView
 
@@ -1258,7 +1258,7 @@ def _plan_all_scientific_patches(
     apply_changes: bool = False,
     written_paths: Mapping[str, str] | None = None,
     selected_rules: set[str] | None = None,
-    accepted: frozenset[tuple] | None = None,
+    accepted: frozenset[str] | None = None,
     identities: SiteIdentityIndex | None = None,
     already_reported_paths: frozenset[str] = frozenset(),
 ) -> Tuple[Optional[dict], List[ScientificAdjustment]]:
@@ -1269,7 +1269,7 @@ def _plan_all_scientific_patches(
     symbols on this module, in which case that override runs on an isolated copy.
     When ``start_date`` is ``None`` (no ``start_time`` and no readable forcing),
     the season-dependent steps are skipped. With *accepted*, only the
-    adjustments with those keys (:func:`science_group_key`) are planned.
+    adjustments with those names (:func:`_accept_name`) are planned.
     """
     has_start = start_date is not None
     effective_year = (
@@ -1533,7 +1533,7 @@ def _plan_all_scientific_patches(
             if accepted is not None:
                 chosen = PatchPlan()
                 for adj in combined.adjustments:
-                    if science_group_key(adj) in accepted:
+                    if _accept_name(adj.patches) in accepted:
                         chosen.extend(PatchPlan(list(adj.patches), [adj]))
                 return chosen
             return combined
@@ -1702,78 +1702,100 @@ def collect_science_suggestions(
     return [_adjustment_to_suggestion(adjustment) for adjustment in adjustments]
 
 
-def _match_accepted(
-    suggestions: Sequence[ScienceSuggestion],
-    names: Sequence[str],
-    written_paths: Mapping[str, str] | None,
-) -> tuple[frozenset[tuple], list[ValidationResult]]:
-    """Return the keys of the *suggestions* that *names* choose.
+def match_accepted(
+    issues: Sequence[Issue], names: Sequence[str]
+) -> tuple[frozenset[str], list[Issue]]:
+    """Return the suggestions among *issues* that *names* choose, by name.
 
-    A name chooses the one suggestion called that, by the name in the report
-    or with the field's current spelling. A name that ends in ``.*`` chooses
-    every suggestion below that position. Each name that chooses nothing gives
-    an error.
+    A name chooses the one suggestion called that (``accept_as``), and a name
+    that ends in ``.*`` every suggestion below that position. ``PLACE.{a, b}``,
+    as the text report writes several names, stands for each of them. A name
+    that chooses nothing gives an error.
     """
-    offered = []
-    for item in suggestions:
-        name = _accept_name(item.patches)
-        if name is not None:
-            written = rewrite_path(name, written_paths or {}, site_index=item.site_index)
-            offered.append((science_group_key(item), {name, written}, written))
-    keys: set[tuple] = set()
+    offered = {
+        issue.accept_as: [str(change["yaml_path"]) for change in issue.changes]
+        for issue in issues
+        if issue.accept_as is not None and issue.action_kind == "tool_apply"
+    }
+    accepted: set[str] = set()
     unknown = []
-    for name in names:
-        group = name.endswith(".*")
+    for name in dict.fromkeys(n for given in names for n in _expand_braces(given)):
         place = name.removesuffix(".*")
-        below = [
-            (key, shown)
-            for key, spellings, shown in offered
-            if any(s.startswith((f"{place}.", f"{place}[")) for s in spellings)
-        ]
-        chosen = (
-            below
-            if group
-            else [(key, shown) for key, spellings, shown in offered if name in spellings]
-        )
+        below = {n for n in offered if _is_below(n, place)}
+        chosen = below if name != place else {name} & offered.keys()
+        accepted |= chosen
         if chosen:
-            keys.update(key for key, _ in chosen)
             continue
-        message = (
-            f"No suggestion for this file is called '{name}', so none was applied "
-            "and nothing was written."
-        )
         holder = next(
             (
-                shown
-                for _, spellings, shown in offered
-                if any(place.startswith((f"{s}.", f"{s}[")) for s in spellings)
+                n
+                for n, changed in offered.items()
+                if any(
+                    p == place or _is_below(p, place) or _is_below(place, p)
+                    for p in changed
+                )
             ),
             None,
         )
-        if below:
-            message += (
-                f" {len(below)} suggestion(s) are below it: use '{name}.*' to "
-                "accept them all."
-            )
+        if place in offered:
+            hint = f" '{place}' is one suggestion: use that name."
+        elif below:
+            hint = f" To accept the {len(below)} below it, use '{name}.*'."
         elif holder is not None:
-            message += f" It is part of the suggestion '{holder}'."
+            hint = f" It is part of the suggestion '{holder}'."
+        elif any(issue.severity == "ERROR" for issue in issues):
+            hint = " The errors in the file can hold suggestions back."
+        else:
+            hint = ""
         unknown.append(
             ValidationResult(
                 status="ERROR",
                 category="VALIDATOR",
                 code="validator.suggestion_not_offered",
                 parameter=name,
-                message=message,
+                message=(
+                    f"No suggestion for this file is called '{name}', so none was "
+                    f"applied and nothing was written.{hint}"
+                ),
                 verdict="incomplete",
                 rule_id="accepted_suggestion",
-            )
+            ).to_issue()
         )
-    return frozenset(keys), unknown
+    return frozenset(accepted), unknown
+
+
+def _is_below(path: str, place: str) -> bool:
+    """Return whether *path* is a position inside *place*."""
+    return path.startswith((f"{place}.", f"{place}["))
+
+
+def _expand_braces(name: str) -> list[str]:
+    """Return the names that ``PLACE.{a, b}`` stands for, or *name* itself."""
+    prefix, brace, rest = name.partition("{")
+    if not brace or not rest.endswith("}"):
+        return [name]
+    return [f"{prefix}{part.strip()}" for part in rest[:-1].split(",")]
+
+
+def accepted_not_applied(names: frozenset[str]) -> Issue:
+    """Return the warning that errors kept the suggestions *names* from the file."""
+    listed = ", ".join(f"'{name}'" for name in sorted(names))
+    return ValidationResult(
+        status="WARNING",
+        category="VALIDATOR",
+        code="validator.suggestion_not_applied",
+        parameter="accept",
+        message=(
+            f"The accepted suggestions were not applied: {listed}. Correct the "
+            "errors in this report first."
+        ),
+        rule_id="accepted_suggestion",
+    ).to_issue()
 
 
 def run_accepted_suggestions(
     yaml_data: dict,
-    names: Sequence[str],
+    accepted: frozenset[str],
     start_date: Optional[str],
     model_year: Optional[int],
     errors: List[ValidationResult],
@@ -1782,27 +1804,17 @@ def run_accepted_suggestions(
     written_paths: Mapping[str, str] | None = None,
     already_reported_paths: frozenset[str] = frozenset(),
 ) -> Tuple[dict, List[ScientificAdjustment], List[ScienceSuggestion]]:
-    """Apply the suggestions that *names* choose, and list the others.
+    """Apply the suggestions called *accepted*, and list the others.
 
-    The chosen suggestions go through the rounds of ``--science-fixes apply``,
-    with the same limit. The suggestions returned are those left afterwards,
-    including any that only the accepted ones brought about. If a name
-    chooses nothing, or an error stops the rounds, nothing is applied and no
-    suggestion is returned.
+    They go through the rounds of ``--science-fixes apply``, with the same
+    limit. The suggestions returned are those left afterwards, including any
+    that only the accepted ones brought about. If an error stops the rounds,
+    nothing is applied and no suggestion is returned.
     """
     options = {
         "written_paths": written_paths,
         "already_reported_paths": already_reported_paths,
     }
-    offered = collect_science_suggestions(
-        yaml_data, start_date, model_year, errors, records, **options
-    )
-    if any(r.status == "ERROR" for r in errors):
-        return yaml_data, [], []
-    accepted, unknown = _match_accepted(offered, names, written_paths)
-    if unknown:
-        errors.extend(unknown)
-        return yaml_data, [], []
     updated, adjustments = _plan_all_scientific_patches(
         yaml_data,
         start_date,
@@ -1815,7 +1827,6 @@ def run_accepted_suggestions(
     assert updated is not None
     if any(r.status == "ERROR" for r in errors):
         return yaml_data, [], []
-    records.clear()
     left = collect_science_suggestions(
         updated, start_date, model_year, errors, records, **options
     )

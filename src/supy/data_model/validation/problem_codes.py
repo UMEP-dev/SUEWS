@@ -356,6 +356,10 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
     "validator.rule_failed": (
         "A validation rule raised an unexpected exception and did not finish."
     ),
+    "validator.suggestion_not_applied": (
+        "The suggestions the user asked to accept were not applied, because "
+        "the file has errors to correct first."
+    ),
     "validator.suggestion_not_offered": (
         "A suggestion the user asked to accept is not one the validator makes "
         "for this file."

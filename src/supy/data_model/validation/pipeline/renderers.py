@@ -437,8 +437,9 @@ def _render_suggested_updates(
     if science_fixes == "suggest":
         lines.append(
             "- Re-run with --science-fixes apply to apply them all to the updated "
-            "YAML, with --accept 'NAME' to apply only the one called NAME below "
-            "(repeat it for more; 'PLACE.*' takes all below PLACE), or with "
+            "YAML, with --accept 'NAME' to apply only what is called NAME after "
+            "\"Accept as:\" (repeat it for more; 'PLACE.{a, b}' takes two, "
+            "'PLACE.*' all below PLACE), or with "
             "--science-fixes off to suppress scientific transformation suggestions."
         )
     lines.extend(_render_grouped_changes(issues))

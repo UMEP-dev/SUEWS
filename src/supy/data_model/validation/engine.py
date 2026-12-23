@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+from functools import partial
 import os
 from pathlib import Path
 import types
@@ -2136,7 +2137,7 @@ def _run_phase_b_in_memory(
     source_path: Path | None,
     science_fixes: str,
     upstream_has_errors: bool,
-    accept: Sequence[str] = (),
+    accepted: frozenset[str] | None = None,
     collect_all: bool = False,
     mode: str = "public",
     base_dir: Path | None = None,
@@ -2147,12 +2148,12 @@ def _run_phase_b_in_memory(
 ) -> tuple[Any, PhaseReport]:
     """Run Phase B scientific checks and optional in-memory adjustments.
 
-    A rule that reads one of *held_paths* is held back. The suggestions named
-    in *accept* are applied: the rules first judge the document as before
+    A rule that reads one of *held_paths* is held back. The suggestions called
+    *accepted* are applied: the rules first judge the document as before
     ``apply``, so that an error a suggestion corrects does not hold it back,
     and then as in ``suggest``, so that one not accepted is still reported.
     """
-    if accept:
+    if accepted is not None:
         science_fixes = "apply"
     if not isinstance(working_data, Mapping):
         return (
@@ -2277,10 +2278,10 @@ def _run_phase_b_in_memory(
     planner_records: list[RuleEvaluationRecord] = []
     if not critical_errors:
         if effective_fixes == "apply":
-            if accept:
+            if accepted is not None:
                 data, adjustments, suggestions = phase_b.run_accepted_suggestions(
                     data,
-                    accept,
+                    accepted,
                     start_date,
                     model_year,
                     adjustment_errors,
@@ -2319,7 +2320,9 @@ def _run_phase_b_in_memory(
                 # Before accepted suggestions, a note can announce a change
                 # that was not accepted; the second pass reports it.
                 pre_fix_infos = [
-                    r for r in rule_results if r.status == "INFO" and not accept
+                    r
+                    for r in rule_results
+                    if r.status == "INFO" and accepted is None
                 ]
                 post_info_keys = {
                     (r.parameter, r.site_index, r.message)
@@ -2399,8 +2402,6 @@ def _run_phase_b_in_memory(
     )
     if has_blocking_result or has_blocking_eval:
         adjustments = []
-        if accept:
-            suggestions = []
         data = thaw_copy(working_data) if isinstance(working_data, Mapping) else {}
 
     if applied_fix_paths_out is not None and adjustments:
@@ -2763,7 +2764,7 @@ class ValidationEngine:
         forcing_norm: str,
         fixes_norm: str,
         continue_on_error: bool,
-        accept: Sequence[str] = (),
+        accepted: frozenset[str] | None = None,
         checkpoint: Any = None,
         preserve_resolved_defaults: bool = False,
         want_document: bool = False,
@@ -2848,7 +2849,7 @@ class ValidationEngine:
                         mode_norm=mode_norm,
                         forcing_norm=forcing_norm,
                         fixes_norm=fixes_norm,
-                        accept=accept,
+                        accepted=accepted,
                         continue_on_error=continue_on_error,
                         checkpoint=checkpoint,
                         preserve_resolved_defaults=preserve_resolved_defaults,
@@ -3055,7 +3056,7 @@ class ValidationEngine:
                 source_path=source_path,
                 science_fixes=fixes_norm,
                 upstream_has_errors=has_errors or bool(clashes),
-                accept=accept,
+                accepted=accepted,
                 collect_all=continue_on_error,
                 mode=mode_norm,
                 base_dir=bound_base_dir,
@@ -3205,10 +3206,6 @@ class ValidationEngine:
         )
         populate_blocked_rules(phases)
 
-        stop = "refused" if refusal is not None else None
-        if any(i.rule_id == "accepted_suggestion" for p in phases for i in p.issues):
-            stop, document, refused_document = "selection", None, None
-
         return (
             ValidationReport(
                 phases=phases,
@@ -3216,7 +3213,7 @@ class ValidationEngine:
                 _render_science_fixes=fixes_norm,
                 resolution_report=resolution_report,
                 _document_error=document_error,
-                _stop=stop,
+                _stop="refused" if refusal is not None else None,
             ),
             PublishedDocument(document, tuple(document_phases))
             if document is not None and document_error is None
@@ -3364,12 +3361,12 @@ def validate(
             )
             report._source_path = source_path
             return report
-        report, document = ValidationEngine()._validate_in_memory(
+        run = partial(
+            ValidationEngine()._validate_in_memory,
             source,
             mode_norm=mode_norm,
             forcing_norm=forcing_norm,
             fixes_norm=fixes_norm,
-            accept=accept,
             continue_on_error=options.continue_on_error,
             checkpoint=options.checkpoint,
             preserve_resolved_defaults=context.preserve_resolved_defaults,
@@ -3379,6 +3376,9 @@ def validate(
             _relations=context.relations,
             _authored_provenance=context.authored_provenance,
         )
+        report, document = run()
+        if accept and report._stop != "unread":
+            report, document = _accept_suggestions(report, document, accept, run)
     except Exception as exc:
         if _context is not None:
             raise
@@ -3390,6 +3390,34 @@ def validate(
     report._render_requested = options.render_document
     report._document = document
     return report
+
+
+def _accept_suggestions(
+    report: ValidationReport,
+    document: PublishedDocument | None,
+    names: Sequence[str],
+    run: Callable[..., tuple[ValidationReport, PublishedDocument | None]],
+) -> tuple[ValidationReport, PublishedDocument | None]:
+    """Return the result of *run* with the suggestions *names* choose applied.
+
+    *report* and *document* are the result with nothing accepted, so the names
+    are judged by what a ``suggest`` run of the same source lists. They are
+    returned, with the reason added, when a name chooses nothing (then
+    without a document) and when errors keep the suggestions from being
+    applied.
+    """
+    accepted, unknown = phase_b.match_accepted(report.issues, names)
+    if unknown:
+        added, document = unknown, None
+        report._stop = "selection"
+    else:
+        updated = run(accepted=accepted)
+        if updated[0].applied_fixes:
+            return updated
+        added = [phase_b.accepted_not_applied(accepted)]
+    last = report.phases[-1]
+    last.issues.extend(replace(issue, phase=last.phase) for issue in added)
+    return report, document
 
 
 def _structural_report(
@@ -3554,9 +3582,12 @@ def validate_config(
     accept : sequence of str, optional
         Names of the suggestions to apply, as ``accept_as`` gives them in the
         findings of an earlier run; the others are listed, not applied. A
-        name that ends in ``.*`` takes every suggestion below that position.
-        If a name matches no suggestion, that is an error in the report and
-        nothing is applied or written. Only with ``science_fixes="suggest"``.
+        name that ends in ``.*`` takes every suggestion below that position,
+        and ``PLACE.{a, b}`` stands for two names. If a name matches no
+        suggestion that this file gets without *accept*, that is an error in
+        the report and nothing is applied or written. If other errors in the
+        file keep the suggestions from being applied, a warning says so. Only
+        with ``science_fixes="suggest"``.
     continue_on_error : bool, default True
         Collect every issue: later checks still run after an earlier one
         reports a blocking error, so one run lists everything to correct.

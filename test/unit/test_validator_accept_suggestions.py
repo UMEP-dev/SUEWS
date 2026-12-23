@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from copy import deepcopy
 from importlib.resources import files
 import json
 import re
@@ -18,6 +19,8 @@ from supy.data_model.validation.engine import (
     validate_config,
 )
 from supy.data_model.validation.pipeline import science_checks
+from supy.data_model.validation.pipeline.orchestrator import publish
+from supy.data_model.validation.pipeline.report_schema import Issue
 
 pytestmark = [
     pytest.mark.unit,
@@ -127,11 +130,14 @@ def test_a_group_takes_what_is_below_it_and_a_name_only_itself(config):
 @pytest.mark.parametrize(
     ("name", "hint"),
     [
-        (f"{STATES}.moon", "nothing was written"),
+        (f"{STATES}.moon", "nothing was written."),
         (f"{PAVED}.tsfc", f"part of the suggestion '{PAVED}'"),
+        (f"{PAVED}.temperature[0]", f"part of the suggestion '{PAVED}'"),
+        (f"{PAVED}.soilstore", "nothing was written."),
+        (f"{PAVED}.*", f"'{PAVED}' is one suggestion"),
         (STATES, f"use '{STATES}.*'"),
-        ("sites[1].*", "nothing was written"),
-        ("", "nothing was written"),
+        ("sites[1].*", "nothing was written."),
+        ("", "nothing was written."),
     ],
 )
 def test_a_name_with_no_suggestion_stops_all(config, name, hint):
@@ -140,8 +146,50 @@ def test_a_name_with_no_suggestion_stops_all(config, name, hint):
     assert error["code"] == "validator.suggestion_not_offered"
     assert f"'{name}'" in error["message"]
     assert hint in error["message"]
+    if hint == "nothing was written.":
+        assert error["message"].endswith(hint)
     assert not _applied(report)
+    assert _names(report) == _names(validate_config(config))
     assert not report.is_valid
+
+
+def test_the_names_in_the_text_report_can_be_pasted(config_file):
+    text = validate(config_file).to_text()
+    pasted = re.findall(r"Accept as: (.+)", text)
+    assert any("{" in line for line in pasted)
+    names = _names(validate_config(config_file))
+    accepted, unknown = science_checks.match_accepted(
+        validate_config(config_file).issues, pasted
+    )
+    assert accepted == set(names)
+    assert not unknown
+
+
+def test_a_group_of_site_1_leaves_site_10_alone():
+    issues = [
+        Issue(
+            phase="B",
+            severity="SUGGESTION",
+            code="initial_state.seasonal_value",
+            message="",
+            changes=({"yaml_path": f"sites[{i}].a.x", "suggested_value": 1},),
+            accept_as=f"sites[{i}].a",
+        )
+        for i in (1, 10)
+    ]
+    accepted, unknown = science_checks.match_accepted(issues, ["sites[1].*"])
+    assert accepted == {"sites[1].a"}
+    assert not unknown
+
+
+def test_dry_run_takes_the_same_names(config_file):
+    run = lambda name: CliRunner().invoke(  # noqa: E731
+        cli, [str(config_file), "--dry-run", "--accept", name, "--format", "json"]
+    )
+    assert run(PAVED).exit_code == 0
+    result = run(f"{STATES}.moon")
+    assert result.exit_code == 1
+    assert "validator.suggestion_not_offered" in result.output
 
 
 def test_command_line(config_file):
@@ -178,11 +226,49 @@ def test_an_error_that_a_suggestion_corrects_can_be_accepted(config):
     assert not _errors(report)
     assert [f["yaml_path"] for f in _applied(report)] == [f"{EMISSIONS}.enddls"]
 
-    # Left alone, it stops the others from being applied, as an error does today.
-    report = validate_config(config, accept=[PAVED])
-    assert _names(report) == [f"{EMISSIONS}.enddls"]
-    assert _errors(report)
-    assert not _applied(report)
+
+def test_a_group_takes_only_what_the_report_lists(config):
+    """The error holds the other suggestions back, so they appear afterwards."""
+    config["sites"][0]["properties"]["anthropogenic_emissions"]["enddls"] = None
+    assert _names(validate_config(config)) == [f"{EMISSIONS}.enddls"]
+    report = validate_config(config, accept=["sites[0].properties.*"])
+    assert [f["yaml_path"] for f in _applied(report)] == [f"{EMISSIONS}.enddls"]
+    assert {"sites[0].properties.stebbs", PAVED} <= set(_names(report))
+
+
+def _with_wrong_latitude(config):
+    config["sites"][0]["properties"]["lat"] = 200
+
+
+def _with_two_sites_on_one_grid(config):
+    config["sites"].append(deepcopy(config["sites"][0]))
+
+
+@pytest.mark.parametrize(
+    "break_file", [_with_wrong_latitude, _with_two_sites_on_one_grid]
+)
+def test_an_unrelated_error_does_not_hide_the_request(config, tmp_path, break_file):
+    break_file(config)
+    path = tmp_path / "my.yml"
+    path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    before = validate_config(path)
+
+    report = publish(
+        validate(path, ValidationOptions(render_document=True, accept=["moon"]))
+    ).report
+    codes = [e["code"] for e in _errors(report)]
+    assert codes == [e["code"] for e in _errors(before)] + [
+        "validator.suggestion_not_offered"
+    ]
+    assert _names(report) == _names(before)
+    assert [p.name for p in tmp_path.iterdir()] == ["my.yml"]
+
+    for name in _names(before)[:1]:
+        report = validate_config(path, accept=[name])
+        (note,) = [f for f in report.findings if f["code"].endswith("not_applied")]
+        assert f"'{name}'" in note["message"]
+        assert not _applied(report)
+        assert _names(report) == _names(before)
 
 
 def test_a_suggestion_that_only_appears_afterwards_is_listed(config, monkeypatch):
@@ -210,6 +296,12 @@ def test_accept_needs_suggest(config, science_fixes):
         validate_config(config, science_fixes=science_fixes, accept=[PAVED])
     with pytest.raises(TypeError, match="as strings"):
         validate_config(config, accept=[1])
+
+
+def test_accept_needs_the_scientific_checks(config_file):
+    options = ValidationOptions(structural_schema={}, accept=(PAVED,))
+    with pytest.raises(ValueError, match="cannot be combined with accept"):
+        validate(config_file, options)
 
 
 def test_one_string_is_one_name(config):

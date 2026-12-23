@@ -974,10 +974,6 @@ def rewrite_written_paths(
                 }
                 for change in issue.changes
             )
-            if issue.accept_as is not None:
-                issue.accept_as = rewrite_path(
-                    issue.accept_as, written_paths, site_index=issue.site_index
-                )
             if not issue.yaml_path or issue.rule_id in _WRITTEN_PATH_RULES:
                 continue
             rewritten = rewrite_path(

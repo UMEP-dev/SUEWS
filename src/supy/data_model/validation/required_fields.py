@@ -545,8 +545,8 @@ DAY_PROFILE_DAYS: tuple[str, ...] = ("working_day", "holiday")
 #   ``rho_cp`` when they are given, for the diagnostic surface temperature
 #   (``suews_update_tsurf_dyohm``). Which surfaces each method reads is
 #   ``SUEWSConfig._surface_thermal_layer_contract``. A missing array is
-#   refused under EHC; under the DyOHM family only the building arrays are
-#   required so far (``DYOHM_BUILDING_LAYERS_REQUIRED``);
+#   refused under EHC and the DyOHM family (gh#3093), the building arrays of
+#   DyOHM through ``DYOHM_BUILDING_LAYERS_REQUIRED``;
 # - the roof and wall ``thermal_layers`` when EHC resolves the facets (EHC
 #   with SPARTACUS), every layer;
 # - ``initial_states.<surface>.tsfc`` under every method (the surface energy
@@ -661,7 +661,6 @@ _RSL_VARIABLE = (
     "``model.physics.roughness_sublayer`` is set explicitly to "
     f"``{option_text('roughness_sublayer', 2)}``"
 )
-_DYOHM_BUILDING = _option("storage_heat", DYOHM_BUILDING_METHODS)
 _SNOW_ENABLED = _option("snow_use", (1,))
 _FACETS_RESOLVED = (
     _option("storage_heat", (EHC_STORAGE_HEAT_METHOD,))
@@ -903,8 +902,9 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
     "BsoilProperties": _soil_conditions(_BSOIL_PRESENT),
     "ThermalLayers": dict.fromkeys(
         DYOHM_BUILDING_LAYERS_REQUIRED,
-        "used as the building layers (``land_cover.bldgs.thermal_layers``) "
-        f"and {_DYOHM_BUILDING}",
+        "``model.physics.storage_heat`` reads the layers of the surface: ``ehc`` "
+        "and ``dyohm`` read those of every surface, ``dyohm_building`` those of "
+        "``bldgs`` only and ``stebbs`` those of every surface except ``bldgs``",
     ),
     # Roof and wall layers share the base model's field, so the condition is
     # recorded on all three reference pages (gh#2575).

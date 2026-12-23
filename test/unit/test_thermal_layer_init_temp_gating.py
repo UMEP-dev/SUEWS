@@ -219,11 +219,14 @@ def test_ohm_accepts_omitted_diagnostic_arrays(anchors):
     assert isinstance(SUEWSConfig.from_dict(data), SUEWSConfig)
 
 
-def test_dyohm_non_building_omitted_array_not_yet_required(anchors):
-    """Only the DyOHM building arrays are required so far; see the PR record."""
+def test_dyohm_rejects_omitted_array_outside_the_buildings(anchors):
+    """The run stops on it, so loading refuses it (gh#3093)."""
     data = copy.deepcopy(anchors[DYOHM])
     _node(data, f"{LC}.grass.thermal_layers").pop("k")
-    assert isinstance(SUEWSConfig.from_dict(data), SUEWSConfig)
+    with pytest.raises(
+        ValueError, match=re.escape("land_cover.grass.thermal_layers.k is missing")
+    ):
+        SUEWSConfig.from_dict(data)
 
 
 def test_ehc_rejects_omitted_array(anchors):

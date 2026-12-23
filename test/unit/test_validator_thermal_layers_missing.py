@@ -1,0 +1,190 @@
+"""Thermal layers that the storage heat scheme reads must be there (gh#3093).
+
+Each case changes the packaged sample. The first group is the issue's own; the
+second was written from the issue alone, by an agent that had not seen the code.
+"""
+
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+from edited_sample import edit, sample_with
+import pytest
+
+from supy.data_model import SUEWSConfig
+from supy.data_model.validation import validate_config
+
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.cfg,
+    pytest.mark.contract("C-VALID"),
+]
+
+COVER = "sites[0].properties.land_cover"
+LISTS = ("dz", "k", "rho_cp")
+
+
+def _scheme(name: str) -> dict[str, Any]:
+    return {"model.physics.storage_heat": name, "model.physics.ohm_inc_qf": "exclude"}
+
+
+DYOHM = _scheme("dyohm")
+DYOHM_BUILDING = _scheme("dyohm_building")
+EHC = {"model.physics.storage_heat": "ehc"}
+STEBBS = {
+    "model.physics.net_radiation": {"spartacus": {"ldown": "air"}},
+    **_scheme("stebbs"),
+    "model.physics.stebbs.enabled": True,
+}
+
+
+def _layers(surface: str, name: str = "") -> str:
+    return f"{COVER}.{surface}.thermal_layers" + (f".{name}" if name else "")
+
+
+def _all(*surfaces: str) -> set[str]:
+    return {_layers(surface, name) for surface in surfaces for name in LISTS}
+
+
+def _missing_layers(config: dict[str, Any], mode: str) -> set[str]:
+    report = validate_config(config, mode=mode, forcing="off", science_fixes="suggest")
+    return {
+        issue.yaml_path
+        for issue in report.issues
+        if issue.severity == "ERROR"
+        and issue.yaml_path
+        and ".thermal_layers" in issue.yaml_path
+    }
+
+
+CASES = [
+    # The examples and the edge cases of the issue.
+    pytest.param(DYOHM, set(), "public", id="dyohm, all there"),
+    pytest.param(
+        {**DYOHM_BUILDING, _layers("paved"): ...},
+        set(),
+        "public",
+        id="dyohm_building does not read paved",
+    ),
+    pytest.param(
+        {**DYOHM, _layers("paved"): ..., _layers("water"): ...},
+        _all("paved", "water"),
+        "public",
+        id="dyohm, two blocks",
+    ),
+    pytest.param(
+        {**DYOHM, _layers("grass", "k"): ...},
+        {_layers("grass", "k")},
+        "public",
+        id="dyohm, one list",
+    ),
+    pytest.param(
+        {**STEBBS, _layers("paved"): ...}, _all("paved"), "dev", id="stebbs, one block"
+    ),
+    pytest.param({_layers("paved"): ...}, set(), "public", id="ohm"),
+    pytest.param(
+        {
+            **DYOHM,
+            _layers("paved"): ...,
+            f"{COVER}.paved.sfr": 0.0,
+            f"{COVER}.bldgs.sfr": 0.81,
+        },
+        _all("paved"),
+        "public",
+        id="dyohm, an absent surface",
+    ),
+    # A block set to null is refused as a whole, whatever the scheme.
+    pytest.param(
+        {**DYOHM, _layers("water"): None},
+        {_layers("water")},
+        "public",
+        id="dyohm, null block",
+    ),
+    # Independent examples.
+    pytest.param(
+        {**EHC, _layers("bldgs", "rho_cp"): ..., _layers("water", "dz"): ...},
+        {_layers("bldgs", "rho_cp"), _layers("water", "dz")},
+        "public",
+        id="ehc, two lists",
+    ),
+    pytest.param(
+        {**DYOHM, _layers("evetr"): ..., _layers("bsoil", "k"): None},
+        _all("evetr") | {_layers("bsoil", "k")},
+        "public",
+        id="dyohm, a block and a null",
+    ),
+    pytest.param(
+        {
+            **DYOHM_BUILDING,
+            _layers("bldgs"): {},
+            _layers("grass"): None,
+            _layers("water", "k"): ...,
+        },
+        _all("bldgs") | {_layers("grass")},
+        "public",
+        id="dyohm_building, only the buildings count",
+    ),
+    pytest.param(
+        {
+            **DYOHM_BUILDING,
+            f"{COVER}.bldgs.sfr": 0.0,
+            f"{COVER}.paved.sfr": 0.81,
+            _layers("bldgs", "dz"): None,
+        },
+        {_layers("bldgs", "dz")},
+        "public",
+        id="dyohm_building, no buildings",
+    ),
+    pytest.param(
+        {**STEBBS, _layers("bldgs"): ...}, set(), "dev", id="stebbs, bldgs not read"
+    ),
+    pytest.param(
+        {
+            **STEBBS,
+            _layers("water"): ...,
+            _layers("bldgs", "k"): None,
+            _layers("evetr", "rho_cp"): ...,
+        },
+        _all("water") | {_layers("evetr", "rho_cp")},
+        "dev",
+        id="stebbs, bldgs against the others",
+    ),
+    pytest.param(
+        {
+            "model.physics.net_radiation": {"spartacus": {"ldown": "air"}},
+            "model.physics.stebbs.enabled": True,
+            _layers("grass"): ...,
+            _layers("water", "k"): None,
+        },
+        set(),
+        "dev",
+        id="ohm beside stebbs",
+    ),
+]
+
+
+@pytest.mark.parametrize(("edits", "missing", "mode"), CASES)
+def test_a_missing_list_is_an_error_where_the_scheme_reads_it(
+    edits: dict[str, Any], missing: set[str], mode: str
+) -> None:
+    assert _missing_layers(sample_with(edits), mode) == missing
+
+
+def test_each_site_is_checked() -> None:
+    config = sample_with(DYOHM)
+    second = copy.deepcopy(config["sites"][0])
+    second.update(name="KCL2", gridiv=2)
+    config["sites"].append(second)
+    dectr = _layers("dectr", "k").replace("sites[0]", "sites[1]")
+    edit(config, {_layers("bsoil", "dz"): ..., dectr: ...})
+
+    assert _missing_layers(config, "public") == {_layers("bsoil", "dz"), dectr}
+
+
+@pytest.mark.parametrize("scheme", [DYOHM, STEBBS], ids=["dyohm", "stebbs"])
+def test_loading_refuses_the_file_too(scheme: dict[str, Any]) -> None:
+    config = sample_with({**scheme, _layers("paved", "k"): ...})
+
+    with pytest.raises(ValueError, match=r"paved\.thermal_layers\.k is missing"):
+        SUEWSConfig.from_dict(config)

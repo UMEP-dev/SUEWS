@@ -8,6 +8,9 @@ This script draws such combinations and checks three things for each run:
 2. near-surface output is plausible, unless SUEWS itself calls that step doubtful;
 3. the run does not stop.
 
+It looks for errors that SUEWS does not report. Values that SUEWS does call
+doubtful are no fault here, but a run with many of them gets a line of its own.
+
 Run it from a checkout with SuPy installed::
 
     python scripts/suews/random_configuration_check.py              # today's seeds
@@ -56,10 +59,9 @@ SPIN_UP_STEPS = 72  # six hours for the initial temperatures to settle
 MAX_ITERATIONS = 60  # passes for the surface temperature
 # The kernel's own statements that a step is doubtful. Other entries of its
 # warning log, such as notes on interpolation, say nothing about the results.
-DOUBTFUL = (
-    "surface temperature iteration did not converge",
-    "T2 is further from the forcing air temperature",
-)
+NOT_CONVERGED = "surface temperature iteration did not converge"
+T2_WARNING = "T2 is further from the forcing air temperature"
+UNCONVERGED_SHARE = 0.1  # of the steps, from which a run is worth a line
 WARNING_LOG_SIZE = 512  # entries the kernel keeps per run
 
 
@@ -564,31 +566,48 @@ def run_configuration(drawn: Configuration) -> tuple[pd.DataFrame, pd.DataFrame]
     return result.df.loc[1].astype(float), result.kernel_warnings
 
 
-def _doubted_steps(
-    times: pd.DatetimeIndex, iterations: pd.Series, kernel_warnings: pd.DataFrame
-) -> tuple[np.ndarray, np.ndarray]:
-    """Find the steps that SUEWS calls doubtful, and those its full log leaves open."""
-    logged = pd.DatetimeIndex(kernel_warnings["datetime"])
-    doubtful = kernel_warnings["message"].str.startswith(DOUBTFUL).to_numpy(dtype=bool)
-    doubted = times.isin(logged[doubtful]) | (iterations >= MAX_ITERATIONS).to_numpy()
-    if len(logged) < WARNING_LOG_SIZE:
-        return doubted, np.zeros(len(times), dtype=bool)
-    return doubted, np.asarray(times >= logged.max())
+@dataclass(frozen=True)
+class DoubtfulSteps:
+    """The steps after spin-up that SUEWS itself calls doubtful."""
+
+    judged: np.ndarray  # the surface temperature converged: all output counts
+    t2_judged: np.ndarray  # ... and SUEWS stands by T2 too
+
+    @classmethod
+    def find(
+        cls,
+        times: pd.DatetimeIndex,
+        iterations: pd.Series,
+        kernel_warnings: pd.DataFrame,
+    ) -> DoubtfulSteps:
+        """Read them from the warning log and from the number of passes."""
+        logged = pd.DatetimeIndex(kernel_warnings["datetime"])
+        messages = kernel_warnings["message"].str
+
+        def warned(message: str) -> np.ndarray:
+            return times.isin(logged[messages.startswith(message).to_numpy(dtype=bool)])
+
+        judged = (
+            (np.arange(len(times)) >= SPIN_UP_STEPS)
+            & (iterations < MAX_ITERATIONS).to_numpy()
+            & ~warned(NOT_CONVERGED)
+        )
+        t2_judged = judged & ~warned(T2_WARNING)
+        if len(logged) >= WARNING_LOG_SIZE:  # later warnings about T2 are missing
+            t2_judged &= np.asarray(times < logged.max())
+        return cls(judged, t2_judged)
 
 
 def _check_near_surface(
     drawn: Configuration,
     fluxes: pd.DataFrame,
-    iterations: pd.Series,
-    kernel_warnings: pd.DataFrame,
+    steps: DoubtfulSteps,
     record: Callable[[str, pd.Series, float, str], None],
 ) -> None:
     """Judge near-surface output in the steps that SUEWS does not call doubtful."""
-    doubted, open_ended = _doubted_steps(fluxes.index, iterations, kernel_warnings)
-    judged = (np.arange(len(fluxes)) >= SPIN_UP_STEPS) & ~doubted
-    values = fluxes[judged]
-    weather = drawn.forcing[judged].set_index(values.index)
-    ceiling = WIND_RATIO * weather["U"] + WIND_FLOOR
+    weather = drawn.forcing.set_index(fluxes.index)
+    values = fluxes[steps.judged]
+    ceiling = WIND_RATIO * weather["U"][steps.judged] + WIND_FLOOR
     record(
         "U10 near forcing wind",
         values["U10"] - values["U10"].clip(0.0, ceiling),
@@ -597,9 +616,15 @@ def _check_near_surface(
     )
     for flux in ("QH", "QE"):
         record(f"{flux} within range", values[flux], TURBULENT_FLUX, "W m-2")
-    # Once the log is full, a warning about T2 can be missing.
-    values, weather = values[~open_ended[judged]], weather[~open_ended[judged]]
-    record("T2 near air temperature", values["T2"] - weather["Tair"], T2_DEPARTURE, "K")
+    # RH2 follows from T2, so a warning about T2 covers both. SUEWS warns beyond
+    # the same limit: this check fails when that warning is missing.
+    values = fluxes[steps.t2_judged]
+    record(
+        "T2 near air temperature",
+        values["T2"] - weather["Tair"][steps.t2_judged],
+        T2_DEPARTURE,
+        "K",
+    )
     record(
         "RH2 within 0-100 %",
         values["RH2"] - values["RH2"].clip(0.0, 100.0),
@@ -608,10 +633,33 @@ def _check_near_surface(
     )
 
 
+def describe_doubtful(
+    drawn: Configuration, output: pd.DataFrame, kernel_warnings: pd.DataFrame
+) -> str:
+    """Say how much of a run SUEWS calls doubtful, or nothing if it is little."""
+    fluxes = output["SUEWS"]
+    steps = DoubtfulSteps.find(fluxes.index, output["debug"]["iter"], kernel_warnings)
+    settled = len(fluxes) - SPIN_UP_STEPS
+    parts = []
+    unconverged = settled - int(steps.judged.sum())
+    if unconverged > UNCONVERGED_SHARE * settled:
+        parts.append(f"{unconverged} of {settled} steps did not converge")
+    departure = (fluxes["T2"] - drawn.forcing["Tair"].to_numpy()).iloc[SPIN_UP_STEPS:]
+    far = int((departure.abs() > T2_DEPARTURE).sum())
+    if far:
+        largest = departure[departure.abs().idxmax()]
+        parts.append(
+            f"T2 as far as {largest:.1f} K from the air temperature ({far} steps)"
+        )
+    return "; ".join(parts)
+
+
 def check_output(
     drawn: Configuration, output: pd.DataFrame, kernel_warnings: pd.DataFrame
 ) -> dict[str, str]:
     """Return the checks that fail, each with its worst value."""
+    if len(output) != len(drawn.forcing):
+        return {"run stopped": f"{len(output)} of {len(drawn.forcing)} steps in output"}
     fluxes, debug, snow = output["SUEWS"], output["debug"], drawn.options["snow"]
     fractions = drawn.fractions
     present = [
@@ -679,21 +727,44 @@ def check_output(
     record("water budget", (stored.diff() - supplied).iloc[1:], WATER_TOLERANCE, "mm")
     record("runoff is not negative", fluxes["RO"].clip(upper=0.0), 1e-9, "mm")
 
-    _check_near_surface(drawn, fluxes, debug["iter"], kernel_warnings, record)
+    steps = DoubtfulSteps.find(fluxes.index, debug["iter"], kernel_warnings)
+    _check_near_surface(drawn, fluxes, steps, record)
     return failures
 
 
-def check_seed(seed: int) -> tuple[int, dict, dict[str, str]]:
-    """Draw, run and check one seed."""
+@dataclass(frozen=True)
+class SeedResult:
+    """What the check found out about one seed."""
+
+    seed: int
+    options: dict
+    failures: dict[str, str]
+    doubtful: str = ""
+
+
+def _describe_error(error: Exception) -> str:
+    return " ".join(f"{type(error).__name__}: {error}".split())[:400]
+
+
+def check_seed(seed: int) -> SeedResult:
+    """Draw, run and check one seed; no error of one seed ends the sweep."""
     warnings.filterwarnings("ignore")
     logging.disable(logging.CRITICAL)
-    drawn = draw_configuration(seed, _SAMPLE or None)
+    options: dict = {}
     try:
-        output, kernel_warnings = run_configuration(drawn)
-    except Exception as error:  # any stop is a finding
-        message = " ".join(f"{type(error).__name__}: {error}".split())
-        return seed, drawn.options, {"run stopped": message[:400]}
-    return seed, drawn.options, check_output(drawn, output, kernel_warnings)
+        drawn = draw_configuration(seed, _SAMPLE or None)
+        options = drawn.options
+        try:
+            output, kernel_warnings = run_configuration(drawn)
+        except Exception as error:  # any stop is a finding
+            return SeedResult(seed, options, {"run stopped": _describe_error(error)})
+        failures = check_output(drawn, output, kernel_warnings)
+        if "run stopped" in failures:
+            return SeedResult(seed, options, failures)
+        doubtful = describe_doubtful(drawn, output, kernel_warnings)
+        return SeedResult(seed, options, failures, doubtful)
+    except Exception as error:  # an error of this script, not of the run
+        return SeedResult(seed, options, {"check stopped": _describe_error(error)})
 
 
 _SAMPLE: tuple = ()
@@ -706,9 +777,7 @@ def _initialise_worker() -> None:
     _SAMPLE = _sample_inputs()
 
 
-def check_seeds(
-    seeds: Iterable[int], jobs: int
-) -> Iterator[tuple[int, dict, dict[str, str]]]:
+def check_seeds(seeds: Iterable[int], jobs: int) -> Iterator[SeedResult]:
     """Check the seeds in parallel; a run that kills its process counts as stopped."""
     # Each worker imports SuPy itself, so that no kernel state is inherited.
     context = multiprocessing.get_context("spawn")
@@ -734,7 +803,8 @@ def check_seeds(
                 yield worker.submit(check_seed, seed).result()
             except BrokenProcessPool:
                 options = draw_configuration(seed).options
-                yield seed, options, {"run stopped": "the process of this run died"}
+                died = {"run stopped": "the process of this run died"}
+                yield SeedResult(seed, options, died)
 
 
 def known_issues(options: dict, check: str) -> list[int]:
@@ -768,10 +838,12 @@ def main(arguments: list[str] | None = None) -> int:
     print(f"Seeds {first} to {seeds[-1]}")
 
     new = known = 0
-    for seed, drawn, failures in check_seeds(seeds, options.jobs):
-        unknown = {}
-        for check, detail in failures.items():
-            issues = known_issues(drawn, check)
+    for result in check_seeds(seeds, options.jobs):
+        seed, unknown = result.seed, {}
+        if result.doubtful:
+            print(f"[doubtful] seed {seed}: {result.doubtful}", flush=True)
+        for check, detail in result.failures.items():
+            issues = known_issues(result.options, check)
             if issues:
                 known += 1
                 numbers = ", ".join(f"#{issue}" for issue in issues)
@@ -780,7 +852,7 @@ def main(arguments: list[str] | None = None) -> int:
                 unknown[check] = detail
         if unknown:
             new += 1
-            print(f"[X] seed {seed}: {drawn}")
+            print(f"[X] seed {seed}: {result.options}")
             for check, detail in unknown.items():
                 print(f"    {check}: {detail}")
             print(

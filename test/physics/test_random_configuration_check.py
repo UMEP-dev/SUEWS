@@ -23,10 +23,6 @@ pytestmark = [
 CLEAN_SEED = 20261224000
 # A site with deep snow and neither irrigation nor open water, whose budgets close.
 SNOW_SEED = 20261224332
-NO_WARNINGS = pd.DataFrame({
-    "datetime": pd.Series(dtype="datetime64[ns]"),
-    "message": pd.Series(dtype=str),
-})
 T2_WARNING = (
     "T2 is further from the forcing air temperature than the wind normally explains"
 )
@@ -90,6 +86,7 @@ def test_clean_output_passes(clean_run, snow_run):
         ("SUEWS", "Irr", 0.01, {"reported irrigation"}),
         ("SUEWS", "T2", 30.0, {"T2 near air temperature"}),
         ("SUEWS", "RH2", 200.0, {"RH2 within 0-100 %"}),
+        ("SUEWS", "RH2", -200.0, {"RH2 within 0-100 %"}),
         ("SUEWS", "U10", 100.0, {"U10 near forcing wind"}),
         ("SUEWS", "QH", float("nan"), {"heat budget", "QH within range"}),
         (
@@ -125,11 +122,30 @@ def test_planted_error_in_the_snow_water_budget_is_reported(
     assert set(sweep.check_output(drawn, broken, kernel_warnings)) == {"water budget"}
 
 
-def test_step_that_suews_calls_doubtful_is_not_a_silent_fault(clean_run):
+def test_t2_warning_excuses_only_temperature_and_humidity(clean_run):
     drawn, output, _ = clean_run
-    broken = _plant(output, "SUEWS", "T2", 30.0)
     warned = _warnings(output, T2_WARNING, [-1])
+    broken = _plant(output, "SUEWS", "T2", 300.0)
     assert sweep.check_output(drawn, broken, warned) == {}
+    # not silent, but not hidden either
+    assert "T2 as far as" in sweep.describe_doubtful(drawn, broken, warned)
+    broken = _plant(output, "SUEWS", "U10", 100.0)
+    assert set(sweep.check_output(drawn, broken, warned)) == {"U10 near forcing wind"}
+
+
+def test_step_that_did_not_converge_is_not_a_silent_fault(clean_run):
+    drawn, output, kernel_warnings = clean_run
+    broken = _plant(output, "SUEWS", "U10", 100.0)
+    warned = _warnings(output, sweep.NOT_CONVERGED, [-1])
+    assert sweep.check_output(drawn, broken, warned) == {}
+    broken["debug", "iter"] = float(sweep.MAX_ITERATIONS)
+    assert sweep.check_output(drawn, broken, kernel_warnings) == {}
+    doubtful = sweep.describe_doubtful(drawn, broken, kernel_warnings)
+    assert "1080 of 1080 steps did not converge" in doubtful
+
+
+def test_ordinary_run_is_not_called_doubtful(clean_run):
+    assert not sweep.describe_doubtful(*clean_run)
 
 
 def test_other_kernel_messages_do_not_hide_an_error(clean_run):
@@ -159,9 +175,28 @@ def test_stopped_run_is_a_failure(monkeypatch):
         raise RuntimeError("kernel stopped")
 
     monkeypatch.setattr(sweep, "run_configuration", stop)
-    seed, _, failures = sweep.check_seed(CLEAN_SEED)
-    assert seed == CLEAN_SEED
-    assert failures == {"run stopped": "RuntimeError: kernel stopped"}
+    result = sweep.check_seed(CLEAN_SEED)
+    assert result.seed == CLEAN_SEED
+    assert result.failures == {"run stopped": "RuntimeError: kernel stopped"}
+
+
+def test_run_that_ends_early_is_a_failure(monkeypatch, clean_run):
+    _, output, kernel_warnings = clean_run
+    short = (output.iloc[:500], kernel_warnings)
+    monkeypatch.setattr(sweep, "run_configuration", lambda drawn: short)
+    result = sweep.check_seed(CLEAN_SEED)
+    assert result.failures == {"run stopped": "500 of 1152 steps in output"}
+
+
+def test_error_of_the_check_itself_names_its_seed(monkeypatch):
+    def refuse(seed, sample):
+        raise KeyError("no such option")
+
+    monkeypatch.setattr(sweep, "draw_configuration", refuse)
+    result = sweep.check_seed(7)
+    assert result.seed == 7
+    assert result.failures == {"check stopped": "KeyError: 'no such option'"}
+    assert sweep.known_issues(result.options, "check stopped") == []
 
 
 @pytest.mark.parametrize(
@@ -173,39 +208,76 @@ def test_stopped_run_is_a_failure(monkeypatch):
     ],
 )
 def test_exit_status_tells_new_from_known_faults(monkeypatch, capsys, failures, status):
-    result = (7, {"weather": "calm"}, failures)
+    result = sweep.SeedResult(7, {"weather": "calm"}, failures, "many steps")
     monkeypatch.setattr(sweep, "check_seeds", lambda seeds, jobs: iter([result]))
     assert sweep.main(["--seed", "7", "--count", "1"]) == status
-    assert ("--seed 7 --count 1" in capsys.readouterr().out) == bool(status)
+    printed = capsys.readouterr().out
+    assert "[doubtful] seed 7: many steps" in printed
+    assert ("--seed 7 --count 1" in printed) == bool(status)
 
 
 def _die_on_one_seed(seed):
     """Stand in for ``check_seed``: seed 2 kills its process."""
     if seed == 2:
         os._exit(1)
-    return seed, {}, {}
+    return sweep.SeedResult(seed, {}, {})
 
 
 def test_run_that_kills_its_process_is_named(monkeypatch):
     monkeypatch.setattr(sweep, "check_seed", _die_on_one_seed)
-    results = {seed: failures for seed, _, failures in sweep.check_seeds([1, 2, 3], 2)}
+    results = {found.seed: found.failures for found in sweep.check_seeds([1, 2, 3], 2)}
     assert results == {1: {}, 2: {"run stopped": "the process of this run died"}, 3: {}}
 
 
-def test_known_fault_needs_its_own_kind_of_configuration():
-    calm, windy = {"weather": "calm"}, {"weather": "windy"}
-    assert sweep.known_issues(calm, "U10 near forcing wind") == [3195]
-    assert sweep.known_issues(windy, "U10 near forcing wind") == []
-    assert sweep.known_issues(calm, "heat budget") == []
+# For each known fault: a check, a configuration that its issue describes, and
+# single changes that take the configuration out of it.
+FOREST = [0.1, 0.0, 0.5, 0.0, 0.4, 0.0, 0.0]
+TOWN = [0.2, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0]
+LAKE = [0.1, 0.0, 0.0, 0.0, 0.4, 0.0, 0.5]
+KNOWN = [
+    (
+        3162,
+        "water budget",
+        {"snow": True, "irrigated": True, "fractions": TOWN},
+        [{"snow": False}, {"irrigated": False}],
+    ),
+    (
+        1927,
+        "water budget",
+        {"snow": True, "irrigated": False, "fractions": LAKE},
+        [{"snow": False}, {"fractions": TOWN}],
+    ),
+    (
+        3133,
+        "surfaces sum to QN",
+        {"radiation": "spartacus", "fractions": FOREST},
+        [{"radiation": "narp"}, {"fractions": TOWN}, {"fractions": LAKE}],
+    ),
+    (
+        3194,
+        "QH within range",
+        {"storage": "dyohm", "weather": "windy", "fractions": TOWN},
+        [{"storage": "ohm"}, {"weather": "as is"}, {"fractions": LAKE}],
+    ),
+    (
+        3165,
+        "run stopped",
+        {"roughness": "macdonald", "frontal_area": "modelled", "fractions": TOWN},
+        [{"roughness": "fixed"}, {"frontal_area": "observed"}, {"fractions": LAKE}],
+    ),
+    (3195, "U10 near forcing wind", {"weather": "calm"}, [{"weather": "as is"}]),
+]
 
 
-def test_known_stop_needs_a_dense_site_with_modelled_frontal_area():
-    dense = {
-        "roughness": "macdonald",
-        "frontal_area": "modelled",
-        "fractions": [0.2, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0],
-    }
-    assert sweep.known_issues(dense, "run stopped") == [3165]
-    assert (
-        sweep.known_issues({**dense, "frontal_area": "observed"}, "run stopped") == []
-    )
+def test_every_known_fault_has_a_case():
+    assert {case[0] for case in KNOWN} == {fault.issue for fault in sweep.KNOWN_FAULTS}
+
+
+@pytest.mark.parametrize(("issue", "check", "options", "changes"), KNOWN)
+def test_known_fault_covers_only_what_its_issue_describes(
+    issue, check, options, changes
+):
+    assert sweep.known_issues(options, check) == [issue]
+    assert sweep.known_issues(options, "heat budget") == []
+    for change in changes:
+        assert sweep.known_issues({**options, **change}, check) == []

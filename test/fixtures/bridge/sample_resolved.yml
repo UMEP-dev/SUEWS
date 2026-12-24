@@ -5005,24 +5005,26 @@ sites:
                 not in SUEWS-database'
           k:
             value:
-            - 1.2
-            - 1.1
-            - 1.1
-            - 1.5
-            - 1.6
+            - 0.57
+            - 0.57
+            - 0.57
+            - 0.57
+            - 0.57
             ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
+              desc: 'Unreferenced: thermal conductivity of liquid water as in the
+                CLM5.0 Technical Note, Table 2.7 (all layers lie in the 20 m of water);
                 not in SUEWS-database'
           rho_cp:
             value:
-            - 1900000.0
-            - 1100000.0
-            - 1100000.0
-            - 1500000.0
-            - 1600000.0
+            - 4188000.0
+            - 4188000.0
+            - 4188000.0
+            - 4188000.0
+            - 4188000.0
             ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
+              desc: 'Unreferenced: specific heat capacity (4188 J kg-1 K-1) times
+                density (1000 kg m-3) of liquid water as in the CLM5.0 Technical Note,
+                Table 2.7; not in SUEWS-database'
         irrigation_fraction:
           value: 0.0
           ref:
@@ -10866,24 +10868,26 @@ _yaml_raw:
                   not in SUEWS-database'
             k:
               value:
-              - 1.2
-              - 1.1
-              - 1.1
-              - 1.5
-              - 1.6
+              - 0.57
+              - 0.57
+              - 0.57
+              - 0.57
+              - 0.57
               ref:
-                desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                  not in SUEWS-database'
+                desc: 'Unreferenced: thermal conductivity of liquid water as in the
+                  CLM5.0 Technical Note, Table 2.7 (all layers lie in the 20 m of
+                  water); not in SUEWS-database'
             rho_cp:
               value:
-              - 1900000.0
-              - 1100000.0
-              - 1100000.0
-              - 1500000.0
-              - 1600000.0
+              - 4188000.0
+              - 4188000.0
+              - 4188000.0
+              - 4188000.0
+              - 4188000.0
               ref:
-                desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                  not in SUEWS-database'
+                desc: 'Unreferenced: specific heat capacity (4188 J kg-1 K-1) times
+                  density (1000 kg m-3) of liquid water as in the CLM5.0 Technical
+                  Note, Table 2.7; not in SUEWS-database'
           irrigation_fraction:
             value: 0.0
             ref:

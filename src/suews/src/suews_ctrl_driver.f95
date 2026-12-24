@@ -13,7 +13,7 @@
 MODULE module_ctrl_driver
    USE module_ctrl_const_options, ONLY: &
       BIOCO2_BELLUCCO_GENERAL, EHC_COUPLING_IMPLICIT, EHC_STABILITY_OFF, &
-      EHC_STABILITY_SECANT, EMISSIONS_OBSERVED, EMISSIONS_STEBBS, SNOW_DISABLED, SNOW_ENABLED, &
+      EHC_STABILITY_SECANT, EMISSIONS_OBSERVED, EMISSIONS_STEBBS, EVAP_SHUTTLEWORTH, SNOW_DISABLED, SNOW_ENABLED, &
       QF_HEAT_J11, QF_HEAT_L11, QF_HEAT_L11_UPDATED, QF_HEAT_L11_UPDATED_DETAILED, &
       RSL_LEVEL_BASIC, RSL_LEVEL_DETAILED, RSL_LEVEL_NONE, &
       emissions_has_co2, emissions_qf_basis, &
@@ -1106,10 +1106,6 @@ CONTAINS
       REAL(KIND(1D0)) :: dif_tsfc_iter, dif_qh_iter, qh_flux_tol, ratio_iter, qh_resist_iter
       REAL(KIND(1D0)), DIMENSION(nsurf) :: qf_surf_ehc
       LOGICAL :: use_implicit
-      ! implicit EHC: water on the facet route keeps the legacy relaxed update,
-      ! with a smaller step where this one would overshoot too far
-      REAL(KIND(1D0)), PARAMETER :: ratio_iter_water_legacy = 0.3D0
-      REAL(KIND(1D0)) :: ratio_iter_water
       ! default relaxation factor, of all but implicit EHC; explicit EHC lowers
       ! it for each surface, roof and wall
       REAL(KIND(1D0)), PARAMETER :: ratio_iter_default = 0.3D0
@@ -1120,13 +1116,9 @@ CONTAINS
       REAL(KIND(1D0)), PARAMETER :: tsfc_tol_implicit = 0.01D0
       REAL(KIND(1D0)), PARAMETER :: qh_flux_tol_implicit = 1.0D0
       REAL(KIND(1D0)) :: tsfc_tol
-      ! implicit EHC with building facets: change of the water Tsfc, which
-      ! keeps the legacy relaxed update and is tested as in the explicit loop
-      REAL(KIND(1D0)) :: dif_tsfc_water
       REAL(KIND(1D0)), PARAMETER :: tsfc_air_limit = 50.0D0
       REAL(KIND(1D0)), PARAMETER :: tsfc_iter_step_limit = 10.0D0
       LOGICAL :: use_building_facets_for_ehc
-      LOGICAL, DIMENSION(nsurf) :: active_nonwater_mask
 
       ASSOCIATE ( &
          flagState => modState%flagState, &
@@ -1180,26 +1172,10 @@ CONTAINS
 
             ! Implicit EHC coupling: Tsfc was solved with the conduction columns
             ! in SUEWS_cal_Qs, so this routine only measures the change between
-            ! iterates (no residual inversion, relaxation or step limits),
-            ! except for water on the facet route, which keeps heatcond1d_CN
-            ! and the legacy relaxed update from its residual sensible heat.
+            ! iterates (no residual inversion, relaxation or step limits).
 
             !============ calculate surface temperature ===============
-            ratio_iter_water = ratio_iter_water_legacy
-            IF (use_implicit) THEN
-               IF (use_building_facets_for_ehc) THEN
-                  ratio_iter_water = cal_ratio_iter( &
-                                     ratio_iter_water_legacy, siteInfo%lc_water%emis, tsfc0_out_surf(WaterSurf), &
-                                     cal_response_column( &
-                                     siteInfo%ehc%k_surf(WaterSurf, :), siteInfo%ehc%dz_surf(WaterSurf, :), &
-                                     siteInfo%ehc%cp_surf(WaterSurf, :), clock%timer%tstep*1.0D0), &
-                                     avdens, avcp, RA_h)
-                  tsfc_surf(WaterSurf) = tsfc0_out_surf(WaterSurf)*(1.0D0 - ratio_iter_water) &
-                                         + ratio_iter_water*cal_tsfc( &
-                                         QN_surf(WaterSurf) + qf_surf_ehc(WaterSurf) - QS_surf(WaterSurf) &
-                                         - QE_surf(WaterSurf), avdens, avcp, RA_h, temp_c)
-               END IF
-            ELSE IF (StorageHeatMethod == SHM_EHC) THEN
+            IF (StorageHeatMethod == SHM_EHC .AND. .NOT. use_implicit) THEN
                ! EHC solves QS from the current surface-temperature boundary.
                ! The next Tsurf iterate is therefore the temperature that would
                ! make aerodynamic sensible heat match the current surface energy
@@ -1225,7 +1201,7 @@ CONTAINS
                         avdens, avcp, RA_h, temp_c)
                   END DO
                END IF
-            ELSE
+            ELSE IF (.NOT. use_implicit) THEN
                TSfc_C = cal_tsfc(qh, avdens, avcp, RA_h, temp_c)
 
                !============= calculate surface specific QH and Tsfc ===============
@@ -1254,7 +1230,6 @@ CONTAINS
                END IF
             END IF
             dif_qh_iter = 0.0D0
-            dif_tsfc_water = 0.0D0
             ! outer-loop tolerances: the implicit coupling tests the full change
             ! of the solved Tsfc and the closure of each facet balance
             IF (use_implicit) THEN
@@ -1284,39 +1259,20 @@ CONTAINS
             END IF
 
             IF (use_implicit) THEN
-               IF (use_building_facets_for_ehc) THEN
-                  ! water keeps its relaxed fixed-point step (0.3 or less), so a
-                  ! 0.01 K test on that step would need ~13 passes per kelvin
-                  ! of initial error; it keeps the legacy 0.05 K test instead,
-                  ! on the step it would take with 0.3: a smaller step must not
-                  ! pass for a smaller error
-                  IF (sfr_surf(WaterSurf) > 0.0D0) THEN
-                     dif_tsfc_water = ABS(tsfc_surf(WaterSurf) - tsfc0_out_surf(WaterSurf)) &
-                                      *(ratio_iter_water_legacy/ratio_iter_water)
-                  END IF
-                  active_nonwater_mask = (sfr_surf > 0.0D0) .AND. [(i_surf /= WaterSurf, i_surf=1, nsurf)]
-                  IF (ANY(active_nonwater_mask)) THEN
-                     dif_tsfc_iter = MAXVAL(ABS(tsfc_surf - tsfc0_out_surf), MASK=active_nonwater_mask)
-                  ELSE
-                     dif_tsfc_iter = 0.0D0
-                  END IF
-                  IF (sfr_surf(BldgSurf) > 0.0D0) THEN
-                     dif_tsfc_iter = MAX(MAXVAL(ABS(tsfc_roof - tsfc0_out_roof)), dif_tsfc_iter)
-                     dif_tsfc_iter = MAX(MAXVAL(ABS(tsfc_wall - tsfc0_out_wall)), dif_tsfc_iter)
-                  END IF
+               IF (ANY(sfr_surf > 0.0D0)) THEN
+                  dif_tsfc_iter = MAXVAL(ABS(tsfc_surf - tsfc0_out_surf), MASK=(sfr_surf > 0.0D0))
                ELSE
-                  IF (ANY(sfr_surf > 0.0D0)) THEN
-                     dif_tsfc_iter = MAXVAL(ABS(tsfc_surf - tsfc0_out_surf), MASK=(sfr_surf > 0.0D0))
-                  ELSE
-                     dif_tsfc_iter = 0.0D0
-                  END IF
+                  dif_tsfc_iter = 0.0D0
+               END IF
+               IF (use_building_facets_for_ehc .AND. sfr_surf(BldgSurf) > 0.0D0) THEN
+                  dif_tsfc_iter = MAX(MAXVAL(ABS(tsfc_roof - tsfc0_out_roof)), dif_tsfc_iter)
+                  dif_tsfc_iter = MAX(MAXVAL(ABS(tsfc_wall - tsfc0_out_wall)), dif_tsfc_iter)
                END IF
                ! closure of each solved surface balance with the updated QE and r_a
                IF (RA_h > 0.0D0 .AND. avdens > 0.0D0 .AND. avcp > 0.0D0) THEN
                   DO i_surf = 1, nsurf
-                     ! the building tile is its facets; water on the facet
-                     ! route converges through its relaxed Tsfc step instead
-                     IF (use_building_facets_for_ehc .AND. (i_surf == BldgSurf .OR. i_surf == WaterSurf)) CYCLE
+                     ! the building tile is its facets
+                     IF (use_building_facets_for_ehc .AND. i_surf == BldgSurf) CYCLE
                      IF (sfr_surf(i_surf) <= 0.0D0) CYCLE
                      qh_resist_iter = avdens*avcp*(tsfc_surf(i_surf) - temp_c)/RA_h
                      dif_qh_iter = MAX(dif_qh_iter, ABS( &
@@ -1405,8 +1361,7 @@ CONTAINS
 
             ! Test if sensible heat fluxes converge in iterations
             ! MP Testing 0.1 -> 0.05
-            IF (dif_tsfc_iter > tsfc_tol .OR. dif_qh_iter > qh_flux_tol &
-                .OR. dif_tsfc_water > REAL(0.05, KIND(1D0))) THEN
+            IF (dif_tsfc_iter > tsfc_tol .OR. dif_qh_iter > qh_flux_tol) THEN
                flag_converge = .FALSE.
             ELSE
                flag_converge = .TRUE.
@@ -4963,15 +4918,16 @@ CONTAINS
          tsfc_C = qh/(dens_air*vcp_air)*RA + temp_C
       END FUNCTION cal_tsfc
 
-      PURE FUNCTION cal_ratio_iter(ratio_default, emis, tsfc_C, response_storage, dens_air, cp_air, RA) RESULT(ratio)
+      PURE FUNCTION cal_ratio_iter(ratio_default, tsfc_C, response_storage, dens_air, cp_air, RA) RESULT(ratio)
          ! Relaxation factor for the update of a surface temperature with
          ! cal_tsfc (GH#3070).
          !
-         ! One warmer degree at the surface emits R1 = 4*emis*sigma*Ts^3 more
+         ! One warmer degree at the surface emits R1 = 4*sigma*Ts^3 more
          ! and stores g more in the ground, so cal_tsfc answers with a
-         ! temperature lower by G = (R1 + g)*RA/(rho*cp). A pass with factor f
-         ! multiplies the error by 1 - f*(1 + G): the iterates move apart
-         ! where f*(1 + G) > 2, that is at a large RA.
+         ! temperature lower by G = (R1 + g)*RA/(rho*cp). R1 is that of a black
+         ! body, an upper limit. A pass with factor f multiplies the error by
+         ! 1 - f*(1 + G): the iterates move apart where f*(1 + G) > 2, that is
+         ! at a large RA.
          ! The default factor stays unless this G has it overshoot by more than
          ! half of the error. Elsewhere f = 1/(1 + G). g comes from
          ! cal_response_column or cal_response_slab; where the solver draws a
@@ -4980,7 +4936,6 @@ CONTAINS
          ! response, is left out.
          IMPLICIT NONE
          REAL(KIND(1D0)), INTENT(in) :: ratio_default ! factor to use where it converges well [-]
-         REAL(KIND(1D0)), INTENT(in) :: emis ! surface emissivity [-]
          REAL(KIND(1D0)), INTENT(in) :: tsfc_C ! current surface temperature [C]
          REAL(KIND(1D0)), INTENT(in) :: response_storage ! d(storage)/d(Tsfc) [W m-2 K-1]
          REAL(KIND(1D0)), INTENT(in) :: dens_air ! air density [kg m-3]
@@ -4992,7 +4947,7 @@ CONTAINS
          REAL(KIND(1D0)), PARAMETER :: halving_limit = 1.5D0
          REAL(KIND(1D0)) :: response ! d(emission + storage)/d(Tsfc) [W m-2 K-1]
 
-         response = 4.0D0*emis*SBConst*(tsfc_C + C2K)**3 + response_storage
+         response = 4.0D0*SBConst*(tsfc_C + C2K)**3 + response_storage
          ratio = 1.0D0/(1.0D0 + response*MAX(RA, 0.0D0)/(dens_air*cp_air))
          IF (ratio_default <= halving_limit*ratio) ratio = ratio_default
       END FUNCTION cal_ratio_iter
@@ -5015,8 +4970,6 @@ CONTAINS
          REAL(KIND(1D0)), INTENT(IN) :: dens_air, cp_air, RA
          REAL(KIND(1D0)), DIMENSION(:), INTENT(OUT) :: ratio_surf, ratio_roof, ratio_wall
 
-         ! unit emissivity: an upper limit of the emitted longwave
-         REAL(KIND(1D0)), PARAMETER :: emis_max = 1.0D0
          REAL(KIND(1D0)) :: response_storage
          INTEGER :: i
 
@@ -5029,22 +4982,22 @@ CONTAINS
                   IF (i == BldgSurf) CYCLE
                   response_storage = cal_response_column(ehc%k_surf(i, :), ehc%dz_surf(i, :), ehc%cp_surf(i, :), dt)
                   ratio_surf(i) = cal_ratio_iter( &
-                                  ratio_default, emis_max, tsfc_surf(i), response_storage, dens_air, cp_air, RA)
+                                  ratio_default, tsfc_surf(i), response_storage, dens_air, cp_air, RA)
                END DO
                DO i = 1, SIZE(ratio_roof)
                   response_storage = cal_response_column(ehc%k_roof(i, :), ehc%dz_roof(i, :), ehc%cp_roof(i, :), dt)
                   ratio_roof(i) = cal_ratio_iter( &
-                                  ratio_default, emis_max, tsfc_roof(i), response_storage, dens_air, cp_air, RA)
+                                  ratio_default, tsfc_roof(i), response_storage, dens_air, cp_air, RA)
                   response_storage = cal_response_column(ehc%k_wall(i, :), ehc%dz_wall(i, :), ehc%cp_wall(i, :), dt)
                   ratio_wall(i) = cal_ratio_iter( &
-                                  ratio_default, emis_max, tsfc_wall(i), response_storage, dens_air, cp_air, RA)
+                                  ratio_default, tsfc_wall(i), response_storage, dens_air, cp_air, RA)
                END DO
             ELSE
                response_storage = cal_response_slab( &
                                   siteInfo%sfr_surf, ehc%k_surf, ehc%dz_surf, ehc%cp_surf, dt)
                DO i = 1, SIZE(ratio_surf)
                   ratio_surf(i) = cal_ratio_iter( &
-                                  ratio_default, emis_max, tsfc_surf(i), response_storage, dens_air, cp_air, RA)
+                                  ratio_default, tsfc_surf(i), response_storage, dens_air, cp_air, RA)
                END DO
             END IF
          END ASSOCIATE
@@ -5078,6 +5031,20 @@ CONTAINS
       ! (NARP methods below 10). QE is the latest iterate (lagged by one Tsfc
       ! iteration), and r_a carries the stability correction of the latest
       ! QH; both are refreshed by the driver's outer iteration.
+      !
+      ! Open water on the facet route is a mixed layer (ehc_water_mixed). Its
+      ! temperature hardly moves within a timestep, so the outer iteration,
+      ! which stops on a small change of temperature, can stop while a lagged
+      ! QE is still some W m-2 from the one that belongs to Ts. QE is therefore
+      ! part of the linearisation of this layer: with the available energy
+      ! QE + QH, the Penman-Monteith equation is
+      !    QE = rho*cp/(r_a*gamma*)*(vpd + s*(Ts - Ta)),
+      ! gamma* = gamma*(1 + r_s/r_a). This is how SUEWS_cal_QE evaluates it
+      ! with snow off. With snow on, QE_surf is zero (SUEWS_cal_snow does not
+      ! set it) and no such term applies. QE stays lagged with Rutter
+      ! evaporation, in the first pass of a run, before gamma is known, and for
+      ! a film of water: the water balance can cut the evaporation of a film
+      ! short, and its temperature responds quickly.
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
       TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
@@ -5089,7 +5056,11 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(nsurf) :: emis_surf, r1_surf
       REAL(KIND(1D0)), DIMENSION(siteInfo%nlayer) :: r1_roof, r1_wall
       REAL(KIND(1D0)) :: h, ra
-      LOGICAL :: lup_from_tsfc
+      REAL(KIND(1D0)) :: h_vapour ! latent heat per hPa of vapour pressure excess [W m-2 hPa-1]
+      REAL(KIND(1D0)), PARAMETER :: depth_water_mixed_max = 1.0D0 ! [m]
+      ! more water than evaporates within a timestep [m]
+      REAL(KIND(1D0)), PARAMETER :: depth_water_lasting = 0.01D0
+      LOGICAL :: lup_from_tsfc, use_building_facets
 
       ASSOCIATE (heatState => modState%heatState, atmState => modState%atmState)
          ra = atmState%RA_h
@@ -5097,6 +5068,7 @@ CONTAINS
          h = atmState%av_density*atmState%av_cp/ra
 
          lup_from_tsfc = config%NetRadiationMethod >= 10
+         use_building_facets = config%NetRadiationMethod > 1000
          emis_surf = [siteInfo%lc_paved%emis, siteInfo%lc_bldg%emis, siteInfo%lc_evetr%emis, &
                       siteInfo%lc_dectr%emis, siteInfo%lc_grass%emis, siteInfo%lc_bsoil%emis, &
                       siteInfo%lc_water%emis]
@@ -5105,7 +5077,7 @@ CONTAINS
          r1_wall = 0.0D0
          IF (lup_from_tsfc) THEN
             r1_surf = 4.0D0*emis_surf*SBConst*(heatState%tsfc_surf + C2K)**3
-            IF (config%NetRadiationMethod > 1000) THEN
+            IF (use_building_facets) THEN
                r1_roof = 4.0D0*siteInfo%spartacus_layer%emis_roof(1:siteInfo%nlayer)*SBConst &
                          *(heatState%tsfc_roof + C2K)**3
                r1_wall = 4.0D0*siteInfo%spartacus_layer%emis_wall(1:siteInfo%nlayer)*SBConst &
@@ -5119,6 +5091,18 @@ CONTAINS
          seb%a_roof = heatState%QN_roof - heatState%QE_roof + r1_roof*heatState%tsfc_roof + h*forcing%temp_c
          seb%b_wall = h + r1_wall
          seb%a_wall = heatState%QN_wall - heatState%QE_wall + r1_wall*heatState%tsfc_wall + h*forcing%temp_c
+
+         IF (use_building_facets) THEN
+            seb%depth_water_mixed = MIN( &
+                                    MAX(modState%hydroState%state_surf(WaterSurf), 0.0D0)*1.0D-3, depth_water_mixed_max)
+            IF (config%SnowUse == SNOW_DISABLED .AND. config%EvapMethod == EVAP_SHUTTLEWORTH &
+                .AND. seb%depth_water_mixed > depth_water_lasting .AND. atmState%psyc_hPa > 0.0D0) THEN
+               h_vapour = h/(atmState%psyc_hPa*(1.0D0 + atmState%rss_surf(WaterSurf)/ra))
+               seb%b_surf(WaterSurf) = seb%b_surf(WaterSurf) + h_vapour*atmState%s_hPa
+               seb%a_surf(WaterSurf) = seb%a_surf(WaterSurf) + heatState%QE_surf(WaterSurf) &
+                                       - h_vapour*(atmState%vpd_hPa - atmState%s_hPa*forcing%temp_c)
+            END IF
+         END IF
       END ASSOCIATE
    END SUBROUTINE ehc_seb_linearisation
 
@@ -5233,8 +5217,6 @@ CONTAINS
       ! the model state. With building facets, the building tile has no column
       ! of its own: its Tsfc is the one whose aerodynamic flux equals the
       ! area-weighted roof and wall fluxes, matching how QS and QH aggregate.
-      ! Water on the facet route is not solved here (EHC returns its input
-      ! Tsfc); suews_update_tsurf updates it.
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
       TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo

@@ -16,10 +16,8 @@ from ...core.type import (
     resolve_snow_use_code,
 )
 from ..pipeline.document import unwrap_entry
-from ..read_conditions import absent_field_code
 from ..required_fields import BIOGENIC_CO2_REQUIRED, LAI_POWER_REQUIRED
 from ..rules.emissions import (
-    CO2_FIELDS,
     DAYS,
     FRACTIONS,
     PROFILES,
@@ -28,7 +26,6 @@ from ..rules.emissions import (
     detailed_emissions,
     emission_error_code,
     emission_errors,
-    missing_co2_parameters,
     profile_finiteness,
     traffic_basis_error,
     vegetated_issues,
@@ -51,9 +48,9 @@ def _section(parent, path):
     return parent if isinstance(parent, Mapping) else None
 
 
-def _result(site, path, message, code, *, warning=False):
+def _result(site, path, message, code, *, fix=None):
     return ValidationResult(
-        status="WARNING" if warning else "ERROR",
+        status="ERROR",
         category="EMISSIONS",
         parameter=path,
         path=f"sites[{site.index}].properties.{path}",
@@ -61,7 +58,8 @@ def _result(site, path, message, code, *, warning=False):
         site_gridid=site.model_gridiv,
         message=message,
         code=code,
-        verdict=None if warning else "needs_input",
+        suggested_value=fix,
+        verdict="needs_input",
     )
 
 
@@ -315,7 +313,7 @@ def validate_traffic_rate_basis(context):
     The detailed emissions methods read
     ``anthropogenic_emissions.co2.type_traffic_rate`` and stop the run for any
     other number, infinity and NaN included, quoted or not. A missing or null
-    value is left to ``active_scheme_nulls``, and other text to its field check.
+    value is left to ``co2_parameters_present``, and other text to its field check.
     """
     results = []
     for site in context.view.sites:
@@ -333,44 +331,6 @@ def validate_traffic_rate_basis(context):
         if message is not None:
             results.append(
                 _result(site, _TRAFFIC_BASIS, message, "value.not_allowed")
-            )
-    return results
-
-
-@RulesRegistry.add_rule(
-    "co2_parameters_present",
-    category="EMISSIONS",
-    blocking_class="advisory",
-    reads=field_paths("sites.*.{name,gridiv}", "model.physics.emissions"),
-    judges_alone=property_paths(
-        "anthropogenic_emissions.co2.{emission_factor_co2_fuel,"
-        "fraction_fossil_fuel_heating,fraction_fossil_fuel_non_heating}",
-    ),
-    switch_paths=(_SWITCH,),
-    when=_emissions_active,
-    when_description="Anthropogenic emissions are active.",
-    codes=(
-        "field.missing",
-        "field.needed_by_scheme",
-    ),
-)
-def validate_co2_parameters(context):
-    """Warn about missing CO2 fuel factors and fossil fuel fractions."""
-    results = []
-    for site in context.view.sites:
-        co2 = _section(site.properties, "anthropogenic_emissions.co2")
-        if co2 is None:
-            continue
-        values = {key: unwrap_entry(co2.get(key)) for key in CO2_FIELDS}
-        for key, message in missing_co2_parameters(site.model_name, values).items():
-            results.append(
-                _result(
-                    site,
-                    f"anthropogenic_emissions.co2.{key}",
-                    message,
-                    absent_field_code(f"anthropogenic_emissions.co2.{key}"),
-                    warning=True,
-                )
             )
     return results
 
@@ -462,6 +422,7 @@ def validate_biogenic_co2_inputs(context):
                         f"{path}.{issue['param']}",
                         issue["error_text"],
                         issue["code"],
+                        fix=issue["fix"],
                     )
                 )
     return results

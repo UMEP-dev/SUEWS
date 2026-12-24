@@ -8,7 +8,7 @@ Land cover checks
 
 Scheduled checks covering ``sites[*].properties.land_cover`` and related surface-level inputs.
 
-.. list-table:: Land cover checks (24 rules)
+.. list-table:: Land cover checks (28 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -55,6 +55,9 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
    * - :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
      - Check that observed soil moisture describes every contributing soil store.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`OHM coefficients <validation-rule-ohm-coefficients-present>` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`
+     - Require the OHM coefficients that the storage heat scheme reads.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`
      - Require a positive finite ``lai_max`` on active vegetated surfaces.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
@@ -67,8 +70,14 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
    * - :ref:`Snow settings present <validation-rule-snow-block-present>`
      - Require a snow block on every site, and a snow profile where land has an area.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - Require the soil, height and leaf area values that a present surface reads.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
      - Require finite SPARTACUS inputs and valid stream and vegetation counts.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
+     - Require the surface conductance parameters where there is vegetation.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
      - For each site, sums the surface fractions (``sfr``) under ``properties.land_cover``.
@@ -78,6 +87,9 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Water routing between surfaces <validation-rule-water-distribution-routing>`
      - Check each surface's within-grid water routing (``waterdist``).
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Water storage capacity <validation-rule-storage-capacity-present>` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`
+     - Require the water storage capacity of a surface where the run reads it.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`
      - Warn about inconsistent LAI parameters on vegetated surfaces.
@@ -349,10 +361,11 @@ Land cover fractions and parameters
 Validate land-cover fractions and the parameters of active surfaces.
 
 For each site, the surface fractions (``sfr``) of the seven land-cover
-types must sum to 1.0 within tolerance, and every surface with a
-nonzero fraction must carry the parameters SUEWS needs to model it.
-Biogenic CO2 parameters are required only when the emissions method
-enables biogenic CO2.
+types must sum to 1.0 within tolerance, and a surface with a nonzero
+fraction must not set to null a parameter that has a default. Parameters
+without a default have rules of their own, which know what the chosen
+schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
+``storage_capacity_present`` and ``biogenic_co2_inputs_present``.
 
 - Fractions are read as the model builds them: an omitted surface, an
   empty ``{}`` surface or a surface without ``sfr`` contributes the
@@ -361,8 +374,8 @@ enables biogenic CO2.
 - A fraction sum within 1e-6 of 1.0 passes; a deviation up to 1e-4 is
   a non-blocking warning that ``--science-fixes apply`` can normalise;
   a larger deviation, or all fractions zero or missing, is an error.
-- A required parameter missing from a surface with ``sfr > 0`` is an
-  error.
+- A null or empty parameter of a surface with ``sfr > 0`` is an error,
+  unless no scheme reads it or another rule judges it.
 - When a surface has ``sfr == 0`` and carries parameters beyond ``sfr``,
   a non-blocking warning (no ``suggested_value``) notes that
   active-surface completeness checks skip it while active schemes may
@@ -489,6 +502,31 @@ matching bounds and bulk capacity.
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.soil_moisture <modelphysics.soil_moisture>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (24 settings), :input:option:`sites[*].properties.soil_observation.bulk_density <soilobservationconfig.bulk_density>`, :input:option:`sites[*].properties.soil_observation.layer_depth <soilobservationconfig.layer_depth>`, :input:option:`sites[*].properties.soil_observation.layer_top <soilobservationconfig.layer_top>`, :input:option:`sites[*].properties.soil_observation.soil_not_rocks <soilobservationconfig.soil_not_rocks>`
 
+.. _validation-rule-ohm-coefficients-present:
+
+OHM coefficients
+----------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`  Rule ID: ``ohm_coefficients_present``
+
+*Applies when:* storage_heat is ohm, dyohm, dyohm_building or stebbs (which does not read those of buildings).
+
+Require the OHM coefficients that the storage heat scheme reads.
+
+The scheme reads ``a1``, ``a2`` and ``a3`` of all four seasons on every
+land cover, also where its fraction is zero. If a land cover has none of
+the twelve, its ``ohm_coef`` block is reported once. A file that leaves
+them out can be loaded, but not run; one that sets them to null is refused
+on loading too.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (84 settings)
+
 .. _validation-rule-vegetation-lai-max-positive:
 
 Positive maximum LAI
@@ -590,6 +628,33 @@ Require a snow block on every site, and a snow profile where land has an area.
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (7 settings), :input:option:`sites[*].properties.snow.snow_profile_24hr <snowparams.snow_profile_24hr>`
 
+.. _validation-rule-surface-inputs-present:
+
+Soil, height and leaf area inputs
+---------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``surface_inputs_present``
+
+*Applies when:* A surface other than water has an area (sfr > 0).
+
+Require the soil, height and leaf area values that a present surface reads.
+
+A surface other than water with a fraction above zero needs its soil depth,
+soil store capacity and saturated hydraulic conductivity. Buildings and
+trees also need their height, and their frontal area index where
+``frontal_area_index`` takes it from the file. Vegetation needs
+``lai.lai_max`` and, unless leaf area is observed, the base temperatures
+and degree-day totals of its growing season. These have no default: left
+out or null, there is nothing to run with.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.frontal_area_index <modelphysics.frontal_area_index>`, :input:option:`model.physics.laimethod <modelphysics.laimethod>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (45 settings)
+
 .. _validation-rule-spartacus-inputs-present:
 
 SPARTACUS inputs
@@ -608,6 +673,31 @@ Require finite SPARTACUS inputs and valid stream and vegetation counts.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`field.unknown`, :term:`scheme.unknown_name`, :term:`value.invalid`, :term:`value.not_allowed`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.spartacus <siteproperties.spartacus>` (16 settings)
+
+.. _validation-rule-conductance-parameters-present:
+
+Surface conductance parameters
+------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``conductance_parameters_present``
+
+*Applies when:* A vegetated surface has an area (sfr > 0).
+
+Require the surface conductance parameters where there is vegetation.
+
+With evergreen trees, deciduous trees or grass on the site,
+evapotranspiration reads all eleven parameters: ``g_max``, ``g_k``,
+``g_q_base``, ``g_q_shape``, ``g_t``, ``g_sm``, ``kmax``, ``s1``, ``s2``,
+``tl`` and ``th``. None has a default. If all are missing, the
+``conductance`` block is reported once.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.grass.sfr <grassproperties.sfr>`, :input:option:`sites[*].properties.conductance <siteproperties.conductance>` (11 settings)
 
 .. _validation-rule-land-cover-sum-kernel:
 
@@ -689,6 +779,30 @@ accepted, as on load, and an omitted block takes the model's defaults.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`land_cover.water_routing`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (61 settings)
+
+.. _validation-rule-storage-capacity-present:
+
+Water storage capacity
+----------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`  Rule ID: ``storage_capacity_present``
+
+*Applies when:* A surface other than water has an area (sfr > 0).
+
+Require the water storage capacity of a surface where the run reads it.
+
+``store_cap`` is read with drainage equation 1 (``drain_eq: 1``), and for
+buildings when EHC runs with SPARTACUS. Without it the model takes
+``store_max``, so one of the two must be given. Otherwise neither is
+needed. A file without them can be loaded, but not run.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (24 settings)
 
 .. _validation-rule-land-cover-parameters-present:
 

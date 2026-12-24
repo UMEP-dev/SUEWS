@@ -38,8 +38,20 @@ from ..pipeline.patches import (
 )
 from ..read_conditions import absent_field_code, compile_activation_graph
 from ..required_fields import (
+    BUILDING_REQUIRED,
+    BUILDING_REQUIRED_PROVIDED_FAI,
+    DECIDUOUS_REQUIRED,
+    DECIDUOUS_REQUIRED_PROVIDED_FAI,
     DRAINAGE_REQUIRED_EQUATIONS,
     DYOHM_BUILDING_METHODS,
+    EVERGREEN_REQUIRED,
+    EVERGREEN_REQUIRED_PROVIDED_FAI,
+    LAI_CALCULATED_ONLY_REQUIRED,
+    LAI_POWER_REQUIRED,
+    LAI_REQUIRED,
+    OHM_COEF_SEASONS,
+    OHM_COEF_TERMS,
+    SOIL_REQUIRED,
     WATER_DISTRIBUTION_REQUIRED,
 )
 from ..rules.advisory import (
@@ -120,6 +132,28 @@ _BIOGENIC_CO2_LEAF_FIELDS: frozenset[str] = frozenset({
     "resp_b",
 })
 _BIOGENIC_SURFACE_TYPES: frozenset[str] = frozenset({"dectr", "evetr", "grass"})
+#: Paths whose absence another rule judges, by what the chosen schemes read:
+#: ``surface_inputs_present``, ``ohm_coefficients_present``,
+#: ``storage_capacity_present``, ``biogenic_co2_inputs_present`` and
+#: ``active_scheme_nulls``. Such a null is no finding of ``land_cover``.
+_ABSENCE_JUDGED_ELSEWHERE: frozenset[str] = frozenset({
+    *_OHM_SURFACE_FIELDS,
+    *(f"ohm_coef.{season}" for season in OHM_COEF_SEASONS),
+    *(f"ohm_coef.{s}.{term}" for s in OHM_COEF_SEASONS for term in OHM_COEF_TERMS),
+    *_BIOGENIC_CO2_LEAF_FIELDS,
+    *SOIL_REQUIRED,
+    *BUILDING_REQUIRED,
+    *BUILDING_REQUIRED_PROVIDED_FAI,
+    *EVERGREEN_REQUIRED,
+    *EVERGREEN_REQUIRED_PROVIDED_FAI,
+    *DECIDUOUS_REQUIRED,
+    *DECIDUOUS_REQUIRED_PROVIDED_FAI,
+    "lai",
+    *(f"lai.{field}" for field in (*LAI_REQUIRED, *LAI_CALCULATED_ONLY_REQUIRED)),
+    "lai.lai_power",
+    *(f"lai.lai_power.{field}" for field in LAI_POWER_REQUIRED),
+    *(f"storage_drain_params.{f}" for f in ("store_cap", "store_max", "store_min")),
+})
 
 
 def _surface_thermal_layer_contract(
@@ -346,9 +380,17 @@ def scan_surface(surface_props, surface_type, *, physics=None, soil_included=Tru
                     key == "faibldg" and read_field(props, key).state == "malformed"
                 )
             if missing:
+                elsewhere = path in _ABSENCE_JUDGED_ELSEWHERE or (
+                    # The run reads no drainage value of water.
+                    surface_type == "water" and path.startswith("storage_drain_params")
+                )
                 bucket = (
                     deferred
                     if path in owned
+                    or (
+                        elsewhere
+                        and classify_entry(value).state in {"null", "placeholder"}
+                    )
                     else unreadable
                     if path in unknown
                     else reported
@@ -498,10 +540,11 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
     """Validate land-cover fractions and the parameters of active surfaces.
 
     For each site, the surface fractions (``sfr``) of the seven land-cover
-    types must sum to 1.0 within tolerance, and every surface with a
-    nonzero fraction must carry the parameters SUEWS needs to model it.
-    Biogenic CO2 parameters are required only when the emissions method
-    enables biogenic CO2.
+    types must sum to 1.0 within tolerance, and a surface with a nonzero
+    fraction must not set to null a parameter that has a default. Parameters
+    without a default have rules of their own, which know what the chosen
+    schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
+    ``storage_capacity_present`` and ``biogenic_co2_inputs_present``.
 
     Parameters
     ----------
@@ -523,8 +566,8 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
     - A fraction sum within 1e-6 of 1.0 passes; a deviation up to 1e-4 is
       a non-blocking warning that ``--science-fixes apply`` can normalise;
       a larger deviation, or all fractions zero or missing, is an error.
-    - A required parameter missing from a surface with ``sfr > 0`` is an
-      error.
+    - A null or empty parameter of a surface with ``sfr > 0`` is an error,
+      unless no scheme reads it or another rule judges it.
     - When a surface has ``sfr == 0`` and carries parameters beyond ``sfr``,
       a non-blocking warning (no ``suggested_value``) notes that
       active-surface completeness checks skip it while active schemes may

@@ -903,6 +903,9 @@ def _beside_unknown_scheme(*mutations: Mutation) -> Mutation:
 
 _ENGINE_CONTRACT_QUIET = _run_in_memory(_beside_unknown_scheme(), cacheable=True)
 
+# The same beside a rule that reads ``net_radiation``.
+_UNKNOWN_CONDUCTANCE_SCHEME = _set(("surface_conductance",), "nope", _physics)
+
 
 RULE_CASES: dict[str, RuleCaseSpec] = {
     # --- Policy and structure -----------------------------------------------
@@ -1235,12 +1238,51 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     ),
     "conductance_parameters_present": RuleCaseSpec(
         reports=_run_in_memory(_set(("conductance", "g_max"), {"value": None}, _props)),
-        severity="WARNING",
+        severity="ERROR",
         code="field.missing",
-        # A null g_max also fails the model's vegetated-surface check.
         verdict="cannot_run",
-        yaml_path="sites[0].properties.conductance",
+        yaml_path="sites[0].properties.conductance.g_max",
         applies_quiet=_QUIET_DEFAULT,
+        off=(_shift_sfr_to("water", _NON_WATER_SURFACES),),
+    ),
+    "surface_inputs_present": RuleCaseSpec(
+        reports=_run_in_memory(_set(("land_cover", "bldgs", "bldgh"), None, _props)),
+        severity="ERROR",
+        code="field.missing",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.land_cover.bldgs.bldgh",
+        applies_quiet=_QUIET_DEFAULT,
+        off=(_shift_sfr_to("water", _NON_WATER_SURFACES),),
+    ),
+    "ohm_coefficients_present": RuleCaseSpec(
+        reports=_run_in_memory(
+            _beside_unknown_scheme(
+                _set(("land_cover", "water", "ohm_coef", "summer_dry", "a1"), None, _props)
+            )
+        ),
+        severity="ERROR",
+        code="field.needed_by_scheme",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.land_cover.water.ohm_coef.summer_dry.a1",
+        applies_quiet=_ENGINE_CONTRACT_QUIET,
+        off=(_set(("storage_heat",), "observed", _physics),),
+        not_applicable=_QUIET_DEFAULT,
+    ),
+    "storage_capacity_present": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(
+                ("land_cover", "paved", "storage_drain_params"),
+                {"drain_eq": 1, "drain_coef_1": 10, "drain_coef_2": 3},
+                _props,
+            )
+        ).then(_UNKNOWN_CONDUCTANCE_SCHEME),
+        severity="ERROR",
+        code="field.missing",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.land_cover.paved.storage_drain_params.store_cap",
+        applies_quiet=_run_in_memory(_UNKNOWN_CONDUCTANCE_SCHEME),
+        off=(_shift_sfr_to("water", _NON_WATER_SURFACES),),
+        not_applicable=_QUIET_DEFAULT,
     ),
     "forcing_height": RuleCaseSpec(
         reports=_run_in_memory(_set(("z",), {"value": 2.0}, _props)),
@@ -1619,16 +1661,23 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     ),
     "co2_parameters_present": RuleCaseSpec(
         reports=_run_in_memory(
-            _set(("anthropogenic_emissions", "co2", "emission_factor_co2_fuel"), None, _props)
+            _beside_unknown_scheme(
+                _set(
+                    ("anthropogenic_emissions", "co2", "emission_heat_metabolism_min"),
+                    None,
+                    _props,
+                )
+            )
         ),
-        severity="WARNING",
+        severity="ERROR",
         code="field.needed_by_scheme",
-        verdict="config_runnable",
+        verdict="cannot_run",
         yaml_path=(
-            "sites[0].properties.anthropogenic_emissions.co2.emission_factor_co2_fuel"
+            "sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_min"
         ),
-        applies_quiet=_QUIET_DEFAULT,
+        applies_quiet=_ENGINE_CONTRACT_QUIET,
         off=(_OBSERVED_EMISSIONS,),
+        not_applicable=_QUIET_DEFAULT,
     ),
     "biogenic_co2_inputs_present": RuleCaseSpec(
         reports=_run_in_memory(

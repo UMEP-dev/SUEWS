@@ -723,41 +723,6 @@ def check_irrigation_faut(faut: Any, *, active: bool, site_name: str) -> str | N
 
 
 # ---------------------------------------------------------------------------
-# Conductance (``SUEWSConfig._check_conductance``)
-# ---------------------------------------------------------------------------
-
-#: Conductance parameters evapotranspiration reads, with their descriptions.
-CONDUCTANCE_CRITICAL_PARAMS: Mapping[str, str] = {
-    "g_max": "Surface conductance scaling coefficient",
-    "g_k": "Conductance parameter for solar radiation",
-    "g_sm": "Conductance parameter for soil moisture",
-    "s1": "Lower soil moisture threshold",
-    "s2": "Soil moisture dependence parameter",
-}
-
-
-def find_missing_conductance_params(values: Mapping[str, Any]) -> list[str]:
-    """Return ``"<name> (<description>)"`` for each null conductance parameter.
-
-    *values* maps each parameter to its unwrapped value; a parameter absent
-    from the mapping counts as null.
-    """
-    return [
-        f"{name} ({description})"
-        for name, description in CONDUCTANCE_CRITICAL_PARAMS.items()
-        if values.get(name) is None
-    ]
-
-
-def conductance_missing_message(missing: Sequence[str]) -> str:
-    """Return the advisory text for missing conductance parameters."""
-    return (
-        "Missing surface conductance parameters needed for evapotranspiration "
-        f"calculations: {', '.join(missing)}"
-    )
-
-
-# ---------------------------------------------------------------------------
 # Shared numeric predicates
 # ---------------------------------------------------------------------------
 

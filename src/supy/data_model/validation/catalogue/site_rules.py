@@ -36,7 +36,7 @@ from ...core.type import (
 )
 from ..core.yaml_helpers import DLSCheck, DSTSchedule, resolve_dst_schedule
 from ..pipeline.document import is_ref_only, is_ref_wrapper, unwrap_entry
-from ..read_conditions import absent_field_code, absent_fields_code
+from ..read_conditions import absent_field_code
 from ..required_fields import (
     DYOHM_BUILDING_METHODS,
     IRRIGATION_MODELLED_REQUIRED_FIELDS,
@@ -52,7 +52,6 @@ from ..rules.hard_invariants import (
     resolve_water_use_code,
 )
 from ..rules.site_kernels import (
-    CONDUCTANCE_CRITICAL_PARAMS,
     CROWN_FRONTAL_RATIO,
     FIELD_MISSING,
     FIELD_NO_VALUE,
@@ -66,8 +65,6 @@ from ..rules.site_kernels import (
     check_site_required_fields,
     check_site_scheme_scalars,
     computed_roughness_heights,
-    conductance_missing_message,
-    find_missing_conductance_params,
     forcing_height_margin,
     scalar_value_code,
     site_missing_properties_message,
@@ -1271,78 +1268,4 @@ def validate_irrigation_engine_inputs_present(
                         verdict="needs_input",
                     )
                 )
-    return results
-
-
-@RulesRegistry.add_rule(
-    "conductance_parameters_present",
-    category="CONDUCTANCE",
-    blocking_class="advisory",
-    fix="none",
-    reads=field_paths("sites.*.{name,gridiv}"),
-    judges_alone=property_paths("conductance", "conductance.{g_k,g_max,g_sm,s1,s2}"),
-    judges_on_load=property_paths("conductance.{g_q_base,g_q_shape,g_t,kmax,th,tl}"),
-    when_description="always",
-    level="config_runnable",
-    codes=(
-        "field.missing",
-        "field.needed_by_scheme",
-    ),
-)
-def validate_conductance_parameters_present(
-    context: ValidationContext,
-) -> list[ValidationResult]:
-    """Warn when surface conductance parameters evapotranspiration reads are null.
-
-    ``g_max``, ``g_k``, ``g_sm``, ``s1`` and ``s2`` have no default, so an
-    omitted or null value leaves the surface conductance undefined.
-
-    Parameters
-    ----------
-    context : ValidationContext
-        Immutable validation context; rules read the configuration through
-        ``context.view``.
-
-    Returns
-    -------
-    list of ValidationResult
-        One warning per site with missing parameters.
-
-    Notes
-    -----
-    A null ``conductance`` block is reported by
-    ``site_required_scheme_fields`` instead.
-    """
-    view = _view(context)
-    results: list[ValidationResult] = []
-    for site in view.sites:
-        props = _properties(site)
-        if props is None:
-            continue
-        conductance = _block(props, "conductance")
-        if conductance is None:
-            continue
-        values = {
-            name: (
-                unwrap_entry(conductance[name])
-                if name in conductance
-                else _default("conductance", name)
-            )
-            for name in CONDUCTANCE_CRITICAL_PARAMS
-        }
-        missing = find_missing_conductance_params(values)
-        if missing:
-            results.append(
-                _warning(
-                    site,
-                    "CONDUCTANCE",
-                    "conductance",
-                    absent_fields_code(
-                        f"conductance.{name}"
-                        for name, value in values.items()
-                        if value is None
-                    ),
-                    conductance_missing_message(missing),
-                )
-            )
     return results

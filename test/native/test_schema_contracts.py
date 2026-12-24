@@ -586,7 +586,7 @@ def _make_co2_point_source_spec() -> RequiredRuleSpec:
         model_name="CO2Params",
         field_name="emission_co2_point_source",
         active_method="model.physics.emissions=12 (biogenic CO2)",
-        error_pattern=r"emission_co2_point_source is None but emissions method 12",
+        error_pattern=r"emission_co2_point_source needs a number when emissions method 12",
         build_active_missing=active_missing,
         build_inactive_missing=inactive_missing,
         build_active_valid=active_valid,

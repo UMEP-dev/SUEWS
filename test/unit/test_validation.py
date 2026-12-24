@@ -4450,8 +4450,8 @@ class TestSparseYmlCriticalMissing:
         message = str(exc_info.value)
 
         # Conductance block (Tier 3 — physics-conditional on any active veg).
-        assert "conductance.g_max" in message
-        assert "conductance.g_sm" in message
+        assert "conductance needs numbers for g_max" in message
+        assert "g_sm" in message
 
         # Per-surface structural fields (Tier 2 — surface-presence-conditional).
         assert "faibldg" in message
@@ -4558,10 +4558,10 @@ sites:
             SUEWSConfig.from_yaml(str(config_path))
 
         message = str(exc_info.value)
-        assert "conductance.g_max" in message
-        assert "land_cover.dectr.lai: lai_max" in message
-        assert "land_cover.evetr.lai: lai_max" in message
-        assert "land_cover.grass.lai: lai_max" in message
+        assert "conductance needs numbers for g_max" in message
+        assert "land_cover.dectr.lai needs numbers for lai_max" in message
+        assert "land_cover.evetr.lai needs numbers for lai_max" in message
+        assert "land_cover.grass.lai needs numbers for lai_max" in message
 
     def test_fai_simple_scheme_allows_missing_explicit_fai(self, tmp_path):
         """FAI should not be required when the simple scheme derives it."""
@@ -4804,7 +4804,7 @@ def _phase_b_science_fixture():
         (11, True),
     ],
 )
-def test_land_cover_validator_handles_current_biogenic_names_for_disabled_co2(
+def test_biogenic_inputs_are_required_only_where_they_are_read(
     registry, emissions_method, expects_error
 ):
     yaml_data = {
@@ -4828,11 +4828,15 @@ def test_land_cover_validator_handles_current_biogenic_names_for_disabled_co2(
         ],
     }
 
-    results = registry["land_cover"](ValidationContext(yaml_data=yaml_data))
+    results = [
+        result
+        for rule in ("land_cover", "biogenic_co2_inputs_present")
+        for result in registry[rule](ValidationContext(yaml_data=yaml_data))
+    ]
 
     has_biogenic_error = any(
         result.status == "ERROR"
-        and result.parameter.startswith("dectr.")
+        and "dectr." in result.parameter
         and result.parameter.split(".")[-1]
         in {"alpha_bio_co2", "beta_bio_co2", "theta_bio_co2", "resp_a", "resp_b"}
         for result in results

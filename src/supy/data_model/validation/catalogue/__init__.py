@@ -30,6 +30,7 @@ from . import stebbs_rules as _stebbs_rules
 from . import emissions_rules as _emissions_rules  # ruff: ignore[unused-import]
 from . import engine_contract_rules as _engine_contract_rules  # ruff: ignore[unused-import]
 from . import land_cover_rules as _land_cover_rules  # ruff: ignore[unused-import]
+from . import required_input_rules as _required_input_rules  # ruff: ignore[unused-import]
 from . import site_rules as _site_rules  # ruff: ignore[unused-import]
 from . import spartacus_ehc_rules as _spartacus_ehc_rules  # ruff: ignore[unused-import]
 from .other_rules import validate_irrigation_doy
@@ -61,6 +62,9 @@ DEFAULT_RULE_ORDER = (
     "drainage_blocks_present",
     "active_scheme_nulls",
     "land_cover_parameters_present",
+    "surface_inputs_present",
+    "ohm_coefficients_present",
+    "storage_capacity_present",
     "soil_observation_consistency",
     "hourly_profile_complete",
     "anthropogenic_emission_inputs_present",

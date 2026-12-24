@@ -61,7 +61,7 @@ def _config(sample_dict, method, point_source):
 @pytest.mark.parametrize("point_source", [..., None])
 def test_biogenic_method_without_point_source_is_rejected(sample_dict, point_source):
     data = _config(sample_dict, BIOGENIC_J11, point_source)
-    with pytest.raises(ValueError, match=f"{FIELD} is None but emissions method"):
+    with pytest.raises(ValueError, match=f"{FIELD} needs a number when emissions method"):
         SUEWSConfig.from_dict(data)
 
 
@@ -72,7 +72,7 @@ def test_nested_biogenic_selector_is_checked(sample_dict):
         "heat": "j11",
         "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"},
     }
-    with pytest.raises(ValueError, match=f"{FIELD} is None but emissions method 12"):
+    with pytest.raises(ValueError, match=f"{FIELD} needs a number when emissions method 12"):
         SUEWSConfig.from_dict(data)
 
 

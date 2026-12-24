@@ -6,29 +6,25 @@ report what is missing. Whether such a parameter must actually be supplied
 depends on the configuration: which surface types have a non-zero fraction, and
 which physics options are selected.
 
-That knowledge used to live only as local dictionary literals inside
-``SUEWSConfig._iter_critical_null_site_param_issues``, where nothing but the
-validator itself could reach it. It is hoisted here so the documentation
-generator can describe the same conditions to readers instead of reporting that
-these parameters have no default and leaving the reader to guess.
+The catalogue rules in ``catalogue/required_input_rules.py`` take that knowledge
+from here, and so does the documentation generator, which describes the same
+conditions to readers instead of reporting that these parameters have no default
+and leaving the reader to guess.
 
 This module contains:
 
 - The ``*_REQUIRED`` tables, which map a field name to the
-  ``(message, fix)`` pair emitted in annotated-YAML feedback. These are
-  consumed by ``SUEWSConfig._iter_critical_null_site_param_issues``.
+  ``(message, fix)`` pair emitted in annotated-YAML feedback.
 - ``RSL_VARIABLE_BLDGS_REQUIRED`` and the ``DYOHM_BUILDING_*`` constants,
   which ``SUEWSConfig._rsl_findings`` and ``SUEWSConfig._validate_storage``
   consume for their physics-dependent checks.
 - ``CO2_POINT_SOURCE_REQUIRED`` and the ``CO2_POINT_SOURCE_METHOD_*``
   constants, the CO2 point source demanded whenever the emissions method adds
-  it to the CO2 flux, consumed by
-  ``SUEWSConfig._iter_critical_null_site_param_issues``.
+  it to the CO2 flux.
 - ``CO2_*``, ``QF_STATISTICAL_HEAT_DIGITS``, ``HEAT_METABOLISM_SCALARS`` and
   ``OHM_COEF_*``, the anthropogenic CO2 scalars and land-cover OHM
-  coefficients with the methods that read them, consumed by
-  ``SUEWSConfig._iter_active_ohm_co2_scalar_issues`` (gh#2309) and described
-  in ``DOC_REQUIRED_WHEN``.
+  coefficients with the methods that read them (gh#2309), described in
+  ``DOC_REQUIRED_WHEN``.
 - The scheme-gated tables for the biogenic CO2 parameters
   (``BIOGENIC_CO2_*``), the modelled-LAI power coefficients
   (``LAI_POWER_REQUIRED``) and the land-cover OHM thresholds (``OHM_*``),
@@ -282,7 +278,7 @@ BUILDING_PRESENT_SFR_TOL: float = 1e-6
 # families (tens digit 1-4) with a heat method 1-6 (suews_phys_anthro.f95).
 # Methods 0-6 compute it too, but SUEWS_cal_AnthropogenicEmission then
 # discards every CO2 flux for them, so the value has no effect there. Checked
-# by SUEWSConfig._iter_critical_null_site_param_issues for user YAML (gh#2001).
+# by the rule co2_parameters_present (gh#2001).
 CO2_POINT_SOURCE_METHOD_FAMILIES: tuple[int, ...] = (1, 2, 3, 4)
 CO2_POINT_SOURCE_METHOD_DIGITS: tuple[int, ...] = (1, 2, 3, 4, 5, 6)
 CO2_POINT_SOURCE_REQUIRED: RequirementTable = {
@@ -303,7 +299,7 @@ CO2_POINT_SOURCE_REQUIRED: RequirementTable = {
 # - the heat metabolism bounds set ``QF_metab`` under every method except 0
 #   and 7 (STEBBS heat never enters ``AnthropogenicEmissions``).
 # Omitted or null, each was dropped from the engine YAML and refused only at
-# run time. Checked by SUEWSConfig._iter_active_ohm_co2_scalar_issues.
+# run time. Checked by the rule co2_parameters_present.
 CO2_ANTHROPOGENIC_MIN_METHOD: int = 11
 CO2_ONLY_SCALARS: tuple[str, ...] = (
     "emission_factor_co2_fuel",
@@ -331,7 +327,7 @@ HEAT_METABOLISM_SCALARS: tuple[str, ...] = (
 # engine YAML, so the configuration loaded and was refused only by the engine
 # bridge at run time (gh#2309). These gates never exceed the bridge's own
 # (``suews_bridge`` ``yaml_config.rs``). Checked by
-# SUEWSConfig._iter_critical_null_site_param_issues.
+# the rule biogenic_co2_inputs_present.
 BIOGENIC_CO2_SURFACES: tuple[str, ...] = ("evetr", "dectr", "grass")
 BIOGENIC_CO2_REQUIRED: RequirementTable = {
     "alpha_bio_co2": (
@@ -574,7 +570,7 @@ FACET_SOIL_REQUIRED: RequirementTable = {
 
 # Non-water land covers carry an active soil store in the water-balance kernel
 # (suews_phys_waterdist.f95 loops over 1..nsurf-1 and excludes WaterSurf).
-# Checked by SUEWSConfig._iter_critical_null_site_param_issues (gh#2077, gh#2001).
+# Checked by the rule surface_inputs_present (gh#2077, gh#2001).
 NON_WATER_SURFACES: tuple[str, ...] = (
     "paved",
     "bldgs",

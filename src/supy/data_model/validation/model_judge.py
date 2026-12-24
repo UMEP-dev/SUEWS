@@ -74,6 +74,7 @@ def judge_model(config: "SUEWSConfig", rule_ids: Collection[str]) -> list[RuleFi
             message=result.message,
             path=result.path or result.parameter,
             site_index=result.site_index,
+            fix=result.suggested_value,
         )
         for result in results
         if result.status == "ERROR"

@@ -214,6 +214,7 @@ py.install_sources(
             'data_model/validation/rules/spartacus_ehc_kernels.py',
             'data_model/validation/rules/typed_view.py',
             'data_model/validation/catalogue/__init__.py',
+            'data_model/validation/catalogue/required_input_rules.py',
             'data_model/validation/catalogue/rules_core.py',
             'data_model/validation/catalogue/stebbs_rules.py',
             'data_model/validation/catalogue/physics_rules.py',

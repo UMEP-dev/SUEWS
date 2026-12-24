@@ -104,7 +104,7 @@ def test_active_non_water_surface_requires_soil_params(
     # ACT / ASSERT
     with pytest.raises(
         ValueError,
-        match=rf"land_cover\.{surface}: {field} is None but {surface}\.sfr=",
+        match=rf"land_cover\.{surface}\.{field} needs a number when {surface}\.sfr is ",
     ):
         SUEWSConfig.from_dict(data)
 
@@ -119,7 +119,7 @@ def test_from_yaml_rejects_missing_soil_param_and_annotates(
     config_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
     # ACT / ASSERT
-    with pytest.raises(ValueError, match=r"land_cover\.paved: soil_depth is None"):
+    with pytest.raises(ValueError, match=r"land_cover\.paved\.soil_depth needs a number"):
         SUEWSConfig.from_yaml(str(config_path))
 
 

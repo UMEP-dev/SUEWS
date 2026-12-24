@@ -1,4 +1,4 @@
-"""Check the site, DLS, irrigation and conductance catalogue rules against the model.
+"""Check the site, DLS and irrigation catalogue rules against the model.
 
 Each rule reads the configuration document, while ``SUEWSConfig`` checks the
 built model; both call the same kernel in ``validation.rules.site_kernels``,
@@ -18,7 +18,6 @@ from supy import validate_config
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.validation.catalogue import RulesRegistry, ValidationContext
 from supy.data_model.validation.rules.site_kernels import (
-    CONDUCTANCE_CRITICAL_PARAMS,
     FIELD_MISSING,
     FIELD_NO_VALUE,
     FIELD_PRESENT,
@@ -28,10 +27,8 @@ from supy.data_model.validation.rules.site_kernels import (
     check_roughness_length_order,
     check_site_required_fields,
     check_site_scheme_scalars,
-    conductance_missing_message,
     daywat_flags_read,
     find_invalid_daywat_flags,
-    find_missing_conductance_params,
     site_required_field_names,
     site_scheme_scalar_activity,
 )
@@ -246,22 +243,6 @@ def test_faut_kernel(faut, active, expected):
     assert check_irrigation_faut(faut, active=active, site_name=SITE) == expected
 
 
-def test_conductance_kernel_lists_every_null_parameter():
-    values = dict.fromkeys(CONDUCTANCE_CRITICAL_PARAMS, 1.0)
-    assert find_missing_conductance_params(values) == []
-    values["g_max"] = None
-    del values["s2"]
-    missing = find_missing_conductance_params(values)
-    assert missing == [
-        "g_max (Surface conductance scaling coefficient)",
-        "s2 (Soil moisture dependence parameter)",
-    ]
-    assert conductance_missing_message(missing).startswith(
-        "Missing surface conductance parameters needed for evapotranspiration "
-        "calculations: g_max"
-    )
-
-
 # ---------------------------------------------------------------------------
 # Rule and model parity
 # ---------------------------------------------------------------------------
@@ -474,36 +455,6 @@ def test_irrigation_rule_not_applicable_without_active_irrigation():
     assert not _applies("irrigation", data)
 
 
-@pytest.mark.parametrize("param", list(CONDUCTANCE_CRITICAL_PARAMS))
-def test_conductance_rule_reports_each_null_parameter(param):
-    data = _sample()
-    _props(data)["conductance"][param] = {"value": None}
-    findings = _findings("conductance_parameters_present", data)
-    assert findings == [
-        (
-            "WARNING",
-            conductance_missing_message([
-                f"{param} ({CONDUCTANCE_CRITICAL_PARAMS[param]})"
-            ]),
-        )
-    ]
-
-
-@pytest.mark.parametrize("block", ["omitted", "empty"])
-def test_conductance_rule_counts_defaults_for_omitted_and_empty(block):
-    data = _sample()
-    if block == "omitted":
-        del _props(data)["conductance"]
-    else:
-        _props(data)["conductance"] = {}
-    assert _findings("conductance_parameters_present", data) == [
-        (
-            "WARNING",
-            conductance_missing_message(find_missing_conductance_params({})),
-        )
-    ]
-
-
 def test_conductance_rule_leaves_null_block_to_required_rule():
     data = _sample()
     _props(data)["conductance"] = None
@@ -582,14 +533,6 @@ def test_observed_block_owner(block):
     assert [i.rule_id for i in issues if i.rule_id in rules] == [
         rules[0] if block == "null" else rules[1]
     ]
-
-
-def test_conductance_summary_text():
-    data = _sample()
-    _props(data)["conductance"] = {}
-    cfg = SUEWSConfig.model_validate(copy.deepcopy(data))
-    (message,) = _messages("conductance_parameters_present", data)
-    assert message in cfg._validation_summary["detailed_messages"]
 
 
 def test_null_irrigation_keeps_fraction_check():

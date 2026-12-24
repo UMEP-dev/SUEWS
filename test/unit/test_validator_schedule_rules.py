@@ -174,3 +174,17 @@ def test_a_field_that_was_deleted_or_is_not_a_block_reads_as_null():
     config.sites[0].properties.irrigation.daywat = pd.NA
     messages = [f.message for f in judge_model(config, ("active_scheme_nulls",))]
     assert any("irrigation.daywat.monday is null" in message for message in messages)
+
+
+def test_a_zero_offset_stays_a_warning_beside_a_refusal_of_the_same_setting():
+    dls = "sites[0].properties.anthropogenic_emissions."
+    edits = {CLOCK: "daylight", dls + "startdls": None, dls + "enddls": None}
+    report = validate_config(sample_with(edits), mode="dev")
+    said = {
+        i.message: i.severity
+        for i in report.issues
+        if i.rule_id == "output_daylight_timezone"
+    }
+    assert sorted(said.values()) == ["ERROR", "WARNING"]
+    (warning,) = [m for m, severity in said.items() if severity == "WARNING"]
+    assert "uses a zero UTC offset" in warning

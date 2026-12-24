@@ -229,11 +229,7 @@ def test_a_misspelt_key_is_one_finding_of_a_validation() -> None:
     (finding,) = report.errors
     assert finding.yaml_path == f"{PLACE}.latt"
     assert (finding.code, finding.rule_id) == ("field.unknown", "pydantic_model")
-    assert finding.also_reported_by == (
-        "geographic",
-        "schema_completeness",
-        "site_required_scheme_fields",
-    )
+    assert finding.also_reported_by == ("geographic", "schema_completeness")
     assert finding.suggested_value == "Rename 'latt' to 'lat'"
     # An unknown key otherwise comes with the advice to look at the schema version.
     assert "schema" not in finding.message.lower()

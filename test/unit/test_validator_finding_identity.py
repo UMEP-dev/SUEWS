@@ -448,7 +448,7 @@ def test_what_loading_finds_carries_the_name_of_the_rule() -> None:
     assert sorted((i.rule_id, i.also_reported_by) for i in errors) == [
         ("hourly_profile_complete", ()),
         # The field itself does not take the value either.
-        (MODEL, ("irrigation_engine_inputs_present",)),
+        ("irrigation_engine_inputs_present", (MODEL,)),
         ("site_scheme_scalars_present", ()),
     ]
 

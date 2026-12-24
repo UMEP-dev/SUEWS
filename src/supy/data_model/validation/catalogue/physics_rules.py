@@ -333,7 +333,7 @@ def validate_storageheatmethod_dependencies(
     Notes
     -----
     - If StorageHeatMethod is 1 or 8, OhmIncQf must be 0. The other methods
-      do not read it.
+      do not read it. A missing or null OhmIncQf is not judged here.
     - StorageHeatMethod == 5 (EHC) runs with any NetRadiationMethod; only
       SPARTACUS codes resolve roof and wall facets.
     - If StorageHeatMethod == 7, NetRadiationMethod must be a SPARTACUS code
@@ -359,6 +359,18 @@ def validate_storageheatmethod_dependencies(
                     f"StorageHeatMethod={storageheatmethod} does not read it; "
                     "OhmIncQf check skipped"
                 ),
+            )
+        )
+    elif ohmincqf is None:
+        # gh#3197: there is no value to compare. Other rules report a missing,
+        # null or unreadable one.
+        results.append(
+            ValidationResult(
+                status="PASS",
+                category="MODEL_OPTIONS",
+                code=CHECK_PASSED,
+                parameter="storageheatmethod-ohmincqf",
+                message="ohm_inc_qf has no value; its compatibility check is skipped",
             )
         )
     elif storageheatmethod == 1 and ohmincqf != 0:
@@ -628,7 +640,8 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
       profile (``roughness_sublayer`` ``HF08`` or ``variable``); use ``CN98`` or
       ``BH71``, or ``MOST``.
     - The storage-heat method must be compatible with the option that adds
-      anthropogenic heat to the OHM calculation.
+      anthropogenic heat to the OHM calculation (``ohm_inc_qf``). Where that
+      option is left out or null, it is reported as missing, not as a clash.
     - The soil-moisture method must be consistent with the soil
       observation inputs it needs.
     - SPARTACUS radiation cannot be combined with observed storage heat

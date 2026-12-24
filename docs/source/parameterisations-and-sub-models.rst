@@ -35,14 +35,16 @@ To damp this, :math:`(z-d)/L` is under-relaxed between passes of the iteration,
    \zeta_n = \zeta_{n-1} + \alpha_n\,(\zeta^{*}_n - \zeta_{n-1}),
 
 where :math:`\zeta^{*}_n` is solved from the current sensible heat flux and :math:`\zeta_{n-1}` was used in the previous pass.
-The first pass takes the solved value unchanged; passes 2 to 10 use :math:`\alpha_n=0.3`.
-After ten passes the factor decays by 0.7 per pass, whether or not a stable fold has been diagnosed.
-The decay leaves earlier passes unchanged relative to fixed-factor relaxation.
+The first pass of a timestep takes the solved value unchanged, and the following passes start with :math:`\alpha_n=0.3`.
+The factor is multiplied by 0.7 each time the change :math:`\zeta^{*}_n - \zeta_{n-1}` has the opposite sign to that of the previous pass, that is, when the iteration has stepped across a solution or across a jump in the solved value.
+While :math:`(z-d)/L` keeps moving in one direction the factor stays as it is, however many passes that takes.
 Near the stable fold the solved value can jump from a small :math:`(z-d)/L` to the stable clip as downward sensible heat flux grows.
 The outer iteration stops when the surface temperature changes by no more than 0.05 K between passes and, over the same pass, :math:`(z-d)/L` has changed by less than 0.005 and the free-convection velocity (below) by less than 0.005 m |s^-1|.
-EHC with its default implicit coupling uses a tighter temperature limit of 0.01 K (still 0.05 K for water when SPARTACUS-Surface radiation is used) and also requires the heat balance of each solved surface to close to within 1 W |m^-2| (except water when SPARTACUS-Surface radiation is used); explicit coupling requires 5 W |m^-2|.
+EHC with its default implicit coupling uses a tighter temperature limit of 0.01 K and also requires the heat balance of each solved surface to close to within 1 W |m^-2|; explicit coupling requires 5 W |m^-2|.
 The temperature test alone can pass while the relaxed stability is still moving, which leaves :math:`r_a` alternating from one timestep to the next.
-The decaying factor can still end the iteration on these tests without reaching a fixed point (decay-assisted termination).
+The iteration also goes on while the solved :math:`\zeta^{*}_n` and the relaxed :math:`\zeta_n` have opposite signs and :math:`\zeta^{*}_n` differs from :math:`\zeta_{n-1}` by more than 0.01, because the resistance would then belong to the wrong side of neutral for the heat flux.
+A timestep that reaches the limit on the number of passes without meeting all tests carries the warning that its surface temperature iteration did not converge.
+The factor can still become small enough to end the iteration on these tests without reaching a fixed point, for example where the solved value jumps to the stable clip.
 Passing these tests does not establish a vanishing unrelaxed stability residual or bound differences from the unrelaxed model.
 After the loop, any required flux-sign reconciliation uses the unrelaxed solve and recomputes its dependent scales.
 
@@ -69,7 +71,7 @@ The interfacial part, :math:`\ln(z_{0m}/z_{0v})/(k u_*)`, scales the same way, t
 The roughness length for heat, :math:`z_{0v}`, keeps the original :math:`u_*`, and the friction velocity used elsewhere in the model is unchanged.
 While :math:`w_f \leq w_{min}` the unstable resistance is :math:`r_{a,0}` multiplied by :math:`U/\sqrt{U^2 + w_{min}^2}`, and :math:`w_f` does not change it.
 Because :math:`w_f` responds to :math:`Q_H^{1/3}`, feeding it straight back can make the outer iteration alternate; the unbounded slope as :math:`Q_H` approaches zero from above no longer reaches :math:`r_a`, since a :math:`w_f` below :math:`w_{min}` leaves it unchanged, but the slope break at :math:`w_f = w_{min}` and the response above it remain.
-:math:`w_f` is therefore under-relaxed between passes with the same factor :math:`\alpha_n` as :math:`(z-d)/L`; the first pass and the post-loop reconciliation take the value from the current heat flux.
+:math:`w_f` is therefore under-relaxed between passes by the same rule as :math:`(z-d)/L`, with a factor of its own; the first pass and the post-loop reconciliation take the value from the current heat flux.
 The EHC storage heat method recomputes the resistance from the residual sensible heat flux within a pass; that call relaxes both :math:`(z-d)/L` and :math:`w_f` against the values accepted before the pass, so each pass applies one damping step, from the latest heat flux.
 Once :math:`w_f` exceeds :math:`w_{min}`, the free-convection term lowers :math:`r_a` further, most at light wind, which raises evaporation from wet and open-water surfaces.
 
@@ -151,6 +153,12 @@ with buildings also needs a facet-resolved storage heat method, here EHC; see
        ohm_inc_qf: exclude
 
 EHC does not use ``ohm_inc_qf``; give ``exclude`` if ``suews validate`` asks for it.
+
+Whichever option is selected, shortwave that arrives while the sun is at or
+below the horizon enters the canopy as diffuse light only. This happens
+mainly around sunrise and sunset, in twilight or because the forcing is an
+average over a period in which the sun is up for only part of the time. Small
+positive readings at night are treated in the same way.
 
 The ``perez`` option keeps the default calculation.
 It uses the no-time-series-correction DIRINT coefficients, without the
@@ -262,7 +270,7 @@ Storage heat flux, :math:`\Delta Q_S`
 
    -  **OHM** (Objective Hysteresis Model) :cite:`G91,GO99,GO02`. Storage heat flux is calculated using empirically-fitted relations with net all-wave radiation and the rate of change in net all-wave radiation.
    -  **ESTM** (Element Surface Temperature Method) :cite:`O05`. Heat transfer through urban facets (roof, wall, road, interior) is calculated from surface temperature measurements and knowledge of material properties. **Not available in this version:** the YAML interface carries no surface-temperature input for it, so selecting ``storage_heat: estm`` is rejected at validation; use EHC or DyOHM.
-   -  **EHC** (Explicit Heat Conduction; ``storage_heat: ehc``). With SPARTACUS-Surface radiation (``net_radiation: {spartacus: ...}``), calculates storage heat flux through roof, wall, and solid non-building land-cover facets using all five material layers and their ``dz``, ``k``, and ``rho_cp`` values; EHC resolves every configured roof and wall vertical layer, the ``land_cover.bldgs`` thermal arrays are not used, and water keeps its own thermal layers with Crank--Nicolson conduction. With any other ``net_radiation`` (for example NARP), EHC instead lumps all land covers with a positive fraction and valid thermal layers, buildings and water included, into one plan-area slab weighted by surface fraction using each land cover's ``thermal_layers``; roof and wall layers are not used. See :ref:`EHC coupling and heat diagnostics <outputs_ehc>` for the surface coupling options and the EHC heat diagnostics.
+   -  **EHC** (Explicit Heat Conduction; ``storage_heat: ehc``). With SPARTACUS-Surface radiation (``net_radiation: {spartacus: ...}``), calculates storage heat flux through roof, wall, and solid non-building land-cover facets using all five material layers and their ``dz``, ``k``, and ``rho_cp`` values; EHC resolves every configured roof and wall vertical layer, the ``land_cover.bldgs`` thermal arrays are not used, and with the default implicit coupling open water is one mixed layer above its other thermal layers. With any other ``net_radiation`` (for example NARP), EHC instead lumps all land covers with a positive fraction and valid thermal layers, buildings and water included, into one plan-area slab weighted by surface fraction using each land cover's ``thermal_layers``; roof and wall layers are not used. See :ref:`EHC coupling and heat diagnostics <outputs_ehc>` for the surface coupling options and the EHC heat diagnostics.
    -  **DyOHM** (Dynamic Objective Hysteresis Model) :cite:`L26`. Calculates OHM coefficients dynamically from meteorological conditions and the outermost material layer. ``storage_heat: dyohm`` applies DyOHM to all SUEWS land-cover surfaces: buildings use material layer 0 of ``land_cover.bldgs``, and each non-building land cover uses its own material layer 0. ``storage_heat: stebbs`` uses STEBBS storage heat and temperatures for buildings, does not use ``land_cover.bldgs`` material layers, and applies DyOHM to non-building surfaces. ``storage_heat: dyohm_building`` uses material layer 0 of ``land_cover.bldgs`` for building DyOHM and ordinary OHM for non-building surfaces. Roof and wall material properties are not used by DyOHM. At a cold start DyOHM has no daily means yet, so every surface it covers uses the ordinary OHM coefficients (``ohm_coef``, blended across the summer/winter and wet/dry transitions as in :ref:`ohm_smooth_transitions`) until the running means of wind speed and net all-wave radiation cover a full day. The first dynamic coefficients are computed at the first midnight at or after that point: the next midnight for a run that starts at midnight, the second for a run that starts part-way through a day. Where the run has no air temperature from an earlier midnight, as in a run that starts at midnight, that first update takes the day-to-day change in midnight air temperature as zero. All three DyOHM methods therefore read the same land-cover OHM inputs as ordinary OHM (``storage_heat: ohm``): validation rejects a configuration that leaves out any land cover's ``ohm_coef``, and an omitted ``ohm_threshold_summer_winter`` or ``ohm_threshold_wet_dry`` takes its default. The exception is ``land_cover.bldgs`` under ``storage_heat: stebbs``, where STEBBS supplies the building storage heat throughout and these inputs are not read.
 
       Where DyOHM is active, the daily update of ``a3`` runs at the first timestep of each calendar day (midnight on a midnight-aligned grid) using the change in air temperature between successive daily updates, with each update reading the diagnostic temperatures from the preceding timestep. Buildings (under ``storage_heat: dyohm`` and ``storage_heat: dyohm_building``) use the air temperature at profile level 10 (``T_half_bldg_C``): with HF08, this sits at half the effective canopy height (:math:`z_H/2`); with MOST, it is an intermediate level of the MOST profile above :math:`z_d + z_0`. Non-building surfaces (under ``storage_heat: dyohm`` and ``storage_heat: stebbs``) use the near-surface air temperature ``T2``. With HF08 active, ``T2`` is diagnosed at 2 m above ground; with MOST, ``T2`` is diagnosed at 2 m above :math:`z_d + z_0`, subject to the forcing-height limit. With ``roughness_sublayer: variable`` (the default), HF08 is selected only when :math:`0.1 < \text{PAI} < 0.68` and :math:`z_H > 2\ \text{m}`; otherwise MOST is used, so the MOST reference height applies to ``T2``. Over tall urban canopies, ``T2`` under MOST can therefore lie well above 2 m above ground and even above half the building height. For DyOHM this is acceptable as a first-order approximation, because a persistent temperature offset between the two reference heights largely cancels when taking the day-to-day temperature difference; however, changes in nocturnal stability and vertical temperature gradients from one night to the next can introduce uncertainty into the temperature difference used to update ``a3``. See :ref:`reference heights of the near-surface diagnostics <rsl_diag_heights>` and :ref:`the roughness-sublayer profile section <rsl_mod>` for the reference-height definitions and scheme-selection criteria.
@@ -329,8 +337,19 @@ EHC coupling and heat diagnostics
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 SUEWS uses implicit surface coupling by default when ``model.physics.storage_heat`` selects EHC (``ehc``).
-Surface temperatures and material-layer temperatures are solved together with backward Euler time stepping, except for water on the SPARTACUS facet route, which retains Crank--Nicolson conduction and a relaxed surface-temperature update.
+Surface temperatures and material-layer temperatures are solved together with backward Euler time stepping.
 Other storage heat methods ignore the EHC coupling selectors.
+
+With implicit coupling and SPARTACUS-Surface radiation, open water is one mixed layer with a single temperature, because wind, waves and cooling at night stir shallow water.
+The layer is as deep as the water on the surface (``state``), up to 1 m, and its temperature is the surface temperature of the water.
+It takes the place of the first configured thermal layer; the other four layers lie beneath it and conduct heat as in other surfaces.
+Give these four layers the properties of what lies below the mixed layer: the bed and the ground of a shallow pond, or water where it is deeper than 1 m.
+Give the depth of the water at the start in mm as ``initial_states.water.state``, and set ``land_cover.water.state_limit`` (10 mm by default) at least as large, because water above that limit runs off.
+The depth then changes with rain, evaporation, water from other surfaces, water supplied through the forcing column ``wuh_water``, and ``land_cover.water.flowchange`` (mm |h^-1|).
+The initial ``state`` is 0 by default. Without water there is no mixed layer, and the surface is the top of the second thermal layer.
+Water below 1 m only conducts heat, with the properties given for these layers; mixing below 1 m, layered lakes and ice are not represented.
+Without SPARTACUS-Surface radiation, water is part of the shared slab and only conducts heat.
+With explicit coupling and SPARTACUS-Surface radiation, water conducts heat through its own five layers with Crank--Nicolson time stepping.
 
 To retain the legacy explicit EHC coupling and boundary treatment, set ``model.physics.ehc_surface_coupling: explicit``.
 Four additional optional ``model.physics`` fields apply only to implicit EHC (defaults in brackets; see :ref:`schema_dev18_ehc_implicit` and the generated :ref:`ModelPhysics reference <modelphysics>`):

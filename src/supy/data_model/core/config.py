@@ -3981,21 +3981,31 @@ class SUEWSConfig(DataModelBase):
         # Lazy: the catalogue imports the data model.
         from ..validation.model_judge import remarks_on_model
 
-        for remark in remarks_on_model(self, ("output_daylight_timezone",)):
-            warnings.warn(remark, UserWarning, stacklevel=2)
-        remarks = remarks_on_model(self, ("dls_schedule_mismatch",))
-        self._validation_summary["detailed_messages"].extend(remarks)
-        self._validation_summary["info_messages"].extend(remarks)
+        rules = ("output_daylight_timezone", "geographic", "dls_schedule_mismatch")
+        for finding in remarks_on_model(self, rules):
+            remark = self._message_with_site(finding)
+            if finding.rule_id == "output_daylight_timezone":
+                warnings.warn(remark, UserWarning, stacklevel=2)
+            else:
+                self._validation_summary["detailed_messages"].append(remark)
+                self._validation_summary["info_messages"].append(remark)
 
     def _message_with_site(self, finding: RuleFinding) -> str:
-        """Return the message of *finding*, with the name of its site if it lacks it."""
+        """Return the message of *finding*, with its site and field if it lacks them."""
         message = finding.message
         if finding.site_index is None:
             return message
         name = getattr(self.sites[finding.site_index], "name", "")
-        if f"{name}:" in message or f"({name}" in message:
+        if f"for site {name}:" in message:
             return message
-        return f"{name}: {message}"
+        path = (finding.path or "").partition(".properties.")[2]
+        where = f" ({path})" if path and path not in message else ""
+        for start in (f"{name}: ", f"sites[{finding.site_index}] ({name}): "):
+            if message.startswith(start):
+                return f"{start[:-2]}{where}: {message.removeprefix(start)}"
+        if finding.path and message.startswith(finding.path):
+            return f"{name}: {message}"
+        return f"{name}{where}: {message}"
 
     def _iter_critical_null_physics_findings(self) -> list[RuleFinding]:
         """Return structured findings for critical null physics switches."""

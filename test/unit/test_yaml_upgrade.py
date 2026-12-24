@@ -2549,7 +2549,7 @@ def test_dev28_to_dev29_migration_preserves_complete_and_rejects_omitted_coordin
     src_bad, dst_bad = tmp_path / "dev28_bad.yml", tmp_path / "dev29_bad.yml"
     src_bad.write_text(yaml.safe_dump(missing_lng, sort_keys=False), encoding="utf-8")
 
-    with pytest.raises(ValueError, match=r"Required field 'lng' is missing"):
+    with pytest.raises(ValueError, match=r"\(lng\): Longitude is missing or null"):
         upgrade_yaml(src_bad, dst_bad)
     assert not dst_bad.exists()
 

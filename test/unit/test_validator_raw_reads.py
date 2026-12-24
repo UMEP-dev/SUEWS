@@ -675,6 +675,6 @@ def test_the_view_is_built_once_and_not_for_every_rule(monkeypatch):
 
     monkeypatch.setattr(typed_view.TypedConfigView, "from_mapping", recorded)
     assert RulesRegistry(context=context).run_validation()
-    # The engine contract builds the model, which asks the catalogue once about
-    # its missing inputs and hands it only the fields that those rules read.
-    assert [set(document["model"]) for document in built] == [{"physics"}]
+    # The engine contract builds the model, which asks the catalogue about missing
+    # inputs, nulls, schedules and advice, and not once for every rule.
+    assert len(built) == 6

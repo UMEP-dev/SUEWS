@@ -105,7 +105,9 @@ def test_the_report_and_the_loader_refuse_with_the_words_of_one_rule(name):
     edits, rule, words = REFUSED[name]
     data = sample_with(edits)
 
-    refused = [i for i in validate_config(data, mode="dev").errors if words in i.message]
+    refused = [
+        i for i in validate_config(data, mode="dev").errors if words in i.message
+    ]
     assert [i.rule_id for i in refused] == [rule]
 
     with pytest.raises(ValueError) as error:
@@ -136,7 +138,11 @@ def test_the_engine_handoff_refuses_what_was_changed_after_loading(path, value, 
 
 def test_a_fault_of_the_second_site_names_that_site():
     data = sample_with({**WATERING, "sites[0].name": "north"})
-    second = sample_with({**WATERING, f"{IRRIGATION}.ie_end": None, "sites[0].name": "south"})
+    second = sample_with({
+        **WATERING,
+        f"{IRRIGATION}.ie_end": None,
+        "sites[0].name": "south",
+    })
     data["sites"].append({**second["sites"][0], "gridiv": 2})
     with pytest.raises(ValueError, match="south: Both ie_start") as error:
         SUEWSConfig.from_dict(data)
@@ -152,7 +158,10 @@ def test_two_faults_are_reported_at_once_on_loading():
 
 def test_the_last_day_of_irrigation_waits_for_the_year_of_the_run():
     """The forcing can decide the year, so loading and the handoff leave day 366 alone."""
-    year = {"model.control.start_time": "2013-01-01", "model.control.end_time": "2013-12-31"}
+    year = {
+        "model.control.start_time": "2013-01-01",
+        "model.control.end_time": "2013-12-31",
+    }
     data = sample_with({**WATERING, **year, f"{IRRIGATION}.ie_end": 366})
     SUEWSConfig.from_dict(data).validate_for_engine()
 
@@ -168,7 +177,47 @@ def test_a_zero_offset_is_a_warning_on_loading():
         SUEWSConfig.from_dict(sample_with({CLOCK: "utc"}))
 
 
-def test_a_field_that_was_deleted_or_is_not_a_block_reads_as_null():
+WATER_USE = "sites.0.properties.irrigation."
+FREQ = "model.control.output.freq"
+
+
+@pytest.mark.parametrize("skips_loading", [False, True])
+@pytest.mark.parametrize(
+    ("path", "value", "words"),
+    [
+        (WATER_USE + "daywat.monday", "1", "daywat.monday must be a number, got '1'"),
+        (WATER_USE + "daywat.monday", [1], "daywat.monday must be a number"),
+        (WATER_USE + "faut", "0.2", "faut must be a number, got '0.2'"),
+        (WATER_USE + "faut", True, "faut must be a number, got True"),
+        (WATER_USE + "daywat", 5, "irrigation.daywat.monday is null"),
+        (FREQ, 0.5, "freq must be a whole number of seconds, got 0.5"),
+        (FREQ, "x", "freq must be a whole number of seconds, got 'x'"),
+        (FREQ, float("nan"), "freq must be a whole number of seconds, got nan"),
+        ("model.control.output", None, "output was removed"),
+        (CLOCK, None, "timestamp_reference was removed"),
+    ],
+)
+def test_the_engine_handoff_refuses_a_value_it_cannot_read(
+    path, value, words, skips_loading
+):
+    """The engine gets a changed value as it is; nothing converts it any more."""
+    config = SUEWSConfig.from_dict(sample_with(WATERING))
+    if skips_loading:
+        config = SUEWSConfig.model_construct(**dict(config))
+    *way, name = path.split(".")
+    owner = config
+    for step in way:
+        owner = owner[int(step)] if step.isdigit() else getattr(owner, step)
+    if value is None:
+        del owner.__dict__[name]
+    else:
+        setattr(owner, name, value)
+    with pytest.raises(ValueError) as error:
+        config.validate_for_engine()
+    assert words in str(error.value)
+
+
+def test_an_object_that_is_not_a_block_reads_as_null():
     pd = pytest.importorskip("pandas")
     config = SUEWSConfig.from_dict(sample_with(WATERING))
     config.sites[0].properties.irrigation.daywat = pd.NA

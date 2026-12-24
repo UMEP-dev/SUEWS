@@ -1446,7 +1446,10 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
             model_name="SiteProperties",
             field_name=field,
             active_method="every site (unconditional)",
-            error_pattern=rf"Required field '{re.escape(field)}' is missing",
+            error_pattern=(
+                rf"Required field '{re.escape(field)}' is missing"
+                rf"|\({re.escape(field)}\): \w+ is missing or null"
+            ),
             build_active_missing=(
                 lambda base, _f=field: (
                     (d := copy.deepcopy(base)),

@@ -248,13 +248,18 @@ def _issue_from_finding(finding: RuleFinding) -> dict[str, str]:
 
 
 def _is_given(owner: Any, names: Sequence[str]) -> bool:
-    """Return whether the input wrote the field at *names*, or a field inside it."""
+    """Return whether the input wrote the field at *names*, or a field inside it.
+
+    The ``ref`` of a block is a source, not a value.
+    """
     for name in names:
         if name not in getattr(owner, "model_fields_set", ()):
             return False
         owner = getattr(owner, name)
     if isinstance(owner, BaseModel) and not isinstance(owner, RefValue):
-        return any(_is_given(owner, [name]) for name in owner.model_fields_set)
+        return any(
+            _is_given(owner, [name]) for name in owner.model_fields_set - {"ref"}
+        )
     return True
 
 
@@ -1647,13 +1652,16 @@ class SUEWSConfig(DataModelBase):
         critical_null_findings = self._iter_critical_null_physics_findings()
 
         ### 4b) Check for critical null site-level parameters (gh#1333)
-        critical_site_issue_dicts = self._iter_critical_null_site_param_issues()
+        missing_inputs = self._missing_run_inputs()
+        critical_site_issue_dicts = self._iter_critical_null_site_param_issues(
+            missing_inputs=missing_inputs
+        )
         critical_site_nulls = [
             issue["error_text"] for issue in critical_site_issue_dicts
         ]
 
         if not critical_site_issue_dicts:
-            self._note_missing_run_inputs()
+            self._note_missing_run_inputs(missing_inputs)
 
         # 4c) Check for explicit zero soil_depth on active positive-capacity surfaces
         zero_soil_depth_dicts = self._iter_zero_soil_depth_issues()
@@ -4185,6 +4193,7 @@ class SUEWSConfig(DataModelBase):
         *,
         include_programmatic: bool = False,
         require_land_cover: bool = True,
+        missing_inputs: Sequence[RuleFinding] | None = None,
     ) -> list[dict[str, str]]:
         """Return the site values that are missing though the model reads them.
 
@@ -4199,6 +4208,8 @@ class SUEWSConfig(DataModelBase):
         require_land_cover : bool
             False for a state export, which judges only the blocks that a site
             declares.
+        missing_inputs : sequence of RuleFinding, optional
+            What :meth:`_missing_run_inputs` returned, if it was just asked.
 
         Returns
         -------
@@ -4215,9 +4226,13 @@ class SUEWSConfig(DataModelBase):
         ) -> list[dict[str, str]]:
             return [{**item, "rule_id": rule_id} for item in items]
 
+        if missing_inputs is None:
+            missing_inputs = self._missing_run_inputs()
         return [
             *self._iter_missing_input_issues(
-                at_handoff=include_programmatic, declared_only=not require_land_cover
+                missing_inputs,
+                at_handoff=include_programmatic,
+                declared_only=not require_land_cover,
             ),
             *_with_rule_id(
                 "active_scheme_nulls", self._iter_active_defaulted_null_issues()
@@ -4236,9 +4251,13 @@ class SUEWSConfig(DataModelBase):
         ]
 
     def _iter_missing_input_issues(
-        self, *, at_handoff: bool, declared_only: bool
+        self,
+        findings: Iterable[RuleFinding],
+        *,
+        at_handoff: bool,
+        declared_only: bool,
     ) -> list[dict[str, str]]:
-        """Return the missing inputs the catalogue finds, as far as they count here.
+        """Return the missing inputs *findings*, as far as they count here.
 
         A run needs them all. Two steps take a partial configuration:
 
@@ -4248,7 +4267,16 @@ class SUEWSConfig(DataModelBase):
           capacity;
         - a state export (``declared_only``) judges only the sites that declare
           the block the value belongs to.
+
+        Neither asks for the conductance of a site without vegetation.
         """
+
+        def has_vegetation(props: Any) -> bool:
+            cover = getattr(props, "land_cover", None)
+            return any(
+                self._active_surface_sfr(cover, name) is not None
+                for name in ("dectr", "evetr", "grass")
+            )
 
         def counts(finding: RuleFinding) -> bool:
             props = self.sites[finding.site_index].properties
@@ -4259,6 +4287,12 @@ class SUEWSConfig(DataModelBase):
             declared = block in getattr(props, "model_fields_set", ())
             if point_source:
                 return True
+            if (
+                finding.rule_id == "conductance_parameters_present"
+                and (declared_only or not at_handoff)
+                and not has_vegetation(props)
+            ):
+                return False
             if at_handoff:
                 return declared or not declared_only
             if finding.rule_id in {
@@ -4272,7 +4306,7 @@ class SUEWSConfig(DataModelBase):
 
         return [
             _issue_from_finding(finding)
-            for finding in self._missing_run_inputs()
+            for finding in findings
             if counts(finding)
         ]
 
@@ -4284,9 +4318,8 @@ class SUEWSConfig(DataModelBase):
 
         return judge_model(self, REQUIRED_INPUT_RULES)
 
-    def _note_missing_run_inputs(self) -> None:
-        """Warn, once per site, of values that loading accepts as missing."""
-        findings = self._missing_run_inputs()
+    def _note_missing_run_inputs(self, findings: Sequence[RuleFinding]) -> None:
+        """Warn, once per site, of *findings* that loading accepts as missing."""
         summary = self._validation_summary
         for index in dict.fromkeys(finding.site_index for finding in findings):
             paths = [f.path for f in findings if f.site_index == index]
@@ -5878,10 +5911,6 @@ class SUEWSConfig(DataModelBase):
     ) -> None:
         """Collect land cover validation issues."""
         physics = getattr(getattr(self, "model", None), "physics", None)
-
-        def _scalar_value(value: Any) -> Any:
-            value = getattr(value, "value", value)
-            return getattr(value, "value", value)
 
         surface_types = ["bldgs", "grass", "dectr", "evetr", "bsoil", "paved", "water"]
 

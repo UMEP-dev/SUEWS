@@ -541,8 +541,8 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
 
     For each site, the surface fractions (``sfr``) of the seven land-cover
     types must sum to 1.0 within tolerance, and a surface with a nonzero
-    fraction must not set to null a parameter that has a default. Parameters
-    without a default have rules of their own, which know what the chosen
+    fraction must not set to null a parameter that has a default. A parameter
+    without a default has a rule of its own, which knows what the chosen
     schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
     ``storage_capacity_present`` and ``biogenic_co2_inputs_present``.
 

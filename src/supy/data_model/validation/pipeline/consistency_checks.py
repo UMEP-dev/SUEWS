@@ -76,6 +76,8 @@ class PhaseCResult:
     had_signature: bool = True
     exception: Exception | None = None
     rule_evaluations: list[RuleEvaluationRecord] = field(default_factory=list)
+    #: Missing values of which a refused field leaves open whether they are needed.
+    undecided_paths: frozenset[str] = frozenset()
 
     @property
     def has_errors(self) -> bool:
@@ -889,13 +891,14 @@ def validate_phase_c(
                 )
             )
         reported = {(issue.yaml_path, issue.rule_id) for issue in issues}
-        for issue in missing_values_behind(
+        kept_back, undecided_paths = missing_values_behind(
             model_input,
             exc,
             _missing_paths,
             yaml_path=input_yaml_file,
             entry_prepared=_entry_prepared,
-        ):
+        )
+        for issue in kept_back:
             if (issue.yaml_path, issue.rule_id) not in reported:
                 issue.site_gridid = gridid_map.get(issue.site_index)
                 issues.append(issue)
@@ -935,6 +938,7 @@ def validate_phase_c(
                     reason="upstream_failed",
                 ),
             ],
+            undecided_paths=undecided_paths,
         )
     except ValueError as exc:
         # Deliberate input-validation rejections raised during _prepare_raw_input()

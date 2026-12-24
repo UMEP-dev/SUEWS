@@ -146,6 +146,223 @@ REFUSED = {
 }
 
 
+COVER = f"{SITE}.land_cover"
+CO2 = f"{SITE}.anthropogenic_emissions.co2"
+NULL = {"value": None}
+EHC_SPARTACUS = {
+    "model.physics.storage_heat": "ehc",
+    "model.physics.net_radiation": {"spartacus": {"ldown": "air"}},
+}
+
+
+def _capacity(surface, equation, store_cap, store_max):
+    """Return the edits that give *surface* a drainage equation and its capacities."""
+    block = f"{COVER}.{surface}.storage_drain_params"
+    return {
+        f"{block}.drain_eq": {"value": equation},
+        f"{block}.store_cap": store_cap,
+        f"{block}.store_max": store_max,
+    }
+
+
+def _fields(block, names):
+    return [f"{block}.{name}" for name in names]
+
+
+# Written from the issue alone, by an agent that had not seen the code. The edits, then
+# what each rule names; whatever else is wrong stays with other checks.
+COUNTER_EXAMPLES = {
+    "three spellings of missing": (
+        {
+            f"{COVER}.paved.soil_depth": ...,
+            f"{COVER}.bldgs.soil_store_capacity": None,
+            f"{COVER}.bldgs.faibldg": NULL,
+            f"{COVER}.grass.saturated_hydraulic_conductivity": NULL,
+        },
+        {
+            "surface_inputs_present": [
+                f"{COVER}.paved.soil_depth",
+                f"{COVER}.bldgs.soil_store_capacity",
+                f"{COVER}.bldgs.faibldg",
+                f"{COVER}.grass.saturated_hydraulic_conductivity",
+            ]
+        },
+    ),
+    "surfaces without an area, and water": (
+        {
+            f"{COVER}.evetr.soil_depth": None,
+            f"{COVER}.evetr.height_evergreen_tree": None,
+            f"{COVER}.evetr.fai_evergreen_tree": None,
+            f"{COVER}.evetr.lai.lai_max": None,
+            f"{COVER}.evetr.lai.gdd_full": NULL,
+            f"{COVER}.bsoil.soil_store_capacity": None,
+            f"{COVER}.water.soil_depth": None,
+            f"{COVER}.water.saturated_hydraulic_conductivity": None,
+            f"{WATER_DRAIN}.drain_coef_1": None,
+        },
+        {},
+    ),
+    "one lai block missing and one in part": (
+        {
+            f"{COVER}.dectr.lai": ...,
+            f"{COVER}.grass.lai.base_temperature": None,
+            f"{COVER}.grass.lai.base_temperature_senescence": NULL,
+            f"{COVER}.grass.lai.gdd_full": None,
+            f"{COVER}.grass.lai.sdd_full": ...,
+        },
+        {
+            "surface_inputs_present": [
+                f"{COVER}.dectr.lai",
+                *_fields(f"{COVER}.grass.lai", LAI[1:]),
+            ]
+        },
+    ),
+    "observed leaf area reads lai_max only": (
+        {
+            "model.physics.leaf_area_index": "observed",
+            **dict.fromkeys(_fields(f"{COVER}.dectr.lai", LAI[1:])),
+            f"{COVER}.grass.lai.lai_max": NULL,
+        },
+        {"surface_inputs_present": [f"{COVER}.grass.lai.lai_max"]},
+    ),
+    "modelled frontal area still reads the heights": (
+        {
+            "model.physics.frontal_area_index": "modelled",
+            f"{COVER}.bldgs.faibldg": None,
+            f"{COVER}.dectr.fai_deciduous_tree": NULL,
+            f"{COVER}.bldgs.bldgh": NULL,
+            f"{COVER}.dectr.height_deciduous_tree": ...,
+        },
+        {
+            "surface_inputs_present": [
+                f"{COVER}.bldgs.bldgh",
+                f"{COVER}.dectr.height_deciduous_tree",
+            ]
+        },
+    ),
+    "conductance values missing beside a bad one": (
+        {
+            f"{SITE}.conductance.g_max.value": "abc",
+            f"{SITE}.conductance.g_k": None,
+            f"{SITE}.conductance.g_t": NULL,
+            f"{SITE}.conductance.kmax": ...,
+        },
+        {
+            "conductance_parameters_present": _fields(
+                f"{SITE}.conductance", ("g_k", "g_t", "kmax")
+            )
+        },
+    ),
+    "conductance set to null": ({f"{SITE}.conductance": None}, {}),
+    "a land cover without area, a season and a block": (
+        {
+            f"{COVER}.evetr.ohm_coef.winter_wet.a3": NULL,
+            f"{COVER}.paved.ohm_coef.summer_dry": ...,
+            f"{COVER}.bsoil.ohm_coef.winter_wet": ...,
+            **{
+                f"{COVER}.bsoil.ohm_coef.{season}.{term}": None
+                for season in ("summer_dry", "summer_wet", "winter_dry")
+                for term in ("a1", "a2", "a3")
+            },
+        },
+        {
+            "ohm_coefficients_present": [
+                f"{COVER}.evetr.ohm_coef.winter_wet.a3",
+                f"{COVER}.bsoil.ohm_coef",
+                *_fields(f"{COVER}.paved.ohm_coef.summer_dry", ("a1", "a2", "a3")),
+            ]
+        },
+    ),
+    "stebbs reads no coefficients of buildings": (
+        {
+            "model.physics.storage_heat": "stebbs",
+            f"{COVER}.bldgs.ohm_coef": None,
+            f"{COVER}.water.ohm_coef.winter_dry.a2": None,
+        },
+        {"ohm_coefficients_present": [f"{COVER}.water.ohm_coef.winter_dry.a2"]},
+    ),
+    "dyohm_building reads those of buildings": (
+        {
+            "model.physics.storage_heat": "dyohm_building",
+            f"{COVER}.bldgs.ohm_coef": ...,
+        },
+        {"ohm_coefficients_present": [f"{COVER}.bldgs.ohm_coef"]},
+    ),
+    "missing beside bad values": (
+        {
+            f"{COVER}.paved.ohm_coef.summer_dry.a1.value": "abc",
+            f"{COVER}.paved.ohm_coef.summer_dry.a2": None,
+            **_capacity("grass", 1, {"value": float("nan")}, None),
+        },
+        {"ohm_coefficients_present": [f"{COVER}.paved.ohm_coef.summer_dry.a2"]},
+    ),
+    "either capacity is enough": (
+        {
+            **_capacity("paved", 1, NULL, {"value": 0.5}),
+            **_capacity("bldgs", 1, {"value": 0.5}, None),
+            **_capacity("bsoil", 1, None, None),
+        },
+        {},
+    ),
+    "the stand-in is missing too": (
+        {
+            **_capacity("paved", 1, None, NULL),
+            **_capacity("dectr", 1, ..., None),
+            **_capacity("grass", 2, None, None),
+        },
+        {
+            "storage_capacity_present": [
+                f"{COVER}.paved.storage_drain_params.store_cap",
+                f"{COVER}.dectr.storage_drain_params.store_cap",
+            ]
+        },
+    ),
+    "EHC with SPARTACUS": (
+        {
+            **EHC_SPARTACUS,
+            **_capacity("bldgs", 3, None, None),
+            **_capacity("paved", 3, None, None),
+            f"{COVER}.water.ohm_coef": None,
+        },
+        {"storage_capacity_present": [f"{COVER}.bldgs.storage_drain_params.store_cap"]},
+    ),
+    "EHC without SPARTACUS": (
+        {
+            "model.physics.storage_heat": "ehc",
+            **_capacity("bldgs", 3, None, NULL),
+            f"{COVER}.paved.ohm_coef": ...,
+        },
+        {},
+    ),
+    "no drainage equation": (
+        {
+            **EHC_SPARTACUS,
+            **_capacity("bldgs", None, None, None),
+            f"{COVER}.grass.storage_drain_params": ...,
+        },
+        {},
+    ),
+    "both bounds of metabolic heat": (
+        {f"{CO2}.emission_heat_metabolism_max": NULL, METABOLISM: ...},
+        {"co2_parameters_present": [METABOLISM, f"{CO2}.emission_heat_metabolism_max"]},
+    ),
+    "only the point source": (
+        {CO2: {"emission_co2_point_source": {"value": 0.0}}},
+        {"co2_parameters_present": [METABOLISM, f"{CO2}.emission_heat_metabolism_max"]},
+    ),
+    "blocks of a wrong type": (
+        {f"{COVER}.water.ohm_coef": "0.5", f"{COVER}.grass.lai": [1.0, 2.0]},
+        {},
+    ),
+}
+#: Examples that nothing refuses.
+VALID = {
+    "surfaces without an area, and water",
+    "either capacity is enough",
+    "EHC without SPARTACUS",
+}
+
+
 def _errors(data):
     report = validate_config(copy.deepcopy(data), forcing="off")
     return [(issue.rule_id, issue.yaml_path) for issue in report.errors]
@@ -188,6 +405,53 @@ def test_a_surface_with_an_area_needs_its_soil(surface):
     reported = {path for _, path in _errors(sample_with(removed))}
     active = sample_with({})["sites"][0]["properties"]["land_cover"][surface]["sfr"]
     assert reported == (set(removed) if active["value"] else set())
+
+
+@pytest.mark.parametrize("name", COUNTER_EXAMPLES)
+def test_examples_written_from_the_issue(name):
+    edits, expected = COUNTER_EXAMPLES[name]
+    errors = _errors(sample_with(edits))
+    judged = {*REQUIRED_INPUT_RULES} - {"biogenic_co2_inputs_present"}
+    assert sorted(error for error in errors if error[0] in judged) == sorted(
+        (rule, path) for rule, paths in expected.items() for path in paths
+    )
+    assert (not errors) == (name in VALID)
+
+
+@pytest.mark.parametrize("written", [..., {}, {"g_max": None}])
+def test_a_site_without_vegetation_needs_conductance_for_a_run_only(written):
+    config = sample_with({
+        f"{COVER}.paved.sfr.value": 0.48,
+        f"{COVER}.dectr.sfr.value": 0.0,
+        f"{COVER}.grass.sfr.value": 0.0,
+        f"{SITE}.conductance": written,
+    })
+    assert _errors(config) == [
+        ("conductance_parameters_present", f"{SITE}.conductance")
+    ]
+    loaded = SUEWSConfig.from_dict(config)
+    loaded.validate_for_engine(require_land_cover=False)
+    with pytest.raises(ValueError, match="conductance needs numbers for"):
+        loaded.validate_for_engine()
+
+
+@pytest.mark.parametrize(
+    "block", [{"ref": None}, {"summer_dry": {"ref": {"desc": "survey"}}}]
+)
+def test_a_reference_alone_is_not_a_coefficient_set_to_null(block):
+    """The file loads, as one that leaves the block out does."""
+    config = SUEWSConfig.from_dict(sample_with({f"{COVER}.water.ohm_coef": block}))
+    with pytest.raises(ValueError, match=r"water\.ohm_coef needs numbers for"):
+        config.validate_for_engine()
+
+
+def test_a_file_without_land_cover_loads_but_does_not_run():
+    data = {"sites": [{"properties": BARE_SITE}]}
+    assert _errors(data)
+    with pytest.raises(
+        ValueError, match=r"land_cover\.paved\.soil_depth needs a number"
+    ):
+        SUEWSConfig.from_dict(data).validate_for_engine()
 
 
 def test_each_site_is_judged_for_itself():

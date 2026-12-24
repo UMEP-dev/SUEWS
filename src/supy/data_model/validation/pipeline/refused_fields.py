@@ -6,6 +6,10 @@ the errors for missing values, and only the structure check's warnings are
 left. :func:`missing_values_behind` sets the refused fields aside in a copy and
 asks again.
 
+A catalogue rule reads the document itself and names a missing value beside any
+refused field. Where the question cannot be settled, :func:`missing_values_behind`
+says so, and the report leaves such a finding out.
+
 It does so only where the refused field cannot matter to the question: a field
 that decides which values are needed (a physics option, a surface fraction), or
 a whole block, leaves the warnings as they are.
@@ -312,38 +316,43 @@ def missing_values_behind(
     *,
     yaml_path: str | None,
     entry_prepared: bool,
-) -> list[Issue]:
+) -> tuple[list[Issue], frozenset[str]]:
     """Return the missing-value errors that a refused field kept back.
 
     Only the *missing_paths* that the structure check named in the document as
     written are kept, because setting a field aside can itself make another
-    value look missing.
+    value look missing. The second item holds those of them that nothing can
+    be said about: a refused field may decide whether they are needed, or
+    holds them.
     """
     refused = [err for err in refusal.errors() if not _rule_findings(err)]
     if not missing_paths or not refused:
-        return []
+        return [], frozenset()
+    undecided = [], frozenset(missing_paths)
     readable = _ReadableCopy(document)
     try:
         for _ in range(_MAX_ATTEMPTS):
             if not readable.set_aside(refused):
-                return []
+                return undecided
             found, refused = _ask(
                 readable.document, yaml_path=yaml_path, entry_prepared=entry_prepared
             )
             if not refused:
                 break
         else:
-            return []
+            return undecided
     except (ValueError, TypeError, AttributeError, KeyError):
         # The document is refused already; the copy only adds to that report.
         logger_supy.debug(
             "The copy without refused fields did not build", exc_info=True
         )
-        return []
-    return [
+        return undecided
+    unspoken = {path for path in missing_paths if not readable.speaks_for(path)}
+    kept = [
         issue
         for issue in found
         if issue.code in ABSENT_FIELD_CODES
         and issue.yaml_path in missing_paths
-        and readable.speaks_for(issue.yaml_path)
+        and issue.yaml_path not in unspoken
     ]
+    return kept, frozenset(unspoken)

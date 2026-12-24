@@ -13,8 +13,8 @@ and leaving the reader to guess.
 
 This module contains:
 
-- The ``*_REQUIRED`` tables, which map a field name to the
-  ``(message, fix)`` pair emitted in annotated-YAML feedback.
+- The ``*_REQUIRED`` tables, which map a field name to a pair: why it is
+  required, and the fix that the annotated YAML suggests.
 - ``RSL_VARIABLE_BLDGS_REQUIRED`` and the ``DYOHM_BUILDING_*`` constants,
   which ``SUEWSConfig._rsl_findings`` and ``SUEWSConfig._validate_storage``
   consume for their physics-dependent checks.
@@ -842,7 +842,7 @@ def _fai_condition(present: str, rsl_applies: bool = False) -> str:
 # Reader-facing conditions, keyed by the model class that declares the field.
 # Consumed by the documentation generator; see docs/generate_datamodel_rst.py.
 DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
-    "Conductance": dict.fromkeys(CONDUCTANCE_REQUIRED, _VEGETATION_PRESENT),
+    "Conductance": dict.fromkeys(CONDUCTANCE_REQUIRED, "the model is run"),
     "LAIParams": {
         **dict.fromkeys(LAI_REQUIRED, _VEGETATION_PRESENT),
         **dict.fromkeys(

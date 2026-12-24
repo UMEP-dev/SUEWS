@@ -179,7 +179,7 @@ class TestSchemaVersioning:
         assert is_valid is False
         message = "\n".join(errors)
         assert "faibldg" in message
-        assert "conductance.g_max" in message
+        assert "conductance needs numbers for g_max" in message
 
     def test_schema_cli_validate_rejects_sparse_yaml_with_compatible_older_stamp(self):
         """Default validation should still mirror from_yaml() for compatible older stamps."""
@@ -193,7 +193,7 @@ class TestSchemaVersioning:
         assert is_valid is False
         message = "\n".join(errors)
         assert "faibldg" in message
-        assert "conductance.g_max" in message
+        assert "conductance needs numbers for g_max" in message
 
     def test_schema_cli_explicit_older_schema_stays_schema_only(self):
         """Explicit old-target validation keeps the historical schema-only contract."""

@@ -445,11 +445,11 @@ def test_convert_runs_the_loaders_site_completeness_checks(tmp_path):
         del raw["sites"][0]["properties"]["conductance"]["g_max"]
 
     args = _legacy_copy(tmp_path, edit=drop_g_max)
-    with pytest.raises(YamlUpgradeError, match=r"conductance\.g_max is None"):
+    with pytest.raises(YamlUpgradeError, match=r"conductance\.g_max needs a number"):
         upgrade_soil_observation(*args, layer_top=0, layer_depth=0.2)
     assert all(not p.exists() for p in args[2:])
     report = upgrade_soil_observation(*args, layer_top=0, layer_depth=0.2, dry_run=True)
-    assert any("conductance.g_max is None" in e for e in report["errors"])
+    assert any("conductance.g_max needs a number" in e for e in report["errors"])
 
 
 def test_legacy_soil_conversion_drops_narp_trans_site_without_a_load_warning(

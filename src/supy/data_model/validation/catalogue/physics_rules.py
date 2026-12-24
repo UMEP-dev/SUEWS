@@ -777,7 +777,10 @@ def _when_rsl_variable(view: TypedConfigView) -> bool:
     blocking_class="invariant",
     fix="none",
     reads=(
-        *field_paths("sites.*.{name,gridiv}", "model.physics.roughness_sublayer"),
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.{frontal_area_index,roughness_sublayer}",
+        ),
         *property_paths("land_cover.bldgs.sfr"),
     ),
     judges_alone=property_paths("land_cover.bldgs.faibldg"),
@@ -796,7 +799,9 @@ def validate_rsl_building_frontal_area(context) -> list[ValidationResult]:
 
     The variable roughness-sublayer method (``roughness_sublayer: variable``)
     reads the building frontal area index of every site with buildings, so each
-    site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``.
+    site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``. Where
+    ``frontal_area_index`` takes it from the file, ``surface_inputs_present``
+    reports a missing one.
 
     Parameters
     ----------
@@ -813,8 +818,11 @@ def validate_rsl_building_frontal_area(context) -> list[ValidationResult]:
         context.yaml_data
     )
     rsl_code = _explicit_physics_code(view, "roughness_sublayer")
+    from_file = view.physics.code("frontal_area_index", 0) == 0
     results: list[ValidationResult] = []
     for site in view.sites:
+        if from_file and read_section(site.raw, "properties", "land_cover").mapping:
+            continue
         # Omitted and ``{}`` bldgs are model-default surfaces (sfr = 1/7).
         bldgs = site.model_surface("bldgs")
         if bldgs is None:

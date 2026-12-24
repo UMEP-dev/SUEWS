@@ -109,7 +109,7 @@ _WITNESS_CASES = [
         False,
         lambda s: s["properties"]["conductance"].pop("g_max"),
         ("sites[gridiv=1].properties.conductance.g_max",),
-        ("conductance.g_max", "is None"),
+        ("conductance.g_max needs a number",),
         RuntimeError,
         id="conductance-missing-g_max",
     ),

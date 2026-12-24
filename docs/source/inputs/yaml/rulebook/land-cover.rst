@@ -8,7 +8,7 @@ Land cover checks
 
 Scheduled checks covering ``sites[*].properties.land_cover`` and related surface-level inputs.
 
-.. list-table:: Land cover checks (28 rules)
+.. list-table:: Land cover checks (27 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -75,9 +75,6 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
      - Require finite SPARTACUS inputs and valid stream and vegetation counts.
-     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
-     - Require the surface conductance parameters where there is vegetation.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
      - For each site, sums the surface fractions (``sfr``) under ``properties.land_cover``.
@@ -174,13 +171,15 @@ Require the building frontal area index under the variable RSL method.
 
 The variable roughness-sublayer method (``roughness_sublayer: variable``)
 reads the building frontal area index of every site with buildings, so each
-site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``.
+site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``. Where
+``frontal_area_index`` takes it from the file, ``surface_inputs_present``
+reports a missing one.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.bldgs.faibldg <bldgsproperties.faibldg>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.frontal_area_index <modelphysics.frontal_area_index>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.bldgs.faibldg <bldgsproperties.faibldg>`
 
 .. _validation-rule-deciduous-porosity-range:
 
@@ -362,8 +361,8 @@ Validate land-cover fractions and the parameters of active surfaces.
 
 For each site, the surface fractions (``sfr``) of the seven land-cover
 types must sum to 1.0 within tolerance, and a surface with a nonzero
-fraction must not set to null a parameter that has a default. Parameters
-without a default have rules of their own, which know what the chosen
+fraction must not set to null a parameter that has a default. A parameter
+without a default has a rule of its own, which knows what the chosen
 schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
 ``storage_capacity_present`` and ``biogenic_co2_inputs_present``.
 
@@ -647,7 +646,8 @@ trees also need their height, and their frontal area index where
 ``frontal_area_index`` takes it from the file. Vegetation needs
 ``lai.lai_max`` and, unless leaf area is observed, the base temperatures
 and degree-day totals of its growing season. These have no default: left
-out or null, there is nothing to run with.
+out or null, there is nothing to run with. If a surface has none of its
+``lai`` values, the block is reported once.
 
 .. container:: rulebook-refs
 
@@ -673,31 +673,6 @@ Require finite SPARTACUS inputs and valid stream and vegetation counts.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`field.unknown`, :term:`scheme.unknown_name`, :term:`value.invalid`, :term:`value.not_allowed`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.spartacus <siteproperties.spartacus>` (16 settings)
-
-.. _validation-rule-conductance-parameters-present:
-
-Surface conductance parameters
-------------------------------
-
-.. container:: rulebook-meta
-
-   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``conductance_parameters_present``
-
-*Applies when:* A vegetated surface has an area (sfr > 0).
-
-Require the surface conductance parameters where there is vegetation.
-
-With evergreen trees, deciduous trees or grass on the site,
-evapotranspiration reads all eleven parameters: ``g_max``, ``g_k``,
-``g_q_base``, ``g_q_shape``, ``g_t``, ``g_sm``, ``kmax``, ``s1``, ``s2``,
-``tl`` and ``th``. None has a default. If all are missing, the
-``conductance`` block is reported once.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
-
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.grass.sfr <grassproperties.sfr>`, :input:option:`sites[*].properties.conductance <siteproperties.conductance>` (11 settings)
 
 .. _validation-rule-land-cover-sum-kernel:
 

@@ -95,11 +95,7 @@ KEEPS = {
     f"{CATALOGUE}/emissions_rules.py": {"emissions_method"},
     f"{CATALOGUE}/spartacus_ehc_rules.py": {"building_height", "stebbs_method"},
     "src/supy/cmd/table_converter.py": {"output_file"},
-    "src/supy/data_model/core/config.py": {
-        "building_height",
-        "emissions_method",
-        "stebbs_method",
-    },
+    "src/supy/data_model/core/config.py": {"building_height", "stebbs_method"},
     "src/supy/data_model/validation/rules/typed_view.py": {"stebbs_method"},
     # Columns of the run table (df_state).
     "docs/source/tutorials/tutorial_01_quick_start.py": {"dectreeh", "evetreeh"},

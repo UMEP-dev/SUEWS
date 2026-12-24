@@ -61,7 +61,7 @@ def _reported(edits: Edits, path: str) -> list[tuple[str, str, str, str]]:
 def test_a_missing_height_is_an_error_beside_a_refused_field(refused: Edits) -> None:
     alone = _reported({HEIGHT: ...}, HEIGHT)
 
-    assert alone == [("ERROR", "field.missing", "land_cover", HEIGHT)]
+    assert alone == [("ERROR", "field.missing", "surface_inputs_present", HEIGHT)]
     assert _reported({HEIGHT: ..., **refused}, HEIGHT) == alone
 
 
@@ -120,7 +120,7 @@ INDEPENDENT_EXAMPLES = {
     ),
     "a wrong longitude": (
         {f"{SITE}.lng": "west", HEIGHT: ..., OHM_SLOPE: ...},
-        {HEIGHT: "ERROR", OHM_SLOPE: "WARNING"},
+        {HEIGHT: "ERROR", OHM_SLOPE: "ERROR"},
     ),
     "an unknown physics option and no longitude": (
         {"model.physics.snow": "maybe", f"{SITE}.lng": ..., HEIGHT: ...},
@@ -318,11 +318,11 @@ def test_the_values_under_a_misspelt_block_name_are_not_called_missing(
 
 
 def test_two_values_asked_for_in_different_steps() -> None:
-    """The second one waits for the first, as in a file with no refused field (gh#3177)."""
+    """Loading asks for the first and the run for the second: one report names both."""
     both = {HEIGHT: ..., OHM_SLOPE: ...}
     for edits in (both, {**both, **UNKNOWN_NAME}):
         assert [found[0] for found in _reported(edits, HEIGHT)] == ["ERROR"]
-        assert [found[0] for found in _reported(edits, OHM_SLOPE)] == ["WARNING"]
+        assert [found[0] for found in _reported(edits, OHM_SLOPE)] == ["ERROR"]
 
 
 def test_a_refused_coefficient_does_not_ask_for_those_of_another_surface() -> None:

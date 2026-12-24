@@ -139,19 +139,11 @@ def _judged_surfaces(context, site, names: Collection[str]):
 
 
 def _when_surface(view) -> bool:
-    return _any_surface(view, NON_WATER_SURFACES)
-
-
-def _when_vegetation(view) -> bool:
-    return _any_surface(view, _VEGETATED)
-
-
-def _any_surface(view, names) -> bool:
     return any(
         (surface := site.model_surface(name)) is not None
         and (surface_fraction(surface) or 0) > 0
         for site in view.sites
-        for name in names
+        for name in NON_WATER_SURFACES
     )
 
 
@@ -201,7 +193,8 @@ def validate_surface_inputs_present(context) -> list[ValidationResult]:
     ``frontal_area_index`` takes it from the file. Vegetation needs
     ``lai.lai_max`` and, unless leaf area is observed, the base temperatures
     and degree-day totals of its growing season. These have no default: left
-    out or null, there is nothing to run with.
+    out or null, there is nothing to run with. If a surface has none of its
+    ``lai`` values, the block is reported once.
     """
     view = context.view
     lai_table = {
@@ -235,43 +228,35 @@ def validate_surface_inputs_present(context) -> list[ValidationResult]:
     category="CONDUCTANCE",
     blocking_class="invariant",
     fix="none",
-    reads=(
-        *field_paths("sites.*.{name,gridiv}"),
-        *property_paths("land_cover.<vegetated>.sfr"),
-    ),
+    reads=field_paths("sites.*.{name,gridiv}"),
     judges_alone=property_paths(
         "conductance",
         "conductance.{g_k,g_max,g_q_base,g_q_shape,g_sm,g_t,kmax,s1,s2,th,tl}",
     ),
-    when=_when_vegetation,
-    when_description="A vegetated surface has an area (sfr > 0).",
+    when_description="always",
     codes=_CODES,
 )
 def validate_conductance_parameters_present(context) -> list[ValidationResult]:
-    """Require the surface conductance parameters where there is vegetation.
+    """Require the surface conductance parameters.
 
-    With evergreen trees, deciduous trees or grass on the site,
-    evapotranspiration reads all eleven parameters: ``g_max``, ``g_k``,
-    ``g_q_base``, ``g_q_shape``, ``g_t``, ``g_sm``, ``kmax``, ``s1``, ``s2``,
-    ``tl`` and ``th``. None has a default. If all are missing, the
-    ``conductance`` block is reported once.
+    Every run reads all eleven: ``g_max``, ``g_k``, ``g_q_base``,
+    ``g_q_shape``, ``g_t``, ``g_sm``, ``kmax``, ``s1``, ``s2``, ``tl`` and
+    ``th``. None has a default. If all are missing, the ``conductance`` block
+    is reported once. A file for a site without vegetation can be loaded
+    without them, but not run.
     """
     results = []
     for site in context.view.sites:
-        vegetation = [
-            f"{name}.sfr is {sfr:g}"
-            for name, _, sfr in _judged_surfaces(context, site, _VEGETATED)
-        ]
         conductance = read_section(site.properties, "conductance")
         # site_required_scheme_fields reports a block that is set to null.
-        if vegetation and conductance.state not in {"null", "malformed"}:
+        if conductance.state not in {"null", "malformed"}:
             results.extend(
                 _block_findings(
                     site,
                     "conductance",
                     conductance.mapping or {},
                     CONDUCTANCE_REQUIRED,
-                    " and ".join(vegetation),
+                    "the surface conductance scheme reads it",
                 )
             )
     return results

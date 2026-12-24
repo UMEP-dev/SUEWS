@@ -446,8 +446,8 @@ storage-heat method are unchanged.
   for it, because the replacement is a modelling choice. In your original file,
   select ``ohm``, ``ehc`` or ``dyohm``; see :ref:`layer_conventions`
   for the material inputs that EHC and DyOHM need. OHM also needs
-  ``ohm_inc_qf`` (``ohmincqf`` in older files) set to ``exclude``, because it
-  must leave out the anthropogenic heat flux.
+  ``ohm_inc_qf`` (``ohmincqf`` in older files). Set it to ``exclude``, unless
+  your OHM coefficients were fitted to |Qstar| plus |QF|.
 - **Removed parameters**: the land-cover fields ``ch_anohm``, ``rho_cp_anohm``
   and ``k_anohm``, which only AnOHM read, are gone. Both commands drop them from
   every land cover and log each removal.
@@ -1784,8 +1784,8 @@ incoming shortwave radiation:
          constant:
            sw_dn_direct_frac: 0.45
 
-``storage_heat`` takes the name of a method. OHM must leave out the
-anthropogenic heat flux, which can be written in the same place:
+``storage_heat`` takes the name of a method. For OHM, the choice to leave out
+the anthropogenic heat flux |QF| can be written in the same place:
 
 .. code-block:: yaml
 
@@ -1795,10 +1795,16 @@ anthropogenic heat flux, which can be written in the same place:
          ohm:
            include_qf: false
 
-``suews validate`` and ``suews run`` refuse OHM with ``include_qf: true``.
-``dyohm_building`` has the same limit and takes it as a separate option,
-``ohm_inc_qf: exclude``. If ``suews validate`` asks for ``ohm_inc_qf`` with
-another method, give ``exclude`` too.
+With ``include_qf: true``, OHM is driven by |Qstar| plus |QF|. Use it only if
+your OHM coefficients were fitted to that sum. Those in common use were mostly
+fitted to |Qstar| alone, and with them the storage heat flux is too high where
+|QF| is large. The report of ``suews validate`` warns about this; ``suews run``
+gives no warning.
+
+``dyohm_building`` takes the same choice as a separate option,
+``ohm_inc_qf: exclude`` or ``include``. There, ``include`` applies to every
+surface except buildings. If ``suews validate`` asks for ``ohm_inc_qf`` with
+another method, give ``exclude``.
 
 ``emissions`` is ``observed``, to read the anthropogenic heat flux from the
 forcing file, or names the method for the heat flux and, if wanted, those for the

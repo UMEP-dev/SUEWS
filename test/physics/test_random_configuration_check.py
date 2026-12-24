@@ -374,14 +374,19 @@ def test_what_follows_from_a_runaway_storage_heat_flux_is_no_second_fault(snow_r
         assert reported == found | {"T2 near air temperature"}
 
 
-def test_stopped_run_is_a_failure(monkeypatch):
+class RustPanic(BaseException):
+    """What a panic of the bridge raises: not an ``Exception``."""
+
+
+@pytest.mark.parametrize("stopped", [RuntimeError, RustPanic])
+def test_stopped_run_is_a_failure(monkeypatch, stopped):
     def stop(drawn):
-        raise RuntimeError("kernel stopped")
+        raise stopped("kernel stopped")
 
     monkeypatch.setattr(sweep, "run_configuration", stop)
     result = sweep.check_seed(CLEAN_SEED)
     assert result.seed == CLEAN_SEED
-    assert result.failures == {"run stopped": "RuntimeError: kernel stopped"}
+    assert result.failures == {"run stopped": f"{stopped.__name__}: kernel stopped"}
 
 
 def test_run_that_ends_early_is_a_failure(monkeypatch, clean_run):
@@ -456,7 +461,20 @@ def test_process_that_dies_only_once_is_reported(monkeypatch, tmp_path):
 # single changes that take the configuration out of it.
 TOWN = [0.2, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0]
 SUBURB = [0.42, 0.58, 0.0, 0.0, 0.0, 0.0, 0.0]
+PARK = [0.0, 0.2, 0.0, 0.7, 0.0, 0.1, 0.0]
+FOREST = [0.0, 0.2, 0.8, 0.0, 0.0, 0.0, 0.0]
 LAKE = [0.1, 0.0, 0.0, 0.0, 0.4, 0.0, 0.5]
+PLAIN = {
+    "radiation": "narp",
+    "storage": "ehc",
+    "roughness": "fixed",
+    "frontal_area": "observed",
+    "fractions": SUBURB,
+    "snow": False,
+    "irrigated": False,
+    "weather": "as is",
+    "lowest_wind": 2.0,
+}
 KNOWN = [
     (
         3162,
@@ -497,11 +515,23 @@ KNOWN = [
             "fractions": TOWN,
             "lowest_wind": 0.5,
         },
+        [{"storage": "ehc"}, {"fractions": LAKE}, {"lowest_wind": 2.0}],
+    ),
+    (
+        3215,
+        "run stopped",
+        {
+            "radiation": "spartacus",
+            "storage": "stebbs",
+            "fractions": PARK,
+            "lowest_wind": 2.0,
+        },
         [
+            {"radiation": "narp"},
             {"storage": "ehc"},
-            {"roughness": "fixed"},
             {"fractions": SUBURB},
-            {"lowest_wind": 2.0},
+            {"fractions": LAKE},
+            {"fractions": FOREST},
         ],
     ),
     (3195, "U10 in unstable air", {}, []),
@@ -518,13 +548,15 @@ def test_known_fault_covers_only_what_its_issue_describes(
     issue, check, options, changes
 ):
     detail = "code 110: cal_Stab: non-finite sensible heat flux"
+    options = {**PLAIN, **options}
     assert sweep.known_issues(options, check, detail) == [issue]
     assert sweep.known_issues(options, "heat budget", detail) == []
     for change in changes:
         assert sweep.known_issues({**options, **change}, check, detail) == []
 
 
-@pytest.mark.parametrize("issue", [3165, 3230])
+@pytest.mark.parametrize("issue", [3165, 3215, 3230])
 def test_known_stop_does_not_cover_another_stop(issue):
     _, check, options, _ = next(case for case in KNOWN if case[0] == issue)
-    assert sweep.known_issues(options, check, "ValueError: refused") == []
+    refused = sweep.known_issues({**PLAIN, **options}, check, "ValueError: refused")
+    assert refused == []

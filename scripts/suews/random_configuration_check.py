@@ -109,6 +109,15 @@ class KnownFault:
         return check == self.check and self.detail in detail and self.applies(options)
 
 
+def _open_ground_excess(fractions: list[float]) -> float:
+    """How many times its own sunlight open ground gets where there are trees."""
+    paved, buildings, evergreen, deciduous, grass, soil, water = fractions
+    ground = paved + grass + soil + water
+    if ground == 0 or evergreen + deciduous == 0:
+        return 1.0
+    return (1 - buildings) / ground
+
+
 KNOWN_FAULTS = (
     # The snow module drops irrigation where there is snow or freezing water.
     KnownFault(
@@ -144,16 +153,27 @@ KNOWN_FAULTS = (
         ),
         "cal_Stab",
     ),
-    # The storage heat of STEBBS grows without bound where a dense site exchanges
-    # little heat with calm air.
+    # The storage heat of STEBBS grows without bound where a site exchanges little
+    # heat with calm air.
     KnownFault(
         "run stopped",
         3230,
         lambda options: (
             options["storage"] == "stebbs"
-            and options["roughness"] == "macdonald"
-            and options["fractions"][1] >= 0.7
-            and options["lowest_wind"] <= 1.0
+            and options["fractions"][1] > 0
+            and options["lowest_wind"] <= 1.5
+        ),
+        "cal_Stab",
+    ),
+    # SPARTACUS gives the sunlight absorbed below tree crowns to the open ground.
+    # Where little ground is open, DyOHM turns it into a storage heat without bound.
+    KnownFault(
+        "run stopped",
+        3215,
+        lambda options: (
+            options["radiation"] == "spartacus"
+            and options["storage"].startswith(("dyohm", "stebbs"))
+            and _open_ground_excess(options["fractions"]) >= 2.5
         ),
         "cal_Stab",
     ),
@@ -750,11 +770,12 @@ def _check_water(
     """Compare the change of the stored water with what comes in and goes out."""
     fluxes, debug, snow = output["SUEWS"], output["debug"], drawn.options["snow"]
     fractions = drawn.fractions
-    water_use = sum(debug[f"wu_{name}"].fillna(0.0) * share for name, share in present)
+    water_use = sum(debug[f"wu_{name}"] * share for name, share in present)
     record("reported irrigation", water_use - fluxes["Irr"], WATER_TOLERANCE, "mm")
-    stored = sum(
-        (fluxes[f"St{name}"] + debug[f"ss_{name}_next"].fillna(0.0)) * share
-        for name, share in present
+    stored = sum(fluxes[f"St{name}"] * share for name, share in present)
+    # A water body has no soil below it.
+    stored += sum(
+        debug[f"ss_{name}_next"] * share for name, share in present if name != "Water"
     )
     if snow:
         # Snow and meltwater are depths on the covered part of a surface. Land
@@ -881,7 +902,9 @@ def check_seed(seed: int) -> SeedResult:
         options = drawn.options
         try:
             output, kernel_warnings = run_configuration(drawn)
-        except Exception as error:  # any stop is a finding
+        except KeyboardInterrupt:
+            raise
+        except BaseException as error:  # any stop is a finding, a Rust panic too
             return SeedResult(seed, options, {"run stopped": _describe_error(error)})
         failures = check_output(drawn, output, kernel_warnings)
         if "run stopped" in failures:

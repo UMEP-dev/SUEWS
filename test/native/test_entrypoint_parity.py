@@ -875,7 +875,7 @@ def _build_sparse_executable_dict(sample_dict: dict[str, Any]) -> dict[str, Any]
     Sets ``paved.sfr = 1.0`` and all other six surface fractions to ``0.0``
     (with ``nlayer = 1``), keeping ``paved`` soil parameters populated so the
     config remains valid both before and after soil-parameter requirements land
-    (#2077), while stripping all omitted optional fields whose ``to_df_state()``
+    (#2077) and ``conductance``, which every run reads, while stripping all omitted optional fields whose ``to_df_state()``
     still injects non-zero shadow defaults.
     """
     sparse = copy.deepcopy(sample_dict)
@@ -904,7 +904,6 @@ def _build_sparse_executable_dict(sample_dict: dict[str, Any]) -> dict[str, Any]
                 "lai",
             ):
                 lc[surf].pop(key, None)
-    props.pop("conductance", None)
     for key in (
         "temperature_rain_snow_threshold",
         "snow_density_min",

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel
 
 from ..core.field_errors import RuleFinding
+from ..core.hydro import StorageDrainParams
 from ..core.type import RefValue
 from .catalogue import RulesRegistry, ValidationContext
 from .pipeline.document import deep_freeze
@@ -46,6 +47,9 @@ def _live(value: Any, wanted: Mapping[str, Any]) -> Any:
         return [_live(item, wanted["*"]) for item in value]
     if wanted and isinstance(value, Mapping):
         return {k: _live(value.get(k), sub) for k, sub in wanted.items()}
+    if isinstance(value, StorageDrainParams) and value.is_placeholder():
+        # The file has no such block; its defaults are not values of the user.
+        return {}
     if wanted and isinstance(value, BaseModel):
         return {k: _live(getattr(value, k, None), sub) for k, sub in wanted.items()}
     if isinstance(value, BaseModel):
@@ -74,6 +78,7 @@ def judge_model(config: "SUEWSConfig", rule_ids: Collection[str]) -> list[RuleFi
             message=result.message,
             path=result.path or result.parameter,
             site_index=result.site_index,
+            fix=result.suggested_value,
         )
         for result in results
         if result.status == "ERROR"

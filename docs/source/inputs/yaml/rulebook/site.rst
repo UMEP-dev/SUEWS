@@ -31,6 +31,9 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
    * - :ref:`Forcing measurement height <validation-rule-forcing-height>`
      - Validate the forcing height against building and effective RSL canopy height.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`
+     - Require the heat and CO2 parameters that the emissions option reads.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Roughness length below displacement height <validation-rule-roughness-length-order>`
      - Refuse a roughness length ``z0m_in`` not below the displacement ``zdm_in``.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
@@ -43,20 +46,17 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
    * - :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
      - Check that the snow parameters are finite, in range and in order.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
+     - Require the surface conductance parameters.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Traffic rate basis <validation-rule-traffic-rate-basis>`
      - Require a traffic-rate basis of 1 (per area) or 2 (per capita).
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`CO2 fuel factors <validation-rule-co2-parameters-present>`
-     - Warn about missing CO2 fuel factors and fossil fuel fractions.
-     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Daylight saving dates <validation-rule-dls-schedule-mismatch>`
      - Note when configured DST days differ from the site's computed schedule.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Site time zone from location <validation-rule-dls-timezone-fix>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`
      - From the site's ``lat`` and ``lng`` and the model year, computes the UTC offset and daylight-saving schedule.
-     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
-   * - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
-     - Warn when surface conductance parameters evapotranspiration reads are null.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
 
 .. _validation-rule-anthropogenic-emission-inputs-present:
@@ -190,6 +190,33 @@ values judged are :ref:`those of the saved state
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.z <siteproperties.z>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (10 settings), :input:option:`sites[*].initial_states.dectr.porosity_id <initialstatedectr.porosity_id>`, :input:option:`sites[*].properties.building_archetype.archetype_height <archetypeproperties.archetype_height>`, :input:option:`sites[*].properties.vertical_layers.height <verticallayers.height>`
 
+.. _validation-rule-co2-parameters-present:
+
+Metabolism, vehicle and CO2 values
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`  Rule ID: ``co2_parameters_present``
+
+*Applies when:* Anthropogenic emissions are active.
+
+Require the heat and CO2 parameters that the emissions option reads.
+
+Every active option reads the two bounds of metabolic heat. The detailed
+options also read the vehicle energy factor and the basis of the traffic
+rate. The options that model CO2 read the fuel and vehicle factors, the
+fossil fuel fractions and the bounds of metabolic CO2, and those among them
+that model the biogenic flux also the CO2 point source. None has a default.
+A file that leaves them out can be loaded, but not run, except that the
+point source must be given on loading too.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>` (10 settings)
+
 .. _validation-rule-roughness-length-order:
 
 Roughness length below displacement height
@@ -302,6 +329,29 @@ resets the albedo is not negative.
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].properties.snow <siteproperties.snow>` (13 settings)
 
+.. _validation-rule-conductance-parameters-present:
+
+Surface conductance parameters
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``conductance_parameters_present``
+
+Require the surface conductance parameters.
+
+Every run reads all eleven: ``g_max``, ``g_k``, ``g_q_base``,
+``g_q_shape``, ``g_t``, ``g_sm``, ``kmax``, ``s1``, ``s2``, ``tl`` and
+``th``. None has a default. If all are missing, the ``conductance`` block
+is reported once. A file for a site without vegetation can be loaded
+without them, but not run.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.conductance <siteproperties.conductance>` (11 settings)
+
 .. _validation-rule-traffic-rate-basis:
 
 Traffic rate basis
@@ -318,32 +368,13 @@ Require a traffic-rate basis of 1 (per area) or 2 (per capita).
 The detailed emissions methods read
 ``anthropogenic_emissions.co2.type_traffic_rate`` and stop the run for any
 other number, infinity and NaN included, quoted or not. A missing or null
-value is left to ``active_scheme_nulls``, and other text to its field check.
+value is left to ``co2_parameters_present``, and other text to its field check.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.not_allowed`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`sites[*].properties.anthropogenic_emissions.co2.type_traffic_rate <co2params.type_traffic_rate>`
-
-.. _validation-rule-co2-parameters-present:
-
-CO2 fuel factors
-~~~~~~~~~~~~~~~~
-
-.. container:: rulebook-meta
-
-   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``co2_parameters_present``
-
-*Applies when:* Anthropogenic emissions are active.
-
-Warn about missing CO2 fuel factors and fossil fuel fractions.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
-
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`sites[*].properties.anthropogenic_emissions.co2.emission_factor_co2_fuel <co2params.emission_factor_co2_fuel>`, :input:option:`sites[*].properties.anthropogenic_emissions.co2.fraction_fossil_fuel_heating <co2params.fraction_fossil_fuel_heating>`, :input:option:`sites[*].properties.anthropogenic_emissions.co2.fraction_fossil_fuel_non_heating <co2params.fraction_fossil_fuel_non_heating>`
 
 .. _validation-rule-dls-schedule-mismatch:
 
@@ -393,29 +424,6 @@ pair is never overwritten. Needs a start date.
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].properties.anthropogenic_emissions.enddls <anthropogenicemissions.enddls>`, :input:option:`sites[*].properties.anthropogenic_emissions.startdls <anthropogenicemissions.startdls>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`, :input:option:`sites[*].properties.lng <siteproperties.lng>`, :input:option:`sites[*].properties.timezone <siteproperties.timezone>`
 
    :bdg-secondary-line:`May update; YAML paths this rule can change when a fix is applied.` :input:option:`sites[*].properties.timezone <siteproperties.timezone>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`
-
-.. _validation-rule-conductance-parameters-present:
-
-Surface conductance parameters
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. container:: rulebook-meta
-
-   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``conductance_parameters_present``
-
-Warn when surface conductance parameters evapotranspiration reads are null.
-
-``g_max``, ``g_k``, ``g_sm``, ``s1`` and ``s2`` have no default, so an
-omitted or null value leaves the surface conductance undefined.
-
-A null ``conductance`` block is reported by
-``site_required_scheme_fields`` instead.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
-
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.conductance <siteproperties.conductance>` (5 settings)
 
 ``properties.irrigation``
 -------------------------

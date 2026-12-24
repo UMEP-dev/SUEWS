@@ -14,6 +14,7 @@ a whole block, leaves the warnings as they are.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
+import dataclasses
 from functools import lru_cache
 import logging
 from typing import Any
@@ -21,6 +22,8 @@ from typing import Any
 from pydantic import ValidationError
 
 from ...core._yaml_io import detached_copy
+from ..catalogue.required_input_rules import REQUIRED_INPUT_RULES
+from ..catalogue.rules_core import RulesRegistry, ValidationContext
 from ..problem_codes import ABSENT_FIELD_CODES
 from ..read_conditions import compile_activation_graph, pattern_of
 from ..required_fields import (
@@ -38,6 +41,9 @@ _MAX_ATTEMPTS = 5
 
 #: A site identifier no user writes, for a site whose own one is refused.
 _FREE_GRIDIV = 1_000_000_000
+
+#: ``store_max`` stands in for ``store_cap``; ``drain_eq`` says whether it is read.
+_DECIDES_CAPACITY = frozenset({"store_max", "drain_eq"})
 
 _PROPERTIES = "sites.*.properties"
 
@@ -132,8 +138,10 @@ def _entry_refused(
     if kind in {"extra_forbidden", "invalid_key"}:
         return ("unknown", *trail[-1]) if found else None
     if kind == "missing":
-        # The last level found is the block that lacks the field.
-        return ("missing", *trail[-1]) if trail and not found else None
+        # The last level found is the block that lacks the field, or the wrapper
+        # that lacks its ``value``.
+        lacks = "no_value" if err["loc"][-1] == "value" else "missing"
+        return (lacks, *trail[-1]) if trail and not found else None
     while trail and (trail[-1][1] == "value" or isinstance(trail[-1][0], list)):
         trail.pop()
     if not trail:
@@ -179,6 +187,7 @@ class _ReadableCopy:
         drops = {
             "unknown": self._drop_unknown_name,
             "value": self._drop_value,
+            "no_value": self._drop_without_value,
             "missing": self._drop_reduced_block,
         }
         ordered = sorted(entries.values(), key=lambda entry: entry[0] == "missing")
@@ -189,12 +198,26 @@ class _ReadableCopy:
             return False
         del container[key]
         self._reduced.add(path[: -len(str(key)) - 1])
+        if key in _DECIDES_CAPACITY:
+            self._note_lost_capacity(path[: -len(str(key)) - 1])
         if pattern_of(path) == "sites.*.gridiv":
             container[key] = _FREE_GRIDIV + len(self._reduced)
         return True
 
+    def _note_lost_capacity(self, parent: str) -> None:
+        """Leave ``store_cap`` open where what decides about it was set aside."""
+        if parent.endswith(".storage_drain_params"):
+            self._unspoken.add(f"{parent}.store_cap")
+
     def _drop_value(self, container: dict[Any, Any], key: Any, path: str) -> bool:
         return pattern_of(path) not in _blocks() and self._drop(container, key, path)
+
+    def _drop_without_value(
+        self, container: dict[Any, Any], key: Any, path: str
+    ) -> bool:
+        """Drop a wrapper that holds only a ``ref``; the refusal names it already."""
+        self._unspoken.add(path)
+        return self._drop_value(container, key, path)
 
     def _drop_reduced_block(
         self, container: dict[Any, Any], key: Any, path: str
@@ -219,6 +242,8 @@ class _ReadableCopy:
         value = container.pop(key)
         current = _legacy_yaml_key_suggestion(key)
         if current is None:
+            if not container.keys() >= _DECIDES_CAPACITY:
+                self._note_lost_capacity(parent)
             pattern = pattern_of(parent)
             lacking = (
                 field.rpartition(".")[2]
@@ -245,6 +270,10 @@ class _ReadableCopy:
         ]
         values = [self.document.pop(key) for key in unknown]
         return bool(unknown) and not any(isinstance(v, (Mapping, list)) for v in values)
+
+    def lost_part_of(self, path: str) -> bool:
+        """Return whether a field was set aside in the block at *path*."""
+        return any(f"{block}.".startswith(f"{path}.") for block in self._reduced)
 
     def speaks_for(self, path: str) -> bool:
         """Return whether what is missing at *path* in the copy is so in the document."""
@@ -305,6 +334,24 @@ def _ask(
     return found, refused
 
 
+def _each_value(document: Mapping[str, Any], block: Issue) -> list[Issue]:
+    """Name one by one what is missing in a *block* that also has a wrong value.
+
+    The rule is asked about the document as written. It still names the block
+    if the wrong value is not one that the rule asks for.
+    """
+    results, _ = RulesRegistry(rule_ids=(block.rule_id,)).run_validation_with_records(
+        ValidationContext(detached_copy(document), gaps_are_missing=True)
+    )
+    return [
+        dataclasses.replace(
+            block, code=result.code, message=result.message, yaml_path=result.path
+        )
+        for result in results
+        if f"{result.path}.".startswith(f"{block.yaml_path}.")
+    ]
+
+
 def missing_values_behind(
     document: dict[str, Any],
     refusal: ValidationError,
@@ -317,8 +364,15 @@ def missing_values_behind(
 
     Only the *missing_paths* that the structure check named in the document as
     written are kept, because setting a field aside can itself make another
-    value look missing.
+    value look missing. The required-input rules name a block of which every
+    value is missing instead of its values.
     """
+
+    def was_missing(issue: Issue) -> bool:
+        if issue.rule_id not in REQUIRED_INPUT_RULES:
+            return issue.yaml_path in missing_paths
+        return any(f"{path}.".startswith(f"{issue.yaml_path}.") for path in missing_paths)
+
     refused = [err for err in refusal.errors() if not _rule_findings(err)]
     if not missing_paths or not refused:
         return []
@@ -341,9 +395,15 @@ def missing_values_behind(
         )
         return []
     return [
-        issue
+        named
         for issue in found
-        if issue.code in ABSENT_FIELD_CODES
-        and issue.yaml_path in missing_paths
-        and readable.speaks_for(issue.yaml_path)
+        if issue.code in ABSENT_FIELD_CODES and was_missing(issue)
+        for named in (
+            _each_value(document, issue)
+            if issue.yaml_path not in missing_paths
+            and issue.rule_id in REQUIRED_INPUT_RULES
+            and readable.lost_part_of(issue.yaml_path)
+            else [issue]
+        )
+        if readable.speaks_for(named.yaml_path)
     ]

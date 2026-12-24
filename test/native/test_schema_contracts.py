@@ -356,7 +356,7 @@ def _make_conductance_spec(field: str) -> RequiredRuleSpec:
         model_name="Conductance",
         field_name=field,
         active_method="grass.sfr > 0",
-        error_pattern=rf"conductance\.{re.escape(field)} is None",
+        error_pattern=rf"conductance\.{re.escape(field)} needs a number when",
         build_active_missing=active_missing,
         build_inactive_missing=inactive_missing,
         build_active_valid=active_valid,
@@ -399,7 +399,7 @@ def _make_lai_spec(field: str, *, modelled_only: bool) -> RequiredRuleSpec:
         model_name="LAIParams",
         field_name=field,
         active_method=method,
-        error_pattern=rf"land_cover\.grass\.lai: {re.escape(field)} is None",
+        error_pattern=rf"land_cover\.grass\.lai\.{re.escape(field)} needs a number when",
         build_active_missing=active_missing,
         build_inactive_missing=inactive_missing,
         build_active_valid=active_valid,
@@ -586,7 +586,7 @@ def _make_co2_point_source_spec() -> RequiredRuleSpec:
         model_name="CO2Params",
         field_name="emission_co2_point_source",
         active_method="model.physics.emissions=12 (biogenic CO2)",
-        error_pattern=r"emission_co2_point_source is None but emissions method 12",
+        error_pattern=r"emission_co2_point_source needs a number when emissions method 12",
         build_active_missing=active_missing,
         build_inactive_missing=inactive_missing,
         build_active_valid=active_valid,
@@ -741,7 +741,7 @@ def _make_soil_required_spec(
         model_name=model_name,
         field_name=field,
         active_method=f"{surface}.sfr > 0",
-        error_pattern=rf"land_cover\.{re.escape(surface)}: {re.escape(field)} is None",
+        error_pattern=rf"land_cover\.{re.escape(surface)}\.{re.escape(field)} needs a number when",
         build_active_missing=active_missing,
         build_inactive_missing=inactive_missing,
         build_active_valid=active_valid,
@@ -1346,7 +1346,7 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
         "BldgsProperties",
         "bldgs",
         "bldgh",
-        error_pattern=r"land_cover\.bldgs: bldgh is None",
+        error_pattern=r"land_cover\.bldgs\.bldgh needs a number when",
     ),
     _make_surface_geom_spec(
         "BldgsProperties",
@@ -1354,7 +1354,7 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
         "faibldg",
         case_suffix="[fai_observed]",
         fai_mode="observed",
-        error_pattern=r"land_cover\.bldgs: faibldg is None",
+        error_pattern=r"land_cover\.bldgs\.faibldg needs a number when",
     ),
     _make_surface_geom_spec(
         "BldgsProperties",
@@ -1369,27 +1369,27 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
         "EvetrProperties",
         "evetr",
         "height_evergreen_tree",
-        error_pattern=r"land_cover\.evetr: height_evergreen_tree is None",
+        error_pattern=r"land_cover\.evetr\.height_evergreen_tree needs a number when",
     ),
     _make_surface_geom_spec(
         "EvetrProperties",
         "evetr",
         "fai_evergreen_tree",
         fai_mode="observed",
-        error_pattern=r"land_cover\.evetr: fai_evergreen_tree is None",
+        error_pattern=r"land_cover\.evetr\.fai_evergreen_tree needs a number when",
     ),
     _make_surface_geom_spec(
         "DectrProperties",
         "dectr",
         "height_deciduous_tree",
-        error_pattern=r"land_cover\.dectr: height_deciduous_tree is None",
+        error_pattern=r"land_cover\.dectr\.height_deciduous_tree needs a number when",
     ),
     _make_surface_geom_spec(
         "DectrProperties",
         "dectr",
         "fai_deciduous_tree",
         fai_mode="observed",
-        error_pattern=r"land_cover\.dectr: fai_deciduous_tree is None",
+        error_pattern=r"land_cover\.dectr\.fai_deciduous_tree needs a number when",
     ),
     *(_make_thermal_layer_spec(field) for field in DYOHM_BUILDING_LAYERS_REQUIRED),
     _make_shading_spec("reduction_factor_shading", active_mode=1, inactive_mode=0),
@@ -3009,7 +3009,7 @@ def test_lai_max_missing_contract_active_vs_inactive(
     d_active["sites"][0]["properties"]["land_cover"]["grass"]["lai"].pop(
         "lai_max", None
     )
-    with pytest.raises(ValueError, match=r"land_cover\.grass\.lai: lai_max is None"):
+    with pytest.raises(ValueError, match=r"land_cover\.grass\.lai\.lai_max needs a number"):
         _load_from_yaml(d_active, tmp_path, "lai_max_active.yml")
 
     # ARRANGE 2: inactive grass & evetr (sfr=0) with omitted lai_max & alb_id

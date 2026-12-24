@@ -304,7 +304,8 @@ AGREEMENT_CASES: tuple[AgreementCase, ...] = (
         fault_id="null_scheme_gated_ohm",
         canonical_path="sites[0].properties.land_cover.paved.ohm_threshold_summer_winter",
         mutate=_null_ohm_threshold,
-        required_routes=frozenset({"phase_b", "phase_c", "model_direct"}),
+        # active_scheme_nulls judges it, with the checks before a run.
+        required_routes=frozenset({"phase_c", "engine_contract", "model_direct"}),
         expected_public_codes=frozenset({"field.needed_by_scheme"}),
     ),
     AgreementCase(

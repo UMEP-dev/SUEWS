@@ -1181,9 +1181,10 @@ def _should_replace_target(targets: Sequence[Issue], incoming: Issue) -> bool:
 
     Same-rule merges always keep the earlier-phase finding and promote it in
     place. Multi-finding container paths are never replaced by a single finding.
-    Across distinct rules, a strictly higher-severity finding owns the fault,
-    and the generic ``schema_completeness`` presence check yields on equal
-    severity to a specific domain rule.
+    Across distinct rules, a strictly higher-severity finding owns the fault.
+    On equal severity a specific domain rule, which can say what needs the
+    value, takes it over from the generic ``schema_completeness`` presence
+    check, and from ``pydantic_model`` where a value is missing.
     """
     if len(targets) != 1:
         return False
@@ -1196,10 +1197,13 @@ def _should_replace_target(targets: Sequence[Issue], incoming: Issue) -> bool:
     target_rank = _SEVERITY_RANK.get(target.severity, 0)
     if incoming_rank > target_rank:
         return True
+    generic = target_rid == "schema_completeness" or (
+        target_rid == "pydantic_model" and target.code in ABSENT_FIELD_CODES
+    )
     return (
         incoming_rank == target_rank
-        and target_rid == "schema_completeness"
-        and incoming_rid != "pydantic_model"
+        and generic
+        and incoming_rid not in {"pydantic_model", "schema_completeness"}
     )
 
 
@@ -1254,6 +1258,10 @@ def merge_phase_findings(
     a phase merge severity and metadata before being dropped, and pathless
     findings never collapse across rules or phases.
     """
+    from ..catalogue.required_input_rules import (  # ruff: ignore[import-outside-top-level]
+        REQUIRED_INPUT_RULES,
+    )
+
     dropped_ids_by_phase: dict[int, set[int]] = {}
     dropped_by_phase_rule: dict[int, dict[str, int]] = {}
     promoted_rules: dict[int, set[str]] = {}
@@ -1278,13 +1286,20 @@ def merge_phase_findings(
             loc_token = (
                 (issue._source_path or "").strip() if key is None else key[0]
             )
+            # These rules miss a value once, however two passes label its site.
+            # Others tell several faults at one path apart by the message.
+            absent = (
+                key is not None
+                and orig_rule_id in REQUIRED_INPUT_RULES
+                and issue.code in ABSENT_FIELD_CODES
+            )
             exact_key = (
                 orig_rule_id,
                 issue.code,
                 issue.site_index,
-                _hashable_token(issue.site_gridid),
+                None if absent else _hashable_token(issue.site_gridid),
                 loc_token,
-                issue.message,
+                "" if absent else issue.message,
             )
             existing_exact = seen_in_phase.get(exact_key)
             if existing_exact is not None:

@@ -158,17 +158,15 @@ def test_read_ohm_coef_omission_loads_but_engine_handoff_rejects(
 
 
 def test_omitted_ohm_coef_block_rejected_at_engine_handoff(anchors):
-    """An omitted block is filled with empty seasons, each term then reported."""
+    """An omitted block is reported once, with the values it must give."""
     config = SUEWSConfig.from_dict(
         _edit(anchors, BASELINE, f"{LC}.paved.ohm_coef", OMIT)
     )
     with pytest.raises(ValueError) as excinfo:
         config.validate_for_engine()
+    assert str(excinfo.value).count("land_cover.paved.ohm_coef") == 1
     for season in ("summer_dry", "summer_wet", "winter_dry", "winter_wet"):
-        for term in ("a1", "a2", "a3"):
-            assert f"land_cover.paved.ohm_coef.{season}.{term} needs" in str(
-                excinfo.value
-            )
+        assert f"{season}.a1 to a3" in str(excinfo.value)
 
 
 DYOHM_CASES = [(DYOHM, 6), (EHC, 7)]
@@ -402,7 +400,7 @@ def test_simulation_refuses_omission_from_any_input(anchors, tmp_path, form):
     [
         (
             {"land_cover": {"paved": {"ohm_coef": {"summer_dry": {"a1": None}}}}},
-            _ohm_label("paved", "summer_dry", "a1"),
+            re.escape("land_cover.paved.ohm_coef needs numbers for summer_dry.a1"),
         ),
         (
             {

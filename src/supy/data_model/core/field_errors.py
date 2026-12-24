@@ -42,6 +42,7 @@ class RuleFinding:
     code: str
     path: str | None = None
     site_index: int | None = None
+    fix: str | None = None
 
 
 class StructuredRuleError(ValueError):

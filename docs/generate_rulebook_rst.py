@@ -933,7 +933,7 @@ _RULE_TITLES: dict[str, str] = {
     # --- site.rst (24)
     "anthropogenic_emission_inputs_present": "Anthropogenic emission inputs",
     "traffic_rate_basis": "Traffic rate basis",
-    "co2_parameters_present": "CO2 fuel factors",
+    "co2_parameters_present": "Metabolism, vehicle and CO2 values",
     "geographic": "Site location",
     "snow_parameter_order": "Snow parameter limits",
     "site_required_scheme_fields": "Site fields needed by schemes",
@@ -956,7 +956,7 @@ _RULE_TITLES: dict[str, str] = {
     "initial_state_temperatures": "Initial temperatures from climate",
     "seasonal_lai_albedo": "Seasonal initial LAI and albedo",
     "soilstore_initialisation": "Initial soil water store",
-    # --- land-cover.rst (24)
+    # --- land-cover.rst (28)
     "forced_rsl_canopy": "Canopy for the forced RSL profile",
     "macdonald_roughness_length": "Roughness length of the MacDonald method",
     "macdonald_tree_frontal_area": "Tree frontal area for the MacDonald method",
@@ -976,6 +976,9 @@ _RULE_TITLES: dict[str, str] = {
     "drainage_blocks_present": "Drainage settings present",
     "land_cover_parameters_present": "Consistent LAI parameters",
     "soil_observation_consistency": "Observed soil moisture coverage",
+    "surface_inputs_present": "Soil, height and leaf area inputs",
+    "ohm_coefficients_present": "OHM coefficients",
+    "storage_capacity_present": "Water storage capacity",
     "biogenic_co2_inputs_present": "Biogenic CO2 inputs",
     "snow_block_present": "Snow settings present",
     "snow_engine_inputs_present": "Snow model inputs",

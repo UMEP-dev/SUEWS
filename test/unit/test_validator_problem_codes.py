@@ -81,7 +81,7 @@ _REFUSED: list[tuple[dict[str, Any], dict[tuple[str, str], list[tuple[Any, str]]
                 (True, "value.wrong_type"),
             ],
             (f"{_COVER}.paved.sfr", "schema_completeness"): [(None, "field.missing")],
-            (f"{_COVER}.paved.ohm_threshold_summer_winter", "land_cover"): [
+            (f"{_COVER}.paved.ohm_threshold_summer_winter", "active_scheme_nulls"): [
                 (None, "field.needed_by_scheme")
             ],
             (f"{_COVER}.bldgs.faibldg", "land_cover"): [

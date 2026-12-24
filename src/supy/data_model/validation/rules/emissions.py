@@ -38,20 +38,6 @@ PROFILES = {
     ),
 }
 FRACTIONS = ("fraction_fossil_fuel_heating", "fraction_fossil_fuel_non_heating")
-CO2_FIELDS = {
-    "emission_factor_co2_fuel": "CO2 emission factor per unit of fuel energy",
-    "fraction_fossil_fuel_heating": "Fraction of heating energy from fossil fuels",
-    "fraction_fossil_fuel_non_heating": "Fraction of non-heating energy from fossil fuels",
-}
-
-
-def missing_co2_parameters(site, co2):
-    """Return the missing fields counted in the model validation summary."""
-    return {
-        key: f"{site}: Missing CO2 emission parameters: {key} ({desc})"
-        for key, desc in CO2_FIELDS.items()
-        if co2.get(key) is None
-    }
 
 
 def emission_errors(site, heat, co2, *, active):

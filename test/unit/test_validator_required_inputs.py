@@ -1,0 +1,914 @@
+"""Values without a default that a run reads: report, loader and engine handoff.
+
+The numbered cases are the examples of the issue that states the rules.
+"""
+
+import copy
+import re
+
+from edited_sample import sample_with
+import pytest
+
+from supy import validate_config
+from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.validation.catalogue.required_input_rules import (
+    REQUIRED_INPUT_RULES,
+)
+from supy.data_model.validation.model_judge import judge_model
+from supy.data_model.validation.required_fields import CONDUCTANCE_REQUIRED
+
+pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
+
+SITE = "sites[0].properties"
+WATER_DRAIN = f"{SITE}.land_cover.water.storage_drain_params"
+GRASS_DRAIN = f"{SITE}.land_cover.grass.storage_drain_params"
+METABOLISM = f"{SITE}.anthropogenic_emissions.co2.emission_heat_metabolism_min"
+SOIL = ("soil_depth", "soil_store_capacity", "saturated_hydraulic_conductivity")
+LAI = (
+    "lai_max",
+    "base_temperature",
+    "base_temperature_senescence",
+    "gdd_full",
+    "sdd_full",
+)
+BARE_SITE = {
+    "lat": 51.5,
+    "lng": -0.1,
+    "alt": 40.0,
+    "timezone": 0,
+    "surfacearea": 100.0,
+    "z": 40.0,
+    "z0m_in": 1.0,
+    "zdm_in": 5.0,
+    "pipecapacity": 100.0,
+    "runofftowater": 0.1,
+}
+
+QUIET = {
+    "1 not read": {
+        f"{WATER_DRAIN}.store_cap": None,
+        f"{WATER_DRAIN}.store_max": None,
+        f"{GRASS_DRAIN}.drain_eq.value": 3,
+        f"{GRASS_DRAIN}.store_cap": None,
+        f"{GRASS_DRAIN}.store_max": None,
+    },
+    "2 store_max stands in": {
+        f"{GRASS_DRAIN}.drain_eq.value": 1,
+        f"{GRASS_DRAIN}.store_max.value": 2.0,
+        f"{GRASS_DRAIN}.store_cap": ...,
+    },
+    "8 other schemes": {
+        "model.physics.leaf_area_index": "observed",
+        "model.physics.frontal_area_index": "modelled",
+        "model.physics.storage_heat": "observed",
+        "model.physics.emissions": "observed",
+        f"{SITE}.land_cover.dectr.fai_deciduous_tree": None,
+        f"{SITE}.land_cover.grass.lai.gdd_full": None,
+        f"{SITE}.land_cover.water.ohm_coef": None,
+        METABOLISM: None,
+    },
+}
+
+# edits, rule, field, and whether loading refuses it too
+REFUSED = {
+    "3 building height": (
+        {f"{SITE}.land_cover.bldgs.bldgh": None},
+        "surface_inputs_present",
+        f"{SITE}.land_cover.bldgs.bldgh",
+        True,
+    ),
+    "4 conductance block": (
+        {f"{SITE}.conductance": ...},
+        "conductance_parameters_present",
+        f"{SITE}.conductance",
+        True,
+    ),
+    "5 OHM coefficient": (
+        {f"{SITE}.land_cover.water.ohm_coef.summer_dry.a1": ...},
+        "ohm_coefficients_present",
+        f"{SITE}.land_cover.water.ohm_coef.summer_dry.a1",
+        False,
+    ),
+    "6 storage capacity": (
+        {
+            f"{GRASS_DRAIN}.drain_eq.value": 1,
+            f"{GRASS_DRAIN}.store_cap": ...,
+            f"{GRASS_DRAIN}.store_max": ...,
+        },
+        "storage_capacity_present",
+        f"{GRASS_DRAIN}.store_cap",
+        False,
+    ),
+    "7 emissions parameter": (
+        {METABOLISM: ...},
+        "co2_parameters_present",
+        METABOLISM,
+        False,
+    ),
+    "an OHM coefficient set to null": (
+        {f"{SITE}.land_cover.water.ohm_coef.summer_dry.a1": None},
+        "ohm_coefficients_present",
+        f"{SITE}.land_cover.water.ohm_coef.summer_dry.a1",
+        True,
+    ),
+    "a whole OHM block": (
+        {f"{SITE}.land_cover.water.ohm_coef": ...},
+        "ohm_coefficients_present",
+        f"{SITE}.land_cover.water.ohm_coef",
+        False,
+    ),
+    "all of the lai values": (
+        {f"{SITE}.land_cover.grass.lai.{field}": ... for field in LAI},
+        "surface_inputs_present",
+        f"{SITE}.land_cover.grass.lai",
+        True,
+    ),
+    "a storage capacity set to null": (
+        {
+            f"{GRASS_DRAIN}.drain_eq.value": 1,
+            f"{GRASS_DRAIN}.store_cap": None,
+            f"{GRASS_DRAIN}.store_max": None,
+        },
+        "storage_capacity_present",
+        f"{GRASS_DRAIN}.store_cap",
+        False,
+    ),
+    "a building's capacity under EHC with SPARTACUS": (
+        {
+            "model.physics.storage_heat": "ehc",
+            "model.physics.net_radiation": {"spartacus": {"ldown": "air"}},
+            f"{SITE}.land_cover.bldgs.storage_drain_params.store_cap": ...,
+            f"{SITE}.land_cover.bldgs.storage_drain_params.store_max": ...,
+        },
+        "storage_capacity_present",
+        f"{SITE}.land_cover.bldgs.storage_drain_params.store_cap",
+        False,
+    ),
+}
+
+
+COVER = f"{SITE}.land_cover"
+FRONTAL_AREA_RULE = "rsl_building_frontal_area"
+CO2 = f"{SITE}.anthropogenic_emissions.co2"
+NULL = {"value": None}
+EHC_SPARTACUS = {
+    "model.physics.storage_heat": "ehc",
+    "model.physics.net_radiation": {"spartacus": {"ldown": "air"}},
+}
+
+
+def _capacity(surface, equation, store_cap, store_max):
+    """Return the edits that give *surface* a drainage equation and its capacities."""
+    block = f"{COVER}.{surface}.storage_drain_params"
+    return {
+        f"{block}.drain_eq": {"value": equation},
+        f"{block}.store_cap": store_cap,
+        f"{block}.store_max": store_max,
+    }
+
+
+def _fields(block, names):
+    return [f"{block}.{name}" for name in names]
+
+
+# Written from the issue alone, by an agent that had not seen the code. The edits, then
+# what each rule names; whatever else is wrong stays with other checks.
+COUNTER_EXAMPLES = {
+    "three spellings of missing": (
+        {
+            f"{COVER}.paved.soil_depth": ...,
+            f"{COVER}.bldgs.soil_store_capacity": None,
+            f"{COVER}.bldgs.faibldg": NULL,
+            f"{COVER}.grass.saturated_hydraulic_conductivity": NULL,
+        },
+        {
+            "surface_inputs_present": [
+                f"{COVER}.paved.soil_depth",
+                f"{COVER}.bldgs.soil_store_capacity",
+                f"{COVER}.grass.saturated_hydraulic_conductivity",
+            ],
+            # It asks for the value too, and is judged first.
+            FRONTAL_AREA_RULE: [f"{COVER}.bldgs.faibldg"],
+        },
+    ),
+    "surfaces without an area, and water": (
+        {
+            f"{COVER}.evetr.soil_depth": None,
+            f"{COVER}.evetr.height_evergreen_tree": None,
+            f"{COVER}.evetr.fai_evergreen_tree": None,
+            f"{COVER}.evetr.lai.lai_max": None,
+            f"{COVER}.evetr.lai.gdd_full": NULL,
+            f"{COVER}.bsoil.soil_store_capacity": None,
+            f"{COVER}.water.soil_depth": None,
+            f"{COVER}.water.saturated_hydraulic_conductivity": None,
+            f"{WATER_DRAIN}.drain_coef_1": None,
+        },
+        {},
+    ),
+    "one lai block missing and one in part": (
+        {
+            f"{COVER}.dectr.lai": ...,
+            f"{COVER}.grass.lai.base_temperature": None,
+            f"{COVER}.grass.lai.base_temperature_senescence": NULL,
+            f"{COVER}.grass.lai.gdd_full": None,
+            f"{COVER}.grass.lai.sdd_full": ...,
+        },
+        {
+            "surface_inputs_present": [
+                f"{COVER}.dectr.lai",
+                *_fields(f"{COVER}.grass.lai", LAI[1:]),
+            ]
+        },
+    ),
+    "observed leaf area reads lai_max only": (
+        {
+            "model.physics.leaf_area_index": "observed",
+            **dict.fromkeys(_fields(f"{COVER}.dectr.lai", LAI[1:])),
+            f"{COVER}.grass.lai.lai_max": NULL,
+        },
+        {"surface_inputs_present": [f"{COVER}.grass.lai.lai_max"]},
+    ),
+    "modelled frontal area still reads the heights": (
+        {
+            "model.physics.frontal_area_index": "modelled",
+            f"{COVER}.bldgs.faibldg": None,
+            f"{COVER}.dectr.fai_deciduous_tree": NULL,
+            f"{COVER}.bldgs.bldgh": NULL,
+            f"{COVER}.dectr.height_deciduous_tree": ...,
+        },
+        {
+            "surface_inputs_present": [
+                f"{COVER}.bldgs.bldgh",
+                f"{COVER}.dectr.height_deciduous_tree",
+            ]
+        },
+    ),
+    "conductance values missing beside a bad one": (
+        {
+            f"{SITE}.conductance.g_max.value": "abc",
+            f"{SITE}.conductance.g_k": None,
+            f"{SITE}.conductance.g_t": NULL,
+            f"{SITE}.conductance.kmax": ...,
+        },
+        {
+            "conductance_parameters_present": _fields(
+                f"{SITE}.conductance", ("g_k", "g_t", "kmax")
+            )
+        },
+    ),
+    "conductance set to null": ({f"{SITE}.conductance": None}, {}),
+    "a land cover without area, a season and a block": (
+        {
+            f"{COVER}.evetr.ohm_coef.winter_wet.a3": NULL,
+            f"{COVER}.paved.ohm_coef.summer_dry": ...,
+            f"{COVER}.bsoil.ohm_coef.winter_wet": ...,
+            **{
+                f"{COVER}.bsoil.ohm_coef.{season}.{term}": None
+                for season in ("summer_dry", "summer_wet", "winter_dry")
+                for term in ("a1", "a2", "a3")
+            },
+        },
+        {
+            "ohm_coefficients_present": [
+                f"{COVER}.evetr.ohm_coef.winter_wet.a3",
+                f"{COVER}.bsoil.ohm_coef",
+                *_fields(f"{COVER}.paved.ohm_coef.summer_dry", ("a1", "a2", "a3")),
+            ]
+        },
+    ),
+    "stebbs reads no coefficients of buildings": (
+        {
+            "model.physics.storage_heat": "stebbs",
+            f"{COVER}.bldgs.ohm_coef": None,
+            f"{COVER}.water.ohm_coef.winter_dry.a2": None,
+        },
+        {"ohm_coefficients_present": [f"{COVER}.water.ohm_coef.winter_dry.a2"]},
+    ),
+    "dyohm_building reads those of buildings": (
+        {
+            "model.physics.storage_heat": "dyohm_building",
+            f"{COVER}.bldgs.ohm_coef": ...,
+        },
+        {"ohm_coefficients_present": [f"{COVER}.bldgs.ohm_coef"]},
+    ),
+    "missing beside bad values": (
+        {
+            f"{COVER}.paved.ohm_coef.summer_dry.a1.value": "abc",
+            f"{COVER}.paved.ohm_coef.summer_dry.a2": None,
+            **_capacity("grass", 1, {"value": float("nan")}, None),
+        },
+        {"ohm_coefficients_present": [f"{COVER}.paved.ohm_coef.summer_dry.a2"]},
+    ),
+    "either capacity is enough": (
+        {
+            **_capacity("paved", 1, NULL, {"value": 0.5}),
+            **_capacity("bldgs", 1, {"value": 0.5}, None),
+            **_capacity("bsoil", 1, None, None),
+        },
+        {},
+    ),
+    "the stand-in is missing too": (
+        {
+            **_capacity("paved", 1, None, NULL),
+            **_capacity("dectr", 1, ..., None),
+            **_capacity("grass", 2, None, None),
+        },
+        {
+            "storage_capacity_present": [
+                f"{COVER}.paved.storage_drain_params.store_cap",
+                f"{COVER}.dectr.storage_drain_params.store_cap",
+            ]
+        },
+    ),
+    "EHC with SPARTACUS": (
+        {
+            **EHC_SPARTACUS,
+            **_capacity("bldgs", 3, None, None),
+            **_capacity("paved", 3, None, None),
+            f"{COVER}.water.ohm_coef": None,
+        },
+        {"storage_capacity_present": [f"{COVER}.bldgs.storage_drain_params.store_cap"]},
+    ),
+    "EHC without SPARTACUS": (
+        {
+            "model.physics.storage_heat": "ehc",
+            **_capacity("bldgs", 3, None, NULL),
+            f"{COVER}.paved.ohm_coef": ...,
+        },
+        {},
+    ),
+    "no drainage equation": (
+        {
+            **EHC_SPARTACUS,
+            **_capacity("bldgs", None, None, None),
+            f"{COVER}.grass.storage_drain_params": ...,
+        },
+        {},
+    ),
+    "both bounds of metabolic heat": (
+        {f"{CO2}.emission_heat_metabolism_max": NULL, METABOLISM: ...},
+        {"co2_parameters_present": [METABOLISM, f"{CO2}.emission_heat_metabolism_max"]},
+    ),
+    "only the point source": (
+        {CO2: {"emission_co2_point_source": {"value": 0.0}}},
+        {"co2_parameters_present": [METABOLISM, f"{CO2}.emission_heat_metabolism_max"]},
+    ),
+    "blocks of a wrong type": (
+        {f"{COVER}.water.ohm_coef": "0.5", f"{COVER}.grass.lai": [1.0, 2.0]},
+        {},
+    ),
+}
+#: Examples that nothing refuses.
+VALID = {
+    "surfaces without an area, and water",
+    "either capacity is enough",
+    "EHC without SPARTACUS",
+}
+
+
+def _errors(data, **options):
+    """Return the rule and the path of each error, as the user reads them."""
+    report = validate_config(copy.deepcopy(data), forcing="off", **options)
+    return [(issue.rule_id, issue.yaml_path) for issue in report.errors]
+
+
+@pytest.mark.parametrize("edits", QUIET.values(), ids=QUIET)
+def test_a_value_nothing_reads_may_be_missing(edits):
+    data = sample_with(edits)
+    assert _errors(data) == []
+    SUEWSConfig.from_dict(copy.deepcopy(data)).validate_for_engine()
+
+
+@pytest.mark.parametrize(
+    ("edits", "rule", "path", "on_loading"), REFUSED.values(), ids=REFUSED
+)
+def test_a_missing_value_is_one_error_on_every_route(edits, rule, path, on_loading):
+    data = sample_with(edits)
+    assert _errors(data) == [(rule, path)]
+    field = path.removeprefix(f"{SITE}.")
+    if on_loading:
+        with pytest.raises(ValueError, match=re.escape(f"{field} needs")):
+            SUEWSConfig.from_dict(copy.deepcopy(data))
+        return
+    config = SUEWSConfig.from_dict(copy.deepcopy(data))
+    # Loading says how much a run still needs.
+    assert any(
+        f"a run needs 1 more value(s): {path}" in text
+        for text in config._validation_summary["detailed_messages"]
+    )
+    with pytest.raises(ValueError, match=re.escape(f"{field} needs")):
+        config.validate_for_engine()
+
+
+@pytest.mark.parametrize(
+    "surface", ["paved", "bldgs", "evetr", "dectr", "grass", "bsoil"]
+)
+def test_a_surface_with_an_area_needs_its_soil(surface):
+    cover = f"{SITE}.land_cover.{surface}"
+    removed = {f"{cover}.{field}": ... for field in SOIL}
+    reported = {path for _, path in _errors(sample_with(removed))}
+    active = sample_with({})["sites"][0]["properties"]["land_cover"][surface]["sfr"]
+    assert reported == (set(removed) if active["value"] else set())
+
+
+@pytest.mark.parametrize("name", COUNTER_EXAMPLES)
+def test_examples_written_from_the_issue(name):
+    edits, expected = COUNTER_EXAMPLES[name]
+    errors = _errors(sample_with(edits))
+    judged = {*REQUIRED_INPUT_RULES, *expected} - {"biogenic_co2_inputs_present"}
+    assert sorted(error for error in errors if error[0] in judged) == sorted(
+        (rule, path) for rule, paths in expected.items() for path in paths
+    )
+    assert (not errors) == (name in VALID)
+
+
+@pytest.mark.parametrize("written", [..., {}, {"g_max": None}])
+def test_a_site_without_vegetation_needs_conductance_for_a_run_only(written):
+    config = sample_with({
+        f"{COVER}.paved.sfr.value": 0.48,
+        f"{COVER}.dectr.sfr.value": 0.0,
+        f"{COVER}.grass.sfr.value": 0.0,
+        f"{SITE}.conductance": written,
+    })
+    assert _errors(config) == [
+        ("conductance_parameters_present", f"{SITE}.conductance")
+    ]
+    loaded = SUEWSConfig.from_dict(config)
+    loaded.validate_for_engine(require_land_cover=False)
+    with pytest.raises(ValueError, match="conductance needs numbers for"):
+        loaded.validate_for_engine()
+
+
+@pytest.mark.parametrize(
+    "block", [{"ref": None}, {"summer_dry": {"ref": {"desc": "survey"}}}]
+)
+def test_a_reference_alone_is_not_a_coefficient_set_to_null(block):
+    """The file loads, as one that leaves the block out does."""
+    config = SUEWSConfig.from_dict(sample_with({f"{COVER}.water.ohm_coef": block}))
+    with pytest.raises(ValueError, match=r"water\.ohm_coef needs numbers for"):
+        config.validate_for_engine()
+
+
+def test_a_file_without_land_cover_loads_but_does_not_run():
+    data = {"sites": [{"properties": BARE_SITE}]}
+    assert _errors(data)
+    with pytest.raises(
+        ValueError, match=r"land_cover\.paved\.soil_depth needs a number"
+    ):
+        SUEWSConfig.from_dict(data).validate_for_engine()
+
+
+def test_each_site_is_judged_for_itself():
+    data = sample_with({})
+    second = copy.deepcopy(data["sites"][0])
+    second.update(name="Second", gridiv=2)
+    second["properties"]["conductance"]["g_t"] = None
+    data["sites"].append(second)
+    assert _errors(data) == [
+        ("conductance_parameters_present", "sites[1].properties.conductance.g_t")
+    ]
+
+
+def test_a_model_built_in_python_is_judged_at_the_handoff():
+    config = SUEWSConfig(sites=[{"properties": BARE_SITE}])
+    assert {f.rule_id for f in judge_model(config, REQUIRED_INPUT_RULES)} >= {
+        "surface_inputs_present",
+        "conductance_parameters_present",
+        "ohm_coefficients_present",
+    }
+    with pytest.raises(
+        ValueError, match=r"land_cover\.paved\.soil_depth needs a number"
+    ):
+        config.validate_for_engine()
+    # A state export asks only for the blocks that the input declares.
+    config.validate_for_engine(require_land_cover=False)
+
+
+HEIGHT = f"{COVER}.bldgs.bldgh"
+
+
+@pytest.mark.parametrize("go_on", [True, False], ids=["all steps", "stop on error"])
+@pytest.mark.parametrize(
+    "beside",
+    [
+        {"model.physics.storage_heat": "none_such"},
+        {"model.physics.roughness_sublayer": "none_such"},
+        {"model.control.zzz": [1, 2]},
+    ],
+    ids=["an option", "the option of the frontal area", "an unknown block"],
+)
+def test_beside_a_field_that_may_decide_a_null_is_an_error_and_a_gap_is_not(
+    beside, go_on
+):
+    def named(edits):
+        return {
+            path
+            for rule, path in _errors(
+                sample_with({**edits, **beside}), continue_on_error=go_on
+            )
+            if rule in REQUIRED_INPUT_RULES
+        }
+
+    grass = f"{COVER}.grass.lai"
+    some = {f"{grass}.lai_max": ..., f"{grass}.gdd_full": None}
+    assert named({HEIGHT: ...}) == set()
+    assert named({HEIGHT: None}) == {HEIGHT}
+    assert named(some) == {f"{grass}.gdd_full"}
+    # A block without any value is one finding, also where only some are null.
+    assert named({f"{grass}.{field}": None for field in LAI} | some) == {grass}
+
+
+def test_a_rule_waits_for_an_option_that_it_reads():
+    null = {f"{COVER}.water.ohm_coef.summer_dry.a1": None}
+    data = sample_with({**null, "model.physics.storage_heat": "none_such"})
+    report = validate_config(data, forcing="off")
+    assert [issue.yaml_path for issue in report.errors] == ["model.physics.storage_heat"]
+    record = next(
+        record
+        for record in report.rule_evaluations
+        if record["rule_id"] == "ohm_coefficients_present"
+    )
+    assert record["status"] == "blocked"
+
+
+@pytest.mark.parametrize("name", ["storemax", "store_maxx"])
+def test_a_capacity_under_a_wrong_name_is_not_called_missing(name):
+    edits = _capacity("grass", 1, ..., ...)
+    edits[f"{GRASS_DRAIN}.{name}"] = 10.0
+    assert [path for _, path in _errors(sample_with(edits))] == [f"{GRASS_DRAIN}.{name}"]
+
+
+def test_a_block_left_out_is_named_beside_an_unrelated_refused_field():
+    block = f"{COVER}.water.ohm_coef"
+    errors = _errors(sample_with({block: ..., "model.control.zzz": 1}))
+    assert ("ohm_coefficients_present", block) in errors
+
+
+@pytest.mark.parametrize("surface", ["grass", "water"])
+def test_the_rutter_scheme_reads_the_capacity_of_every_surface(surface):
+    edits = _capacity(surface, 3, None, None)
+    path = f"{COVER}.{surface}.storage_drain_params.store_cap"
+    assert _errors(sample_with(edits)) == []
+    assert _errors(sample_with({**edits, "model.physics.evapmethod": 1})) == [
+        ("storage_capacity_present", path)
+    ]
+
+
+def test_a_refused_file_names_what_the_run_needs_too():
+    data = sample_with({HEIGHT: ..., METABOLISM: ...})
+    with pytest.raises(ValueError, match="bldgh needs") as refusal:
+        SUEWSConfig.from_dict(data)
+    assert "emission_heat_metabolism_min needs" in str(refusal.value)
+
+
+@pytest.mark.parametrize("scheme", ["variable", "most", "none_such"])
+@pytest.mark.parametrize("beside", [{}, {"model.physics.storage_heat": "none_such"}])
+def test_a_null_frontal_area_is_one_error_whoever_else_asks_for_it(scheme, beside):
+    """The roughness sublayer check asks for it too, under the variable scheme."""
+    path = f"{COVER}.bldgs.faibldg"
+    edits = {path: None, "model.physics.roughness_sublayer": scheme, **beside}
+    errors = _errors(sample_with(edits))
+    asked_by = FRONTAL_AREA_RULE if scheme == "variable" else "surface_inputs_present"
+    assert [error for error in errors if error[1] == path] == [(asked_by, path)]
+
+
+LAND = f"{SITE}.land_cover"
+BESIDE_A_BLOCK = {
+    "null lai": (
+        {f"{LAND}.grass.lai": None},
+        {"grass.lai"},
+    ),
+    "null lai of another surface": (
+        {f"{LAND}.grass.lai": None, f"{LAND}.bldgs.bldgh": None},
+        {"grass.lai", "bldgs.bldgh"},
+    ),
+    "null lai of an absent surface": (
+        {
+            f"{LAND}.evetr.lai": None,
+            f"{LAND}.bldgs.bldgh": None,
+            f"{LAND}.paved.soil_depth": None,
+        },
+        {"bldgs.bldgh", "paved.soil_depth"},
+    ),
+    "lai of a wrong type": (
+        {f"{LAND}.grass.lai": [1], f"{LAND}.bldgs.bldgh": None},
+        {"bldgs.bldgh"},
+    ),
+    "null surface": (
+        {f"{LAND}.grass": None, f"{LAND}.bldgs.bldgh": None},
+        {"bldgs.bldgh"},
+    ),
+    "null seasons": (
+        {
+            f"{LAND}.paved.ohm_coef.summer_dry": None,
+            f"{LAND}.water.ohm_coef.winter_wet": None,
+            f"{LAND}.grass.ohm_coef.winter_wet.a1": None,
+        },
+        {
+            "paved.ohm_coef.summer_dry",
+            "water.ohm_coef.winter_wet",
+            "grass.ohm_coef.winter_wet.a1",
+        },
+    ),
+    "null drainage block": (
+        {
+            f"{LAND}.grass.storage_drain_params": None,
+            f"{LAND}.paved.storage_drain_params.drain_eq.value": 1,
+            f"{LAND}.paved.storage_drain_params.store_cap": None,
+            f"{LAND}.paved.storage_drain_params.store_max": None,
+        },
+        {"paved.storage_drain_params.store_cap"},
+    ),
+}
+
+
+@pytest.mark.parametrize("name", BESIDE_A_BLOCK)
+def test_a_null_or_wrong_block_hides_no_other_missing_value(name):
+    """Each null is one error, also beside a block that cannot be read."""
+    edits, expected = BESIDE_A_BLOCK[name]
+    named = [
+        path.removeprefix(f"{LAND}.")
+        for rule, path in _errors(sample_with(edits))
+        if rule in REQUIRED_INPUT_RULES
+    ]
+    assert sorted(named) == sorted(expected)
+
+
+def test_a_wrong_fraction_holds_back_its_own_surface_only():
+    """The rule cannot say what grass needs, but it can for buildings."""
+    data = sample_with({
+        f"{LAND}.grass.sfr": "x",
+        f"{LAND}.grass.soil_depth": None,
+        f"{LAND}.bldgs.bldgh": None,
+    })
+    named = [path for rule, path in _errors(data) if rule == "surface_inputs_present"]
+    assert named == [HEIGHT]
+
+
+def test_a_drainage_block_left_out_is_one_error_under_the_rutter_scheme():
+    """drainage_blocks_present names the block, so its capacity is not named."""
+    data = sample_with({
+        "model.physics.evapmethod": 1,
+        f"{LAND}.grass.storage_drain_params": ...,
+    })
+    assert [rule for rule, _ in _errors(data)] == ["drainage_blocks_present"]
+
+
+NULLS = {
+    "conductance.g_max": (),
+    "land_cover.paved.soil_depth": ("land_cover.paved.sfr",),
+    "land_cover.bldgs.bldgh": ("land_cover.bldgs.sfr",),
+    "land_cover.dectr.fai_deciduous_tree": (
+        "frontal_area_index",
+        "land_cover.dectr.sfr",
+    ),
+    "land_cover.grass.lai.lai_max": ("land_cover.grass.sfr",),
+    "land_cover.dectr.lai.gdd_full": ("leaf_area_index", "land_cover.dectr.sfr"),
+    "land_cover.water.ohm_coef.summer_dry.a1": ("storage_heat",),
+    "land_cover.bsoil.ohm_coef.winter_wet.a2": ("storage_heat",),
+    "anthropogenic_emissions.co2.emission_heat_metabolism_min": ("emissions",),
+}
+OTHER_FAULTS = (
+    "frontal_area_index",
+    "leaf_area_index",
+    "storage_heat",
+    "emissions",
+    "net_radiation",
+    "snow",
+    "land_cover.paved.sfr",
+    "land_cover.bldgs.sfr",
+    "land_cover.grass.sfr",
+    "land_cover.dectr.sfr",
+    "land_cover.evetr",
+    "land_cover.evetr.lai",
+    "land_cover.paved.ohm_coef.winter_dry",
+    "land_cover.bldgs.storage_drain_params",
+    "conductance.kmax",
+    "irrigation",
+    "lat",
+)
+
+
+@pytest.mark.parametrize("fault", OTHER_FAULTS)
+def test_only_what_decides_whether_a_value_is_needed_can_hold_it_back(fault):
+    """All nulls are errors beside any other fault, but for the values it decides."""
+    option = "." not in fault and fault not in {"irrigation", "lat"}
+    data = sample_with({
+        **{f"{SITE}.{path}": None for path in NULLS},
+        f"model.physics.{fault}" if option else f"{SITE}.{fault}": "none_such",
+    })
+    named = {(path or "").removeprefix(f"{SITE}.") for _, path in _errors(data)}
+    held = {path for path, deciders in NULLS.items() if fault in deciders}
+    assert set(NULLS) - named == held
+
+
+@pytest.mark.parametrize("given", [{"value": 0}, ...], ids=["0", "left out"])
+@pytest.mark.parametrize("capacity", [None, ...], ids=["null", "left out"])
+@pytest.mark.parametrize(
+    ("schemes", "surface"),
+    [(EHC_SPARTACUS, "bldgs"), ({"model.physics.evapmethod": 1}, "grass")],
+    ids=["EHC with SPARTACUS", "Rutter"],
+)
+def test_the_capacity_is_needed_without_a_drainage_equation(
+    schemes, surface, capacity, given
+):
+    """Two schemes read it whatever the equation, so 0 or no equation is no excuse."""
+    block = f"{COVER}.{surface}.storage_drain_params"
+    data = sample_with({
+        **schemes,
+        f"{block}.drain_eq": given,
+        f"{block}.store_cap": capacity,
+        f"{block}.store_max": capacity,
+    })
+    assert _errors(data) == [("storage_capacity_present", f"{block}.store_cap")]
+    config = SUEWSConfig.from_dict(copy.deepcopy(data))
+    with pytest.raises(ValueError, match="store_cap"):
+        config.validate_for_engine()
+
+
+@pytest.mark.parametrize(
+    "option", ["net_radiation", "storage_heat", "evapmethod", "frontal_area_index"]
+)
+def test_drainage_equation_1_reads_the_capacity_beside_any_wrong_option(option):
+    data = sample_with({
+        f"model.physics.{option}": "none_such",
+        **_capacity("bldgs", 1, None, None),
+    })
+    path = f"{COVER}.bldgs.storage_drain_params.store_cap"
+    assert ("storage_capacity_present", path) in _errors(data)
+
+
+@pytest.mark.parametrize("gap", [None, ...], ids=["null", "left out"])
+@pytest.mark.parametrize(
+    ("block", "wrong", "others"),
+    [
+        ("conductance", "g_max", CONDUCTANCE_REQUIRED),
+        ("land_cover.grass.lai", "lai_max", LAI),
+    ],
+)
+def test_a_wrong_value_in_a_block_is_not_called_missing(block, wrong, others, gap):
+    """The others are named one by one: the block is not empty."""
+    missing = {f"{SITE}.{block}.{name}" for name in others if name != wrong}
+    data = sample_with({
+        **dict.fromkeys(missing, gap),
+        f"{SITE}.{block}.{wrong}": {"value": "abc"},
+    })
+    named = [path for rule, path in _errors(data) if rule in REQUIRED_INPUT_RULES]
+    assert sorted(named) == sorted(missing)
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        {"sites[0].gridiv": ...},
+        {"sites[0].gridiv": {"value": "1"}},
+        {"sites[0].gridiv": {"value": "x"}},
+        {"sites[0].name": None},
+    ],
+    ids=["no gridiv", "gridiv as text", "wrong gridiv", "null name"],
+)
+def test_a_missing_value_is_one_error_however_its_site_is_labelled(label):
+    data = sample_with({
+        **label,
+        METABOLISM: None,
+        f"{COVER}.water.ohm_coef.summer_dry.a1": None,
+        **_capacity("grass", 1, None, None),
+    })
+    named = [path for rule, path in _errors(data) if rule in REQUIRED_INPUT_RULES]
+    assert sorted(named) == sorted([
+        METABOLISM,
+        f"{COVER}.water.ohm_coef.summer_dry.a1",
+        f"{COVER}.grass.storage_drain_params.store_cap",
+    ])
+
+
+@pytest.mark.parametrize("name", ["Site when dry", "London: KCL"])
+def test_values_named_one_by_one_keep_the_name_of_their_site(name):
+    data = sample_with({
+        "sites[0].name": name,
+        **{f"{SITE}.conductance.{key}": ... for key in CONDUCTANCE_REQUIRED},
+        f"{SITE}.conductance.g_max": {"value": "abc"},
+    })
+    report = validate_config(data, forcing="off")
+    messages = {i.message for i in report.errors if i.rule_id in REQUIRED_INPUT_RULES}
+    reader = "the surface conductance scheme reads it"
+    assert messages == {
+        f"sites[0] ({name}): conductance.{key} needs a number when {reader}"
+        for key in CONDUCTANCE_REQUIRED
+        if key != "g_max"
+    }
+
+
+@pytest.mark.parametrize(
+    ("surface", "edits"),
+    [
+        ("bldgs", {**EHC_SPARTACUS, "model.physics.evapmethod": "none_such"}),
+        (
+            "bldgs",
+            {"model.physics.evapmethod": 1, "model.physics.storage_heat": "none_such"},
+        ),
+        (
+            "bldgs",
+            {"model.physics.evapmethod": 1, "model.physics.net_radiation": "none_such"},
+        ),
+        (
+            "water",
+            {
+                "model.physics.evapmethod": 1,
+                f"{COVER}.water.storage_drain_params.drain_eq": {"value": "abc"},
+            },
+        ),
+    ],
+)
+def test_one_option_that_reads_the_capacity_is_enough(surface, edits):
+    """A wrong value elsewhere cannot make it unnecessary."""
+    data = sample_with({**_capacity(surface, 3, None, None), **edits})
+    path = f"{COVER}.{surface}.storage_drain_params.store_cap"
+    assert ("storage_capacity_present", path) in _errors(data)
+
+
+def test_a_capacity_left_out_is_named_beside_another_wrong_drainage_value():
+    data = sample_with({
+        **_capacity("grass", 1, ..., ...),
+        f"{COVER}.grass.storage_drain_params.store_min": {"value": "x"},
+    })
+    path = f"{COVER}.grass.storage_drain_params.store_cap"
+    assert ("storage_capacity_present", path) in _errors(data)
+
+
+def test_a_null_lai_block_is_one_error_where_only_one_value_is_read():
+    data = sample_with({
+        "model.physics.leaf_area_index": "observed",
+        f"{COVER}.grass.lai": None,
+    })
+    assert _errors(data) == [("surface_inputs_present", f"{COVER}.grass.lai")]
+
+
+def test_a_block_with_only_a_wrong_value_nobody_asks_for_is_one_error():
+    data = sample_with({f"{COVER}.grass.lai": {"lai_min": "x"}})
+    named = [path for rule, path in _errors(data) if rule == "surface_inputs_present"]
+    assert named == [f"{COVER}.grass.lai"]
+
+
+def test_the_message_for_a_null_season_says_what_reads_it():
+    """The check of its type refuses the null too, but does not know what for."""
+    path = "land_cover.paved.ohm_coef.summer_wet"
+    report = validate_config(sample_with({f"{SITE}.{path}": None}), forcing="off")
+    assert [issue.message for issue in report.errors] == [
+        f"sites[0] (KCL): {path} needs numbers for a1, a2, a3 "
+        "when storage heat method 1 reads it"
+    ]
+
+
+def test_a_value_with_only_a_ref_does_not_hide_what_is_missing_elsewhere():
+    """The check of its type names it; the others are named as if it were given."""
+    given = {"g_max": {"value": "abc"}, "g_k": None, "kmax": {"ref": {"desc": "x"}}}
+    errors = _errors(
+        sample_with({
+            f"{SITE}.conductance": given,
+            f"{COVER}.bldgs.bldgh": ...,
+            METABOLISM: ...,
+        })
+    )
+    named = [path for rule, path in errors if rule in REQUIRED_INPUT_RULES]
+    assert sorted(named) == sorted([
+        f"{COVER}.bldgs.bldgh",
+        METABOLISM,
+        *(
+            f"{SITE}.conductance.{key}"
+            for key in CONDUCTANCE_REQUIRED
+            if key not in {"g_max", "kmax"}
+        ),
+    ])
+    refused = {path for rule, path in errors if rule == "pydantic_model"}
+    assert f"{SITE}.conductance.kmax" in refused
+
+
+def test_two_faults_that_a_rule_reports_at_one_path_stay_two():
+    """``snow_initial_states_range`` names every value at the block around it."""
+    data = sample_with({
+        "model.physics.snow": "enabled",
+        "sites[0].initial_states.paved.snowdens": None,
+        "sites[0].initial_states.dectr.snowwater": None,
+    })
+    report = validate_config(data, forcing="off", mode="dev")
+    named = [i for i in report.errors if i.rule_id == "snow_initial_states_range"]
+    assert {i.message.partition(" (None)")[0].split()[-1] for i in named} == {
+        "initial_states.paved.snowdens",
+        "initial_states.dectr.snowwater",
+    }
+
+
+def test_a_value_with_only_a_ref_is_not_counted_as_missing():
+    """The check of its type refuses it; the others of the block are named one by one."""
+    block = f"{SITE}.conductance"
+    errors = _errors(sample_with({block: {"kmax": {"ref": {"desc": "x"}}}}))
+    rule = "conductance_parameters_present"
+    assert sorted(path for name, path in errors if name == rule) == sorted(
+        f"{block}.{key}" for key in CONDUCTANCE_REQUIRED if key != "kmax"
+    )
+
+
+def test_a_null_block_of_growth_powers_is_named_by_a_rule():
+    path = f"{COVER}.dectr.lai.lai_power"
+    assert _errors(sample_with({path: None})) == [("land_cover", path)]

@@ -122,7 +122,7 @@
     },
     "engine:self._check_critical_null_site_params": {
       "status": "pending",
-      "reason": "Active-site null requirements, including programmatic construction.",
+      "reason": "Null irrigation, thermal, facet and day-profile inputs; the catalogue rules that _missing_run_inputs asks (model_judge) judge the values without a default.",
       "pr_slice": "P3-P7"
     },
     "engine:self._check_execution_scalar_bounds": {

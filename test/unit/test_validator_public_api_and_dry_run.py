@@ -1230,20 +1230,20 @@ def test_validate_config_preserves_explicit_optional_nulls_and_loaded_yaml_base_
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Explicit optional nulls reach scientific rules and ``from_yaml`` objects keep their forcing base_dir."""
-    # 1. Explicit optional null (ohm_threshold_wet_dry=None) on a live SUEWSConfig
+    # 1. Explicit optional null (ohm_threshold_summer_winter=None) on a live SUEWSConfig
     #    matches the equivalent mapping route rather than being erased by exclude_none.
     raw_map = _load_sample_dict()
     raw_map["sites"][0]["properties"]["land_cover"]["paved"][
-        "ohm_threshold_wet_dry"
+        "ohm_threshold_summer_winter"
     ] = None
     map_rep = supy.validate_config(raw_map, forcing="off")
 
     cfg = SUEWSConfig.from_dict(_load_sample_dict())
-    cfg.sites[0].properties.land_cover.paved.ohm_threshold_wet_dry = None
+    cfg.sites[0].properties.land_cover.paved.ohm_threshold_summer_winter = None
     model_rep = supy.validate_config(cfg, forcing="off")
 
-    map_ohm = [i for i in map_rep.issues if "ohm_threshold_wet_dry" in i.message]
-    model_ohm = [i for i in model_rep.issues if "ohm_threshold_wet_dry" in i.message]
+    map_ohm = [i for i in map_rep.issues if "ohm_threshold_summer_winter" in i.message]
+    model_ohm = [i for i in model_rep.issues if "ohm_threshold_summer_winter" in i.message]
     assert map_ohm, map_rep.to_text()
     assert len(model_ohm) == len(map_ohm), (model_ohm, map_ohm)
     assert {i.code for i in model_ohm} == {i.code for i in map_ohm}

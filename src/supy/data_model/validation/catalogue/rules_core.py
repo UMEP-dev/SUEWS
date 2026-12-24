@@ -2377,6 +2377,9 @@ class ValidationContext:
     # built again, and its values are judged as they are: nothing will convert
     # the text "0.3" to a number, as the loader does for a document.
     model: Any = None
+    # A document whose values left out are known to be needed or not, as those
+    # of a model are (``..pipeline.refused_fields``).
+    gaps_are_missing: bool = False
     # The starting values of the state the run continues from, by grid. The
     # rules read them in place of ``initial_states`` (``..saved_state``). Empty
     # where the state cannot be used; None where the run starts afresh.

@@ -8,9 +8,8 @@ from .df_column_renames import ANOHM_COLUMNS
 from contextlib import contextmanager
 from contextvars import ContextVar
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import (
-    Dict,
     List,
     Optional,
     Union,
@@ -47,8 +46,6 @@ from ._yaml_io import (
 )
 from .model import (
     DEPRECATED_STEBBS_SWITCHES,
-    FAIMethod,
-    LAIMethod,
     Model,
     ModelPhysics,
     OutputTimestampReference,
@@ -108,7 +105,6 @@ from .type import (
     _VERTICAL_LAYERS_ACTIVE_CONTEXT,
     _coerce_inactive_stebbs_scalar,
     df_from_cols,
-    is_biogenic_co2_active,
     is_finite_real_number,
     is_lambda_c_active,
     is_non_finite_value,
@@ -143,42 +139,17 @@ from ..validation.core.yaml_helpers import unwrap_value as _unwrap_value
 from ..validation.required_fields import (
     BIOGENIC_CO2_ENH_FIELDS,
     BIOGENIC_CO2_ENH_SURFACE,
-    BIOGENIC_CO2_REQUIRED,
     BIOGENIC_CO2_SURFACES,
     BUILDING_PRESENT_SFR_TOL,
-    BUILDING_REQUIRED,
-    BUILDING_REQUIRED_PROVIDED_FAI,
-    CO2_ANTHROPOGENIC_MIN_METHOD,
-    CO2_ONLY_SCALARS,
-    CO2_POINT_SOURCE_METHOD_DIGITS,
-    CO2_POINT_SOURCE_METHOD_FAMILIES,
-    CO2_POINT_SOURCE_REQUIRED,
-    CO2_TRAFFIC_TYPE_SCALAR,
-    CO2_VEHICLE_ENERGY_SCALAR,
-    CONDUCTANCE_REQUIRED,
-    DECIDUOUS_REQUIRED,
-    DECIDUOUS_REQUIRED_PROVIDED_FAI,
     DAY_PROFILE_DAYS,
     DYOHM_BUILDING_LAYERS_REQUIRED,
     DYOHM_BUILDING_METHODS,
     EHC_STORAGE_HEAT_METHOD,
-    EVERGREEN_REQUIRED,
-    EVERGREEN_REQUIRED_PROVIDED_FAI,
-    HEAT_METABOLISM_SCALARS,
     IRRIGATION_MODELLED_REQUIRED_FIELDS,
     IRRIGATION_WATER_USE_REQUIRED_FIELDS,
-    LAI_CALCULATED_ONLY_REQUIRED,
-    LAI_POWER_REQUIRED,
-    LAI_REQUIRED,
     LAND_COVER_SURFACES,
     NON_WATER_SURFACES,
-    OHM_COEF_SEASONS,
-    OHM_COEF_STORAGE_HEAT_METHODS,
-    ohm_coef_read,
-    OHM_COEF_TERMS,
-    QF_STATISTICAL_HEAT_DIGITS,
     RSL_VARIABLE_BLDGS_REQUIRED,
-    SOIL_REQUIRED,
     SPARTACUS_BUILDING_STORAGE_METHODS,
     SPARTACUS_OBSERVED_STORAGE_METHOD,
     WATER_USE_MODELLED,
@@ -192,17 +163,13 @@ from ..validation.rules import spartacus_ehc_kernels as layer_checks
 from ..validation.rules.facet_water_kernels import FACET_WATER_FIELDS
 from ..validation.rules.advisory import check_observed_ldown_sample_forcing
 from ..validation.rules.emissions import (
-    CO2_FIELDS,
     DAYS,
     FRACTIONS,
     PROFILES,
-    biogenic_family,
     check_hourly_profile,
     emission_error_code,
     emission_errors,
-    missing_co2_parameters,
     profile_finiteness,
-    vegetated_issues,
 )
 from ..validation.rules.hard_invariants import (
     CRITICAL_PHYSICS_NULL,
@@ -235,7 +202,6 @@ from ..validation.rules.land_cover_kernels import (
     initial_vegetation_albedo,
 )
 from ..validation.rules.site_kernels import (
-    CONDUCTANCE_CRITICAL_PARAMS,
     FIELD_MISSING,
     FIELD_NO_VALUE,
     check_dls_schedule_mismatch,
@@ -244,9 +210,7 @@ from ..validation.rules.site_kernels import (
     check_roughness_length_order,
     check_site_required_fields,
     check_site_scheme_scalars,
-    conductance_missing_message,
     find_invalid_daywat_flags,
-    find_missing_conductance_params,
     scalar_value_code,
     site_missing_properties_message,
     site_required_field_names,
@@ -260,29 +224,44 @@ import pytz
 
 def _site_null_rule_id(issue: Mapping[str, Any]) -> str:
     """Map an internal site-null issue dict to its owning catalogue rule_id."""
-    explicit = issue.get("rule_id")
-    if isinstance(explicit, str) and explicit.strip():
-        return explicit.strip()
-    param = str(issue.get("param") or "")
-    raw_path = str(issue.get("path") or "")
-    if param == "storage_drain_params":
-        return "drainage_blocks_present"
-    if param == "conductance" or "/conductance" in raw_path or raw_path.endswith("conductance"):
-        return "conductance_parameters_present"
-    if "daywat" in raw_path or "anthropogenic_emissions" in raw_path:
-        return "active_scheme_nulls"
-    if (
-        param == "irrigation_fraction"
-        or "/irrigation" in raw_path
-        or raw_path.endswith("irrigation")
-    ):
-        return "irrigation_engine_inputs_present"
-    if any(
-        token in raw_path
-        for token in ("vertical_layers", "initial_states", "thermal_layers")
-    ):
-        return "ehc_facet_inputs_present"
-    return "land_cover"
+    # Only the irrigation issues come without one.
+    return issue.get("rule_id") or (
+        "active_scheme_nulls"
+        if "daywat" in issue["path"]
+        else "irrigation_engine_inputs_present"
+    )
+
+
+def _issue_from_finding(finding: RuleFinding) -> dict[str, str]:
+    """Convert a catalogue finding into the ``{path, param, error_text}`` form."""
+    site = f"sites[{finding.site_index or 0}]"
+    field = finding.path.removeprefix(f"{site}.properties.")
+    parent, _, param = field.rpartition(".")
+    return {
+        "error_text": finding.message,
+        "code": finding.code,
+        "path": "/".join([site, "properties", *filter(None, parent.split("."))]),
+        "param": param,
+        "message": finding.message,
+        "fix": finding.fix or f"Supply a finite value for {field}",
+        "rule_id": finding.rule_id,
+    }
+
+
+def _is_given(owner: Any, names: Sequence[str]) -> bool:
+    """Return whether the input wrote the field at *names*, or a field inside it.
+
+    The ``ref`` of a block is a source, not a value.
+    """
+    for name in names:
+        if name not in getattr(owner, "model_fields_set", ()):
+            return False
+        owner = getattr(owner, name)
+    if isinstance(owner, BaseModel) and not isinstance(owner, RefValue):
+        return any(
+            _is_given(owner, [name]) for name in owner.model_fields_set - {"ref"}
+        )
+    return True
 
 
 def _finding_from_issue_dict(rule_id: str, issue: Mapping[str, Any]) -> RuleFinding:
@@ -1680,10 +1659,16 @@ class SUEWSConfig(DataModelBase):
         critical_null_findings = self._iter_critical_null_physics_findings()
 
         ### 4b) Check for critical null site-level parameters (gh#1333)
-        critical_site_issue_dicts = self._iter_critical_null_site_param_issues()
+        missing_inputs = self._missing_run_inputs()
+        critical_site_issue_dicts = self._iter_critical_null_site_param_issues(
+            missing_inputs=missing_inputs
+        )
         critical_site_nulls = [
             issue["error_text"] for issue in critical_site_issue_dicts
         ]
+
+        if not critical_site_issue_dicts:
+            self._note_missing_run_inputs(missing_inputs)
 
         # 4c) Check for explicit zero soil_depth on active positive-capacity surfaces
         zero_soil_depth_dicts = self._iter_zero_soil_depth_issues()
@@ -3288,8 +3273,6 @@ class SUEWSConfig(DataModelBase):
         Notes
         -----
         This method performs a series of checks on the provided site, including:
-        - Conductance parameters
-        - CO2 emission parameters
         - Land cover and surface parameters
         - LAI (Leaf Area Index) range parameters
 
@@ -3301,28 +3284,7 @@ class SUEWSConfig(DataModelBase):
 
         site_name = getattr(site, "name", f"Site {site_index}")
         site_has_issues = False
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        em_code = resolve_emissions_code(physics)
-        emissions_active = is_anthropogenic_emissions_active(em_code)
         land_cover = getattr(site.properties, "land_cover", None)
-
-        # Validate conductance parameters (always required by Fortran/Rust regardless of vegetation sfr)
-        if hasattr(site.properties, "conductance") and site.properties.conductance:
-            if self._check_conductance(site.properties.conductance, site_name):
-                site_has_issues = True
-
-        # Validate CO2 parameters (only when the anthropogenic calculation runs)
-        if (
-            emissions_active
-            and hasattr(site.properties, "anthropogenic_emissions")
-            and site.properties.anthropogenic_emissions
-            and hasattr(site.properties.anthropogenic_emissions, "co2")
-            and site.properties.anthropogenic_emissions.co2
-        ):
-            if self._check_co2_params(
-                site.properties.anthropogenic_emissions.co2, site_name
-            ):
-                site_has_issues = True
 
         # Validate land cover parameters
         if land_cover:
@@ -3340,90 +3302,6 @@ class SUEWSConfig(DataModelBase):
             and site_name not in self._validation_summary["sites_with_issues"]
         ):
             self._validation_summary["sites_with_issues"].append(site_name)
-
-    def _check_conductance(self, conductance, site_name: str) -> bool:
-        """
-        Check for missing conductance parameters.
-
-        Parameters
-        ----------
-        conductance : object
-            The conductance object to validate.
-        site_name : str
-            Name of the site being validated.
-
-        Returns
-        -------
-        bool
-            True if any critical conductance parameters are missing, False otherwise.
-
-        Notes
-        -----
-        This method checks for the presence of critical conductance parameters
-        required for evapotranspiration calculations. If any are missing, a warning
-        is recorded in the validation summary.
-        """
-        # Kernel shared with the catalogue rule `conductance_parameters_present`.
-        missing_params = find_missing_conductance_params({
-            name: _unwrap_value(getattr(conductance, name, None))
-            for name in CONDUCTANCE_CRITICAL_PARAMS
-        })
-
-        if missing_params:
-            self._validation_summary["total_warnings"] += len(missing_params)
-            self._validation_summary["issue_types"].add(
-                "Missing conductance parameters"
-            )
-            self._validation_summary.setdefault("detailed_messages", []).append(
-                conductance_missing_message(missing_params)
-            )
-            return True
-        return False
-
-    def _check_co2_params(self, co2, site_name: str) -> bool:
-        """
-        Check for missing CO2 emission parameters.
-
-        This method checks for the presence of critical CO2 emission parameters
-        required for accurate model calculations. If any are missing, a warning
-        is recorded in the validation summary.
-
-        Parameters
-        ----------
-        co2 : object
-            The CO2 emissions object to validate.
-        site_name : str
-            Name of the site being validated.
-
-        Returns
-        -------
-        bool
-            True if any critical CO2 emission parameters are missing, otherwise False.
-
-        Notes
-        -----
-        The following parameters are checked:
-        - emission_factor_co2_fuel: CO2 emission factor per unit of fuel energy
-        - fraction_fossil_fuel_heating: Fraction of heating energy from fossil fuels
-        - fraction_fossil_fuel_non_heating: Fraction of non-heating energy from fossil fuels
-
-        Any missing parameters are added to the validation summary.
-        """
-        missing_params = missing_co2_parameters(
-            site_name,
-            {key: _unwrap_value(getattr(co2, key, None)) for key in CO2_FIELDS},
-        )
-
-        if missing_params:
-            self._validation_summary["total_warnings"] += len(missing_params)
-            self._validation_summary["issue_types"].add(
-                "Missing CO2 emission parameters"
-            )
-            self._validation_summary.setdefault("detailed_messages", []).extend(
-                missing_params.values()
-            )
-            return True
-        return False
 
     def _check_land_cover(self, land_cover, site_name: str, site_index: int) -> bool:
         """
@@ -3483,16 +3361,10 @@ class SUEWSConfig(DataModelBase):
 
         Notes
         -----
-        - For building surfaces (bldgs) with sfr > 0.05, checks for required parameters
-          such as building height and frontal area index.
-        - For vegetated surfaces (grass, dectr, evetr), checks for required CO2 and
-          respiration parameters.
         - For surfaces with thermal layers, checks for completeness of thermal properties.
         - Only surfaces with a positive surface fraction (sfr > 0) are validated.
         - Issues found are recorded in the validation summary for reporting.
         """
-        from ..validation.core.utils import check_missing_params
-
         has_issues = False
 
         # Get surface fraction value
@@ -3502,46 +3374,7 @@ class SUEWSConfig(DataModelBase):
 
         # Only validate if surface fraction > 0
         if sfr_value > 0:
-            # Check building-specific parameters
-            if surface_type == "bldgs" and sfr_value > 0.05:
-                missing_params = []
-
-                if not hasattr(surface, "bldgh") or surface.bldgh is None:
-                    missing_params.append("bldgh (Building height)")
-                if not hasattr(surface, "faibldg") or surface.faibldg is None:
-                    missing_params.append("faibldg (Frontal area index)")
-
-                if missing_params:
-                    self._validation_summary["total_warnings"] += len(missing_params)
-                    self._validation_summary["issue_types"].add(
-                        "Missing building parameters"
-                    )
-                    has_issues = True
-
-            # Check vegetation parameters for grass, dectr, evetr (only when biogenic CO2 is active)
             physics = getattr(getattr(self, "model", None), "physics", None)
-            em_code = resolve_emissions_code(physics)
-            if surface_type in ["grass", "dectr", "evetr"] and is_biogenic_co2_active(
-                em_code
-            ):
-                vegetation_params = {
-                    "beta_bio_co2": "Biogenic CO2 exchange coefficient",
-                    "alpha_bio_co2": "Biogenic CO2 exchange coefficient",
-                    "resp_a": "Respiration coefficient",
-                    "resp_b": "Respiration coefficient",
-                }
-
-                missing_params = check_missing_params(
-                    vegetation_params, surface, "vegetation", "CO2 flux calculations"
-                )
-
-                if missing_params:
-                    self._validation_summary["total_warnings"] += len(missing_params)
-                    self._validation_summary["issue_types"].add(
-                        "Missing vegetation parameters"
-                    )
-                    has_issues = True
-
             # Match native thermal-layer consumers (suews_ctrl_driver.f95 / yaml_config.rs):
             # - EHC=5, DyOHM=6, STEBBS=7 non-bldgs, DyOHM-bldg=8 bldgs: dz, k, rho_cp required.
             # - STEBBS=7 bldgs, DyOHM-bldg=8 non-bldgs: thermal_layers unused.
@@ -4367,486 +4200,146 @@ class SUEWSConfig(DataModelBase):
         *,
         include_programmatic: bool = False,
         require_land_cover: bool = True,
+        missing_inputs: Sequence[RuleFinding] | None = None,
     ) -> list[dict[str, str]]:
-        """Return structured issues for critical null site-level parameters.
+        """Return the site values that are missing though the model reads them.
 
-        Complements :meth:`_check_critical_null_physics_params` (which covers
-        the top-level ``ModelPhysics`` switches) by auditing site- and
-        surface-level fields that are presence- or physics-conditional.
-        Missing values here are stripped from the YAML by
-        ``model_dump(exclude_none=True, mode="json")`` and reach the Rust
-        backend as zero; on x86_64 this produces NaN via ``0/0`` and
-        ``0*Inf`` in the Fortran stomatal-conductance and LAI paths. See
-        gh#1333.
+        Loading judges only a file or a dictionary: a configuration built in
+        Python may be filled in later, so it is judged at the engine handoff.
 
-        Rules applied per site:
-
-        - For each vegetated surface (``dectr`` / ``evetr`` / ``grass``)
-          with ``sfr > 0``, the surface's ``lai`` block must carry
-          non-None values for ``lai_max``, ``base_temperature``,
-          ``base_temperature_senescence``, ``gdd_full``, ``sdd_full``.
-        - For ``bldgs`` with ``sfr > 0``: ``bldgh`` and ``faibldg`` must
-          be non-None.
-        - For ``evetr`` with ``sfr > 0``: ``height_evergreen_tree`` and
-          ``fai_evergreen_tree`` must be non-None.
-        - For ``dectr`` with ``sfr > 0``: ``height_deciduous_tree`` and
-          ``fai_deciduous_tree`` must be non-None.
-        - For each non-water surface (``paved``, ``bldgs``, ``evetr``,
-          ``dectr``, ``grass``, ``bsoil``) with ``sfr > 0``: ``soil_depth``,
-          ``soil_store_capacity`` and ``saturated_hydraulic_conductivity``
-          must be non-None (gh#2077).
-        - If any vegetated surface is active, the site's ``conductance``
-          block must carry non-None values for all eleven fields
-          (``g_max``, ``g_k``, ``g_q_base``, ``g_q_shape``, ``g_t``,
-          ``g_sm``, ``kmax``, ``s1``, ``s2``, ``tl``, ``th``). Both
-          ``GSModel.JARVI`` and ``GSModel.WARD`` consume these.
-
-        - Whenever the emissions method uses it (biogenic methods 11-16,
-          21-26, 31-36, 41-46), each site must give
-          ``anthropogenic_emissions.co2.emission_co2_point_source``
-          (:meth:`_iter_co2_point_source_issues`, gh#2001). Unlike the
-          rules above, this one does not depend on an explicit
-          ``land_cover`` block.
-
-        - Under the storage-heat methods that read them (1, 3, 8), the
-          land-cover OHM coefficients, and under the emissions methods that
-          read them, the anthropogenic CO2 scalars
-          (:meth:`_iter_active_ohm_co2_scalar_issues`, gh#2309). At load only
-          an explicit null is reported; at the handoff
-          (``include_programmatic``) an omitted value is reported too, on
-          every site under ``require_land_cover`` and otherwise on sites
-          that declared the owning block.
+        Parameters
+        ----------
+        include_programmatic : bool
+            True at the engine handoff, which judges every configuration, and
+            more strictly (:meth:`_iter_missing_input_issues`).
+        require_land_cover : bool
+            False for a state export, which judges only the blocks that a site
+            declares.
+        missing_inputs : sequence of RuleFinding, optional
+            What :meth:`_missing_run_inputs` returned, if it was just asked.
 
         Returns
         -------
-        List[Dict[str, str]]
-            One structured issue per missing field. Each issue carries an
-            ``error_text`` for the raised exception plus the ``path`` /
-            ``param`` / ``message`` / ``fix`` metadata used by the
-            annotated-YAML generator.
-
-        Notes
-        -----
-        Gated on raw-input presence in ``self._yaml_raw``. The check
-        fires only when:
-
-        1. The configuration was loaded from user-shaped input — a YAML
-           file via ``from_yaml`` or a dict via ``from_dict``, both of
-           which record the raw input (not a programmatic
-           ``SUEWSConfig(sites=[Site(...)])`` construction, which does
-           not), AND
-        2. The site carries an explicit ``land_cover`` mapping in the raw
-           input. Within that block, both user-declared surface mappings
-           and omitted surfaces that remain active through
-           ``default_factory`` are checked. Sites that omit
-           ``land_cover`` entirely are skipped.
-
-        Rationale: the pydantic default factories materialise every
-        surface with ``sfr=1/7`` and every phenology/conductance field
-        as ``None``, so a naive check fires on any sparse YAML — test
-        fixtures that only exercise timezone/schema-version handling,
-        docs examples that illustrate a single feature, etc. Restricting
-        the check to sites with an explicit ``land_cover`` block keeps it
-        focused on real user-assembled land-cover configurations, while
-        still catching omitted surfaces that would otherwise stay active
-        at their default fractions and silently produce NaN.
+        list[dict[str, str]]
+            One issue per finding, with the ``path`` / ``param`` / ``message``
+            / ``fix`` that the annotated YAML shows.
         """
-        issues: List[Dict[str, str]] = []
-
-        if not include_programmatic and getattr(self, "_yaml_raw", None) is None:
-            return issues
-
-        if not getattr(self, "sites", None):
-            return issues
-
-        yaml_raw = getattr(self, "_yaml_raw", None)
-        physics = getattr(getattr(self, "model", None), "physics", None)
-
-        def _scalar_value(value: Any) -> Any:
-            """Unwrap FlexibleRefValue / Enum layers to a plain scalar."""
-            value = getattr(value, "value", value)
-            return getattr(value, "value", value)
-
-        lai_method = _scalar_value(
-            getattr(physics, "laimethod", LAIMethod.MODELLED)
-        )
-        require_calculated_lai = lai_method != LAIMethod.OBSERVED.value
-
-        fai_method = _scalar_value(
-            getattr(physics, "frontal_area_index", FAIMethod.OBSERVED)
-        )
-        require_provided_fai = fai_method == FAIMethod.OBSERVED.value
-
-        biogenic_family = self._active_biogenic_co2_family()
-        emissions_method = _scalar_value(getattr(physics, "emissions", None))
-
-        def _raw_site_properties(site_index: int) -> Dict[str, Any]:
-            """Return the raw ``sites[i].properties`` dict, or an empty
-            dict if absent or malformed."""
-            if not isinstance(yaml_raw, dict):
-                return {}
-            raw_sites = yaml_raw.get("sites")
-            if not isinstance(raw_sites, list) or site_index >= len(raw_sites):
-                return {}
-            raw_site = raw_sites[site_index]
-            if not isinstance(raw_site, dict):
-                return {}
-            raw_props = raw_site.get("properties")
-            if not isinstance(raw_props, dict):
-                return {}
-            return raw_props
-
-        def _raw_land_cover(site_index: int) -> Optional[Dict[str, Any]]:
-            """Return the raw ``sites[i].properties.land_cover`` dict."""
-            raw_props = _raw_site_properties(site_index)
-            raw_lc = raw_props.get("land_cover")
-            if not isinstance(raw_lc, dict):
-                return None
-            return raw_lc
-
-        def _raw_surface(site_index: int, surface_name: str) -> Dict[str, Any]:
-            """Return the raw ``sites[i].properties.land_cover.<surface>`` dict."""
-            raw_lc = _raw_land_cover(site_index)
-            if raw_lc is None:
-                return {}
-            raw_surface = raw_lc.get(surface_name)
-            if not isinstance(raw_surface, dict):
-                return {}
-            return raw_surface
-
-        def _surface_requires_validation(site_index: int, surface_name: str) -> bool:
-            """True if this surface should participate in hard-fail checks.
-
-            Covers both explicitly declared mappings and surfaces omitted
-            from an explicit ``land_cover`` block, because omitted
-            surfaces still materialise with ``sfr=1/7`` via
-            ``default_factory``. Invalid shorthand (for example
-            ``bldgs: 0.3``) is excluded here; pydantic rejects it before
-            these checks run. When ``include_programmatic`` is True (at the
-            execution handoff boundary), every site surface is validated even
-            without a raw YAML snapshot.
-            """
-            if include_programmatic:
-                if require_land_cover:
-                    return True
-                props = getattr(self.sites[site_index], "properties", None)
-                fields_set = getattr(props, "model_fields_set", set())
-                return "land_cover" in fields_set
-            raw_lc = _raw_land_cover(site_index)
-            if raw_lc is None:
-                return False
-            raw_surface = raw_lc.get(surface_name)
-            return raw_surface is None or isinstance(raw_surface, dict)
-
-        # Sourced from the shared registry so the documentation generator can
-        # describe the same conditions to readers. Copied rather than aliased,
-        # because the FAI entries below are added conditionally per call.
-        lai_required = dict(LAI_REQUIRED)
-        lai_calculated_only_required = dict(LAI_CALCULATED_ONLY_REQUIRED)
-        conductance_required = dict(CONDUCTANCE_REQUIRED)
-
-        building_required = dict(BUILDING_REQUIRED)
-        if require_provided_fai:
-            building_required.update(BUILDING_REQUIRED_PROVIDED_FAI)
-        evergreen_required = dict(EVERGREEN_REQUIRED)
-        if require_provided_fai:
-            evergreen_required.update(EVERGREEN_REQUIRED_PROVIDED_FAI)
-        deciduous_required = dict(DECIDUOUS_REQUIRED)
-        if require_provided_fai:
-            deciduous_required.update(DECIDUOUS_REQUIRED_PROVIDED_FAI)
-
-        def _add_issue(
-            *,
-            error_text: str,
-            path: str,
-            param: str,
-            message: str,
-            fix: str,
-            rule_id: str | None = None,
-        ) -> None:
-            entry = {
-                "error_text": error_text,
-                "code": absent_field_code(f"{path}/{param}"),
-                "path": path,
-                "param": param,
-                "message": message,
-                "fix": fix,
-            }
-            if rule_id is not None:
-                entry["rule_id"] = rule_id
-            issues.append(entry)
+        from_file = getattr(self, "_yaml_raw", None) is not None
+        if not (from_file or include_programmatic) or not getattr(self, "sites", None):
+            return []
 
         def _with_rule_id(
             rule_id: str, items: Iterable[dict[str, str]]
         ) -> list[dict[str, str]]:
             return [{**item, "rule_id": rule_id} for item in items]
 
-        for i, site in enumerate(self.sites):
-            site_name = getattr(site, "name", f"site[{i}]")
-            props = getattr(site, "properties", None)
-            if props is None:
-                continue
-
-            land_cover = getattr(props, "land_cover", None)
-
-            active_veg: Dict[str, float] = {}
-
-            if land_cover is not None:
-                for surface_name in ("dectr", "evetr", "grass"):
-                    if not _surface_requires_validation(i, surface_name):
-                        continue
-                    surface = getattr(land_cover, surface_name, None)
-                    if surface is None:
-                        continue
-                    sfr_raw = getattr(surface, "sfr", None)
-                    sfr_value = getattr(sfr_raw, "value", sfr_raw)
-                    if sfr_value is None or sfr_value <= 0:
-                        continue
-
-                    active_veg[surface_name] = sfr_value
-
-                    issues.extend(
-                        _with_rule_id(
-                            "biogenic_co2_inputs_present",
-                            self._iter_vegetated_scheme_issues(
-                                i,
-                                site_name,
-                                surface_name,
-                                surface,
-                                biogenic_family=biogenic_family,
-                                emissions_method=emissions_method,
-                                require_lai_power=require_calculated_lai,
-                                veg_sfr_total=self._vegetated_sfr_total(land_cover),
-                            ),
-                        )
-                    )
-
-                    raw_surface = _raw_surface(i, surface_name)
-                    if not isinstance(raw_surface.get("lai"), dict):
-                        _add_issue(
-                            error_text="",
-                            path=(
-                                f"sites[{i}]/properties/land_cover/{surface_name}"
-                            ),
-                            param="lai",
-                            message=(
-                                f"LAI block is required when {surface_name}.sfr > 0"
-                            ),
-                            fix=(
-                                "Add an lai block with phenology parameters for the active vegetated surface"
-                            ),
-                        )
-
-                    lai = getattr(surface, "lai", None)
-                    if lai is None:
-                        _add_issue(
-                            error_text=(
-                                f"sites[{i}] ({site_name}), land_cover.{surface_name}: "
-                                f"lai block is missing but sfr={sfr_value} > 0"
-                            ),
-                            path=(
-                                f"sites[{i}]/properties/land_cover/{surface_name}"
-                            ),
-                            param="lai",
-                            message=(
-                                f"LAI block is required when {surface_name}.sfr > 0"
-                            ),
-                            fix=(
-                                "Add an lai block with phenology parameters for the active vegetated surface"
-                            ),
-                        )
-                        continue
-                    lai_required_fields = dict(lai_required)
-                    if require_calculated_lai:
-                        lai_required_fields.update(lai_calculated_only_required)
-
-                    for field_name, (message, fix) in lai_required_fields.items():
-                        raw = getattr(lai, field_name, None)
-                        if getattr(raw, "value", raw) is None:
-                            _add_issue(
-                                error_text=(
-                                    f"sites[{i}] ({site_name}), land_cover.{surface_name}.lai: "
-                                    f"{field_name} is None but {surface_name}.sfr={sfr_value} > 0"
-                                ),
-                                path=(
-                                    f"sites[{i}]/properties/land_cover/{surface_name}/lai"
-                                ),
-                                param=field_name,
-                                message=message,
-                                fix=fix,
-                            )
-
-                if _surface_requires_validation(i, "bldgs"):
-                    bldgs = getattr(land_cover, "bldgs", None)
-                    if bldgs is not None:
-                        sfr_raw = getattr(bldgs, "sfr", None)
-                        sfr_value = getattr(sfr_raw, "value", sfr_raw)
-                        if sfr_value is not None and sfr_value > 0:
-                            for field_name, (message, fix) in building_required.items():
-                                raw = getattr(bldgs, field_name, None)
-                                if getattr(raw, "value", raw) is None:
-                                    _add_issue(
-                                        error_text=(
-                                            f"sites[{i}] ({site_name}), land_cover.bldgs: "
-                                            f"{field_name} is None but bldgs.sfr={sfr_value} > 0"
-                                        ),
-                                        path=f"sites[{i}]/properties/land_cover/bldgs",
-                                        param=field_name,
-                                        message=message,
-                                        fix=fix,
-                                    )
-
-                if _surface_requires_validation(i, "evetr"):
-                    evetr = getattr(land_cover, "evetr", None)
-                    if evetr is not None:
-                        sfr_raw = getattr(evetr, "sfr", None)
-                        sfr_value = getattr(sfr_raw, "value", sfr_raw)
-                        if sfr_value is not None and sfr_value > 0:
-                            for field_name, (message, fix) in evergreen_required.items():
-                                raw = getattr(evetr, field_name, None)
-                                if getattr(raw, "value", raw) is None:
-                                    _add_issue(
-                                        error_text=(
-                                            f"sites[{i}] ({site_name}), land_cover.evetr: "
-                                            f"{field_name} is None but evetr.sfr={sfr_value} > 0"
-                                        ),
-                                        path=f"sites[{i}]/properties/land_cover/evetr",
-                                        param=field_name,
-                                        message=message,
-                                        fix=fix,
-                                    )
-
-                if _surface_requires_validation(i, "dectr"):
-                    dectr = getattr(land_cover, "dectr", None)
-                    if dectr is not None:
-                        sfr_raw = getattr(dectr, "sfr", None)
-                        sfr_value = getattr(sfr_raw, "value", sfr_raw)
-                        if sfr_value is not None and sfr_value > 0:
-                            for field_name, (message, fix) in deciduous_required.items():
-                                raw = getattr(dectr, field_name, None)
-                                if getattr(raw, "value", raw) is None:
-                                    _add_issue(
-                                        error_text=(
-                                            f"sites[{i}] ({site_name}), land_cover.dectr: "
-                                            f"{field_name} is None but dectr.sfr={sfr_value} > 0"
-                                        ),
-                                        path=f"sites[{i}]/properties/land_cover/dectr",
-                                        param=field_name,
-                                        message=message,
-                                        fix=fix,
-                                    )
-
-                for surface_name in NON_WATER_SURFACES:
-                    if not _surface_requires_validation(i, surface_name):
-                        continue
-                    surface = getattr(land_cover, surface_name, None)
-                    if surface is None:
-                        continue
-                    sfr_raw = getattr(surface, "sfr", None)
-                    sfr_value = getattr(sfr_raw, "value", sfr_raw)
-                    if sfr_value is None or sfr_value <= 0:
-                        continue
-                    for field_name, (message, fix) in SOIL_REQUIRED.items():
-                        raw = getattr(surface, field_name, None)
-                        if getattr(raw, "value", raw) is None:
-                            _add_issue(
-                                error_text=(
-                                    f"sites[{i}] ({site_name}), "
-                                    f"land_cover.{surface_name}: "
-                                    f"{field_name} is None but "
-                                    f"{surface_name}.sfr={sfr_value} > 0"
-                                ),
-                                path=f"sites[{i}]/properties/land_cover/{surface_name}",
-                                param=field_name,
-                                message=message,
-                                fix=fix,
-                            )
-
-            if active_veg:
-                conductance = getattr(props, "conductance", None)
-                raw_props = _raw_site_properties(i)
-                readout = ", ".join(
-                    f"{name}.sfr={sfr}" for name, sfr in active_veg.items()
-                )
-                if not isinstance(raw_props.get("conductance"), dict):
-                    _add_issue(
-                        error_text="",
-                        path=f"sites[{i}]/properties",
-                        param="conductance",
-                        message=(
-                            "Conductance block is required when vegetated surfaces are active"
-                        ),
-                        fix=(
-                            "Add a conductance block with the required evapotranspiration parameters"
-                        ),
-                        rule_id="conductance_parameters_present",
-                    )
-                if conductance is None:
-                    _add_issue(
-                        error_text=(
-                            f"sites[{i}] ({site_name}): conductance block is missing "
-                            f"but vegetated surfaces are active ({readout})"
-                        ),
-                        path=f"sites[{i}]/properties",
-                        param="conductance",
-                        message=(
-                            "Conductance block is required when vegetated surfaces are active"
-                        ),
-                        fix=(
-                            "Add a conductance block with the required evapotranspiration parameters"
-                        ),
-                        rule_id="conductance_parameters_present",
-                    )
-                else:
-                    for field_name, (message, fix) in conductance_required.items():
-                        raw = getattr(conductance, field_name, None)
-                        if getattr(raw, "value", raw) is None:
-                            _add_issue(
-                                error_text=(
-                                    f"sites[{i}] ({site_name}): conductance.{field_name} "
-                                    f"is None but vegetated surfaces are active ({readout})"
-                                ),
-                                path=f"sites[{i}]/properties/conductance",
-                                param=field_name,
-                                message=message,
-                                fix=fix,
-                                rule_id="conductance_parameters_present",
-                            )
-
-        issues.extend(
-            [
-                *self._iter_co2_point_source_issues(
-                    include_programmatic=include_programmatic
-                ),
-                *self._iter_active_ohm_co2_scalar_issues(
-                    include_omitted=include_programmatic,
-                    declared_only=not require_land_cover,
-                ),
-            ]
-        )
-        issues.extend(
-            _with_rule_id(
+        if missing_inputs is None:
+            missing_inputs = self._missing_run_inputs()
+        return [
+            *self._iter_missing_input_issues(
+                missing_inputs,
+                at_handoff=include_programmatic,
+                declared_only=not require_land_cover,
+            ),
+            *_with_rule_id(
                 "active_scheme_nulls", self._iter_active_defaulted_null_issues()
-            )
-        )
-        issues.extend(self._iter_snow_input_issues())
-        issues.extend(self._iter_active_irrigation_issues())
-        issues.extend(
-            _with_rule_id(
+            ),
+            *self._iter_snow_input_issues(),
+            *self._iter_active_irrigation_issues(),
+            *_with_rule_id(
                 "ehc_facet_inputs_present", self._iter_active_thermal_issues()
-            )
-        )
-        issues.extend(
-            _with_rule_id(
+            ),
+            *_with_rule_id(
                 "ehc_facet_inputs_present", self._iter_active_facet_soil_issues()
-            )
-        )
-        issues.extend(
-            _with_rule_id(
+            ),
+            *_with_rule_id(
                 "active_scheme_nulls", self._iter_active_day_profile_null_issues()
+            ),
+        ]
+
+    def _iter_missing_input_issues(
+        self,
+        findings: Iterable[RuleFinding],
+        *,
+        at_handoff: bool,
+        declared_only: bool,
+    ) -> list[dict[str, str]]:
+        """Return the missing inputs *findings*, as far as they count here.
+
+        A run needs them all. Two steps take a partial configuration:
+
+        - loading refuses a missing CO2 point source, OHM coefficients and
+          emissions scalars that are set to null, and the other values where
+          the file has the ``land_cover`` block. It accepts a missing storage
+          capacity;
+        - a state export (``declared_only``) judges only the sites that declare
+          the block the value belongs to.
+
+        Neither asks for the conductance of a site without vegetation. Once
+        loading refuses one of them, it names all that a run would refuse.
+        """
+
+        def has_vegetation(props: Any) -> bool:
+            cover = getattr(props, "land_cover", None)
+            return any(
+                self._active_surface_sfr(cover, name) is not None
+                for name in ("dectr", "evetr", "grass")
             )
-        )
-        return issues
+
+        def counts(finding: RuleFinding) -> bool:
+            props = self.sites[finding.site_index].properties
+            field = finding.path.partition(".properties.")[2]
+            emissions = field.startswith("anthropogenic_emissions.")
+            point_source = field.endswith(".emission_co2_point_source")
+            block = "anthropogenic_emissions" if emissions else "land_cover"
+            declared = block in getattr(props, "model_fields_set", ())
+            if point_source:
+                return True
+            if (
+                finding.rule_id == "conductance_parameters_present"
+                and (declared_only or not at_handoff)
+                and not has_vegetation(props)
+            ):
+                return False
+            if at_handoff:
+                return declared or not declared_only
+            if finding.rule_id in {
+                "ohm_coefficients_present",
+                "co2_parameters_present",
+            }:
+                return _is_given(props, field.split("."))
+            if finding.rule_id == "storage_capacity_present":
+                return False
+            return declared
+
+        counted = [finding for finding in findings if counts(finding)]
+        if counted and not at_handoff:
+            # What is refused anyway names all that a run needs (gh#3177).
+            counted = [*findings]
+        return [_issue_from_finding(finding) for finding in counted]
+
+    def _missing_run_inputs(self) -> list[RuleFinding]:
+        """Return the values without a default that a run reads and does not have."""
+        # Lazy: the catalogue imports the data model.
+        from ..validation.catalogue.required_input_rules import REQUIRED_INPUT_RULES
+        from ..validation.model_judge import judge_model
+
+        return judge_model(self, REQUIRED_INPUT_RULES)
+
+    def _note_missing_run_inputs(self, findings: Sequence[RuleFinding]) -> None:
+        """Warn, once per site, of *findings* that loading accepts as missing."""
+        summary = self._validation_summary
+        for index in dict.fromkeys(finding.site_index for finding in findings):
+            paths = [f.path for f in findings if f.site_index == index]
+            name = getattr(self.sites[index], "name", f"Site {index}")
+            summary["total_warnings"] += len(paths)
+            summary["issue_types"].add("Missing inputs of a run")
+            summary["detailed_messages"].append(
+                f"{name}: a run needs {len(paths)} more value(s): "
+                f"{', '.join(paths[:3])}{', ...' if len(paths) > 3 else ''}"
+            )
+            if name not in summary["sites_with_issues"]:
+                summary["sites_with_issues"].append(name)
 
     def validate_non_null_ref_values(self, _path: str = "") -> None:
         """Check non-optional values and consumed conditional inputs at handoff."""
@@ -5335,14 +4828,6 @@ class SUEWSConfig(DataModelBase):
         self.validate_surface_states()
         self.validate_dls_parameters()
 
-    def _active_biogenic_co2_family(self) -> int | None:
-        """Return the tens digit of an active biogenic CO2 emissions method, else None."""
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        method = getattr(physics, "emissions", None)
-        method = getattr(method, "value", method)
-        method = getattr(method, "value", method)
-        return biogenic_family(method)
-
     @staticmethod
     def _active_surface_sfr(land_cover: Any, surf_name: str) -> float | None:
         """Return ``sfr`` of *surf_name* when it is a positive number, else None."""
@@ -5354,54 +4839,6 @@ class SUEWSConfig(DataModelBase):
             return None
         return float(sfr_val)
 
-    def _iter_vegetated_scheme_issues(
-        self,
-        site_index: int,
-        site_name: str,
-        surface_name: str,
-        surface: Any,
-        *,
-        biogenic_family: int | None,
-        emissions_method: Any,
-        require_lai_power: bool,
-        veg_sfr_total: float,
-    ) -> list[dict[str, str]]:
-        """Return issues for scheme-read parameters missing on an active vegetated surface.
-
-        The caller has established that *surface* has ``sfr > 0``. Biogenic
-        CO2 parameters are required for the families that read them
-        (``BIOGENIC_CO2_REQUIRED_FAMILIES``; respiration only above the
-        kernel's surface and total-vegetation thresholds) and the four LAI
-        power coefficients under modelled LAI. Each missing value was dropped
-        from the engine YAML, so the configuration loaded and was refused only
-        by the engine bridge at run time (gh#2309). A missing ``lai`` block is
-        reported by the caller, so its power coefficients are not reported
-        again here.
-        """
-        values = {
-            key: _unwrap_value(getattr(surface, key, None))
-            for key in ("sfr", *BIOGENIC_CO2_REQUIRED)
-        }
-        lai = getattr(surface, "lai", None)
-        if lai is not None:
-            power = getattr(lai, "lai_power", None)
-            values["lai"] = {"lai_power": {
-                key: _unwrap_value(getattr(power, key, None)) for key in LAI_POWER_REQUIRED
-            }}
-        return vegetated_issues(
-            site_index, site_name, surface_name, values,
-            biogenic_family=biogenic_family, emissions_method=emissions_method,
-            require_lai_power=require_lai_power, veg_sfr_total=veg_sfr_total,
-        )
-
-    @classmethod
-    def _vegetated_sfr_total(cls, land_cover: Any) -> float:
-        """Return the summed ``sfr`` of the vegetated surfaces (non-finite counts as 0)."""
-        return sum(
-            cls._active_surface_sfr(land_cover, surf_name) or 0.0
-            for surf_name in BIOGENIC_CO2_SURFACES
-        )
-
     def _iter_snow_input_issues(self) -> list[dict[str, str]]:
         """Return the inputs an active snow scheme lacks, as the catalogue rules."""
         physics = getattr(getattr(self, "model", None), "physics", None)
@@ -5412,26 +4849,10 @@ class SUEWSConfig(DataModelBase):
         from ..validation.catalogue.snow_rules import SNOW_INPUT_RULES
         from ..validation.model_judge import judge_model
 
-        issues = []
-        for finding in judge_model(self, SNOW_INPUT_RULES):
-            field = finding.path or "snow"
-            parent, _, param = field.rpartition(".")
-            issues.append(
-                {
-                    "error_text": finding.message,
-                    "code": finding.code,
-                    "path": "/".join([
-                        f"sites[{finding.site_index or 0}]",
-                        "properties",
-                        *filter(None, parent.split(".")),
-                    ]),
-                    "param": param,
-                    "message": finding.message,
-                    "fix": f"Supply a finite value for {field}",
-                    "rule_id": finding.rule_id,
-                }
-            )
-        return issues
+        return [
+            _issue_from_finding(finding)
+            for finding in judge_model(self, SNOW_INPUT_RULES)
+        ]
 
     def _iter_active_irrigation_issues(self) -> list[dict[str, str]]:
         """Return issues for irrigation parameters an active scheme reads.
@@ -5781,268 +5202,6 @@ class SUEWSConfig(DataModelBase):
         return defaulted_null_issues(
             sites, method=method, sh_code=resolve_storage_heat_code(physics)
         )
-
-    def _iter_co2_point_source_issues(
-        self, *, include_programmatic: bool = False
-    ) -> list[dict[str, str]]:
-        """Return an issue per site missing a CO2 point source that is used.
-
-        The kernel adds ``emission_co2_point_source`` to the anthropogenic CO2
-        flux for the biogenic emissions methods 11-16, 21-26, 31-36 and
-        41-46. Methods 0-6 do not use it: the driver discards every CO2 flux
-        they compute. A missing value used to reach the kernel as the Rust
-        bridge's own 0; for those methods it must now be given, ``0``
-        included (gh#2001). At construction time this applies to configurations
-        loaded from user input (``from_yaml`` / ``from_dict``); at execution
-        handoff (``include_programmatic=True``) it applies unconditionally.
-
-        Returns
-        -------
-        List[Dict[str, str]]
-            Issues in the shape of
-            :meth:`_iter_critical_null_site_param_issues`.
-        """
-        if (
-            not include_programmatic and getattr(self, "_yaml_raw", None) is None
-        ) or not getattr(self, "sites", None):
-            return []
-
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        method = getattr(physics, "emissions", None)
-        method = getattr(method, "value", method)
-        method = getattr(method, "value", method)
-        if not isinstance(method, int) or (
-            method // 10 not in CO2_POINT_SOURCE_METHOD_FAMILIES
-            or method % 10 not in CO2_POINT_SOURCE_METHOD_DIGITS
-        ):
-            return []
-
-        issues: List[Dict[str, str]] = []
-        for i, site in enumerate(self.sites):
-            site_name = getattr(site, "name", f"site[{i}]")
-            emissions = getattr(
-                getattr(site, "properties", None), "anthropogenic_emissions", None
-            )
-            co2 = getattr(emissions, "co2", None)
-            for field_name, (message, fix) in CO2_POINT_SOURCE_REQUIRED.items():
-                raw = getattr(co2, field_name, None)
-                if getattr(raw, "value", raw) is None:
-                    issues.append(
-                        {
-                            "error_text": (
-                                f"sites[{i}] ({site_name}), anthropogenic_emissions.co2: "
-                                f"{field_name} is None but emissions method "
-                                f"{method} uses it"
-                            ),
-                            "code": absent_field_code(
-                                f"sites[{i}]/properties/anthropogenic_emissions/co2/{field_name}"
-                            ),
-                            "path": f"sites[{i}]/properties/anthropogenic_emissions/co2",
-                            "param": field_name,
-                            "message": message,
-                            "fix": fix,
-                        }
-                    )
-        return issues
-
-    def _iter_active_ohm_co2_scalar_issues(
-        self, *, include_omitted: bool, declared_only: bool = False
-    ) -> list[dict[str, str]]:
-        """Return issues for OHM coefficients and CO2 scalars an active scheme reads.
-
-        Each mirrors a value the kernel reads and the engine bridge
-        (``yaml_config.rs``) refuses when missing; omitted or null, the value
-        was dropped from the engine YAML, so the configuration passed
-        validation and failed only when run (gh#2309):
-
-        - the land-cover OHM coefficients ``a1``-``a3`` in every season on all
-          seven surfaces, whatever their ``sfr``, under storage-heat methods 1,
-          3 and 8 (``OHM_coef_cal`` loops over every surface);
-        - the heat metabolism bounds under every emissions method except 0
-          and 7 (STEBBS heat);
-          the vehicle energy factor under every CO2 method (11-16, 21-26,
-          31-36, 41-46) and the statistical heat methods (units digit 4-6);
-          the other five anthropogenic CO2 scalars under every CO2 method.
-
-        Under any other method the values stay optional (gh#2363). An
-        unresolved storage-heat or emissions selector counts as reading them.
-
-        Parameters
-        ----------
-        include_omitted : bool
-            When False (configuration load), only an explicit ``null`` or
-            ``{value: null}`` is reported, so older sparse configurations that
-            omit these values still load. When True (the handoff in
-            ``validate_for_engine``), an omitted value is reported as well:
-            the engine refuses it, and ``to_df_state`` would write it as 0.
-        declared_only : bool, default False
-            With ``include_omitted``, report an omission only on sites whose
-            input declared the owning block (``land_cover`` for the OHM
-            coefficients, ``anthropogenic_emissions`` for the CO2 scalars),
-            as ``validate_for_engine(require_land_cover=False)`` does for the
-            other active-surface checks at the ``df_state`` export.
-
-        Returns
-        -------
-        list[dict[str, str]]
-            Issues in the shape of
-            :meth:`_iter_critical_null_site_param_issues`.
-        """
-        if not getattr(self, "sites", None):
-            return []
-        return [
-            *self._iter_active_ohm_coef_issues(include_omitted, declared_only),
-            *self._iter_active_co2_scalar_issues(include_omitted, declared_only),
-        ]
-
-    def _omission_counts(
-        self, site_index: int, block: str, include_omitted: bool, declared_only: bool
-    ) -> bool:
-        """Return whether an omission under *block* counts on this site."""
-        if not include_omitted:
-            return False
-        if not declared_only:
-            return True
-        props = getattr(self.sites[site_index], "properties", None)
-        return block in getattr(props, "model_fields_set", set())
-
-    @staticmethod
-    def _scalar_is_missing(owner: Any, field_name: str, include_omitted: bool) -> bool:
-        """Return whether *field_name* on *owner* is null, or omitted when that counts.
-
-        An explicit ``null`` is told from an omission by Pydantic's
-        ``model_fields_set``; a missing *owner* counts as an omission.
-        """
-        if owner is None:
-            return include_omitted
-        if _unwrap_value(getattr(owner, field_name, None)) is not None:
-            return False
-        return include_omitted or field_name in getattr(
-            owner, "model_fields_set", set()
-        )
-
-    @staticmethod
-    def _missing_scalar_issue(
-        i: int, site_name: str, label: str, path: str, param: str, user: str
-    ) -> dict[str, str]:
-        """Build the issue for a missing value that the selected method reads."""
-        return {
-            "error_text": (
-                f"sites[{i}] ({site_name}): {label} needs a number when "
-                f"{user}; omitted or null, the engine refuses the run"
-            ),
-            "code": absent_field_code(f"{path}/{param}"),
-            "path": path,
-            "param": param,
-            "message": f"{param} is missing but {user}",
-            "fix": f"Supply a finite value for {param}",
-        }
-
-    def _iter_active_ohm_coef_issues(
-        self, include_omitted: bool, declared_only: bool
-    ) -> list[dict[str, str]]:
-        """Return issues for land-cover OHM coefficients storage heat reads."""
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        sh_code = resolve_storage_heat_code(physics)
-        if sh_code is not None and sh_code not in OHM_COEF_STORAGE_HEAT_METHODS:
-            return []
-        user = f"storage heat method {sh_code} reads it"
-        issues: list[dict[str, str]] = []
-        for i, site in enumerate(self.sites):
-            site_name = getattr(site, "name", f"site[{i}]")
-            land_cover = getattr(
-                getattr(site, "properties", None), "land_cover", None
-            )
-            omitted = self._omission_counts(
-                i, "land_cover", include_omitted, declared_only
-            )
-            for surf_name in LAND_COVER_SURFACES:
-                surface = getattr(land_cover, surf_name, None)
-                if surface is None or not ohm_coef_read(sh_code, surf_name):
-                    continue
-                base = f"sites[{i}]/properties/land_cover/{surf_name}"
-                ohm_coef = getattr(surface, "ohm_coef", None)
-                if ohm_coef is None:
-                    if self._scalar_is_missing(surface, "ohm_coef", omitted):
-                        issues.append(
-                            self._missing_scalar_issue(
-                                i,
-                                site_name,
-                                f"land_cover.{surf_name}.ohm_coef",
-                                base,
-                                "ohm_coef",
-                                user,
-                            )
-                        )
-                    continue
-                issues.extend(
-                    self._missing_scalar_issue(
-                        i,
-                        site_name,
-                        f"land_cover.{surf_name}.ohm_coef.{season}.{term}",
-                        f"{base}/ohm_coef/{season}",
-                        term,
-                        user,
-                    )
-                    for season in OHM_COEF_SEASONS
-                    for term in OHM_COEF_TERMS
-                    if self._scalar_is_missing(
-                        getattr(ohm_coef, season, None), term, omitted
-                    )
-                )
-        return issues
-
-    def _iter_active_co2_scalar_issues(
-        self, include_omitted: bool, declared_only: bool
-    ) -> list[dict[str, str]]:
-        """Return issues for anthropogenic CO2 scalars the emissions method reads."""
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        method = resolve_emissions_code(physics)
-        co2_on = method is None or method >= CO2_ANTHROPOGENIC_MIN_METHOD
-        co2_fields = [
-            *(
-                HEAT_METABOLISM_SCALARS
-                if is_anthropogenic_emissions_active(method)
-                else ()
-            ),
-            *(
-                (CO2_VEHICLE_ENERGY_SCALAR,)
-                if co2_on or method % 10 in QF_STATISTICAL_HEAT_DIGITS
-                else ()
-            ),
-            *(
-                (CO2_TRAFFIC_TYPE_SCALAR,)
-                if method is None or method % 10 in QF_STATISTICAL_HEAT_DIGITS
-                else ()
-            ),
-            *(CO2_ONLY_SCALARS if co2_on else ()),
-        ]
-        if not co2_fields:
-            return []
-        user = f"emissions method {method} reads it"
-        issues: list[dict[str, str]] = []
-        for i, site in enumerate(self.sites):
-            site_name = getattr(site, "name", f"site[{i}]")
-            emissions = getattr(
-                getattr(site, "properties", None), "anthropogenic_emissions", None
-            )
-            co2 = getattr(emissions, "co2", None)
-            omitted = self._omission_counts(
-                i, "anthropogenic_emissions", include_omitted, declared_only
-            )
-            issues.extend(
-                self._missing_scalar_issue(
-                    i,
-                    site_name,
-                    f"anthropogenic_emissions.co2.{field_name}",
-                    f"sites[{i}]/properties/anthropogenic_emissions/co2",
-                    field_name,
-                    user,
-                )
-                for field_name in co2_fields
-                if self._scalar_is_missing(co2, field_name, omitted)
-            )
-        return issues
 
     def _check_critical_null_site_params(
         self,
@@ -6720,8 +5879,9 @@ class SUEWSConfig(DataModelBase):
         # Mirror the hard-failure sparse-YAML checks in the annotated output so
         # auto_generate_annotated=True remains actionable on the raise path.
         site_prefix = f"sites[{site_index}]"
+        missing = self._iter_critical_null_site_param_issues()
         for issue in (
-            *self._iter_critical_null_site_param_issues(),
+            *missing,
             *self._iter_zero_soil_depth_issues(),
             *self._iter_active_veg_lai_max_issues(),
             *self._iter_drainage_coefficient_issues(for_execution=True),
@@ -6737,72 +5897,17 @@ class SUEWSConfig(DataModelBase):
                     level="ERROR",
                 )
 
-        # Check conductance (only when vegetated surfaces are active)
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        em_code = resolve_emissions_code(physics)
-        emissions_active = is_anthropogenic_emissions_active(em_code)
-        land_cover = getattr(site.properties, "land_cover", None)
-
-        if hasattr(site.properties, "conductance") and site.properties.conductance:
-            from ..validation.core.utils import check_missing_params
-
-            critical_params = {
-                "g_max": "Surface conductance scaling coefficient",
-                "g_k": "Conductance parameter for solar radiation",
-                "g_sm": "Conductance parameter for soil moisture",
-                "s1": "Lower soil moisture threshold",
-                "s2": "Soil moisture dependence parameter",
-            }
-
-            missing_params = check_missing_params(
-                critical_params,
-                site.properties.conductance,
-                "surface conductance",
-                "evapotranspiration calculations",
-            )
-
-            for param, desc in critical_params.items():
-                if param in missing_params:
-                    annotator.add_issue(
-                        path=f"sites[{site_index}]/properties/conductance",
-                        param=param,
-                        message=f"Missing {desc}",
-                        fix=f"Add {param} value for accurate evapotranspiration",
-                        level="WARNING",
-                    )
-
-        # Check CO2 parameters (only when the anthropogenic calculation runs)
-        if (
-            emissions_active
-            and hasattr(site.properties, "anthropogenic_emissions")
-            and site.properties.anthropogenic_emissions
-            and hasattr(site.properties.anthropogenic_emissions, "co2")
-            and site.properties.anthropogenic_emissions.co2
-        ):
-            from ..validation.core.utils import check_missing_params
-
-            critical_params = {
-                "emission_factor_co2_fuel": "CO2 emission factor per unit of fuel energy",
-                "fraction_fossil_fuel_heating": "Fraction of heating energy from fossil fuels",
-                "fraction_fossil_fuel_non_heating": "Fraction of non-heating energy from fossil fuels",
-            }
-
-            missing_params = check_missing_params(
-                critical_params,
-                site.properties.anthropogenic_emissions.co2,
-                "CO2 emission",
-                "model accuracy",
-            )
-
-            for param, desc in critical_params.items():
-                if param in missing_params:
-                    annotator.add_issue(
-                        path=f"sites[{site_index}]/properties/anthropogenic_emissions/co2",
-                        param=param,
-                        message=f"Missing {desc}",
-                        fix=f"Add {param} value for CO2 emission calculations",
-                        level="WARNING",
-                    )
+        refused = {issue["message"] for issue in missing}
+        for finding in self._missing_run_inputs():
+            issue = _issue_from_finding(finding)
+            if finding.site_index == site_index and issue["message"] not in refused:
+                annotator.add_issue(
+                    path=issue["path"],
+                    param=issue["param"],
+                    message=issue["message"],
+                    fix=issue["fix"],
+                    level="WARNING",
+                )
 
         # Check land cover
         if hasattr(site.properties, "land_cover") and site.properties.land_cover:
@@ -6815,15 +5920,6 @@ class SUEWSConfig(DataModelBase):
     ) -> None:
         """Collect land cover validation issues."""
         physics = getattr(getattr(self, "model", None), "physics", None)
-
-        def _scalar_value(value: Any) -> Any:
-            value = getattr(value, "value", value)
-            return getattr(value, "value", value)
-
-        fai_method = _scalar_value(
-            getattr(physics, "frontal_area_index", FAIMethod.OBSERVED)
-        )
-        require_provided_fai = fai_method == FAIMethod.OBSERVED.value
 
         surface_types = ["bldgs", "grass", "dectr", "evetr", "bsoil", "paved", "water"]
 
@@ -6840,29 +5936,6 @@ class SUEWSConfig(DataModelBase):
                         path = (
                             f"sites[{site_index}]/properties/land_cover/{surface_type}"
                         )
-
-                        # Building-specific checks
-                        if surface_type == "bldgs" and sfr_value > 0:
-                            if not hasattr(surface, "bldgh") or surface.bldgh is None:
-                                annotator.add_issue(
-                                    path=path,
-                                    param="bldgh",
-                                    message=f"Building height required (fraction: {sfr_value:.1%})",
-                                    fix="Add building height in meters (e.g., 10-50m for urban areas)",
-                                    level="WARNING",
-                                )
-
-                            if require_provided_fai and (
-                                not hasattr(surface, "faibldg")
-                                or surface.faibldg is None
-                            ):
-                                annotator.add_issue(
-                                    path=path,
-                                    param="faibldg",
-                                    message="Frontal area index needed for wind calculations",
-                                    fix="Add frontal area index (typical: 0.1-0.7)",
-                                    level="WARNING",
-                                )
 
                         # Thermal layers check matching native consumer contract
                         sh_code = resolve_storage_heat_code(physics)
@@ -6998,40 +6071,6 @@ class SUEWSConfig(DataModelBase):
                                         param="base_temperature_gddfull",
                                         message=f"GDD range invalid: base_temperature ({baset_val}) > gddfull ({gddfull_val})",
                                         fix="Set base_temperature <= gddfull (typical values: base_temperature=5-10 C, gddfull=200-1000 C.day)",
-                                        level="WARNING",
-                                    )
-
-                        # Check vegetation parameters for biogenic CO2 calculations
-                        em_code = resolve_emissions_code(physics)
-                        if (
-                            surface_type in ["grass", "dectr", "evetr"]
-                            and sfr_value > 0
-                            and is_biogenic_co2_active(em_code)
-                        ):
-                            from ..validation.core.utils import check_missing_params
-
-                            vegetation_params = {
-                                "beta_bio_co2": "Biogenic CO2 exchange coefficient",
-                                "alpha_bio_co2": "Biogenic CO2 exchange coefficient",
-                                "resp_a": "Respiration coefficient",
-                                "resp_b": "Respiration coefficient",
-                            }
-
-                            missing_params = check_missing_params(
-                                vegetation_params,
-                                surface,
-                                "vegetation",
-                                "CO2 flux calculations",
-                            )
-
-                            for param, desc in vegetation_params.items():
-                                param_with_desc = f"{param} ({desc})"
-                                if param_with_desc in missing_params:
-                                    annotator.add_issue(
-                                        path=path,
-                                        param=param,
-                                        message=f"Missing {desc}",
-                                        fix=f"Add {param} value for accurate CO2 flux calculations",
                                         level="WARNING",
                                     )
 

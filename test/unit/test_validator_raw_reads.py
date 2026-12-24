@@ -487,7 +487,7 @@ BAD = [
     (f"{_COVER}.paved.alb", None, {}, "land_cover"),
     (f"{_COVER}.paved.emis", {"ref": {"desc": "survey"}}, {}, "land_cover"),
     (f"{_DECTR}.alb_min", None, {}, "land_cover"),
-    (f"{_COVER}.grass.lai.lai_max", None, {}, "land_cover"),
+    (f"{_COVER}.grass.lai.lai_max", None, {}, "surface_inputs_present"),
     (f"{_COVER}.paved.waterdist.to_bldgs", None, {}, "water_distribution_routing"),
     (f"{_COVER}.bldgs.waterdist.to_paved", 2, {}, "water_distribution_routing"),
     (f"{_COVER}.bldgs.waterdist.to_paved", "x", {}, None),
@@ -496,7 +496,18 @@ BAD = [
     # The equation decides who asks for the coefficients: nobody does without one.
     (f"{_DRAIN}.drain_eq", None, {f"{_DRAIN}.drain_coef_1": None}, None),
     (f"{_DRAIN}.drain_coef_1", None, {f"{_DRAIN}.drain_eq": 4}, "land_cover"),
-    (f"{_COVER}.bldgs.faibldg", None, {}, "rsl_building_frontal_area"),
+    (
+        f"{_COVER}.bldgs.faibldg",
+        None,
+        {"model.physics.frontal_area_index": "modelled"},
+        "rsl_building_frontal_area",
+    ),
+    (
+        f"{_COVER}.bldgs.faibldg",
+        None,
+        {"model.physics.roughness_sublayer": "most"},
+        "surface_inputs_present",
+    ),
     (
         f"{_COVER}.paved.snowpack_limit",
         None,
@@ -656,6 +667,14 @@ def test_no_rule_can_change_what_the_next_one_reads():
 def test_the_view_is_built_once_and_not_for_every_rule(monkeypatch):
     context = ValidationContext(yaml_data=sample_with({}))
     built = []
-    monkeypatch.setattr(typed_view.TypedConfigView, "from_mapping", built.append)
+    build = typed_view.TypedConfigView.from_mapping
+
+    def recorded(document):
+        built.append(document)
+        return build(document)
+
+    monkeypatch.setattr(typed_view.TypedConfigView, "from_mapping", recorded)
     assert RulesRegistry(context=context).run_validation()
-    assert built == []
+    # The engine contract builds the model, which asks the catalogue once about
+    # its missing inputs and hands it only the fields that those rules read.
+    assert [set(document["model"]) for document in built] == [{"physics"}]

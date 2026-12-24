@@ -8,7 +8,6 @@ from supy.data_model.validation.catalogue import RulesRegistry, ValidationContex
 from supy.data_model.validation.rules.emissions import (
     check_hourly_profile,
     emission_errors,
-    missing_co2_parameters,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
@@ -194,7 +193,7 @@ def test_heat_applies_reports(value):
     assert not _findings(HEAT, _context(_props(path, "0.5")))
 
 
-def test_scalar_model_and_summary_parity():
+def test_scalar_model_parity():
     cfg = SUEWSConfig(sites=[_MINIMAL_SITE])
     anthro = cfg.sites[0].properties.anthropogenic_emissions
     anthro.heat.popdensnighttime = -1.0
@@ -206,22 +205,6 @@ def test_scalar_model_and_summary_parity():
         [str(exc.value)]
         == list(expected.values())
         == [r.message for r in _findings(HEAT, _context({ANTHRO: {"heat": raw}}))]
-    )
-    before = cfg._validation_summary["total_warnings"]
-    assert cfg._check_co2_params(anthro.co2, "test site")
-    issues = _findings(CO2, _context({}))
-    assert cfg._validation_summary["total_warnings"] - before == len(issues) == 3
-    assert all(issue.status == "WARNING" for issue in issues)
-    assert [issue.message for issue in issues] == cfg._validation_summary[
-        "detailed_messages"
-    ][-3:]
-    assert not _findings(
-        CO2,
-        _context({
-            ANTHRO: {
-                "co2": dict.fromkeys(missing_co2_parameters("test site", {}), "0.5")
-            }
-        }),
     )
 
 
@@ -260,27 +243,19 @@ def test_respiration_thresholds(sfr, total_other, read):
     assert not any("dectr" in field for field in fields)
 
 
-def test_lai_independent_of_emissions_and_model_parity():
-    cfg = SUEWSConfig(sites=[_MINIMAL_SITE])
-    grass = cfg.sites[0].properties.land_cover.grass
-    issues = cfg._iter_vegetated_scheme_issues(
-        0,
-        "test site",
-        "grass",
-        grass,
-        biogenic_family=None,
-        emissions_method=0,
-        require_lai_power=True,
-        veg_sfr_total=3 / 7,
-    )
+def test_lai_power_is_read_whatever_the_emissions():
     results = _findings(
         BIO,
         _context(
             {"land_cover": {"grass": {}, "dectr": None, "evetr": None}}, emissions="observed"
         ),
     )
-    assert len(results) == 4
-    assert [r.message for r in results] == [issue["error_text"] for issue in issues]
+    assert {r.parameter.rpartition(".")[2] for r in results} == {
+        "growth_gdd",
+        "growth_lai",
+        "senescence_lai",
+        "senescence_sdd",
+    }
 
 
 @pytest.mark.parametrize(

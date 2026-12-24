@@ -8,16 +8,16 @@
       }
     },
     "fortran_build_profile": "release",
-    "git_commit": "6eb7c7b",
-    "source_ref": "6eb7c7b8c1cb438933404552d227df99ccc7db1a",
-    "source_tree": "94c92b3dd38db08c579e3c6a19b5ea8eda719f11",
-    "supy_version": "2026.12.23.dev42"
+    "git_commit": "ce11912",
+    "source_ref": "ce11912a09974fdf9385a677b2565da1b8fb6fe4",
+    "source_tree": "a6785849b33881d389ea0c5a653b83f2c08a5ff6",
+    "supy_version": "2026.12.23.dev44"
   },
   "column_names_sha256": "a4a82b32ef88425dd506a94aa94ebee7a7127207d2aa893dcd52d1d34b1a43d5",
   "columns": 111,
   "float_format": "%.7g",
   "format_version": 1,
-  "generated_utc": "2026-12-24T00:12:08Z",
+  "generated_utc": "2026-12-24T01:13:56Z",
   "platform": {
     "libc": "glibc 2.17",
     "machine": "x86_64",

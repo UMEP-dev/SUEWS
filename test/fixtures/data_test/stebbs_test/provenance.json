@@ -1,7 +1,7 @@
 {
-  "source_ref": "6eb7c7b8c1cb438933404552d227df99ccc7db1a",
-  "source_commit": "6eb7c7b8c1cb438933404552d227df99ccc7db1a",
-  "source_tree": "94c92b3dd38db08c579e3c6a19b5ea8eda719f11",
+  "source_ref": "ce11912a09974fdf9385a677b2565da1b8fb6fe4",
+  "source_commit": "ce11912a09974fdf9385a677b2565da1b8fb6fe4",
+  "source_tree": "a6785849b33881d389ea0c5a653b83f2c08a5ff6",
   "generator": "scripts/suews/gen_stebbs_output.py",
   "generated_date": "2026-12-24",
   "platform": "Linux x86_64",

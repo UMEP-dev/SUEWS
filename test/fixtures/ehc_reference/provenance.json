@@ -8,8 +8,8 @@
       }
     },
     "fortran_build_profile": "release",
-    "git_commit": "6eb7c7b",
-    "supy_version": "2026.12.23.dev42"
+    "git_commit": "ce11912",
+    "supy_version": "2026.12.23.dev44"
   },
   "cases": {
     "ehc_facets": {
@@ -63,7 +63,7 @@
   },
   "float_format": "%.7g",
   "format_version": 1,
-  "generated_utc": "2026-12-24T00:11:36.930520+00:00",
+  "generated_utc": "2026-12-24T01:13:26.293519+00:00",
   "platform": {
     "libc": "glibc 2.17",
     "machine": "x86_64",

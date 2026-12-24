@@ -62,15 +62,16 @@ def _wanted_fields(rule_ids: Collection[str]) -> dict[str, Any]:
 
 @cache
 def _kinds(owner: type[BaseModel], name: str) -> frozenset[Any]:
-    """Return what the field *name* of *owner* takes, without its wrappers."""
-    field = owner.model_fields.get(name)
-    if field is None:
-        return frozenset()
-    kinds, waiting = set(), [field.annotation]
+    """Return what the field *name* of *owner* takes.
+
+    That is ``RefValue`` itself and what it holds, if the field takes one.
+    """
+    kinds, waiting = set(), [owner.model_fields[name].annotation]
     while waiting:
         kind = waiting.pop()
         parts = get_args(kind)
         if isinstance(kind, type) and issubclass(kind, RefValue):
+            kinds.add(RefValue)
             parts = (kind.model_fields["value"].annotation,)
         if get_origin(kind) is Annotated:
             parts = parts[:1]
@@ -81,23 +82,39 @@ def _kinds(owner: type[BaseModel], name: str) -> frozenset[Any]:
     return frozenset(kinds)
 
 
-def _fault(owner: BaseModel, name: str, *, is_block: bool) -> str | None:
-    """Return what makes the field *name* of *owner* unreadable, if anything."""
-    if name not in owner.__dict__:
-        return _REMOVED if name in type(owner).model_fields else None
-    value = getattr(owner.__dict__[name], "value", owner.__dict__[name])
-    kinds = _kinds(type(owner), name)
-    if is_block:
-        if value is None and NoneType not in kinds:
-            return "must be a block of settings, got None"
-        return None  # `_read_block` looks at any other value
-    only_numbers = kinds & {int, float} and kinds <= {int, float, NoneType}
-    if value is pd.NA or (
-        only_numbers
-        and (isinstance(value, bool) or not isinstance(value, (Real, NoneType)))
-    ):
-        return f"must be a {'number' if only_numbers else 'value'}, got {value!r}"
+def _block_fault(value: Any, kinds: frozenset[Any]) -> str | None:
+    """Return what is wrong with *value* where a block of settings belongs."""
+    if (value is None and NoneType in kinds) or isinstance(value, (list, tuple)):
+        return None  # `_LiveDocument` looks at a list
+    if isinstance(value, BaseModel) and not isinstance(value, RefValue):
+        return None
+    return f"must be a block of settings, got {value!r}"
+
+
+def _value_fault(value: Any, kinds: frozenset[Any]) -> str | None:
+    """Return what is wrong with *value* in a field that takes *kinds*."""
+    if isinstance(value, RefValue) and RefValue in kinds:
+        value = value.value
+    if kinds & {int, float} and kinds <= {int, float, NoneType, RefValue}:
+        if isinstance(value, bool) or not isinstance(value, (Real, NoneType)):
+            return f"must be a number, got {value!r}"
+    elif value is pd.NA:
+        return f"must be a value, got {value!r}"
     return None
+
+
+def _fault(owner: BaseModel, name: str, *, is_block: bool) -> str | None:
+    """Return what makes the field *name* of *owner* unreadable, if anything.
+
+    A block of settings must be one and a number must be a number: nothing
+    converts them between here and the engine.
+    """
+    if name not in type(owner).model_fields:
+        return None
+    if name not in owner.__dict__:
+        return _REMOVED
+    judge = _block_fault if is_block else _value_fault
+    return judge(owner.__dict__[name], _kinds(type(owner), name))
 
 
 @dataclass
@@ -134,19 +151,20 @@ class _LiveDocument:
             return repr(value)
 
     def _read_block(self, value: Any, wanted: Mapping[str, Any], path: str) -> Any:
+        if isinstance(value, Mapping):
+            return {
+                name: self.read(value.get(name), sub, f"{path}.{name}")
+                for name, sub in wanted.items()
+            }
         if value is None:
             return None
-        if isinstance(value, RefValue) or not isinstance(value, (BaseModel, Mapping)):
+        if isinstance(value, RefValue) or not isinstance(value, BaseModel):
             self.unreadable[path] = f"must be a block of settings, got {value!r}"
             return dict.fromkeys(wanted)
         block = {}
         for name, sub in wanted.items():
             place = f"{path}.{name}".lstrip(".")
-            if isinstance(value, Mapping):
-                block[name] = self.read(value.get(name), sub, place)
-                continue
-            item = getattr(value, name, None)
-            block[name] = self.read(item, sub, place)
+            block[name] = self.read(getattr(value, name, None), sub, place)
             fault = _fault(value, name, is_block=bool(sub))
             if fault is not None:
                 self.unreadable[place] = fault

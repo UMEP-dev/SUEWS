@@ -4,14 +4,17 @@ The report, the loader and the engine handoff ask the same catalogue rules, so
 each fault below is refused by all three, with the words and place of the rule.
 """
 
+from decimal import Decimal
 import warnings
 
 from edited_sample import sample_with
+import pandas as pd
 import pytest
 
 from supy import validate_config
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.model import OutputTimestampReference
+from supy.data_model.core.type import RefValue
 from supy.data_model.validation.model_judge import judge_model
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
@@ -240,15 +243,27 @@ def test_a_number_in_a_mapping_is_not_a_number(name):
         "anthropogenic_emissions.heat",
     ],
 )
-def test_a_list_in_place_of_a_block_is_refused_without_loading(path):
+@pytest.mark.parametrize("value", [[1.0, 0.0], {"working_day": 1.0, "monday": "x"}])
+def test_only_a_block_is_a_block_also_without_loading(path, value):
     loaded = SUEWSConfig.from_dict(sample_with(WATERING))
     config = SUEWSConfig.from_df_state(loaded.to_df_state())
     owner = config.sites[0].properties
     *way, last = path.split(".")
     for step in way:
         owner = getattr(owner, step)
-    setattr(owner, last, [1.0, 0.0])
-    with pytest.raises((ValueError, AttributeError, TypeError)):
+    setattr(owner, last, value)
+    with pytest.raises(ValueError, match=f"{last}(.* is null| must be a block)"):
+        config.validate_for_engine()
+
+
+@pytest.mark.parametrize(
+    "value", [pd.NaT, pd.Timestamp("2020-01-01"), RefValue(1.0), Decimal(1)]
+)
+def test_an_object_with_a_value_is_not_a_number_also_without_loading(value):
+    loaded = SUEWSConfig.from_dict(sample_with(WATERING))
+    config = SUEWSConfig.from_df_state(loaded.to_df_state())
+    config.sites[0].properties.irrigation.daywat.sunday = value
+    with pytest.raises(ValueError, match=r"daywat\.sunday must be a number"):
         config.validate_for_engine()
 
 
@@ -285,7 +300,6 @@ def test_a_zero_offset_is_a_warning_at_the_engine_handoff():
 
 
 def test_an_object_that_is_not_a_block_reads_as_null():
-    pd = pytest.importorskip("pandas")
     config = SUEWSConfig.from_dict(sample_with(WATERING))
     config.sites[0].properties.irrigation.daywat = pd.NA
     messages = [f.message for f in judge_model(config, ("active_scheme_nulls",))]

@@ -3446,6 +3446,8 @@ def test_nlayer_roofs_walls_dimension_error_with_templates():
     vl["nlayer"]["value"] = 2
     vl["roofs"] = [vl["roofs"][0]]  # Keep only first element
     vl["walls"] = [vl["walls"][0]]  # Keep only first element
+    # The sample leaves this to the building value; the template copies the first roof
+    vl["roofs"][0]["state_limit"] = {"value": 0.25}
 
     # Run validation
     modified_data, dimension_errors = validate_nlayer_dimensions(user_data, nlayer=2)

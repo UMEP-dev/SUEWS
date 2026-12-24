@@ -69,14 +69,14 @@
   },
   {
    "release": "source",
-   "lineage_point": "2026.6.dev33",
-   "commit": "4125dad76655a41e3e3418bef3e36e7a0efd5055",
-   "label": "2026.6.dev33",
-   "supy": "2026.12.22.dev5",
+   "lineage_point": "2026.6.dev34",
+   "commit": "e3d59dd5364a4bfdcaa63417eae15e35312b962b",
+   "label": "2026.6.dev34",
+   "supy": "2026.12.24.dev20",
    "pydantic": "2.14.4",
    "pypi_cutoff": null,
    "schema_from": "export",
-   "schema_sha256": "a169a5827dd525d78ecb2c6edbc13aa1f2f950c23e3c5971055b02308fff7bc0",
+   "schema_sha256": "8e238be1adabf72f550932fac3be94e194275900d0a9a9f65f5af8d8d1c94da3",
    "models": 56,
    "fields": 742
   }
@@ -4669,8 +4669,8 @@
     "enum": 2,
     "removed": 62,
     "type": 5,
-    "unit": 132,
-    "unit notation": 275
+    "unit": 135,
+    "unit notation": 272
    },
    "input_forms": "not available",
    "changes": [
@@ -5440,13 +5440,13 @@
      "Conductance",
      "g_q_base",
      "unit",
-     "kPa^-1 -> {\"activation_note\": \"Applied when any vegetated surface (evetr, dectr, grass) has positive surface fraction (sfr > 0).\", \"cases\": {\"1\": {\"formula\": \"g_dq = 1 - g_q_base * min(dq, g_q_shape), with dq in g kg-1\", \"kind\": \"cf\", \"label\": \"J11 (Jarvi et al. 2011)\", \"note\": \"Reciprocal of specific humidity deficit in g kg-1 (1 / (g kg-1) = kg g-1).\", \"unit\": \"kg g-1\"}, \"2\": {\"formula\": \"g_dq = g_q_base + (1 - g_q_base) * (g_q_shape**dq), with dq in g kg-1\", \"kind\": \"cf\", \"label\": \"W16 (Ward et al. 2016)\", \"note\": \"Dimensionless asymptotic lower bound of the specific-humidity-deficit conductance modifier.\", \"unit\": \"1\"}}, \"inactive_note\": \"Public YAML accepts only surface_conductance in {1 (J11), 2 (W16)}; retired legacy Fortran codes 3 and 4 mapped to the J11 and W16 humidity forms respectively, and other codes raise ErrorHint(71).\", \"selector\": \"model.physics.surface_conductance\", \"selector_field\": \"surface_conductance\", \"selector_model\": \"ModelPhysics\", \"selector_scope\": \"config\"}"
+     "kPa^-1 -> {\"activation_note\": \"Applied when any vegetated surface (evetr, dectr, grass) has positive surface fraction (sfr > 0).\", \"cases\": {\"1\": {\"formula\": \"g_dq = 1 - g_q_base * min(dq, g_q_shape), with dq in g kg-1\", \"kind\": \"cf\", \"label\": \"J11 (Jarvi et al. 2011)\", \"note\": \"Reciprocal of specific humidity deficit in g kg-1 (1 / (g kg-1) = kg g-1).\", \"unit\": \"kg g-1\"}, \"2\": {\"formula\": \"g_dq = g_q_base + (1 - g_q_base) * (g_q_shape**dq), with dq in g kg-1\", \"kind\": \"cf\", \"label\": \"W16 (Ward et al. 2016)\", \"note\": \"Dimensionless asymptotic lower bound of the specific-humidity-deficit conductance modifier.\", \"unit\": \"1\"}}, \"inactive_note\": \"surface_conductance accepts only J11 and W16.\", \"selector\": \"model.physics.surface_conductance\", \"selector_field\": \"surface_conductance\", \"selector_model\": \"ModelPhysics\", \"selector_scope\": \"config\"}"
     ],
     [
      "Conductance",
      "g_q_shape",
      "unit",
-     "dimensionless -> {\"activation_note\": \"Applied when any vegetated surface (evetr, dectr, grass) has positive surface fraction (sfr > 0).\", \"cases\": {\"1\": {\"formula\": \"g_dq = 1 - g_q_base * min(dq, g_q_shape), with dq in g kg-1\", \"kind\": \"cf\", \"label\": \"J11 (Jarvi et al. 2011)\", \"note\": \"Specific humidity deficit threshold above which g_dq stays constant.\", \"unit\": \"g kg-1\"}, \"2\": {\"basis_unit\": \"g kg-1\", \"expression\": \"empirical power base for g_q_shape**dq with dq in g kg-1; ln(g_q_shape) has unit kg g-1\", \"formula\": \"g_dq = g_q_base + (1 - g_q_base) * (g_q_shape**dq), with dq in g kg-1\", \"kind\": \"empirical_base\", \"label\": \"W16 (Ward et al. 2016)\", \"log_unit\": \"kg g-1\", \"note\": \"Not dimensionless: changing dq from g kg-1 to kg kg-1 transforms g_q_shape nonlinearly (g_q_shape -> g_q_shape**1000) because g_q_shape**dq = exp((ln(g_q_shape) / (1 g kg-1)) * dq).\"}}, \"inactive_note\": \"Public YAML accepts only surface_conductance in {1 (J11), 2 (W16)}; retired legacy Fortran codes 3 and 4 mapped to the J11 and W16 humidity forms respectively, and other codes raise ErrorHint(71).\", \"selector\": \"model.physics.surface_conductance\", \"selector_field\": \"surface_conductance\", \"selector_model\": \"ModelPhysics\", \"selector_scope\": \"config\"}"
+     "dimensionless -> {\"activation_note\": \"Applied when any vegetated surface (evetr, dectr, grass) has positive surface fraction (sfr > 0).\", \"cases\": {\"1\": {\"formula\": \"g_dq = 1 - g_q_base * min(dq, g_q_shape), with dq in g kg-1\", \"kind\": \"cf\", \"label\": \"J11 (Jarvi et al. 2011)\", \"note\": \"Specific humidity deficit threshold above which g_dq stays constant.\", \"unit\": \"g kg-1\"}, \"2\": {\"basis_unit\": \"g kg-1\", \"expression\": \"empirical power base for g_q_shape**dq with dq in g kg-1; ln(g_q_shape) has unit kg g-1\", \"formula\": \"g_dq = g_q_base + (1 - g_q_base) * (g_q_shape**dq), with dq in g kg-1\", \"kind\": \"empirical_base\", \"label\": \"W16 (Ward et al. 2016)\", \"log_unit\": \"kg g-1\", \"note\": \"Not dimensionless: changing dq from g kg-1 to kg kg-1 transforms g_q_shape nonlinearly (g_q_shape -> g_q_shape**1000) because g_q_shape**dq = exp((ln(g_q_shape) / (1 g kg-1)) * dq).\"}}, \"inactive_note\": \"surface_conductance accepts only J11 and W16.\", \"selector\": \"model.physics.surface_conductance\", \"selector_field\": \"surface_conductance\", \"selector_model\": \"ModelPhysics\", \"selector_scope\": \"config\"}"
     ],
     [
      "Conductance",
@@ -6975,8 +6975,8 @@
     [
      "RoofLayer",
      "wet_threshold",
-     "unit notation",
-     "dimensionless -> 1"
+     "unit",
+     "dimensionless -> kg m-2"
     ],
     [
      "SPARTACUSParams",
@@ -7581,8 +7581,8 @@
     [
      "StebbsProperties",
      "profile_flow_hot_water",
-     "unit notation",
-     "m^3 s^-1 -> m3 s-1"
+     "unit",
+     "m^3 s^-1 -> 1"
     ],
     [
      "StebbsProperties",
@@ -7845,8 +7845,8 @@
     [
      "WallLayer",
      "wet_threshold",
-     "unit notation",
-     "dimensionless -> 1"
+     "unit",
+     "dimensionless -> kg m-2"
     ],
     [
      "WaterDistribution",
@@ -27375,8 +27375,8 @@
       "CO2Params": {
        "type": "object:DayProfile",
        "enum": [],
-       "unit": "{\"activation_note\": \"Used only when model.physics.emissions selects a detailed anthropogenic branch (codes 4-6, 14-16, 24-26, 34-36, 44-46); codes 4-6 still include traffic heat QF_traff while zeroing Fc_anthro in the driver.\", \"cases\": {\"1\": {\"formula\": \"QF_traff = traffic_rate / 86400 * emission_factor_energy_vehicle * profile_traffic; Fc_traff = traffic_rate / 86400 * emission_factor_co2_vehicle * 1e9 / 44 * profile_traffic\", \"kind\": \"cf\", \"label\": \"Per area\", \"note\": \"Daily vehicle-km per m2 of grid area (counted vehicles leave the CF unit string; 86400 s d-1 converts per-day activity to per-second fluxes).\", \"unit\": \"km m-2 d-1\"}, \"2\": {\"formula\": \"QF_traff = traffic_rate / 86400 * emission_factor_energy_vehicle * profile_traffic * (pop_density / 10000); Fc_traff = traffic_rate / 86400 * emission_factor_co2_vehicle * 1e9 / 44 * profile_traffic * (pop_density / 10000)\", \"kind\": \"cf\", \"label\": \"Per capita\", \"note\": \"Daily vehicle-km per person (counted vehicles and people leave the CF unit string; pop_density in ha-1 is divided by 10000 m2 ha-1 to convert per-capita traffic to grid area).\", \"unit\": \"km d-1\"}}, \"inactive_note\": \"Ignored when model.physics.emissions is 0 or ends in 1-3; inside detailed emissions branches, any type_traffic_rate other than 1 or 2 (including unset/0) raises Fortran ErrorHint(75).\", \"selector\": \"type_traffic_rate\", \"selector_field\": \"type_traffic_rate\", \"selector_model\": \"CO2Params\", \"selector_scope\": \"sibling\"}",
-       "unit_key": "text:{\"activation_note\": \"Used only when model.physics.emissions selects a detailed anthropogenic branch (codes 4-6, 14-16, 24-26, 34-36, 44-46); codes 4-6 still include traffic heat QF_traff while zeroing Fc_anthro in the driver.\", \"cases\": {\"1\": {\"formula\": \"QF_traff = traffic_rate / 86400 * emission_factor_energy_vehicle * profile_traffic; Fc_traff = traffic_rate / 86400 * emission_factor_co2_vehicle * 1e9 / 44 * profile_traffic\", \"kind\": \"cf\", \"label\": \"Per area\", \"note\": \"Daily vehicle-km per m2 of grid area (counted vehicles leave the CF unit string; 86400 s d-1 converts per-day activity to per-second fluxes).\", \"unit\": \"km m-2 d-1\"}, \"2\": {\"formula\": \"QF_traff = traffic_rate / 86400 * emission_factor_energy_vehicle * profile_traffic * (pop_density / 10000); Fc_traff = traffic_rate / 86400 * emission_factor_co2_vehicle * 1e9 / 44 * profile_traffic * (pop_density / 10000)\", \"kind\": \"cf\", \"label\": \"Per capita\", \"note\": \"Daily vehicle-km per person (counted vehicles and people leave the CF unit string; pop_density in ha-1 is divided by 10000 m2 ha-1 to convert per-capita traffic to grid area).\", \"unit\": \"km d-1\"}}, \"inactive_note\": \"Ignored when model.physics.emissions is 0 or ends in 1-3; inside detailed emissions branches, any type_traffic_rate other than 1 or 2 (including unset/0) raises Fortran ErrorHint(75).\", \"selector\": \"type_traffic_rate\", \"selector_field\": \"type_traffic_rate\", \"selector_model\": \"CO2Params\", \"selector_scope\": \"sibling\"}",
+       "unit": "{\"activation_note\": \"Used only when model.physics.emissions selects a detailed anthropogenic branch (co2.anthropogenic: detailed); without a biogenic method it still includes traffic heat QF_traff while zeroing Fc_anthro in the driver.\", \"cases\": {\"1\": {\"formula\": \"QF_traff = traffic_rate / 86400 * emission_factor_energy_vehicle * profile_traffic; Fc_traff = traffic_rate / 86400 * emission_factor_co2_vehicle * 1e9 / 44 * profile_traffic\", \"kind\": \"cf\", \"label\": \"Per area\", \"note\": \"Daily vehicle-km per m2 of grid area (counted vehicles leave the CF unit string; 86400 s d-1 converts per-day activity to per-second fluxes).\", \"unit\": \"km m-2 d-1\"}, \"2\": {\"formula\": \"QF_traff = traffic_rate / 86400 * emission_factor_energy_vehicle * profile_traffic * (pop_density / 10000); Fc_traff = traffic_rate / 86400 * emission_factor_co2_vehicle * 1e9 / 44 * profile_traffic * (pop_density / 10000)\", \"kind\": \"cf\", \"label\": \"Per capita\", \"note\": \"Daily vehicle-km per person (counted vehicles and people leave the CF unit string; pop_density in ha-1 is divided by 10000 m2 ha-1 to convert per-capita traffic to grid area).\", \"unit\": \"km d-1\"}}, \"inactive_note\": \"Ignored by every other emissions method; inside detailed emissions branches, any type_traffic_rate other than 1 or 2 (including unset/0) raises Fortran ErrorHint(75).\", \"selector\": \"type_traffic_rate\", \"selector_field\": \"type_traffic_rate\", \"selector_model\": \"CO2Params\", \"selector_scope\": \"sibling\"}",
+       "unit_key": "text:{\"activation_note\": \"Used only when model.physics.emissions selects a detailed anthropogenic branch (co2.anthropogenic: detailed); without a biogenic method it still includes traffic heat QF_traff while zeroing Fc_anthro in the driver.\", \"cases\": {\"1\": {\"formula\": \"QF_traff = traffic_rate / 86400 * emission_factor_energy_vehicle * profile_traffic; Fc_traff = traffic_rate / 86400 * emission_factor_co2_vehicle * 1e9 / 44 * profile_traffic\", \"kind\": \"cf\", \"label\": \"Per area\", \"note\": \"Daily vehicle-km per m2 of grid area (counted vehicles leave the CF unit string; 86400 s d-1 converts per-day activity to per-second fluxes).\", \"unit\": \"km m-2 d-1\"}, \"2\": {\"formula\": \"QF_traff = traffic_rate / 86400 * emission_factor_energy_vehicle * profile_traffic * (pop_density / 10000); Fc_traff = traffic_rate / 86400 * emission_factor_co2_vehicle * 1e9 / 44 * profile_traffic * (pop_density / 10000)\", \"kind\": \"cf\", \"label\": \"Per capita\", \"note\": \"Daily vehicle-km per person (counted vehicles and people leave the CF unit string; pop_density in ha-1 is divided by 10000 m2 ha-1 to convert per-capita traffic to grid area).\", \"unit\": \"km d-1\"}}, \"inactive_note\": \"Ignored by every other emissions method; inside detailed emissions branches, any type_traffic_rate other than 1 or 2 (including unset/0) raises Fortran ErrorHint(75).\", \"selector\": \"type_traffic_rate\", \"selector_field\": \"type_traffic_rate\", \"selector_model\": \"CO2Params\", \"selector_scope\": \"sibling\"}",
        "default": null
       }
      }

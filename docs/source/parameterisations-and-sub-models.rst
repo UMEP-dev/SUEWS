@@ -36,7 +36,7 @@ To damp this, :math:`(z-d)/L` is under-relaxed between passes of the iteration,
 
 where :math:`\zeta^{*}_n` is solved from the current sensible heat flux and :math:`\zeta_{n-1}` was used in the previous pass.
 The first pass of a timestep takes the solved value unchanged, and the following passes start with :math:`\alpha_n=0.3`.
-The factor is multiplied by 0.7 each time the change :math:`\zeta^{*}_n - \zeta_{n-1}` has the opposite sign to that of the previous pass, that is, when the iteration has stepped across the solution.
+The factor is multiplied by 0.7 each time the change :math:`\zeta^{*}_n - \zeta_{n-1}` has the opposite sign to that of the previous pass, that is, when the iteration has stepped across a solution or across a jump in the solved value.
 While :math:`(z-d)/L` keeps moving in one direction the factor stays as it is, however many passes that takes.
 Near the stable fold the solved value can jump from a small :math:`(z-d)/L` to the stable clip as downward sensible heat flux grows.
 The outer iteration stops when the surface temperature changes by no more than 0.05 K between passes and, over the same pass, :math:`(z-d)/L` has changed by less than 0.005 and the free-convection velocity (below) by less than 0.005 m |s^-1|.
@@ -154,8 +154,8 @@ with buildings also needs a facet-resolved storage heat method, here EHC; see
 
 EHC does not use ``ohm_inc_qf``; give ``exclude`` if ``suews validate`` asks for it.
 
-Whichever option is selected, shortwave that arrives in a timestep whose sun is
-at or below the horizon enters the canopy as diffuse light only. This happens
+Whichever option is selected, shortwave that arrives while the sun is at or
+below the horizon enters the canopy as diffuse light only. This happens
 mainly around sunrise and sunset, in twilight or because the forcing is an
 average over a period in which the sun is up for only part of the time. Small
 positive readings at night are treated in the same way.

@@ -568,6 +568,32 @@ def test_water_flow_rate_during_freezing_and_melt(run: SnowRun):
     )
 
 
+def test_last_snow_on_open_water_melts_into_the_water_once():
+    """The meltwater of the last snow on a water body goes to the water once.
+
+    The step in which the pack runs out adds the meltwater to the water depth, so
+    it has to leave the meltwater store as well. A rest in the store counted twice,
+    and reached the water again when snow or ice next formed there. The site is all
+    water, so the budget of each step holds for the water alone.
+    """
+
+    def only_water(cfg: SUEWSConfig) -> None:
+        land_cover = cfg.sites[0].properties.land_cover
+        for key in LAND_COVER_KEYS.values():
+            getattr(land_cover, key).sfr.value = float(key == "water")
+
+    run = SnowRun(only_water)
+    pack, meltwater = run.snow["SWE_Water"], run.snow["MwStore_Water"]
+    runs_out = run.on_days(*DAYS_MELT) & (pack <= 0) & (pack.shift() > 0)
+    assert runs_out.any()
+    assert (meltwater[runs_out] == 0).all()
+
+    stored = run.suews["StWater"] + pack + meltwater
+    supplied = run.suews["Rain"] - run.suews["Evap"] - run.suews["RO"]
+    residual = (supplied - stored.diff())[runs_out]
+    assert residual.abs().max() < 1e-6
+
+
 @pytest.mark.core
 def test_state_columns_aggregate_the_surface_states(run: SnowRun):
     """``State`` and ``NWtrState`` must be the area-weighted surface states.
@@ -699,11 +725,6 @@ def test_pack_clears_and_stays_clear(run: SnowRun):
         for surf in SURFACES:
             col = f"{prefix}_{surf}"
             if col not in run.snow:
-                continue
-            if col == "MwStore_Water":
-                # The water-body branch of ``SnowCalc`` does not empty its
-                # melt-water store when the ice cover disappears; the small
-                # constant remainder is a documented follow-up, not asserted.
                 continue
             assert not run.snow[col][clear].any(), col
     for col in ("SWE", "MeltWater", "MeltWStore", "QM", "SnowCh"):

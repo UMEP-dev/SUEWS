@@ -1435,8 +1435,8 @@ def _synthetic_snow_water_balance_frames(
     """Build a closed 4-step synthetic output with snowpack and melt-water stores.
 
     Exercises non-water partial snow fractions (`sfr * fr`), all-or-nothing
-    water snow fraction (`sfr * (SWE_Water > 0)`), and water ice disappearance
-    leaving a non-zero `MwStore_Water` remainder (matching `test_snow_budget.py`).
+    water snow fraction (`sfr * (SWE_Water > 0)`), and a `MwStore_Water` remainder
+    without ice, which the model left before gh#3231.
     """
     times = pd.date_range("2012-01-01 00:05", periods=4, freq="5min")
     index = pd.MultiIndex.from_product([[1], times], names=["grid", "datetime"])

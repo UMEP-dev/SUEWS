@@ -1252,13 +1252,14 @@ CONTAINS
                   ratio_iter_default, clock%timer%tstep*1.0D0, siteInfo, use_building_facets_for_ehc, &
                   tsfc0_out_surf, tsfc0_out_roof, tsfc0_out_wall, avdens, avcp, RA_h, &
                   ratio_surf, ratio_roof, ratio_wall)
-            ELSE IF (StorageHeatMethod /= SHM_EHC .AND. is_narp_surface_variant(NetRadiationMethod)) THEN
-               ! The NARP surface variant emits longwave at tsfc_surf, so each
-               ! surface answers to its own temperature (GH#3066). Absent
+            ELSE IF (StorageHeatMethod /= SHM_EHC .AND. is_narp_surface_variant(NetRadiationMethod) &
+                     .AND. .NOT. radiates_at_tsfc_dyohm(StorageHeatMethod)) THEN
+               ! Here the NARP surface variant emits longwave at tsfc_surf, so
+               ! each surface answers to its own temperature (GH#3066). Absent
                ! surfaces are included: a NaN there spoils the grid sums even
-               ! at a fraction of zero. No storage response is counted: OHM
-               ! derives QS from net radiation, which weakens the response, and
-               ! with any scheme the factor is at most the default.
+               ! at a fraction of zero. No storage response is counted: these
+               ! methods derive QS from net radiation, which weakens the
+               ! response for the whole grid but not between surfaces.
                DO i_surf = 1, nsurf
                   ratio_surf(i_surf) = cal_ratio_iter( &
                                        ratio_iter_default, tsfc0_out_surf(i_surf), 0.0D0, avdens, avcp, RA_h)
@@ -2073,7 +2074,7 @@ CONTAINS
             tsfc_wall_local = heatState%tsfc_wall
          END IF
          tsfc_surf_storage = heatState%tsfc_surf
-         IF (config%StorageHeatMethod == SHM_DYOHM .OR. config%StorageHeatMethod == SHM_STEBBS) THEN
+         IF (radiates_at_tsfc_dyohm(config%StorageHeatMethod)) THEN
             tsfc_surf_storage = heatState%tsfc_surf_dyohm
          END IF
 
@@ -4929,6 +4930,14 @@ CONTAINS
 
          tsfc_C = qh/(dens_air*vcp_air)*RA + temp_C
       END FUNCTION cal_tsfc
+
+   ! Whether net radiation is computed at the DyOHM surface temperature. That
+   ! temperature is updated once per timestep, after the surface temperature
+   ! iteration, so longwave emission does not respond to tsfc_surf within it.
+   PURE LOGICAL FUNCTION radiates_at_tsfc_dyohm(StorageHeatMethod)
+      INTEGER, INTENT(IN) :: StorageHeatMethod
+      radiates_at_tsfc_dyohm = StorageHeatMethod == SHM_DYOHM .OR. StorageHeatMethod == SHM_STEBBS
+   END FUNCTION radiates_at_tsfc_dyohm
 
       PURE FUNCTION cal_ratio_iter(ratio_default, tsfc_C, response_storage, dens_air, cp_air, RA) RESULT(ratio)
          ! Relaxation factor for the update of a surface temperature with

@@ -1277,7 +1277,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number: ``>= 0`` and ``<= 1``
      - always
      - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
-     - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
+     - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Heat roughness option without buildings <validation-rule-heat-roughness-without-buildings>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
    * - ``bldgs.ohm_threshold_summer_winter``
      - number
      - storage_heat is not observed, ehc or stebbs
@@ -2598,7 +2598,7 @@ Rules on the block itself: :ref:`Required physics options <validation-rule-physi
      - option: one of ``B82``, ``K09``, ``VG00``, ``K07``, ``adaptive``
      - always
      - :ref:`Physics options not left empty <validation-rule-critical-physics-nulls>`, :ref:`Required physics options <validation-rule-physics-params>`
-     - -
+     - :ref:`Heat roughness option without buildings <validation-rule-heat-roughness-without-buildings>`
    * - ``stability``
      - option: one of ``hoegstrom``, ``CN98``, ``BH71``
      - always

@@ -1181,9 +1181,10 @@ def _should_replace_target(targets: Sequence[Issue], incoming: Issue) -> bool:
 
     Same-rule merges always keep the earlier-phase finding and promote it in
     place. Multi-finding container paths are never replaced by a single finding.
-    Across distinct rules, a strictly higher-severity finding owns the fault,
-    and the generic ``schema_completeness`` presence check yields on equal
-    severity to a specific domain rule.
+    Across distinct rules, a strictly higher-severity finding owns the fault.
+    On equal severity a specific domain rule, which can say what needs the
+    value, takes it over from the generic ``schema_completeness`` presence
+    check, and from ``pydantic_model`` where a value is missing.
     """
     if len(targets) != 1:
         return False
@@ -1196,10 +1197,13 @@ def _should_replace_target(targets: Sequence[Issue], incoming: Issue) -> bool:
     target_rank = _SEVERITY_RANK.get(target.severity, 0)
     if incoming_rank > target_rank:
         return True
+    generic = target_rid == "schema_completeness" or (
+        target_rid == "pydantic_model" and target.code in ABSENT_FIELD_CODES
+    )
     return (
         incoming_rank == target_rank
-        and target_rid == "schema_completeness"
-        and incoming_rid != "pydantic_model"
+        and generic
+        and incoming_rid not in {"pydantic_model", "schema_completeness"}
     )
 
 

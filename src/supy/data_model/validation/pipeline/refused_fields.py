@@ -138,8 +138,10 @@ def _entry_refused(
     if kind in {"extra_forbidden", "invalid_key"}:
         return ("unknown", *trail[-1]) if found else None
     if kind == "missing":
-        # The last level found is the block that lacks the field.
-        return ("missing", *trail[-1]) if trail and not found else None
+        # The last level found is the block that lacks the field, or the wrapper
+        # that lacks its ``value``.
+        lacks = "no_value" if err["loc"][-1] == "value" else "missing"
+        return (lacks, *trail[-1]) if trail and not found else None
     while trail and (trail[-1][1] == "value" or isinstance(trail[-1][0], list)):
         trail.pop()
     if not trail:
@@ -185,6 +187,7 @@ class _ReadableCopy:
         drops = {
             "unknown": self._drop_unknown_name,
             "value": self._drop_value,
+            "no_value": self._drop_without_value,
             "missing": self._drop_reduced_block,
         }
         ordered = sorted(entries.values(), key=lambda entry: entry[0] == "missing")
@@ -208,6 +211,13 @@ class _ReadableCopy:
 
     def _drop_value(self, container: dict[Any, Any], key: Any, path: str) -> bool:
         return pattern_of(path) not in _blocks() and self._drop(container, key, path)
+
+    def _drop_without_value(
+        self, container: dict[Any, Any], key: Any, path: str
+    ) -> bool:
+        """Drop a wrapper that holds only a ``ref``; the refusal names it already."""
+        self._unspoken.add(path)
+        return self._drop_value(container, key, path)
 
     def _drop_reduced_block(
         self, container: dict[Any, Any], key: Any, path: str

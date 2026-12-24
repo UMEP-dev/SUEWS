@@ -148,6 +148,7 @@ REFUSED = {
 
 
 COVER = f"{SITE}.land_cover"
+FRONTAL_AREA_RULE = "rsl_building_frontal_area"
 CO2 = f"{SITE}.anthropogenic_emissions.co2"
 NULL = {"value": None}
 EHC_SPARTACUS = {
@@ -184,9 +185,10 @@ COUNTER_EXAMPLES = {
             "surface_inputs_present": [
                 f"{COVER}.paved.soil_depth",
                 f"{COVER}.bldgs.soil_store_capacity",
-                f"{COVER}.bldgs.faibldg",
                 f"{COVER}.grass.saturated_hydraulic_conductivity",
-            ]
+            ],
+            # It asks for the value too, and is judged first.
+            FRONTAL_AREA_RULE: [f"{COVER}.bldgs.faibldg"],
         },
     ),
     "surfaces without an area, and water": (
@@ -365,18 +367,9 @@ VALID = {
 
 
 def _errors(data, **options):
-    """Return each error's rule and path; of two rules that agree, the one judged here."""
+    """Return the rule and the path of each error, as the user reads them."""
     report = validate_config(copy.deepcopy(data), forcing="off", **options)
-    return [
-        (
-            next(
-                (rule for rule in issue.also_reported_by if rule in REQUIRED_INPUT_RULES),
-                issue.rule_id,
-            ),
-            issue.yaml_path,
-        )
-        for issue in report.errors
-    ]
+    return [(issue.rule_id, issue.yaml_path) for issue in report.errors]
 
 
 @pytest.mark.parametrize("edits", QUIET.values(), ids=QUIET)
@@ -422,7 +415,7 @@ def test_a_surface_with_an_area_needs_its_soil(surface):
 def test_examples_written_from_the_issue(name):
     edits, expected = COUNTER_EXAMPLES[name]
     errors = _errors(sample_with(edits))
-    judged = {*REQUIRED_INPUT_RULES} - {"biogenic_co2_inputs_present"}
+    judged = {*REQUIRED_INPUT_RULES, *expected} - {"biogenic_co2_inputs_present"}
     assert sorted(error for error in errors if error[0] in judged) == sorted(
         (rule, path) for rule, paths in expected.items() for path in paths
     )
@@ -571,13 +564,12 @@ def test_a_refused_file_names_what_the_run_needs_too():
 @pytest.mark.parametrize("scheme", ["variable", "most", "none_such"])
 @pytest.mark.parametrize("beside", [{}, {"model.physics.storage_heat": "none_such"}])
 def test_a_null_frontal_area_is_one_error_whoever_else_asks_for_it(scheme, beside):
-    """``rsl_building_frontal_area`` asks for it too, under the variable scheme."""
+    """The roughness sublayer check asks for it too, under the variable scheme."""
     path = f"{COVER}.bldgs.faibldg"
     edits = {path: None, "model.physics.roughness_sublayer": scheme, **beside}
     errors = _errors(sample_with(edits))
-    assert [error for error in errors if error[1] == path] == [
-        ("surface_inputs_present", path)
-    ]
+    asked_by = FRONTAL_AREA_RULE if scheme == "variable" else "surface_inputs_present"
+    assert [error for error in errors if error[1] == path] == [(asked_by, path)]
 
 
 LAND = f"{SITE}.land_cover"
@@ -856,3 +848,37 @@ def test_a_block_with_only_a_wrong_value_nobody_asks_for_is_one_error():
     data = sample_with({f"{COVER}.grass.lai": {"lai_min": "x"}})
     named = [path for rule, path in _errors(data) if rule == "surface_inputs_present"]
     assert named == [f"{COVER}.grass.lai"]
+
+
+def test_the_message_for_a_null_season_says_what_reads_it():
+    """The check of its type refuses the null too, but does not know what for."""
+    path = "land_cover.paved.ohm_coef.summer_wet"
+    report = validate_config(sample_with({f"{SITE}.{path}": None}), forcing="off")
+    assert [issue.message for issue in report.errors] == [
+        f"sites[0] (KCL): {path} needs numbers for a1, a2, a3 "
+        "when storage heat method 1 reads it"
+    ]
+
+
+def test_a_value_with_only_a_ref_does_not_hide_what_is_missing_elsewhere():
+    """The check of its type names it; the others are named as if it were given."""
+    given = {"g_max": {"value": "abc"}, "g_k": None, "kmax": {"ref": {"desc": "x"}}}
+    errors = _errors(
+        sample_with({
+            f"{SITE}.conductance": given,
+            f"{COVER}.bldgs.bldgh": ...,
+            METABOLISM: ...,
+        })
+    )
+    named = [path for rule, path in errors if rule in REQUIRED_INPUT_RULES]
+    assert sorted(named) == sorted([
+        f"{COVER}.bldgs.bldgh",
+        METABOLISM,
+        *(
+            f"{SITE}.conductance.{key}"
+            for key in CONDUCTANCE_REQUIRED
+            if key not in {"g_max", "kmax"}
+        ),
+    ])
+    refused = {path for rule, path in errors if rule == "pydantic_model"}
+    assert f"{SITE}.conductance.kmax" in refused

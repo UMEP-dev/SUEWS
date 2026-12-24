@@ -5879,8 +5879,9 @@ class SUEWSConfig(DataModelBase):
         # Mirror the hard-failure sparse-YAML checks in the annotated output so
         # auto_generate_annotated=True remains actionable on the raise path.
         site_prefix = f"sites[{site_index}]"
+        missing = self._iter_critical_null_site_param_issues()
         for issue in (
-            *self._iter_critical_null_site_param_issues(),
+            *missing,
             *self._iter_zero_soil_depth_issues(),
             *self._iter_active_veg_lai_max_issues(),
             *self._iter_drainage_coefficient_issues(for_execution=True),
@@ -5896,7 +5897,7 @@ class SUEWSConfig(DataModelBase):
                     level="ERROR",
                 )
 
-        refused = {issue["message"] for issue in self._iter_critical_null_site_param_issues()}
+        refused = {issue["message"] for issue in missing}
         for finding in self._missing_run_inputs():
             issue = _issue_from_finding(finding)
             if finding.site_index == site_index and issue["message"] not in refused:

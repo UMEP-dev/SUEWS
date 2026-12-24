@@ -122,6 +122,7 @@ def _used(config: SUEWSConfig, site: int, field: str) -> tuple[float, list[float
     return first, rest
 
 
+_ROOF = "sites[0].properties.vertical_layers.roofs[0]"
 _WET = "wet_threshold"
 _LIMIT = "state_limit"
 
@@ -458,6 +459,24 @@ def test_a_saved_file_settles_as_the_original(case: Case, tmp_path: Path) -> Non
             assert _used(resolve_for_export(reloaded)[0], site, field) == _used(
                 resolve_for_export(config)[0], site, field
             )
+
+
+@pytest.mark.parametrize(
+    ("edits", "match"),
+    [
+        ({f"{_ROOF}.{_WET}": {"value": None}}, "null is not accepted"),
+        # C16: three layers of values with nlayer 2.
+        (
+            {"sites[0].properties.vertical_layers.nlayer": {"value": 2}},
+            r"must be nlayer\+1",
+        ),
+    ],
+    ids=["null", "C16-more-values-than-layers"],
+)
+def test_what_the_loader_refuses(edits: dict[str, Any], match: str) -> None:
+    """These never reach the rule: a layer is left to the building by omission."""
+    with pytest.raises(ValueError, match=match):
+        SUEWSConfig.from_dict(_edited({**_ACTIVE, **edits}))
 
 
 def test_the_sample_has_no_layer_placeholders() -> None:

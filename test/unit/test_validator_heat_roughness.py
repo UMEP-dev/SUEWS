@@ -125,6 +125,18 @@ CASES = (
             "roughness_length_momentum": "variable",
         },
     ),
+    Case(
+        "mostly-vegetated-with-few-buildings",
+        "VG00",
+        _only(paved=0.04, bldgs=0.02, evetr=0.40, dectr=0.20, grass=0.30, water=0.04),
+    ),
+    Case(
+        "grass-with-other-storage-heat",
+        "VG00",
+        _only(grass=0.86, water=0.14),
+        reported=("first",),
+        physics={"storage_heat": "dyohm", "roughness_length_momentum": "macdonald"},
+    ),
     Case("b82", "B82", NO_BUILDINGS, applies=False),
     Case("option-omitted", None, NO_BUILDINGS, applies=False),
     Case("other-code", 2, NO_BUILDINGS, applies=False),
@@ -155,6 +167,14 @@ def test_unusable_fraction_is_left_to_other_checks(fraction: Any) -> None:
 
     assert [i.message.split(":")[0] for i in hits] == ["first"]
     assert any("bldgs" in (i.yaml_path or "") for i in report.errors)
+
+
+def test_null_fraction_on_the_first_site_does_not_hide_the_second() -> None:
+    """The check goes on after a site it cannot judge."""
+    config = _config(Case("null-first", "VG00", {"paved": 0.81}, NO_BUILDINGS))
+    config["sites"][0]["properties"]["land_cover"]["bldgs"]["sfr"] = None
+
+    assert [i.message.split(":")[0] for i in _validate(config)[1]] == ["second"]
 
 
 @pytest.mark.parametrize("removed", ["bldgs", "sfr"])

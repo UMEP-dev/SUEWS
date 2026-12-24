@@ -16,7 +16,8 @@ PROGRAM ground_budget
    REAL(KIND(1D0)) :: ground_budget_input
    REAL(KIND(1D0)), ALLOCATABLE :: veg_abs(:, :)
    REAL(KIND(1D0)) :: tree_sw, tree_lw, air_ext_lw
-   REAL(KIND(1D0)) :: leaf_area, clear_frac, crown_frac, clear_light
+   REAL(KIND(1D0)) :: leaf_area, clear_frac, crown_frac, clear_light, building_layer
+   INTEGER :: vegetation_regions
    INTEGER :: canopy_layers, first_layer, stored_layers, stored_spectra, j
    CHARACTER(LEN=512) :: error_message
 
@@ -29,6 +30,7 @@ PROGRAM ground_budget
    READ (*, *) air_ext_lw, tree_lw
    ! clear_light: part of the light at the ground that falls in the clear
    READ (*, *) leaf_area, clear_frac, crown_frac, clear_light
+   READ (*, *) building_layer, vegetation_regions
    CALL reset_supy_error()
    CALL errors%reset()
    IF (allocation_only == 3) THEN
@@ -71,7 +73,7 @@ PROGRAM ground_budget
          kdown_diffuse=incoming*(1.0D0 - direct_fraction), ldown=350.0D0, Tair_C=20.0D0, &
          rsl_z=[0.0D0, 20.0D0], rsl_t_C=[20.0D0, 20.0D0], &
          alb_surf=albedo, emis_surf=emissivity, LAI_id=[leaf_area, leaf_area, leaf_area], &
-         n_vegetation_region_urban=1, n_vegetation_region_forest=1, &
+         n_vegetation_region_urban=vegetation_regions, n_vegetation_region_forest=vegetation_regions, &
          n_stream_sw_urban=4, n_stream_sw_forest=1, n_stream_lw_urban=4, n_stream_lw_forest=4, &
          air_ext_sw=0.0D0, air_ssa_sw=0.0D0, veg_ssa_sw=0.46D0, &
          air_ext_lw=air_ext_lw, air_ssa_lw=0.0D0, veg_ssa_lw=0.06D0, &
@@ -79,7 +81,7 @@ PROGRAM ground_budget
          ground_albedo_dir_mult_fact=multiplier, use_sw_direct_albedo=direct_albedo == 1, &
          height=[0.0D0, 10.0D0], bldgH=10.0D0, &
          sfr_evetr=fractions(3), sfr_dectr=fractions(4), EveTreeH=10.0D0, DecTreeH=10.0D0, &
-         building_frac=[fractions(2)], veg_frac=[crown_frac], &
+         building_frac=[building_layer], veg_frac=[crown_frac], &
          sfr_roof=[fractions(2)], sfr_wall=[4.0D0*fractions(2)], &
          building_scale=[10.0D0], veg_scale=[10.0D0], veg_ext_input=[-999.0D0], &
          alb_roof=[0.2D0], emis_roof=[0.95D0], alb_wall=[0.2D0], emis_wall=[0.95D0], &

@@ -144,8 +144,9 @@ CONTAINS
       absorbed_tree = DOT_PRODUCT(MATMUL(fractions(OPEN_COVERS), absorptance), light_tree)/open_frac
       budget = DOT_PRODUCT(absorbed, fractions(OPEN_COVERS)) + absorbed_tree*tree_frac
       IF (budget > eps_fp) THEN
-         ! Only reconcile solver round-off: the same material-weighted
-         ! albedo defines ground%net in SPARTACUS.
+         ! Conserve the solver's total. The factor is one up to round-off, because the
+         ! same mean albedo defines ground%net, unless the building fraction of the
+         ! lowest layer differs from that of the land cover.
          absorbed = absorbed*(ground%net/budget)
          absorbed_tree = absorbed_tree*(ground%net/budget)
       ELSE
@@ -346,6 +347,7 @@ CONTAINS
       REAL(KIND(1D0)) :: grnd_net_sw_spc
       REAL(KIND(1D0)) :: grnd_vertical_diff
       TYPE(dts_ground_shortwave) :: ground_sw
+      REAL(KIND(1D0)) :: solver_building_frac ! buildings in the lowest layer, as the solver sees them [-]
       REAL(KIND(1D0)), DIMENSION(15) :: clear_air_abs_lw_spc
       REAL(KIND(1D0)), DIMENSION(15) :: clear_air_abs_sw_spc
       REAL(KIND(1D0)), DIMENSION(15), INTENT(OUT) :: roof_in_sw_spc
@@ -1362,14 +1364,16 @@ CONTAINS
       ! two SUEWS tree categories share it in proportion to their plan areas.
       veg_net_sw = vegetation_absorption(sw_flux%veg_abs, config%do_sw, config%do_vegetation, &
          canopy_props%istartlay(1), canopy_props%nlay(1), 'SW', errorState)
+      ! The forest solver knows no buildings, whatever the vertical layers say.
+      solver_building_frac = MERGE(building_frac(1), 0.0D0, config%do_urban)
       ground_sw = dts_ground_shortwave(direct=grnd_dn_dir_sw_spc, down=grnd_dn_sw_spc, net=grnd_net_sw_spc, &
-         clear_direct=grnd_dn_dir_sw_spc, clear_down=grnd_dn_sw_spc, clear_frac=1.0D0 - building_frac(1), crown_frac=0.0D0)
+         clear_direct=grnd_dn_dir_sw_spc, clear_down=grnd_dn_sw_spc, clear_frac=1.0D0 - solver_building_frac, crown_frac=0.0D0)
       IF (config%do_sw .AND. config%do_vegetation .AND. .NOT. sw_is_flat) THEN
          ground_sw%clear_direct = sw_flux%ground_dn_dir_clear(nspec, ncol)
          ground_sw%clear_down = sw_flux%ground_dn_clear(nspec, ncol)
          ! As the solver divides the lowest layer: crowns never overlap buildings.
-         ground_sw%clear_frac = MAX(1.0D0 - building_frac(1) - veg_frac(1), 0.0D0)
-         ground_sw%crown_frac = 1.0D0 - building_frac(1) - ground_sw%clear_frac
+         ground_sw%clear_frac = MAX(1.0D0 - solver_building_frac - veg_frac(1), 0.0D0)
+         ground_sw%crown_frac = 1.0D0 - solver_building_frac - ground_sw%clear_frac
       END IF
       CALL allocate_surface_shortwave(sfr_surf, alb_surf, use_sw_direct_albedo, &
          ground_albedo_dir_mult_fact, ground_sw, veg_net_sw, sw_surf, errorState)

@@ -784,6 +784,9 @@ CONTAINS
          chSnow_tot = ((SnowPack(WaterSurf) + SnowWater(WaterSurf)) - snowTotInit)*sfr_surf(WaterSurf)
          !ch_per_interval=ch_per_interval+(state_id(WaterSurf)-stateOld(WaterSurf))*sfr_surf(WaterSurf)
          surf_chang_tot = (state_id(WaterSurf) - stateOld(WaterSurf))*sfr_surf(WaterSurf)
+         !Snow and meltwater on open water belong to the grid totals like those on land
+         swe = swe + SnowPack(WaterSurf)*sfr_surf(WaterSurf)
+         MwStore = MwStore + SnowWater(WaterSurf)*sfr_surf(WaterSurf)
 
          !Evaporation
          ev_tot = ev_snowfree*sfr_surf(WaterSurf) + ev_snow(WaterSurf)*sfr_surf(WaterSurf)

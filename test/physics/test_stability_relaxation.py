@@ -282,7 +282,6 @@ def test_sample_year_converges_with_roughness_sublayer_off(method):
     assert (passes < MAX_OUTER_PASSES).all()
 
 
-@pytest.mark.medium
 def test_wrong_side_of_neutral_is_told_from_a_closing_iterate(probe):
     # ARRANGE: previous (z-d)/L, the value the heat flux asks for, new timestep
     rows = [
@@ -304,14 +303,14 @@ def test_calm_night_resistance_matches_the_surface_temperatures():
     the factor shrank with the pass number, a step could pass the convergence
     test with (z-d)/L still unstable and QH downward; the resistance was then
     recomputed after the loop, and the published RA was not the one behind the
-    published surface temperatures (up to 14.5 K apart on 10 January 2012 with
+    published surface temperatures (up to 14.3 K apart on 10 October 2012 with
     the wind at a tenth of the sample's)."""
     # ARRANGE
     sample = supy.SUEWSSimulation.from_sample_data()
     config = sample.config.model_copy(deep=True)
     config.model.physics.net_radiation = 1003
     config.model.physics.storage_heat = 5
-    forcing = sample.forcing.df.loc["2012-01-10":"2012-01-11"].copy()
+    forcing = sample.forcing.df.loc["2012-10-10":"2012-10-11"].copy()
     forcing["U"] = np.maximum(0.1 * forcing["U"], 0.1)
     config.model.control.start_time = str(forcing.index[0])
     config.model.control.end_time = str(forcing.index[-1])

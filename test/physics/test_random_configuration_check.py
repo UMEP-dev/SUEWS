@@ -437,11 +437,9 @@ def test_process_that_dies_only_once_is_reported(monkeypatch, tmp_path):
 
 # For each known fault: a check, a configuration that its issue describes, and
 # single changes that take the configuration out of it.
-FOREST = [0.1, 0.0, 0.5, 0.0, 0.4, 0.0, 0.0]
 TOWN = [0.2, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0]
 SUBURB = [0.42, 0.58, 0.0, 0.0, 0.0, 0.0, 0.0]
 LAKE = [0.1, 0.0, 0.0, 0.0, 0.4, 0.0, 0.5]
-PARK = [0.1, 0.3, 0.5, 0.0, 0.1, 0.0, 0.0]
 KNOWN = [
     (
         3162,
@@ -454,12 +452,6 @@ KNOWN = [
         "evaporation of open water with snow",
         {"snow": True, "irrigated": False, "fractions": LAKE},
         [{"snow": False}, {"fractions": TOWN}],
-    ),
-    (
-        3133,
-        "surfaces sum to QN",
-        {"radiation": "spartacus", "fractions": FOREST},
-        [{"radiation": "narp"}, {"fractions": PARK}, {"fractions": LAKE}],
     ),
     (
         3194,

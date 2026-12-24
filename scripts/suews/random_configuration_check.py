@@ -117,17 +117,6 @@ KNOWN_FAULTS = (
         1927,
         lambda options: options["snow"] and options["fractions"][6] > 0,
     ),
-    # With SPARTACUS, no surface holds the longwave of the trees at a site without
-    # buildings.
-    KnownFault(
-        "surfaces sum to QN",
-        3133,
-        lambda options: (
-            options["radiation"] == "spartacus"
-            and sum(options["fractions"][2:4]) > 0
-            and options["fractions"][1] == 0
-        ),
-    ),
     # DyOHM coefficients have no limit above the wind speeds they were fitted for.
     KnownFault(
         "building QS within range",

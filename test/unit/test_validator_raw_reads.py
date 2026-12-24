@@ -555,7 +555,8 @@ def test_a_bad_value_is_reported_by_one_rule_at_most(path, value, switches, rule
 
 #: One row for each guard that keeps a suggestion from writing over a value that cannot
 #: be read: a path, a readable value that the suggestion replaces, and the switches that
-#: call for it. The suggestions for initial temperatures have no such guard.
+#: call for it. ``test_malformed_store_is_not_null`` tests the guard of the soil stores.
+#: The suggestions that take a temperature from the climate data have no such guard.
 REPAIRED = [
     ("sites[0].initial_states.grass.alb_id", 0.18, {}),
     ("sites[0].initial_states.dectr.lai_id", 4.0, {}),
@@ -574,6 +575,11 @@ REPAIRED = [
         f"{_ARCHETYPE}.setpoint_temperature_heating_air",
         20.0,
         _STEBBS | {f"{_SWITCHES}.setpoint": 2},
+    ),
+    (
+        f"{_SITE}.stebbs.convection_coefficient_wall_external",
+        7.0,
+        _STEBBS | {f"{_ARCHETYPE}.ratio_window_to_wall": 1.0},
     ),
 ]
 

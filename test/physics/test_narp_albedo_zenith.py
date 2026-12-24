@@ -1,8 +1,8 @@
 """The zenith variants of NARP reflect more as the sun gets lower.
 
-Aida (1982), Boundary-Layer Meteorology 23, 405-413, Figure 5: the albedo of the
-flat surface and of the canyon models is lowest with the sun high and rises
-steeply beyond 70 degrees from the zenith, with no peak in between.
+Aida (1982), Boundary-Layer Meteorology 23, 405-413, Figure 5a: the albedo of a
+flat surface is lowest with the sun high and rises without a peak in between,
+most steeply when the sun is low.
 """
 
 from conftest import TIMESTEPS_PER_DAY
@@ -30,8 +30,8 @@ def _run(config, weather, method):
 
 
 def _increase(zenith):
-    """Return the increase in albedo for the solar zenith angle in degrees."""
-    return 0.5e-16 * zenith**8
+    """Return the increase in albedo, none with the sun below the horizon."""
+    return (0.5e-16 * zenith**8).where(zenith < 90, 0.0)
 
 
 def test_albedo_rises_smoothly_as_the_sun_gets_lower(
@@ -51,7 +51,10 @@ def test_albedo_rises_smoothly_as_the_sun_gets_lower(
 
 
 def test_snow_albedo_stays_below_one(sample_config_loaded, sample_forcing_parsed):
-    """Bright snow under a low sun reflects no more than it receives."""
+    """Bright snow under a low sun reflects no more than it receives.
+
+    Some light arrives before sunrise and after sunset, without the increase.
+    """
     _, weather = sample_forcing_parsed(TIMESTEPS_PER_DAY)
     weather = weather.assign(Tair=-10.0, rain=0.0)
     config = sample_config_loaded.model_copy(deep=True)
@@ -67,7 +70,8 @@ def test_snow_albedo_stays_below_one(sample_config_loaded, sample_forcing_parsed
     varying = _run(config, weather, NARP_ZENITH)
 
     kdown, zenith = varying["SUEWS"]["Kdown"], varying["SUEWS"]["Zenith"]
-    day = (kdown > 0) & (zenith < 90)
+    day = kdown > 0
+    assert (zenith[day] >= 90).any()
     albedo = plain["snow"]["kup_PavedSnow"][day] / kdown[day]
     expected = albedo + _increase(zenith[day])
     assert expected.max() > 1 > expected.min()

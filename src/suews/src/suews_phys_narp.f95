@@ -386,8 +386,9 @@ CONTAINS
       !ZENITH=SOLAR_ZENITH(NARP_LAT,NARP_LONG,NARP_TZ,DTIME)
       !call NARP_cal_SunPosition(NARP_YEAR,DTIME,NARP_TZ,NARP_LAT,NARP_LONG,Alt,AZIMUTH,ZENITH)
 
-      ! Surfaces reflect more when the sun is low (Aida 1982): the increase in albedo
-      ! grows from 0 overhead to 0.2 near the horizon.
+      ! Surfaces reflect more when the sun is low (Aida 1982, Fig. 5): the increase in
+      ! albedo grows from 0 overhead to 0.2 near the horizon. The paper gives no
+      ! formula; the origin of this one is not known.
       IF (AlbedoChoice == 1 .AND. ZENITH_deg < 90.0D0) THEN
          albedo_zenith = 0.5D-16*ZENITH_deg**8
       ELSE

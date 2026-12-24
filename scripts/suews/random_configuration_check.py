@@ -2,11 +2,12 @@
 
 Ordinary tests use the sample site and a few variations of it, so a fault that
 needs an unusual combination of options, land cover and weather can stay silent.
-This script draws such combinations and checks three things for each run:
+This script draws such combinations and checks four things for each run:
 
 1. the radiation, heat and water budgets close;
 2. near-surface output is plausible, unless SUEWS itself calls that step doubtful;
-3. the run does not stop.
+3. no value in the main output group is missing or infinite;
+4. the run does not stop.
 
 It looks for errors that SUEWS does not report. Values that SUEWS does call
 doubtful are no fault here, but a run with many of them gets a line of its own.
@@ -70,6 +71,7 @@ STORAGE_FLUX = 1361.0  # W m-2, the sun above the atmosphere
 # Missing by design: cloud cover that was not used, the leaf area of a site without
 # plants, and the temperatures of DyOHM where another scheme runs.
 MAY_BE_MISSING = ("Fcld", "LAI", "Ts_")
+LOWEST_T2_WITH_RH2 = -200.0  # degC
 SPIN_UP_STEPS = 72  # six hours for the initial temperatures to settle
 MAX_ITERATIONS = 60  # passes for the surface temperature
 # The kernel's own statements that a step is doubtful. Other entries of its
@@ -154,25 +156,33 @@ KNOWN_FAULTS = (
         "cal_Stab",
     ),
     # The storage heat of STEBBS grows without bound where a site exchanges little
-    # heat with calm air.
+    # heat with the air: in a calm, or in light wind over a dense, smooth site.
     KnownFault(
         "run stopped",
         3230,
         lambda options: (
             options["storage"] == "stebbs"
             and options["fractions"][1] > 0
-            and options["lowest_wind"] <= 1.5
+            and (
+                options["lowest_wind"] <= 0.5
+                or (
+                    options["lowest_wind"] <= 1.5
+                    and options["roughness"] == "macdonald"
+                    and options["fractions"][1] >= 0.7
+                )
+            )
         ),
         "cal_Stab",
     ),
     # SPARTACUS gives the sunlight absorbed below tree crowns to the open ground.
-    # Where little ground is open, DyOHM turns it into a storage heat without bound.
+    # Where little ground is open, DyOHM, which STEBBS uses for all surfaces but
+    # buildings, turns it into a storage heat without bound.
     KnownFault(
         "run stopped",
         3215,
         lambda options: (
             options["radiation"] == "spartacus"
-            and options["storage"].startswith(("dyohm", "stebbs"))
+            and options["storage"] == "stebbs"
             and _open_ground_excess(options["fractions"]) >= 2.5
         ),
         "cal_Stab",
@@ -845,7 +855,10 @@ def check_output(
             )
 
     numbers = fluxes[[name for name in fluxes if not name.startswith(MAY_BE_MISSING)]]
-    missing = (~np.isfinite(numbers)).sum(axis=1).astype(float)
+    unknown = ~np.isfinite(numbers)
+    # Air this cold has no RH2. That T2 is wrong is for the check of T2 to say.
+    unknown["RH2"] &= ~(fluxes["T2"] < LOWEST_T2_WITH_RH2)
+    missing = unknown.sum(axis=1).astype(float)
     record("no value is missing", missing, 0.0, "missing values")
 
     # SUEWS keeps QN above -600 W m-2, which opens the radiation budget where the

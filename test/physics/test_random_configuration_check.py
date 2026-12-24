@@ -378,6 +378,17 @@ class RustPanic(BaseException):
     """What a panic of the bridge raises: not an ``Exception``."""
 
 
+def test_humidity_may_be_missing_only_in_impossible_cold(clean_run):
+    drawn, output, kernel_warnings = clean_run
+    missing = _plant(output, "SUEWS", "RH2", float("nan"))
+    failures = sweep.check_output(drawn, missing, kernel_warnings)
+    assert "no value is missing" in failures
+    cold = _plant(missing, "SUEWS", "T2", -300.0)
+    failures = sweep.check_output(drawn, cold, kernel_warnings)
+    assert "no value is missing" not in failures
+    assert "T2 near air temperature" in failures
+
+
 @pytest.mark.parametrize("stopped", [RuntimeError, RustPanic])
 def test_stopped_run_is_a_failure(monkeypatch, stopped):
     def stop(drawn):
@@ -510,12 +521,22 @@ KNOWN = [
         "run stopped",
         {
             "storage": "stebbs",
-            "roughness": "macdonald",
-            "frontal_area": "observed",
-            "fractions": TOWN,
+            "roughness": "fixed",
+            "fractions": SUBURB,
             "lowest_wind": 0.5,
         },
-        [{"storage": "ehc"}, {"fractions": LAKE}, {"lowest_wind": 2.0}],
+        [{"storage": "ehc"}, {"fractions": LAKE}, {"lowest_wind": 1.0}],
+    ),
+    (
+        3230,
+        "run stopped",
+        {
+            "storage": "stebbs",
+            "roughness": "macdonald",
+            "fractions": TOWN,
+            "lowest_wind": 1.2,
+        },
+        [{"roughness": "fixed"}, {"fractions": SUBURB}, {"lowest_wind": 2.0}],
     ),
     (
         3215,

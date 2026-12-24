@@ -15,6 +15,7 @@ from supy.data_model.validation.catalogue.required_input_rules import (
     REQUIRED_INPUT_RULES,
 )
 from supy.data_model.validation.model_judge import judge_model
+from supy.data_model.validation.required_fields import CONDUCTANCE_REQUIRED
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -707,3 +708,58 @@ def test_only_what_decides_whether_a_value_is_needed_can_hold_it_back(fault):
     named = {(path or "").removeprefix(f"{SITE}.") for _, path in _errors(data)}
     held = {path for path, deciders in NULLS.items() if fault in deciders}
     assert set(NULLS) - named == held
+
+
+@pytest.mark.parametrize("given", [{"value": 0}, ...], ids=["0", "left out"])
+@pytest.mark.parametrize("capacity", [None, ...], ids=["null", "left out"])
+@pytest.mark.parametrize(
+    ("schemes", "surface"),
+    [(EHC_SPARTACUS, "bldgs"), ({"model.physics.evapmethod": 1}, "grass")],
+    ids=["EHC with SPARTACUS", "Rutter"],
+)
+def test_the_capacity_is_needed_without_a_drainage_equation(
+    schemes, surface, capacity, given
+):
+    """Two schemes read it whatever the equation, so 0 or no equation is no excuse."""
+    block = f"{COVER}.{surface}.storage_drain_params"
+    data = sample_with({
+        **schemes,
+        f"{block}.drain_eq": given,
+        f"{block}.store_cap": capacity,
+        f"{block}.store_max": capacity,
+    })
+    assert _errors(data) == [("storage_capacity_present", f"{block}.store_cap")]
+    config = SUEWSConfig.from_dict(copy.deepcopy(data))
+    with pytest.raises(ValueError, match="store_cap"):
+        config.validate_for_engine()
+
+
+@pytest.mark.parametrize(
+    "option", ["net_radiation", "storage_heat", "evapmethod", "frontal_area_index"]
+)
+def test_drainage_equation_1_reads_the_capacity_beside_any_wrong_option(option):
+    data = sample_with({
+        f"model.physics.{option}": "none_such",
+        **_capacity("bldgs", 1, None, None),
+    })
+    path = f"{COVER}.bldgs.storage_drain_params.store_cap"
+    assert ("storage_capacity_present", path) in _errors(data)
+
+
+@pytest.mark.parametrize("gap", [None, ...], ids=["null", "left out"])
+@pytest.mark.parametrize(
+    ("block", "wrong", "others"),
+    [
+        ("conductance", "g_max", CONDUCTANCE_REQUIRED),
+        ("land_cover.grass.lai", "lai_max", LAI),
+    ],
+)
+def test_a_wrong_value_in_a_block_is_not_called_missing(block, wrong, others, gap):
+    """The others are named one by one: the block is not empty."""
+    missing = {f"{SITE}.{block}.{name}" for name in others if name != wrong}
+    data = sample_with({
+        **dict.fromkeys(missing, gap),
+        f"{SITE}.{block}.{wrong}": {"value": "abc"},
+    })
+    named = [path for rule, path in _errors(data) if rule in REQUIRED_INPUT_RULES]
+    assert sorted(named) == sorted(missing)

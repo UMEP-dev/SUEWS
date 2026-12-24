@@ -44,9 +44,10 @@ from ..required_fields import (
     ohm_coef_read,
 )
 from ..rules.engine_contract_kernels import storage_method
-from ..rules.typed_view import classify_entry, model_number, surface_fraction
+from ..rules.typed_view import classify_entry, surface_fraction
 from .emissions_rules import modelled_lai
 from .field_paths import field_paths, property_paths
+from .land_cover_rules import drain_equation
 from .rules_core import RulesRegistry, ValidationResult
 
 #: What the model asks these rules about: missing inputs of present surfaces,
@@ -400,16 +401,16 @@ def _reader(option: str, method: int | None) -> str:
 
 def _capacity_reader(view, name: str, params: Mapping[str, Any]) -> str | None:
     """Return why the run reads ``store_cap`` of a present surface, None if it does not."""
-    equation = model_number(classify_entry(params.get("drain_eq")).value)
-    if name != "water" and not equation:
-        # drainage_blocks_present or drainage_coefficients reports the block.
-        return None
+    if name != "water":
+        # Left out of a block that has other values, the equation is 0.
+        equation = drain_equation(params)
+        if equation is None or equation.state != "value":
+            # drainage_blocks_present or drainage_coefficients reports these.
+            return None
+        if equation.value == 1:
+            return "drainage equation 1 (drain_eq) reads it"
     if view.physics.code("evapmethod", 2) == RUTTER_EVAPORATION:
         return "the Rutter evaporation scheme (evapmethod 1) reads it"
-    if name == "water":
-        return None
-    if equation == 1:
-        return "drainage equation 1 (drain_eq) reads it"
     if (
         name == "bldgs"
         and view.physics.is_spartacus_enabled
@@ -441,7 +442,6 @@ def _when_capacity(view) -> bool:
         ),
     ),
     judges_alone=property_paths("land_cover.<surface>.storage_drain_params.store_cap"),
-    switch_paths=("model.physics.net_radiation", "model.physics.storage_heat"),
     when=_when_capacity,
     when_description=(
         "A surface other than water has an area (sfr > 0), or evapmethod is 1."
@@ -464,7 +464,7 @@ def validate_storage_capacity_present(context) -> list[ValidationResult]:
         for name, surface, _ in _present_surfaces(context, site, LAND_COVER_SURFACES):
             params = _section(surface, "storage_drain_params")
             states = _states(params or {}, ("store_cap", "store_max"))
-            if not params or len(states) < 2 or not _judged(context, states):
+            if params is None or len(states) < 2 or not _judged(context, states):
                 continue
             reader = _capacity_reader(view, name, params)
             if reader is not None:
@@ -533,8 +533,9 @@ def validate_co2_parameters_present(context) -> list[ValidationResult]:
     options also read the vehicle energy factor and the basis of the traffic
     rate. The options that model CO2 read the fuel and vehicle factors, the
     fossil fuel fractions and the bounds of metabolic CO2, and those among them
-    that model the biogenic flux also the CO2 point source. None has a default. A file that leaves them out can be loaded, but
-    not run, except that the point source must be given on loading too.
+    that model the biogenic flux also the CO2 point source. None has a default.
+    A file that leaves them out can be loaded, but not run, except that the
+    point source must be given on loading too.
     """
     fields = _co2_fields(resolve_emissions_code(context.view.physics.raw))
     results = []

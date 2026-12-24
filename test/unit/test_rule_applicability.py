@@ -82,6 +82,8 @@ WAIT_FOR_ALL_BUT = {
     "spartacus_geometry": {"stebbs.enabled"},
     "stebbs_required_parameters": {"stebbs.capacitance"},
     "stebbs_ten_minute_profiles_complete": {"stebbs.setpoint"},
+    # Only the buildings wait, unless drainage equation 1 reads the capacity.
+    "storage_capacity_present": {"net_radiation", "storage_heat"},
     "ten_minute_profile_keys": {"stebbs.enabled", "stebbs.setpoint"},
     "thermal_layers_positive": {"ehc_surface_coupling"},
 }

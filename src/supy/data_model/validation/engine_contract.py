@@ -31,6 +31,7 @@ from ..core.field_names import spellings_of
 from ..core.profile import TEN_MINUTE_PROFILE_PATHS
 from ..core.surface import strip_vertical_layer_cross_facet_keys_in_raw_config
 from .applicability import RuleApplicability, thaw_for_source_view
+from .catalogue.land_cover_rules import drain_equation
 from .catalogue.rules_core import (
     MAIN_PASS_LEVELS,
     STATIC_RULE_CATALOGUE,
@@ -464,12 +465,19 @@ def _surface_input_instances(site):
 
 
 def _storage_capacity_instances(site):
-    """Buildings alone may need their capacity for the roof and wall schemes."""
+    """Drainage equation 1 reads the capacity whatever the options say."""
     land = f"sites.{site.index}.properties.land_cover"
     for surface in LAND_COVER_SURFACES:
-        options = ("model.physics.evapmethod",)
-        if surface == "bldgs":
-            options += ("model.physics.net_radiation", "model.physics.storage_heat")
+        props = surface_properties(site, surface) or {}
+        equation = drain_equation(props.get("storage_drain_params"))
+        options: tuple[str, ...] = ()
+        if surface == "water" or equation is None or equation.value != 1:
+            options = ("model.physics.evapmethod",)
+            if surface == "bldgs":
+                options += (
+                    "model.physics.net_radiation",
+                    "model.physics.storage_heat",
+                )
         drain = f"{land}.{surface}.storage_drain_params"
         yield (
             (site.index, surface),

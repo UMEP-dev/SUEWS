@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from functools import lru_cache
+import dataclasses
 import logging
 from typing import Any
 
@@ -196,8 +197,13 @@ class _ReadableCopy:
         return True
 
     def _note_lost_capacity(self, container: Mapping[Any, Any], parent: str) -> None:
-        """Leave ``store_cap`` open where its stand-in ``store_max`` may be the loss."""
-        if parent.endswith(".storage_drain_params") and "store_max" not in container:
+        """Leave ``store_cap`` open where the loss may be what decides about it.
+
+        ``store_max`` stands in for it, and ``drain_eq`` says whether it is read.
+        """
+        if parent.endswith(".storage_drain_params") and not (
+            {"store_max", "drain_eq"} <= container.keys()
+        ):
             self._unspoken.add(f"{parent}.store_cap")
 
     def _drop_value(self, container: dict[Any, Any], key: Any, path: str) -> bool:
@@ -253,6 +259,10 @@ class _ReadableCopy:
         ]
         values = [self.document.pop(key) for key in unknown]
         return bool(unknown) and not any(isinstance(v, (Mapping, list)) for v in values)
+
+    def lost_part_of(self, path: str) -> bool:
+        """Return whether a field was set aside in the block at *path*."""
+        return any(f"{block}.".startswith(f"{path}.") for block in self._reduced)
 
     def speaks_for(self, path: str) -> bool:
         """Return whether what is missing at *path* in the copy is so in the document."""
@@ -313,6 +323,29 @@ def _ask(
     return found, refused
 
 
+def _each_value(issue: Issue, missing_paths: Collection[str]) -> list[Issue]:
+    """Name the values of a block one by one: the block has another, wrong value."""
+    # "<site>: <block> needs numbers for <values> when <what reads them>"
+    needs, _, reader = issue.message.partition(" when ")
+    site, _, _ = needs.partition(": ")
+    _, _, values = needs.partition(" needs numbers for ")
+    names = {value.partition(".")[0] for value in values.split(", ")}
+    block = f"{issue.yaml_path}."
+    return [
+        dataclasses.replace(
+            issue,
+            yaml_path=path,
+            message=(
+                f"{site}: {path.partition('.properties.')[2]} needs a number "
+                f"when {reader}"
+            ),
+        )
+        for path in sorted(missing_paths)
+        if path.startswith(block)
+        and path.removeprefix(block).partition(".")[0] in names
+    ]
+
+
 def missing_values_behind(
     document: dict[str, Any],
     refusal: ValidationError,
@@ -356,9 +389,15 @@ def missing_values_behind(
         )
         return []
     return [
-        issue
+        named
         for issue in found
-        if issue.code in ABSENT_FIELD_CODES
-        and was_missing(issue)
-        and readable.speaks_for(issue.yaml_path)
+        if issue.code in ABSENT_FIELD_CODES and was_missing(issue)
+        for named in (
+            _each_value(issue, missing_paths)
+            if issue.yaml_path not in missing_paths
+            and issue.rule_id in REQUIRED_INPUT_RULES
+            and readable.lost_part_of(issue.yaml_path)
+            else [issue]
+        )
+        if readable.speaks_for(named.yaml_path)
     ]

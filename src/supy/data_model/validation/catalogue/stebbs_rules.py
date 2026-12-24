@@ -196,7 +196,8 @@ def check_archetype_properties(context):
             given = None
             if context.model is not None:
                 properties = context.model.sites[site.index].properties
-                given = properties.building_archetype.model_fields_set
+                block = properties.building_archetype
+                given = getattr(block, "model_fields_set", None)
             for facet in ("wall", "roof"):
                 result = check_archetype_radiation_properties(
                     archetype_props, facet=facet, given=given

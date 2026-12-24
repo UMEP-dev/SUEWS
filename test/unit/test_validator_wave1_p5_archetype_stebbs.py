@@ -1286,7 +1286,7 @@ def test_loading_and_the_report_agree_on_the_heat_of_a_building(document, name):
     data = _example(document, changes)
     report = supy.validate_config(data, mode="dev", forcing="off")
     found = "\n".join(i.message for i in report.issues if i.rule_id == rule)
-    # The report reads the file and the model; both must point at the same field.
+    # The report reads the file and the model; the same error must not come twice.
     assert len([i for i in report.errors if i.rule_id == rule]) == bool(facts)
     try:
         SUEWSConfig.from_dict(data)
@@ -1300,6 +1300,16 @@ def test_loading_and_the_report_agree_on_the_heat_of_a_building(document, name):
             assert "occupants is" not in text
         else:
             assert all(fact in text for fact in facts), text
+
+
+def test_a_refused_sum_points_at_the_share_that_was_left_out(document):
+    """The file does not show that field, so the error must."""
+    name = "absorptivity_wall_external"
+    data = _example(document, {f"{_ARCH}.{name}": REMOVE})
+    (error,) = supy.validate_config(data, mode="dev", forcing="off").errors
+    assert error.yaml_path == f"sites[0].properties.building_archetype.{name}"
+    with pytest.raises(ValueError, match=rf"building_archetype\.{name}\n"):
+        SUEWSConfig.from_dict(data)
 
 
 def test_default_metabolism_is_judged_when_the_model_does_not_build(document):

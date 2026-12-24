@@ -406,6 +406,9 @@ LEFT_OUT = [
 ]
 
 
+LEFT_OUT_MARK = " (left out, so the default)"
+
+
 @pytest.mark.parametrize("rule, field, rest, other", LEFT_OUT)
 def test_a_value_that_is_left_out_counts_as_its_default(rule, field, rest, other):
     owner, block, name = field
@@ -418,8 +421,15 @@ def test_a_value_that_is_left_out_counts_as_its_default(rule, field, rest, other
 
     default = owner.model_fields[name].default
     default = getattr(default, "value", default)
-    assert found(...) == found(default)
-    assert found(...) != found(other)
+    left_out, written = found(...), found(default)
+    for finding, same in zip(left_out, written, strict=True):
+        # A finding may say that the value was left out, and point at it.
+        if LEFT_OUT_MARK in finding.message:
+            assert finding.path.endswith(f".{name}")
+            finding.message = finding.message.replace(LEFT_OUT_MARK, "")
+            finding.path = same.path
+    assert left_out == written
+    assert left_out != found(other)
 
 
 # -- A value that is empty or wrong ------------------------------------------

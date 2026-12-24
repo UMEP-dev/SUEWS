@@ -57,12 +57,12 @@ def test_qf_in_ohm_is_a_warning_and_can_run(edits: dict[str, Any]) -> None:
     assert found == [("WARNING", "scheme.coefficients_mismatch")]
     assert not [i for i in report.issues if i.severity == "ERROR"]
     [issue] = [i for i in report.issues if i.code == "scheme.coefficients_mismatch"]
-    assert "Q*+QF" in issue.message
+    assert "coefficients must have been fitted to Q*+QF" in issue.message
     if edits[STORAGE] == "dyohm_building":
         assert "except buildings" in issue.message
-        assert "ohm_inc_qf: exclude" in issue.suggested_value
+        assert "ohm_inc_qf: exclude" in issue.message
     else:
-        assert "include_qf: false" in issue.suggested_value
+        assert "include_qf: false" in issue.message
 
 
 @pytest.mark.parametrize(

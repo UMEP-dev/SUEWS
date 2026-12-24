@@ -133,13 +133,14 @@ def validate_model_option_dependencies(yaml_data: dict) -> List[ValidationResult
             parameter="storageheatmethod-ohmincqf",
             message=(
                 "storage_heat is ohm and ohm_inc_qf is include, so OHM is "
-                "driven by Q*+QF. The OHM coefficients in common use were "
-                "fitted to Q* alone; with them the storage heat flux is too "
-                "high where QF is large."
+                "driven by Q*+QF. Its coefficients must have been fitted to "
+                "Q*+QF. Those in common use were mostly fitted to Q* alone; "
+                "with them the storage heat flux is too high where QF is "
+                "large, so use storage_heat: {ohm: {include_qf: false}}."
             ),
             suggested_value=(
-                "Check that the OHM coefficients were fitted to Q*+QF. If "
-                "not, use storage_heat: {ohm: {include_qf: false}}."
+                "Use storage_heat: {ohm: {include_qf: false}} unless the "
+                "coefficients were fitted to Q*+QF."
             ),
         ))
 

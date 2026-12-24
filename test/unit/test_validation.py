@@ -2490,7 +2490,7 @@ def test_phase_b_storageheatmethod_ohmincqf_validation(registry):
     assert len(storage_results) == 1
     assert storage_results[0].status == "WARNING"
     assert "storage_heat is ohm and ohm_inc_qf is include" in storage_results[0].message
-    assert "{ohm: {include_qf: false}}" in storage_results[0].suggested_value
+    assert "{ohm: {include_qf: false}}" in storage_results[0].message
 
     # Test compatible combination: StorageHeatMethod=1 with OhmIncQf=0
     yaml_data_compatible = {

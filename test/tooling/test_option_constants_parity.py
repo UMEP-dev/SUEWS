@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # Python side: an Enum class name, or (class, field, {member: bound}) for an
 # option the data model keeps as a bounded integer field rather than an Enum.
 FAMILIES = (
+    ("NETRAD", "NetRadiationMethod", "NetRadiationMethod"),
     ("SHM", "StorageHeatMethod", "StorageHeatMethod"),
     ("OHM_QF", "OhmIncQf", "OhmIncQf"),
     ("DIAG", "DiagFlag", ("ModelControl", "diag_qs", {"off": "ge", "on": "le"})),

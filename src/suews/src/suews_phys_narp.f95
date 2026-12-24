@@ -39,7 +39,8 @@ MODULE module_phys_narp
    USE module_ctrl_error, ONLY: ErrorHint
    USE module_ctrl_type, ONLY: SUEWS_STATE
    USE module_ctrl_const_physconst, ONLY: C2K, sec_per_day, SBConst, arcsec_per_deg
-   USE module_ctrl_const_options, ONLY: SNOW_ENABLED
+   USE module_ctrl_const_options, ONLY: SNOW_ENABLED, NETRAD_LDOWN_SURFACE, &
+                                        NETRAD_LDOWN_CLOUD_SURFACE, NETRAD_LDOWN_AIR_SURFACE
    IMPLICIT NONE
 
    ! Source of incoming longwave radiation, decoded from NetRadiationMethod by
@@ -186,6 +187,19 @@ CONTAINS
          ldown_source_from_digit = LDOWN_NONE
       END SELECT
    END FUNCTION ldown_source_from_digit
+
+   ! Whether a NetRadiationMethod code names the surface variant of NARP, which
+   ! emits longwave at the surface temperature of the energy balance instead of
+   ! the NARP estimate from air temperature.
+   PURE LOGICAL FUNCTION is_narp_surface_variant(NetRadiationMethod)
+      INTEGER, INTENT(IN) :: NetRadiationMethod
+      SELECT CASE (NetRadiationMethod)
+      CASE (NETRAD_LDOWN_SURFACE, NETRAD_LDOWN_CLOUD_SURFACE, NETRAD_LDOWN_AIR_SURFACE)
+         is_narp_surface_variant = .TRUE.
+      CASE DEFAULT
+         is_narp_surface_variant = .FALSE.
+      END SELECT
+   END FUNCTION is_narp_surface_variant
 
    ! Raise fatal error 100 for an unusable NetRadiationMethod and set every
    ! RadMethod output to its sentinel, so a partly decoded code is never

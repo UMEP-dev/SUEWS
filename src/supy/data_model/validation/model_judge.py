@@ -88,7 +88,7 @@ def _block_fault(value: Any, kinds: frozenset[Any]) -> str | None:
         return None  # `_LiveDocument` looks at a list
     if isinstance(value, BaseModel) and not isinstance(value, RefValue):
         return None
-    return f"must be a block of settings, got {value!r}"
+    return f"must be a block of settings, got a {type(value).__name__}"
 
 
 def _value_fault(value: Any, kinds: frozenset[Any]) -> str | None:
@@ -97,7 +97,11 @@ def _value_fault(value: Any, kinds: frozenset[Any]) -> str | None:
         value = value.value
     if kinds & {int, float} and kinds <= {int, float, NoneType, RefValue}:
         if isinstance(value, bool) or not isinstance(value, (Real, NoneType)):
-            return f"must be a number, got {value!r}"
+            # The text of a wrapper is only the value in it.
+            shown = (
+                f"RefValue({value!r})" if isinstance(value, RefValue) else repr(value)
+            )
+            return f"must be a number, got {shown}"
     elif value is pd.NA:
         return f"must be a value, got {value!r}"
     return None
@@ -159,7 +163,9 @@ class _LiveDocument:
         if value is None:
             return None
         if isinstance(value, RefValue) or not isinstance(value, BaseModel):
-            self.unreadable[path] = f"must be a block of settings, got {value!r}"
+            self.unreadable[path] = (
+                f"must be a block of settings, got a {type(value).__name__}"
+            )
             return dict.fromkeys(wanted)
         block = {}
         for name, sub in wanted.items():

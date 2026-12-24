@@ -263,8 +263,10 @@ def test_an_object_with_a_value_is_not_a_number_also_without_loading(value):
     loaded = SUEWSConfig.from_dict(sample_with(WATERING))
     config = SUEWSConfig.from_df_state(loaded.to_df_state())
     config.sites[0].properties.irrigation.daywat.sunday = value
-    with pytest.raises(ValueError, match=r"daywat\.sunday must be a number"):
+    shown = "RefValue(1.0)" if isinstance(value, RefValue) else repr(value)
+    with pytest.raises(ValueError) as refused:
         config.validate_for_engine()
+    assert f"daywat.sunday must be a number, got {shown}" in str(refused.value)
 
 
 @pytest.mark.parametrize("placeholder", ["TBD", True, [1], {"value": "TBD"}])

@@ -4228,15 +4228,22 @@ class SUEWSConfig(DataModelBase):
             if name not in summary["sites_with_issues"]:
                 summary["sites_with_issues"].append(name)
 
-    def validate_non_null_ref_values(self, _path: str = "") -> None:
-        """Check non-optional values and consumed conditional inputs at handoff."""
+    def validate_non_null_ref_values(
+        self, _path: str = "", *, at_handoff: bool = False
+    ) -> None:
+        """Check non-optional values and consumed conditional inputs.
+
+        With *at_handoff*, also refuse a value or block of the wrong kind. The
+        report leaves those to the check of the fields: it accepts a block that
+        is still the mapping of the file, which the engine cannot use.
+        """
         self._rebind_irrigation_owner_refs()
         super().validate_non_null_ref_values(_path)
         null_findings: list[RuleFinding] = [
             *(
                 _finding_from_issue_dict(issue["rule_id"], issue)
                 for issue in (
-                    *self._iter_scheme_null_issues(at_handoff=True),
+                    *self._iter_scheme_null_issues(at_handoff=at_handoff),
                     *self._iter_snow_input_issues(),
                 )
             ),
@@ -4447,7 +4454,7 @@ class SUEWSConfig(DataModelBase):
                 "SUEWSConfig.from_yaml())."
             )
 
-        self.validate_non_null_ref_values()
+        self.validate_non_null_ref_values(at_handoff=True)
         self.validate_land_cover_fractions()
         self.validate_soil_depths()
         self.validate_active_veg_lai_max()

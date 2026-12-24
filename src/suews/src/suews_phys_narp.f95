@@ -303,7 +303,7 @@ CONTAINS
 
       !INTERNAL FIELDS
       ! TemP_K = air temperature in K
-      ! ZENITH = solar zenith angle
+      ! albedo_zenith = increase in albedo with solar zenith angle
       ! albedo_snowfree = surface albedo
       ! EMIS0 = surface emissivity
       ! LUPCORR = correction for surface heating by kdown (W/m2)
@@ -363,7 +363,7 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(nsurf) :: Tsurf_ind_nosnow
       REAL(KIND(1D0)), DIMENSION(nsurf) :: lup_ind_snow
 
-      REAL(KIND(1D0)) :: Temp_K, ZENITH, QSTAR, QSTAR_SNOW, KUP_SNOW, LUP_SNOW
+      REAL(KIND(1D0)) :: Temp_K, albedo_zenith, QSTAR, QSTAR_SNOW, KUP_SNOW, LUP_SNOW
       REAL(KIND(1D0)) :: TSURF_SNOW_K, TSURF_SNOW_C, KUP, LUP, TSURF_K, TSURF_C
       REAL(KIND(1D0)) :: EMIS0
       REAL(KIND(1D0)) :: LUPCORR, SIGMATK4, KDOWN_HR
@@ -385,7 +385,15 @@ CONTAINS
       ! Sun postition is now calculated in the main loop, FL
       !ZENITH=SOLAR_ZENITH(NARP_LAT,NARP_LONG,NARP_TZ,DTIME)
       !call NARP_cal_SunPosition(NARP_YEAR,DTIME,NARP_TZ,NARP_LAT,NARP_LONG,Alt,AZIMUTH,ZENITH)
-      ZENITH = ZENITH_deg*DEG2RAD
+
+      ! Surfaces reflect more when the sun is low (Aida 1982, Fig. 5): the increase in
+      ! albedo grows from 0 overhead to 0.2 near the horizon. The paper gives no
+      ! formula; the origin of this one is not known.
+      IF (AlbedoChoice == 1 .AND. ZENITH_deg < 90.0D0) THEN
+         albedo_zenith = 0.5D-16*ZENITH_deg**8
+      ELSE
+         albedo_zenith = 0.0D0
+      END IF
 
       !===================================================================================
       !Calculate radiation for each sub-surface
@@ -426,11 +434,7 @@ CONTAINS
          !-------SNOW FREE SURFACE--------------------------
 
          !NARP
-         IF (AlbedoChoice == 1 .AND. 180*ZENITH/ACOS(0.0) < 90) THEN
-            albedo_snowfree = ALB(is) + 0.5E-16*(180*ZENITH/ACOS(0.0))**8 !AIDA 1982
-         ELSE
-            albedo_snowfree = ALB(is)
-         END IF
+         albedo_snowfree = MIN(ALB(is) + albedo_zenith, 1.0D0)
          EMIS0 = EMIS(is)
 
          !Upward longwave radiation
@@ -471,11 +475,7 @@ CONTAINS
          !======================================================================
          !Snow related parameters if snow pack existing
          IF (SnowFrac(is) > 0) THEN
-            IF (AlbedoChoice == 1 .AND. 180*ZENITH/ACOS(0.0) < 90) THEN
-               albedo_snow = SnowAlb + 0.5E-16*(180*ZENITH/ACOS(0.0))**8 !AIDA 1982
-            ELSE
-               albedo_snow = SnowAlb
-            END IF
+            albedo_snow = MIN(SnowAlb + albedo_zenith, 1.0D0)
 
             KUP_SNOW = (albedo_snow*(SnowFrac(is) - SnowFrac(is)*IceFrac(is)) + albedo_snowfree*SnowFrac(is)*IceFrac(is))*KDOWN
 

@@ -605,12 +605,12 @@ def test_an_option_that_moved_is_reported_where_it_was_written():
             "field.spelling_clash",
             "model.physics.storage_heat_method",
         ),
-        (
-            "option_dependencies",
-            "scheme.incompatible",
-            "model.physics.storage_heat_method.ohm.include_qf",
-        ),
     ]
+    assert [
+        (issue.severity, issue.yaml_path)
+        for issue in report.issues
+        if issue.code == "scheme.coefficients_mismatch"
+    ] == [("WARNING", "model.physics.storage_heat_method.ohm.include_qf")]
 
 
 #: By case: the label, the part under ``model.physics``, and where the wrong value is.

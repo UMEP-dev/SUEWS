@@ -150,6 +150,18 @@ KNOWN_FAULTS = (
         ),
         "cal_Stab",
     ),
+    # The storage heat of STEBBS grows without bound where a dense site exchanges
+    # little heat with the air.
+    KnownFault(
+        "run stopped",
+        3230,
+        lambda options: (
+            options["storage"] == "stebbs"
+            and options["roughness"] == "macdonald"
+            and options["fractions"][1] >= 0.7
+        ),
+        "cal_Stab",
+    ),
     # The wind profile keeps a gust speed in calm unstable air.
     KnownFault(
         "U10 in unstable air", 3195, lambda options: options["weather"] == "calm"

@@ -1,4 +1,4 @@
-"""Ground absorption and building residuals through the compiled SPARTACUS routine."""
+"""Ground absorption and the budget of each surface through the compiled SPARTACUS routine."""
 
 from pathlib import Path
 import subprocess
@@ -294,8 +294,8 @@ def test_longwave_opposes_a_temperature_difference_the_solver_cannot_see(ground_
     """A warm open ground beside cool trees loses more longwave, the trees less.
 
     The solver knows only the mean ground temperature, which is the same in both
-    runs. Before, a windy site with paving and trees ran away along this
-    difference and stopped the run (GH#3133).
+    runs. If the open ground alone held the ground longwave, a windy site with
+    paving and trees would run away along this difference and stop (GH#3133).
     """
     fractions = np.array([0.3, 0.2, 0.0, 0.5, 0.0, 0.0, 0.0])
     even = ground_radiation(fractions, incoming=0.0, temperature=10.0)

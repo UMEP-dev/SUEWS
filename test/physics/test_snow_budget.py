@@ -177,12 +177,10 @@ class SnowRun:
             )
         return total
 
-    def area_weighted(self, prefix: str, exclude_water: bool = False) -> pd.Series:
+    def area_weighted(self, prefix: str) -> pd.Series:
         """Area- and snow-fraction-weighted sum of a snow-group per-surface variable."""
         total = pd.Series(0.0, index=self.snow.index)
         for surf in SURFACES:
-            if exclude_water and surf == "Water":
-                continue
             total += (
                 self.snow[f"{prefix}_{surf}"]
                 * self.sfr[surf]
@@ -310,25 +308,35 @@ def test_snowpack_accumulates_across_timesteps(run: SnowRun):
 
 @pytest.mark.core
 def test_grid_swe_is_area_weighted_sum_of_surface_packs(run: SnowRun):
-    """``SUEWS.SWE`` must aggregate every land-cover pack, not only the last one.
+    """``SUEWS.SWE`` must aggregate every land-cover pack, open water included.
 
     Regression: ``swe`` was re-zeroed inside the per-surface loop of
-    ``SUEWS_cal_snow`` so the grid column only ever carried the water surface.
-    ``SnowCalc`` accumulates ``SWE`` over the non-water surfaces (the water
-    branch keeps its own book-keeping), so the identity is checked against the
-    non-water sum.
+    ``SUEWS_cal_snow`` so the grid column only ever carried the water surface;
+    later the water surface was the one left out (gh#3248).
     """
     grid = run.suews["SWE"]
-    rebuilt = run.area_weighted_pack(exclude_water=True)
+    rebuilt = run.area_weighted_pack(exclude_water=False)
 
     assert grid[run.on_days(DAY_HOLD)].max() > SNOWFALL_TOTAL_MM * 0.5
     np.testing.assert_allclose(grid, rebuilt, rtol=0, atol=1e-9)
 
     # The melt-water store aggregates the same way.
     store_grid = run.suews["MeltWStore"]
-    store_rebuilt = run.area_weighted("MwStore", exclude_water=True)
+    store_rebuilt = run.area_weighted("MwStore")
     assert store_grid[run.on_days(*DAYS_MELT)].max() > 0.0
     np.testing.assert_allclose(store_grid, store_rebuilt, rtol=0, atol=1e-9)
+
+    # Both have to show the water's part, so that the check cannot pass without it.
+    assert run.snow["SWE_Water"].max() > 0.0
+    assert run.snow["MwStore_Water"].max() > 0.0
+
+    # The two totals change by the reported change in snow.
+    np.testing.assert_allclose(
+        (grid + store_grid).diff().iloc[1:],
+        run.suews["SnowCh"].iloc[1:],
+        rtol=0,
+        atol=1e-9,
+    )
 
 
 # Conservation --------------------------------------------------------------

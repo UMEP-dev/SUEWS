@@ -298,6 +298,9 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
     "scheme.unknown_name": (
         "Physics option specifies an unrecognised scheme name or code."
     ),
+    "scheme.unsuited_site": (
+        "Selected option was derived for a kind of site that this one is not."
+    ),
     "site.duplicate_gridiv": (
         "Two or more configured sites share the same effective gridiv "
         "identifier."

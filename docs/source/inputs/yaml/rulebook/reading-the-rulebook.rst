@@ -45,7 +45,7 @@ Counts include both configuration checks and diagnostics.
      - no
    * - :bdg-info:`Advisory`
      - Scientific guidance; never blocks a run.
-     - 26
+     - 27
      - no
      - no
 

@@ -910,7 +910,7 @@ _PAGE_LABELS: tuple[str, ...] = (
 # unique, ASCII-only). Machine ``rule_id`` values and ``validation-rule-*``
 # anchors stay unchanged for JSON/CLI report compatibility.
 _RULE_TITLES: dict[str, str] = {
-    # --- model.rst (18)
+    # --- model.rst (19)
     "schema_completeness": "Configuration completeness",
     "site_gridiv_unique": "Unique site identifiers",
     "pydantic_model": "Field types and value limits",
@@ -925,6 +925,7 @@ _RULE_TITLES: dict[str, str] = {
     "physics_params": "Required physics options",
     "option_dependencies": "Compatible physics options",
     "physics_scheme_fields_present": "Physics scheme fields set",
+    "heat_roughness_without_buildings": "Heat roughness option without buildings",
     "experimental_features": "Experimental schemes in use",
     "backend_readiness": "Simulation engine available",
     "critical_physics_nulls": "Physics options not left empty",

@@ -56,6 +56,7 @@ SNOW_WATER_TOLERANCE = 1e-4  # mm per timestep ...
 WATER_DRIFT = 5e-3  # ... and mm over the run, so that small errors cannot add up
 # Near-surface limits: wide enough for any weather this script draws.
 T2_DEPARTURE = 20.0  # K from the forcing air temperature
+T2_COLD_MARGIN = 4.0  # K below it, up to which SUEWS never warns
 WIND_RATIO = 3.0  # 10 m wind over forcing wind ...
 WIND_FLOOR = 1.5  # ... plus this much, because calm runs keep a convective wind [m s-1]
 GUST_U10 = 5.0  # m s-1, more than the gust speed adds in calm unstable air
@@ -63,6 +64,7 @@ LATENT_HEAT = 2.5e6  # J kg-1, of condensing vapour
 VAPOUR_GAS_CONSTANT = 461.5  # J kg-1 K-1
 DRYNESS_MARGIN = 1.5  # RH2 below zero over what the dew alone explains
 TURBULENT_FLUX = 3000.0  # W m-2; wet walls and trees reach 1700 in a dry gale
+STORAGE_FLUX = 1361.0  # W m-2, the sun above the atmosphere
 SPIN_UP_STEPS = 72  # six hours for the initial temperatures to settle
 MAX_ITERATIONS = 60  # passes for the surface temperature
 # The kernel's own statements that a step is doubtful. Other entries of its
@@ -127,22 +129,14 @@ KNOWN_FAULTS = (
         ),
     ),
     # DyOHM coefficients have no limit above the wind speeds they were fitted for.
-    *(
-        KnownFault(
-            check,
-            3194,
-            lambda options: (
-                options["storage"].startswith("dyohm")
-                and options["weather"] == "windy"
-                and options["fractions"][1] > 0
-            ),
-        )
-        for check in (
-            "T2 near air temperature",
-            "RH2 within 0-100 %",
-            "QH within range",
-            "QE within range",
-        )
+    KnownFault(
+        "building QS within range",
+        3194,
+        lambda options: (
+            options["storage"].startswith("dyohm")
+            and options["weather"] == "windy"
+            and options["fractions"][1] > 0
+        ),
     ),
     # The modelled frontal area of buildings is far too low, and the macdonald
     # roughness length of a dense site then falls to almost zero.
@@ -598,9 +592,13 @@ class DoubtfulSteps:
         cls,
         times: pd.DatetimeIndex,
         iterations: pd.Series,
+        departure: pd.Series,
         kernel_warnings: pd.DataFrame,
     ) -> DoubtfulSteps:
-        """Read them from the warning log and from the number of passes."""
+        """Read them from the warning log and from the number of passes.
+
+        ``departure`` is that of T2 from the forcing air temperature [K].
+        """
         logged = pd.DatetimeIndex(kernel_warnings["datetime"])
         messages = kernel_warnings["message"].str
 
@@ -610,8 +608,10 @@ class DoubtfulSteps:
         converged = (iterations < MAX_ITERATIONS).to_numpy() & ~warned(NOT_CONVERGED)
         judged = converged & (np.arange(len(times)) >= SPIN_UP_STEPS)
         t2_judged = judged & ~warned(T2_WARNING)
-        if len(logged) >= WARNING_LOG_SIZE:  # later warnings about T2 are missing
-            t2_judged &= np.asarray(times < logged.max())
+        if len(logged) >= WARNING_LOG_SIZE:
+            # Later warnings are missing: leave out where T2 could have got one.
+            candidate = (departure < -T2_COLD_MARGIN) | (departure > T2_DEPARTURE)
+            t2_judged &= np.asarray(times < logged.max()) | ~candidate.to_numpy()
         return cls(converged, judged, t2_judged)
 
 
@@ -644,12 +644,26 @@ def _too_much_dew(values: pd.DataFrame, weather: pd.DataFrame) -> pd.Series:
 
 def _check_near_surface(
     drawn: Configuration,
-    fluxes: pd.DataFrame,
+    output: pd.DataFrame,
     steps: DoubtfulSteps,
     record: Callable[[str, pd.Series, float, str], None],
 ) -> None:
     """Judge near-surface output in the steps that SUEWS does not call doubtful."""
+    fluxes, debug = output["SUEWS"], output["debug"]
     weather = drawn.forcing.set_index(fluxes.index)
+    # A storage heat flux beyond anything the sun can supply (#3194) is a fault of
+    # its own. What follows from it counts no more, except for a missing value.
+    storage = debug["QS_Bldgs"] if drawn.fractions[1] > 0 else 0.0 * fluxes["QS"]
+    record("building QS within range", storage[steps.judged], STORAGE_FLUX, "W m-2")
+    runaway = (storage.abs() > STORAGE_FLUX) & steps.judged
+    follows = runaway.cummax()
+
+    def record_unless_runaway(
+        name: str, error: pd.Series, limit: float, unit: str
+    ) -> None:
+        excused = follows[error.index] & error.notna()
+        record(name, error.where(~excused, 0.0), limit, unit)
+
     values = fluxes[steps.judged]
     ceiling = WIND_RATIO * weather["U"][steps.judged] + WIND_FLOOR
     excess = values["U10"] - values["U10"].clip(0.0, ceiling)
@@ -660,11 +674,13 @@ def _check_near_surface(
     record("U10 in unstable air", excess.where(gust, 0.0), 1e-6, unit)
     record("U10 near forcing wind", excess.where(~gust, 0.0), 1e-6, unit)
     for flux in ("QH", "QE"):
-        record(f"{flux} within range", values[flux], TURBULENT_FLUX, "W m-2")
+        record_unless_runaway(
+            f"{flux} within range", values[flux], TURBULENT_FLUX, "W m-2"
+        )
     # RH2 follows from T2, so a warning about T2 covers both. SUEWS warns beyond
     # the same limit: this check fails when that warning is missing.
     values = fluxes[steps.t2_judged]
-    record(
+    record_unless_runaway(
         "T2 near air temperature",
         values["T2"] - weather["Tair"][steps.t2_judged],
         T2_DEPARTURE,
@@ -673,7 +689,7 @@ def _check_near_surface(
     excess = values["RH2"] - values["RH2"].clip(0.0, 100.0)
     dew = _too_much_dew(values, weather[steps.t2_judged])
     record("RH2 with too much dew", excess.where(dew, 0.0), 1e-6, "%")
-    record("RH2 within 0-100 %", excess.where(~dew, 0.0), 1e-6, "%")
+    record_unless_runaway("RH2 within 0-100 %", excess.where(~dew, 0.0), 1e-6, "%")
 
 
 def describe_doubtful(
@@ -681,18 +697,21 @@ def describe_doubtful(
 ) -> str:
     """Say how much of a run SUEWS calls doubtful, or nothing if it is little."""
     fluxes = output["SUEWS"]
-    steps = DoubtfulSteps.find(fluxes.index, output["debug"]["iter"], kernel_warnings)
+    departure = fluxes["T2"] - drawn.forcing["Tair"].to_numpy()
+    steps = DoubtfulSteps.find(
+        fluxes.index, output["debug"]["iter"], departure, kernel_warnings
+    )
     settled = len(fluxes) - SPIN_UP_STEPS
     parts = []
     unconverged = settled - int(steps.judged.sum())
     if unconverged > UNCONVERGED_SHARE * settled:
         parts.append(f"{unconverged} of {settled} steps did not converge")
-    departure = (fluxes["T2"] - drawn.forcing["Tair"].to_numpy()).iloc[SPIN_UP_STEPS:]
-    far = int((departure.abs() > T2_DEPARTURE).sum())
-    if far:
-        largest = departure[departure.abs().idxmax()]
+    doubted = departure[steps.judged & ~steps.t2_judged]
+    if len(doubted):
+        largest = doubted[doubted.abs().idxmax()]
         parts.append(
-            f"T2 as far as {largest:.1f} K from the air temperature ({far} steps)"
+            f"T2 as far as {largest:.1f} K from the air temperature, "
+            f"not judged in {len(doubted)} steps"
         )
     return "; ".join(parts)
 
@@ -746,6 +765,7 @@ def _check_water(
         - fluxes["RO"]
         - fluxes["ROSoil"] * (1 - fractions[6])
     )
+    # The first step has no earlier output to compare with.
     error = (stored.diff() - supplied).iloc[1:]
     tolerance = WATER_TOLERANCE
     if snow:
@@ -782,7 +802,8 @@ def check_output(
         if share > 0
     ]
     failures: dict[str, str] = {}
-    steps = DoubtfulSteps.find(fluxes.index, debug["iter"], kernel_warnings)
+    departure = fluxes["T2"] - drawn.forcing["Tair"].to_numpy()
+    steps = DoubtfulSteps.find(fluxes.index, debug["iter"], departure, kernel_warnings)
 
     def record(name: str, error: pd.Series, limit: float, unit: str) -> None:
         # A missing value fails too: ~(x <= limit) is true for NaN.
@@ -819,7 +840,7 @@ def check_output(
             record(f"surfaces sum to {flux}", error, FLUX_TOLERANCE, "W m-2")
 
     _check_water(drawn, output, present, record)
-    _check_near_surface(drawn, fluxes, steps, record)
+    _check_near_surface(drawn, output, steps, record)
     return failures
 
 
@@ -888,14 +909,20 @@ def check_seeds(seeds: Iterable[int], jobs: int) -> Iterator[SeedResult]:
             except BrokenProcessPool:
                 unfinished.append(seed)
     # One dead process ends the whole pool: repeat the rest one by one.
+    repeated = False
     for seed in unfinished:
         with pool(1) as worker:
             try:
                 yield worker.submit(check_seed, seed).result()
             except BrokenProcessPool:
+                repeated = True
                 options = draw_configuration(seed).options
                 died = {"run stopped": "the process of this run died"}
                 yield SeedResult(seed, options, died)
+    if unfinished and not repeated:
+        first, last = unfinished[0], unfinished[-1]
+        died = f"a process died in one of the seeds {first} to {last}, but in none run alone"
+        yield SeedResult(first, {}, {"run stopped": died})
 
 
 def known_issues(options: dict, check: str, detail: str = "") -> list[int]:

@@ -324,6 +324,39 @@ def test_full_warning_log_leaves_only_later_temperature_and_humidity_open(clean_
     assert set(sweep.check_output(drawn, wind, full)) == {"U10 near forcing wind"}
 
 
+@pytest.mark.parametrize(
+    ("column", "offset", "check"),
+    [
+        ("RH2", -500.0, "RH2 within 0-100 %"),
+        ("RH2", float("nan"), "RH2 within 0-100 %"),
+        ("T2", float("nan"), "T2 near air temperature"),
+    ],
+)
+def test_full_warning_log_hides_no_step_that_could_not_get_a_warning(
+    clean_run, column, offset, check
+):
+    """SUEWS warns only when T2 is far from the air temperature."""
+    drawn, output, _ = clean_run
+    full = _warnings(output, "note", range(sweep.WARNING_LOG_SIZE))
+    broken = _plant(output, "SUEWS", column, offset)
+    assert set(sweep.check_output(drawn, broken, full)) == {check}
+
+
+def test_what_follows_from_a_runaway_storage_heat_flux_is_no_second_fault(snow_run):
+    drawn, output, kernel_warnings = snow_run
+    assert drawn.fractions[1] > 0
+    broken = _plant(output, "debug", "QS_Bldgs", 5000.0, position=-20)
+    broken = _plant(broken, "SUEWS", "T2", -300.0)
+    found = {"building QS within range"}
+    assert set(sweep.check_output(drawn, broken, kernel_warnings)) == found
+    # Before the runaway, and for a missing value, the checks still count.
+    early = _plant(broken, "SUEWS", "T2", -300.0, position=-30)
+    late = _plant(broken, "SUEWS", "T2", float("nan"))
+    for case in (early, late):
+        failures = sweep.check_output(drawn, case, kernel_warnings)
+        assert set(failures) == found | {"T2 near air temperature"}
+
+
 def test_stopped_run_is_a_failure(monkeypatch):
     def stop(drawn):
         raise RuntimeError("kernel stopped")
@@ -383,6 +416,25 @@ def test_run_that_kills_its_process_is_named(monkeypatch):
     assert results == {1: {}, 2: {"run stopped": "the process of this run died"}, 3: {}}
 
 
+def _die_once(seed):
+    """Stand in for ``check_seed``: seed 2 kills its process the first time only."""
+    marker = Path(os.environ["DIED_ONCE"])
+    if seed == 2 and not marker.exists():
+        marker.touch()
+        os._exit(1)
+    return sweep.SeedResult(seed, {}, {})
+
+
+def test_process_that_dies_only_once_is_reported(monkeypatch, tmp_path):
+    monkeypatch.setenv("DIED_ONCE", str(tmp_path / "died"))
+    monkeypatch.setattr(sweep, "check_seed", _die_once)
+    failures = [
+        found.failures for found in sweep.check_seeds([1, 2, 3], 1) if found.failures
+    ]
+    assert len(failures) == 1
+    assert "in none run alone" in failures[0]["run stopped"]
+
+
 # For each known fault: a check, a configuration that its issue describes, and
 # single changes that take the configuration out of it.
 FOREST = [0.1, 0.0, 0.5, 0.0, 0.4, 0.0, 0.0]
@@ -411,7 +463,7 @@ KNOWN = [
     ),
     (
         3194,
-        "QH within range",
+        "building QS within range",
         {"storage": "dyohm", "weather": "windy", "fractions": TOWN},
         [{"storage": "ohm"}, {"weather": "as is"}, {"fractions": LAKE}],
     ),

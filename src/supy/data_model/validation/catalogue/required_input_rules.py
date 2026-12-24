@@ -68,13 +68,21 @@ _VEGETATED = ("dectr", "evetr", "grass")
 _CODES = ("field.missing", "field.needed_by_scheme")
 
 
-def _states(block: Mapping[str, Any], fields: Iterable[str]) -> dict[str, str]:
-    """Return how each of the *fields* without a value is written in *block*."""
+def _states(
+    context, block: Mapping[str, Any], fields: Iterable[str]
+) -> dict[str, str]:
+    """Return how each of the *fields* without a value is written in *block*.
+
+    In a document the check of its type names a value with only a ``ref``.
+    """
+    without = {"missing", "null"}
+    if context.model is not None:
+        without.add("placeholder")
     states = {}
     for field in fields:
         entry = read_renamed_key(block, field, default=_ABSENT)
         state = classify_entry(entry, present=entry is not _ABSENT).state
-        if state in {"missing", "null", "placeholder"}:
+        if state in without:
             states[field] = state
     return states
 
@@ -86,7 +94,7 @@ def _judged(context, states: Mapping[str, str]) -> list[str]:
 
 
 def _block_states(
-    parent: Mapping[str, Any], name: str, fields: Collection[str]
+    context, parent: Mapping[str, Any], name: str, fields: Collection[str]
 ) -> dict[str, str]:
     """Return :func:`_states` of the block *name*, all null where it is null.
 
@@ -97,12 +105,12 @@ def _block_states(
         return {}
     if section.state == "null":
         return dict.fromkeys(fields, "null")
-    return _states(section.mapping or {}, fields)
+    return _states(context, section.mapping or {}, fields)
 
 
 def _missing(context, block: Mapping[str, Any], fields: Iterable[str]) -> list[str]:
     """Return the *fields* of *block* that are missing."""
-    return _judged(context, _states(block, fields))
+    return _judged(context, _states(context, block, fields))
 
 
 def _section(parent: Mapping[str, Any], name: str) -> Mapping[str, Any] | None:
@@ -142,7 +150,7 @@ def _block_findings(
     several fields are missing.
     """
     name = path.rpartition(".")[2]
-    states = _block_states(parent, name, table)
+    states = _block_states(context, parent, name, table)
     missing = _judged(context, states)
     null = read_section(parent, name).state == "null"
     if missing and (null or 1 < len(states) == len(table)):
@@ -368,7 +376,7 @@ def validate_ohm_coefficients_present(context) -> list[ValidationResult]:
             states = {
                 f"{season}.{term}": state
                 for season in OHM_COEF_SEASONS
-                for term, state in _block_states(block, season, OHM_COEF_TERMS).items()
+                for term, state in _block_states(context, block, season, OHM_COEF_TERMS).items()
             }
             missing = _judged(context, states)
             if missing and len(states) == len(OHM_COEF_SEASONS) * len(OHM_COEF_TERMS):
@@ -472,7 +480,7 @@ def validate_storage_capacity_present(context) -> list[ValidationResult]:
     for site in view.sites:
         for name, surface, _ in _present_surfaces(context, site, LAND_COVER_SURFACES):
             params = _section(surface, "storage_drain_params")
-            states = _states(params or {}, ("store_cap", "store_max"))
+            states = _states(context, params or {}, ("store_cap", "store_max"))
             if params is None or len(states) < 2 or not _judged(context, states):
                 continue
             # Left out of a block that has other values, the equation is 0. With a

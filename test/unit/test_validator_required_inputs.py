@@ -882,3 +882,49 @@ def test_a_value_with_only_a_ref_does_not_hide_what_is_missing_elsewhere():
     ])
     refused = {path for rule, path in errors if rule == "pydantic_model"}
     assert f"{SITE}.conductance.kmax" in refused
+
+
+def test_two_faults_that_a_rule_reports_at_one_path_stay_two():
+    """``snow_initial_states_range`` names every value at the block around it."""
+    data = sample_with({
+        "model.physics.snow": "enabled",
+        "sites[0].initial_states.paved.snowdens": None,
+        "sites[0].initial_states.dectr.snowwater": None,
+    })
+    report = validate_config(data, forcing="off", mode="dev")
+    named = [i for i in report.errors if i.rule_id == "snow_initial_states_range"]
+    assert {i.message.partition(" (None)")[0].split()[-1] for i in named} == {
+        "initial_states.paved.snowdens",
+        "initial_states.dectr.snowwater",
+    }
+
+
+@pytest.mark.parametrize(
+    ("block", "written"),
+    [
+        (f"{SITE}.conductance", ...),
+        (f"{COVER}.water.ohm_coef", ...),
+        (f"{COVER}.grass.lai", ...),
+        (f"{COVER}.grass.lai", {"ref": {"desc": "x"}}),
+    ],
+)
+def test_a_missing_block_is_not_followed_by_a_warning_for_each_value(block, written):
+    report = validate_config(sample_with({block: written}), forcing="off")
+    below = [i for i in report.issues if str(i.yaml_path).startswith(block)]
+    assert [i.yaml_path for i in below if "lai_power" not in i.yaml_path] == [block]
+    assert all(i.severity == "ERROR" for i in below)
+
+
+def test_a_value_with_only_a_ref_is_not_counted_as_missing():
+    """The check of its type refuses it; the others of the block are named one by one."""
+    block = f"{SITE}.conductance"
+    errors = _errors(sample_with({block: {"kmax": {"ref": {"desc": "x"}}}}))
+    rule = "conductance_parameters_present"
+    assert sorted(path for name, path in errors if name == rule) == sorted(
+        f"{block}.{key}" for key in CONDUCTANCE_REQUIRED if key != "kmax"
+    )
+
+
+def test_a_null_block_of_growth_powers_is_named_by_a_rule():
+    path = f"{COVER}.dectr.lai.lai_power"
+    assert _errors(sample_with({path: None})) == [("land_cover", path)]

@@ -9,14 +9,17 @@ import click
 import f90nml
 import pandas as pd
 
-from ..._load import load_InitialCond_grid_df
+from ..._load import load_InitialCond_grid_df, load_SUEWS_nml_simple
+from ..._misc import path_insensitive
 from ...constants import SEC_PER_HOUR
 from ...data_model.core import SUEWSConfig
 from ...data_model.core.field_names import bridge_columns
 from ...data_model.core.model import OutputControl
 from ...data_model.core.site import DectrProperties
+from ...data_model.core.type import RefValue
+from ...data_model.validation.rules.facet_water_kernels import FACET_WATER_FIELDS
 from .table import convert_table, detect_table_version, list_ver_from
-from .table.table import _find_runcontrol
+from .table.table import _find_runcontrol, _is_placeholder_layout, _read_input_dir
 from .yaml_upgrade import YamlUpgradeError, _protect_input, _same_file
 
 # Table release that ``load_InitialCond_grid_df`` reads directly
@@ -385,6 +388,57 @@ def _clamp_porosity_to_model_bounds(df_state) -> list[str]:
     return list_messages
 
 
+def _drop_placeholder_facet_water(
+    config: SUEWSConfig, path_runcontrol: Path
+) -> list[str]:
+    """Leave out the roof and wall water limits that came from the placeholder.
+
+    A table set without a ``GridLayout*.nml`` file is converted with a
+    generated one, whose format needs a number for every value. Written to the
+    YAML, its ``state_limit`` and ``wet_threshold`` would count as the user's
+    own and keep the building values from applying (gh#3263). They are put
+    back to values nobody gave, which the export leaves out. A layout file of
+    the user's, or a generated one they have edited, keeps all its values.
+
+    Parameters
+    ----------
+    config : SUEWSConfig
+        Configuration built from the tables; changed in place.
+    path_runcontrol : Path
+        Control file the tables were loaded with.
+
+    Returns
+    -------
+    list[str]
+        One message per site with a placeholder layout, each also echoed to
+        stderr.
+    """
+    ser_nml = load_SUEWS_nml_simple(str(path_runcontrol)).runcontrol
+    path_input = _read_input_dir(path_runcontrol)
+    list_messages = []
+    for site in config.sites:
+        grid = site.gridiv if ser_nml["multipleinitfiles"] == 1 else ""
+        name = f"GridLayout{ser_nml['filecode']}{grid}.nml"
+        if not _is_placeholder_layout(Path(path_insensitive(str(path_input / name)))):
+            continue
+        layers = site.properties.vertical_layers
+        for layer in (*layers.roofs, *layers.walls):
+            for field in FACET_WATER_FIELDS:
+                default = type(layer).model_fields[field].get_default()
+                setattr(layer, field, RefValue(default))
+                layer.model_fields_set.discard(field)
+        message = (
+            f"grid {site.gridiv}: {name} is a generated placeholder, because the "
+            "tables came without a layout file of that name. The geometry, "
+            "albedo, emissivity and thermal layers of roofs and walls in "
+            "vertical_layers do not describe your site; replace them with your "
+            "own values before using SPARTACUS radiation or EHC storage heat"
+        )
+        click.echo(f"  [WARNING] {message}", err=True)
+        list_messages.append(message)
+    return list_messages
+
+
 def _resolve_canonical_runcontrol(input_path: Path) -> Path:
     """Require the caller and the directory-based table loader to agree."""
     table_dir = input_path.parent
@@ -447,12 +501,13 @@ def convert_to_yaml(
     Returns
     -------
     list[str]
-        Warnings, in two kinds: input values the conversion changed so that
-        the configuration loads (currently deciduous porosity bounds), each
-        also echoed to stderr; and legacy table files the conversion ignored
-        because they differ from the same-named file in ``FileInputPath``
-        that it read instead (gh#2649), each also logged through the SuPy
-        logger. Empty when there are none.
+        Warnings, in three kinds: input values the conversion changed so that
+        the configuration loads (currently deciduous porosity bounds) and
+        sites whose roof and wall layers are placeholders because the tables
+        have no layout file, both also echoed to stderr; and legacy table
+        files the conversion ignored because they differ from the same-named
+        file in ``FileInputPath`` that it read instead (gh#2649), each also
+        logged through the SuPy logger. Empty when there are none.
     """
     from . import detect_input_type
     from .df_state import (
@@ -539,6 +594,7 @@ def convert_to_yaml(
                 raise click.ClickException(
                     f"Failed to create configuration: {e}"
                 ) from e
+            list_warnings.extend(_drop_placeholder_facet_water(config, path_runcontrol))
         else:
             raise click.ClickException(f"Unexpected input type: {input_type}")
 

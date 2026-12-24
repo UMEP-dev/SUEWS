@@ -820,6 +820,9 @@ def test_yaml_upgrade_chain_old_schema_to_legacy(
         if column[0] in {"k_surf", "cp_surf"} and column[1].startswith("(6,")
     ]
     assert len(water) == 10
+    for column in water:
+        written = 0.57 if column[0] == "k_surf" else 4.188e6
+        assert (df2[column] == written).all()
     df[water] = df2[water]
 
     unexpected = _df_state_diff_vars(df, df2) - _MLM_ALLOWED["2016a"]

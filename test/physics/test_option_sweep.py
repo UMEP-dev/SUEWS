@@ -83,7 +83,6 @@ from supy.data_model.core.model import (
     ModelPhysics,
     MomentumRoughnessMethod,
     NetRadiationMethod,
-    OhmIncQf,
     RSLLevel,
     RSLMethod,
     SMDMethod,
@@ -162,9 +161,6 @@ OPTION_VALUES_REFUSED = {
     ): "Observed soil moisture requires soil_observation layer bounds",
     ("water_use", 1): "forcing column 'wuh'",
     ("laimethod", 0): "forcing column 'lai'",
-    # OHM without QF (storage_heat=1) requires ohm_inc_qf=0; pairing it with
-    # ohm_inc_qf=1 is refused by option_dependencies (Decision 3, #2623).
-    ("ohm_inc_qf", 1): "OHM needs QF left out",
     # Variable RSL (rslmethod=2, the sample default) needs a stability method
     # with phi functions, 3 or 4, per option_dependencies (#2623, #2996).
     ("stability", 2): "profile needs stability CN98 or BH71",
@@ -410,14 +406,6 @@ COUPLED_OPTION_RUNS: tuple[CoupledOptionCase, ...] = (
         physics_overrides={
             "stability": StabilityMethod.HOEGSTROM,
             "roughness_sublayer": RSLMethod.MOST,
-        },
-    ),
-    CoupledOptionCase(
-        case_id="ohm_inc_qf_dyohm",
-        covers=(("ohm_inc_qf", OhmIncQf.INCLUDE),),
-        physics_overrides={
-            "storage_heat": StorageHeatMethod.DyOHM,
-            "ohm_inc_qf": OhmIncQf.INCLUDE,
         },
     ),
 )

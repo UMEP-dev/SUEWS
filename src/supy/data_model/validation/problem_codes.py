@@ -277,6 +277,10 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
         "Restart checkpoint, site grid IDs, or runtime preflight checks "
         "failed."
     ),
+    "scheme.coefficients_mismatch": (
+        "Selected option needs coefficients fitted for it, and the usual ones "
+        "may not be."
+    ),
     "scheme.experimental": (
         "Configuration enables an experimental physics or model scheme."
     ),

@@ -420,9 +420,14 @@ that need supporting inputs.
 - ``stability: hoegstrom`` cannot be combined with a roughness-sublayer
   profile (``roughness_sublayer`` ``HF08`` or ``variable``); use ``CN98`` or
   ``BH71``, or ``MOST``.
-- The storage-heat method must be compatible with the option that adds
-  anthropogenic heat to the OHM calculation (``ohm_inc_qf``). Where that
-  option is left out or null, it is reported as missing, not as a clash.
+- When ``storage_heat`` is ``ohm`` or ``dyohm_building`` and
+  ``ohm_inc_qf`` is ``include``, the OHM coefficients must have been
+  fitted to Q*+QF. This is a warning, because the validator cannot tell
+  how they were fitted. Under ``dyohm_building``, QF is used for every
+  surface except buildings, once the DyOHM coefficients of the buildings
+  have been calculated for the first time (after the first day).
+- Where ``ohm_inc_qf`` is left out or null, it is reported as missing, not
+  as a clash.
 - The soil-moisture method must be consistent with the soil
   observation inputs it needs.
 - SPARTACUS radiation cannot be combined with observed storage heat
@@ -433,7 +438,7 @@ that need supporting inputs.
 
 .. container:: rulebook-refs
 
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`scheme.incompatible`
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`scheme.coefficients_mismatch`, :term:`scheme.incompatible`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`model.physics <model.physics>` (8 settings)
 

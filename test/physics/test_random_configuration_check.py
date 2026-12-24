@@ -24,6 +24,8 @@ pytestmark = [
 CLEAN_SEED = 20261224000
 # A site with deep snow and neither irrigation nor open water, whose budgets close.
 SNOW_SEED = 20261224332
+# A site with snow and open water, but no irrigation.
+LAKE_SEED = 20330101644
 T2_WARNING = (
     "T2 is further from the forcing air temperature than the wind normally explains"
 )
@@ -50,6 +52,17 @@ def snow_run():
     assert drawn.fractions[6] == 0
     output, kernel_warnings = sweep.run_configuration(drawn)
     assert output["snow"]["SWE_Bldgs"].iloc[-1] > 10
+    return drawn, output, kernel_warnings
+
+
+@pytest.fixture(scope="module")
+def lake_run():
+    """One drawn configuration with snow and open water, its output and kernel warnings."""
+    drawn = sweep.draw_configuration(LAKE_SEED)
+    assert drawn.options["snow"]
+    assert not drawn.options["irrigated"]
+    assert drawn.fractions[6] > 0
+    output, kernel_warnings = sweep.run_configuration(drawn)
     return drawn, output, kernel_warnings
 
 
@@ -168,18 +181,24 @@ def test_gust_speed_is_told_from_other_wind_errors(clean_run, stability, wind, c
 
 
 @pytest.mark.parametrize(
-    ("share_of_vapour", "humidity", "check"),
+    ("share_of_vapour", "available", "humidity", "check"),
     [
-        (1.1, -5.0, "RH2 with too much dew"),
-        (0.9, -5.0, "RH2 within 0-100 %"),
-        (1.1, 105.0, "RH2 within 0-100 %"),
-        (1.1, float("nan"), "RH2 within 0-100 %"),
+        (1.1, -100.0, -5.0, "RH2 with too much dew"),
+        (0.9, -100.0, -5.0, "RH2 within 0-100 %"),  # the air can supply this dew
+        (1.1, -100.0, -9.0, "RH2 within 0-100 %"),  # lower than this dew explains
+        (1.1, -20.0, -5.0, "RH2 within 0-100 %"),  # more dew than the energy allows
+        (1.1, -100.0, 105.0, "RH2 within 0-100 %"),
+        (1.1, -100.0, float("nan"), "RH2 within 0-100 %"),
     ],
 )
 def test_too_much_dew_is_told_from_other_humidity_errors(
-    clean_run, share_of_vapour, humidity, check
+    clean_run, share_of_vapour, available, humidity, check
 ):
-    """Only dew beyond the vapour in the air can explain a humidity below zero."""
+    """Only dew beyond the vapour in the air can explain a humidity below zero.
+
+    A tenth too much dew leaves 5 % too little of the vapour that saturates the
+    air. The limit is half as much again: -7.5 %.
+    """
     drawn, output, kernel_warnings = clean_run
     # Air at 20 degC and 50 % holds 8.64 g of vapour per m3, that is 21.6 kJ of
     # latent heat; a resistance of 1000 s m-1 lets 21.6 W m-2 of it through.
@@ -187,10 +206,15 @@ def test_too_much_dew_is_told_from_other_humidity_errors(
     broken = output.copy()
     last = broken.index[-1]
     broken["SUEWS", "T2"] = 20.0
-    broken.loc[last, [("SUEWS", "RA"), ("SUEWS", "QE"), ("SUEWS", "RH2")]] = (
+    broken.loc[last, [("SUEWS", name) for name in ("RA", "QE", "RH2")]] = (
         1000.0,
         -21.6 * share_of_vapour,
         humidity,
+    )
+    broken.loc[last, [("SUEWS", name) for name in ("QN", "QF", "QS")]] = (
+        available,
+        0.0,
+        0.0,
     )
     failures = sweep.check_output(
         dataclasses.replace(drawn, forcing=humid), broken, kernel_warnings
@@ -207,10 +231,40 @@ def test_lost_irrigation_with_snow_is_told_from_other_water_errors(snow_run):
     irrigated = _plant(output, "debug", "wu_Bldgs", 1.0)
     irrigated = _plant(irrigated, "SUEWS", "Irr", drawn.fractions[1])
     failures = sweep.check_output(drawn, irrigated, kernel_warnings)
-    assert set(failures) == {"water budget with snow"}
+    assert set(failures) == {"irrigation with snow"}
     broken = _plant(irrigated, "SUEWS", "Rain", 0.01)
     failures = sweep.check_output(drawn, broken, kernel_warnings)
-    assert set(failures) == {"water budget with snow", "water budget"}
+    assert set(failures) == {"irrigation with snow", "water budget"}
+
+
+def test_evaporation_kept_by_open_water_is_told_from_other_water_errors(lake_run):
+    """Only the evaporation of the water body itself is the known fault."""
+    drawn, output, kernel_warnings = lake_run
+    known = {"evaporation of open water with snow"}
+    assert set(sweep.check_output(*lake_run)) == known
+    noon = sweep._open_water_evaporation(output).argmax()
+    for offset in (-0.01, 0.01, 2e-4):
+        broken = _plant(output, "SUEWS", "Evap", offset, position=noon)
+        failures = sweep.check_output(drawn, broken, kernel_warnings)
+        assert set(failures) == known | {"water budget"}
+
+
+def test_open_water_that_loses_its_evaporation_is_no_fault(lake_run):
+    """The check stays quiet once the known fault is repaired."""
+    drawn, output, kernel_warnings = lake_run
+    repaired = output.copy()
+    evaporated = sweep._open_water_evaporation(output)
+    repaired["SUEWS", "StWater"] -= evaporated.cumsum()
+    assert sweep.check_output(drawn, repaired, kernel_warnings) == {}
+
+
+@pytest.mark.parametrize(("run", "error"), [("clean_run", 2e-6), ("snow_run", 2e-5)])
+def test_small_water_error_in_every_step_is_reported(request, run, error):
+    drawn, output, kernel_warnings = request.getfixturevalue(run)
+    broken = output.copy()
+    broken["SUEWS", "Evap"] += error
+    failures = sweep.check_output(drawn, broken, kernel_warnings)
+    assert set(failures) == {"water budget"}
 
 
 def test_radiation_is_not_judged_where_the_temperature_ran_away(clean_run):
@@ -339,13 +393,13 @@ PARK = [0.1, 0.3, 0.5, 0.0, 0.1, 0.0, 0.0]
 KNOWN = [
     (
         3162,
-        "water budget with snow",
+        "irrigation with snow",
         {"snow": True, "irrigated": True, "fractions": TOWN},
         [{"snow": False}, {"irrigated": False}],
     ),
     (
         1927,
-        "water budget with snow",
+        "evaporation of open water with snow",
         {"snow": True, "irrigated": False, "fractions": LAKE},
         [{"snow": False}, {"fractions": TOWN}],
     ),

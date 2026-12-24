@@ -347,6 +347,22 @@ test('green run closes an open tracker', () =>
     assert.equal(calls[1][1].state, 'closed');
   }));
 
+test('green run of random configurations leaves the tracker to a person', () =>
+  withEnv({}, async () => {
+    const run = { path: '.github/workflows/random-configurations-nightly.yml@refs/heads/master', name: 'Random configurations nightly' };
+    const opened = fakeGithub({ run });
+    const { body } = await tracker({ github: opened.github, context, core: fakeCore() });
+    assert.match(body, /a green run does not close this issue/);
+    const open = { ...TRACKER, title: 'Scheduled run is failing: Random configurations nightly', body };
+    const green = fakeGithub({ run: { ...run, conclusion: 'success' }, openIssues: [open] });
+    const out = await tracker({ github: green.github, context, core: fakeCore() });
+    assert.equal(out.action, 'kept');
+    assert.deepEqual(green.calls, []);
+    const earlier = { ...open, body: body.split('\n')[0] }; // reports another run
+    const red = fakeGithub({ run, openIssues: [earlier] });
+    assert.equal((await tracker({ github: red.github, context, core: fakeCore() })).action, 'commented');
+  }));
+
 test('green run without a tracker writes nothing', () =>
   withEnv({}, async () => {
     const { github, calls } = fakeGithub({ run: { conclusion: 'success' } });

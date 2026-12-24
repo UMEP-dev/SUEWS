@@ -2,8 +2,13 @@ name: Random configurations nightly
 
 # Runs scripts/suews/random_configuration_check.py on 60 random but valid
 # configurations and fails when a run stops, a budget does not close or
-# near-surface output is implausible (gh#3134). The seeds follow the date, so
-# every night draws new sites; the log prints how to repeat a failing one.
+# near-surface output is implausible (gh#3134). The seeds follow the run number,
+# so every night draws new sites and a re-run repeats its own; the log prints how
+# to repeat a failing one.
+#
+# A green night therefore does not show that an earlier fault is gone, and it
+# does not close the tracking issue: a person does, once the fault is reported
+# (and listed in KNOWN_FAULTS) or repaired.
 #
 # Kept apart from build-publish_to_pypi.yml: it never runs on pull requests and
 # never holds up a merge or a release. scheduled-run-tracker.yml reports a red
@@ -15,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       seed:
-        description: 'First seed (empty: today''s date)'
+        description: 'First seed (empty: run number times 1000)'
         required: false
         type: string
         default: ''
@@ -75,11 +80,9 @@ jobs:
           set -euo pipefail
           # shellcheck disable=SC1091
           source .venv/bin/activate
-          ARGS=(--count "$COUNT")
-          if [ -n "$SEED" ]; then
-            ARGS+=(--seed "$SEED")
-          fi
-          python scripts/suews/random_configuration_check.py "${ARGS[@]}" 2>&1 | tee random-configurations.log
+          # The run number stays the same in a re-run.
+          SEED="${SEED:-$((GITHUB_RUN_NUMBER * 1000))}"
+          python scripts/suews/random_configuration_check.py --seed "$SEED" --count "$COUNT" 2>&1 | tee random-configurations.log
 
       - name: Summarise
         if: always() && hashFiles('random-configurations.log') != ''

@@ -45,11 +45,15 @@ SURFACES = ["paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"]
 OUTPUT_NAMES = ["Paved", "Bldgs", "EveTr", "DecTr", "Grass", "BSoil", "Water"]
 VEGETATION = ["evetr", "dectr", "grass"]
 STEPS_PER_DAY = 288
+SECONDS_PER_STEP = 86400 / STEPS_PER_DAY
 RUN_DAYS = 4
 
 # Largest closure errors that count as closed.
 FLUX_TOLERANCE = 0.05  # W m-2
-WATER_TOLERANCE = 1e-3  # mm per timestep
+WATER_TOLERANCE = 1e-6  # mm per timestep
+# The snow module drops up to 6e-5 mm in a step in which a thin store runs dry.
+SNOW_WATER_TOLERANCE = 1e-4  # mm per timestep ...
+WATER_DRIFT = 5e-3  # ... and mm over the run, so that small errors cannot add up
 # Near-surface limits: wide enough for any weather this script draws.
 T2_DEPARTURE = 20.0  # K from the forcing air temperature
 WIND_RATIO = 3.0  # 10 m wind over forcing wind ...
@@ -57,6 +61,7 @@ WIND_FLOOR = 1.5  # ... plus this much, because calm runs keep a convective wind
 GUST_U10 = 5.0  # m s-1, more than the gust speed adds in calm unstable air
 LATENT_HEAT = 2.5e6  # J kg-1, of condensing vapour
 VAPOUR_GAS_CONSTANT = 461.5  # J kg-1 K-1
+DRYNESS_MARGIN = 1.5  # RH2 below zero over what the dew alone explains
 TURBULENT_FLUX = 3000.0  # W m-2; wet walls and trees reach 1700 in a dry gale
 SPIN_UP_STEPS = 72  # six hours for the initial temperatures to settle
 MAX_ITERATIONS = 60  # passes for the surface temperature
@@ -100,13 +105,13 @@ class KnownFault:
 KNOWN_FAULTS = (
     # The snow module drops irrigation where there is snow or freezing water.
     KnownFault(
-        "water budget with snow",
+        "irrigation with snow",
         3162,
         lambda options: options["snow"] and options["irrigated"],
     ),
     # With the snow module on, evaporation does not leave an open water body.
     KnownFault(
-        "water budget with snow",
+        "evaporation of open water with snow",
         1927,
         lambda options: options["snow"] and options["fractions"][6] > 0,
     ),
@@ -610,12 +615,31 @@ class DoubtfulSteps:
         return cls(converged, judged, t2_judged)
 
 
-def _largest_dew_flux(weather: pd.DataFrame, resistance: pd.Series) -> pd.Series:
-    """Latent heat flux [W m-2] of all the vapour in the air condensing (negative)."""
-    saturation = 611.2 * np.exp(17.502 * weather["Tair"] / (weather["Tair"] + 240.97))
-    vapour = weather["RH"] / 100.0 * saturation  # Pa
+def _vapour_pressure(temperature: pd.Series, humidity: pd.Series) -> pd.Series:
+    """Vapour pressure [Pa] of air at a temperature [degC] and humidity [%]."""
+    saturation = 611.2 * np.exp(17.502 * temperature / (temperature + 240.97))
+    return humidity / 100.0 * saturation
+
+
+def _too_much_dew(values: pd.DataFrame, weather: pd.DataFrame) -> pd.Series:
+    """Find the steps whose RH2 below zero follows from more dew than the air can supply.
+
+    The energy balance limits the dew but the vapour in the air does not (#3216).
+    The fault can explain a humidity as low as that dew leaves behind at the
+    surface, in steps where the dew keeps to the energy balance.
+    """
+    vapour = _vapour_pressure(weather["Tair"], weather["RH"])
     density = vapour / (VAPOUR_GAS_CONSTANT * (weather["Tair"] + 273.15))  # kg m-3
-    return -LATENT_HEAT * density / resistance
+    supply = LATENT_HEAT * density / values["RA"]  # W m-2, all the vapour condensing
+    left = vapour * (1 + values["QE"] / supply)  # Pa, below zero beyond the supply
+    lowest = 100.0 * left / _vapour_pressure(values["T2"], pd.Series(100.0, left.index))
+    available = values["QN"] + values["QF"] - values["QS"]
+    return (
+        (left < 0)
+        & (values["QE"] >= available - FLUX_TOLERANCE)
+        & (values["RH2"] < 0)
+        & (values["RH2"] >= DRYNESS_MARGIN * lowest)
+    )
 
 
 def _check_near_surface(
@@ -647,10 +671,7 @@ def _check_near_surface(
         "K",
     )
     excess = values["RH2"] - values["RH2"].clip(0.0, 100.0)
-    # More dew than the air can supply (#3216) can account for a value below
-    # zero, and only where the latent heat flux is beyond that supply.
-    supply = _largest_dew_flux(weather[steps.t2_judged], values["RA"])
-    dew = (excess < 0) & (values["QE"] < supply)
+    dew = _too_much_dew(values, weather[steps.t2_judged])
     record("RH2 with too much dew", excess.where(dew, 0.0), 1e-6, "%")
     record("RH2 within 0-100 %", excess.where(~dew, 0.0), 1e-6, "%")
 
@@ -674,6 +695,22 @@ def describe_doubtful(
             f"T2 as far as {largest:.1f} K from the air temperature ({far} steps)"
         )
     return "; ".join(parts)
+
+
+def _open_water_evaporation(output: pd.DataFrame) -> pd.Series:
+    """Evaporation [mm] of a water body without snow, by the Penman equation.
+
+    With the snow module on, no output holds it. A water body has no surface
+    resistance and takes part only while no snow lies on it.
+    """
+    fluxes, debug = output["SUEWS"], output["debug"]
+    available = fluxes["QNSnowFr"] + fluxes["QF"] - fluxes["QS"]
+    aerodynamic = debug["vpd_hPa"] * debug["avdens"] * debug["avcp"] / debug["RA"]
+    flux = (debug["s_hPa"] * available + aerodynamic) / (
+        debug["s_hPa"] + debug["psyc_hPa"]
+    )
+    bare = output["snow"]["SWE_Water"].shift(fill_value=0.0) == 0
+    return (flux * SECONDS_PER_STEP / debug["lv_J_kg"]).where(bare, 0.0)
 
 
 def _check_water(
@@ -710,16 +747,24 @@ def _check_water(
         - fluxes["ROSoil"] * (1 - fractions[6])
     )
     error = (stored.diff() - supplied).iloc[1:]
+    tolerance = WATER_TOLERANCE
     if snow:
-        # Two known faults (#3162, #1927) lose irrigation and keep evaporated water.
-        # What they can account for is reported apart from every other error.
-        evaporated = fluxes["Evap"].iloc[1:] * (fractions[6] > 0)
-        known = error.clip(
-            evaporated.clip(upper=0.0) - water_use.iloc[1:], evaporated.clip(lower=0.0)
+        tolerance = SNOW_WATER_TOLERANCE
+        # Two known faults: evaporated water stays in an open water body (#1927)
+        # and irrigation gets lost (#3162). What they account for is reported
+        # apart from every other error.
+        lost = water_use.iloc[1:]
+        kept = (_open_water_evaporation(output) * fractions[6]).iloc[1:]
+        unexplained = (error - kept) - (error - kept).clip(-lost, 0.0)
+        kept = kept.where(
+            unexplained.abs() < (error - error.clip(-lost, 0.0)).abs(), 0.0
         )
-        record("water budget with snow", known, WATER_TOLERANCE, "mm")
-        error -= known
-    record("water budget", error, WATER_TOLERANCE, "mm")
+        irrigation = (error - kept).clip(-lost, 0.0)
+        record("evaporation of open water with snow", kept, tolerance, "mm")
+        record("irrigation with snow", irrigation, tolerance, "mm")
+        error -= kept + irrigation
+    record("water budget", error.cumsum(), WATER_DRIFT, "mm since the start")
+    record("water budget", error, tolerance, "mm")
     record("runoff is not negative", fluxes["RO"].clip(upper=0.0), 1e-9, "mm")
 
 

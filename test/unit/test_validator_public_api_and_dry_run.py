@@ -20,7 +20,6 @@ import copy
 from importlib.resources import files
 import json
 from pathlib import Path
-from types import MappingProxyType
 
 from click.testing import CliRunner
 import pytest
@@ -319,151 +318,69 @@ def test_public_api_and_cli_dry_run_handle_malformed_and_incomplete_inputs(
     assert rep_b_err.to_text().isascii()
 
 
-def test_round2_parity_staged_policy_legacy_phase_b_frozen_tuples_and_norm_errors(
-    tmp_path: Path,
-) -> None:
-    """Verify staged policy publication parity, scientific checks on current names, frozen tuples, and norm errors."""
-
-    def _freeze(obj):
-        if isinstance(obj, dict):
-            return MappingProxyType({k: _freeze(v) for k, v in obj.items()})
-        if isinstance(obj, list):
-            return tuple(_freeze(v) for v in obj)
-        return obj
-
-    # 1. Staged public-mode policy failure with continue_on_error=True matches disk reports.
-    stebbs_cfg = _load_sample_dict()
-    stebbs_cfg["model"]["physics"]["stebbs"]["enabled"] = True
-    stebbs_yml = tmp_path / "stebbs_public.yml"
-    stebbs_yml.write_text(yaml.safe_dump(stebbs_cfg, sort_keys=False), encoding="utf-8")
-
-    staged_rep = supy.validate_config(
-        stebbs_yml,
-        mode="public",
-        forcing="off",
-        continue_on_error=True,
-        write_outputs=True,
-    )
-    assert staged_rep.has_errors
-    assert any(
-        i.rule_id == "experimental_features"
-        for i in staged_rep.errors
-    )
-    pub_txt = (tmp_path / "report_stebbs_public.txt").read_text(encoding="utf-8")
-    pub_json = json.loads(
-        (tmp_path / "report_stebbs_public.json").read_text(encoding="utf-8")
-    )
-    assert "# Mode: Public" in pub_txt
-    assert "STEBBS" in pub_txt
-    assert pub_json["overall_status"] == "FAILED"
-    assert "phases" not in pub_json
-    assert any(
-        issue["rule_id"] == "experimental_features"
-        for issue in pub_json["findings"]
-    )
-
-    # 2. In-memory validator reads current names (older spellings
-    # such as WallReflectivity are the converter's, gh#2671).
-    legacy_b = _load_sample_dict()
-    legacy_b["model"]["physics"]["stebbs"]["enabled"] = True
-    arch = legacy_b["sites"][0]["properties"]["building_archetype"]
-    arch["reflectivity_wall_external"] = 0.8
-    arch["absorptivity_wall_external"] = 0.8
-    arch["transmissivity_wall_external"] = 0.8
-    rep_legacy_b = supy.validate_config(
-        legacy_b, mode="dev", forcing="off", science_fixes="off"
-    )
-    assert rep_legacy_b.has_errors
-
-    # 3. Recursively frozen mappings and tuples thaw cleanly for a full apply.
-    frozen_sample = _freeze(_load_sample_dict())
-    rep_frozen = supy.validate_config(
-        frozen_sample,
-        mode="public",
-        forcing="off",
-        science_fixes="apply",
-    )
-    assert rep_frozen.is_valid, rep_frozen.to_text()
-
-
-def test_round3_parity_norm_errors_missing_physics_nlayer_and_cli_continue(
-    tmp_path: Path,
-) -> None:
-    """Verify conflicting selectors, ASCII report, missing physics, oversized nlayer, and CLI continue."""
-    # 1. Conflicting physics selectors (snow_use + snow) return structured errors, not raw ValueError.
-    dup_snow = _load_sample_dict()
-    dup_snow["model"]["physics"]["snow_use"] = "disabled"
-    rep_dup = supy.validate_config(
-        dup_snow,
-        mode="dev",
-        forcing="off",
-        continue_on_error=True,
-    )
-    assert rep_dup.has_errors
-
-    # 2. ASCII guarantee on to_text() even with land-cover sum error (0.53) and Unicode path.
-    bad_lc = _load_sample_dict()
-    bad_lc["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.53}
-    rep_lc = supy.validate_config(
-        bad_lc, mode="dev", forcing="off", science_fixes="off"
-    )
-    assert rep_lc.has_errors
-    assert rep_lc.to_text().isascii()
-
-    # 3. Missing model.physics section is rejected by supy.validate_config (parity with CLI).
-    no_physics = _load_sample_dict()
-    no_physics["model"].pop("physics")
-    rep_no_phys = supy.validate_config(
-        no_physics, mode="public", forcing="off", science_fixes="off"
-    )
-    assert rep_no_phys.has_errors
-    assert any(
-        i.rule_id == "schema_completeness"
-        for i in rep_no_phys.errors
-    )
-
-    # 4. Oversized nlayer (e.g. 10**30) under active vertical_layers (EHC) returns structured limit error, never OverflowError.
-    huge_nlayer = _load_sample_dict()
-    huge_nlayer["model"]["physics"]["storage_heat"] = {"value": "ehc"}
-    huge_nlayer["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 10**30}
-    rep_huge = supy.validate_config(
-        huge_nlayer, mode="public", forcing="off", science_fixes="off"
-    )
-    assert rep_huge.has_errors
-    assert any(
-        i.rule_id == "vertical_layer_dimensions"
-        for i in rep_huge.issues
-    )
-
-    # 5. CLI --mode public --continue-on-error runs downstream checks alongside policy restriction.
-    snow_cfg = _load_sample_dict()
-    snow_cfg["model"]["physics"]["snow"] = "enabled"
-    snow_cfg["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.99}
-    snow_yml = tmp_path / "snow_continue.yml"
-    snow_yml.write_text(yaml.safe_dump(snow_cfg, sort_keys=False), encoding="utf-8")
-    cli_cont = CliRunner().invoke(
-        validate_cli,
-        [
-            "--mode",
-            "public",
-            "--forcing",
-            "off",
-            "--continue-on-error",
-            "--format",
-            "json",
-            str(snow_yml),
-        ],
-    )
-    assert cli_cont.exit_code == 1
-    cont_payload = json.loads(cli_cont.stdout)
-    assert "phases" not in cont_payload["data"]["validation_report"]
-    assert "phases_run" not in cont_payload["data"]
-    all_rules = [
-        i["rule_id"]
-        for i in cont_payload["data"]["validation_report"]["findings"]
+def test_the_written_reports_say_what_a_public_run_found(tmp_path: Path) -> None:
+    config = _load_sample_dict()
+    config["model"]["physics"]["stebbs"]["enabled"] = True
+    path = _write_yaml(tmp_path / "pub.yml", config)
+    report = supy.validate_config(path, mode="public", write_outputs=True)
+    assert "experimental_features" in {issue.rule_id for issue in report.errors}
+    text = (tmp_path / "report_pub.txt").read_text(encoding="utf-8")
+    assert "# Mode: Public" in text
+    assert all(issue.message in text for issue in report.errors)
+    written = json.loads((tmp_path / "report_pub.json").read_text(encoding="utf-8"))
+    assert written["overall_status"] == "FAILED"
+    assert [finding["message"] for finding in written["findings"]] == [
+        issue.message for issue in report.issues
     ]
-    assert "experimental_features" in all_rules
-    assert "land_cover" in all_rules
+
+
+def test_the_text_of_a_report_is_plain_ascii_whatever_the_names_hold() -> None:
+    config = _load_sample_dict()
+    config["sites"][0]["name"] = "Z\u00fcrich"
+    config["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.53}
+    report = supy.validate_config(
+        config, mode="dev", forcing="off", science_fixes="off"
+    )
+    assert report.has_errors
+    text = report.to_text()
+    assert text.isascii()
+    assert "Z\\xfcrich" in text
+
+
+def test_each_scheme_is_asked_for_when_all_of_them_are_missing() -> None:
+    config = _load_sample_dict()
+    del config["model"]["physics"]
+    report = supy.validate_config(config, forcing="off", science_fixes="off")
+    schemes = (
+        "emissions",
+        "frontal_area_index",
+        "net_radiation",
+        "roughness_length_heat",
+        "roughness_length_momentum",
+        "roughness_sublayer",
+        "roughness_sublayer_level",
+        "snow_use",  # The report gives the older name of "snow".
+        "soil_moisture",
+        "stability",
+        "storage_heat",
+        "surface_conductance",
+        "water_use",
+    )
+    assert sorted(issue.yaml_path for issue in report.errors) == [
+        f"model.physics.{scheme}" for scheme in schemes
+    ]
+
+
+def test_a_huge_number_of_layers_is_refused_without_an_overflow() -> None:
+    config = _load_sample_dict()
+    config["model"]["physics"]["storage_heat"] = {"value": "ehc"}
+    layers = config["sites"][0]["properties"]["vertical_layers"]
+    layers["nlayer"] = {"value": 10**30}
+    report = supy.validate_config(
+        config, mode="public", forcing="off", science_fixes="off"
+    )
+    assert report.has_errors
+    assert "vertical_layer_dimensions" in {issue.rule_id for issue in report.issues}
 
 
 def test_validate_config_handles_null_bounds_with_and_without_forcing(

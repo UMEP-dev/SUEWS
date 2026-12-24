@@ -514,7 +514,7 @@ def test_document_rsl_default_fraction():
 
 
 @pytest.mark.parametrize("grid", [{}, {"gridiv": "01"}])
-def test_r3_unnamed_dyohm(grid):
+def test_dyohm_finding_names_an_unnamed_site(grid):
     def mutate(data):
         _building_dyohm_zero_lambda_c(data)
         del data["sites"][0]["name"], data["sites"][0]["gridiv"]
@@ -534,7 +534,7 @@ def test_document_critical_null_text():
     assert issue.code == "field.missing"
 
 
-def _r4_default_bldgs(state: str) -> Callable[[dict[str, Any]], None]:
+def _default_bldgs(state: str) -> Callable[[dict[str, Any]], None]:
     """Replace bldgs by a model-default surface, keeping the fractions summing to 1."""
 
     def mutate(data: dict[str, Any]) -> None:
@@ -552,10 +552,12 @@ def _r4_default_bldgs(state: str) -> Callable[[dict[str, Any]], None]:
 
 
 @pytest.mark.parametrize("state", ["empty", "omitted", "null"])
-def test_r4_rsl_default_bldgs(state: str) -> None:
+def test_roughness_sublayer_needs_the_frontal_area_of_default_buildings(
+    state: str,
+) -> None:
     """``bldgs: {}`` and an omitted bldgs are default surfaces (sfr = 1/7)."""
     data = _sample()
-    _r4_default_bldgs(state)(data)
+    _default_bldgs(state)(data)
     report = supy.validate_config(copy.deepcopy(data), mode="dev")
     hits = [
         i.message for i in report.issues if i.rule_id == "rsl_building_frontal_area"
@@ -571,7 +573,7 @@ def test_r4_rsl_default_bldgs(state: str) -> None:
 
 
 @pytest.mark.parametrize("frozen", [True, False])
-def test_r6_native_lambda_c(frozen):
+def test_lambda_c_given_as_a_model_value(frozen):
 
     def mutate(data):
         _building_dyohm(data)

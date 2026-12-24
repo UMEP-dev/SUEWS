@@ -569,7 +569,9 @@ def test_document_albedo_bounds(off, on):
         ),
     ],
 )
-def test_r3_endpoint(state, rule, key, default, other, value):
+def test_a_range_with_a_left_out_end_uses_its_default(
+    state, rule, key, default, other, value
+):
     data = _sample()
     props = _land_cover(data)["dectr"]
     props[other] = value
@@ -590,7 +592,7 @@ def test_r3_endpoint(state, rule, key, default, other, value):
         assert messages and messages[0] in refusal
 
 
-def _r4_default_surface(data: dict[str, Any], surface: str, state: str) -> None:
+def _default_surface(data: dict[str, Any], surface: str, state: str) -> None:
     """Replace *surface* by a model-default one, keeping the fractions summing to 1."""
     land_cover = _land_cover(data)
     donor = max(
@@ -606,10 +608,10 @@ def _r4_default_surface(data: dict[str, Any], surface: str, state: str) -> None:
 
 
 @pytest.mark.parametrize("state", ["empty", "omitted", "null"])
-def test_r4_default_grass_albedo(state: str) -> None:
+def test_default_grass_has_albedo_bounds(state: str) -> None:
     """A default grass surface carries the [0.2, 0.3] albedo bounds."""
     data = _sample()
-    _r4_default_surface(data, "grass", state)
+    _default_surface(data, "grass", state)
     data["sites"][0]["initial_states"]["grass"]["alb_id"] = {"value": 0.9}
     messages = _messages(_validate(copy.deepcopy(data)), "vegetation_albedo_range")
     refusal = _model_refusal(data)
@@ -634,10 +636,10 @@ def test_r4_default_grass_albedo(state: str) -> None:
 
 
 @pytest.mark.parametrize("state", ["empty", "omitted", "null"])
-def test_r4_default_surface_observed_soil(state: str) -> None:
+def test_observed_soil_covers_default_surfaces(state: str) -> None:
     """Observed soil moisture covers default-active surfaces (no soil depth)."""
     data = _apply(_observed(0.35))
-    _r4_default_surface(data, "bsoil", state)
+    _default_surface(data, "bsoil", state)
     messages = _messages(_validate(copy.deepcopy(data)), "soil_observation_consistency")
     refusal = _model_refusal(data)
     if state == "null":
@@ -647,7 +649,7 @@ def test_r4_default_surface_observed_soil(state: str) -> None:
         assert messages[0] in refusal
 
 
-def test_r4_lai_min_default() -> None:
+def test_left_out_lai_min_takes_its_default() -> None:
     """An omitted lai_min takes the schema default 0.1 against a smaller lai_max."""
     data = _sample()
     lai = _land_cover(data)["grass"]["lai"]
@@ -666,7 +668,7 @@ def test_r4_lai_min_default() -> None:
 _DEFAULT_SFR = 1.0 / 7.0
 
 
-def _r5_default_evetr(data: dict[str, Any], state: str, *, scale: bool) -> None:
+def _default_evetr(data: dict[str, Any], state: str, *, scale: bool) -> None:
     """Make ``evetr`` a model-default fraction (1/7), optionally rebalancing the rest."""
     land_cover = _land_cover(data)
     others = [k for k in (*NON_WATER, "water") if k != "evetr"]
@@ -708,37 +710,37 @@ def _sum_errors(data: dict[str, Any]) -> list[str]:
 
 
 @pytest.mark.parametrize("state", ["omitted", "empty", "sfr_omitted"])
-def test_r5_default_fraction_balances_total(state: str) -> None:
+def test_default_fraction_balances_total(state: str) -> None:
     """Six explicit fractions of 6/7 plus a defaulted seventh sum to 1.0."""
     data = _sample()
-    _r5_default_evetr(data, state, scale=True)
+    _default_evetr(data, state, scale=True)
     assert _sum_errors(data) == []
     assert _model_sum_band(data) == "pass"
 
 
 @pytest.mark.parametrize("state", ["omitted", "empty", "sfr_omitted"])
-def test_r5_default_fraction_counts_towards_excess(state: str) -> None:
+def test_default_fraction_counts_towards_excess(state: str) -> None:
     """Explicit fractions summing to 1.0 plus a defaulted seventh exceed 1.0."""
     data = _sample()
-    _r5_default_evetr(data, state, scale=False)
+    _default_evetr(data, state, scale=False)
     assert _sum_errors(data) == ["land_cover"]
     assert _model_sum_band(data) == "error"
 
 
 @pytest.mark.parametrize("target", ["evetr_null", "sfr_null"])
-def test_r5_explicit_null_fraction_contributes_nothing(target: str) -> None:
+def test_explicit_null_fraction_contributes_nothing(target: str) -> None:
     """``evetr: null`` and ``evetr.sfr: null`` add no default to the total."""
     data = _sample()
-    _r5_default_evetr(data, "empty", scale=True)
+    _default_evetr(data, "empty", scale=True)
     land_cover = _land_cover(data)
     land_cover["evetr"] = None if target == "evetr_null" else {"sfr": None}
     assert _sum_errors(data) == ["land_cover"]
 
 
-def test_r5_fraction_fix_sees_default_surface() -> None:
+def test_fraction_fix_sees_default_surface() -> None:
     """Small drift with a defaulted surface is planned against the model total."""
     data = _sample()
-    _r5_default_evetr(data, "omitted", scale=True)
+    _default_evetr(data, "omitted", scale=True)
     _land_cover(data)["paved"]["sfr"]["value"] -= 5e-5
     plan = plan_land_cover_fraction_patches(data)
     (patch,) = plan.patches
@@ -751,7 +753,7 @@ def test_r5_fraction_fix_sees_default_surface() -> None:
 @pytest.mark.parametrize(
     "value,valid", [(0.05, False), (0.1, True), (0.9, True), (0.95, False)]
 )
-def test_r6_porosity_metadata(value, valid):
+def test_porosity_bounds_of_field_and_rule_agree(value, valid):
 
     for key in ("porosity_min_deciduous", "porosity_max_deciduous"):
         metadata = DectrProperties.model_fields[key].metadata
@@ -767,7 +769,7 @@ def test_r6_porosity_metadata(value, valid):
     assert bool(errors) is not valid
 
 
-def test_r6_soil_capacity_derived_overflow():
+def test_soil_capacity_that_overflows_is_refused():
     sites = [
         SoilObservationSite(
             present=True,

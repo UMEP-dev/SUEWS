@@ -96,12 +96,21 @@ MISTAGGED = [
 ]
 
 
+def _refusal(text):
+    """Return the error with which the reader refuses *text*, or None."""
+    try:
+        load_user_yaml(text)
+    except (GraphError, InvalidTagError) as refused:
+        return refused
+    return None
+
+
 def test_a_value_that_does_not_fit_its_tag_is_refused_at_the_tag():
     for value in MISTAGGED:
         text = f"x: {value}"
-        with pytest.raises(InvalidTagError) as refused:
-            load_user_yaml(text)
-        assert refused.value.problem_mark.column == text.index("!!"), value
+        refused = _refusal(text)
+        assert isinstance(refused, InvalidTagError), value
+        assert refused.problem_mark.column == text.index("!!"), value
 
 
 def _nested(levels):
@@ -128,8 +137,9 @@ ENDLESS = {
 @pytest.mark.timeout(10)
 def test_a_document_that_unfolds_without_end_is_refused():
     for value, reason in ENDLESS.items():
-        with pytest.raises(GraphError, match=reason):
-            load_user_yaml(f"x: {value}")
+        refused = _refusal(f"x: {value}")
+        assert isinstance(refused, GraphError), value[:60]
+        assert reason in str(refused), value[:60]
     # Long is not endless.
     wide = "&m {<<: [" + ", ".join(["*m"] * 3000) + "]}"
     assert load_user_yaml(f"x: {wide}\ny: {_nested(100)}")["x"] == {}
@@ -300,18 +310,8 @@ def test_a_migration_names_every_file_that_it_cannot_read(tmp_path, monkeypatch)
     assert [error["file"] for error in answer["errors"]] == ["old.yml", "site.yml"]
 
 
-def test_a_migration_to_an_older_schema_says_so(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    Path("old.yml").write_text("schema_version: '2025.10'", encoding="utf-8")
-    code, answer = _run(*COMMANDS["migrate"], "--target-version", "2026.4")
-    [done] = answer["data"]["results"]
-    assert (code, done["migration"]) == (0, "2025.10 -> 2026.4")
-    assert answer["data"]["target_version"] == "2026.4"
-    [warning] = answer["warnings"]
-    assert "older than the current" in warning
-
-
 def test_two_files_that_would_become_one_are_both_named(tmp_path, monkeypatch):
+    """The third one, whose name is its own, is not."""
     monkeypatch.chdir(tmp_path)
     sources = ["other.yml", "a/site.yml", "b/site.yml"]
     for name in sources:

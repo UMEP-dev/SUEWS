@@ -371,7 +371,7 @@ def test_validate_config_apply_converges_to_fixed_point_across_production_planne
 @pytest.mark.parametrize(
     "bad", [{"typo": 0.2}, {"value": 0.2, "extra": 1}, {}, {"ref": {"desc": "survey"}}]
 )
-def test_r6_unsafe_fraction_suppresses_site(bad):
+def test_unsafe_fraction_suppresses_site(bad):
     cfg = _load_sample_raw()
     _set_sfrs(cfg, {"paved": 0.99995})
     land = cfg["sites"][0]["properties"]["land_cover"]
@@ -381,7 +381,7 @@ def test_r6_unsafe_fraction_suppresses_site(bad):
     assert not plan_land_cover_fraction_patches(cfg).patches
 
 
-def test_r6_malformed_store_is_not_null():
+def test_malformed_store_is_not_null():
     cfg = _load_sample_raw()
     site = cfg["sites"][0]
     site["initial_states"]["paved"]["soilstore"] = {"typo": 20}
@@ -392,7 +392,7 @@ def test_r6_malformed_store_is_not_null():
 
 
 @pytest.mark.parametrize("frozen", [True, False])
-def test_r6_native_fraction_keeps_its_reference(frozen):
+def test_native_fraction_keeps_its_reference(frozen):
 
     cfg = _load_sample_raw()
     _set_sfrs(cfg, dict.fromkeys(_SURFACES, 0.79995 / 6))
@@ -406,7 +406,7 @@ def test_r6_native_fraction_keeps_its_reference(frozen):
 
 
 @pytest.mark.parametrize("container", ["land_cover", "paved", "grass"])
-def test_r7_fraction_container_wrapper_withholds_site(container):
+def test_wrapped_fraction_container_withholds_site(container):
     cfg = _load_sample_raw()
     _set_sfrs(cfg, {"paved": 0.6, "grass": 0.39995})
     props = cfg["sites"][0]["properties"]
@@ -418,7 +418,7 @@ def test_r7_fraction_container_wrapper_withholds_site(container):
     assert not plan_land_cover_fraction_patches(cfg).patches
 
 
-def test_r7_soilstore_fraction_default():
+def test_soilstore_proposal_uses_the_default_fraction():
     cfg = _load_sample_raw()
     site = cfg["sites"][0]
     paved = site["properties"]["land_cover"]["paved"]
@@ -442,7 +442,7 @@ def test_r7_soilstore_fraction_default():
 
 
 @pytest.mark.parametrize("placeholder", [{}, {"ref": {"desc": "survey"}}])
-def test_r8_placeholder_fraction_needs_input(placeholder):
+def test_placeholder_fraction_needs_input(placeholder):
     cfg = _load_sample_raw()
     _set_sfrs(cfg, {})
     land = cfg["sites"][0]["properties"]["land_cover"]
@@ -466,7 +466,7 @@ def test_r8_placeholder_fraction_needs_input(placeholder):
         "initial_states.paved",
     ],
 )
-def test_r8_mixed_soilstore_container(path):
+def test_wrapped_container_withholds_the_soilstore_proposal(path):
     cfg = _load_sample_raw()
     site = cfg["sites"][0]
     site["properties"]["land_cover"]["paved"] = {"soil_store_capacity": 100}

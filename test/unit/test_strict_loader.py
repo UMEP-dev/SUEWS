@@ -571,7 +571,7 @@ def test_model_validate_reads_a_mapping_as_current():
         SUEWSConfig.model_validate(_with_old_physics_spelling(data))
 
 
-def test_r12_model_validate_refuses_current_sample_stamped_2026_5():
+def test_model_validate_refuses_current_sample_stamped_2026_5():
     """The current sample contains physics fields absent from the June release."""
     data = _sample()
     assert "kdown_split_method" in data["model"]["physics"]

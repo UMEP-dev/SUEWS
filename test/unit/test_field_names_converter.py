@@ -139,7 +139,7 @@ def test_rename_key_preserves_order_and_refuses_clash():
 
 def test_rename_key_handles_stebbs_block_and_flat_alias_clash():
     """Flat ``stebbs_method`` beside a ``stebbs`` block is left for the fold,
-    unless another flat alias also clashes with it (PR #2702 R3 major 2)."""
+    unless another flat alias also clashes with it."""
     with_block = {"stebbs_method": 1, "stebbs": {"enabled": False}}
     assert (
         fn.rename_key(

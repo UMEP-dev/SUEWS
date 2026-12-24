@@ -247,7 +247,7 @@ def test_existing_setpoint_rule_owns_missing_scalar(document):
         {"setpoint": "TBD", "same_albedo_wall": "TBD", "capacitance": "TBD"},
     ],
 )
-def test_r3_inactive_switch_placeholders(document, mode, master, placeholders):
+def test_switched_off_stebbs_accepts_placeholders(document, mode, master, placeholders):
     document["model"]["physics"]["stebbs"] = master | placeholders
     report = supy.validate_config(document, mode=mode)
     assert not any(
@@ -329,7 +329,7 @@ def test_document_shared_temperature_type(document, bad):
 )
 @pytest.mark.parametrize("side", ["layer", "archetype"])
 @pytest.mark.parametrize("state", ["omitted", "null", "default"])
-def test_r3_surface_defaults(document, facet, prop, field, attr, side, state):
+def test_same_surface_rule_uses_the_default_of_a_left_out_value(document, facet, prop, field, attr, side, state):
     key = f"same_{prop}_{facet}"
     document["model"]["physics"]["stebbs"] = {"enabled": True, key: "enabled"}
     props = document["sites"][0]["properties"]
@@ -357,7 +357,7 @@ def test_r3_surface_defaults(document, facet, prop, field, attr, side, state):
 
 
 @pytest.mark.parametrize("profile", [{}, {"working_day": {}}, None])
-def test_r3_profile_initialisation(document, profile):
+def test_empty_null_and_incomplete_profiles_are_told_apart(document, profile):
     document["model"]["physics"]["stebbs"]["enabled"] = True
     document["sites"][0]["properties"]["stebbs"]["profile_appliance"] = profile
     results, _ = _run(document)
@@ -388,7 +388,7 @@ def test_r3_profile_initialisation(document, profile):
         ]
 
 
-def test_r3_profile_identity(document):
+def test_profile_findings_name_the_site(document):
     site = document["sites"][0]
     del site["name"]
     site["gridiv"] = "01"
@@ -425,7 +425,7 @@ _all_findings = _run
         ("emissivity", "emis", "emissivity", 0.95),
     ],
 )
-def test_r4_layer_defaults(document, mode, state, facet, prop, field, attr, default):
+def test_empty_layers_take_the_default_surface_values(document, mode, state, facet, prop, field, attr, default):
     """``{}`` layers and an omitted list take the BuildingLayer defaults."""
     key = f"same_{prop}_{facet}"
     layers = f"{facet}s"
@@ -457,7 +457,7 @@ def test_r4_layer_defaults(document, mode, state, facet, prop, field, attr, defa
 
 
 @pytest.mark.parametrize("mode", ["public", "dev"])
-def test_r4_empty_stebbs_physics(document, mode):
+def test_an_empty_stebbs_block_is_switched_off(document, mode):
     """``model.physics.stebbs: {}`` resolves to disabled, so no switch is required."""
     document["model"]["physics"]["stebbs"] = {}
     assert not _model_error(document)
@@ -479,7 +479,7 @@ _SETPOINT_PROFILES = (
 
 @pytest.mark.parametrize("mode", ["public", "dev"])
 @pytest.mark.parametrize("state", ["omitted", "empty", "null", "partial"])
-def test_r4_scheduled_profile_defaults(document, mode, state):
+def test_left_out_setpoint_profiles_take_the_defaults(document, mode, state):
     """Omitted and ``{}`` scheduled profiles take complete model defaults."""
     document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     arch = document["sites"][0]["properties"]["building_archetype"]
@@ -512,7 +512,7 @@ def test_r4_scheduled_profile_defaults(document, mode, state):
 
 @pytest.mark.parametrize("mode", ["public", "dev"])
 @pytest.mark.parametrize("facet", ["wall", "roof"])
-def test_r5_null_vertical_layers_has_no_default_layers(document, mode, facet):
+def test_null_vertical_layers_have_no_default_layers(document, mode, facet):
     """An explicit ``vertical_layers: null`` keeps no layers, as the model does."""
     key = f"same_albedo_{facet}"
     document["model"]["physics"]["stebbs"].update(enabled=True, **{key: "enabled"})
@@ -533,7 +533,7 @@ def _switch_errors(document):
 
 @pytest.mark.parametrize("leaf", ["capacitance", "setpoint"])
 @pytest.mark.parametrize("bad", [True, False, {"value": True}, {"value": False}])
-def test_r5_disabled_stebbs_selector_rejects_booleans(document, leaf, bad):
+def test_disabled_stebbs_selector_rejects_booleans(document, leaf, bad):
     """Disabled STEBBS still refuses boolean selectors, as ``StebbsPhysics`` does."""
     document["model"]["physics"]["stebbs"].update(enabled=False, **{leaf: bad})
     assert "cannot be a boolean" in _model_error(document)
@@ -543,7 +543,7 @@ def test_r5_disabled_stebbs_selector_rejects_booleans(document, leaf, bad):
 
 @pytest.mark.parametrize("leaf", ["capacitance", "setpoint"])
 @pytest.mark.parametrize("placeholder", [None, "a known name", "TBD"])
-def test_r5_disabled_stebbs_keeps_selector_placeholders(document, leaf, placeholder):
+def test_disabled_stebbs_keeps_selector_placeholders(document, leaf, placeholder):
     """Disabled STEBBS still accepts ``null``, names and strings as placeholders."""
     if placeholder == "a known name":
         placeholder = {"capacitance": "provided", "setpoint": "scheduled"}[leaf]
@@ -554,7 +554,7 @@ def test_r5_disabled_stebbs_keeps_selector_placeholders(document, leaf, placehol
 
 @pytest.mark.parametrize("leaf", ["capacitance", "setpoint"])
 @pytest.mark.parametrize("value", [True, {"value": False}, "a known name", "bogus"])
-def test_r5_active_stebbs_selector_matches_model(document, leaf, value):
+def test_active_stebbs_selector_matches_model(document, leaf, value):
     """With STEBBS enabled, the inspection refuses exactly what the model refuses."""
     if value == "a known name":
         value = {"capacitance": "provided", "setpoint": "scheduled"}[leaf]
@@ -571,7 +571,7 @@ _MALFORMED_PROFILES = [
 
 @pytest.mark.parametrize("mode", ["public", "dev"])
 @pytest.mark.parametrize("setpoint,section,key,owner", _MALFORMED_PROFILES)
-def test_r5_non_mapping_profile_reported_once(
+def test_non_mapping_profile_reported_once(
     document, mode, setpoint, section, key, owner
 ):
     """A supplied ``[]`` profile gives exactly one finding, not none."""
@@ -589,7 +589,7 @@ def test_r5_non_mapping_profile_reported_once(
 
 
 @pytest.mark.parametrize("extra", [{145: 20}, {145: 20, "other": 20}])
-def test_r6_bad_setpoint_keys(document, extra):
+def test_extra_keys_in_a_setpoint_profile_are_reported(document, extra):
     document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     arch = document["sites"][0]["properties"]["building_archetype"]
     arch["profile_setpoint_temperature_heating_air"]["working_day"].update(extra)
@@ -602,7 +602,7 @@ def test_r6_bad_setpoint_keys(document, extra):
 @pytest.mark.parametrize("kind", ["heating", "cooling"])
 @pytest.mark.parametrize("day", ["working_day", "holiday"])
 @pytest.mark.parametrize("shape", ["list", "null", "omitted"])
-def test_r17_scheduled_day_owner(document, mode, kind, day, shape):
+def test_a_missing_or_malformed_day_of_a_setpoint_profile_is_reported_once(document, mode, kind, day, shape):
     document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     key = f"profile_setpoint_temperature_{kind}_air"
     profile = document["sites"][0]["properties"]["building_archetype"][key]
@@ -632,7 +632,7 @@ def test_r17_scheduled_day_owner(document, mode, kind, day, shape):
 
 
 @pytest.mark.parametrize("enabled, setpoint", [("bogus", 2), (True, "bogus")])
-def test_r18_keys_ignore_invalid_switches(document, enabled, setpoint):
+def test_profile_keys_are_checked_with_invalid_switches(document, enabled, setpoint):
     document["model"]["physics"]["stebbs"].update(enabled=enabled, setpoint=setpoint)
     day = document["sites"][0]["properties"]["stebbs"]["profile_appliance"]["holiday"]
     day["01"] = day["1"]
@@ -644,7 +644,7 @@ def test_r18_keys_ignore_invalid_switches(document, enabled, setpoint):
     assert "Duplicate" in error.message
 
 
-def test_r18_invalid_setpoint_keeps_other_profiles_active(document):
+def test_invalid_setpoint_keeps_other_profiles_active(document):
     document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="bogus")
     props = document["sites"][0]["properties"]
     del props["stebbs"]["profile_appliance"]["working_day"]["144"]
@@ -659,7 +659,7 @@ def test_r18_invalid_setpoint_keeps_other_profiles_active(document):
 
 @pytest.mark.parametrize("kind", ["heating", "cooling"])
 @pytest.mark.parametrize("shape", ["missing", "null", "text", "boundary"])
-def test_r18_scheduled_slot_owner(document, kind, shape):
+def test_a_bad_step_of_a_setpoint_profile_belongs_to_one_rule(document, kind, shape):
     document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     key = f"profile_setpoint_temperature_{kind}_air"
     day = document["sites"][0]["properties"]["building_archetype"][key]["working_day"]
@@ -688,7 +688,7 @@ def test_r18_scheduled_slot_owner(document, kind, shape):
 @pytest.mark.parametrize("mode", ["public", "dev"])
 @pytest.mark.parametrize("kind", ["heating", "cooling"])
 @pytest.mark.parametrize("value", ["missing", None, "hot", False, 30.0])
-def test_r18_combined_scheduled_slot(document, mode, kind, value):
+def test_a_bad_step_of_a_setpoint_profile_is_reported_once(document, mode, kind, value):
     document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     key = f"profile_setpoint_temperature_{kind}_air"
     day = document["sites"][0]["properties"]["building_archetype"][key]["working_day"]
@@ -710,7 +710,7 @@ def test_r18_combined_scheduled_slot(document, mode, kind, value):
         assert report.verdict == "cannot_run"
 
 
-def test_r18_combined_scheduled_slot_preserves_unrelated_errors(document):
+def test_bad_steps_do_not_hide_an_unrelated_error(document):
     document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     props = document["sites"][0]["properties"]
     arch = props["building_archetype"]
@@ -730,7 +730,7 @@ def test_r18_combined_scheduled_slot_preserves_unrelated_errors(document):
 
 @pytest.mark.parametrize("day", ["working_day", "holiday"])
 @pytest.mark.parametrize("shape", ["null", "list", "missing", "short", "key", "slot", "bool"])
-def test_r19_scheduled_day(document, day, shape):
+def test_a_bad_day_of_a_setpoint_profile_needs_input(document, day, shape):
     document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     site = document["sites"][0]
     site["gridiv"] = "007"
@@ -756,7 +756,7 @@ def test_r19_scheduled_day(document, day, shape):
     assert report.verdict == "cannot_run"
 
 
-def test_r19_scheduled_duplicate_grid(document):
+def test_sites_with_one_grid_number_each_get_their_finding(document):
     document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     site = document["sites"][0]
     site["gridiv"] = "007"
@@ -770,7 +770,7 @@ def test_r19_scheduled_duplicate_grid(document):
     assert [(i.phase, i.site_index) for i in hits] == [("B", 0), ("B", 1)]
 
 
-def test_r19_structured_merge_and_other_site():
+def test_merging_keeps_the_finding_of_another_site():
     path = "building_archetype.profile_setpoint_temperature_cooling_air"
     day = f"properties.{path}.holiday"
     text = f"KCL: {day} must be a 10-minute mapping when STEBBS is enabled"
@@ -793,7 +793,7 @@ def test_r19_structured_merge_and_other_site():
 
 
 @pytest.mark.parametrize("count", [1, 2])
-def test_r20_scheduled_site_punctuation(document, count):
+def test_findings_stay_apart_when_site_names_hold_a_semicolon(document, count):
     document["model"]["physics"]["stebbs"].update(enabled=True, setpoint="scheduled")
     key = "profile_setpoint_temperature_heating_air"
     site = document["sites"][0]
@@ -808,7 +808,7 @@ def test_r20_scheduled_site_punctuation(document, count):
     assert report.verdict == "cannot_run"
 
 
-def test_r20_structured_merge_preserves_independent_findings():
+def test_merging_keeps_an_independent_finding():
     path = "building_archetype.profile_setpoint_temperature_heating_air"
     slots = [
         Issue("B", "WARNING", "profile.incomplete", f"{name}: {path} missing",

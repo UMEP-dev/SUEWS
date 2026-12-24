@@ -1,4 +1,4 @@
-"""Stack 2 i unit tests: R3 carryover fixes, two-level readiness, and legacy phase deprecations."""
+"""Stack 2 i unit tests: suggestions, two-level readiness, and legacy phase deprecations."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ def _noop_output_layout_check(*_args, **_kwargs) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Deliverable 1: R3 carryover fixes from #2452 (Decision 49)
+# Deliverable 1: malformed suggestions and the reads of two rules (#2452)
 # ---------------------------------------------------------------------------
 
 

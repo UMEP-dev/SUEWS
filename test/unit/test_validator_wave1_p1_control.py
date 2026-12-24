@@ -268,7 +268,7 @@ def test_document_local_standard_time():
         "same_surface_property_uniform",
     ],
 )
-def test_r3_guard_input_parity(rule):
+def test_applicability_is_the_same_on_document_and_view(rule):
     meta = RulesRegistry.get_metadata(rule)
     assert meta.when is not None
     active = {
@@ -294,7 +294,7 @@ def test_r3_guard_input_parity(rule):
 
 
 @pytest.mark.parametrize("freq,tstep", [("301.0", 300), (301, "300.0")])
-def test_r3_decimal_output(freq, tstep):
+def test_output_interval_written_as_a_decimal(freq, tstep):
     control = {"tstep": {"value": tstep}, "output": {"freq": freq}}
     with pytest.raises(ValidationError, match="multiple"):
         SUEWSConfig(sites=[{}], model={"control": control})
@@ -307,12 +307,12 @@ def test_r3_decimal_output(freq, tstep):
 @pytest.mark.parametrize(
     "value", [float("nan"), float("inf"), 1.5, "1.5", "NaN", "Inf"]
 )
-def test_r3_invalid_integer(value):
+def test_output_interval_that_is_no_integer_is_left_to_the_model(value):
     assert not _findings("output_frequency_timestep", {"output": {"freq": value}})
 
 
 @pytest.mark.parametrize("value", [True, False])
-def test_r4_boolean_frequency(value):
+def test_boolean_frequency_is_read_as_a_number(value):
     """A lax ``Optional[int]`` reads true as 1 and false as 0, as the model does."""
     control = {"output": {"freq": value}}
     with pytest.raises(ValidationError) as caught:
@@ -323,7 +323,7 @@ def test_r4_boolean_frequency(value):
 
 
 @pytest.mark.parametrize("step", [False, {"value": False}])
-def test_r6_false_timestep(step):
+def test_false_timestep_is_an_error(step):
     assert (
         _findings(
             "output_frequency_timestep", {"tstep": step, "output": {"freq": 3600}}
@@ -336,7 +336,7 @@ def test_r6_false_timestep(step):
     "freq,source,match",
     [(2100, None, "divides one day"), (3600, RefValue("utc"), "utc")],
 )
-def test_r8_stream_chunk_clock(freq, source, match):
+def test_stream_chunk_needs_whole_days_on_one_clock(freq, source, match):
     control = {
         "output": {
             "stream_chunk": 1,
@@ -349,7 +349,7 @@ def test_r8_stream_chunk_clock(freq, source, match):
     assert len(findings) == 1 and match in findings[0][1]
 
 
-def test_r8_mixed_output_block():
+def test_stream_chunk_rule_skips_a_wrapped_output_block():
     output = {"value": {}, "stream_chunk": 1, "freq": 2100}
     context = ValidationContext({"model": {"control": {"output": output}}})
     assert not RulesRegistry.get_metadata("output_stream_chunk").applies(context.view)
@@ -363,7 +363,7 @@ def test_r8_mixed_output_block():
         ("output_daylight_timezone", OutputTimestampReference.DAYLIGHT),
     ],
 )
-def test_r9_output_clock(rule, clock, frozen):
+def test_output_clock_given_as_an_enum(rule, clock, frozen):
     def findings(reference):
         control = {
             "output": {

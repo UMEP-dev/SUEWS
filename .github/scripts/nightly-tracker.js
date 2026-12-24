@@ -10,7 +10,8 @@
 //     maintainer is notified by GitHub as assignee rather than only watchers;
 //   - red, tracker open: comment on it (no duplicates) and make sure the
 //     assignee is still on it;
-//   - green, tracker open: comment and close it.
+//   - green, tracker open: comment and close it, except for a workflow in
+//     CLOSED_BY_HAND, whose runs do not repeat the case that failed.
 //
 // Runs not triggered by `schedule` (pull requests, dispatches, pushes) are
 // ignored. Each red report names the failed job leaves of the run and the
@@ -36,6 +37,15 @@ const NIGHTLY_PATH = '.github/workflows/build-publish_to_pypi.yml';
 const LEGACY_TITLES = {
   '.github/workflows/interaction-limits.yml': 'CI: monthly interaction-limit enforcement failed',
 };
+
+// A green run of these says nothing about the failure before it, because each
+// run draws new cases. A person closes the tracker once the fault is reported
+// or repaired.
+const CLOSED_BY_HAND = new Set(['.github/workflows/random-configurations-nightly.yml']);
+
+function closedByHand(rawPath) {
+  return CLOSED_BY_HAND.has(String(rawPath || '').split('@')[0]);
+}
 
 function trackerIdentity(rawPath, workflowName) {
   // The API may qualify the path with a ref ("...yml@refs/heads/x").
@@ -305,6 +315,10 @@ module.exports = async ({ github, context, core }) => {
   const tracker = findTracker(open, identity);
 
   if (state === 'green') {
+    if (tracker && closedByHand(run.path)) {
+      core.info(`#${tracker.number} stays open: a green run of ${run.path} does not repeat what failed.`);
+      return { action: 'kept' };
+    }
     if (tracker) {
       await write(`comment on and close #${tracker.number}`, async () => {
         await github.rest.issues.createComment({
@@ -356,7 +370,9 @@ module.exports = async ({ github, context, core }) => {
   const body = [
     marker,
     `Opened automatically by \`scheduled-run-tracker.yml\` for the scheduled workflow \`${run.path}\`.`,
-    'A scheduled run did not complete successfully (failed, cancelled or timed out). Each further red run adds a comment; the first green scheduled run closes this issue.',
+    `A scheduled run did not complete successfully (failed, cancelled or timed out). Each further red run adds a comment; ${closedByHand(run.path)
+      ? 'a green run does not close this issue, because each run draws new cases. Close it by hand once every fault is reported or repaired.'
+      : 'the first green scheduled run closes this issue.'}`,
     '',
     report,
   ].join('\n');

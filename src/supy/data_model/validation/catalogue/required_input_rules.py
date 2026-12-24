@@ -159,15 +159,9 @@ def _when_surface(view) -> bool:
     )
 
 
-def _surface_tables(context, name: str) -> dict[str, tuple[str, str]]:
-    """Return the fields directly under a present surface that must be given.
-
-    A null ``faibldg`` waits for the model, as a value left out does, because
-    ``rsl_building_frontal_area`` names it in a document.
-    """
-    given_fai = context.view.physics.code("frontal_area_index", 0) == 0 and not (
-        name == "bldgs" and context.model is None
-    )
+def _surface_tables(view, name: str) -> dict[str, tuple[str, str]]:
+    """Return the fields directly under a present surface that must be given."""
+    given_fai = view.physics.code("frontal_area_index", 0) == 0
     own, fai = {
         "bldgs": (BUILDING_REQUIRED, BUILDING_REQUIRED_PROVIDED_FAI),
         "evetr": (EVERGREEN_REQUIRED, EVERGREEN_REQUIRED_PROVIDED_FAI),
@@ -224,7 +218,7 @@ def validate_surface_inputs_present(context) -> list[ValidationResult]:
     for site in view.sites:
         for name, surface, sfr in _present_surfaces(site, NON_WATER_SURFACES):
             path, present = f"land_cover.{name}", f"{name}.sfr is {sfr:g}"
-            table = _surface_tables(context, name)
+            table = _surface_tables(view, name)
             results.extend(
                 _finding(site, f"{path}.{f}", present, table[f][1])
                 for f in _missing(context, surface, table)

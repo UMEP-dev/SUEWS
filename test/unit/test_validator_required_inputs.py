@@ -576,3 +576,15 @@ def test_a_refused_file_names_what_the_run_needs_too():
     with pytest.raises(ValueError, match="bldgh needs") as refusal:
         SUEWSConfig.from_dict(data)
     assert "emission_heat_metabolism_min needs" in str(refusal.value)
+
+
+@pytest.mark.parametrize("scheme", ["variable", "most", "none_such"])
+@pytest.mark.parametrize("beside", [{}, {"model.physics.storage_heat": "none_such"}])
+def test_a_null_frontal_area_is_one_error_whoever_else_asks_for_it(scheme, beside):
+    """``rsl_building_frontal_area`` asks for it too, under the variable scheme."""
+    path = f"{COVER}.bldgs.faibldg"
+    edits = {path: None, "model.physics.roughness_sublayer": scheme, **beside}
+    errors = _errors(sample_with(edits))
+    assert [error for error in errors if error[1] == path] == [
+        ("surface_inputs_present", path)
+    ]

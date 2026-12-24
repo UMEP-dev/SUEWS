@@ -357,6 +357,7 @@ SCHEMES: dict[str, dict[str, int]] = {
         "roughness_sublayer": 1,
     },
     "dyohm_stebbs": {"storage_heat": 7},
+    "vg00_without_buildings": {"roughness_length_heat": 3},
     "stebbs_walls_only": {},
     "stebbs_windows_only": {},
 }
@@ -408,6 +409,9 @@ def _scheme_config(name: str) -> dict:
         for state in config["sites"][0]["initial_states"].values():
             if isinstance(state, dict) and "soilstore" in state:
                 state["soilstore"] = {"value": 200.0}
+    if name == "vg00_without_buildings":
+        properties["land_cover"]["paved"]["sfr"] = {"value": 0.5}
+        properties["land_cover"]["bldgs"]["sfr"] = {"value": 0.0}
     if name.startswith("stebbs_"):
         physics["stebbs"] = {"enabled": True, "capacitance": "parameterise"}
         ratio = float(name == "stebbs_windows_only")

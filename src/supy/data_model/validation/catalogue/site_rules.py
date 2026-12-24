@@ -19,6 +19,7 @@ from typing import Any
 from pydantic import TypeAdapter, ValidationError
 
 from ...core.field_names import spellings_of
+from ...core.model import HeatRoughnessMethod
 from ...core.type import (
     POROSITY_EVETR,
     SITE_AIR_TEMPERATURE_FIELDS,
@@ -858,6 +859,80 @@ def validate_macdonald_tree_frontal_area(
                 )
             )
     return results
+
+
+# ``roughness_length_heat`` codes the heat roughness rule tells apart.
+_VG00_CODE = HeatRoughnessMethod.VOOGT_GRIMMOND.value
+_K09_CODE = HeatRoughnessMethod.KAWAI.value
+
+
+@RulesRegistry.add_rule(
+    "heat_roughness_without_buildings",
+    category="MODEL_OPTIONS",
+    blocking_class="advisory",
+    fix="none",
+    reads=(
+        *field_paths("sites.*.{name,gridiv}"),
+        *property_paths("land_cover.bldgs.sfr"),
+    ),
+    judges_together=(
+        *field_paths("model.physics.roughness_length_heat"),
+        *property_paths("land_cover.bldgs.sfr"),
+    ),
+    depends_on=("land_cover",),
+    switch_paths=("model.physics.roughness_length_heat",),
+    when=lambda view: (
+        view.physics.code("roughness_length_heat", _K09_CODE) == _VG00_CODE
+    ),
+    when_description="roughness_length_heat is VG00",
+    level="config_runnable",
+    codes=("scheme.unsuited_site",),
+)
+def validate_heat_roughness_without_buildings(
+    context: ValidationContext,
+) -> list[ValidationResult]:
+    """Warn where ``VG00`` heat roughness is used on a site without buildings.
+
+    ``roughness_length_heat: VG00`` was derived over a built-up area (Voogt and
+    Grimmond, 2000), so a site without buildings that uses it gets a warning.
+    On smooth open ground it gives so small a heat roughness length that the
+    surface can hardly lose heat to the air and becomes far too hot.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        At most one warning per site.
+
+    Notes
+    -----
+    - Any building fraction above zero is accepted: the paper gives no lower
+      limit. Trees do not count as buildings.
+    - An omitted ``bldgs`` or ``bldgs.sfr`` takes the model default, which is
+      above zero. A null, negative or non-numeric fraction is left to its own
+      checks.
+    """
+    return [
+        _warning(
+            site,
+            "MODEL_OPTIONS",
+            "model.physics.roughness_length_heat",
+            "scheme.unsuited_site",
+            f"{site.model_name}: roughness_length_heat: VG00 was derived over a "
+            "built-up area, and this site has no buildings "
+            "(land_cover.bldgs.sfr is 0). On smooth open ground it makes the "
+            "surface far too hot. For open ground, consider "
+            "roughness_length_heat: B82, which takes a tenth of the momentum "
+            "roughness length.",
+        )
+        for site in _view(context).sites
+        if site.surface_sfr("bldgs") == 0
+    ]
 
 
 @RulesRegistry.add_rule(

@@ -340,7 +340,7 @@ Warn when provisional output groups are requested without opt-in.
 ``model.physics``
 -----------------
 
-.. list-table:: model.physics (8 rules)
+.. list-table:: model.physics (9 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -369,6 +369,9 @@ Warn when provisional output groups are requested without opt-in.
    * - :ref:`Experimental schemes in use <validation-rule-experimental-features>`
      - Checks whether ``model.physics`` enables an experimental scheme (STEBBS, or snow with ``snow_use: enabled``).
      - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
+   * - :ref:`Heat roughness option without buildings <validation-rule-heat-roughness-without-buildings>`
+     - Warn where ``VG00`` heat roughness is used on a site without buildings.
+     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Unused STEBBS and CO2 inputs <validation-rule-disabled-scheme-nullification>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`
      - When STEBBS is switched off, proposes nulling each site's ``stebbs`` and ``building_archetype`` blocks, keeping the fields other active schemes still read.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
@@ -574,6 +577,36 @@ snow with ``snow_use: enabled``). Each one is a blocking error in the
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`scheme.experimental`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
+
+.. _validation-rule-heat-roughness-without-buildings:
+
+Heat roughness option without buildings
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``heat_roughness_without_buildings``
+
+*Applies when:* roughness_length_heat is VG00.
+
+Warn where ``VG00`` heat roughness is used on a site without buildings.
+
+``roughness_length_heat: VG00`` was derived over a built-up area (Voogt and
+Grimmond, 2000), so a site without buildings that uses it gets a warning.
+On smooth open ground it gives so small a heat roughness length that the
+surface can hardly lose heat to the air and becomes far too hot.
+
+- Any building fraction above zero is accepted: the paper gives no lower
+  limit. Trees do not count as buildings.
+- An omitted ``bldgs`` or ``bldgs.sfr`` takes the model default, which is
+  above zero. A null, negative or non-numeric fraction is left to its own
+  checks.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`scheme.unsuited_site`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`model.physics.roughness_length_heat <modelphysics.roughness_length_heat>`
 
 .. _validation-rule-disabled-scheme-nullification:
 

@@ -6,7 +6,7 @@
 Problem codes
 =============
 
-Every finding in a validation report carries one of the 95
+Every finding in a validation report carries one of the 96
 lowercase ``domain.problem`` codes below (for example ``field.missing``).
 Prefixes are grouped by topic below for easier browsing. The shared code
 :term:`validator.rule_failed` can be emitted if any rule fails to run,
@@ -293,6 +293,13 @@ Field and value codes
       .. dropdown:: Show all 7 reporting rules
 
          :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Invalid field value <validation-rule-invalid-field-value>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`, :ref:`Unsupported schema version <validation-rule-schema-version>`
+
+   scheme.unsuited_site
+      Selected option was derived for a kind of site that this one is not.
+
+      *Reported by:* :ref:`Heat roughness option without buildings <validation-rule-heat-roughness-without-buildings>`
+
+      *Related settings:* :input:option:`model.physics.roughness_length_heat <modelphysics.roughness_length_heat>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`
 
 .. _validation-codes-profile:
 

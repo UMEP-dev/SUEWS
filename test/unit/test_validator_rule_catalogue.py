@@ -817,6 +817,14 @@ def _macdonald_with_sparse_crowns(data: dict[str, Any]) -> None:
     _props(data)["land_cover"]["dectr"]["fai_deciduous_tree"] = {"value": 0.05}
 
 
+def _vg00_without_buildings(data: dict[str, Any]) -> None:
+    """Use the urban heat roughness on a site of paved ground instead (#3251)."""
+    _physics(data)["roughness_length_heat"] = "VG00"
+    land_cover = _props(data)["land_cover"]
+    land_cover["bldgs"]["sfr"] = {"value": 0.0}
+    land_cover["paved"]["sfr"] = {"value": 0.81}
+
+
 def _detailed_traffic(basis: float) -> Mutation:
     """Select detailed emissions (#2998) with traffic-rate basis *basis*."""
 
@@ -1052,6 +1060,19 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         sites=(0, 1, 2),
         applies_quiet=_run_in_memory(_macdonald_with_sparse_crowns, cacheable=True),
         off=(_FIXED_ROUGHNESS,),
+    ),
+    # Built from the examples of #3251; test_validator_heat_roughness.py runs
+    # every example. The report verdicts are recorded as observed.
+    "heat_roughness_without_buildings": RuleCaseSpec(
+        reports=_run_in_memory(_vg00_without_buildings),
+        severity="WARNING",
+        code="scheme.unsuited_site",
+        verdict="config_runnable",
+        yaml_path="model.physics.roughness_length_heat",
+        applies_quiet=_run_in_memory(
+            _set(("roughness_length_heat",), "VG00", _physics), cacheable=True
+        ),
+        off=(_set(("roughness_length_heat",), "K09", _physics),),
     ),
     "forced_rsl_canopy": RuleCaseSpec(
         reports=_run_in_memory(_forced_rsl(canopy=False)),
@@ -2945,6 +2966,7 @@ def test_verify_catalogue_case_table_rejects_omissions() -> None:
 # Rules that judge the switch itself: what turns them off changes the value there.
 _JUDGE_THE_SWITCH = {
     "forced_rsl_canopy",
+    "heat_roughness_without_buildings",
     "macdonald_roughness_length",
     "output_daylight_timezone",
     "output_stream_chunk",

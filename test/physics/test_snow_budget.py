@@ -568,6 +568,20 @@ def test_water_flow_rate_during_freezing_and_melt(run: SnowRun):
     )
 
 
+def test_water_body_without_snow_holds_no_meltwater(run: SnowRun):
+    """The meltwater of the last snow on a water body goes to the water once.
+
+    The step in which the pack runs out adds the meltwater to the water depth.
+    It has to leave the meltwater store as well: a rest in the store counted
+    twice in the water budget, and again when snow next fell on the water.
+    """
+    pack, meltwater = run.snow["SWE_Water"], run.snow["MwStore_Water"]
+    after_melt = run.on_days(*DAYS_MELT, FIRST_SNOW_FREE_DAY) & (pack <= 0)
+    assert meltwater[run.on_days(*DAYS_MELT)].max() > 0.1  # the pack did melt
+    assert after_melt.any()
+    assert (meltwater[after_melt] == 0).all()
+
+
 @pytest.mark.core
 def test_state_columns_aggregate_the_surface_states(run: SnowRun):
     """``State`` and ``NWtrState`` must be the area-weighted surface states.

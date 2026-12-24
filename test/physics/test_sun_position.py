@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from supy import SUEWSSimulation
-from supy._load import resample_kdn  # noqa: PLC2701
+from supy._load import resample_kdn
 from supy.suews_bridge import sunposition_calc
 
 pytestmark = [
@@ -41,35 +41,48 @@ def test_solar_position_counts_the_day_of_the_year_from_one(
     assert result == pytest.approx((azimuth, zenith), abs=TOLERANCE_DEG)
 
 
+@pytest.fixture(scope="module")
+def angles_by_step():
+    """Zenith and azimuth of one day near the equinox, by the step in seconds.
+
+    The sun's height changes most from day to day then, so the angle of the day
+    before is 0.4 degrees off.
+    """
+    sample = SUEWSSimulation.from_sample_data()
+    angles = {}
+    for tstep in (300, 3600):
+        config = sample.config.model_copy(deep=True)
+        config.model.control.tstep = tstep
+        forcing = sample.forcing
+        if tstep != 300:
+            forcing = forcing.resample(f"{tstep}s")
+        simulation = SUEWSSimulation()
+        simulation.update_config(config, auto_load_forcing=False)
+        simulation.update_forcing(forcing)
+        output = simulation.run(
+            start_date="2012-03-20 01:00", end_date="2012-03-20 20:00"
+        ).df
+        angles[tstep] = output.loc[config.sites[0].gridiv, "SUEWS"][
+            ["Zenith", "Azimuth"]
+        ]
+    return angles
+
+
 @pytest.mark.parametrize(
-    ("tstep", "expected"),
+    ("tstep", "clock", "zenith", "azimuth"),
     [
-        (300, {"09:00": (65.093, 125.531), "16:00": (70.236, 243.543)}),
-        (3600, {"09:00": (68.707, 119.176), "16:00": (66.529, 237.319)}),
+        (300, "09:00", 65.093, 125.531),
+        (300, "16:00", 70.236, 243.543),
+        (3600, "09:00", 68.707, 119.176),
+        (3600, "16:00", 66.529, 237.319),
     ],
 )
-def test_model_takes_the_middle_of_the_step(tstep, expected):
-    """A step labelled 09:00 has the sun of 08:57:30 or, if hourly, of 08:30.
-
-    Near the equinox the sun's height changes most from day to day, so the angle of
-    the day before is 0.4 degrees off.
-    """
-    simulation = SUEWSSimulation.from_sample_data()
-    config = simulation.config.model_copy(deep=True)
-    config.model.control.tstep = tstep
-    forcing = simulation.forcing
-    if tstep != 300:
-        forcing = forcing.resample(f"{tstep}s")
-    simulation = SUEWSSimulation()
-    simulation.update_config(config, auto_load_forcing=False)
-    simulation.update_forcing(forcing)
-    output = simulation.run(
-        start_date="2012-03-20 01:00", end_date="2012-03-20 20:00"
-    ).df
-    angles = output.loc[config.sites[0].gridiv, "SUEWS"][["Zenith", "Azimuth"]]
-    for clock, (zenith, azimuth) in expected.items():
-        row = angles.loc[pd.Timestamp(f"2012-03-20 {clock}")]
-        assert tuple(row) == pytest.approx((zenith, azimuth), abs=TOLERANCE_DEG)
+def test_model_takes_the_middle_of_the_step(
+    angles_by_step, tstep, clock, zenith, azimuth
+):
+    """A step labelled 09:00 has the sun of 08:57:30 or, if hourly, of 08:30."""
+    result = angles_by_step[tstep].loc[pd.Timestamp(f"2012-03-20 {clock}")]
+    assert tuple(result) == pytest.approx((zenith, azimuth), abs=TOLERANCE_DEG)
 
 
 def test_daylight_correction_of_forcing_uses_the_same_day():
@@ -79,6 +92,7 @@ def test_daylight_correction_of_forcing_uses_the_same_day():
     """
     index = pd.date_range("2012-03-20 00:01", "2012-03-21 00:00", freq="60s")
     kdown = resample_kdn(pd.Series(100.0, index=index), 60, 0, 65.0, 0.0, 0.0)
+    # The last stamp belongs to the next day, whose mean is of one dark step: NaN.
     lit = kdown.index[np.nan_to_num(kdown) > 0]
     assert lit[0] == pd.Timestamp("2012-03-20 06:03")
     assert lit[-1] == pd.Timestamp("2012-03-20 18:15")

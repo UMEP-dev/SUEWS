@@ -727,11 +727,6 @@ def test_pack_clears_and_stays_clear(run: SnowRun):
             col = f"{prefix}_{surf}"
             if col not in run.snow:
                 continue
-            if col == "MwStore_Water":
-                # The water-body branch of ``SnowCalc`` does not empty its
-                # melt-water store when the ice cover disappears; the small
-                # constant remainder is a documented follow-up, not asserted.
-                continue
             assert not run.snow[col][clear].any(), col
     for col in ("SWE", "MeltWater", "MeltWStore", "QM", "SnowCh"):
         assert not run.suews[col][clear].any(), col

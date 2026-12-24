@@ -190,7 +190,7 @@ DECISIONS = [
         (STORAGE_HEAT,),
     ),
     # An option of STEBBS is only read when STEBBS is on.
-    ("physics_params", {ENABLED: False, CAPACITANCE: "maybe"}, "applies", ()),
+    ("physics_params", {ENABLED: False, CAPACITANCE: []}, "applies", ()),
     (
         "physics_params",
         {ENABLED: True, CAPACITANCE: "maybe"},
@@ -205,6 +205,19 @@ DECISIONS = [
         {EMISSIONS: 999, ENABLED: "maybe"},
         "unknown",
         (ENABLED, EMISSIONS),
+    ),
+    # A wrong reference leaves a switch unread, also one inside a block.
+    (
+        "experimental_features",
+        {"model.physics.snow": {"value": 1, "ref": 3}},
+        "unknown",
+        ("model.physics.snow",),
+    ),
+    (
+        "option_dependencies",
+        {STORAGE_HEAT: {"ohm": {"include_qf": {"value": 1, "ref": 3}}}},
+        "unknown",
+        (f"{STORAGE_HEAT}.ohm.include_qf",),
     ),
     # Either of two switches can ask for the inputs.
     ("biogenic_co2_inputs_present", {LEAVES: 999}, "unknown", (LEAVES,)),

@@ -958,6 +958,7 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(ncolumnsDataOutDailyState - 5) :: dataOutLineDailyState
       REAL(KIND(1D0)), DIMENSION(ncolumnsDataOutSTEBBS - 5) :: dataOutLineSTEBBS
       REAL(KIND(1D0)) :: w_f_pass_prev, zl_pass_start, w_f_pass_start
+      TYPE(dts_stability_damping) :: damping, damping_start
       INTEGER :: nl
 
       status = 0_c_int
@@ -1058,6 +1059,7 @@ CONTAINS
 
       oracle_state%flagState%i_iter = 1
       w_f_pass_prev = 0.0D0
+      damping = dts_stability_damping()
       DO WHILE (oracle_state%flagState%i_iter < 3 .OR. &
                 ((.NOT. oracle_state%flagState%flag_converge) .AND. &
                  (oracle_state%flagState%i_iter < max_iter)))
@@ -1130,7 +1132,8 @@ CONTAINS
 
          zl_pass_start = oracle_state%atmState%z_l
          w_f_pass_start = w_f_pass_prev
-         CALL SUEWS_cal_Resistance(tmr, config_in, frc, siteInfo, oracle_state, w_f_pass_prev)
+         damping_start = damping
+         CALL SUEWS_cal_Resistance(tmr, config_in, frc, siteInfo, oracle_state, w_f_pass_prev, damping)
          IF (supy_error_flag()) THEN
             status = 419_c_int
             RETURN
@@ -1165,7 +1168,8 @@ CONTAINS
          IF (config_in%StorageHeatMethod == SHM_EHC) THEN
             oracle_state%atmState%z_l = zl_pass_start
             w_f_pass_prev = w_f_pass_start
-            CALL SUEWS_cal_Resistance(tmr, config_in, frc, siteInfo, oracle_state, w_f_pass_prev)
+            damping = damping_start
+            CALL SUEWS_cal_Resistance(tmr, config_in, frc, siteInfo, oracle_state, w_f_pass_prev, damping)
             IF (supy_error_flag()) THEN
                status = 422_c_int
                RETURN
@@ -1180,6 +1184,8 @@ CONTAINS
          oracle_state%flagState%flag_converge = oracle_state%flagState%flag_converge .AND. &
             ABS(oracle_state%atmState%z_l - zl_pass_start) < 0.005D0 .AND. &
             ABS(w_f_pass_prev - w_f_pass_start) < 0.005D0
+         IF (wrong_side_of_neutral(oracle_state%atmState%z_l, damping%zl)) &
+            oracle_state%flagState%flag_converge = .FALSE.
          oracle_debug%state_12_tsurf = oracle_state
 
          oracle_state%flagState%i_iter = oracle_state%flagState%i_iter + 1
@@ -1194,7 +1200,7 @@ CONTAINS
 
       IF (oracle_state%heatState%QH * oracle_state%atmState%z_l > 0.0D0) THEN
          CALL SUEWS_cal_Resistance( &
-            tmr, config_in, frc, siteInfo, oracle_state, w_f_pass_prev, skip_relaxation=.TRUE.)
+            tmr, config_in, frc, siteInfo, oracle_state, w_f_pass_prev, damping, skip_relaxation=.TRUE.)
          IF (supy_error_flag()) THEN
             status = 424_c_int
             RETURN

@@ -523,6 +523,8 @@ CLASH = ("spelling_clash", "field.spelling_clash", "model.physics.snow_use")
 
 def test_a_clash_is_reported_and_the_file_stays_as_it_is(tmp_path):
     """Nothing is renamed or repaired while the author still has to choose a name."""
+    offers = validate_config(sample_with({}), forcing="off").issues
+    assert "SUGGESTION" in {issue.severity for issue in offers}
     document = sample_with(SNOW_TWICE)
     source = _write(tmp_path, document)
     report, published = _publish(source, science_fixes="apply")
@@ -860,7 +862,8 @@ def test_a_step_that_fails_is_named():
 def test_a_model_cannot_change_its_label(label):
     """A loaded model has today's fields, whatever its label is changed to.
 
-    Nothing is run after the refusal: the forcing and the checkpoint are no such things.
+    The refusal comes first: the forcing and the checkpoint here are bare objects that
+    nothing can read.
     """
     model = SUEWSConfig.from_dict(sample_with({}))
     if label is None:

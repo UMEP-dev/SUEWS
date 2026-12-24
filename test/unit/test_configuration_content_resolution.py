@@ -440,6 +440,10 @@ def _without(text, refusals):
     return {way: said for way, said in refusals.items() if text not in said}
 
 
+def _errors(report):
+    return "\n".join(issue.message for issue in report.errors)
+
+
 #: Each way to hand in an older configuration, and how it says no.
 WAYS = {
     "from_dict": lambda doc, old, new: _refusal(lambda: SUEWSConfig.from_dict(doc)),
@@ -468,10 +472,6 @@ WAYS = {
         _failure("schema", "migrate", old, "-o", new, "--format", "json")
     )["errors"][0]["message"],
 }
-
-
-def _errors(report):
-    return "\n".join(issue.message for issue in report.errors)
 
 
 @pytest.mark.parametrize("way", WAYS)
@@ -981,6 +981,19 @@ def _failed_convert(old, new, *options):
     raise YamlUpgradeError(_failure("convert", "-i", old, "-o", new, *options))
 
 
+@pytest.fixture(params=["hardlink_to", "symlink_to"])
+def link(request):
+    """Give an existing file a second name, by each of the two kinds of link."""
+
+    def make(new, old):
+        try:
+            getattr(new, request.param)(old)
+        except OSError:
+            pytest.skip("this file system has no such links")
+
+    return make
+
+
 #: Each converter of one file into another.
 CONVERTERS = {
     "upgrade_yaml": upgrade_yaml,
@@ -992,11 +1005,11 @@ CONVERTERS = {
 
 
 @pytest.mark.parametrize("way", CONVERTERS)
-def test_no_converter_writes_over_its_input(way, tmp_path):
+def test_no_converter_writes_over_its_input(way, link, tmp_path):
     name = "state.csv" if way == "convert_to_yaml" else "old.yml"
     (source,) = _files(tmp_path, name)
     target = tmp_path / "new.yml"
-    target.hardlink_to(source)
+    link(target, source)
     refusal = _refusal(lambda: CONVERTERS[way](source, target))
     assert "Refusing to overwrite input file" in refusal
     assert source.read_bytes() == OLD
@@ -1014,11 +1027,11 @@ def test_no_converter_writes_over_its_input(way, tmp_path):
         ("./tables/", "tables/b.nml"),
     ],
 )
-def test_a_table_conversion_writes_over_none_of_its_tables(path, table, tmp_path):
+def test_a_table_conversion_writes_over_none_of_its_tables(path, table, link, tmp_path):
     """The two loaders differ in how they read a path that starts with a space."""
     control, source = _table_run(tmp_path, path=path, table=table)
     target = tmp_path / "new.yml"
-    target.hardlink_to(source)
+    link(target, source)
     refusal = _refusal(lambda: convert_to_yaml(str(control), str(target)))
     assert "Refusing to overwrite input file" in refusal
     assert source.read_bytes() == b"a table"

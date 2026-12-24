@@ -759,6 +759,7 @@ CONTAINS
 
             state_id(WaterSurf) = state_id(WaterSurf) + SnowWater(WaterSurf) + SnowPack(WaterSurf) !Add meltwater to state_id
             SnowPack(WaterSurf) = 0
+            SnowWater(WaterSurf) = 0
             IF (state_id(WaterSurf) < 0) ev_snow(WaterSurf) = ev_snow(WaterSurf) + state_id(WaterSurf)
 
          END IF !SnowPack negative or positive

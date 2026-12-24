@@ -533,6 +533,39 @@ def test_an_invalid_field_holds_back_only_what_reads_it(case: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("changes", "rule_id"),
+    [
+        (
+            [_set(f"{GRASS}.waterdist.to_paved", 2)],
+            "water_distribution_routing",
+        ),
+        ([_set(f"{GRASS}.lai.lai_max", -1)], "vegetation_lai_max_positive"),
+        (
+            [_set("sites[0].initial_states.grass.alb_id", 2)],
+            "vegetation_albedo_range",
+        ),
+        (
+            [
+                _set("model.physics.soil_moisture", "observed"),
+                _set("soil_observation", {"layer_depth": -1}),
+            ],
+            "soil_observation_consistency",
+        ),
+    ],
+)
+def test_a_number_outside_its_limits_is_still_judged_by_its_rule(
+    changes: list[Change], rule_id: str
+) -> None:
+    """The model refuses it as well, but the rule says what the number is for."""
+    report = validate_config(_sample(*changes), forcing="off")
+    assert rule_id in {
+        rule
+        for issue in report.errors
+        for rule in (issue.rule_id, *issue.also_reported_by)
+    }
+
+
+@pytest.mark.parametrize(
     ("read", "invalid", "blocked"),
     [
         (

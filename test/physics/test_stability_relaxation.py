@@ -4,7 +4,10 @@ The hard cap MIN(RA, 120) and the u* floor of 0.001 m s-1 are gone: the
 (z-d)/L clip in `cal_Stab` is the only physical bound on stability. Without
 the cap the outer surface-temperature loop could two-cycle on near-neutral
 nights (one pass unstable, the next on the stable clip), so (z-d)/L is
-under-relaxed between passes by `relax_zl`.
+under-relaxed between passes by `relax_pass`. Its factor shrinks only when the
+change turns round: a factor that shrank with the pass number could stop the
+loop with (z-d)/L still on the wrong side of neutral for the heat flux.
+`wrong_side_of_neutral` keeps a step from converging in that state.
 """
 
 import gzip
@@ -23,9 +26,8 @@ pytestmark = [pytest.mark.physics, pytest.mark.core, pytest.mark.contract("C-RES
 
 RA_FORMER_CAP = 120.0  # removed hard cap [s m-1]
 RA_FLOOR = 10.0  # retained lower limit [s m-1]
-ZL_RELAX = 0.3  # relaxation factor for the first passes (module_phys_atmmoiststab)
-ZL_RELAX_PASSES = 10  # passes at the full factor
-ZL_RELAX_DECAY = 0.7  # per-pass decay after that
+PASS_RELAX = 0.3  # relaxation factor at the start of a timestep (module_phys_atmmoiststab)
+PASS_RELAX_SHRINK = 0.7  # applied each time the change turns round
 MAX_OUTER_PASSES = 60  # max_iter_default in the driver
 # Neutral method: RA = ln(zzd/z0m)**2 / (k2 * U); k2 is a single-precision 0.16
 # in the Fortran, so a double-precision reconstruction agrees to ~1e-8 only.
@@ -37,20 +39,28 @@ SIGN_FLIP_WINDOW = ("2012-04-13 20:25", "2012-04-13 21:05")
 
 PROBE = """program probe
 use module_phys_resist, only: AerodynamicResistance
-use module_phys_atmmoiststab, only: relax_zl
+use module_phys_atmmoiststab, only: relax_pass, wrong_side_of_neutral, dts_pass_damping
 use module_ctrl_type, only: SUEWS_STATE
 use module_ctrl_const_datain, only: SuppressWarnings
 implicit none
-integer :: mode, n, i, ipass
+integer :: mode, n, i
 real(kind(1d0)) :: zzd, z0m, u, ra, z0v, a, b, c, zl, ustar
+type(dts_pass_damping) :: damping
 type(SUEWS_STATE) :: state
 SuppressWarnings = 0
 read(*, *) mode, n
 do i = 1, n
   if (mode == 1) then
+    ! previous and new value; c > 0 starts a new timestep
     read(*, *) a, b, c
-    ipass = nint(c)
-    write(*, '(ES25.17)') relax_zl(a, b, ipass)
+    if (c > 0.0d0) damping = dts_pass_damping()
+    call relax_pass(a, b, damping, zl)
+    write(*, '(ES25.17)') zl
+  else if (mode == 5) then
+    read(*, *) a, b, c
+    if (c > 0.0d0) damping = dts_pass_damping()
+    call relax_pass(a, b, damping, zl)
+    write(*, '(I0)') merge(1, 0, wrong_side_of_neutral(zl, damping))
   else if (mode == 4) then
     read(*, *) zzd, z0m, u, zl, ustar
     ! stability method 2 (with the minimum velocity scale), K75 functions, no w_f
@@ -145,41 +155,65 @@ def test_lower_floor_and_its_warning_are_preserved(probe):
     np.testing.assert_array_equal(warnings, [1, 0, 0, 0, 0, 0, 0])
 
 
-def test_relax_zl_keeps_fixed_points_and_moves_part_way(probe):
-    # ARRANGE: previous and new (z-d)/L across both stability regimes and the clips
+def test_relax_pass_keeps_fixed_points_and_moves_part_way(probe):
+    # ARRANGE: previous and new (z-d)/L across both stability regimes and the
+    # clips, each as the first relaxed pass of a timestep
     prev = np.array([-2.0, -0.18, 0.0, 0.1, 0.5, 0.3])
     new = np.array([-2.0, 0.5, -0.47, 0.1, -0.18, 0.5])
-    passes = np.full(prev.shape, 2.0)
 
     # ACT
-    out = probe(1, np.column_stack([prev, new, passes]))
+    out = probe(1, np.column_stack([prev, new, np.ones_like(prev)]))
 
     # ASSERT: a converged pass is left exactly where it is, and otherwise the
     # step is the stated fraction of the change, so it stays inside the clips
     fixed = prev == new
     np.testing.assert_array_equal(out[fixed], prev[fixed])
-    np.testing.assert_allclose(out, prev + ZL_RELAX * (new - prev), rtol=0, atol=1e-15)
+    np.testing.assert_allclose(out, prev + PASS_RELAX * (new - prev), rtol=0, atol=1e-15)
     assert np.all(out >= np.minimum(prev, new)) and np.all(out <= np.maximum(prev, new))
 
 
-def test_relax_zl_factor_decays_after_the_first_passes(probe):
-    """A fixed factor keeps stepping across a jump in the stability solve; the
-    factor holds for the first passes and then decays geometrically."""
-    # ARRANGE: the same unit change at every pass number up to the limit
-    passes = np.arange(2, 61, dtype=float)
-    rows = np.column_stack([np.zeros_like(passes), np.ones_like(passes), passes])
+def test_relax_pass_factor_holds_while_the_change_keeps_its_sign(probe):
+    """However many passes it takes, a steady approach keeps the full factor, so
+    a small step means a small distance to the solution."""
+    # ARRANGE: the same unit change on every pass up to the limit
+    rows = np.column_stack([np.zeros(59), np.ones(59), np.eye(59)[0]])
 
-    # ACT: with zl_prev = 0 and zl_new = 1 the result is the factor itself
+    # ACT: with a previous value of 0 and a new one of 1 the result is the factor
     factor = probe(1, rows)
 
     # ASSERT
-    expected = np.where(
-        passes <= ZL_RELAX_PASSES,
-        ZL_RELAX,
-        ZL_RELAX * ZL_RELAX_DECAY ** (passes - ZL_RELAX_PASSES),
-    )
-    np.testing.assert_allclose(factor, expected, rtol=1e-14, atol=0)
-    assert np.all(np.diff(factor) <= 0.0)
+    np.testing.assert_allclose(factor, PASS_RELAX, rtol=1e-14, atol=0)
+
+
+def test_relax_pass_factor_shrinks_each_time_the_change_turns_round(probe):
+    # ARRANGE: changes with two reversals, a zero change, then a new timestep
+    change = np.array([1.0, 1.0, -1.0, -1.0, 1.0, 0.0, -1.0, 1.0])
+    start = np.array([1, 0, 0, 0, 0, 0, 0, 1])
+
+    # ACT
+    step = probe(1, np.column_stack([np.zeros_like(change), change, start]))
+
+    # ASSERT: one shrink per reversal; a zero change is not one, nor is the
+    # change after it; a new timestep starts from the full factor
+    reversals = np.array([0, 0, 1, 1, 2, 2, 2, 0])
+    expected = change * PASS_RELAX * PASS_RELAX_SHRINK**reversals
+    np.testing.assert_allclose(step, expected, rtol=1e-14, atol=0)
+
+
+def test_relax_pass_settles_at_a_jump(probe):
+    """A map that jumps across the iterate has no fixed point; the shrinking
+    factor brings the iterate to the jump instead of stepping across it."""
+    # ARRANGE: the solve returns the stable clip below the jump, -0.3 above it
+    jump, value, start = 0.2, 0.0, 1
+    history = []
+
+    # ACT: the probe is stateless between calls, so replay the whole history
+    for _ in range(40):
+        history.append([value, 0.5 if value < jump else -0.3, start])
+        value, start = probe(1, history)[-1], 0
+
+    # ASSERT
+    assert abs(value - jump) < 0.01
 
 
 def test_stable_clip_resistance_exceeds_the_former_cap(probe):
@@ -229,7 +263,7 @@ def test_sample_year_converges_with_roughness_sublayer_off(method):
     """With roughness_sublayer = 0, a fixed relaxation factor left 4, 6 and 8
     steps on 13 April 2012 cycling to the pass limit for methods 2, 3 and 4:
     the stability solve jumps between a small (z-d)/L and the stable clip there.
-    The decaying factor settles them, as the capped code did."""
+    The shrinking factor settles them, as the capped code did."""
     # ARRANGE
     sample = supy.SUEWSSimulation.from_sample_data()
     config = sample.config.model_copy(deep=True)
@@ -246,3 +280,57 @@ def test_sample_year_converges_with_roughness_sublayer_off(method):
 
     # ASSERT
     assert (passes < MAX_OUTER_PASSES).all()
+
+
+def test_wrong_side_of_neutral_is_told_from_a_closing_iterate(probe):
+    # ARRANGE: previous (z-d)/L, the value the heat flux asks for, new timestep
+    rows = [
+        [-0.05, 0.5, 1],  # relaxed 0.115: stable, as the flux asks
+        [-0.4, 0.5, 1],  # relaxed -0.13 while the flux asks for stable air
+        [0.4, -0.5, 1],  # and the other way round
+        [0.4, 0.1, 1],  # the same side, still far away
+        [-0.004, 0.004, 1],  # an iterate that closes in on neutral
+        [0.4, -0.5, 1],  # relaxed 0.13 with the full factor ...
+        [-0.5, 0.4, 0],  # ... and with the factor after one reversal
+    ]
+
+    # ACT, ASSERT
+    assert probe(5, rows).tolist() == [0, 1, 1, 0, 0, 1, 1]
+
+
+def test_calm_night_resistance_matches_the_surface_temperatures():
+    """On calm nights QH crosses zero while (z-d)/L is still being relaxed. When
+    the factor shrank with the pass number, a step could pass the convergence
+    test with (z-d)/L still unstable and QH downward; the resistance was then
+    recomputed after the loop, and the published RA was not the one behind the
+    published surface temperatures (up to 18.3 K apart on 10 October 2012 with
+    the wind at a tenth of the sample's)."""
+    # ARRANGE
+    sample = supy.SUEWSSimulation.from_sample_data()
+    config = sample.config.model_copy(deep=True)
+    config.model.physics.net_radiation = 1003
+    config.model.physics.storage_heat = 5
+    forcing = sample.forcing.df.loc["2012-10-10":"2012-10-11"].copy()
+    forcing["U"] = np.maximum(0.1 * forcing["U"], 0.1)
+    config.model.control.start_time = str(forcing.index[0])
+    config.model.control.end_time = str(forcing.index[-1])
+    simulation = supy.SUEWSSimulation()
+    simulation.update_config(config, auto_load_forcing=False)
+    simulation.update_forcing(forcing)
+
+    # ACT: the surface temperatures the published fluxes and resistance imply
+    output = simulation.run(n_jobs=1).df.loc[1]
+    debug = output["debug"]
+    conductance = debug["avdens"] * debug["avcp"] / debug["RA"]
+    air = forcing["Tair"].reindex(output.index)
+    mismatch = pd.DataFrame({
+        tile: air
+        + (debug[f"QN_{tile}"] - debug[f"QS_{tile}"] - debug[f"QE_{tile}"]) / conductance
+        - debug[f"Ts_{tile}"]
+        for tile in ("Paved", "EveTr", "Grass", "BSoil", "Water")
+    })
+
+    # ASSERT: every step converges; the loop stops at temperature changes below
+    # 0.05 K, and the resistance of the last pass adds a little to that
+    assert (debug["iter"] < MAX_OUTER_PASSES).all()
+    assert mismatch.abs().max().max() < 0.2

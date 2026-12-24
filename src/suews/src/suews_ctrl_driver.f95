@@ -36,8 +36,8 @@ MODULE module_ctrl_driver
                             output_line
    USE module_util_meteo, ONLY: RH2qa, qa2RH
    USE module_phys_atmmoiststab, ONLY: cal_AtmMoist, cal_Stab, stab_psi_heat, stab_psi_mom, &
-                                     SUEWS_update_atmState, relax_zl, stability_scales, &
-                                     free_convection_velocity, relax_free_convection
+                                     SUEWS_update_atmState, relax_pass, dts_stability_damping, stability_scales, &
+                                     free_convection_velocity, relax_free_convection, wrong_side_of_neutral
    USE module_phys_narp, ONLY: NARP_update_SunPosition
    USE module_phys_spartacus, ONLY: SPARTACUS, split_shortwave_perez, split_shortwave_forcing, split_shortwave_reindl
    USE module_phys_resist, ONLY: AerodynamicResistance, BoundaryLayerResistance, SurfaceResistance, &
@@ -209,9 +209,12 @@ CONTAINS
       ! free-convection velocity accepted on the latest outer pass of this timestep,
       ! carried between passes for its under-relaxation [m s-1]
       REAL(KIND(1D0)) :: w_f_pass_prev
-      ! (z-d)/L [-] and free-convection velocity [m s-1] accepted before the current
-      ! outer pass, restored before the EHC residual-QH resistance call
+      ! relaxation of (z-d)/L and w_f between the outer passes of this timestep
+      TYPE(dts_stability_damping) :: damping
+      ! (z-d)/L [-], free-convection velocity [m s-1] and their relaxation before the
+      ! current outer pass, restored before the EHC residual-QH resistance call
       REAL(KIND(1D0)) :: zl_pass_start, w_f_pass_start
+      TYPE(dts_stability_damping) :: damping_start
       TYPE(dts_ehc_diagnostics) :: ehcDiag
       TYPE(dts_ehc_stability_iteration) :: ehc_stability
       INTEGER, PARAMETER :: ehc_stability_first_pass = 16
@@ -440,6 +443,7 @@ CONTAINS
             ! through iterations, the surface temperature is examined to be converged
             i_iter = 1
             w_f_pass_prev = 0.0D0
+            damping = dts_stability_damping()
             ! max_iter = 30
             DO WHILE (i_iter < 3 .OR. ((.NOT. flag_converge) .AND. (i_iter < max_iter)))
                relax_ehc_stability = use_ehc_stability .AND. i_iter >= ehc_stability_first_pass &
@@ -615,16 +619,17 @@ CONTAINS
                IF (Diagnose == 1) WRITE (*, *) 'Calling SUEWS_cal_Resistance...'
                zl_pass_start = modState%atmState%z_l
                w_f_pass_start = w_f_pass_prev
+               damping_start = damping
                IF (relax_ehc_stability) THEN
                   IF (i_iter == ehc_stability_first_pass) &
                      CALL ehc_stability_start(ehc_stability, heatState%qh_init)
                   CALL SUEWS_cal_Resistance( &
                      clock, config, forcing, siteInfo, & ! input
-                     modState, w_f_pass_prev, qh_stability=ehc_stability%qh) ! input/output:
+                     modState, w_f_pass_prev, damping, qh_stability=ehc_stability%qh) ! input/output:
                ELSE
                   CALL SUEWS_cal_Resistance( &
                      clock, config, forcing, siteInfo, & ! input
-                     modState, w_f_pass_prev) ! input/output:
+                     modState, w_f_pass_prev, damping) ! input/output:
                END IF
                IF (supy_error_flag()) THEN
                   CALL sync_error_to_state(modState, clock%timer)
@@ -695,15 +700,16 @@ CONTAINS
                   ! pass, so its result supersedes the first call's
                   modState%atmState%z_l = zl_pass_start
                   w_f_pass_prev = w_f_pass_start
+                  damping = damping_start
                   IF (relax_ehc_stability) THEN
                      CALL ehc_stability_update(config%control_ehc_stability, ehc_stability, heatState%qh_init)
                      CALL SUEWS_cal_Resistance( &
                         clock, config, forcing, siteInfo, & ! input
-                        modState, w_f_pass_prev, qh_stability=ehc_stability%qh) ! input/output:
+                        modState, w_f_pass_prev, damping, qh_stability=ehc_stability%qh) ! input/output:
                   ELSE
                      CALL SUEWS_cal_Resistance( &
                         clock, config, forcing, siteInfo, & ! input
-                        modState, w_f_pass_prev) ! input/output:
+                        modState, w_f_pass_prev, damping) ! input/output:
                   END IF
                   IF (supy_error_flag()) THEN
                      CALL sync_error_to_state(modState, clock%timer)
@@ -726,6 +732,9 @@ CONTAINS
                flag_converge = flag_converge .AND. &
                   ABS(modState%atmState%z_l - zl_pass_start) < 0.005D0 .AND. &
                   ABS(w_f_pass_prev - w_f_pass_start) < 0.005D0
+               ! A damped (z-d)/L can also stand still at the jump between unstable and
+               ! stable air, where it has the wrong sign for its own heat flux.
+               IF (wrong_side_of_neutral(modState%atmState%z_l, damping%zl)) flag_converge = .FALSE.
                IF (config%flag_test .AND. PRESENT(debugState)) THEN
                   debugState%state_12_tsurf = modState
                END IF
@@ -764,7 +773,7 @@ CONTAINS
                IF (Diagnose == 1) WRITE (*, *) 'Calling SUEWS_cal_Resistance...'
                CALL SUEWS_cal_Resistance( &
                   clock, config, forcing, siteInfo, & ! input
-                  modState, w_f_pass_prev, skip_relaxation=.TRUE.) ! input/output:
+                  modState, w_f_pass_prev, damping, skip_relaxation=.TRUE.) ! input/output:
                IF (supy_error_flag()) THEN
                   CALL sync_error_to_state(modState, clock%timer)
                   RETURN
@@ -4177,7 +4186,7 @@ CONTAINS
 
    SUBROUTINE SUEWS_cal_Resistance( &
       clock, config, forcing, siteInfo, & ! input
-      modState, w_f_pass_prev, skip_relaxation, qh_stability) ! input/output:
+      modState, w_f_pass_prev, damping, skip_relaxation, qh_stability) ! input/output:
 
       USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_CLOCK, CONDUCTANCE_PRM, &
                                SUEWS_FORCING, &
@@ -4198,6 +4207,9 @@ CONTAINS
       ! free-convection velocity accepted on the previous outer pass of this timestep,
       ! held by the caller; updated here on relaxed calls [m s-1]
       REAL(KIND(1D0)), INTENT(INOUT) :: w_f_pass_prev
+      ! relaxation of (z-d)/L and w_f in this timestep, held by the caller; updated
+      ! here on relaxed calls
+      TYPE(dts_stability_damping), INTENT(INOUT) :: damping
 
       LOGICAL, INTENT(IN), OPTIONAL :: skip_relaxation
       REAL(KIND(1D0)), INTENT(IN), OPTIONAL :: qh_stability
@@ -4208,6 +4220,7 @@ CONTAINS
 
       REAL(KIND(1D0)) :: Tair ! air temperature [degC]
       REAL(KIND(1D0)) :: zL_prev_pass ! (z-d)/L used in the previous outer pass [-]
+      REAL(KIND(1D0)) :: zL_solved ! (z-d)/L from this pass's heat flux [-]
       REAL(KIND(1D0)) :: w_f_new ! free-convection velocity from this pass's heat flux [m s-1]
       REAL(KIND(1D0)) :: w_f_pass ! free-convection velocity used in this pass [m s-1]
       ! implicit EHC: r_a of the previous Tsfc iterate, for a damped update
@@ -4325,7 +4338,8 @@ CONTAINS
                ! Damp the pass-to-pass two-cycle in (z-d)/L; the first pass of a
                ! timestep takes the solve as it is
                IF (apply_relaxation .AND. modState%flagState%i_iter > 1) THEN
-                  zL = relax_zl(zL_prev_pass, zL, modState%flagState%i_iter)
+                  zL_solved = zL
+                  CALL relax_pass(zL_prev_pass, zL_solved, damping%zl, zL)
                   CALL stability_scales(StabilityMethod, zzd, z0m, avU1, qh_stability_input/(avdens*avcp), &
                                         zL, L_mod, UStar, TStar)
                   IF (supy_error_flag()) RETURN
@@ -4339,8 +4353,9 @@ CONTAINS
                ELSE
                   w_f_new = 0.0D0
                END IF
-               w_f_pass = relax_free_convection(w_f_pass_prev, w_f_new, &
-                                                modState%flagState%i_iter, apply_relaxation)
+               CALL relax_free_convection(w_f_pass_prev, w_f_new, &
+                                          modState%flagState%i_iter, apply_relaxation, &
+                                          damping%w_f, w_f_pass)
                IF (apply_relaxation) w_f_pass_prev = w_f_pass
 
                IF (Diagnose == 1) WRITE (*, *) 'Calling AerodynamicResistance...'

@@ -100,6 +100,7 @@ def test_active_checks_block_in_every_mode(document, mode):
         record = _one(block_records, rule) if rule == BLOCKS else _one(records, rule)
         assert result.status == "ERROR"
         assert record.blocks
+    assert "field 'stebbs' is missing" in _one(block_results, BLOCKS).message
 
 
 @pytest.mark.parametrize(

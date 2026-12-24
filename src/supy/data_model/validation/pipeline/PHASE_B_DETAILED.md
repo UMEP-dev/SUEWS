@@ -495,7 +495,7 @@ def get_mean_monthly_air_temperature(lat: float, lon: float, month: int, spatial
 ### Physics Option Validation (Actual Implementation)
 
 - **rslmethod-stabilitymethod Dependency**: stabilitymethod 2 cannot be used with rslmethod 1 or 2; with rslmethod 2, stabilitymethod must be 3 or 4
-- **storageheatmethod-ohmincqf Compatibility**: If StorageHeatMethod == 8, OhmIncQf must be 0; if StorageHeatMethod == 1, OhmIncQf 1 gives a WARNING
+- **storageheatmethod-ohmincqf Compatibility**: If StorageHeatMethod is 1 or 8, OhmIncQf 1 gives a WARNING
 - **Missing Required Parameters**: ERROR status for null physics parameters
 - **Physics Section Missing**: WARNING status if entire physics section is empty
 

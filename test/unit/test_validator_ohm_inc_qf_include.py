@@ -39,24 +39,23 @@ def _report(edits: dict[str, Any]) -> tuple[list[tuple[str, str]], Any]:
     [
         pytest.param({STORAGE: {"ohm": {"include_qf": True}}}, id="nested"),
         pytest.param({STORAGE: "ohm", INC_QF: "include"}, id="flat"),
+        pytest.param(
+            {STORAGE: "dyohm_building", INC_QF: "include"}, id="dyohm_building"
+        ),
     ],
 )
-def test_ohm_with_qf_is_a_warning_and_can_run(edits: dict[str, Any]) -> None:
+def test_qf_in_ohm_is_a_warning_and_can_run(edits: dict[str, Any]) -> None:
     found, report = _report(edits)
 
     assert found == [("WARNING", "scheme.coefficients_mismatch")]
     assert not [i for i in report.issues if i.severity == "ERROR"]
     [issue] = [i for i in report.issues if i.code == "scheme.coefficients_mismatch"]
     assert "Q*+QF" in issue.message
-    assert "include_qf: false" in f"{issue.message} {issue.suggested_value}"
-
-
-def test_dyohm_building_with_qf_is_still_refused() -> None:
-    found, report = _report({STORAGE: "dyohm_building", INC_QF: "include"})
-
-    assert found == [("ERROR", "scheme.incompatible")]
-    [issue] = [i for i in report.issues if i.yaml_path == INC_QF]
-    assert "DyOHM for buildings does not use QF" in issue.message
+    if edits[STORAGE] == "dyohm_building":
+        assert "except buildings" in issue.message
+        assert "ohm_inc_qf: exclude" in issue.suggested_value
+    else:
+        assert "include_qf: false" in issue.suggested_value
 
 
 @pytest.mark.parametrize(

@@ -420,11 +420,11 @@ that need supporting inputs.
 - ``stability: hoegstrom`` cannot be combined with a roughness-sublayer
   profile (``roughness_sublayer`` ``HF08`` or ``variable``); use ``CN98`` or
   ``BH71``, or ``MOST``.
-- When ``storage_heat`` is ``ohm`` and ``ohm_inc_qf`` is ``include``, the
-  OHM coefficients must have been fitted to Q*+QF. This is a warning,
-  because the validator cannot tell how they were fitted.
-- When ``storage_heat`` is ``dyohm_building``, ``ohm_inc_qf`` must be
-  ``exclude``, because the building storage heat flux does not use QF.
+- When ``storage_heat`` is ``ohm`` or ``dyohm_building`` and
+  ``ohm_inc_qf`` is ``include``, the OHM coefficients must have been
+  fitted to Q*+QF. This is a warning, because the validator cannot tell
+  how they were fitted. Under ``dyohm_building``, QF is used for every
+  surface except buildings.
 - Where ``ohm_inc_qf`` is left out or null, it is reported as missing, not
   as a clash.
 - The soil-moisture method must be consistent with the soil

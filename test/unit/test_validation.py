@@ -2551,8 +2551,8 @@ def test_phase_b_storageheatmethod_ohmincqf_validation(registry):
         r for r in results if r.parameter == "storageheatmethod-ohmincqf"
     ]
     assert len(storage_results) == 1
-    assert storage_results[0].status == "ERROR"
-    assert "DyOHM for buildings does not use QF" in storage_results[0].message
+    assert storage_results[0].status == "WARNING"
+    assert "except buildings" in storage_results[0].message
 
 
 def test_phase_b_storageheatmethod_ehc_accepts_narp(registry):

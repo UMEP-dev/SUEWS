@@ -382,8 +382,8 @@ class OhmIncQf(Enum):
     """
     Controls inclusion of anthropogenic heat flux in OHM storage heat calculations.
 
-    0: EXCLUDE - Use Q* only (required when storage_heat is dyohm_building)
-    1: INCLUDE - Use Q*+QF (with ohm, only for coefficients fitted to Q*+QF; not accepted with dyohm_building; no effect with other storage heat methods)
+    0: EXCLUDE - Use Q* only
+    1: INCLUDE - Use Q*+QF, only for OHM coefficients fitted to Q*+QF (with dyohm_building, not used for buildings; no effect with storage heat methods other than ohm and dyohm_building)
     """
 
     EXCLUDE = 0
@@ -1676,7 +1676,7 @@ class ModelPhysics(DataModelBase):
                 "does not use land_cover.bldgs material layers, and applies DyOHM "
                 "to non-building surfaces; it requires SPARTACUS-Surface net "
                 "radiation (``spartacus``). ``dyohm_building`` applies DyOHM only to "
-                "the building surface and requires ``ohm_inc_qf: exclude``."
+                "the building surface; ``ohm_inc_qf`` acts on the other surfaces."
             ),
         },
     )

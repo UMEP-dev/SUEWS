@@ -332,9 +332,8 @@ def validate_storageheatmethod_dependencies(
 
     Notes
     -----
-    - If StorageHeatMethod is 1, OhmIncQf 1 is a warning: the coefficients
-      must have been fitted to Q*+QF.
-    - If StorageHeatMethod is 8, OhmIncQf must be 0. The other methods do not
+    - If StorageHeatMethod is 1 or 8, OhmIncQf 1 is a warning: the OHM
+      coefficients must have been fitted to Q*+QF. The other methods do not
       read it. A missing or null OhmIncQf is not judged here.
     - StorageHeatMethod == 5 (EHC) runs with any NetRadiationMethod; only
       SPARTACUS codes resolve roof and wall facets.
@@ -395,20 +394,25 @@ def validate_storageheatmethod_dependencies(
                 ),
             )
         )
-    elif storageheatmethod == 8 and ohmincqf != 0:
+    elif storageheatmethod == 8 and ohmincqf == 1:
         results.append(
             ValidationResult(
-                status="ERROR",
+                status="WARNING",
                 category="MODEL_OPTIONS",
-                code="scheme.incompatible",
+                code="scheme.coefficients_mismatch",
                 parameter="storageheatmethod-ohmincqf",
                 path="model.physics.ohm_inc_qf",
                 message=(
-                    "storage_heat is dyohm_building and ohm_inc_qf is include. "
-                    "DyOHM for buildings does not use QF, so QF would be added "
-                    "for the other surfaces only."
+                    "storage_heat is dyohm_building and ohm_inc_qf is include, "
+                    "so OHM is driven by Q*+QF for every surface except "
+                    "buildings, whose DyOHM does not use QF. The OHM "
+                    "coefficients in common use were fitted to Q* alone; with "
+                    "them the storage heat flux is too high where QF is large."
                 ),
-                suggested_value="Use ohm_inc_qf: exclude.",
+                suggested_value=(
+                    "Check that the OHM coefficients were fitted to Q*+QF. If "
+                    "not, use ohm_inc_qf: exclude."
+                ),
             )
         )
     else:
@@ -646,11 +650,11 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
     - ``stability: hoegstrom`` cannot be combined with a roughness-sublayer
       profile (``roughness_sublayer`` ``HF08`` or ``variable``); use ``CN98`` or
       ``BH71``, or ``MOST``.
-    - When ``storage_heat`` is ``ohm`` and ``ohm_inc_qf`` is ``include``, the
-      OHM coefficients must have been fitted to Q*+QF. This is a warning,
-      because the validator cannot tell how they were fitted.
-    - When ``storage_heat`` is ``dyohm_building``, ``ohm_inc_qf`` must be
-      ``exclude``, because the building storage heat flux does not use QF.
+    - When ``storage_heat`` is ``ohm`` or ``dyohm_building`` and
+      ``ohm_inc_qf`` is ``include``, the OHM coefficients must have been
+      fitted to Q*+QF. This is a warning, because the validator cannot tell
+      how they were fitted. Under ``dyohm_building``, QF is used for every
+      surface except buildings.
     - Where ``ohm_inc_qf`` is left out or null, it is reported as missing, not
       as a clash.
     - The soil-moisture method must be consistent with the soil

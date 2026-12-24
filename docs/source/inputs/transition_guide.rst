@@ -328,6 +328,58 @@ once the forcing it names is in place and covers the run period.
 If your file carries an unambiguous ``schema_version`` line,
 ``suews schema migrate`` upgrades it directly, as shown in the sections below.
 
+.. _schema_dev34_building_water:
+
+Upgrading to Schema 2026.6.dev34
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+From ``2026.6.dev34``, a roof or wall in ``vertical_layers`` that leaves out
+``state_limit`` or ``wet_threshold`` uses the value given for
+``land_cover.bldgs``. Earlier versions used 10 mm and 0.5 mm, whatever the
+building said. This matters only for runs with EHC storage heat, SPARTACUS
+radiation and snow off, where SUEWS keeps the water of a building on its roofs
+and walls. All other runs give the same results.
+
+The migration changes the version label and none of these values, so check your
+file:
+
+- **Values left out on roofs or walls**: results change, because the building
+  values now apply there. To repeat an earlier run, write the old value wherever
+  a roof or wall leaves it out:
+
+  .. code-block:: yaml
+
+     state_limit: {value: 10.0}
+     wet_threshold: {value: 0.5}
+
+  ``suews validate`` may then warn that a building value is not used, as below;
+  for a repeat run you can ignore that.
+
+- **Every roof and wall has its own values**: fluxes and temperatures stay the
+  same. ``suews validate`` warns if a value under ``land_cover.bldgs`` differs
+  from the area-weighted mean of the roofs and walls, because the fluxes do not
+  use it. Delete the values from the roofs and walls to use the building value,
+  or change the building value to the mean.
+- **The file was made from an earlier sample configuration**: its roofs and
+  walls carry placeholders without a source, 5 mm for ``state_limit`` and for
+  ``wet_threshold`` and 120 mm for ``soil_store_capacity``. Results stay the
+  same until you change them. For ordinary roofs and walls we advise doing so:
+  delete the first two, and set ``soil_store_capacity`` and the
+  ``soilstore`` of each roof and wall under ``initial_states`` to 0, as the
+  sample now does. Make both changes together: over the year of the sample,
+  deleting only the first two raises evaporation by about 7 %, while both changes
+  lower it by about 6 %. Keep a soil store where a roof or wall does hold water,
+  such as a green roof.
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+   suews validate --dry-run site.migrated.yml
+
+In Python, set the values on a roof or wall directly, for example
+``roof.wet_threshold = 2.0``. ``roof.wet_threshold.value = 2.0`` works only where
+the file gives the value in the form ``wet_threshold: {value: 5.0}``.
+
 .. _schema_dev33_named_options:
 
 Upgrading to Schema 2026.6.dev33

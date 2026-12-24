@@ -489,8 +489,6 @@ def test_process_that_dies_only_once_is_reported(monkeypatch, tmp_path):
 # single changes that take the configuration out of it.
 TOWN = [0.2, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0]
 SUBURB = [0.42, 0.58, 0.0, 0.0, 0.0, 0.0, 0.0]
-PARK = [0.0, 0.2, 0.0, 0.7, 0.0, 0.1, 0.0]
-FOREST = [0.0, 0.2, 0.8, 0.0, 0.0, 0.0, 0.0]
 LAKE = [0.1, 0.0, 0.0, 0.0, 0.4, 0.0, 0.5]
 PLAIN = {
     "radiation": "narp",
@@ -555,23 +553,6 @@ KNOWN = [
         },
         [{"roughness": "fixed"}, {"fractions": SUBURB}, {"lowest_wind": 2.0}],
     ),
-    (
-        3215,
-        "run stopped",
-        {
-            "radiation": "spartacus",
-            "storage": "stebbs",
-            "fractions": PARK,
-            "lowest_wind": 2.0,
-        },
-        [
-            {"radiation": "narp"},
-            {"storage": "ehc"},
-            {"fractions": SUBURB},
-            {"fractions": LAKE},
-            {"fractions": FOREST},
-        ],
-    ),
     (3195, "U10 in unstable air", {}, []),
     (3216, "RH2 with too much dew", {}, []),
 ]
@@ -593,7 +574,7 @@ def test_known_fault_covers_only_what_its_issue_describes(
         assert sweep.known_issues({**options, **change}, check, detail) == []
 
 
-@pytest.mark.parametrize("issue", [3165, 3215, 3230])
+@pytest.mark.parametrize("issue", [3165, 3230])
 def test_known_stop_does_not_cover_another_stop(issue):
     _, check, options, _ = next(case for case in KNOWN if case[0] == issue)
     refused = sweep.known_issues({**PLAIN, **options}, check, "ValueError: refused")

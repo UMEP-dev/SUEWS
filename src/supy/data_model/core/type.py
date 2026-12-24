@@ -27,6 +27,7 @@ from pydantic import (
     ConfigDict,
     Field,
     PrivateAttr,
+    ValidationError,
     ValidationInfo,
     field_validator,
     model_serializer,
@@ -454,6 +455,14 @@ def _classify_non_optional_ref_field(annotation: Any) -> str | None:
     return "value"
 
 
+def _holds_model_with_own_init(annotation: Any) -> bool:
+    """Return whether a field holds a model whose class defines ``__init__``."""
+    ann = _unwrap_annotated(annotation)
+    if get_origin(ann) in {Union, types.UnionType}:
+        return any(_holds_model_with_own_init(arm) for arm in get_args(ann))
+    return getattr(ann, "__pydantic_custom_init__", False)
+
+
 class DataModelBase(BaseModel):
     """Base class for SUEWS configuration models enforcing non-null ``RefValue`` fields.
 
@@ -487,11 +496,17 @@ class DataModelBase(BaseModel):
         return json_schema
 
     _non_optional_ref_fields: ClassVar[dict[str, str]] = {}
+    _own_init_fields: ClassVar[frozenset[str]] = frozenset()
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:  # noqa: PLW3201
         """Record non-optional RefValue fields and register defaulted ones."""
         super().__pydantic_init_subclass__(**kwargs)
+        cls._own_init_fields = frozenset(
+            name
+            for name, info in cls.model_fields.items()
+            if _holds_model_with_own_init(info.annotation)
+        )
         non_opt: dict[str, str] = {}
         for field_name, field_info in cls.model_fields.items():
             kind = _classify_non_optional_ref_field(field_info.annotation)
@@ -501,6 +516,31 @@ class DataModelBase(BaseModel):
             if not field_info.is_required():
                 NULL_REJECTED_FIELDS.add(field_name)
         cls._non_optional_ref_fields = non_opt
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _refuse_keys_that_are_not_text(cls, v: Any, info: ValidationInfo) -> Any:
+        """Refuse a number as key where the model has its own ``__init__``.
+
+        Pydantic refuses such a key (``{0: 1}``) in every other model. To one
+        with its own ``__init__`` it passes the keys as keyword arguments, and
+        the validation would end in a ``TypeError``.
+        """
+        if isinstance(v, dict) and info.field_name in cls._own_init_fields:
+            refused = [key for key in v if not isinstance(key, str)]
+            if refused:
+                raise ValidationError.from_exception_data(
+                    cls.__name__,
+                    [
+                        {
+                            "type": "invalid_key",
+                            "loc": (key if isinstance(key, int) else str(key),),
+                            "input": key,
+                        }
+                        for key in refused
+                    ],
+                )
+        return v
 
     @field_validator("*", mode="after")
     @classmethod

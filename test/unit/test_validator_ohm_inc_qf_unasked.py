@@ -156,6 +156,46 @@ def test_a_null_beside_a_nested_scheme_is_still_reported() -> None:
     assert INC_QF in [i.yaml_path for i in report.issues if i.severity == "ERROR"]
 
 
+@pytest.mark.parametrize(
+    ("scheme", "edits", "codes"),
+    [
+        # The examples of the issue.
+        pytest.param("ohm", {}, ["field.needed_by_scheme"], id="ohm, left out"),
+        pytest.param("ohm", {INC_QF: None}, ["field.needed_by_scheme"], id="ohm, null"),
+        pytest.param(
+            "dyohm_building", {}, ["field.needed_by_scheme"], id="dyohm, left out"
+        ),
+        pytest.param("ohm", {INC_QF: "exclude"}, [], id="ohm, exclude"),
+        pytest.param("ehc", {}, [], id="ehc, left out"),
+        # Written from the issue alone, by an agent that had not seen the code.
+        pytest.param(
+            "dyohm_building",
+            {INC_QF: None},
+            ["field.needed_by_scheme"],
+            id="dyohm, null",
+        ),
+        pytest.param("dyohm_building", {INC_QF: "exclude"}, [], id="dyohm, exclude"),
+        pytest.param(
+            "ohm", {INC_QF: "exclud"}, ["scheme.unknown_name"], id="ohm, misspelt"
+        ),
+        pytest.param("ehc", {INC_QF: None}, [], id="ehc, null"),
+    ],
+)
+def test_a_missing_ohm_inc_qf_is_not_also_a_clash(
+    scheme: str, edits: dict[str, Any], codes: list[str]
+) -> None:
+    """A value that is not there cannot clash with the scheme (gh#3197)."""
+    report = validate_config(
+        sample_with({STORAGE: scheme, **edits}),
+        mode="public",
+        forcing="off",
+        science_fixes="suggest",
+    )
+
+    errors = [i for i in report.issues if i.severity == "ERROR"]
+    assert [i.code for i in errors if i.yaml_path == INC_QF] == codes
+
+
 @pytest.mark.parametrize("ohm_inc_qf", [None, ...], ids=["null", "left out"])
 def test_the_later_check_asks_the_same(ohm_inc_qf: Any) -> None:
     config = sample_with({STORAGE: ...})

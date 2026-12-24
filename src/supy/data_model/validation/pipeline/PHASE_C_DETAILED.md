@@ -310,6 +310,7 @@ def _spartacus_building_height_findings(self, site: Site, site_index: int) -> li
 
 - `_spartacus_layer_boundary_findings` checks the boundaries themselves: `vertical_layers.height` must start at 0, and each boundary must lie above the one before it. Until they do, no height is compared with the domain top.
 - `_spartacus_sfr_findings` also refuses an entry of `vertical_layers.veg_frac` below 0.
+- `_spartacus_layer_scale_findings` refuses a `building_scale` or `veg_scale` that is not above 0 in a layer whose `building_frac` or `veg_frac` is.
 
 ### 5. SPARTACUS Surface Fraction Validation
 

@@ -140,7 +140,8 @@ def validate_spartacus_inputs(context):
         "land_cover.bldgs.bldgh",
         "land_cover.dectr.height_deciduous_tree",
         "land_cover.evetr.height_evergreen_tree",
-        "vertical_layers.{building_frac,height,nlayer,veg_frac,veg_scale}",
+        "vertical_layers.{building_frac,building_scale,height,nlayer,veg_frac,"
+        "veg_scale}",
     ),
     switch_paths=(_NET,),
     when=_spartacus,
@@ -155,11 +156,14 @@ def validate_spartacus_inputs(context):
     ),
 )
 def validate_geometry(context):
-    """Check the layer boundaries, the fractions in each layer and the canopy.
+    """Check the layer boundaries, the content of each layer and the canopy.
 
     In ``vertical_layers``, ``height`` must start at 0, and each boundary must
     lie above the one before it. No entry of ``veg_frac`` may be below 0
-    (#3081). Buildings and trees must fit below the top of the layers, the
+    (#3081). In every SPARTACUS layer that contains buildings (``building_frac``
+    above 0), ``building_scale`` must be above zero. In every layer that
+    contains vegetation (``veg_frac`` above 0), ``veg_scale`` must be above
+    zero (#3148). Buildings and trees must fit below the top of the layers, the
     building and vegetation fractions of a layer must not exceed 1 together,
     and vegetation must reach the lowest layer and end at the layer that holds
     the tallest tree.
@@ -184,6 +188,7 @@ def validate_geometry(context):
             findings.extend(checks.building_height(inputs, stebbs=enabled))
             findings.extend(checks.fractions(inputs))
             findings.extend(checks.canopy(inputs))
+            findings.extend(checks.layer_scales(inputs))
             results.extend(_result(site, f, "PHYSICS") for f in findings)
     return results
 

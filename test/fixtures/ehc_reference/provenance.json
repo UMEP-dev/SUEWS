@@ -8,8 +8,8 @@
       }
     },
     "fortran_build_profile": "release",
-    "git_commit": "ce11912",
-    "supy_version": "2026.12.23.dev44"
+    "git_commit": "ab502b0",
+    "supy_version": "2026.12.23.dev41"
   },
   "cases": {
     "ehc_facets": {
@@ -34,7 +34,7 @@
       "config_sha256": "b8cedcc880da3cfcb843eda6f189768052dbc7a565c228109b8f5f34bb3605d8",
       "negative_qf_air_steps": 134,
       "rows": 2591,
-      "sha256": "ec6e303c580fcb9cbc44032172c22a5c08744a82044dc6eab0f182feb25c2fce"
+      "sha256": "a13d73aabad92dc63b047eac573680779bf36d6971e4bb3642d0dfeb7de52b7a"
     },
     "ehc_slab": {
       "annual_rows": 105408,
@@ -58,12 +58,12 @@
       "config_sha256": "ac5a1e517da604bfea238494d51dca84cf14127a32c15dc1d328901923c45e36",
       "negative_qf_air_steps": 0,
       "rows": 2591,
-      "sha256": "16666db0e7cb261f1e9a694bccff15fd76fab556b0ea80df5166df9daa5064e6"
+      "sha256": "1182c8ec242a8a1768a52676c1b193fd396e442d9306f89db076429952fb834b"
     }
   },
   "float_format": "%.7g",
   "format_version": 1,
-  "generated_utc": "2026-12-24T01:13:26.293519+00:00",
+  "generated_utc": "2026-12-23T21:49:07.401893+00:00",
   "platform": {
     "libc": "glibc 2.17",
     "machine": "x86_64",

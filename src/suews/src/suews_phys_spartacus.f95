@@ -133,29 +133,59 @@ CONTAINS
       END IF
    END SUBROUTINE allocate_surface_shortwave
 
-   FUNCTION vegetation_shortwave(veg_abs, do_sw, do_vegetation, first_layer, layer_count, errorState) RESULT(net_sw)
-      ! Sum the solver's complete canopy budget, independently of diagnostic storage.
+   SUBROUTINE allocate_surface_longwave(fractions, emissivity, temperature_K, &
+      ground_net, vegetation_net, surface_net)
+      ! Map solver longwave budgets (W m-2 of grid) to SUEWS category areas
+      ! (GH#3133). All categories but buildings share the ground budget: they
+      ! receive one flux and differ by their own emission. Trees take part for the
+      ! ground beneath their crowns, and take the canopy budget on top.
+      ! The temperature of the solver's ground averages the same categories, trees
+      ! included. If trees took no part, a change of their temperature would change
+      ! the longwave of the open ground only, and nothing would damp a growing
+      ! temperature difference between the two.
+      REAL(KIND(1D0)), INTENT(IN) :: fractions(NSURF), emissivity(NSURF), temperature_K(NSURF)
+      REAL(KIND(1D0)), INTENT(IN) :: ground_net, vegetation_net
+      REAL(KIND(1D0)), INTENT(OUT) :: surface_net(NSURF)
+      INTEGER, PARAMETER :: GROUND(6) = &
+         [PavSurf, ConifSurf, DecidSurf, GrassSurf, BSoilSurf, WaterSurf]
+      INTEGER, PARAMETER :: TREES(2) = [ConifSurf, DecidSurf]
+      REAL(KIND(1D0)) :: ground_frac, tree_frac, emitted(6)
+
+      surface_net = 0.0D0
+      ground_frac = SUM(fractions(GROUND))
+      IF (ground_frac <= eps_fp) RETURN
+      emitted = SBConst*emissivity(GROUND)*temperature_K(GROUND)**4
+      surface_net(GROUND) = (ground_net + DOT_PRODUCT(emitted, fractions(GROUND)))/ground_frac - emitted
+      tree_frac = SUM(fractions(TREES))
+      IF (tree_frac > eps_fp) surface_net(TREES) = surface_net(TREES) + vegetation_net/tree_frac
+   END SUBROUTINE allocate_surface_longwave
+
+   FUNCTION vegetation_absorption(veg_abs, do_band, do_vegetation, first_layer, layer_count, &
+      band, errorState) RESULT(net_absorbed)
+      ! Sum the solver's complete canopy budget for one band ('SW' or 'LW'),
+      ! independently of diagnostic storage. Longwave is net of leaf emission.
       REAL(KIND(1D0)), ALLOCATABLE, INTENT(IN) :: veg_abs(:, :)
-      LOGICAL, INTENT(IN) :: do_sw, do_vegetation
+      LOGICAL, INTENT(IN) :: do_band, do_vegetation
       INTEGER, INTENT(IN) :: first_layer, layer_count
+      CHARACTER(LEN=2), INTENT(IN) :: band
       TYPE(error_state), INTENT(INOUT) :: errorState
-      REAL(KIND(1D0)) :: net_sw
+      REAL(KIND(1D0)) :: net_absorbed
       INTEGER :: last_layer
 
-      net_sw = 0.0D0
-      IF (.NOT. do_sw .OR. .NOT. do_vegetation .OR. layer_count <= 0) RETURN
+      net_absorbed = 0.0D0
+      IF (.NOT. do_band .OR. .NOT. do_vegetation .OR. layer_count <= 0) RETURN
       last_layer = first_layer + layer_count - 1
       ! Separate allocation and size checks: Fortran need not short-circuit.
       IF (ALLOCATED(veg_abs)) THEN
          IF (SIZE(veg_abs, 1) >= nspec .AND. first_layer >= 1 .AND. SIZE(veg_abs, 2) >= last_layer) THEN
-            net_sw = SUM(veg_abs(nspec, first_layer:last_layer))
+            net_absorbed = SUM(veg_abs(nspec, first_layer:last_layer))
             RETURN
          END IF
       END IF
       CALL errorState%report( &
-         message='vegetation SW absorption missing or too short for canopy layers; using zero tree SW', &
+         message='vegetation '//band//' absorption missing or too short for canopy layers; using zero tree '//band, &
          location='SPARTACUS', is_fatal=.FALSE.)
-   END FUNCTION vegetation_shortwave
+   END FUNCTION vegetation_absorption
 
    SUBROUTINE SPARTACUS( &
       DiagQN, & !input:
@@ -241,13 +271,15 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(OUT) :: qn_surf
       REAL(KIND(1D0)) :: lw_net_grnd
       REAL(KIND(1D0)) :: sw_surf(NSURF), veg_net_sw
+      REAL(KIND(1D0)) :: lw_surf(NSURF), veg_net_lw
+      REAL(KIND(1D0)) :: facet_net ! roof and wall net radiation [W m-2 of grid]
+      REAL(KIND(1D0)) :: unassigned_net ! solver net radiation held by no surface [W m-2 of grid]
+      LOGICAL :: lw_facets_lost ! the longwave of roofs and walls was NaN and set to zero
+      LOGICAL :: lw_is_flat ! the longwave solution was replaced by the flat-tile fallback
       REAL(KIND(1D0)) :: lw_dn_grnd
       REAL(KIND(1D0)) :: lw_up_grnd
-      REAL(KIND(1D0)), DIMENSION(NSURF - 1) :: qn_grnd_ind
       REAL(KIND(1D0)), DIMENSION(NSURF - 1) :: emis_grnd_ind
       REAL(KIND(1D0)), DIMENSION(NSURF - 1) :: sfr_grnd_ind
-      REAL(KIND(1D0)), DIMENSION(nsurf - 1) :: sw_net_grnd_ind
-      REAL(KIND(1D0)), DIMENSION(nsurf - 1) :: lw_net_grnd_ind
       REAL(KIND(1D0)), DIMENSION(NSURF - 1) :: tsfc_grnd_ind_K
       ! --------------------------------------------------------------------------------
       ! these will be in the SPARTACUS output array
@@ -911,8 +943,11 @@ CONTAINS
       ! Detect NaN in the critical outputs and replace with a simple
       ! flat-tile LW radiation approximation to prevent downstream
       ! crashes (e.g. OHM error code 21 from NaN qn).
+      lw_is_flat = .FALSE.
+      lw_facets_lost = .FALSE.
       IF (config%do_lw) THEN
          IF (invalid_real(lw_flux%top_net(nspec, ncol))) THEN
+            lw_is_flat = .TRUE.
             ! Full NaN from solver source-term singularity: replace all
             ! LW outputs with flat-tile approximation (net = absorbed
             ! incoming minus emitted upward).
@@ -943,6 +978,10 @@ CONTAINS
                lw_flux%wall_in(nspec, :nlayer) = 0.0D0
                lw_flux%roof_net(nspec, :nlayer) = 0.0D0
                lw_flux%roof_in(nspec, :nlayer) = 0.0D0
+               IF (ALLOCATED(lw_flux%veg_abs)) THEN
+                  WHERE (invalid_real(lw_flux%veg_abs)) lw_flux%veg_abs = 0.0D0
+               END IF
+               lw_facets_lost = .TRUE.
             END IF
          END IF
       END IF
@@ -958,6 +997,7 @@ CONTAINS
          CALL errorState%report( &
             message='all-wave NaN detected -- using flat-tile fallback', &
             location='SPARTACUS', is_fatal=.FALSE.)
+         lw_is_flat = .TRUE.
          CALL sw_flux%zero_all()
          sw_flux%top_dn(nspec, ncol) = MAX(kdown, 0.0D0)
          sw_flux%top_dn_dir(nspec, ncol) = MAX(top_flux_dn_direct_sw(nspec, ncol), 0.0D0)
@@ -1240,7 +1280,7 @@ CONTAINS
 
       ! ============================================================
       ! net radiation for roof/wall
-      ! note these fluxes are NOT de-normalised
+      ! per unit roof or wall area: the components were divided by the facet areas above
       qn_roof = roof_net_lw_spc(:nlayer) + roof_net_sw_spc(:nlayer)
       qn_wall = wall_net_lw_spc(:nlayer) + wall_net_sw_spc(:nlayer)
 
@@ -1266,33 +1306,54 @@ CONTAINS
       ! Vegetation absorption is already per grid area: do not multiply it
       ! by veg_frac again. SPARTACUS has one optical tree population, so the
       ! two SUEWS tree categories share it in proportion to their plan areas.
-      veg_net_sw = vegetation_shortwave(sw_flux%veg_abs, config%do_sw, config%do_vegetation, &
-         canopy_props%istartlay(1), canopy_props%nlay(1), errorState)
+      veg_net_sw = vegetation_absorption(sw_flux%veg_abs, config%do_sw, config%do_vegetation, &
+         canopy_props%istartlay(1), canopy_props%nlay(1), 'SW', errorState)
       CALL allocate_surface_shortwave(sfr_surf, alb_surf, use_sw_direct_albedo, &
          ground_albedo_dir_mult_fact, grnd_dn_dir_sw_spc, grnd_dn_sw_spc, &
          grnd_net_sw_spc, veg_net_sw, sw_surf, errorState)
-      sw_net_grnd_ind = sw_surf([PavSurf, ConifSurf, DecidSurf, GrassSurf, BSoilSurf, WaterSurf])
 
-      ! net longwave radiation for individual ground surfaces
+      ! Diagnostic output: longwave leaving and reaching the physical ground,
+      ! per unit ground area. The solver's ground temperature averages all land
+      ! covers but buildings, trees included, and so does the emission here.
       lw_up_grnd = SBConst*DOT_PRODUCT(emis_grnd_ind*tsfc_grnd_ind_K**4, sfr_grnd_ind)/SUM(sfr_grnd_ind)
-
-      ! assume that the downward longwave radiation incident on the ground is the same between all surfaces
       lw_dn_grnd = lw_up_grnd + lw_net_grnd
-      lw_net_grnd_ind = lw_dn_grnd - SBConst*emis_grnd_ind*tsfc_grnd_ind_K**4
 
-      ! net all-wave radiation for individual ground surfaces
-      qn_grnd_ind = lw_net_grnd_ind + sw_net_grnd_ind
-
-      ! combine with all surfaces
-      qn_surf([PavSurf, ConifSurf, DecidSurf, GrassSurf, BSoilSurf, WaterSurf]) = qn_grnd_ind
-
-      ! Residual after ground SW, canopy SW and the existing ground LW split.
-      ! This still includes canopy LW and air absorption; it is a pure facet
-      ! budget only for tree-free, non-absorbing air with matching geometry.
-      IF (sfr_surf(BldgSurf) > eps_fp) THEN
-         qn_surf(BldgSurf) = (qn_spc - DOT_PRODUCT(qn_grnd_ind, sfr_grnd_ind))/sfr_surf(BldgSurf)
+      ! Every facet keeps its own net longwave (Hogan 2019,
+      ! doi:10.1007/s10546-019-00457-0, Eqs 37-39).
+      veg_net_lw = vegetation_absorption(lw_flux%veg_abs, config%do_lw, config%do_vegetation, &
+         canopy_props%istartlay(1), canopy_props%nlay(1), 'LW', errorState)
+      IF (lw_is_flat) THEN
+         ! The fallback is one flux for the whole grid; its roof and wall longwave are zero.
+         lw_surf = lw_flat_net_spc
+         IF (sfr_surf(BldgSurf) <= eps_fp) lw_surf(BldgSurf) = 0.0D0
       ELSE
-         qn_surf(BldgSurf) = 0.0D0
+         CALL allocate_surface_longwave(sfr_surf, emis_surf, tsfc_surf_K, &
+            grnd_net_lw_spc, veg_net_lw, lw_surf)
+         ! Land covers that the site does not have carry no weight in the budget, but
+         ! schemes such as DyOHM still read them. They have the longwave of the ground
+         ! or, where buildings cover the whole site, the site's net radiation. An
+         ! absent building tile stays at zero.
+         IF (SUM(sfr_grnd_ind) <= eps_fp) lw_surf = qn_spc
+         lw_surf(BldgSurf) = 0.0D0
+      END IF
+      qn_surf = sw_surf + lw_surf
+
+      ! Buildings: the roof and wall net radiation of all layers. qn_roof and
+      ! qn_wall are per unit facet area here, hence the facet area weights.
+      IF (sfr_surf(BldgSurf) > eps_fp) THEN
+         facet_net = DOT_PRODUCT(qn_roof, sfr_roof_spc(:nlayer)) + DOT_PRODUCT(qn_wall, sfr_wall_spc(:nlayer))
+         qn_surf(BldgSurf) = qn_surf(BldgSurf) + facet_net/sfr_surf(BldgSurf)
+      END IF
+
+      ! What no surface holds is absorption by the air (zero by default) or solver
+      ! round-off. Spread it evenly, so that the surfaces always sum to the net
+      ! radiation of the grid. Where the NaN guard above zeroed the longwave of
+      ! roofs and walls, the difference is theirs.
+      unassigned_net = qn_spc - DOT_PRODUCT(qn_surf, sfr_surf)
+      IF (lw_facets_lost .AND. sfr_surf(BldgSurf) > eps_fp) THEN
+         qn_surf(BldgSurf) = qn_surf(BldgSurf) + unassigned_net/sfr_surf(BldgSurf)
+      ELSE
+         WHERE (sfr_surf > eps_fp) qn_surf = qn_surf + unassigned_net/SUM(sfr_surf, MASK=sfr_surf > eps_fp)
       END IF
 
       IF (ANY(invalid_real(qn_surf))) THEN

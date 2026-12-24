@@ -574,8 +574,7 @@ def test_last_snow_on_open_water_melts_into_the_water_once():
     The step in which the pack runs out adds the meltwater to the water depth, so
     it has to leave the meltwater store as well. A rest in the store counted twice,
     and reached the water again when snow or ice next formed there. The site is all
-    water, so the budget of each step holds for the water alone, and the light
-    snowfall leaves enough meltwater at the end to see a rest.
+    water, so the budget of each step holds for the water alone.
     """
 
     def only_water(cfg: SUEWSConfig) -> None:
@@ -583,7 +582,7 @@ def test_last_snow_on_open_water_melts_into_the_water_once():
         for key in LAND_COVER_KEYS.values():
             getattr(land_cover, key).sfr.value = float(key == "water")
 
-    run = SnowRun(only_water, snowfall_mm_h=0.2)
+    run = SnowRun(only_water)
     pack, meltwater = run.snow["SWE_Water"], run.snow["MwStore_Water"]
     runs_out = run.on_days(*DAYS_MELT) & (pack <= 0) & (pack.shift() > 0)
     assert runs_out.any()

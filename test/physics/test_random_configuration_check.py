@@ -102,7 +102,14 @@ def test_clean_output_passes(clean_run, snow_run):
         ("SUEWS", "RH2", 200.0, {"RH2 within 0-100 %"}),
         ("SUEWS", "RH2", -200.0, {"RH2 within 0-100 %"}),
         ("SUEWS", "U10", 100.0, {"U10 near forcing wind"}),
-        ("SUEWS", "QH", float("nan"), {"heat budget", "QH within range"}),
+        (
+            "SUEWS",
+            "QH",
+            float("nan"),
+            {"no value is missing", "heat budget", "QH within range"},
+        ),
+        ("SUEWS", "Q2", float("nan"), {"no value is missing"}),
+        ("SUEWS", "Lob", float("inf"), {"no value is missing"}),
         (
             "SUEWS",
             "QE",
@@ -287,6 +294,14 @@ def test_t2_warning_excuses_only_temperature_and_humidity(clean_run):
     assert set(sweep.check_output(drawn, broken, warned)) == {"U10 near forcing wind"}
 
 
+def test_missing_number_of_passes_excuses_nothing(clean_run):
+    drawn, output, kernel_warnings = clean_run
+    broken = _plant(output, "SUEWS", "U10", 100.0)
+    broken["debug", "iter"] = float("nan")
+    failures = sweep.check_output(drawn, broken, kernel_warnings)
+    assert set(failures) == {"U10 near forcing wind"}
+
+
 def test_step_that_did_not_converge_is_not_a_silent_fault(clean_run):
     drawn, output, kernel_warnings = clean_run
     broken = _plant(output, "SUEWS", "U10", 100.0)
@@ -339,7 +354,8 @@ def test_full_warning_log_hides_no_step_that_could_not_get_a_warning(
     drawn, output, _ = clean_run
     full = _warnings(output, "note", range(sweep.WARNING_LOG_SIZE))
     broken = _plant(output, "SUEWS", column, offset)
-    assert set(sweep.check_output(drawn, broken, full)) == {check}
+    failures = sweep.check_output(drawn, broken, full)
+    assert set(failures) - {"no value is missing"} == {check}
 
 
 def test_what_follows_from_a_runaway_storage_heat_flux_is_no_second_fault(snow_run):
@@ -354,7 +370,8 @@ def test_what_follows_from_a_runaway_storage_heat_flux_is_no_second_fault(snow_r
     late = _plant(broken, "SUEWS", "T2", float("nan"))
     for case in (early, late):
         failures = sweep.check_output(drawn, case, kernel_warnings)
-        assert set(failures) == found | {"T2 near air temperature"}
+        reported = set(failures) - {"no value is missing"}
+        assert reported == found | {"T2 near air temperature"}
 
 
 def test_stopped_run_is_a_failure(monkeypatch):
@@ -478,10 +495,16 @@ KNOWN = [
             "roughness": "macdonald",
             "frontal_area": "observed",
             "fractions": TOWN,
+            "lowest_wind": 0.5,
         },
-        [{"storage": "ehc"}, {"roughness": "fixed"}, {"fractions": SUBURB}],
+        [
+            {"storage": "ehc"},
+            {"roughness": "fixed"},
+            {"fractions": SUBURB},
+            {"lowest_wind": 2.0},
+        ],
     ),
-    (3195, "U10 in unstable air", {"weather": "calm"}, [{"weather": "as is"}]),
+    (3195, "U10 in unstable air", {}, []),
     (3216, "RH2 with too much dew", {}, []),
 ]
 

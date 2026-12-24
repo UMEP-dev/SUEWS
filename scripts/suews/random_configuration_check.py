@@ -59,12 +59,17 @@ T2_DEPARTURE = 20.0  # K from the forcing air temperature
 T2_COLD_MARGIN = 4.0  # K below it, up to which SUEWS never warns
 WIND_RATIO = 3.0  # 10 m wind over forcing wind ...
 WIND_FLOOR = 1.5  # ... plus this much, because calm runs keep a convective wind [m s-1]
-GUST_U10 = 5.0  # m s-1, more than the gust speed adds in calm unstable air
+# More than the gust speed adds in calm unstable air. With the limits above, only
+# a forcing wind below 1.2 m s-1 leaves room for a gust.
+GUST_U10 = 5.0  # m s-1
 LATENT_HEAT = 2.5e6  # J kg-1, of condensing vapour
 VAPOUR_GAS_CONSTANT = 461.5  # J kg-1 K-1
 DRYNESS_MARGIN = 1.5  # RH2 below zero over what the dew alone explains
 TURBULENT_FLUX = 3000.0  # W m-2; wet walls and trees reach 1700 in a dry gale
 STORAGE_FLUX = 1361.0  # W m-2, the sun above the atmosphere
+# Missing by design: cloud cover that was not used, the leaf area of a site without
+# plants, and the temperatures of DyOHM where another scheme runs.
+MAY_BE_MISSING = ("Fcld", "LAI", "Ts_")
 SPIN_UP_STEPS = 72  # six hours for the initial temperatures to settle
 MAX_ITERATIONS = 60  # passes for the surface temperature
 # The kernel's own statements that a step is doubtful. Other entries of its
@@ -140,7 +145,7 @@ KNOWN_FAULTS = (
         "cal_Stab",
     ),
     # The storage heat of STEBBS grows without bound where a dense site exchanges
-    # little heat with the air.
+    # little heat with calm air.
     KnownFault(
         "run stopped",
         3230,
@@ -148,15 +153,15 @@ KNOWN_FAULTS = (
             options["storage"] == "stebbs"
             and options["roughness"] == "macdonald"
             and options["fractions"][1] >= 0.7
+            and options["lowest_wind"] <= 1.0
         ),
         "cal_Stab",
     ),
+    # For the next two the check itself tells the steps from others, so every
+    # configuration qualifies: the sample year has calm hours of its own.
     # The wind profile keeps a gust speed in calm unstable air.
-    KnownFault(
-        "U10 in unstable air", 3195, lambda options: options["weather"] == "calm"
-    ),
-    # Strongly cooled surfaces take more dew than the air can supply. The check
-    # itself tells these steps from others, so every configuration qualifies.
+    KnownFault("U10 in unstable air", 3195, lambda options: True),
+    # Strongly cooled surfaces take more dew than the air can supply.
     KnownFault("RH2 with too much dew", 3216, lambda options: True),
 )
 
@@ -522,6 +527,7 @@ def _draw_forcing(
         forcing["fcld"] = np.resize([0.2, 0.5, 0.8, 0.4], len(forcing))
     if options["emissions"] == "observed":
         forcing["qf"] = 25.0
+    options["lowest_wind"] = round(float(forcing["U"].min()), 2)
     return forcing
 
 
@@ -606,7 +612,9 @@ class DoubtfulSteps:
         def warned(message: str) -> np.ndarray:
             return times.isin(logged[messages.startswith(message).to_numpy(dtype=bool)])
 
-        converged = (iterations < MAX_ITERATIONS).to_numpy() & ~warned(NOT_CONVERGED)
+        # A missing number of passes excuses nothing.
+        stopped_early = ~(iterations >= MAX_ITERATIONS).to_numpy()
+        converged = stopped_early & ~warned(NOT_CONVERGED)
         judged = converged & (np.arange(len(times)) >= SPIN_UP_STEPS)
         t2_judged = judged & ~warned(T2_WARNING)
         if len(logged) >= WARNING_LOG_SIZE:
@@ -814,6 +822,10 @@ def check_output(
             failures[name] = (
                 f"{error[worst]:.4g} {unit} at {worst} ({int(bad.sum())} steps, limit {limit:g})"
             )
+
+    numbers = fluxes[[name for name in fluxes if not name.startswith(MAY_BE_MISSING)]]
+    missing = (~np.isfinite(numbers)).sum(axis=1).astype(float)
+    record("no value is missing", missing, 0.0, "missing values")
 
     # SUEWS keeps QN above -600 W m-2, which opens the radiation budget where the
     # surface temperature has run away. It says so: the step did not converge.

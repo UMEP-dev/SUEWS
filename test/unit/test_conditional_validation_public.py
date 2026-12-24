@@ -221,7 +221,8 @@ def test_loading_refuses_what_a_scheme_cannot_use(
     place, text = said
     refused = str(refusal.value)
     assert text in refused
-    at_place = rf"^(sites\[gridiv=1\]\.properties\.)?{re.escape(place)}"
+    site, kind = r"^(sites\[gridiv=1\]\.properties\.)?", r"(\.(RefValue|literal)\[.*)?"
+    at_place = rf"{site}{re.escape(place)}{kind}(,|$)"
     assert re.search(at_place, refused, re.MULTILINE), refused
 
 

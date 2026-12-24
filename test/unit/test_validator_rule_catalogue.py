@@ -12,6 +12,8 @@ through public entry points for:
 
 The first two run on several sites at once: each site of a case is written twice, once
 with its numbers as text, and in a case that reports, the sample's site stands in front.
+
+The limits that the rules set for numbers are in ``test_validator_rule_limits.py``.
 """
 
 from __future__ import annotations

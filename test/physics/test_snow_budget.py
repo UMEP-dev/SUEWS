@@ -177,12 +177,10 @@ class SnowRun:
             )
         return total
 
-    def area_weighted(self, prefix: str, exclude_water: bool = False) -> pd.Series:
+    def area_weighted(self, prefix: str) -> pd.Series:
         """Area- and snow-fraction-weighted sum of a snow-group per-surface variable."""
         total = pd.Series(0.0, index=self.snow.index)
         for surf in SURFACES:
-            if exclude_water and surf == "Water":
-                continue
             total += (
                 self.snow[f"{prefix}_{surf}"]
                 * self.sfr[surf]

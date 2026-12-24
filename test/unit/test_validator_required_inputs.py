@@ -763,3 +763,96 @@ def test_a_wrong_value_in_a_block_is_not_called_missing(block, wrong, others, ga
     })
     named = [path for rule, path in _errors(data) if rule in REQUIRED_INPUT_RULES]
     assert sorted(named) == sorted(missing)
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        {"sites[0].gridiv": ...},
+        {"sites[0].gridiv": {"value": "1"}},
+        {"sites[0].gridiv": {"value": "x"}},
+        {"sites[0].name": None},
+    ],
+    ids=["no gridiv", "gridiv as text", "wrong gridiv", "null name"],
+)
+def test_a_missing_value_is_one_error_however_its_site_is_labelled(label):
+    data = sample_with({
+        **label,
+        METABOLISM: None,
+        f"{COVER}.water.ohm_coef.summer_dry.a1": None,
+        **_capacity("grass", 1, None, None),
+    })
+    named = [path for rule, path in _errors(data) if rule in REQUIRED_INPUT_RULES]
+    assert sorted(named) == sorted([
+        METABOLISM,
+        f"{COVER}.water.ohm_coef.summer_dry.a1",
+        f"{COVER}.grass.storage_drain_params.store_cap",
+    ])
+
+
+@pytest.mark.parametrize("name", ["Site when dry", "London: KCL"])
+def test_values_named_one_by_one_keep_the_name_of_their_site(name):
+    data = sample_with({
+        "sites[0].name": name,
+        **{f"{SITE}.conductance.{key}": ... for key in CONDUCTANCE_REQUIRED},
+        f"{SITE}.conductance.g_max": {"value": "abc"},
+    })
+    report = validate_config(data, forcing="off")
+    messages = {i.message for i in report.errors if i.rule_id in REQUIRED_INPUT_RULES}
+    reader = "the surface conductance scheme reads it"
+    assert messages == {
+        f"sites[0] ({name}): conductance.{key} needs a number when {reader}"
+        for key in CONDUCTANCE_REQUIRED
+        if key != "g_max"
+    }
+
+
+@pytest.mark.parametrize(
+    ("surface", "edits"),
+    [
+        ("bldgs", {**EHC_SPARTACUS, "model.physics.evapmethod": "none_such"}),
+        (
+            "bldgs",
+            {"model.physics.evapmethod": 1, "model.physics.storage_heat": "none_such"},
+        ),
+        (
+            "bldgs",
+            {"model.physics.evapmethod": 1, "model.physics.net_radiation": "none_such"},
+        ),
+        (
+            "water",
+            {
+                "model.physics.evapmethod": 1,
+                f"{COVER}.water.storage_drain_params.drain_eq": {"value": "abc"},
+            },
+        ),
+    ],
+)
+def test_one_option_that_reads_the_capacity_is_enough(surface, edits):
+    """A wrong value elsewhere cannot make it unnecessary."""
+    data = sample_with({**_capacity(surface, 3, None, None), **edits})
+    path = f"{COVER}.{surface}.storage_drain_params.store_cap"
+    assert ("storage_capacity_present", path) in _errors(data)
+
+
+def test_a_capacity_left_out_is_named_beside_another_wrong_drainage_value():
+    data = sample_with({
+        **_capacity("grass", 1, ..., ...),
+        f"{COVER}.grass.storage_drain_params.store_min": {"value": "x"},
+    })
+    path = f"{COVER}.grass.storage_drain_params.store_cap"
+    assert ("storage_capacity_present", path) in _errors(data)
+
+
+def test_a_null_lai_block_is_one_error_where_only_one_value_is_read():
+    data = sample_with({
+        "model.physics.leaf_area_index": "observed",
+        f"{COVER}.grass.lai": None,
+    })
+    assert _errors(data) == [("surface_inputs_present", f"{COVER}.grass.lai")]
+
+
+def test_a_block_with_only_a_wrong_value_nobody_asks_for_is_one_error():
+    data = sample_with({f"{COVER}.grass.lai": {"lai_min": "x"}})
+    named = [path for rule, path in _errors(data) if rule == "surface_inputs_present"]
+    assert named == [f"{COVER}.grass.lai"]

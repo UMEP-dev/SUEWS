@@ -32,6 +32,7 @@ from ..core.profile import TEN_MINUTE_PROFILE_PATHS
 from ..core.surface import strip_vertical_layer_cross_facet_keys_in_raw_config
 from .applicability import RuleApplicability, thaw_for_source_view
 from .catalogue.land_cover_rules import drain_equation
+from .catalogue.required_input_rules import capacity_reader
 from .catalogue.rules_core import (
     MAIN_PASS_LEVELS,
     STATIC_RULE_CATALOGUE,
@@ -455,7 +456,7 @@ def _hourly_profile_instances(site, view, *, water_observed: bool):
         yield (site.index, owner), deps
 
 
-def _surface_input_instances(site):
+def _surface_input_instances(site, _view):
     """Hold back each value by what decides whether it is needed, and no other."""
     yield (site.index, "frontal_area"), ("model.physics.frontal_area_index",)
     yield (site.index, "leaf_area"), ("model.physics.laimethod",)
@@ -464,30 +465,21 @@ def _surface_input_instances(site):
         yield (site.index, surface), (f"{land}.{surface}.sfr",)
 
 
-def _storage_capacity_instances(site):
-    """Drainage equation 1 reads the capacity whatever the options say."""
+def _storage_capacity_instances(site, view):
+    """Hold the capacity back only while no value given already asks for it."""
     land = f"sites.{site.index}.properties.land_cover"
     for surface in LAND_COVER_SURFACES:
         props = surface_properties(site, surface) or {}
         equation = drain_equation(props.get("storage_drain_params"))
-        options: tuple[str, ...] = ()
-        if surface == "water" or equation is None or equation.value != 1:
-            options = ("model.physics.evapmethod",)
-            if surface == "bldgs":
-                options += (
-                    "model.physics.net_radiation",
-                    "model.physics.storage_heat",
-                )
         drain = f"{land}.{surface}.storage_drain_params"
-        yield (
-            (site.index, surface),
-            (
-                *options,
-                f"{land}.{surface}.sfr",
-                f"{drain}.drain_eq",
-                f"{drain}.store_max",
-            ),
-        )
+        reads = [f"{land}.{surface}.sfr", f"{drain}.store_max"]
+        if capacity_reader(view, surface, equation and equation.value) is None:
+            reads.append("model.physics.evapmethod")
+            if surface != "water":
+                reads.append(f"{drain}.drain_eq")
+            if surface == "bldgs":
+                reads += ["model.physics.net_radiation", "model.physics.storage_heat"]
+        yield (site.index, surface), tuple(reads)
 
 
 _REQUIRED_INPUT_INSTANCES = {
@@ -534,7 +526,7 @@ def _site_special_instances(rule_id, site, view, *, water_observed: bool):
             )
         return
     if rule_id in _REQUIRED_INPUT_INSTANCES:
-        yield from _REQUIRED_INPUT_INSTANCES[rule_id](site)
+        yield from _REQUIRED_INPUT_INSTANCES[rule_id](site, view)
         return
     if rule_id == "vegetation_albedo_range":
         root = f"sites[{site.index}]"

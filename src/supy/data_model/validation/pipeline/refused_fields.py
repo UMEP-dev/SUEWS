@@ -14,8 +14,8 @@ a whole block, leaves the warnings as they are.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from functools import lru_cache
 import dataclasses
+from functools import lru_cache
 import logging
 from typing import Any
 
@@ -23,6 +23,7 @@ from pydantic import ValidationError
 
 from ...core._yaml_io import detached_copy
 from ..catalogue.required_input_rules import REQUIRED_INPUT_RULES
+from ..catalogue.rules_core import RulesRegistry, ValidationContext
 from ..problem_codes import ABSENT_FIELD_CODES
 from ..read_conditions import compile_activation_graph, pattern_of
 from ..required_fields import (
@@ -40,6 +41,9 @@ _MAX_ATTEMPTS = 5
 
 #: A site identifier no user writes, for a site whose own one is refused.
 _FREE_GRIDIV = 1_000_000_000
+
+#: ``store_max`` stands in for ``store_cap``; ``drain_eq`` says whether it is read.
+_DECIDES_CAPACITY = frozenset({"store_max", "drain_eq"})
 
 _PROPERTIES = "sites.*.properties"
 
@@ -191,19 +195,15 @@ class _ReadableCopy:
             return False
         del container[key]
         self._reduced.add(path[: -len(str(key)) - 1])
-        self._note_lost_capacity(container, path[: -len(str(key)) - 1])
+        if key in _DECIDES_CAPACITY:
+            self._note_lost_capacity(path[: -len(str(key)) - 1])
         if pattern_of(path) == "sites.*.gridiv":
             container[key] = _FREE_GRIDIV + len(self._reduced)
         return True
 
-    def _note_lost_capacity(self, container: Mapping[Any, Any], parent: str) -> None:
-        """Leave ``store_cap`` open where the loss may be what decides about it.
-
-        ``store_max`` stands in for it, and ``drain_eq`` says whether it is read.
-        """
-        if parent.endswith(".storage_drain_params") and not (
-            {"store_max", "drain_eq"} <= container.keys()
-        ):
+    def _note_lost_capacity(self, parent: str) -> None:
+        """Leave ``store_cap`` open where what decides about it was set aside."""
+        if parent.endswith(".storage_drain_params"):
             self._unspoken.add(f"{parent}.store_cap")
 
     def _drop_value(self, container: dict[Any, Any], key: Any, path: str) -> bool:
@@ -232,7 +232,8 @@ class _ReadableCopy:
         value = container.pop(key)
         current = _legacy_yaml_key_suggestion(key)
         if current is None:
-            self._note_lost_capacity(container, parent)
+            if not container.keys() >= _DECIDES_CAPACITY:
+                self._note_lost_capacity(parent)
             pattern = pattern_of(parent)
             lacking = (
                 field.rpartition(".")[2]
@@ -323,26 +324,21 @@ def _ask(
     return found, refused
 
 
-def _each_value(issue: Issue, missing_paths: Collection[str]) -> list[Issue]:
-    """Name the values of a block one by one: the block has another, wrong value."""
-    # "<site>: <block> needs numbers for <values> when <what reads them>"
-    needs, _, reader = issue.message.partition(" when ")
-    site, _, _ = needs.partition(": ")
-    _, _, values = needs.partition(" needs numbers for ")
-    names = {value.partition(".")[0] for value in values.split(", ")}
-    block = f"{issue.yaml_path}."
+def _each_value(document: Mapping[str, Any], block: Issue) -> list[Issue]:
+    """Name one by one what is missing in a *block* that also has a wrong value.
+
+    The rule is asked about the document as written. It still names the block
+    if the wrong value is not one that the rule asks for.
+    """
+    results, _ = RulesRegistry(rule_ids=(block.rule_id,)).run_validation_with_records(
+        ValidationContext(detached_copy(document), gaps_are_missing=True)
+    )
     return [
         dataclasses.replace(
-            issue,
-            yaml_path=path,
-            message=(
-                f"{site}: {path.partition('.properties.')[2]} needs a number "
-                f"when {reader}"
-            ),
+            block, code=result.code, message=result.message, yaml_path=result.path
         )
-        for path in sorted(missing_paths)
-        if path.startswith(block)
-        and path.removeprefix(block).partition(".")[0] in names
+        for result in results
+        if f"{result.path}.".startswith(f"{block.yaml_path}.")
     ]
 
 
@@ -393,7 +389,7 @@ def missing_values_behind(
         for issue in found
         if issue.code in ABSENT_FIELD_CODES and was_missing(issue)
         for named in (
-            _each_value(issue, missing_paths)
+            _each_value(document, issue)
             if issue.yaml_path not in missing_paths
             and issue.rule_id in REQUIRED_INPUT_RULES
             and readable.lost_part_of(issue.yaml_path)

@@ -769,7 +769,7 @@ Require the water storage capacity of a surface where the run reads it.
 
 ``store_cap`` is read with drainage equation 1 (``drain_eq: 1``, not of
 water), for buildings when EHC runs with SPARTACUS, and of every surface
-under the Rutter evaporation scheme. Without it the model takes
+with an area under the Rutter evaporation scheme. Without it the model takes
 ``store_max``, so one of the two must be given. Otherwise neither is
 needed. A file without them can be loaded, but not run.
 

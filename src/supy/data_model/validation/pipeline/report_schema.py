@@ -1278,13 +1278,20 @@ def merge_phase_findings(
             loc_token = (
                 (issue._source_path or "").strip() if key is None else key[0]
             )
+            # A rule misses a value once, however two passes label its site. The
+            # messages of pydantic tell apart the types that a field may have.
+            absent = (
+                key is not None
+                and issue.code in ABSENT_FIELD_CODES
+                and orig_rule_id != "pydantic_model"
+            )
             exact_key = (
                 orig_rule_id,
                 issue.code,
                 issue.site_index,
-                _hashable_token(issue.site_gridid),
+                None if absent else _hashable_token(issue.site_gridid),
                 loc_token,
-                issue.message,
+                "" if absent else issue.message,
             )
             existing_exact = seen_in_phase.get(exact_key)
             if existing_exact is not None:

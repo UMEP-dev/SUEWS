@@ -81,11 +81,8 @@ def _states(block: Mapping[str, Any], fields: Iterable[str]) -> dict[str, str]:
 
 def _judged(context, states: Mapping[str, str]) -> list[str]:
     """Return the fields of *states* to report: of a document, those set to null."""
-    return [
-        field
-        for field, state in states.items()
-        if context.model is not None or state == "null"
-    ]
+    gaps = context.model is not None or context.gaps_are_missing
+    return [field for field, state in states.items() if gaps or state == "null"]
 
 
 def _block_states(
@@ -137,11 +134,18 @@ def _finding(site, path: str, when: str, fix: str, *, fields=()) -> ValidationRe
 
 
 def _block_findings(
-    context, site, path: str, states: Mapping[str, str], table, present: str
+    context, site, parent: Mapping[str, Any], path: str, table, present: str
 ) -> list[ValidationResult]:
-    """Report each missing field of *table*, or the block once if all are missing."""
+    """Report each missing field of the block at *path*, or the block once.
+
+    *parent* holds the block. It is reported once if it is null, or if all of
+    several fields are missing.
+    """
+    name = path.rpartition(".")[2]
+    states = _block_states(parent, name, table)
     missing = _judged(context, states)
-    if missing and 1 < len(states) == len(table):
+    null = read_section(parent, name).state == "null"
+    if missing and (null or 1 < len(states) == len(table)):
         return [
             _finding(
                 site,
@@ -255,8 +259,8 @@ def validate_surface_inputs_present(context) -> list[ValidationResult]:
                     _block_findings(
                         context,
                         site,
+                        surface,
                         f"{path}.lai",
-                        _block_states(surface, "lai", lai_table),
                         lai_table,
                         present,
                     )
@@ -288,15 +292,14 @@ def validate_conductance_parameters_present(context) -> list[ValidationResult]:
     """
     results = []
     for site in context.view.sites:
-        conductance = read_section(site.properties, "conductance")
         # site_required_scheme_fields reports a block that is set to null.
-        if conductance.state not in {"null", "malformed"}:
+        if read_section(site.properties, "conductance").state != "null":
             results.extend(
                 _block_findings(
                     context,
                     site,
+                    site.properties,
                     "conductance",
-                    _states(conductance.mapping or {}, CONDUCTANCE_REQUIRED),
                     CONDUCTANCE_REQUIRED,
                     "the surface conductance scheme reads it",
                 )
@@ -399,22 +402,28 @@ def _reader(option: str, method: int | None) -> str:
     )
 
 
-def _capacity_reader(view, name: str, params: Mapping[str, Any]) -> str | None:
-    """Return why the run reads ``store_cap`` of a present surface, None if it does not."""
-    if name != "water":
-        # Left out of a block that has other values, the equation is 0.
-        equation = drain_equation(params)
-        if equation is None or equation.state != "value":
-            # drainage_blocks_present or drainage_coefficients reports these.
-            return None
-        if equation.value == 1:
-            return "drainage equation 1 (drain_eq) reads it"
-    if view.physics.code("evapmethod", 2) == RUTTER_EVAPORATION:
+def capacity_reader(view, name: str, drain_eq: Any) -> str | None:
+    """Return why the run reads ``store_cap`` of surface *name* with an area.
+
+    One reason is enough, whatever the other options are, and an option that
+    cannot be read is none. None if there is no reason.
+    """
+
+    def holds(test) -> bool:
+        try:
+            return bool(test())
+        except (TypeError, ValueError):
+            return False
+
+    if name != "water" and drain_eq == 1:
+        return "drainage equation 1 (drain_eq) reads it"
+    if holds(lambda: view.physics.code("evapmethod", 2) == RUTTER_EVAPORATION):
         return "the Rutter evaporation scheme (evapmethod 1) reads it"
-    if (
-        name == "bldgs"
-        and view.physics.is_spartacus_enabled
-        and storage_method(view.physics.raw) == EHC_STORAGE_HEAT_METHOD
+    if name == "bldgs" and holds(
+        lambda: (
+            view.physics.is_spartacus_enabled
+            and storage_method(view.physics.raw) == EHC_STORAGE_HEAT_METHOD
+        )
     ):
         return "the soil store of roofs and walls (EHC with SPARTACUS) reads it"
     return None
@@ -454,7 +463,7 @@ def validate_storage_capacity_present(context) -> list[ValidationResult]:
 
     ``store_cap`` is read with drainage equation 1 (``drain_eq: 1``, not of
     water), for buildings when EHC runs with SPARTACUS, and of every surface
-    under the Rutter evaporation scheme. Without it the model takes
+    with an area under the Rutter evaporation scheme. Without it the model takes
     ``store_max``, so one of the two must be given. Otherwise neither is
     needed. A file without them can be loaded, but not run.
     """
@@ -466,7 +475,13 @@ def validate_storage_capacity_present(context) -> list[ValidationResult]:
             states = _states(params or {}, ("store_cap", "store_max"))
             if params is None or len(states) < 2 or not _judged(context, states):
                 continue
-            reader = _capacity_reader(view, name, params)
+            # Left out of a block that has other values, the equation is 0. With a
+            # null equation or no block at all, drainage_blocks_present or
+            # drainage_coefficients reports the block.
+            equation = drain_equation(params)
+            if name != "water" and (equation is None or equation.state == "null"):
+                continue
+            reader = capacity_reader(view, name, equation and equation.value)
             if reader is not None:
                 results.append(
                     _finding(

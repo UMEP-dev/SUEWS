@@ -167,6 +167,40 @@ def test_gust_speed_is_told_from_other_wind_errors(clean_run, stability, wind, c
     )
 
 
+@pytest.mark.parametrize(
+    ("share_of_vapour", "humidity", "check"),
+    [
+        (1.1, -5.0, "RH2 with too much dew"),
+        (0.9, -5.0, "RH2 within 0-100 %"),
+        (1.1, 105.0, "RH2 within 0-100 %"),
+        (1.1, float("nan"), "RH2 within 0-100 %"),
+    ],
+)
+def test_too_much_dew_is_told_from_other_humidity_errors(
+    clean_run, share_of_vapour, humidity, check
+):
+    """Only dew beyond the vapour in the air can explain a humidity below zero."""
+    drawn, output, kernel_warnings = clean_run
+    # Air at 20 degC and 50 % holds 8.64 g of vapour per m3, that is 21.6 kJ of
+    # latent heat; a resistance of 1000 s m-1 lets 21.6 W m-2 of it through.
+    humid = drawn.forcing.assign(Tair=20.0, RH=50.0)
+    broken = output.copy()
+    last = broken.index[-1]
+    broken["SUEWS", "T2"] = 20.0
+    broken.loc[last, [("SUEWS", "RA"), ("SUEWS", "QE"), ("SUEWS", "RH2")]] = (
+        1000.0,
+        -21.6 * share_of_vapour,
+        humidity,
+    )
+    failures = sweep.check_output(
+        dataclasses.replace(drawn, forcing=humid), broken, kernel_warnings
+    )
+    assert check in failures
+    assert not ({"RH2 with too much dew", "RH2 within 0-100 %"} - {check}) & set(
+        failures
+    )
+
+
 def test_lost_irrigation_with_snow_is_told_from_other_water_errors(snow_run):
     """Only an error that lost irrigation can account for is the known fault."""
     drawn, output, kernel_warnings = snow_run
@@ -334,6 +368,7 @@ KNOWN = [
         [{"roughness": "fixed"}, {"frontal_area": "observed"}, {"fractions": SUBURB}],
     ),
     (3195, "U10 in unstable air", {"weather": "calm"}, [{"weather": "as is"}]),
+    (3216, "RH2 with too much dew", {}, []),
 ]
 
 

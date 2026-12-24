@@ -55,6 +55,8 @@ T2_DEPARTURE = 20.0  # K from the forcing air temperature
 WIND_RATIO = 3.0  # 10 m wind over forcing wind ...
 WIND_FLOOR = 1.5  # ... plus this much, because calm runs keep a convective wind [m s-1]
 GUST_U10 = 5.0  # m s-1, more than the gust speed adds in calm unstable air
+LATENT_HEAT = 2.5e6  # J kg-1, of condensing vapour
+VAPOUR_GAS_CONSTANT = 461.5  # J kg-1 K-1
 TURBULENT_FLUX = 3000.0  # W m-2; wet walls and trees reach 1700 in a dry gale
 SPIN_UP_STEPS = 72  # six hours for the initial temperatures to settle
 MAX_ITERATIONS = 60  # passes for the surface temperature
@@ -153,6 +155,9 @@ KNOWN_FAULTS = (
     KnownFault(
         "U10 in unstable air", 3195, lambda options: options["weather"] == "calm"
     ),
+    # Strongly cooled surfaces take more dew than the air can supply. The check
+    # itself tells these steps from others, so every configuration qualifies.
+    KnownFault("RH2 with too much dew", 3216, lambda options: True),
 )
 
 
@@ -605,6 +610,14 @@ class DoubtfulSteps:
         return cls(converged, judged, t2_judged)
 
 
+def _largest_dew_flux(weather: pd.DataFrame, resistance: pd.Series) -> pd.Series:
+    """Latent heat flux [W m-2] of all the vapour in the air condensing (negative)."""
+    saturation = 611.2 * np.exp(17.502 * weather["Tair"] / (weather["Tair"] + 240.97))
+    vapour = weather["RH"] / 100.0 * saturation  # Pa
+    density = vapour / (VAPOUR_GAS_CONSTANT * (weather["Tair"] + 273.15))  # kg m-3
+    return -LATENT_HEAT * density / resistance
+
+
 def _check_near_surface(
     drawn: Configuration,
     fluxes: pd.DataFrame,
@@ -633,12 +646,13 @@ def _check_near_surface(
         T2_DEPARTURE,
         "K",
     )
-    record(
-        "RH2 within 0-100 %",
-        values["RH2"] - values["RH2"].clip(0.0, 100.0),
-        1e-6,
-        "%",
-    )
+    excess = values["RH2"] - values["RH2"].clip(0.0, 100.0)
+    # More dew than the air can supply (#3216) can account for a value below
+    # zero, and only where the latent heat flux is beyond that supply.
+    supply = _largest_dew_flux(weather[steps.t2_judged], values["RA"])
+    dew = (excess < 0) & (values["QE"] < supply)
+    record("RH2 with too much dew", excess.where(dew, 0.0), 1e-6, "%")
+    record("RH2 within 0-100 %", excess.where(~dew, 0.0), 1e-6, "%")
 
 
 def describe_doubtful(

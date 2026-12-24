@@ -489,6 +489,22 @@ def test_stebbs_radiation_sum_handles_null_refvalue():
     assert result is None
 
 
+def test_stebbs_radiation_sum_names_a_share_that_is_no_number():
+    result = check_archetype_radiation_properties(
+        {
+            "reflectivity_wall_external": {"value": 0.2},
+            "absorptivity_wall_external": float("nan"),
+        },
+        "wall",
+    )
+    assert result.code == "value.not_finite"
+    assert result.message == (
+        "Facet wall: reflectivity_wall_external = 0.2, absorptivity_wall_external = nan"
+        " and transmissivity_wall_external = 0.0 (left out, so the default)"
+        " must be numbers."
+    )
+
+
 # ---------------------------------------------------------------------------
 # Follow-up: rules on frozen data, remaining RefValue/bare sites,
 # canonical archetype names, crash isolation, multi-site Phase A, ordering.

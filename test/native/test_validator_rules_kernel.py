@@ -982,11 +982,11 @@ def test_boolean_physics_selectors_preserve_phase_b_compatibility_semantics() ->
 
     for ohm_true in (True, {"value": True}):
         # Under #2363, storage_heat=5 (EHC) does not consume ohm_inc_qf, so
-        # ohm_inc_qf=1 is skipped; storage_heat=1 (OHM without QF) rejects it.
+        # ohm_inc_qf=1 is skipped; storage_heat=1 (OHM) warns about it.
         res_ehc = validate_storageheatmethod_dependencies(5, ohm_true)
         assert res_ehc[0].status == "PASS"
         res_ohm = validate_storageheatmethod_dependencies(1, ohm_true)
-        assert res_ohm[0].status == "ERROR"
+        assert res_ohm[0].status == "WARNING"
 
     for storage_false in (False, {"value": False}):
         res = validate_spartacus_dependencies(True, 1003, storage_false)

@@ -6,7 +6,7 @@
 Problem codes
 =============
 
-Every finding in a validation report carries one of the 94
+Every finding in a validation report carries one of the 95
 lowercase ``domain.problem`` codes below (for example ``field.missing``).
 Prefixes are grouped by topic below for easier browsing. The shared code
 :term:`validator.rule_failed` can be emitted if any rule fails to run,
@@ -262,6 +262,11 @@ Field and value codes
 ~~~~~~~~~~~~~~~~
 
 .. glossary::
+
+   scheme.coefficients_mismatch
+      Selected option needs coefficients fitted for it, and the usual ones may not be.
+
+      *Reported by:* :ref:`Compatible physics options <validation-rule-option-dependencies>`
 
    scheme.experimental
       Configuration enables an experimental physics or model scheme.

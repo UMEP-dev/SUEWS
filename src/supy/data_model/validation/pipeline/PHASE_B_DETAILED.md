@@ -125,17 +125,22 @@ def validate_model_option_dependencies(yaml_data: dict) -> List[ValidationResult
             ),
         ))
 
-    # Constraint: StorageHeatMethod=1 (OHM_WITHOUT_QF) requires OhmIncQf=0
-    if storageheatmethod == 1 and ohmincqf != 0:
+    # StorageHeatMethod=1 (OHM) with OhmIncQf=1 needs coefficients fitted to Q*+QF
+    if storageheatmethod == 1 and ohmincqf == 1:
         results.append(ValidationResult(
-            status="ERROR",
+            status="WARNING",
             category="MODEL_OPTIONS",
             parameter="storageheatmethod-ohmincqf",
             message=(
-                "storage_heat is ohm and ohm_inc_qf is include. OHM needs QF "
-                "left out: use storage_heat: {ohm: {include_qf: false}}."
+                "storage_heat is ohm and ohm_inc_qf is include, so OHM is "
+                "driven by Q*+QF. The OHM coefficients in common use were "
+                "fitted to Q* alone; with them the storage heat flux is too "
+                "high where QF is large."
             ),
-            suggested_value="Use storage_heat: {ohm: {include_qf: false}}."
+            suggested_value=(
+                "Check that the OHM coefficients were fitted to Q*+QF. If "
+                "not, use storage_heat: {ohm: {include_qf: false}}."
+            ),
         ))
 
     return results
@@ -444,11 +449,9 @@ Phase B generates comprehensive reports with two main sections:
 # ==================================================
 
 ## ACTION NEEDED
-- Found (2) critical scientific parameter error(s):
+- Found (1) critical scientific parameter error(s):
 -- rslmethod-stabilitymethod: stability (2) cannot be used with roughness_sublayer (2): the roughness sublayer profile needs stability CN98 or BH71. Choose one of them, or roughness_sublayer: most.
    Location: model.physics.stability
--- storageheatmethod-ohmincqf: storage_heat is ohm and ohm_inc_qf is include. OHM needs QF left out: use storage_heat: {ohm: {include_qf: false}}.
-   Location: model.physics.ohmincqf
 
 ## NO ACTION NEEDED
 - Updated (11) parameter(s):
@@ -492,7 +495,7 @@ def get_mean_monthly_air_temperature(lat: float, lon: float, month: int, spatial
 ### Physics Option Validation (Actual Implementation)
 
 - **rslmethod-stabilitymethod Dependency**: stabilitymethod 2 cannot be used with rslmethod 1 or 2; with rslmethod 2, stabilitymethod must be 3 or 4
-- **storageheatmethod-ohmincqf Compatibility**: If StorageHeatMethod == 1, OhmIncQf must be 0
+- **storageheatmethod-ohmincqf Compatibility**: If StorageHeatMethod == 8, OhmIncQf must be 0; if StorageHeatMethod == 1, OhmIncQf 1 gives a WARNING
 - **Missing Required Parameters**: ERROR status for null physics parameters
 - **Physics Section Missing**: WARNING status if entire physics section is empty
 

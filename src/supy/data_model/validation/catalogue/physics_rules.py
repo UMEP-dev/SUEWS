@@ -332,8 +332,10 @@ def validate_storageheatmethod_dependencies(
 
     Notes
     -----
-    - If StorageHeatMethod is 1 or 8, OhmIncQf must be 0. The other methods
-      do not read it. A missing or null OhmIncQf is not judged here.
+    - If StorageHeatMethod is 1, OhmIncQf 1 is a warning: the coefficients
+      must have been fitted to Q*+QF.
+    - If StorageHeatMethod is 8, OhmIncQf must be 0. The other methods do not
+      read it. A missing or null OhmIncQf is not judged here.
     - StorageHeatMethod == 5 (EHC) runs with any NetRadiationMethod; only
       SPARTACUS codes resolve roof and wall facets.
     - If StorageHeatMethod == 7, NetRadiationMethod must be a SPARTACUS code
@@ -373,19 +375,24 @@ def validate_storageheatmethod_dependencies(
                 message="ohm_inc_qf has no value; its compatibility check is skipped",
             )
         )
-    elif storageheatmethod == 1 and ohmincqf != 0:
+    elif storageheatmethod == 1 and ohmincqf == 1:
         results.append(
             ValidationResult(
-                status="ERROR",
+                status="WARNING",
                 category="MODEL_OPTIONS",
-                code="scheme.incompatible",
+                code="scheme.coefficients_mismatch",
                 parameter="storageheatmethod-ohmincqf",
                 path="model.physics.ohm_inc_qf",
                 message=(
-                    "storage_heat is ohm and ohm_inc_qf is include. OHM needs QF "
-                    "left out: use storage_heat: {ohm: {include_qf: false}}."
+                    "storage_heat is ohm and ohm_inc_qf is include, so OHM is "
+                    "driven by Q*+QF. The OHM coefficients in common use were "
+                    "fitted to Q* alone; with them the storage heat flux is too "
+                    "high where QF is large."
                 ),
-                suggested_value="Use storage_heat: {ohm: {include_qf: false}}.",
+                suggested_value=(
+                    "Check that the OHM coefficients were fitted to Q*+QF. If "
+                    "not, use storage_heat: {ohm: {include_qf: false}}."
+                ),
             )
         )
     elif storageheatmethod == 8 and ohmincqf != 0:
@@ -397,10 +404,9 @@ def validate_storageheatmethod_dependencies(
                 parameter="storageheatmethod-ohmincqf",
                 path="model.physics.ohm_inc_qf",
                 message=(
-                    "storage_heat: dyohm_building uses DyOHM only for "
-                    "the building storage heat flux; all other land-cover "
-                    "surfaces use ordinary OHM, which requires "
-                    "ohm_inc_qf: exclude."
+                    "storage_heat is dyohm_building and ohm_inc_qf is include. "
+                    "DyOHM for buildings does not use QF, so QF would be added "
+                    "for the other surfaces only."
                 ),
                 suggested_value="Use ohm_inc_qf: exclude.",
             )
@@ -573,14 +579,14 @@ def validate_rcmethod_stebbs_dependency(rcmethod, stebbsmethod):
     ]
 
 
-def _locate_displaced_ohm_error(results, written_paths):
-    """Point a compatibility error at a switch moved from a discarded selector."""
+def _locate_displaced_ohm_finding(results, written_paths):
+    """Point a compatibility finding at a switch moved from a discarded selector."""
     switch = "model.physics.ohm_inc_qf"
     written = display_switch_path(switch, written_paths or {})
     if canonical_switch_path(written) != switch:
         for finding in results:
             if (
-                finding.status == "ERROR"
+                finding.status != "PASS"
                 and finding.parameter == "storageheatmethod-ohmincqf"
             ):
                 finding.path = written
@@ -614,6 +620,7 @@ def _locate_displaced_ohm_error(results, written_paths):
     codes=(
         "field.missing",
         "field.needed_by_scheme",
+        "scheme.coefficients_mismatch",
         "scheme.incompatible",
     ),
 )
@@ -639,9 +646,13 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
     - ``stability: hoegstrom`` cannot be combined with a roughness-sublayer
       profile (``roughness_sublayer`` ``HF08`` or ``variable``); use ``CN98`` or
       ``BH71``, or ``MOST``.
-    - The storage-heat method must be compatible with the option that adds
-      anthropogenic heat to the OHM calculation (``ohm_inc_qf``). Where that
-      option is left out or null, it is reported as missing, not as a clash.
+    - When ``storage_heat`` is ``ohm`` and ``ohm_inc_qf`` is ``include``, the
+      OHM coefficients must have been fitted to Q*+QF. This is a warning,
+      because the validator cannot tell how they were fitted.
+    - When ``storage_heat`` is ``dyohm_building``, ``ohm_inc_qf`` must be
+      ``exclude``, because the building storage heat flux does not use QF.
+    - Where ``ohm_inc_qf`` is left out or null, it is reported as missing, not
+      as a clash.
     - The soil-moisture method must be consistent with the soil
       observation inputs it needs.
     - SPARTACUS radiation cannot be combined with observed storage heat
@@ -682,7 +693,7 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
         netradiationmethod=netradiationmethod,
         stebbsmethod=stebbsmethod,
     )
-    _locate_displaced_ohm_error(
+    _locate_displaced_ohm_finding(
         storage_results, getattr(context, "written_switch_paths", None)
     )
     results.extend(storage_results)

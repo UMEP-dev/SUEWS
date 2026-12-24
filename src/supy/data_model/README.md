@@ -201,7 +201,7 @@ The data model includes comprehensive conditional validation that validates only
 **What CAN be implemented in JSON Schema:**
 - ✅ Basic method dependencies (e.g., `if diagmethod=1 then require building_height`)
 - ✅ Field relevance logic (show/hide parameters based on enabled methods)
-- ✅ Simple parameter relationships (e.g., `storageheatmethod=1 requires ohmincqf=0`)
+- ✅ Simple parameter relationships (e.g., `storageheatmethod=8 requires ohmincqf=0`)
 - ✅ Value range dependencies and type validation
 
 **What CANNOT be implemented in JSON Schema:**

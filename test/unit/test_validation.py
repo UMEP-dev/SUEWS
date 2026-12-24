@@ -2472,26 +2472,25 @@ sites:
 
 def test_phase_b_storageheatmethod_ohmincqf_validation(registry):
     """Test StorageHeatMethod-OhmIncQf validation in Phase B."""
-    # Test incompatible combination: StorageHeatMethod=1 requires OhmIncQf=0
-    yaml_data_incompatible = {
+    # OHM with QF runs, with a warning about the coefficients
+    yaml_data_with_qf = {
         "model": {
             "physics": {
                 "storage_heat": {"value": 1},  # OHM_WITHOUT_QF
-                "ohm_inc_qf": {"value": 1},  # INCLUDE - incompatible!
+                "ohm_inc_qf": {"value": 1},  # INCLUDE
             }
         }
     }
 
-    results = registry["option_dependencies"](ValidationContext(yaml_data=yaml_data_incompatible))
+    results = registry["option_dependencies"](ValidationContext(yaml_data=yaml_data_with_qf))
 
-    # Should find the incompatible combination
     storage_results = [
         r for r in results if r.parameter == "storageheatmethod-ohmincqf"
     ]
     assert len(storage_results) == 1
-    assert storage_results[0].status == "ERROR"
+    assert storage_results[0].status == "WARNING"
     assert "storage_heat is ohm and ohm_inc_qf is include" in storage_results[0].message
-    assert "{ohm: {include_qf: false}}" in storage_results[0].message
+    assert "{ohm: {include_qf: false}}" in storage_results[0].suggested_value
 
     # Test compatible combination: StorageHeatMethod=1 with OhmIncQf=0
     yaml_data_compatible = {
@@ -2553,7 +2552,7 @@ def test_phase_b_storageheatmethod_ohmincqf_validation(registry):
     ]
     assert len(storage_results) == 1
     assert storage_results[0].status == "ERROR"
-    assert "uses DyOHM only for the building storage heat flux" in storage_results[0].message
+    assert "DyOHM for buildings does not use QF" in storage_results[0].message
 
 
 def test_phase_b_storageheatmethod_ehc_accepts_narp(registry):

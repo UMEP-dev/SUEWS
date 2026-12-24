@@ -302,7 +302,7 @@ class StorageHeatMethod(Enum):
     Method for calculating storage heat flux (ΔQS).
 
     0: OBSERVED - Uses observed ΔQS values from forcing file
-    1: OHM_WITHOUT_QF - Objective Hysteresis Model using Q* only (use with ohm_inc_qf exclude)
+    1: OHM_WITHOUT_QF - Objective Hysteresis Model using Q*, or Q*+QF when ohm_inc_qf is include
     3: ANOHM - Analytical OHM (Sun et al., 2017) - retired: rejected at validation (gh#2907); use OHM (1), EHC (5) or DyOHM (6)
     4: ESTM - Element Surface Temperature Method (Offerle et al., 2005) - not available: rejected at validation, because the YAML interface carries no surface-temperature input for it; use EHC (5) or DyOHM (6)
     5: EHC - Uses all five material layers for conducting roof, wall, and land-cover facets
@@ -382,8 +382,8 @@ class OhmIncQf(Enum):
     """
     Controls inclusion of anthropogenic heat flux in OHM storage heat calculations.
 
-    0: EXCLUDE - Use Q* only (required when storage_heat is ohm or dyohm_building)
-    1: INCLUDE - Use Q*+QF (not accepted with ohm or dyohm_building; no effect with other storage heat methods)
+    0: EXCLUDE - Use Q* only (required when storage_heat is dyohm_building)
+    1: INCLUDE - Use Q*+QF (with ohm, only for coefficients fitted to Q*+QF; not accepted with dyohm_building; no effect with other storage heat methods)
     """
 
     EXCLUDE = 0

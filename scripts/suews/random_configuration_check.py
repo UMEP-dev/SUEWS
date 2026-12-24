@@ -111,15 +111,6 @@ class KnownFault:
         return check == self.check and self.detail in detail and self.applies(options)
 
 
-def _open_ground_excess(fractions: list[float]) -> float:
-    """How many times its own sunlight open ground gets where there are trees."""
-    paved, buildings, evergreen, deciduous, grass, soil, water = fractions
-    ground = paved + grass + soil + water
-    if ground == 0 or evergreen + deciduous == 0:
-        return 1.0
-    return (1 - buildings) / ground
-
-
 KNOWN_FAULTS = (
     # The snow module drops irrigation where there is snow or freezing water.
     KnownFault(
@@ -171,19 +162,6 @@ KNOWN_FAULTS = (
                     and options["fractions"][1] >= 0.7
                 )
             )
-        ),
-        "cal_Stab",
-    ),
-    # SPARTACUS gives the sunlight absorbed below tree crowns to the open ground.
-    # Where little ground is open, DyOHM, which STEBBS uses for all surfaces but
-    # buildings, turns it into a storage heat without bound.
-    KnownFault(
-        "run stopped",
-        3215,
-        lambda options: (
-            options["radiation"] == "spartacus"
-            and options["storage"] == "stebbs"
-            and _open_ground_excess(options["fractions"]) >= 2.5
         ),
         "cal_Stab",
     ),

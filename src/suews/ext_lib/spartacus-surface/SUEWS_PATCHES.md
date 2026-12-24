@@ -8,7 +8,7 @@ Existing ECMWF licence notices (`LICENSE`, `NOTICE`) and Robin Hogan's attributi
 - **Vendored fork commit:** `Urban-Meteorology-Reading/spartacus-surface` commit `5c3a997b7abc8840434a709216409c91498125a1` (2021-08-03, "Merging origin/master@c21fcea5 into master@ebbe7471"), previously pinned as a Git submodule at `SUEWS-SourceCode/ext_lib/spartacus-surface` in SUEWS commit `bdbbfaef52`.
 - **SUEWS vendoring commit:** `71f853044d07477fe875bce5ffeee0dbedc2614a` (`71f853044d`, 2023-02-19, "update source code folders"), which copied all 81 vendored files verbatim from `5c3a997b7abc8840434a709216409c91498125a1` (omitting only `lib/.gitignore`).
 - **ECMWF upstream ancestor and pre-vendoring fork delta:** `ecmwf/spartacus-surface` commit `c5a6e78daaab632d4b3b7721e1d2069ec5a3402e` (2021-07-09, `ChangeLog` version `0.7.2`, merge-base with `ecmwf/spartacus-surface` `master`). Prior to vendoring into SUEWS, the Reading fork commit `5c3a997b7abc8840434a709216409c91498125a1` already diverged from `c5a6e78daaab632d4b3b7721e1d2069ec5a3402e` across 13 files (including fork-side edits under `doc/`, `radsurf/`, and `test/`, and the removal of `test/simple/test_overhang_in.nc`). Those pre-vendoring Reading-fork differences are part of the imported `71f853044d` snapshot rather than post-vendoring SUEWS commits.
-- **Reproducing the post-vendoring SUEWS delta:** run `git diff --stat 71f853044d..HEAD -- src/suews/ext_lib/spartacus-surface/`. Excluding this file (`SUEWS_PATCHES.md`), 25 vendored files carry post-vendoring SUEWS modifications across ten changes (`13e8c75ba4`, `31e4d8bb1b`, `a0bc551e61`, `f7c14cb19a`, `45750a0e06`, `76d4c4ac2e`, the changes for issues #3068, #3110 and #3127, and PR #3109).
+- **Reproducing the post-vendoring SUEWS delta:** run `git diff --stat 71f853044d..HEAD -- src/suews/ext_lib/spartacus-surface/`. Excluding this file (`SUEWS_PATCHES.md`), 25 vendored files carry post-vendoring SUEWS modifications across eleven changes (`13e8c75ba4`, `31e4d8bb1b`, `a0bc551e61`, `f7c14cb19a`, `45750a0e06`, `76d4c4ac2e`, the changes for issues #3068, #3110, #3127 and #3215, and PR #3109).
 
 ## Modified files summary
 
@@ -21,16 +21,16 @@ Existing ECMWF licence notices (`LICENSE`, `NOTICE`) and Robin Hogan's attributi
 | `driver/spartacus_surface_config.F90` | #2075 | Return after `radiation_abort` on missing namelist |
 | `driver/spartacus_surface_driver.F90` | #2075 | Unwind on `radiation_error()`, capture first OpenMP TLS error, exit with status 1 |
 | `driver/spartacus_surface_read_input.F90` | #2075 | Propagate `radiation_error()` after NetCDF `file%get` calls |
-| `radsurf/radsurf_canopy_flux.F90` | #2075 | Return after `radiation_abort` in flux scaling and summing |
+| `radsurf/radsurf_canopy_flux.F90` | #2075, issue #3215 | Return after `radiation_abort` in flux scaling and summing; hold the shortwave that reaches ground in the clear |
 | `radsurf/radsurf_canopy_properties.F90` | #2075 | Propagate `radiation_error()` after NetCDF `file%get` calls |
 | `radsurf/radsurf_config.F90` | #2075 | Validate stream and vegetation-region counts; return after `radiation_abort` |
-| `radsurf/radsurf_forest_sw.F90` | #1570 | Fix `spread` dimension order in shortwave absorption terms |
-| `radsurf/radsurf_interface.F90` | #2075 | Propagate `radiation_error()` after urban SW/LW solver calls |
+| `radsurf/radsurf_forest_sw.F90` | #1570, issue #3215 | Fix `spread` dimension order in shortwave absorption terms; store the shortwave that reaches ground in the clear |
+| `radsurf/radsurf_interface.F90` | #2075, issue #3215 | Propagate `radiation_error()` after urban SW/LW solver calls; set the ground in the clear of flat tiles |
 | `radsurf/radsurf_overlap.F90` | #2075, issues #3068 and #3110 | Return after `radiation_abort` when building fraction increases with height; accept a decrease of the open area that is only rounding; share clear air between both vegetation regions where crowns overhang roofs |
 | `radsurf/radsurf_save.F90` | #2075 | Propagate `radiation_error()` across NetCDF output routines |
 | `radsurf/radsurf_simple_spectrum.F90` | #1570, #1854, #2075 | Guard canopy emission on urban/flat tiles; return after `radiation_abort` |
 | `radsurf/radsurf_urban_lw.F90` | #1570, #2075, #2208, #3109 | Store optional layer-top/base LW diagnostics; propagate `radiation_error()`; reset `norm_perim_air_veg` per layer; assign walls to an open region that exists |
-| `radsurf/radsurf_urban_sw.F90` | #1570, #2075, #2208, #3109 | Store optional layer-top/base SW diagnostics; propagate `radiation_error()`; reset `norm_perim_air_veg` per layer; assign walls to an open region that exists |
+| `radsurf/radsurf_urban_sw.F90` | #1570, #2075, #2208, #3109, issue #3215 | Store optional layer-top/base SW diagnostics; propagate `radiation_error()`; reset `norm_perim_air_veg` per layer; assign walls to an open region that exists; store the shortwave that reaches ground in the clear |
 | `radtool/Makefile` | #1970 | Compile `../../../src/suews_ctrl_const.f95` into `libradtool.a`; add `radiation_constants.o` dependency |
 | `radtool/radiation_constants.F90` | #1970 | Import `StefanBoltzmann => SBConst` (CODATA 2018) from `module_ctrl_const_physconst` |
 | `radtool/radtool_calc_matrices_lw_eig.F90` | #1854 | Handle fully transparent LW spectral bands analytically |
@@ -177,3 +177,16 @@ The zero left on the diagonal of the eigenvector matrix gave NaNs in `invert` an
 Results do not change where every pivot was usable: the eigenpairs are then returned untouched.
 Regression coverage in `test/physics/test_spartacus_transparent.py` (matrices) and `test/physics/test_spartacus_isolated_clear_air.py` (sample site).
 The change is independent of SUEWS and should be offered upstream.
+
+### Issue #3215 (2026-12): shortwave that reaches ground in the clear
+
+The shortwave solvers know the downwelling flux in each region at the base of the lowest layer, but `ground_dn` and `ground_dn_dir` keep only the sum over the regions.
+SUEWS needs the light of the ground between crowns apart from that of the ground below them, because the first belongs to its open land covers and the second to its trees.
+
+- `radsurf/radsurf_canopy_flux.F90`: new fields `ground_dn_clear` and `ground_dn_dir_clear`, the parts of `ground_dn` and `ground_dn_dir` in the vegetation-free region `1`. They are fluxes per unit area of the grid, not of the region, and are allocated, scaled, zeroed and summed with the totals.
+- `radsurf/radsurf_urban_sw.F90` and `radsurf/radsurf_forest_sw.F90`: store both for the direct and the diffuse source.
+- `radsurf/radsurf_interface.F90`: all ground of a flat tile is in the clear.
+
+These are additional outputs; no existing output changes.
+Regression coverage in `test/physics/test_spartacus_ground_budget.py`.
+The change is independent of SUEWS and could be offered upstream.

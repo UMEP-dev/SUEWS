@@ -33,6 +33,22 @@ def unassigned(values, fractions=MIXED):
     return values[7] - facet_budget(values, fractions) - values[[8, 9, 14, 21]].sum()
 
 
+def tree_shortwave(values, fractions=MIXED):
+    """Tree net shortwave per unit area: what leaves absorb and what the ground below keeps."""
+    longwave = values[21] / fractions[TREES].sum() + shared_longwave(values, fractions)
+    return values[TREES] - longwave - unassigned(values, fractions)
+
+
+def open_shortwave(values, fractions=MIXED):
+    """Net shortwave of the open ground categories per unit area."""
+    return values[GROUND] - shared_longwave(values, fractions) - unassigned(values, fractions)
+
+
+def ground_below_crowns(values, fractions=MIXED):
+    """Shortwave the ground of the trees absorbs, per unit area of trees."""
+    return tree_shortwave(values, fractions) - values[14] / fractions[TREES].sum()
+
+
 def shared_longwave(values, fractions=MIXED):
     """Longwave of the ground per unit area, for one temperature and emissivity."""
     return values[9] / fractions[LAND].sum()
@@ -68,7 +84,10 @@ def ground_radiation(tmp_path_factory):
             direct_albedo=False, multiplier=1.0, expected_error=0, expected_warnings=0,
             allocation_only=False, ground_budget=0.0, roof_multiplier=1.0,
             canopy_storage=None, temperature=20.0, emissivity=0.95, air_ext_lw=0.0,
-            tree_longwave=None):
+            tree_longwave=None, leaf_area=2.0, crowns=None, clear_light=1.0,
+            building_layer=None, vegetation_regions=1):
+        crowns = fractions[TREES].sum() if crowns is None else crowns
+        building_layer = fractions[1] if building_layer is None else building_layer
         rows = [
             " ".join(map(str, fractions)), " ".join(map(str, albedo)),
             f"{incoming} {direct_fraction} {int(direct_albedo)} {multiplier} {roof_multiplier}",
@@ -82,6 +101,8 @@ def ground_radiation(tmp_path_factory):
             " ".join(map(str, np.broadcast_to(temperature, 7))),
             " ".join(map(str, np.broadcast_to(emissivity, 7))),
             f"{air_ext_lw} {tree_longwave or 0.0}",
+            f"{leaf_area} {max(1 - fractions[1] - crowns, 0.0)} {crowns} {clear_light}",
+            f"{building_layer} {vegetation_regions}",
         ]
         if canopy_storage is not None:
             rows.append(" ".join(map(str, canopy_storage)))
@@ -159,21 +180,143 @@ def test_mixed_ground_absorption_conserves_solver_budget(
         MIXED, direct_fraction=direct_fraction,
         direct_albedo=direct_albedo, multiplier=multiplier,
     )
-    surface_qn, ground_sw = values[:7], values[8]
-    # Equal surface temperatures/emissivities make the ground LW uniform.
-    surface_sw = surface_qn[GROUND] - shared_longwave(values) - unassigned(values)
+    surface_sw = open_shortwave(values)
+    tree_ground = ground_below_crowns(values)
+    np.testing.assert_allclose(tree_ground[0], tree_ground[1], rtol=0, atol=FLUX_ATOL)
     np.testing.assert_allclose(
-        surface_sw @ MIXED[GROUND], ground_sw, rtol=0, atol=FLUX_ATOL
+        surface_sw @ MIXED[GROUND] + tree_ground @ MIXED[TREES], values[8], rtol=0, atol=FLUX_ATOL
     )
-    # Ground downwelling is per grid area. The ground material mixture also
-    # represents the ground beneath crowns, so divide by non-tree area.
-    direct, total = values[10:12]
-    direct_alb = ALBEDO[GROUND] * (multiplier if direct_albedo else 1.0)
-    expected = (direct * (1 - direct_alb) + (total - direct) * (1 - ALBEDO[GROUND])) / MIXED[GROUND].sum()
-    np.testing.assert_allclose(surface_sw, expected, rtol=0, atol=FLUX_ATOL)
-    tree_lw = values[21] / MIXED[TREES].sum() + shared_longwave(values)
-    tree_sw = surface_qn[TREES] - tree_lw - unassigned(values)
-    np.testing.assert_allclose(tree_sw, values[14] / MIXED[TREES].sum(), rtol=0, atol=FLUX_ATOL)
+    # All open categories see one light, direct and diffuse, and differ by albedo.
+    absorptance = np.column_stack([
+        1 - ALBEDO[GROUND] * (multiplier if direct_albedo else 1.0), 1 - ALBEDO[GROUND]
+    ])
+    light = np.linalg.lstsq(absorptance, surface_sw, rcond=None)[0]
+    np.testing.assert_allclose(absorptance @ light, surface_sw, rtol=0, atol=FLUX_ATOL)
+    # At this site the crowns shade the ground more than the walls do.
+    mean_absorptance = 1 - ALBEDO[GROUND] @ MIXED[GROUND] / MIXED[GROUND].sum()
+    assert 0 < tree_ground[0] < surface_sw @ MIXED[GROUND] / MIXED[GROUND].sum()
+    assert surface_sw.max() < 500.0 * mean_absorptance
+
+
+@pytest.mark.parametrize("direct_fraction", [0.0, 0.6])
+def test_transparent_crowns_light_all_ground_alike(ground_radiation, direct_fraction):
+    # Hardly any leaves and no walls: every ground receives the incoming light.
+    fractions = np.array([0.3, 0.0, 0.4, 0.2, 0.1, 0.0, 0.0])
+    values = ground_radiation(fractions, direct_fraction=direct_fraction, leaf_area=1e-4)
+    present = [0, 1]
+    np.testing.assert_allclose(
+        open_shortwave(values, fractions)[present], 500.0 * (1 - ALBEDO[[0, 4]]), rtol=0, atol=0.1
+    )
+    mean_albedo = (0.3 * ALBEDO[0] + 0.1 * ALBEDO[4]) / 0.4
+    np.testing.assert_allclose(
+        ground_below_crowns(values, fractions), 500.0 * (1 - mean_albedo), rtol=0, atol=0.1
+    )
+
+
+@pytest.mark.parametrize("direct_fraction", [0.0, 0.6])
+def test_open_ground_keeps_its_light_as_it_shrinks(ground_radiation, direct_fraction):
+    """Neither the open ground nor the trees jump where the last open ground goes (GH#3215).
+
+    Two jumps are not SUEWS's sharing rule, and the test avoids them. Beside walls the
+    solver itself jumps where its clear region vanishes, so there are no buildings.
+    Without open ground the solver's ground takes the mean albedo of all surfaces, so
+    all albedos are equal.
+    """
+    open_sw, tree_sw = [], []
+    for paved in (0.1, 0.01, 0.001, 0.0):
+        fractions = np.array([paved, 0.0, 0.0, 1.0 - paved, 0.0, 0.0, 0.0])
+        albedo = np.full(7, 0.1)
+        values = ground_radiation(fractions, albedo=albedo, direct_fraction=direct_fraction)
+        open_sw.append(open_shortwave(values, fractions)[0])
+        tree_sw.append(tree_shortwave(values, fractions)[1])
+        np.testing.assert_allclose(values[:7] @ fractions, values[7], rtol=0, atol=FLUX_ATOL)
+    # 90 % of the light at open ground is absorbed, and shade can only reduce it.
+    assert 0 < min(open_sw[:3]) and max(open_sw[:3]) < 450.0
+    assert abs(open_sw[1] - open_sw[2]) < 3.0
+    assert abs(tree_sw[2] - tree_sw[3]) < 1.0
+
+
+def test_forest_ignores_the_building_fraction_of_the_layers(ground_radiation):
+    """The forest solver knows no buildings, so a leftover fraction must not move sunlight."""
+    fractions = np.array([0.4, 0.0, 0.0, 0.6, 0.0, 0.0, 0.0])
+    expected = ground_radiation(fractions)
+    values = ground_radiation(fractions, building_layer=0.3)
+    np.testing.assert_allclose(values[:8], expected[:8], rtol=0, atol=FLUX_ATOL)
+
+
+@pytest.mark.parametrize("buildings", [0.0, 0.25])
+def test_ground_light_with_two_vegetation_regions(ground_radiation, buildings):
+    fractions = np.array([0.7 - buildings, buildings, 0.0, 0.3, 0.0, 0.0, 0.0])
+    values = ground_radiation(fractions, vegetation_regions=2)
+    paved, below = open_shortwave(values, fractions)[0], ground_below_crowns(values, fractions)[1]
+    np.testing.assert_allclose(
+        fractions[0] * paved + fractions[3] * below, values[8], rtol=0, atol=FLUX_ATOL
+    )
+    assert 0 < below < paved < 500.0 * (1 - ALBEDO[0])
+
+
+def test_layer_building_fraction_that_differs_from_the_land_cover(ground_radiation):
+    """The light per area follows the solver's division of the lowest layer."""
+    albedo = np.full(7, 0.1)
+    # In the solver both sites are the same: 15 % buildings, 20 % crowns, 65 % clear.
+    solver = np.array([0.65, 0.15, 0.0, 0.2, 0.0, 0.0, 0.0])
+    values = ground_radiation(solver, albedo=albedo)
+    clear, below = open_shortwave(values, solver)[0], ground_below_crowns(values, solver)[1]
+    cover = np.array([0.55, 0.25, 0.0, 0.2, 0.0, 0.0, 0.0])
+    values = ground_radiation(cover, albedo=albedo, building_layer=0.15)
+    # The land cover has 0.75 of ground, the solver 0.85: the total must fit in.
+    fit = 0.85 / 0.75
+    np.testing.assert_allclose(open_shortwave(values, cover)[0], fit * clear, rtol=0, atol=FLUX_ATOL)
+    # Clear ground that the open cover leaves over goes to the trees.
+    spare = (0.65 / 0.85 - 0.55 / 0.75) / (0.2 / 0.75)
+    np.testing.assert_allclose(
+        ground_below_crowns(values, cover)[1], fit * (spare * clear + (1 - spare) * below),
+        rtol=0, atol=FLUX_ATOL,
+    )
+
+
+def test_crowns_and_buildings_that_overfill_the_layer(ground_radiation):
+    """Without clear ground there is one light, that below crowns."""
+    values = ground_radiation(MIXED, albedo=np.full(7, 0.1), crowns=0.9)
+    ground = values[8] / MIXED[LAND].sum()
+    np.testing.assert_allclose(open_shortwave(values), ground, rtol=0, atol=FLUX_ATOL)
+    np.testing.assert_allclose(ground_below_crowns(values), ground, rtol=0, atol=FLUX_ATOL)
+
+
+@pytest.mark.parametrize("buildings", [0.0, 0.25])
+def test_direct_albedo_does_not_touch_diffuse_light(ground_radiation, buildings):
+    fractions = np.array([0.4 - buildings, buildings, 0.0, 0.3, 0.3, 0.0, 0.0])
+    plain = ground_radiation(fractions, direct_fraction=0.0)
+    values = ground_radiation(fractions, direct_fraction=0.0, direct_albedo=True, multiplier=1.4)
+    np.testing.assert_allclose(values[:8], plain[:8], rtol=0, atol=FLUX_ATOL)
+
+
+@pytest.mark.parametrize(
+    "crowns,clear_light,open_light,tree_light",
+    [
+        # Light of the clear ground, 0.75 of 500 W m-2 on 0.5 of the grid area: 750;
+        # below crowns 0.25 of it on 0.25: 500. Trees cover 0.2, open ground 0.55.
+        (0.25, 0.75, (0.5 * 750 + 0.05 * 500) / 0.55, 500.0),
+        # Clear ground 0.65 for 0.55 open: the trees take the other 0.1.
+        (0.1, 0.78, 600.0, (0.1 * 600 + 0.1 * 1100) / 0.2),
+        # Crowns only above the lowest layer: one light for all ground.
+        (0.0, 1.0, 500 / 0.75, 500 / 0.75),
+        # Crowns over all ground: again one light.
+        (0.75, 0.0, 500 / 0.75, 500 / 0.75),
+    ],
+)
+def test_crown_cover_that_differs_from_tree_cover(
+    ground_radiation, crowns, clear_light, open_light, tree_light
+):
+    mean_albedo = ALBEDO[GROUND] @ MIXED[GROUND] / MIXED[GROUND].sum()
+    values = ground_radiation(
+        MIXED, allocation_only=True, crowns=crowns, clear_light=clear_light,
+        ground_budget=500.0 * (1 - ALBEDO[GROUND] @ MIXED[GROUND] / MIXED[GROUND].sum())
+        if open_light == tree_light else
+        0.55 * open_light * (1 - mean_albedo) + 0.2 * tree_light * (1 - mean_albedo),
+    )
+    np.testing.assert_allclose(values[GROUND], open_light * (1 - ALBEDO[GROUND]), rtol=0, atol=FLUX_ATOL)
+    np.testing.assert_allclose(values[TREES], tree_light * (1 - mean_albedo), rtol=0, atol=FLUX_ATOL)
 
 
 def test_building_holds_only_its_roofs_and_walls(ground_radiation):
@@ -189,9 +332,10 @@ def test_building_holds_only_its_roofs_and_walls(ground_radiation):
 @pytest.mark.parametrize("incoming,albedo", [(0.0, 0.2), (500.0, 0.0), (500.0, 1.0)])
 def test_zero_shortwave_black_and_reflecting_ground(ground_radiation, incoming, albedo):
     values = ground_radiation(MIXED, albedo=np.full(7, albedo), incoming=incoming)
-    surface_sw = values[GROUND] - shared_longwave(values) - unassigned(values)
-    expected = values[11] / MIXED[GROUND].sum() if incoming > 0 and albedo == 0 else 0.0
-    np.testing.assert_allclose(surface_sw, expected, rtol=0, atol=FLUX_ATOL)
+    surface_sw = open_shortwave(values)
+    ground_sw = surface_sw @ MIXED[GROUND] + ground_below_crowns(values) @ MIXED[TREES]
+    np.testing.assert_allclose(surface_sw, surface_sw[0], rtol=0, atol=FLUX_ATOL)
+    np.testing.assert_allclose(ground_sw, values[11] if albedo == 0 else 0.0, rtol=0, atol=FLUX_ATOL)
     np.testing.assert_allclose(values[8], values[11] if albedo == 0 else 0.0, rtol=0, atol=FLUX_ATOL)
     if incoming == 0:
         np.testing.assert_allclose(values[14], 0.0, rtol=0, atol=FLUX_ATOL)
@@ -217,11 +361,13 @@ def test_tree_dominated_ground_and_canopy_are_distinct(ground_radiation):
     fractions = np.array([0.05, 0.25, 0.4, 0.3, 0.0, 0.0, 0.0])
     albedo = np.array([0.0, 0.2, 1.0, 1.0, 0.2, 0.3, 0.1])
     values = ground_radiation(fractions, albedo=albedo)
-    longwave = unassigned(values, fractions) + shared_longwave(values, fractions)
-    # In the shortwave, black paving represents ALL physical ground, including
-    # beneath trees. Its effective SUEWS area is 0.05, not the ground area 0.75.
-    np.testing.assert_allclose(values[0] - longwave, values[11] / 0.05, rtol=0, atol=FLUX_ATOL)
-    np.testing.assert_allclose(values[TREES] - longwave, (values[14] + values[21]) / 0.7, rtol=0, atol=FLUX_ATOL)
+    # The ground below crowns is as black as the paving, but it belongs to the trees.
+    # The paving gets no more than what falls on it (GH#3215).
+    paving = open_shortwave(values, fractions)[0]
+    assert 0 < paving < 500.0
+    np.testing.assert_allclose(
+        ground_below_crowns(values, fractions), (values[11] - 0.05 * paving) / 0.7, rtol=0, atol=FLUX_ATOL
+    )
     assert values[14] > 0  # tree surface albedo 1 does not replace leaf SSA
     changed = albedo.copy()
     changed[TREES] = 0.0
@@ -248,12 +394,12 @@ def test_unresolved_absorption_is_diagnosed(ground_radiation, albedo, ground_bud
     # physical reflecting ground must take the silent zero branch instead.
     values = ground_radiation(MIXED, albedo=np.full(7, albedo), allocation_only=True,
                              ground_budget=ground_budget, expected_warnings=warnings)
-    np.testing.assert_allclose(values[GROUND], ground_budget / MIXED[GROUND].sum(), rtol=0, atol=FLUX_ATOL)
+    np.testing.assert_allclose(values[LAND], ground_budget / MIXED[LAND].sum(), rtol=0, atol=FLUX_ATOL)
 
 
-def test_pure_forest_understorey_mapping_warns(ground_radiation):
+def test_trees_of_a_closed_forest_take_all_ground(ground_radiation):
     fractions = np.array([0.0, 0.0, 0.4, 0.6, 0.0, 0.0, 0.0])
-    values = ground_radiation(fractions, allocation_only=True, ground_budget=20.0, expected_warnings=1)
+    values = ground_radiation(fractions, allocation_only=True, ground_budget=20.0)
     np.testing.assert_allclose(values[TREES], 20.0, rtol=0, atol=FLUX_ATOL)
 
 
@@ -265,10 +411,12 @@ def test_tree_albedo_is_not_a_direct_ground_albedo(ground_radiation):
     albedo = np.zeros(7)
     albedo[TREES] = 1.0
     values = ground_radiation(MIXED, albedo=albedo, direct_albedo=True, multiplier=1.4)
-    tree_lw = values[21] / MIXED[TREES].sum() + shared_longwave(values)
-    tree_sw = values[TREES] - tree_lw - unassigned(values)
-    np.testing.assert_allclose(tree_sw, values[14] / MIXED[TREES].sum(), rtol=0, atol=FLUX_ATOL)
-    assert np.all(tree_sw > 0)
+    # All ground is black here, also below the crowns.
+    np.testing.assert_allclose(
+        open_shortwave(values) @ MIXED[GROUND] + ground_below_crowns(values) @ MIXED[TREES],
+        values[11], rtol=0, atol=FLUX_ATOL,
+    )
+    assert np.all(ground_below_crowns(values) > 0)
 
 
 def test_every_facet_keeps_its_own_longwave_at_night(ground_radiation):
@@ -314,8 +462,7 @@ def test_longwave_opposes_a_temperature_difference_the_solver_cannot_see(ground_
 @pytest.mark.parametrize("incoming", [0.0, 500.0])
 def test_canopy_longwave_is_kept_without_buildings(ground_radiation, fractions, incoming):
     # Without a building tile the canopy longwave used to belong to no surface.
-    warnings = int(incoming > 0 and fractions[GROUND].sum() == 0)
-    values = ground_radiation(fractions, incoming=incoming, temperature=10.0, expected_warnings=warnings)
+    values = ground_radiation(fractions, incoming=incoming, temperature=10.0)
     assert abs(values[21]) > 1.0
     np.testing.assert_allclose(values[:7] @ fractions, values[7], rtol=0, atol=FLUX_ATOL)
 

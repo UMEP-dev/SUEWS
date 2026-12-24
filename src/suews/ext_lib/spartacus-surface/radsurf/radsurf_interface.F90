@@ -130,6 +130,8 @@ contains
           ! respect to direct flux at top-of-canopy
           sw_norm_dir%ground_dn_dir(:,jcol) = 1.0_jprb
           sw_norm_dir%ground_dn(:,jcol)  = 1.0_jprb
+          sw_norm_dir%ground_dn_dir_clear(:,jcol) = 1.0_jprb
+          sw_norm_dir%ground_dn_clear(:,jcol) = 1.0_jprb
           sw_norm_dir%ground_net(:,jcol) = 1.0_jprb - ground_sw_albedo_dir(:,jcol)
           sw_norm_dir%ground_vertical_diff(:,jcol) = 0.5_jprb * ground_sw_albedo_dir(:,jcol)
           sw_norm_dir%top_dn_dir(:,jcol) = 1.0_jprb
@@ -139,6 +141,8 @@ contains
           ! respect to diffuse downward flux at top-of-canopy
           sw_norm_diff%ground_dn_dir(:,jcol) = 0.0_jprb
           sw_norm_diff%ground_dn(:,jcol)  = 1.0_jprb
+          sw_norm_diff%ground_dn_dir_clear(:,jcol) = 0.0_jprb
+          sw_norm_diff%ground_dn_clear(:,jcol) = 1.0_jprb
           sw_norm_diff%ground_net(:,jcol) = 1.0_jprb - sw_spectral_props%ground_albedo(:,jcol)
           sw_norm_diff%ground_vertical_diff(:,jcol) &
                &  = 0.5_jprb * (1.0_jprb + sw_spectral_props%ground_albedo(:,jcol))

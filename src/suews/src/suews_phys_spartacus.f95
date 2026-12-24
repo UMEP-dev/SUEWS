@@ -46,6 +46,18 @@ MODULE module_phys_spartacus
    USE module_ctrl_const_mathconst, ONLY: pi, DEG2RAD
    IMPLICIT NONE
 
+   TYPE :: dts_ground_shortwave
+      ! Shortwave at the ground in SPARTACUS; fluxes per grid area [W m-2].
+      ! "clear" is the solver's vegetation-free region of the lowest layer.
+      REAL(KIND(1D0)) :: direct = 0.0D0 ! downwelling direct flux, all ground
+      REAL(KIND(1D0)) :: down = 0.0D0 ! downwelling flux, direct and diffuse, all ground
+      REAL(KIND(1D0)) :: net = 0.0D0 ! absorbed flux, all ground
+      REAL(KIND(1D0)) :: clear_direct = 0.0D0 ! part of direct that reaches ground in the clear
+      REAL(KIND(1D0)) :: clear_down = 0.0D0 ! part of down that reaches ground in the clear
+      REAL(KIND(1D0)) :: clear_frac = 0.0D0 ! ground in the clear [-]
+      REAL(KIND(1D0)) :: crown_frac = 0.0D0 ! ground below crowns [-]
+   END TYPE dts_ground_shortwave
+
 CONTAINS
    ELEMENTAL LOGICAL FUNCTION invalid_real(value)
       REAL(KIND(1D0)), INTENT(IN) :: value
@@ -85,53 +97,92 @@ CONTAINS
    END FUNCTION interp_profile_z
 
    SUBROUTINE allocate_surface_shortwave(fractions, albedo, direct_albedo, multiplier, &
-      ground_direct, ground_down, ground_net, vegetation_net, surface_net, errors)
-      ! Map solver budgets (W m-2 of grid) to SUEWS category areas (GH#1857).
-      ! Ground beneath crowns has the same material mix as exposed ground.
-      ! Thus each non-tree category represents (1-building_frac)/ground_frac
-      ! times its SUEWS area. These are effective category fluxes, not local
-      ! irradiances. Tree albedos do not describe SPARTACUS leaf scattering.
+      ground, vegetation_net, surface_net, errors)
+      ! Map solver budgets (W m-2 of grid) to SUEWS category areas (GH#1857, GH#3215).
+      ! The land that is not building is one plane: the solver divides it into
+      ! ground in the clear and ground below crowns, SUEWS into open categories and
+      ! trees. Trees take the ground below crowns first and the open categories the
+      ! ground in the clear, so that a difference between the two divisions is met
+      ! with the light of the other part. Trees take the canopy absorption on top.
+      ! The solver's ground has the mean albedo of the open categories everywhere,
+      ! so the ground of the trees has it too. Tree albedos play no part here.
       REAL(KIND(1D0)), INTENT(IN) :: fractions(NSURF), albedo(NSURF), multiplier
-      REAL(KIND(1D0)), INTENT(IN) :: ground_direct, ground_down, ground_net, vegetation_net
+      TYPE(dts_ground_shortwave), INTENT(IN) :: ground
+      REAL(KIND(1D0)), INTENT(IN) :: vegetation_net
       LOGICAL, INTENT(IN) :: direct_albedo
       REAL(KIND(1D0)), INTENT(OUT) :: surface_net(NSURF)
       TYPE(error_state), INTENT(INOUT) :: errors
-      INTEGER, PARAMETER :: GROUND(4) = [PavSurf, GrassSurf, BSoilSurf, WaterSurf]
+      INTEGER, PARAMETER :: OPEN_COVERS(4) = [PavSurf, GrassSurf, BSoilSurf, WaterSurf]
       INTEGER, PARAMETER :: TREES(2) = [ConifSurf, DecidSurf]
       REAL(KIND(1D0)), PARAMETER :: BUDGET_TOL = 1.0D-8 ! W m-2 of grid; round-off only
-      REAL(KIND(1D0)) :: ground_frac, tree_frac, direct_abs(4), absorbed(4), budget
+      REAL(KIND(1D0)) :: open_frac, tree_frac, open_share, clear_share
+      REAL(KIND(1D0)) :: light_open(2), light_tree(2) ! direct and diffuse [W m-2 of ground]
+      REAL(KIND(1D0)) :: absorptance(4, 2), absorbed(4), absorbed_tree, budget
 
       surface_net = 0.0D0
-      ground_frac = SUM(fractions(GROUND))
+      open_frac = SUM(fractions(OPEN_COVERS))
       tree_frac = SUM(fractions(TREES))
+      IF (open_frac + tree_frac <= eps_fp) RETURN
       IF (tree_frac > eps_fp) surface_net(TREES) = vegetation_net/tree_frac
-      IF (ground_frac > eps_fp) THEN
-         direct_abs = 1.0D0 - albedo(GROUND)
-         IF (direct_albedo) direct_abs = 1.0D0 - albedo(GROUND)*multiplier
-         absorbed = ground_direct*direct_abs + (ground_down - ground_direct)*(1.0D0 - albedo(GROUND))
-         ! Dividing by the receiving area includes the under-crown ground.
-         surface_net(GROUND) = absorbed/ground_frac
-         budget = DOT_PRODUCT(surface_net(GROUND), fractions(GROUND))
-         IF (budget > eps_fp) THEN
-            ! Only reconcile solver round-off: the same material-weighted
-            ! albedo defines ground_net in SPARTACUS.
-            surface_net(GROUND) = surface_net(GROUND)*(ground_net/budget)
-         ELSE
-            surface_net(GROUND) = 0.0D0
-            IF (ABS(ground_net) > BUDGET_TOL) THEN
-               CALL errors%report(message='ground SW absorption has no positive surface weights; using uniform allocation', &
-                  location='SPARTACUS', is_fatal=.FALSE.)
-               surface_net(GROUND) = ground_net/ground_frac
-            END IF
-         END IF
-      ELSE IF (ABS(ground_net) > BUDGET_TOL .AND. tree_frac > eps_fp) THEN
-         ! Pure forest has no explicit ground category. Preserve its budget,
-         ! but expose the otherwise implicit understorey attribution.
-         CALL errors%report(message='ground SW has no non-tree surface area; assigning understorey absorption to trees', &
-            location='SPARTACUS', is_fatal=.FALSE.)
-         surface_net(TREES) = surface_net(TREES) + ground_net/tree_frac
+
+      open_share = open_frac/(open_frac + tree_frac)
+      clear_share = 0.0D0
+      IF (ground%clear_frac > 0.0D0) clear_share = ground%clear_frac/(ground%clear_frac + ground%crown_frac)
+      light_open = mean_ground_light(ground, open_share, clear_share)
+      light_tree = mean_ground_light(ground, 1.0D0 - open_share, MAX(clear_share - open_share, 0.0D0))
+
+      absorptance(:, 1) = 1.0D0 - albedo(OPEN_COVERS)
+      IF (direct_albedo) absorptance(:, 1) = 1.0D0 - albedo(OPEN_COVERS)*multiplier
+      absorptance(:, 2) = 1.0D0 - albedo(OPEN_COVERS)
+      absorbed = MATMUL(absorptance, light_open)
+      IF (open_frac <= eps_fp) THEN
+         ! Closed forest: all ground lies below or between the crowns of the trees.
+         surface_net(OPEN_COVERS) = absorbed
+         surface_net(TREES) = surface_net(TREES) + ground%net/tree_frac
+         RETURN
       END IF
+      absorbed_tree = DOT_PRODUCT(MATMUL(fractions(OPEN_COVERS), absorptance), light_tree)/open_frac
+      budget = DOT_PRODUCT(absorbed, fractions(OPEN_COVERS)) + absorbed_tree*tree_frac
+      IF (budget > eps_fp) THEN
+         ! Conserve the solver's total. The factor is one up to round-off, because the
+         ! same mean albedo defines ground%net, unless the building fraction of the
+         ! lowest layer differs from that of the land cover.
+         absorbed = absorbed*(ground%net/budget)
+         absorbed_tree = absorbed_tree*(ground%net/budget)
+      ELSE
+         absorbed = 0.0D0
+         absorbed_tree = 0.0D0
+         IF (ABS(ground%net) > BUDGET_TOL) THEN
+            CALL errors%report(message='ground SW absorption has no positive surface weights; using uniform allocation', &
+               location='SPARTACUS', is_fatal=.FALSE.)
+            absorbed = ground%net/(open_frac + tree_frac)
+            absorbed_tree = ground%net/(open_frac + tree_frac)
+         END IF
+      END IF
+      surface_net(OPEN_COVERS) = absorbed
+      IF (tree_frac > eps_fp) surface_net(TREES) = surface_net(TREES) + absorbed_tree
    END SUBROUTINE allocate_surface_shortwave
+
+   PURE FUNCTION mean_ground_light(ground, share, clear_available) RESULT(light)
+      ! Mean direct and diffuse light [W m-2 of ground] on a part of the ground that
+      ! takes ground in the clear first, as far as available, and then ground below
+      ! crowns. Both shares are of all land but buildings.
+      TYPE(dts_ground_shortwave), INTENT(IN) :: ground
+      REAL(KIND(1D0)), INTENT(IN) :: share, clear_available
+      REAL(KIND(1D0)) :: light(2)
+      REAL(KIND(1D0)) :: clear(2), crown(2), in_clear
+
+      clear = 0.0D0
+      crown = 0.0D0
+      IF (ground%clear_frac > 0.0D0) clear = [ground%clear_direct, ground%clear_down - ground%clear_direct]/ground%clear_frac
+      IF (ground%crown_frac > 0.0D0) crown = &
+         [ground%direct - ground%clear_direct, &
+         (ground%down - ground%direct) - (ground%clear_down - ground%clear_direct)]/ground%crown_frac
+      in_clear = 0.0D0
+      IF (clear_available > 0.0D0) in_clear = 1.0D0
+      IF (share > clear_available) in_clear = clear_available/share
+      light = in_clear*clear + (1.0D0 - in_clear)*crown
+   END FUNCTION mean_ground_light
 
    SUBROUTINE allocate_surface_longwave(fractions, emissivity, temperature_K, &
       ground_net, vegetation_net, surface_net)
@@ -276,6 +327,7 @@ CONTAINS
       REAL(KIND(1D0)) :: unassigned_net ! solver net radiation held by no surface [W m-2 of grid]
       LOGICAL :: lw_facets_lost ! the longwave of roofs and walls was NaN and set to zero
       LOGICAL :: lw_is_flat ! the longwave solution was replaced by the flat-tile fallback
+      LOGICAL :: sw_is_flat ! the shortwave solution was replaced by the flat-tile fallback
       REAL(KIND(1D0)) :: lw_dn_grnd
       REAL(KIND(1D0)) :: lw_up_grnd
       REAL(KIND(1D0)), DIMENSION(NSURF - 1) :: emis_grnd_ind
@@ -294,6 +346,8 @@ CONTAINS
       REAL(KIND(1D0)) :: grnd_dn_dir_sw_spc
       REAL(KIND(1D0)) :: grnd_net_sw_spc
       REAL(KIND(1D0)) :: grnd_vertical_diff
+      TYPE(dts_ground_shortwave) :: ground_sw
+      REAL(KIND(1D0)) :: solver_building_frac ! buildings in the lowest layer, as the solver sees them [-]
       REAL(KIND(1D0)), DIMENSION(15) :: clear_air_abs_lw_spc
       REAL(KIND(1D0)), DIMENSION(15) :: clear_air_abs_sw_spc
       REAL(KIND(1D0)), DIMENSION(15), INTENT(OUT) :: roof_in_sw_spc
@@ -944,6 +998,7 @@ CONTAINS
       ! flat-tile LW radiation approximation to prevent downstream
       ! crashes (e.g. OHM error code 21 from NaN qn).
       lw_is_flat = .FALSE.
+      sw_is_flat = .FALSE.
       lw_facets_lost = .FALSE.
       IF (config%do_lw) THEN
          IF (invalid_real(lw_flux%top_net(nspec, ncol))) THEN
@@ -998,6 +1053,7 @@ CONTAINS
             message='all-wave NaN detected -- using flat-tile fallback', &
             location='SPARTACUS', is_fatal=.FALSE.)
          lw_is_flat = .TRUE.
+         sw_is_flat = .TRUE.
          CALL sw_flux%zero_all()
          sw_flux%top_dn(nspec, ncol) = MAX(kdown, 0.0D0)
          sw_flux%top_dn_dir(nspec, ncol) = MAX(top_flux_dn_direct_sw(nspec, ncol), 0.0D0)
@@ -1308,9 +1364,19 @@ CONTAINS
       ! two SUEWS tree categories share it in proportion to their plan areas.
       veg_net_sw = vegetation_absorption(sw_flux%veg_abs, config%do_sw, config%do_vegetation, &
          canopy_props%istartlay(1), canopy_props%nlay(1), 'SW', errorState)
+      ! The forest solver knows no buildings, whatever the vertical layers say.
+      solver_building_frac = MERGE(building_frac(1), 0.0D0, config%do_urban)
+      ground_sw = dts_ground_shortwave(direct=grnd_dn_dir_sw_spc, down=grnd_dn_sw_spc, net=grnd_net_sw_spc, &
+         clear_direct=grnd_dn_dir_sw_spc, clear_down=grnd_dn_sw_spc, clear_frac=1.0D0 - solver_building_frac, crown_frac=0.0D0)
+      IF (config%do_sw .AND. config%do_vegetation .AND. .NOT. sw_is_flat) THEN
+         ground_sw%clear_direct = sw_flux%ground_dn_dir_clear(nspec, ncol)
+         ground_sw%clear_down = sw_flux%ground_dn_clear(nspec, ncol)
+         ! As the solver divides the lowest layer: crowns never overlap buildings.
+         ground_sw%clear_frac = MAX(1.0D0 - solver_building_frac - veg_frac(1), 0.0D0)
+         ground_sw%crown_frac = 1.0D0 - solver_building_frac - ground_sw%clear_frac
+      END IF
       CALL allocate_surface_shortwave(sfr_surf, alb_surf, use_sw_direct_albedo, &
-         ground_albedo_dir_mult_fact, grnd_dn_dir_sw_spc, grnd_dn_sw_spc, &
-         grnd_net_sw_spc, veg_net_sw, sw_surf, errorState)
+         ground_albedo_dir_mult_fact, ground_sw, veg_net_sw, sw_surf, errorState)
 
       ! Diagnostic output: longwave leaving and reaching the physical ground,
       ! per unit ground area. The solver's ground temperature averages all land

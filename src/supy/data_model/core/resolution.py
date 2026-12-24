@@ -13,8 +13,8 @@ DataFrame, it:
 3. Returns a structured :class:`ResolutionReport` recording every derived
    value and every conflict.
 
-No production relations are registered in gh#2930
-(``DEFAULT_RELATION_ORDER == ()``), so all outputs remain bitwise unchanged.
+The production relations are listed in :data:`DEFAULT_RELATION_ORDER`, each in
+its own module. A configuration to which none applies is exported unchanged.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence, Set as AbstractSet
 import copy
 from dataclasses import dataclass
+from functools import lru_cache
 import re
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -49,8 +50,7 @@ RESOLUTION_STATUSES: frozenset[str] = frozenset({
 CONFLICT_SEVERITIES: frozenset[str] = frozenset({"ERROR", "WARNING", "INFO"})
 
 #: Fixed execution order for production parameter relations.
-#: Empty in gh#2930; sibling issues register relations here.
-DEFAULT_RELATION_ORDER: tuple[str, ...] = ()
+DEFAULT_RELATION_ORDER: tuple[str, ...] = ("building_facet_water",)
 
 _LOWERCASE_CODE_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
 _LOWERCASE_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -105,6 +105,7 @@ __all__ = [
     "capture_provenance_from_model",
     "enrich_provenance_with_model_defaults",
     "get_default_registry",
+    "omit_unset_relation_targets",
     "raise_on_blocking_conflicts",
     "resolution_registry_signature",
     "resolve_config_parameters",
@@ -248,9 +249,18 @@ class ResolutionContext:
         return any(item.target_path == path for item in self.derived_so_far)
 
 
+def _always(_config: Any) -> bool:
+    return True
+
+
 @dataclass(frozen=True, slots=True)
 class ParameterRelation:
-    """Declarative specification for one cross-scheme parameter relation."""
+    """Declarative specification for one cross-scheme parameter relation.
+
+    ``applies`` tells from the schemes of a configuration whether the relation
+    has anything to settle. One that does not apply is not run, and where none
+    does the configuration is exported without a copy.
+    """
 
     relation_id: str
     rule_id: str
@@ -259,15 +269,17 @@ class ParameterRelation:
     writes: tuple[str, ...]
     depends_on: tuple[str, ...]
     apply: Callable[[ResolutionContext], RelationOutcome]
+    applies: Callable[[SUEWSConfig], bool] = _always
 
     def __post_init__(self) -> None:
-        """Validate identifiers and handler callable, and freeze tuples."""
+        """Validate identifiers and callables, and freeze tuples."""
         _check_lowercase_id(self.relation_id, "relation_id")
         _check_lowercase_id(self.rule_id, "rule_id")
-        if not callable(self.apply):
-            raise TypeError(
-                f"Relation {self.relation_id!r}: apply must be callable"
-            )
+        for name in ("apply", "applies"):
+            if not callable(getattr(self, name)):
+                raise TypeError(
+                    f"Relation {self.relation_id!r}: {name} must be callable"
+                )
         object.__setattr__(self, "reads", tuple(self.reads))
         object.__setattr__(self, "writes", tuple(self.writes))
         object.__setattr__(self, "depends_on", tuple(self.depends_on))
@@ -285,7 +297,7 @@ class ResolutionReport:
     user_set_paths : frozenset of str
         Canonical ``#2871`` paths of user-authored physical leaves.
     applied_relations : tuple of str
-        IDs of relations executed, in execution order.
+        IDs of the relations that apply and were executed, in execution order.
     derived : tuple of DerivedValue
         Every parameter value derived during this pass.
     conflicts : tuple of ResolutionConflict
@@ -520,17 +532,18 @@ class RelationRegistry:
         return tuple(rel.relation_id for rel in self._ordered)
 
 
-_DEFAULT_REGISTRY = RelationRegistry((), order=DEFAULT_RELATION_ORDER)
-
-
+@lru_cache(maxsize=1)
 def get_default_registry() -> RelationRegistry:
     """Return the immutable production :class:`RelationRegistry`."""
-    return _DEFAULT_REGISTRY
+    # The relation modules use the classes above and the validation kernels.
+    from .building_facet_water import BUILDING_FACET_WATER  # ruff: ignore[import-outside-top-level]
+
+    return RelationRegistry((BUILDING_FACET_WATER,), order=DEFAULT_RELATION_ORDER)
 
 
 def resolution_registry_signature() -> tuple[str, ...]:
     """Return a hashable signature of the active production relation registry."""
-    return _DEFAULT_REGISTRY.signature()
+    return get_default_registry().signature()
 
 
 def raise_on_blocking_conflicts(report: ResolutionReport) -> None:
@@ -587,10 +600,10 @@ def resolve_config_parameters(
         Canonical paths written by Phase B applied scientific corrections,
         kept separate from ``user_set_paths``.
     copy_on_noop : bool, optional
-        When True (default), return a deep copy even when no relations are
-        registered so callers always receive an independent instance. Internal
-        read-only export fast paths may pass False to avoid copying when no
-        relation can execute.
+        When True (default), return a deep copy even when no relation applies
+        so callers always receive an independent instance. Internal read-only
+        export fast paths may pass False to avoid copying when no relation can
+        execute.
 
     Returns
     -------
@@ -637,7 +650,7 @@ def resolve_config_parameters(
         )
 
     registry = (
-        _DEFAULT_REGISTRY
+        get_default_registry()
         if relations is None
         else (
             relations
@@ -658,7 +671,8 @@ def resolve_config_parameters(
         if applied_fix_paths:
             eff_prov = eff_prov.with_applied_fix_paths(applied_fix_paths)
 
-    if not registry.ordered_relations:
+    active = [rel for rel in registry.ordered_relations if rel.applies(config)]
+    if not active:
         resolved = _copy_config_for_resolution(config, adm) if copy_on_noop else config
         return (
             resolved,
@@ -677,7 +691,7 @@ def resolve_config_parameters(
     all_conflicts: list[ResolutionConflict] = []
     applied_ids: list[str] = []
 
-    for rel in registry.ordered_relations:
+    for rel in active:
         ctx = ResolutionContext(
             config=working,
             provenance=eff_prov,
@@ -700,6 +714,32 @@ def resolve_config_parameters(
         provenance=eff_prov,
     )
     return working, report
+
+
+def omit_unset_relation_targets(document: Any, config: SUEWSConfig) -> None:
+    """Drop from a dumped *document* the values relations settle and nobody gave.
+
+    A dump spells out schema defaults. A default written for a value that a
+    relation takes from elsewhere would count as given when the file is loaded
+    again, and the saved configuration would then settle differently.
+    """
+    given = capture_provenance_from_model(config).user_set_paths
+
+    def drop(node: Any, path: str, segments: Sequence[str]) -> None:
+        name, *rest = segments
+        if name == "*":
+            for index, item in enumerate(node if isinstance(node, list) else ()):
+                drop(item, f"{path}[{index}]", rest)
+        elif isinstance(node, dict) and name in node:
+            here = f"{path}.{name}" if path else name
+            if rest:
+                drop(node[name], here, rest)
+            elif here not in given:
+                del node[name]
+
+    for relation in get_default_registry():
+        for target in relation.writes:
+            drop(document, "", _footprint_segments(target))
 
 
 def resolve_for_export(

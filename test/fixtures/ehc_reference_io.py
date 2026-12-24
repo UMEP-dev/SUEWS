@@ -29,7 +29,9 @@ COLUMNS = ([('SUEWS', name) for name in ("QN", "QF", "QS", "QH", "QE", "Ts", "RA
 def build_sim(case, coupling=None):
     """Build the sample site with omitted coupling/stability defaults."""
     sim = SUEWSSimulation.from_sample_data()
-    config = sim.config.model_dump(exclude_none=True, mode="json")
+    # Schema defaults stay out: written down, they would count as values the
+    # sample gives, and its layers would not take the building's (gh#2933).
+    config = sim.config.model_dump(exclude_none=True, exclude_unset=True, mode="json")
     physics = config["model"]["physics"]
     physics.pop("ehc_surface_coupling", None)
     physics.pop("control_ehc_stability", None)

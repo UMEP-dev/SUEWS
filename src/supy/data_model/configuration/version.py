@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev33"
+CURRENT_SCHEMA_VERSION = "2026.6.dev34"
 
 # Schema version history and descriptions.
 #
@@ -463,6 +463,13 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "5, which have no method behind them. Emissions with detailed "
         "anthropogenic CO2 and no biogenic model (codes 4 to 6) gain a "
         "nested form."
+    ),
+    "2026.6.dev34": (
+        "A roof or wall layer without its own state_limit or wet_threshold "
+        "takes the value of land_cover.bldgs instead of a fixed default "
+        "(#2933), where the layers carry the building's water: EHC storage "
+        "heat with SPARTACUS radiation and snow off. No field changes. The "
+        "2026.6.dev33 -> 2026.6.dev34 migration changes no value."
     ),
 }
 

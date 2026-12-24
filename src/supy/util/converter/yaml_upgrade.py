@@ -4869,6 +4869,16 @@ _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = _with_named_options_
     _prev_same_version
 )
 
+# dev34 changes what an omitted roof or wall value means (gh#2933), not the
+# shape of a file: every source converts as it did to dev33.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev33"] = _handler
+for _target in ("2026.6.dev33", CURRENT_SCHEMA_VERSION):
+    _HANDLERS["2026.6.dev33", _target] = _HANDLERS[
+        CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
+    ]
+
 
 def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:
     """Copy 2025.10 ``building_archetype.Wallx1`` to ``Roofx1`` when absent (gh#2742).

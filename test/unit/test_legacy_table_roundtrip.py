@@ -617,6 +617,16 @@ _MLM_COMMON = _MLM_DERIVED | {
     "building_scale",
     "veg_frac",
     "veg_scale",
+    # Their water values come from the same placeholder; the sample has used
+    # its own since gh#2933.
+    "soilstore_roof",
+    "soilstore_wall",
+    "soilstorecap_roof",
+    "soilstorecap_wall",
+    "statelimit_roof",
+    "statelimit_wall",
+    "wetthresh_roof",
+    "wetthresh_wall",
 }
 # Pre-2018a eras: single-column WD/WE families (TrafficRate, BuildEnergyUse,
 # TCritic) and no per-purpose population/traffic profiles -- heterogeneous

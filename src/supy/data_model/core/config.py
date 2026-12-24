@@ -1631,7 +1631,13 @@ class SUEWSConfig(DataModelBase):
         drainage_issue_dicts = self._iter_drainage_coefficient_issues()
         # These are about values, not about which keys were given, so they are
         # judged on every construction, not only on user-shaped input.
-        schedule_findings = self._schedule_findings()
+        # `validate_site_required_fields` names missing coordinates, together
+        # with the other fields that a site must have.
+        schedule_findings = [
+            finding
+            for finding in self._schedule_findings()
+            if finding.rule_id != "geographic" or finding.code != "field.missing"
+        ]
 
         ### 5) If we have either conditional issues or critical nulls, raise validation error
         all_critical_issues: list[str] = []
@@ -3956,7 +3962,9 @@ class SUEWSConfig(DataModelBase):
     def _validate_conditional_parameters(self) -> List[str]:
         """Run conditional, method-specific validations for all sites."""
         findings = self._collect_conditional_findings()
-        schedule_findings = self._schedule_findings()
+        schedule_findings = self._schedule_findings(at_handoff=True)
+        if not schedule_findings:
+            self._note_schedule_advice(only_labels=True)
         recorded = self.__dict__.get("_engine_contract_findings")
         if isinstance(recorded, list):
             recorded.extend((*findings, *schedule_findings))
@@ -3965,7 +3973,7 @@ class SUEWSConfig(DataModelBase):
             *(self._message_with_site(finding) for finding in schedule_findings),
         ]
 
-    def _schedule_findings(self) -> list[RuleFinding]:
+    def _schedule_findings(self, *, at_handoff: bool = False) -> list[RuleFinding]:
         """Return what the catalogue refuses in schedules, dates and outputs.
 
         These are the days of irrigation and of daylight saving, the
@@ -3974,15 +3982,15 @@ class SUEWSConfig(DataModelBase):
         # Lazy: the catalogue imports the data model.
         from ..validation.model_judge import SCHEDULE_RULES, judge_model
 
-        return judge_model(self, SCHEDULE_RULES)
+        return judge_model(self, SCHEDULE_RULES, at_handoff=at_handoff)
 
-    def _note_schedule_advice(self) -> None:
+    def _note_schedule_advice(self, *, only_labels: bool = False) -> None:
         """Pass on what the catalogue remarks on output labels and daylight saving."""
         # Lazy: the catalogue imports the data model.
         from ..validation.model_judge import remarks_on_model
 
         rules = ("output_daylight_timezone", "geographic", "dls_schedule_mismatch")
-        for finding in remarks_on_model(self, rules):
+        for finding in remarks_on_model(self, rules[:1] if only_labels else rules):
             remark = self._message_with_site(finding)
             if finding.rule_id == "output_daylight_timezone":
                 warnings.warn(remark, UserWarning, stacklevel=2)
@@ -4126,7 +4134,7 @@ class SUEWSConfig(DataModelBase):
                 at_handoff=include_programmatic,
                 declared_only=not require_land_cover,
             ),
-            *self._iter_scheme_null_issues(),
+            *self._iter_scheme_null_issues(at_handoff=include_programmatic),
             *self._iter_snow_input_issues(),
             *_with_rule_id(
                 "ehc_facet_inputs_present", self._iter_active_thermal_issues()
@@ -4228,7 +4236,7 @@ class SUEWSConfig(DataModelBase):
             *(
                 _finding_from_issue_dict(issue["rule_id"], issue)
                 for issue in (
-                    *self._iter_scheme_null_issues(),
+                    *self._iter_scheme_null_issues(at_handoff=True),
                     *self._iter_snow_input_issues(),
                 )
             ),
@@ -4698,7 +4706,7 @@ class SUEWSConfig(DataModelBase):
             for finding in judge_model(self, SNOW_INPUT_RULES)
         ]
 
-    def _iter_scheme_null_issues(self) -> list[dict[str, str]]:
+    def _iter_scheme_null_issues(self, *, at_handoff: bool) -> list[dict[str, str]]:
         """Return the nulls and irrigation inputs that an active scheme refuses."""
         if not getattr(self, "sites", None):
             return []
@@ -4707,7 +4715,9 @@ class SUEWSConfig(DataModelBase):
 
         return [
             _issue_from_finding(finding)
-            for finding in judge_model(self, SCHEME_NULL_RULES)
+            for finding in judge_model(
+                self, SCHEME_NULL_RULES, at_handoff=at_handoff
+            )
         ]
 
     def _iter_active_thermal_issues(self) -> list[dict[str, str]]:

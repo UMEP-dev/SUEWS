@@ -19027,7 +19027,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "39f777c560",
+   "report_digest": "88c9987c3f",
    "input_unchanged": true,
    "written": {}
   },
@@ -19040,7 +19040,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "39f777c560",
+   "report_digest": "88c9987c3f",
    "input_unchanged": true,
    "written": {}
   },
@@ -19053,7 +19053,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "39f777c560",
+   "report_digest": "88c9987c3f",
    "input_unchanged": true,
    "written": {}
   },
@@ -19132,7 +19132,8 @@
       "action_kind": "guidance",
       "also_reported_by": [
        "geographic",
-       "schema_completeness"
+       "schema_completeness",
+       "site_required_scheme_fields"
       ]
      }
     ],
@@ -19185,11 +19186,11 @@
    "stderr_empty": true,
    "input_unchanged": true,
    "written": {
-    "report_typo_and_sfr.json": "57429a14d6",
+    "report_typo_and_sfr.json": "df8fca3dc0",
     "report_typo_and_sfr.txt": "7fb4b2bc66",
     "updated_typo_and_sfr.yml": "d0d423be89"
    },
-   "envelope_digest": "b53519816c"
+   "envelope_digest": "0a808d7ced"
   },
   "cli_apply": {
    "status": "error",
@@ -19266,7 +19267,8 @@
       "action_kind": "guidance",
       "also_reported_by": [
        "geographic",
-       "schema_completeness"
+       "schema_completeness",
+       "site_required_scheme_fields"
       ]
      }
     ],
@@ -19319,11 +19321,11 @@
    "stderr_empty": true,
    "input_unchanged": true,
    "written": {
-    "report_typo_and_sfr.json": "57429a14d6",
+    "report_typo_and_sfr.json": "df8fca3dc0",
     "report_typo_and_sfr.txt": "7fb4b2bc66",
     "updated_typo_and_sfr.yml": "d0d423be89"
    },
-   "envelope_digest": "b53519816c"
+   "envelope_digest": "0a808d7ced"
   },
   "cli_collect": {
    "status": "error",
@@ -19400,7 +19402,8 @@
       "action_kind": "guidance",
       "also_reported_by": [
        "geographic",
-       "schema_completeness"
+       "schema_completeness",
+       "site_required_scheme_fields"
       ]
      }
     ],
@@ -19453,11 +19456,11 @@
    "stderr_empty": true,
    "input_unchanged": true,
    "written": {
-    "report_typo_and_sfr.json": "57429a14d6",
+    "report_typo_and_sfr.json": "df8fca3dc0",
     "report_typo_and_sfr.txt": "7fb4b2bc66",
     "updated_typo_and_sfr.yml": "d0d423be89"
    },
-   "envelope_digest": "b53519816c"
+   "envelope_digest": "0a808d7ced"
   },
   "cli_stop": {
    "status": "error",
@@ -19602,7 +19605,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "edd3a9b033",
+   "report_digest": "d856499b32",
    "input_unchanged": true,
    "written": {}
   },
@@ -19614,7 +19617,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "edd3a9b033",
+   "report_digest": "d856499b32",
    "input_unchanged": true,
    "written": {}
   },
@@ -19626,7 +19629,7 @@
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.bsoil|0|1|land_cover|notice|||41f95cc399",
     "WARNING|land_cover.surface_inactive|sites[0].properties.land_cover.evetr|0|1|land_cover|notice|||993ee50a24"
    ],
-   "report_digest": "edd3a9b033",
+   "report_digest": "d856499b32",
    "input_unchanged": true,
    "written": {}
   }

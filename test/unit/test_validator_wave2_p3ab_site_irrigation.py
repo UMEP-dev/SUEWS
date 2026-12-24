@@ -618,7 +618,7 @@ def test_missing_coordinates_do_not_fall_back_to_london(field):
     props = _props(data)
     props["anthropogenic_emissions"].update(startdls=50, enddls=300)
     del props[field]
-    with pytest.raises(ValidationError, match="itude is missing or null"):
+    with pytest.raises(ValidationError, match=f"Required field '{field}' is missing"):
         SUEWSConfig.model_validate(copy.deepcopy(data))
     assert not _messages("dls_schedule_mismatch", data)
     props[field] = None

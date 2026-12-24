@@ -11,6 +11,7 @@ import pytest
 
 from supy import validate_config
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.model import OutputTimestampReference
 from supy.data_model.validation.model_judge import judge_model
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
@@ -217,10 +218,70 @@ def test_the_engine_handoff_refuses_a_value_it_cannot_read(
     assert words in str(error.value)
 
 
-def test_a_number_in_a_mapping_is_a_number():
+@pytest.mark.parametrize("name", ["irrigation.faut", "land_cover.grass.sfr"])
+def test_a_number_in_a_mapping_is_not_a_number(name):
+    """``to_df_state`` would write NaN for it."""
     config = SUEWSConfig.from_dict(sample_with(WATERING))
-    config.sites[0].properties.land_cover.grass.irrigation_fraction = {"value": 0.5}
-    config.validate_for_engine()
+    owner = config.sites[0].properties
+    *way, last = name.split(".")
+    for step in way:
+        owner = getattr(owner, step)
+    setattr(owner, last, {"value": 0.2})
+    with pytest.raises(ValueError, match=last):
+        config.validate_for_engine()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "irrigation.daywat",
+        "irrigation.daywatper",
+        "anthropogenic_emissions.heat.qf_a",
+        "anthropogenic_emissions.heat",
+    ],
+)
+def test_a_list_in_place_of_a_block_is_refused_without_loading(path):
+    loaded = SUEWSConfig.from_dict(sample_with(WATERING))
+    config = SUEWSConfig.from_df_state(loaded.to_df_state())
+    owner = config.sites[0].properties
+    *way, last = path.split(".")
+    for step in way:
+        owner = getattr(owner, step)
+    setattr(owner, last, [1.0, 0.0])
+    with pytest.raises((ValueError, AttributeError, TypeError)):
+        config.validate_for_engine()
+
+
+@pytest.mark.parametrize("placeholder", ["TBD", True, [1], {"value": "TBD"}])
+def test_a_placeholder_is_left_alone_at_the_site_that_does_not_irrigate(placeholder):
+    data = sample_with({
+        "model.physics.water_use": "modelled",
+        f"{IRRIGATION}.ie_start": placeholder,
+        f"{IRRIGATION}.ie_end": placeholder,
+    })
+    (second,) = sample_with(WATERING)["sites"]
+    data["sites"].append({**second, "name": "second", "gridiv": 2})
+    SUEWSConfig.from_dict(data).validate_for_engine()
+
+    del data["sites"][0]
+    data["sites"][0]["properties"]["irrigation"]["ie_start"] = placeholder
+    with pytest.raises(ValueError, match="ie_start"):
+        SUEWSConfig.from_dict(data)
+
+
+def test_a_missing_coordinate_is_named_with_the_other_missing_fields():
+    data = sample_with({f"{SITE}.lat": None, f"{SITE}.alt": None})
+    with pytest.raises(ValueError, match="Required field 'lat' is missing") as error:
+        SUEWSConfig.from_dict(data)
+    assert "Required field 'alt' is missing" in str(error.value)
+
+
+def test_a_zero_offset_is_a_warning_at_the_engine_handoff():
+    config = SUEWSConfig.from_dict(sample_with({}))
+    standard = OutputTimestampReference.LOCAL_STANDARD_TIME
+    config.model.control.output.timestamp_reference = standard
+    with pytest.warns(UserWarning, match="uses a zero UTC offset"):
+        config.validate_for_engine()
 
 
 def test_an_object_that_is_not_a_block_reads_as_null():

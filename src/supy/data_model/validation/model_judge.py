@@ -17,6 +17,7 @@ import re
 from types import NoneType, UnionType
 from typing import TYPE_CHECKING, Annotated, Any, Union, get_args, get_origin
 
+import pandas as pd
 from pydantic import BaseModel
 
 from ..core.field_errors import RuleFinding
@@ -25,6 +26,7 @@ from ..core.type import RefValue
 from .catalogue import RulesRegistry, ValidationContext, ValidationResult
 from .pipeline.document import deep_freeze
 from .pipeline.report_schema import public_yaml_path
+from .read_conditions import ReadConditionError, compile_activation_graph
 
 if TYPE_CHECKING:
     from ..core.config import SUEWSConfig
@@ -59,10 +61,12 @@ def _wanted_fields(rule_ids: Collection[str]) -> dict[str, Any]:
 
 
 @cache
-def _takes_only_numbers(owner: type[BaseModel], name: str) -> bool:
-    """Return whether the field *name* of *owner* is a number, null apart."""
+def _kinds(owner: type[BaseModel], name: str) -> frozenset[Any]:
+    """Return what the field *name* of *owner* takes, without its wrappers."""
     field = owner.model_fields.get(name)
-    kinds, waiting = set(), [field.annotation if field else None]
+    if field is None:
+        return frozenset()
+    kinds, waiting = set(), [field.annotation]
     while waiting:
         kind = waiting.pop()
         parts = get_args(kind)
@@ -74,7 +78,26 @@ def _takes_only_numbers(owner: type[BaseModel], name: str) -> bool:
             waiting.extend(parts)
         else:
             kinds.add(kind)
-    return bool(kinds & {int, float}) and kinds <= {int, float, NoneType}
+    return frozenset(kinds)
+
+
+def _fault(owner: BaseModel, name: str, *, is_block: bool) -> str | None:
+    """Return what makes the field *name* of *owner* unreadable, if anything."""
+    if name not in owner.__dict__:
+        return _REMOVED if name in type(owner).model_fields else None
+    value = getattr(owner.__dict__[name], "value", owner.__dict__[name])
+    kinds = _kinds(type(owner), name)
+    if is_block:
+        if value is None and NoneType not in kinds:
+            return "must be a block of settings, got None"
+        return None  # `_read_block` looks at any other value
+    only_numbers = kinds & {int, float} and kinds <= {int, float, NoneType}
+    if value is pd.NA or (
+        only_numbers
+        and (isinstance(value, bool) or not isinstance(value, (Real, NoneType)))
+    ):
+        return f"must be a {'number' if only_numbers else 'value'}, got {value!r}"
+    return None
 
 
 @dataclass
@@ -111,38 +134,27 @@ class _LiveDocument:
             return repr(value)
 
     def _read_block(self, value: Any, wanted: Mapping[str, Any], path: str) -> Any:
-        if isinstance(value, RefValue) or not isinstance(
-            value, (BaseModel, Mapping, list, tuple, NoneType)
-        ):
+        if value is None:
+            return None
+        if isinstance(value, RefValue) or not isinstance(value, (BaseModel, Mapping)):
             self.unreadable[path] = f"must be a block of settings, got {value!r}"
             return dict.fromkeys(wanted)
-        if isinstance(value, Mapping):
-            return {
-                name: self.read(value.get(name), sub, f"{path}.{name}".lstrip("."))
-                for name, sub in wanted.items()
-            }
-        if not isinstance(value, BaseModel):
-            return deep_freeze(value)
         block = {}
         for name, sub in wanted.items():
             place = f"{path}.{name}".lstrip(".")
+            if isinstance(value, Mapping):
+                block[name] = self.read(value.get(name), sub, place)
+                continue
             item = getattr(value, name, None)
             block[name] = self.read(item, sub, place)
-            if name in type(value).model_fields and name not in value.__dict__:
-                self.unreadable[place] = _REMOVED
-            elif not sub and _takes_only_numbers(type(value), name):
-                item = getattr(item, "value", item)
-                if isinstance(item, Mapping):
-                    item = item.get("value", item)
-                if isinstance(item, bool) or not isinstance(item, (Real, NoneType)):
-                    self.unreadable[place] = f"must be a number, got {item!r}"
+            fault = _fault(value, name, is_block=bool(sub))
+            if fault is not None:
+                self.unreadable[place] = fault
         return block
 
 
-def _ask(
-    config: "SUEWSConfig", rule_ids: Collection[str]
-) -> tuple[list[ValidationResult], list[RuleFinding]]:
-    """Return what *rule_ids* say, and the values they could not judge."""
+def _ask(config: "SUEWSConfig", rule_ids: Collection[str]) -> tuple[Any, Any, Any]:
+    """Return what *rule_ids* say, the record of each, and the document they read."""
     live = _LiveDocument()
     context = ValidationContext(
         live.read(config, _wanted_fields(rule_ids)), model=config
@@ -150,17 +162,35 @@ def _ask(
     results, records = RulesRegistry(rule_ids=rule_ids).run_validation_with_records(
         context
     )
-    named = {_place(r) for r in results if r.status == "ERROR"}
-    unread = []
+    return results, records, live
+
+
+def _is_read(config: "SUEWSConfig", path: str) -> bool:
+    """Return whether the model reads the setting or block at *path*, if in doubt yes."""
+    try:
+        return compile_activation_graph().is_read(config, path) is not False
+    except (KeyError, ReadConditionError):  # a block has no condition of its own
+        return True
+
+
+def _unread_findings(
+    config: "SUEWSConfig",
+    records: Collection[Any],
+    unreadable: Mapping[str, str],
+    named: set[str | None],
+) -> list[RuleFinding]:
+    """Return the values that no rule could judge though the model reads them."""
+    findings = []
     for record in records:
-        applies = record.status != "not_applicable"
         reads = RulesRegistry.get_metadata(record.rule_id).reads
+        applies = record.status != "not_applicable"
         faults = {
             path: what
-            for path, what in live.unreadable.items()
+            for path, what in unreadable.items()
+            if any(_within(read, re.sub(r"\[\d+\]", ".*", path)) for read in reads)
             # A removed field may be the one that decides whether a rule applies.
-            if (applies or what == _REMOVED)
-            and any(_within(read, re.sub(r"\[\d+\]", ".*", path)) for read in reads)
+            and (applies or what == _REMOVED)
+            and _is_read(config, path)
         }
         for path in record.blocked_by or ():
             if path in _INTERVALS:
@@ -174,7 +204,7 @@ def _ask(
                 continue
             named.add(path)
             site = _SITE.match(path)
-            unread.append(
+            findings.append(
                 RuleFinding(
                     rule_id=record.rule_id,
                     code="value.wrong_type",
@@ -183,7 +213,7 @@ def _ask(
                     site_index=int(site.group(1)) if site else None,
                 )
             )
-    return results, unread
+    return findings
 
 
 def _within(path: str, block: str) -> bool:
@@ -196,25 +226,34 @@ def _place(result: ValidationResult) -> str | None:
     return public_yaml_path(path, site_index=result.site_index) or path
 
 
-def judge_model(config: "SUEWSConfig", rule_ids: Collection[str]) -> list[RuleFinding]:
+def judge_model(
+    config: "SUEWSConfig", rule_ids: Collection[str], *, at_handoff: bool = False
+) -> list[RuleFinding]:
     """Return what the catalogue rules *rule_ids* refuse in *config*.
 
     The live values are judged, defaults included, because those are what the
-    engine receives. A rule that crashes is a refusal too, and so is a value
-    of a kind that its field does not take: the configuration has not been
-    shown to be acceptable. The end of the irrigation season is not held
-    against the length of the year here: which year a run covers depends on
-    its forcing, so ``run()`` and the report check that.
+    engine receives. A rule that crashes is a refusal too: the configuration
+    has not been shown to be acceptable. At the engine handoff so is a value
+    that the model reads and that is of a kind its field does not take; when a
+    file is loaded, the check of the field has already looked at that. The end
+    of the irrigation season is not held against the length of the year here:
+    which year a run covers depends on its forcing, so ``run()`` and the
+    report check that.
     """
-    results, unread = _ask(config, rule_ids)
-    return [*(_finding(r) for r in results if r.status == "ERROR"), *unread]
+    results, records, live = _ask(config, rule_ids)
+    refused = [r for r in results if r.status == "ERROR"]
+    findings = [_finding(r) for r in refused]
+    if at_handoff:
+        named = {_place(r) for r in refused}
+        findings += _unread_findings(config, records, live.unreadable, named)
+    return findings
 
 
 def remarks_on_model(
     config: "SUEWSConfig", rule_ids: Collection[str]
 ) -> list[RuleFinding]:
     """Return what the catalogue rules *rule_ids* remark on *config* without refusing."""
-    results, _ = _ask(config, rule_ids)
+    results, _, _ = _ask(config, rule_ids)
     return [_finding(r) for r in results if r.status in {"WARNING", "INFO"}]
 
 

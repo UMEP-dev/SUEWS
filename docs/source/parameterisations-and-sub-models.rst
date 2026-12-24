@@ -35,14 +35,16 @@ To damp this, :math:`(z-d)/L` is under-relaxed between passes of the iteration,
    \zeta_n = \zeta_{n-1} + \alpha_n\,(\zeta^{*}_n - \zeta_{n-1}),
 
 where :math:`\zeta^{*}_n` is solved from the current sensible heat flux and :math:`\zeta_{n-1}` was used in the previous pass.
-The first pass takes the solved value unchanged; passes 2 to 10 use :math:`\alpha_n=0.3`.
-After ten passes the factor decays by 0.7 per pass, whether or not a stable fold has been diagnosed.
-The decay leaves earlier passes unchanged relative to fixed-factor relaxation.
+The first pass of a timestep takes the solved value unchanged, and the following passes start with :math:`\alpha_n=0.3`.
+The factor is multiplied by 0.7 each time the change :math:`\zeta^{*}_n - \zeta_{n-1}` has the opposite sign to that of the previous pass, that is, when the iteration has stepped across the solution.
+While :math:`(z-d)/L` keeps moving in one direction the factor stays as it is, however many passes that takes.
 Near the stable fold the solved value can jump from a small :math:`(z-d)/L` to the stable clip as downward sensible heat flux grows.
 The outer iteration stops when the surface temperature changes by no more than 0.05 K between passes and, over the same pass, :math:`(z-d)/L` has changed by less than 0.005 and the free-convection velocity (below) by less than 0.005 m |s^-1|.
 EHC with its default implicit coupling uses a tighter temperature limit of 0.01 K (still 0.05 K for water when SPARTACUS-Surface radiation is used) and also requires the heat balance of each solved surface to close to within 1 W |m^-2| (except water when SPARTACUS-Surface radiation is used); explicit coupling requires 5 W |m^-2|.
 The temperature test alone can pass while the relaxed stability is still moving, which leaves :math:`r_a` alternating from one timestep to the next.
-The decaying factor can still end the iteration on these tests without reaching a fixed point (decay-assisted termination).
+The iteration also goes on while the solved :math:`\zeta^{*}_n` and the relaxed :math:`\zeta_n` have opposite signs and are clearly apart, because the resistance would then belong to the wrong side of neutral for the heat flux.
+A timestep that reaches the limit on the number of passes without meeting all tests carries the warning that its surface temperature iteration did not converge.
+The factor can still become small enough to end the iteration on these tests without reaching a fixed point, for example where the solved value jumps to the stable clip.
 Passing these tests does not establish a vanishing unrelaxed stability residual or bound differences from the unrelaxed model.
 After the loop, any required flux-sign reconciliation uses the unrelaxed solve and recomputes its dependent scales.
 
@@ -69,7 +71,7 @@ The interfacial part, :math:`\ln(z_{0m}/z_{0v})/(k u_*)`, scales the same way, t
 The roughness length for heat, :math:`z_{0v}`, keeps the original :math:`u_*`, and the friction velocity used elsewhere in the model is unchanged.
 While :math:`w_f \leq w_{min}` the unstable resistance is :math:`r_{a,0}` multiplied by :math:`U/\sqrt{U^2 + w_{min}^2}`, and :math:`w_f` does not change it.
 Because :math:`w_f` responds to :math:`Q_H^{1/3}`, feeding it straight back can make the outer iteration alternate; the unbounded slope as :math:`Q_H` approaches zero from above no longer reaches :math:`r_a`, since a :math:`w_f` below :math:`w_{min}` leaves it unchanged, but the slope break at :math:`w_f = w_{min}` and the response above it remain.
-:math:`w_f` is therefore under-relaxed between passes with the same factor :math:`\alpha_n` as :math:`(z-d)/L`; the first pass and the post-loop reconciliation take the value from the current heat flux.
+:math:`w_f` is therefore under-relaxed between passes by the same rule as :math:`(z-d)/L`, with a factor of its own; the first pass and the post-loop reconciliation take the value from the current heat flux.
 The EHC storage heat method recomputes the resistance from the residual sensible heat flux within a pass; that call relaxes both :math:`(z-d)/L` and :math:`w_f` against the values accepted before the pass, so each pass applies one damping step, from the latest heat flux.
 Once :math:`w_f` exceeds :math:`w_{min}`, the free-convection term lowers :math:`r_a` further, most at light wind, which raises evaporation from wet and open-water surfaces.
 
@@ -151,6 +153,11 @@ with buildings also needs a facet-resolved storage heat method, here EHC; see
        ohm_inc_qf: exclude
 
 EHC does not use ``ohm_inc_qf``; give ``exclude`` if ``suews validate`` asks for it.
+
+Whichever option is selected, shortwave that arrives in a timestep whose sun is
+at or below the horizon enters the canopy as diffuse light only. This happens
+around sunrise and sunset, when the sun is up for part of the timestep or the
+twilight is measurable.
 
 The ``perez`` option keeps the default calculation.
 It uses the no-time-series-correction DIRINT coefficients, without the

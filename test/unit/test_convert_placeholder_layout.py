@@ -151,7 +151,7 @@ def test_generated_layout_file_is_a_placeholder_until_edited(tmp_path, edited):
 
 def test_layout_file_of_another_filecode_is_not_used(tmp_path):
     """The placeholder replaces a layout file the run would not read."""
-    path_runcontrol = _copy_tables("2020a", tmp_path / "run", filecode="Test")
+    path_runcontrol = _copy_tables("2025a", tmp_path / "run", filecode="Test")
     path_input = path_runcontrol.parent / "Input"
     for path in path_input.glob("InitialConditionsKc_*.nml"):
         path.rename(path.with_name(path.name.replace("Kc", "Test")))

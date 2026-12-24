@@ -432,7 +432,7 @@ def _drop_placeholder_facet_water(
                     layer.model_fields_set.discard(field)
             message = (
                 f"grid {site.gridiv}: {name} is the placeholder that the converter "
-                "generates when tables have no layout file. The "
+                "generates when the tables have no layout file of that name. The "
                 "vertical_layers, the thermal_layers of every land cover and the "
                 "initial temperatures do not describe your site; replace them "
                 "with your own values"
@@ -441,8 +441,9 @@ def _drop_placeholder_facet_water(
             message = (
                 f"grid {site.gridiv}: {name} started as a generated placeholder. "
                 "Its values are kept, so check that each one is your own; "
-                "state_limit and wet_threshold of roofs and walls take the place "
-                "of the building values"
+                "with EHC storage heat and SPARTACUS radiation, state_limit and "
+                "wet_threshold of roofs and walls take the place of the building "
+                "values"
             )
         click.echo(f"  [WARNING] {message}", err=True)
         list_messages.append(message)
@@ -513,10 +514,10 @@ def convert_to_yaml(
     list[str]
         Warnings, in three kinds: input values the conversion changed so that
         the configuration loads (currently deciduous porosity bounds) and
-        sites whose layout file is a generated placeholder, both also echoed to stderr; and legacy table
-        files the conversion ignored because they differ from the same-named
-        file in ``FileInputPath`` that it read instead (gh#2649), each also
-        logged through the SuPy logger. Empty when there are none.
+        sites whose layout file is a generated placeholder, both also echoed
+        to stderr; and legacy table files the conversion ignored because they
+        differ from the same-named file in ``FileInputPath`` that it read
+        instead (gh#2649), each also logged through the SuPy logger. Empty when there are none.
     """
     from . import detect_input_type
     from .df_state import (

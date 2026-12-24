@@ -233,26 +233,23 @@ class TestFromYamlDriftHints:
         assert f"already declares the current schema version ({CURRENT_SCHEMA_VERSION})" in message
         assert "suews-convert" not in message
 
-    def test_typeerror_path_gets_drift_hint(self, sample_config_dict, tmp_path):
+    def test_typeerror_path_gets_drift_hint(
+        self, sample_config_dict, tmp_path, monkeypatch
+    ):
         """A raw TypeError from validation is wrapped with the drift hint."""
         # ARRANGE: force a TypeError through from_yaml. We monkeypatch the
         # config-construction step to mimic what union dispatch does when
         # drifted YAML reaches a model with a kwarg-strict __init__.
         path = _write_yaml(tmp_path, sample_config_dict)
 
-        original_init = SUEWSConfig.__init__
-
-        def raise_type_error(self, **_):
+        def raise_type_error(_cls, _data):
             raise TypeError(
                 "RefValue.__init__() got an unexpected keyword argument 'working_day'"
             )
 
-        SUEWSConfig.__init__ = raise_type_error
-        try:
-            with pytest.raises(ValueError) as excinfo:
-                SUEWSConfig.from_yaml(str(path))
-        finally:
-            SUEWSConfig.__init__ = original_init
+        monkeypatch.setattr(SUEWSConfig, "model_validate", classmethod(raise_type_error))
+        with pytest.raises(ValueError) as excinfo:
+            SUEWSConfig.from_yaml(str(path))
 
         # ASSERT
         message = str(excinfo.value)

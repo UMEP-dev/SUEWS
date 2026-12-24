@@ -6702,7 +6702,7 @@ class SUEWSConfig(DataModelBase):
 
         token = _LOADER_SNAPSHOT.set(prepared.get("_yaml_raw"))
         try:
-            return cls(**prepared)
+            return cls.model_validate(dict(prepared))
         finally:
             _LOADER_SNAPSHOT.reset(token)
 

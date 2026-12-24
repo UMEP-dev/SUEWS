@@ -656,9 +656,9 @@ CONTAINS
       state_out, soilstore_out, runoff) ! output:
       ! Water balance of one roof or wall facet, all depths per unit facet area [mm].
       ! Closes exactly: state_out + soilstore_out - state_in - soilstore_in = p_in - ev - runoff.
-      ! The surface store drains at the rate of an ordinary building surface (gh#3262),
-      ! so the water left on the facet does not depend on the timestep. What drains
-      ! fills the soil store of the facet first; the excess is runoff.
+      ! The surface store drains at the rate of an ordinary building surface, not by a
+      ! fixed share per timestep (gh#3262). What drains fills the soil store of the
+      ! facet first; the excess is runoff.
       IMPLICIT NONE
       REAL(KIND(1D0)), INTENT(in) :: p_in ! water reaching the facet [mm]
       REAL(KIND(1D0)), INTENT(in) :: threshold ! input above which water runs off at once [mm]
@@ -677,8 +677,9 @@ CONTAINS
       ! intense input runs off without reaching the surface store
       runoff = MAX(p_in - threshold, 0.0D0)
 
-      ! drainage of the surface store. No modState: SUEWS_cal_Water has already
-      ! reported a drainage equation too fast for the timestep on the building total.
+      ! drainage of the surface store. No modState: SUEWS_cal_Water checks whether the
+      ! equation is too fast for the timestep, on the mean water of the building, which
+      ! can miss a single facet that empties within the step.
       CALL drainage( &
          BldgSurf, state_in, storage_drain_params(6), storage_drain_params(2), & ! input:
          storage_drain_params(3), storage_drain_params(4), nsh_real, &

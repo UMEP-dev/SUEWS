@@ -5,13 +5,14 @@ with the pressure (1010 hPa) and air temperature (10 degC) that SUEWS assumes fo
 refraction.
 """
 
+from importlib import import_module
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from supy import SUEWSSimulation
 from supy._load import resample_kdn
-from supy.suews_bridge import sunposition_calc
 
 pytestmark = [
     pytest.mark.physics,
@@ -35,9 +36,11 @@ def test_solar_position_counts_the_day_of_the_year_from_one(
     time_local, utc_offset, lat, lon, alt, zenith, azimuth
 ):
     """The time argument is the day of the year from 1 plus the fraction of the day."""
+    # Imported here: the module is also collected without the compiled extension.
+    bridge = import_module("supy.suews_bridge")
     time = pd.Timestamp(time_local)
     day = time.day_of_year + (time - time.normalize()) / pd.Timedelta(days=1)
-    result = sunposition_calc(float(time.year), day, utc_offset, lat, lon, alt)
+    result = bridge.sunposition_calc(float(time.year), day, utc_offset, lat, lon, alt)
     assert result == pytest.approx((azimuth, zenith), abs=TOLERANCE_DEG)
 
 

@@ -650,15 +650,20 @@ CONTAINS
    END SUBROUTINE reconcile_building_facet_ledger
 
    SUBROUTINE cal_facet_water_balance( &
-      p_in, threshold, infil_frac, state_in, soilstore_in, soilstore_cap, & ! input:
+      p_in, threshold, storage_drain_params, nsh_real, & ! input:
+      state_in, soilstore_in, soilstore_cap, & ! input:
       ev, & ! inout:
       state_out, soilstore_out, runoff) ! output:
       ! Water balance of one roof or wall facet, all depths per unit facet area [mm].
       ! Closes exactly: state_out + soilstore_out - state_in - soilstore_in = p_in - ev - runoff.
+      ! The surface store drains at the rate of an ordinary building surface (gh#3262),
+      ! so the water left on the facet does not depend on the timestep. What drains
+      ! fills the soil store of the facet first; the excess is runoff.
       IMPLICIT NONE
       REAL(KIND(1D0)), INTENT(in) :: p_in ! water reaching the facet [mm]
       REAL(KIND(1D0)), INTENT(in) :: threshold ! input above which water runs off at once [mm]
-      REAL(KIND(1D0)), INTENT(in) :: infil_frac ! fraction of surface water entering the soil store [-]
+      REAL(KIND(1D0)), DIMENSION(6), INTENT(in) :: storage_drain_params ! storage and drainage parameters of the building surface
+      REAL(KIND(1D0)), INTENT(in) :: nsh_real ! timesteps per hour
       REAL(KIND(1D0)), INTENT(in) :: state_in ! surface water at the start of the step [mm]
       REAL(KIND(1D0)), INTENT(in) :: soilstore_in ! soil store at the start of the step [mm]
       REAL(KIND(1D0)), INTENT(in) :: soilstore_cap ! soil store capacity [mm]
@@ -667,15 +672,19 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(out) :: soilstore_out ! soil store at the end of the step [mm]
       REAL(KIND(1D0)), INTENT(out) :: runoff ! water leaving the facet [mm]
 
-      REAL(KIND(1D0)) :: infil ! surface water moved to the soil store [mm]
+      REAL(KIND(1D0)) :: drain ! surface water drained to the soil store [mm]
 
       ! intense input runs off without reaching the surface store
       runoff = MAX(p_in - threshold, 0.0D0)
 
-      ! infiltration to replenish the soil store, taken from the surface water
-      infil = infil_frac*state_in
-      soilstore_out = soilstore_in + infil
-      state_out = state_in + (p_in - runoff) - ev - infil
+      ! drainage of the surface store. No modState: SUEWS_cal_Water has already
+      ! reported a drainage equation too fast for the timestep on the building total.
+      CALL drainage( &
+         BldgSurf, state_in, storage_drain_params(6), storage_drain_params(2), & ! input:
+         storage_drain_params(3), storage_drain_params(4), nsh_real, &
+         drain) ! output:
+      soilstore_out = soilstore_in + drain
+      state_out = state_in + (p_in - runoff) - ev - drain
 
       IF (state_out < 0.0D0) THEN
          IF (soilstore_out + state_out >= 0.0D0) THEN
@@ -698,10 +707,10 @@ CONTAINS
    END SUBROUTINE cal_facet_water_balance
 
    SUBROUTINE cal_water_storage_building( &
-      pin, nsh_real, nlayer, sfr_bldg, water_in_bldg, & ! input:
-      sfr_roof, StateLimit_roof, SoilStoreCap_roof, & ! input:
+      pin, nsh_real, nlayer, sfr_bldg, water_in_bldg, storage_drain_params, & ! input:
+      sfr_roof, SoilStoreCap_roof, & ! input:
       ev_roof, state_roof_in, soilstore_roof_in, & ! input:
-      sfr_wall, StateLimit_wall, SoilStoreCap_wall, & ! input:
+      sfr_wall, SoilStoreCap_wall, & ! input:
       ev_wall, state_wall_in, soilstore_wall_in, & ! input:
       state_roof_out, soilstore_roof_out, runoff_roof, & ! general output:
       state_wall_out, soilstore_wall_out, runoff_wall, & ! general output:
@@ -714,8 +723,9 @@ CONTAINS
       ! seven-surface ledger, so that
       !   d(state_building + soilstore_building) = pin + water_in_bldg - ev_building - runoff_building.
       ! Rain and water arriving on the building fall on the roofs (the plan-projected
-      ! building area); roof runoff of each layer drains on to the wall of that layer
-      ! as a volume, and leaves the building as runoff where that layer has no wall.
+      ! building area). Roof runoff leaves the building: gutters carry it past the
+      ! walls (Grimmond and Oke, 1991, doi:10.1029/91WR00557, p. 1740), so walls
+      ! receive no water and only lose what they start with (gh#3262).
 
       IMPLICIT NONE
 
@@ -724,10 +734,10 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(in) :: nsh_real !timesteps per hour
       REAL(KIND(1D0)), INTENT(in) :: sfr_bldg ! building plan-area fraction [-]
       REAL(KIND(1D0)), INTENT(in) :: water_in_bldg ! water use and drainage from other surfaces on to buildings [mm]
+      REAL(KIND(1D0)), DIMENSION(6), INTENT(in) :: storage_drain_params ! storage and drainage parameters of the building surface
 
       ! input for generic roof facets
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: sfr_roof ! roof area per grid area [-]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: StateLimit_roof !Limit for state_id of each surface type [mm] (specified in input files)
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: SoilStoreCap_roof
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: state_roof_in
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: soilstore_roof_in
@@ -735,7 +745,6 @@ CONTAINS
 
       ! input for generic wall facets
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: sfr_wall ! wall area per grid area [-]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: StateLimit_wall
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: SoilStoreCap_wall
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: state_wall_in
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: soilstore_wall_in
@@ -760,14 +769,10 @@ CONTAINS
 
       !Threshold for intense precipitation [mm hr-1]
       REAL(KIND(1D0)), PARAMETER :: IPThreshold_mmhr = 10 ! NB:this should be an input and can be specified. SG 25 Apr 2018
-      ! fractions of surface water infiltrating the facet soil store per timestep [-]
-      REAL(KIND(1D0)), PARAMETER :: INFIL_FRAC_ROOF = 0.3D0
-      REAL(KIND(1D0)), PARAMETER :: INFIL_FRAC_WALL = 0.1D0
 
       REAL(KIND(1D0)) :: IPThreshold ! intense-precipitation threshold per timestep [mm]
       REAL(KIND(1D0)) :: sfr_roof_total ! total roof area per grid area [-]
       REAL(KIND(1D0)) :: p_roof ! water reaching each roof [mm]
-      REAL(KIND(1D0)) :: p_wall ! roof runoff reaching the wall of the same layer [mm]
       REAL(KIND(1D0)) :: runoff_vol ! runoff leaving the building per grid area [mm]
       INTEGER :: i_layer
 
@@ -786,25 +791,19 @@ CONTAINS
       DO i_layer = 1, nlayer
          ! ===== roof part =====
          CALL cal_facet_water_balance( &
-            p_roof, IPThreshold, INFIL_FRAC_ROOF, & ! input:
+            p_roof, IPThreshold, storage_drain_params, nsh_real, & ! input:
             state_roof_in(i_layer), soilstore_roof_in(i_layer), SoilStoreCap_roof(i_layer), &
             ev_roof(i_layer), & ! inout:
             state_roof_out(i_layer), soilstore_roof_out(i_layer), runoff_roof(i_layer)) ! output:
 
          ! ===== wall part =====
-         ! roof runoff drains on to the wall of the same layer, converted from roof to wall area
-         IF (sfr_wall(i_layer) > 0.0D0) THEN
-            p_wall = runoff_roof(i_layer)*sfr_roof(i_layer)/sfr_wall(i_layer)
-         ELSE
-            p_wall = 0.0D0
-            runoff_vol = runoff_vol + runoff_roof(i_layer)*sfr_roof(i_layer)
-         END IF
+         ! no water reaches the walls
          CALL cal_facet_water_balance( &
-            p_wall, StateLimit_wall(i_layer), INFIL_FRAC_WALL, & ! input:
+            0.0D0, IPThreshold, storage_drain_params, nsh_real, & ! input:
             state_wall_in(i_layer), soilstore_wall_in(i_layer), SoilStoreCap_wall(i_layer), &
             ev_wall(i_layer), & ! inout:
             state_wall_out(i_layer), soilstore_wall_out(i_layer), runoff_wall(i_layer)) ! output:
-         runoff_vol = runoff_vol + runoff_wall(i_layer)*sfr_wall(i_layer)
+         runoff_vol = runoff_vol + runoff_roof(i_layer)*sfr_roof(i_layer) + runoff_wall(i_layer)*sfr_wall(i_layer)
       END DO
 
       ! aggregated values per unit building plan area

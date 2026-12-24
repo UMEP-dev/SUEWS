@@ -98,9 +98,9 @@ represent the physical construction chosen for that surface.
    method uses them:
 
    - ``ehc`` uses all five material layers of its conducting facets:
-     roof, wall, and non-building land covers (water included) with
-     SPARTACUS-Surface radiation, or every land cover's ``thermal_layers``
-     (lumped into one plan-area slab) otherwise.
+     roof, wall, and non-building land covers with SPARTACUS-Surface
+     radiation (for water see the table below), or every land cover's
+     ``thermal_layers`` (lumped into one plan-area slab) otherwise.
    - ``dyohm`` uses material layer ``0`` of every SUEWS land-cover surface.
    - ``stebbs`` uses material layer ``0`` only for non-building DyOHM
      surfaces. STEBBS represents the building, so
@@ -161,9 +161,12 @@ not use them.
      - With SPARTACUS-Surface radiation (``net_radiation: {spartacus: ...}``),
        all five material layers are used for every roof and wall vertical layer
        and for the non-building land covers (paved, vegetation, bare soil and
-       water, which has its own conduction step); the ``land_cover.bldgs``
-       thermal arrays are not used, because the roof and wall facets represent
-       the buildings.
+       water); the ``land_cover.bldgs`` thermal arrays are not used, because
+       the roof and wall facets represent the buildings. With the default
+       implicit coupling, a mixed layer as deep as the water on the surface, up
+       to 1 m, replaces the first layer of water; the properties of that layer
+       then only affect the deep-soil temperature below the five layers (see
+       :ref:`outputs_ehc`).
        With any other ``net_radiation`` (for example NARP), every land cover
        with a positive fraction, buildings and water included, is lumped into
        one plan-area slab from its own ``thermal_layers``; roof and wall
@@ -172,7 +175,12 @@ not use them.
        ``thermal_layers`` for every land cover. Validation requires them for
        buildings under SPARTACUS and for covers with zero fraction too, although
        the calculation does not use those. With SPARTACUS, also provide them
-       for all roof and wall facets.
+       for all roof and wall facets, and give the depth of open water in mm as
+       ``initial_states.water.state``, with ``land_cover.water.state_limit``
+       (10 mm by default) at least as large, because water above that limit
+       runs off. With implicit coupling and water present, the first entry of
+       ``initial_states.water.temperature`` is the initial temperature of the
+       mixed layer.
    * - DyOHM for all surfaces (``dyohm``)
      - Only the outermost material layer, index ``0``, affects the dynamic OHM
        coefficients. Buildings use ``land_cover.bldgs.thermal_layers``; each

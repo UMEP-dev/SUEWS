@@ -303,7 +303,7 @@ def test_calm_night_resistance_matches_the_surface_temperatures():
     the factor shrank with the pass number, a step could pass the convergence
     test with (z-d)/L still unstable and QH downward; the resistance was then
     recomputed after the loop, and the published RA was not the one behind the
-    published surface temperatures (up to 14.3 K apart on 10 October 2012 with
+    published surface temperatures (up to 18.3 K apart on 10 October 2012 with
     the wind at a tenth of the sample's)."""
     # ARRANGE
     sample = supy.SUEWSSimulation.from_sample_data()

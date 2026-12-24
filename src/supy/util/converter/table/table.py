@@ -1405,14 +1405,22 @@ def _place_output_file(src: Path, dst: Path) -> None:
             tmp_path.unlink(missing_ok=True)
 
 
-def _is_placeholder_layout(path_layout: Path) -> bool:
-    """Whether ``path_layout`` is the generated placeholder, unedited.
+def _placeholder_state(path_layout: Path) -> str | None:
+    """Whether ``path_layout`` is the generated placeholder.
 
-    The whole text is compared, not only the leading comment: a user who fills
-    in the generated file may leave the comment, and those values are theirs.
+    Returns
+    -------
+    str or None
+        ``"unedited"`` when the whole text is the generated one, ``"edited"``
+        when only its leading comment is (the user filled the file in, or an
+        earlier release wrote it with other values), ``None`` for a layout
+        file that was not generated.
     """
     text = path_layout.read_text(encoding="utf-8", errors="replace")
-    return text == PLACEHOLDER_GRIDLAYOUT
+    if text == PLACEHOLDER_GRIDLAYOUT:
+        return "unedited"
+    marker = PLACEHOLDER_GRIDLAYOUT.splitlines()[0]
+    return "edited" if marker in text else None
 
 
 def _ensure_grid_layout(staged_dir: Path, ser_nml: pd.Series) -> None:

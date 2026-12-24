@@ -19,7 +19,7 @@ from ...data_model.core.site import DectrProperties
 from ...data_model.core.type import RefValue
 from ...data_model.validation.rules.facet_water_kernels import FACET_WATER_FIELDS
 from .table import convert_table, detect_table_version, list_ver_from
-from .table.table import _find_runcontrol, _is_placeholder_layout, _read_input_dir
+from .table.table import _find_runcontrol, _placeholder_state, _read_input_dir
 from .yaml_upgrade import YamlUpgradeError, _protect_input, _same_file
 
 # Table release that ``load_InitialCond_grid_df`` reads directly
@@ -398,7 +398,8 @@ def _drop_placeholder_facet_water(
     YAML, its ``state_limit`` and ``wet_threshold`` would count as the user's
     own and keep the building values from applying (gh#3263). They are put
     back to values nobody gave, which the export leaves out. A layout file of
-    the user's, or a generated one they have edited, keeps all its values.
+    the user's keeps all its values, and so does a generated one that has been
+    edited, with a warning since some of its values may still be placeholders.
 
     Parameters
     ----------
@@ -419,21 +420,30 @@ def _drop_placeholder_facet_water(
     for site in config.sites:
         grid = site.gridiv if ser_nml["multipleinitfiles"] == 1 else ""
         name = f"GridLayout{ser_nml['filecode']}{grid}.nml"
-        if not _is_placeholder_layout(Path(path_insensitive(str(path_input / name)))):
+        state = _placeholder_state(Path(path_insensitive(str(path_input / name))))
+        if state is None:
             continue
-        layers = site.properties.vertical_layers
-        for layer in (*layers.roofs, *layers.walls):
-            for field in FACET_WATER_FIELDS:
-                default = type(layer).model_fields[field].get_default()
-                setattr(layer, field, RefValue(default))
-                layer.model_fields_set.discard(field)
-        message = (
-            f"grid {site.gridiv}: {name} is a generated placeholder, because the "
-            "tables came without a layout file of that name. The geometry, "
-            "albedo, emissivity and thermal layers of roofs and walls in "
-            "vertical_layers do not describe your site; replace them with your "
-            "own values before using SPARTACUS radiation or EHC storage heat"
-        )
+        if state == "unedited":
+            layers = site.properties.vertical_layers
+            for layer in (*layers.roofs, *layers.walls):
+                for field in FACET_WATER_FIELDS:
+                    default = type(layer).model_fields[field].get_default()
+                    setattr(layer, field, RefValue(default))
+                    layer.model_fields_set.discard(field)
+            message = (
+                f"grid {site.gridiv}: {name} is the placeholder that the converter "
+                "generates when tables have no layout file. The "
+                "vertical_layers, the thermal_layers of every land cover and the "
+                "initial temperatures do not describe your site; replace them "
+                "with your own values"
+            )
+        else:
+            message = (
+                f"grid {site.gridiv}: {name} started as a generated placeholder. "
+                "Its values are kept, so check that each one is your own; "
+                "state_limit and wet_threshold of roofs and walls take the place "
+                "of the building values"
+            )
         click.echo(f"  [WARNING] {message}", err=True)
         list_messages.append(message)
     return list_messages
@@ -503,8 +513,7 @@ def convert_to_yaml(
     list[str]
         Warnings, in three kinds: input values the conversion changed so that
         the configuration loads (currently deciduous porosity bounds) and
-        sites whose roof and wall layers are placeholders because the tables
-        have no layout file, both also echoed to stderr; and legacy table
+        sites whose layout file is a generated placeholder, both also echoed to stderr; and legacy table
         files the conversion ignored because they differ from the same-named
         file in ``FileInputPath`` that it read instead (gh#2649), each also
         logged through the SuPy logger. Empty when there are none.

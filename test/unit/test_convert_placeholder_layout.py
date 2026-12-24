@@ -2,13 +2,16 @@
 
 from pathlib import Path
 import shutil
+from typing import Any
 
+import f90nml
 import pytest
 import yaml
 
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core.resolution import resolve_for_export
 from supy.util.converter import convert_table, convert_to_yaml
+from supy.util.converter.table.table import PLACEHOLDER_GRIDLAYOUT
 
 pytestmark = [
     pytest.mark.unit,
@@ -19,10 +22,15 @@ _FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "legacy_forma
 _WATER_LIMITS = ("state_limit", "wet_threshold")
 
 
-def _copy_tables(ver: str, path_run: Path) -> Path:
-    """Copy a table set and return its control file."""
+def _copy_tables(ver: str, path_run: Path, **runcontrol: Any) -> Path:
+    """Copy a table set, set *runcontrol* entries and return its control file."""
     shutil.copytree(_FIXTURE_ROOT / ver, path_run)
-    return path_run / "RunControl.nml"
+    path_runcontrol = path_run / "RunControl.nml"
+    if runcontrol:
+        nml = f90nml.read(str(path_runcontrol))
+        nml["runcontrol"].update(runcontrol)
+        nml.write(str(path_runcontrol), force=True)
+    return path_runcontrol
 
 
 def _convert(path_runcontrol: Path, path_yaml: Path) -> tuple[dict, list[str]]:
@@ -62,7 +70,8 @@ def test_missing_layout_file_leaves_water_limits_out(tmp_path, ver):
     bldgs = site["properties"]["land_cover"]["bldgs"]
     assert [bldgs[field]["value"] for field in _WATER_LIMITS] == [0.25, 0.6]
     assert len(list_warnings) == 1
-    assert "GridLayoutKc.nml is a generated placeholder" in list_warnings[0]
+    assert "GridLayoutKc.nml is the placeholder" in list_warnings[0]
+    assert "thermal_layers of every land cover" in list_warnings[0]
 
 
 def test_building_values_apply_once_layers_carry_the_water(tmp_path):
@@ -106,7 +115,7 @@ def test_own_layout_file_keeps_its_values(tmp_path, ver):
 
 @pytest.mark.parametrize("edited", [False, True])
 def test_generated_layout_file_is_a_placeholder_until_edited(tmp_path, edited):
-    """Tables converted earlier warn as well, unless the user filled the file in."""
+    """Tables converted earlier warn as well; a file the user filled in is kept."""
     path_runcontrol = _copy_tables("2025a", tmp_path / "source")
     (path_runcontrol.parent / "Input" / "GridLayoutKc.nml").unlink()
     path_run = tmp_path / "run"
@@ -133,7 +142,43 @@ def test_generated_layout_file_is_a_placeholder_until_edited(tmp_path, edited):
     roof = site["properties"]["vertical_layers"]["roofs"][0]
     if edited:
         assert roof["state_limit"]["value"] == 1
-        assert not list_warnings
+        assert "started as a generated placeholder" in list_warnings[0]
     else:
         assert "state_limit" not in roof
-        assert len(list_warnings) == 1
+        assert "is the placeholder" in list_warnings[0]
+    assert len(list_warnings) == 1
+
+
+def test_layout_file_of_another_filecode_is_not_used(tmp_path):
+    """The placeholder replaces a layout file the run would not read."""
+    path_runcontrol = _copy_tables("2020a", tmp_path / "run", filecode="Test")
+    path_input = path_runcontrol.parent / "Input"
+    for path in path_input.glob("InitialConditionsKc_*.nml"):
+        path.rename(path.with_name(path.name.replace("Kc", "Test")))
+
+    site, list_warnings = _convert(path_runcontrol, tmp_path / "site.yml")
+
+    assert "state_limit" not in site["properties"]["vertical_layers"]["roofs"][0]
+    assert len(list_warnings) == 1
+    assert "GridLayoutTest.nml" in list_warnings[0]
+
+
+@pytest.mark.parametrize("own", [True, False])
+def test_layout_file_per_grid(tmp_path, own):
+    """With ``MultipleInitFiles = 1`` the file named after the grid decides."""
+    path_runcontrol = _copy_tables("2025a", tmp_path / "run", multipleinitfiles=1)
+    path_input = path_runcontrol.parent / "Input"
+    for path in path_input.glob("InitialConditionsKc_*.nml"):
+        path.rename(path.with_name(path.name.replace("Kc_", "Kc1_")))
+    path_own = path_input / "GridLayoutKc.nml"
+    path_grid = path_input / "GridLayoutKc1.nml"
+    if own:
+        path_own.rename(path_grid)
+    else:
+        path_grid.write_text(PLACEHOLDER_GRIDLAYOUT, encoding="utf-8")
+
+    site, list_warnings = _convert(path_runcontrol, tmp_path / "site.yml")
+
+    roof = site["properties"]["vertical_layers"]["roofs"][0]
+    assert ("state_limit" in roof) is own
+    assert len(list_warnings) == (0 if own else 1)

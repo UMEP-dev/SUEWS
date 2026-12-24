@@ -1,10 +1,11 @@
 """What ``suews validate`` leaves on disk, and says, when a run does not go smoothly.
 
 A run writes three files beside the configuration: the updated YAML and the report as
-text and as JSON. They are replaced together, and a run that fails or is stopped with
-Ctrl-C puts the earlier ones back. ``test_validator_publication.py`` tests the function
-that does this. Here the whole command runs: twice at the same time, stopped at each
-stage, and on a terminal that cannot show every character.
+text and as JSON. They are replaced together: a run that fails or is stopped with
+Ctrl-C before the last one is in place puts the earlier ones back, and says so if it
+could not. ``test_validator_publication.py`` tests the function that does this. Here the
+whole command runs: twice at the same time, stopped at each stage, and on a terminal
+that cannot show every character.
 
 None of this is about a rule, so the rule table has no row for it.
 """

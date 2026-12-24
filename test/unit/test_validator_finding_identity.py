@@ -273,8 +273,10 @@ def _record(rule: str, count: int, *, blocks: bool = False, **more: Any) -> dict
 
 def test_the_records_of_the_rules_follow_the_findings() -> None:
     """A rule counts what is listed under its name and blocks if one of that does."""
-    first, last = _stages([
+    # Only the last of three stages holds the record of the data model.
+    first, _, last = _stages([
         [("a", W, "x"), ("a", W, "y")],
+        [],
         [
             ("b", E, "z"),
             ("b", E, "w"),
@@ -284,7 +286,6 @@ def test_the_records_of_the_rules_follow_the_findings() -> None:
             (MODEL, W, "z", NO_FIELD),
         ],
     ])
-    last.phase = "C"
     first.extra["rule_evaluations"] = [_record("a", 2), _record("other", 1)]
     last.extra["rule_evaluations"] = [
         _record("b", 2, blocks=True),

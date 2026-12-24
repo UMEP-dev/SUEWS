@@ -4931,13 +4931,13 @@ CONTAINS
          tsfc_C = qh/(dens_air*vcp_air)*RA + temp_C
       END FUNCTION cal_tsfc
 
-   ! Whether net radiation is computed at the DyOHM surface temperature. That
-   ! temperature is updated once per timestep, after the surface temperature
-   ! iteration, so longwave emission does not respond to tsfc_surf within it.
-   PURE LOGICAL FUNCTION radiates_at_tsfc_dyohm(StorageHeatMethod)
-      INTEGER, INTENT(IN) :: StorageHeatMethod
-      radiates_at_tsfc_dyohm = StorageHeatMethod == SHM_DYOHM .OR. StorageHeatMethod == SHM_STEBBS
-   END FUNCTION radiates_at_tsfc_dyohm
+      ! Whether net radiation is computed at the DyOHM surface temperature. That
+      ! temperature is updated once per timestep, after the surface temperature
+      ! iteration, so longwave emission does not respond to tsfc_surf within it.
+      PURE LOGICAL FUNCTION radiates_at_tsfc_dyohm(StorageHeatMethod)
+         INTEGER, INTENT(IN) :: StorageHeatMethod
+         radiates_at_tsfc_dyohm = StorageHeatMethod == SHM_DYOHM .OR. StorageHeatMethod == SHM_STEBBS
+      END FUNCTION radiates_at_tsfc_dyohm
 
       PURE FUNCTION cal_ratio_iter(ratio_default, tsfc_C, response_storage, dens_air, cp_air, RA) RESULT(ratio)
          ! Relaxation factor for the update of a surface temperature with

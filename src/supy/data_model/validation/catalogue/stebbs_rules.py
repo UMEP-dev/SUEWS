@@ -29,7 +29,7 @@ from .rules_core import (
 )
 
 
-def check_archetype_radiation_properties(archetype_data, facet):
+def check_archetype_radiation_properties(archetype_data, facet, given=None):
     """
     Validate that the sum of reflectivity, absorptivity, and transmissivity for a given facet equals 1.
 
@@ -44,6 +44,9 @@ def check_archetype_radiation_properties(archetype_data, facet):
         Dictionary containing the radiation properties for different facets.
     facet : str
         The facet name (e.g., "wall", "roof") whose radiation properties are to be validated.
+    given : collection of str, optional
+        The properties that the user gave, when ``archetype_data`` comes from a
+        built model and so holds the defaults as well.
 
     Returns
     -------
@@ -72,9 +75,21 @@ def check_archetype_radiation_properties(archetype_data, facet):
         return None
 
     parameter = ", ".join(keys)
+    left_out = [
+        key
+        for key in keys
+        if (given is not None and key not in given)
+        or read_renamed_key(archetype_data, key, default=_OMITTED) is _OMITTED
+    ]
+    first, second, third = (
+        f"{key} = {value}" + (" (left out, so the default)" if key in left_out else "")
+        for key, value in zip(keys, values, strict=True)
+    )
+    summands = f"Facet {facet}: {first}, {second} and {third}"
     # The three summands sit side by side in the archetype; the finding points
-    # at the first, which keeps the wall and roof findings apart.
-    path = f"building_archetype.{keys[0]}"
+    # at the first that is left out, because its value is not in the file, or
+    # else at the first. This keeps the wall and roof findings apart.
+    path = f"building_archetype.{(left_out or keys)[0]}"
     malformed = next(
         (
             (key, entry)
@@ -89,11 +104,8 @@ def check_archetype_radiation_properties(archetype_data, facet):
             status="ERROR",
             category="Archetype",
             parameter=parameter,
-            path=path,
-            message=(
-                f"Facet {facet} reflectivity, absorptivity and transmissivity must "
-                f"be numbers. Current values = {values}"
-            ),
+            path=f"building_archetype.{keys[0]}",
+            message=f"{summands} must be numbers.",
             # Named by the first refused value (NaN, text, a boolean), as
             # the model check names it (gh#2870).
             code=scalar_value_code(entry.raw, f"building_archetype.{key}"),
@@ -107,7 +119,10 @@ def check_archetype_radiation_properties(archetype_data, facet):
             category="Archetype",
             parameter=parameter,
             path=path,
-            message=f"Facet {facet} reflectivity, absorptivity and transmissivity must sum to 1. Current total = {radiation_properties_total}",
+            message=(
+                f"{summands} must sum to 1. Current total = "
+                f"{radiation_properties_total}."
+            ),
             code="building.facet_radiation_sum",
         )
     return ValidationResult(
@@ -178,9 +193,13 @@ def check_archetype_properties(context):
             archetype_props = _section(site, "building_archetype")
             if archetype_props is None:
                 continue
+            given = None
+            if context.model is not None:
+                properties = context.model.sites[site.index].properties
+                given = properties.building_archetype.model_fields_set
             for facet in ("wall", "roof"):
                 result = check_archetype_radiation_properties(
-                    archetype_props, facet=facet
+                    archetype_props, facet=facet, given=given
                 )
                 if result is not None:
                     result.site_index = site.index
